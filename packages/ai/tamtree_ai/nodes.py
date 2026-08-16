@@ -72,10 +72,10 @@ _PROFILE_PARAM: dict[str, Any] = {
 # A set `model_profile` pins one profile and wins over the tier.
 _TIER_PARAM: dict[str, Any] = {
     "name": "model_tier",
-    "label": "Routing tier",
+    "label": "Model tier",
     "type": "options",
     "options": [
-        {"label": "Default (use model above)", "value": ""},
+        {"label": "Default", "value": ""},
         {"label": "Fast", "value": "fast"},
         {"label": "Balanced", "value": "balanced"},
         {"label": "Deep", "value": "deep"},

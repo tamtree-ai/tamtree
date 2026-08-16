@@ -59,15 +59,38 @@ export const GHOST_INPUT_CLASS = cn(
   'focus:bg-surface',
 );
 
-/** The leading badge on a field card. Always the same neutral tone — see the
- *  file header for why colour is off the table here. */
-export function TypeGlyph({ type, className }: { type: RowType; className?: string }) {
+/** Schema field rows are a dense list — shorter than a full param control. */
+export const SCHEMA_GHOST_INPUT_CLASS = cn(GHOST_INPUT_CLASS, 'py-1 text-sm');
+
+/** The leading badge on a field card. Resting rows use neutral; the picker
+ *  trigger uses brand tone so it reads as the one control that opens the type
+ *  menu — still one colour for every type, not a per-type rainbow. */
+export function TypeGlyph({
+  type,
+  className,
+  compact = false,
+  picker = false,
+  accent = false,
+}: {
+  type: RowType;
+  className?: string;
+  /** Slightly smaller glyph for the tight field list. */
+  compact?: boolean;
+  /** Prominent, clickable trigger that opens the type menu. */
+  picker?: boolean;
+  /** Same look as `picker`, for read-only rows (e.g. test output). */
+  accent?: boolean;
+}) {
   const meta = TYPE_META[type];
   return (
     <span
       aria-hidden
       className={cn(
-        'grid size-7 shrink-0 place-items-center rounded-md bg-neutral-soft font-mono text-xs font-semibold text-ink-2',
+        'grid shrink-0 place-items-center rounded-md font-mono font-semibold',
+        compact ? 'size-6 text-xs' : 'size-7 text-xs',
+        picker || accent
+          ? 'border border-brand-soft-2 bg-brand-soft text-brand-ink'
+          : 'bg-neutral-soft text-ink-2',
         className,
       )}
     >

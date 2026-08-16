@@ -13,10 +13,11 @@
  *  contract is descriptive (P12.2 TR10e) and can be wrong or stale; refusing an
  *  expression on its word would make the editor's guess authoritative over the
  *  author's intent. */
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Textarea } from '../components/ui';
 import type { StepContract } from '../lib/flows';
+import { cn } from '../lib/utils';
 import { toText } from './controls';
 import { makePathRef, parseSegments } from './expression-pills';
 import { InsertDataMenu, type UpstreamRef } from './InsertDataMenu';
@@ -27,8 +28,12 @@ interface ExpressionModeFieldProps {
   ariaLabel: string;
   value: unknown;
   onChange: (value: string) => void;
-  /** ƒx (raw expression) vs pill view — owned by the parent's label-row toggle. */
+  /** ƒx (raw expression) vs pill view — owned by the parent (per-node state,
+   *  invariant I1); this field renders the toggle itself, docked in the same
+   *  box as the value, rather than leaving the caller to place it beside a
+   *  label. */
   fxMode: boolean;
+  onToggleFx: () => void;
   /** The param's declared type, for the T3.9 mismatch hint. */
   paramType?: string;
   nodeNames?: Record<string, string>;
@@ -39,6 +44,17 @@ interface ExpressionModeFieldProps {
   contracts?: Record<string, StepContract | undefined>;
   contractsLoading?: boolean;
   onWantContracts?: () => void;
+  /** Shorter box for inline contexts (Key/Value rows). Default keeps the
+   *  agent-prompt height. */
+  compact?: boolean;
+  /** Where the ƒx / Insert-data affordances live. `bottom` is the rich-input
+   *  pattern (Agent prompt, If condition). `inline-end` puts icon buttons on
+   *  the value's right edge — for table-like rows where a footer per line is
+   *  too tall. */
+  toolbarPlacement?: 'bottom' | 'inline-end';
+  /** When `inline-end`: show mapping controls only on focus, unless the value
+   *  already carries an expression or ƒx mode is on. */
+  toolbarReveal?: 'always' | 'focus';
 }
 
 export function ExpressionModeField({
@@ -46,6 +62,7 @@ export function ExpressionModeField({
   value,
   onChange,
   fxMode,
+  onToggleFx,
   paramType,
   nodeNames = {},
   upstreamSteps = [],
@@ -53,10 +70,14 @@ export function ExpressionModeField({
   contracts = {},
   contractsLoading = false,
   onWantContracts,
+  compact = false,
+  toolbarPlacement = 'bottom',
+  toolbarReveal = 'always',
 }: ExpressionModeFieldProps) {
   const pillRef = useRef<PillInputHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const firstRender = useRef(true);
+  const [focused, setFocused] = useState(false);
   const text = toText(value);
   const lookup: RefLookup = useMemo(() => fieldLookup(contracts), [contracts]);
   const hint = useMemo(
@@ -105,44 +126,154 @@ export function ExpressionModeField({
     });
   };
 
-  return (
-    <div className="flex flex-col gap-1.5">
-      {fxMode ? (
-        <Textarea
-          ref={textareaRef}
-          rows={2}
-          className="font-mono text-sm leading-relaxed"
-          aria-label={ariaLabel}
-          spellCheck={false}
-          value={text}
-          onChange={(event) => onChange(event.target.value)}
-        />
-      ) : (
-        <PillInput
-          ref={pillRef}
-          value={text}
-          onChange={onChange}
-          ariaLabel={ariaLabel}
-          nodeNames={nodeNames}
-          lookup={lookup}
-        />
-      )}
-      <div>
-        <InsertDataMenu
-          steps={upstreamSteps}
+  const hasMapping = fxMode || text.includes('{{');
+  const showInlineToolbar = toolbarReveal !== 'focus' || hasMapping || focused;
+  const inlineToolbar =
+    toolbarPlacement === 'inline-end' && showInlineToolbar ? (
+      <div className="flex shrink-0 items-center gap-0.5 border-l border-line bg-surface-2/60 px-0.5">
+        <ToolbarButtons
+          fxMode={fxMode}
+          onToggleFx={onToggleFx}
+          upstreamSteps={upstreamSteps}
           contracts={contracts}
-          loading={contractsLoading}
-          onOpen={onWantContracts}
+          contractsLoading={contractsLoading}
+          onWantContracts={onWantContracts}
+          onPick={insertRef}
+          iconOnly
+        />
+      </div>
+    ) : null;
+
+  const bottomToolbar =
+    toolbarPlacement === 'bottom' ? (
+      <div
+        className={cn(
+          'flex items-center gap-1 border-t border-line bg-surface-2/60 px-1.5',
+          compact ? 'py-0.5' : 'py-1',
+        )}
+      >
+        <ToolbarButtons
+          fxMode={fxMode}
+          onToggleFx={onToggleFx}
+          upstreamSteps={upstreamSteps}
+          contracts={contracts}
+          contractsLoading={contractsLoading}
+          onWantContracts={onWantContracts}
           onPick={insertRef}
         />
       </div>
+    ) : null;
+
+  return (
+    <div className={cn('flex flex-col', compact ? 'gap-1' : 'gap-1.5')}>
+      {/* Rich params: value on top, toolbar docked below (design mock 1a).
+       *  Table-like rows: value + optional inline-end icons, one line tall. */}
+      <div
+        className={cn(
+          'overflow-hidden rounded-btn border border-line-2 bg-surface transition-[border-color,box-shadow] focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--focus-ring)]',
+          toolbarPlacement === 'inline-end' && 'flex min-w-0 items-stretch',
+        )}
+        onFocus={() => setFocused(true)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setFocused(false);
+          }
+        }}
+      >
+        <div
+          className={cn(
+            'min-w-0 overflow-y-auto',
+            toolbarPlacement === 'inline-end' ? 'flex-1' : 'w-full',
+            compact ? 'max-h-[72px] min-h-[34px]' : 'max-h-[112px] min-h-[72px]',
+          )}
+        >
+          {fxMode ? (
+            <Textarea
+              ref={textareaRef}
+              rows={compact ? 1 : 3}
+              className={cn(
+                'resize-none border-0 bg-transparent font-mono text-sm leading-relaxed shadow-none focus:border-transparent focus:shadow-none focus:outline-none',
+                compact ? 'min-h-[34px] py-2' : 'min-h-[72px]',
+              )}
+              aria-label={ariaLabel}
+              spellCheck={false}
+              value={text}
+              onChange={(event) => onChange(event.target.value)}
+            />
+          ) : (
+            <PillInput
+              ref={pillRef}
+              value={text}
+              onChange={onChange}
+              ariaLabel={ariaLabel}
+              nodeNames={nodeNames}
+              lookup={lookup}
+              bare
+              compact={compact}
+              multiline={!compact}
+            />
+          )}
+        </div>
+        {inlineToolbar}
+        {bottomToolbar}
+      </div>
       {hint && <p className="text-sm text-warn-ink">{hint}</p>}
-      {fxMode && upstreamNames.length > 0 && (
+      {!compact && fxMode && upstreamNames.length > 0 && (
         <p className="text-sm text-ink-3">
           Insert data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
           {upstreamNames.join(' · ')}
         </p>
       )}
     </div>
+  );
+}
+
+function ToolbarButtons({
+  fxMode,
+  onToggleFx,
+  upstreamSteps,
+  contracts,
+  contractsLoading,
+  onWantContracts,
+  onPick,
+  iconOnly = false,
+}: {
+  fxMode: boolean;
+  onToggleFx: () => void;
+  upstreamSteps: UpstreamRef[];
+  contracts: Record<string, StepContract | undefined>;
+  contractsLoading: boolean;
+  onWantContracts?: () => void;
+  onPick: (nodeId: string, expression: string) => void;
+  iconOnly?: boolean;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        aria-pressed={fxMode}
+        aria-label="Edit as expression"
+        title="Edit as expression"
+        onClick={onToggleFx}
+        className={cn(
+          'touch-target rounded-sm font-mono text-xs font-semibold italic',
+          iconOnly ? 'flex size-7 items-center justify-center' : 'px-2 py-1',
+          fxMode ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2',
+        )}
+      >
+        ƒx
+      </button>
+      {upstreamSteps.length > 0 || !iconOnly ? (
+        <InsertDataMenu
+          steps={upstreamSteps}
+          contracts={contracts}
+          loading={contractsLoading}
+          onOpen={onWantContracts}
+          onPick={onPick}
+          bare
+          iconOnly={iconOnly}
+        />
+      ) : null}
+    </>
   );
 }

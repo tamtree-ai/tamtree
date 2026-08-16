@@ -48,6 +48,9 @@ const buttonVariants = cva(
         ghost: 'btn-emboss-quiet text-ink-2 hover:bg-surface-2 hover:text-ink',
         danger:
           'btn-emboss-danger border-line-2 bg-surface text-danger-ink hover:border-danger hover:bg-danger-soft',
+        /** Outlined run affordance in the step panel header — brand ink on white,
+         *  not a filled primary. One per panel, always beside duplicate/delete. */
+        run: 'btn-emboss-neutral border-brand-soft-2 bg-surface font-extrabold text-brand-ink hover:border-brand-soft-2 hover:bg-brand-soft',
         icon: 'btn-emboss-quiet h-[34px] w-[34px] p-0 text-ink-2 hover:bg-surface-2 hover:text-ink',
         accent:
           'btn-emboss-quiet rounded-full bg-brand-soft text-brand-ink hover:bg-brand-soft-2',

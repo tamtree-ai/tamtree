@@ -43,9 +43,9 @@ export const TILE_ICON_SIZE = 44;
  *  it. Its own three constants rather than a scale factor on the canvas ones —
  *  a radius is not a linear function of a size (18px on 72 is a squircle; 18px
  *  on 56 is a lozenge), and the two are free to be judged separately. */
-export const PANEL_TILE_SIZE = 56;
-export const PANEL_TILE_RADIUS = 14;
-export const PANEL_TILE_ICON_SIZE = 32;
+export const PANEL_TILE_SIZE = 42;
+export const PANEL_TILE_RADIUS = 12;
+export const PANEL_TILE_ICON_SIZE = 25;
 
 /** Horizontal room one step occupies. Wider than the tile because the *pill*
  *  below it is what's widest — space two tiles a tile's width apart and their

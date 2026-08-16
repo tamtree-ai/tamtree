@@ -1,8 +1,18 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { JsonControl } from './paramFields';
+import { JsonControl, SelectControl } from './paramFields';
 import type { ParamField } from '../../editor/types';
+
+function renderSelect(field: ParamField, value: unknown, onChange = vi.fn()) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <SelectControl field={field} value={value} onChange={onChange} />
+    </QueryClientProvider>,
+  );
+}
 
 const FIELD: ParamField = { name: 'body', label: 'Body', type: 'json', default: {} };
 
@@ -11,6 +21,22 @@ function renderControl(value: unknown, onChange = vi.fn()) {
   const textarea = () => utils.container.querySelector('textarea') as HTMLTextAreaElement;
   return { ...utils, onChange, textarea };
 }
+
+describe('SelectControl empty option values', () => {
+  it('shows the default label instead of the placeholder when value is empty', () => {
+    const field: ParamField = {
+      name: 'model_tier',
+      label: 'Model tier',
+      type: 'options',
+      options: [
+        { value: '', label: 'Default' },
+        { value: 'fast', label: 'Fast' },
+      ],
+    };
+    renderSelect(field, '');
+    expect(screen.getByRole('combobox', { name: 'Model tier' })).toHaveTextContent('Default');
+  });
+});
 
 describe('JsonControl (R3-F-013)', () => {
   it('resyncs from a value-prop change while unfocused', () => {

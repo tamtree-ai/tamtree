@@ -24,6 +24,8 @@ import { useState } from 'react';
 import { Table, TableFrame, Td, Th, Tr } from '../components/ui';
 import { getNodeOutput } from '../lib/flows';
 import { cn } from '../lib/utils';
+import type { RowType } from './schema-rows';
+import { TYPE_META, TypeGlyph } from './schema-types';
 import type { NodeRunState } from './run';
 import type { PinnedItem } from './types';
 
@@ -98,7 +100,15 @@ export function NodeOutputPreview({ nodeId, runId, state, pinnedItems }: NodeOut
 
       {items.length > 0 &&
         (view === 'table' ? (
-          <OutputTable items={items} />
+          // A single record reads as a list of its fields — the "how many,
+          // what fields" question a table answers has only one answer to
+          // give. A table earns its keep once there is more than one row to
+          // compare.
+          items.length === 1 ? (
+            <OutputFieldList item={items[0]} />
+          ) : (
+            <OutputTable items={items} />
+          )
         ) : (
           <pre className="max-h-[420px] overflow-auto rounded-btn bg-surface-2 p-2 font-mono text-xs leading-relaxed text-ink">
             {JSON.stringify(
@@ -158,6 +168,138 @@ function OutputTable({ items }: { items: PinnedItem[] }) {
         </tbody>
       </Table>
     </TableFrame>
+  );
+}
+
+/** A single record as a readable field list — glyph, name, value — in the
+ *  same compact shape as the schema builder's field rows. */
+function OutputFieldList({ item }: { item: PinnedItem }) {
+  const fields = Object.entries(item.json ?? {});
+  if (fields.length === 0) {
+    return <p className="text-sm text-ink-3">This item has no fields on it.</p>;
+  }
+  return (
+    <ul className="divide-y divide-line overflow-hidden rounded-btn border border-line">
+      {fields.map(([key, value]) => (
+        <OutputFieldRow key={key} name={key} value={value} />
+      ))}
+    </ul>
+  );
+}
+
+function OutputFieldRow({ name, value }: { name: string; value: unknown }) {
+  const type = valueRowType(value);
+  const typeLabel = valueTypeLabel(value, type);
+  const inline = isInlineValue(value);
+
+  return (
+    <li
+      className={cn(
+        'flex min-w-0 gap-1.5 px-3 py-1.5',
+        inline ? 'items-center' : 'items-start',
+      )}
+    >
+      <span title={typeLabel} className={cn('shrink-0', !inline && 'mt-0.5')}>
+        <TypeGlyph type={type} compact accent />
+      </span>
+      {inline ? (
+        <>
+          <code className="shrink-0 font-mono text-sm text-ink">{name}</code>
+          <div className="min-w-0 flex-1">
+            <FieldValue value={value} inline />
+          </div>
+        </>
+      ) : (
+        <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+          <code className="font-mono text-sm text-ink">{name}</code>
+          <FieldValue value={value} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Map a runtime JSON value to the schema builder's type vocabulary. */
+function valueRowType(value: unknown): RowType {
+  if (value === null) return 'any';
+  if (Array.isArray(value)) return 'array';
+  if (typeof value === 'object') return 'object';
+  if (typeof value === 'boolean') return 'boolean';
+  if (typeof value === 'number') return Number.isInteger(value) ? 'integer' : 'number';
+  if (typeof value === 'string') return 'string';
+  return 'any';
+}
+
+function valueTypeLabel(value: unknown, type: RowType): string {
+  if (value === null) return 'null';
+  if (value === undefined) return 'empty';
+  return TYPE_META[type].label;
+}
+
+function isInlineValue(value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (typeof value === 'boolean' || typeof value === 'number') return true;
+  if (typeof value === 'string') return value.length <= LONG_TEXT_THRESHOLD;
+  return false;
+}
+
+/** Long text past this length collapses behind "Expand" — a system prompt or
+ *  a document body is a paragraph, not a value to scan inline. */
+const LONG_TEXT_THRESHOLD = 240;
+
+function FieldValue({ value, inline = false }: { value: unknown; inline?: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (value === undefined) {
+    return <span className="text-sm text-ink-3 italic">empty</span>;
+  }
+  if (value === null) {
+    return <span className="font-mono text-sm text-brand">null</span>;
+  }
+  if (typeof value === 'boolean') {
+    return (
+      <span className={cn('font-mono text-sm font-semibold', value ? 'text-good-ink' : 'text-ink-3')}>
+        {String(value)}
+      </span>
+    );
+  }
+  if (typeof value === 'number') {
+    return <span className="font-mono text-sm text-brand-ink">{value}</span>;
+  }
+  if (typeof value === 'string') {
+    const long = value.length > LONG_TEXT_THRESHOLD;
+    if (inline && !long) {
+      return <span className="truncate font-mono text-sm text-ink">{value || 'empty'}</span>;
+    }
+    return (
+      <div className="flex flex-col items-start gap-1">
+        <span
+          className={cn(
+            'font-mono text-sm break-all text-ink',
+            long && !expanded && 'line-clamp-2',
+          )}
+        >
+          {value}
+        </span>
+        {long && (
+          <button
+            type="button"
+            className="text-xs font-semibold text-brand-ink hover:underline"
+            onClick={() => setExpanded((e) => !e)}
+          >
+            {expanded ? 'Collapse' : 'Expand'}
+          </button>
+        )}
+      </div>
+    );
+  }
+  // Object or array: nested JSON, not a nested list — a second field-list
+  // recursion for the rare deeply-nested output isn't worth the depth it adds
+  // to a preview whose job is "what shape came out", not "browse it here".
+  return (
+    <pre className="max-h-[160px] w-full overflow-auto rounded-sm bg-surface-2 px-2 py-1.5 font-mono text-xs leading-relaxed text-ink">
+      {JSON.stringify(value, null, 2)}
+    </pre>
   );
 }
 

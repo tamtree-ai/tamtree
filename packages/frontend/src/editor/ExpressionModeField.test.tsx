@@ -50,6 +50,7 @@ function renderField(props: Partial<Parameters<typeof ExpressionModeField>[0]> =
         value={MIXED}
         onChange={onChange}
         fxMode={false}
+        onToggleFx={vi.fn()}
         upstreamNames={[]}
         {...props}
       />
@@ -92,6 +93,16 @@ describe('ExpressionModeField', () => {
     fireEvent.click(screen.getByRole('button', { name: /Insert data/i }));
     fireEvent.click(screen.getByRole('button', { name: /greeting/ }));
     expect(onChange).toHaveBeenCalledWith('A{{ $node("n1").json["greeting"] }}B');
+  });
+
+  it('inline-end toolbar stays visible when the value already maps upstream data', () => {
+    renderField({
+      toolbarPlacement: 'inline-end',
+      toolbarReveal: 'focus',
+      value: '{{ $node("n1").json["x"] }}',
+      nodeNames: { n1: 'Trigger' },
+    });
+    expect(screen.getByRole('button', { name: /edit as expression/i })).toBeVisible();
   });
 
   it('5. whitespace-only and empty values are untouched by rendering in either mode', () => {

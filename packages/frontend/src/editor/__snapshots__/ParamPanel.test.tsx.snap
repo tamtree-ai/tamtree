@@ -6,69 +6,70 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -112,14 +113,14 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -139,37 +140,45 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >
       <div
-        class="flex items-start justify-between gap-3"
+        class="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
       >
-        <div>
-          <label
-            class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
-          >
-            Enabled
-          </label>
-        </div>
         <div
-          class="pt-0.5"
+          class="flex items-center justify-between gap-3.5 px-3.5 py-[11px]"
         >
-          <button
-            aria-checked="true"
-            aria-label="Enabled"
-            class="peer inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-[180ms] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-45 data-[state=checked]:bg-brand data-[state=unchecked]:bg-line-strong"
-            data-state="checked"
-            role="switch"
-            type="button"
-            value="on"
+          <div
+            class="min-w-0 flex flex-col gap-0.5"
           >
             <span
-              class="pointer-events-none block size-4 translate-x-[2px] rounded-full bg-surface transition-transform duration-[180ms] data-[state=checked]:translate-x-[18px]"
-              data-state="checked"
-            />
-          </button>
+              class="text-sm font-bold text-ink"
+            >
+              Enabled
+            </span>
+          </div>
+          <div
+            class="shrink-0"
+          >
+            <div>
+              <button
+                aria-checked="true"
+                aria-label="Enabled"
+                class="peer inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border border-transparent transition-colors duration-[180ms] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-45 data-[state=checked]:bg-brand data-[state=unchecked]:bg-line-strong"
+                data-state="checked"
+                role="switch"
+                type="button"
+                value="on"
+              >
+                <span
+                  class="pointer-events-none block size-4 translate-x-[2px] rounded-full bg-surface transition-transform duration-[180ms] data-[state=checked]:translate-x-[18px]"
+                  data-state="checked"
+                />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -183,69 +192,70 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -289,14 +299,14 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -316,7 +326,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -328,72 +338,74 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
         >
           Code
         </label>
-        <div
-          data-testid="code-editor"
-        >
+        <div>
           <div
-            class="cm-editor ͼ1 ͼ2 ͼ4 ͼ10"
+            data-testid="code-editor"
           >
             <div
-              aria-live="polite"
-              class="cm-announced"
-            />
-            <div
-              class="cm-scroller"
-              tabindex="-1"
+              class="cm-editor ͼ1 ͼ2 ͼ4 ͼ10"
             >
               <div
-                aria-hidden="true"
-                class="cm-gutters cm-gutters-before"
-                style="min-height: 14px; position: sticky;"
-              >
-                <div
-                  class="cm-gutter cm-lineNumbers"
-                >
-                  <div
-                    class="cm-gutterElement"
-                    style="height: 0px; visibility: hidden; pointer-events: none;"
-                  >
-                    9
-                  </div>
-                  <div
-                    class="cm-gutterElement cm-activeLineGutter"
-                    style="height: 14px;"
-                  >
-                    1
-                  </div>
-                </div>
-              </div>
-              <div
-                aria-autocomplete="list"
-                aria-multiline="true"
-                autocapitalize="off"
-                autocorrect="off"
-                class="cm-content cm-lineWrapping"
-                contenteditable="true"
-                data-language="python"
-                role="textbox"
-                spellcheck="false"
-                style="tab-size: 2;"
-                translate="no"
-                writingsuggestions="false"
-              >
-                <div
-                  class="cm-line cm-activeLine"
-                >
-                  <br />
-                </div>
-              </div>
-              <div
-                aria-hidden="true"
-                class="cm-layer cm-layer-above cm-cursorLayer"
-                style="z-index: 150; animation-duration: 1200ms;"
+                aria-live="polite"
+                class="cm-announced"
               />
               <div
-                aria-hidden="true"
-                class="cm-layer cm-selectionLayer"
-                style="z-index: -2;"
-              />
+                class="cm-scroller"
+                tabindex="-1"
+              >
+                <div
+                  aria-hidden="true"
+                  class="cm-gutters cm-gutters-before"
+                  style="min-height: 14px; position: sticky;"
+                >
+                  <div
+                    class="cm-gutter cm-lineNumbers"
+                  >
+                    <div
+                      class="cm-gutterElement"
+                      style="height: 0px; visibility: hidden; pointer-events: none;"
+                    >
+                      9
+                    </div>
+                    <div
+                      class="cm-gutterElement cm-activeLineGutter"
+                      style="height: 14px;"
+                    >
+                      1
+                    </div>
+                  </div>
+                </div>
+                <div
+                  aria-autocomplete="list"
+                  aria-multiline="true"
+                  autocapitalize="off"
+                  autocorrect="off"
+                  class="cm-content cm-lineWrapping"
+                  contenteditable="true"
+                  data-language="python"
+                  role="textbox"
+                  spellcheck="false"
+                  style="tab-size: 2;"
+                  translate="no"
+                  writingsuggestions="false"
+                >
+                  <div
+                    class="cm-line cm-activeLine"
+                  >
+                    <br />
+                  </div>
+                </div>
+                <div
+                  aria-hidden="true"
+                  class="cm-layer cm-layer-above cm-cursorLayer"
+                  style="z-index: 150; animation-duration: 1200ms;"
+                />
+                <div
+                  aria-hidden="true"
+                  class="cm-layer cm-selectionLayer"
+                  style="z-index: -2;"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -409,69 +421,70 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -515,14 +528,14 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -542,7 +555,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -554,16 +567,18 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
         >
           Items
         </label>
-        <div
-          class="flex flex-col gap-1"
-        >
-          <textarea
-            class="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand pointer-coarse:min-h-11 font-mono text-sm leading-relaxed"
-            rows="5"
-            spellcheck="false"
+        <div>
+          <div
+            class="flex flex-col gap-1"
           >
-            []
-          </textarea>
+            <textarea
+              class="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand pointer-coarse:min-h-11 font-mono text-sm leading-relaxed"
+              rows="5"
+              spellcheck="false"
+            >
+              []
+            </textarea>
+          </div>
         </div>
       </div>
     </div>
@@ -577,69 +592,70 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -683,14 +699,14 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -710,7 +726,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -722,13 +738,392 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
         >
           Credential
         </label>
-        <div
-          class="flex flex-col gap-2"
+        <div>
+          <div
+            class="flex flex-col gap-2"
+          >
+            <button
+              aria-autocomplete="none"
+              aria-expanded="false"
+              aria-label="Credential"
+              class="flex w-full items-center justify-between gap-2 rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink transition-[border-color,box-shadow] hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--focus-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
+              data-placeholder=""
+              data-state="closed"
+              dir="ltr"
+              role="combobox"
+              type="button"
+            >
+              <span
+                style="pointer-events: none;"
+              >
+                Choose a credential
+              </span>
+              <svg
+                aria-hidden="true"
+                class="lucide lucide-chevron-down size-4 text-ink-3"
+                fill="none"
+                height="24"
+                stroke="currentColor"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                stroke-width="2"
+                viewBox="0 0 24 24"
+                width="24"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path
+                  d="m6 9 6 6 6-6"
+                />
+              </svg>
+            </button>
+            <p
+              class="text-sm text-ink-3"
+            >
+              Nothing saved for this yet. 
+              <a
+                class="font-semibold text-brand hover:underline"
+                data-discover="true"
+                href="/credentials"
+              >
+                Create new…
+              </a>
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+`;
+
+exports[`ParamPanel field rendering > renders the json field 1`] = `
+<div>
+  <aside
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
+  >
+    <header
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
+      style="background: var(--running-soft);"
+    >
+      <div
+        class="flex items-start gap-3"
+      >
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
+          <span
+            aria-hidden="true"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
+          >
+            ◇
+          </span>
+        </span>
+        <div
+          class="min-w-0 flex-1 pt-0.5"
+        >
+          <span
+            class="truncate text-base font-extrabold text-ink"
+          >
+            demo_1
+          </span>
+          <p
+            class="truncate text-xs text-ink-3"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
+        </div>
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
+        >
+          <span
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
+      </div>
+    </header>
+    <div
+      aria-label="Step panel sections"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
+      role="tablist"
+    >
+      <button
+        aria-controls="step-panel-configure"
+        aria-selected="true"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        id="step-tab-configure"
+        role="tab"
+        type="button"
+      >
+        <svg
+          aria-hidden="true"
+          class="lucide lucide-sliders-horizontal size-[15px]"
+          fill="none"
+          height="24"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          width="24"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M10 5H3"
+          />
+          <path
+            d="M12 19H3"
+          />
+          <path
+            d="M14 3v4"
+          />
+          <path
+            d="M16 17v4"
+          />
+          <path
+            d="M21 12h-9"
+          />
+          <path
+            d="M21 19h-5"
+          />
+          <path
+            d="M21 5h-7"
+          />
+          <path
+            d="M8 10v4"
+          />
+          <path
+            d="M8 12H3"
+          />
+        </svg>
+        Configure
+      </button>
+      <button
+        aria-controls="step-panel-test"
+        aria-selected="false"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        id="step-tab-test"
+        role="tab"
+        type="button"
+      >
+        <svg
+          aria-hidden="true"
+          class="lucide lucide-play size-[15px]"
+          fill="none"
+          height="24"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          width="24"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
+          />
+        </svg>
+        Test
+      </button>
+    </div>
+    <div
+      aria-labelledby="step-tab-configure"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
+      id="step-panel-configure"
+      role="tabpanel"
+    >
+      <div
+        class="flex flex-col gap-1.5"
+      >
+        <label
+          class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
+        >
+          Body
+        </label>
+        <div>
+          <div
+            class="flex flex-col gap-1"
+          >
+            <textarea
+              class="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand pointer-coarse:min-h-11 font-mono text-sm leading-relaxed"
+              rows="4"
+              spellcheck="false"
+            >
+              {}
+            </textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+`;
+
+exports[`ParamPanel field rendering > renders the load_options field 1`] = `
+<div>
+  <aside
+    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
+  >
+    <header
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
+      style="background: var(--running-soft);"
+    >
+      <div
+        class="flex items-start gap-3"
+      >
+        <span
+          aria-hidden="true"
+          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+        >
+          <span
+            aria-hidden="true"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
+          >
+            ◇
+          </span>
+        </span>
+        <div
+          class="min-w-0 flex-1 pt-0.5"
+        >
+          <span
+            class="truncate text-base font-extrabold text-ink"
+          >
+            demo_1
+          </span>
+          <p
+            class="truncate text-xs text-ink-3"
+            title="Demo Step"
+          >
+            Demo Step
+          </p>
+        </div>
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
+        >
+          <span
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
+      </div>
+    </header>
+    <div
+      aria-label="Step panel sections"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
+      role="tablist"
+    >
+      <button
+        aria-controls="step-panel-configure"
+        aria-selected="true"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
+        id="step-tab-configure"
+        role="tab"
+        type="button"
+      >
+        <svg
+          aria-hidden="true"
+          class="lucide lucide-sliders-horizontal size-[15px]"
+          fill="none"
+          height="24"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          width="24"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M10 5H3"
+          />
+          <path
+            d="M12 19H3"
+          />
+          <path
+            d="M14 3v4"
+          />
+          <path
+            d="M16 17v4"
+          />
+          <path
+            d="M21 12h-9"
+          />
+          <path
+            d="M21 19h-5"
+          />
+          <path
+            d="M21 5h-7"
+          />
+          <path
+            d="M8 10v4"
+          />
+          <path
+            d="M8 12H3"
+          />
+        </svg>
+        Configure
+      </button>
+      <button
+        aria-controls="step-panel-test"
+        aria-selected="false"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
+        id="step-tab-test"
+        role="tab"
+        type="button"
+      >
+        <svg
+          aria-hidden="true"
+          class="lucide lucide-play size-[15px]"
+          fill="none"
+          height="24"
+          stroke="currentColor"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          width="24"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <path
+            d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
+          />
+        </svg>
+        Test
+      </button>
+    </div>
+    <div
+      aria-labelledby="step-tab-configure"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
+      id="step-panel-configure"
+      role="tabpanel"
+    >
+      <div
+        class="flex flex-col gap-1.5"
+      >
+        <label
+          class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
+        >
+          Channel
+        </label>
+        <div>
           <button
             aria-autocomplete="none"
             aria-expanded="false"
-            aria-label="Credential"
+            aria-label="Channel"
             class="flex w-full items-center justify-between gap-2 rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink transition-[border-color,box-shadow] hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--focus-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
             data-placeholder=""
             data-state="closed"
@@ -739,7 +1134,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
             <span
               style="pointer-events: none;"
             >
-              Choose a credential
+              Loading choices…
             </span>
             <svg
               aria-hidden="true"
@@ -759,378 +1154,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
               />
             </svg>
           </button>
-          <p
-            class="text-sm text-ink-3"
-          >
-            Nothing saved for this yet. 
-            <a
-              class="font-semibold text-brand hover:underline"
-              data-discover="true"
-              href="/credentials"
-            >
-              Create new…
-            </a>
-          </p>
         </div>
-      </div>
-    </div>
-  </aside>
-</div>
-`;
-
-exports[`ParamPanel field rendering > renders the json field 1`] = `
-<div>
-  <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
-  >
-    <header
-      class="border-b border-line"
-      style="background: var(--running-soft);"
-    >
-      <div
-        class="flex items-center gap-3 px-4 py-3"
-      >
-        <span
-          aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
-        >
-          <span
-            aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
-          >
-            ◇
-          </span>
-        </span>
-        <div
-          class="min-w-0 flex-1"
-        >
-          <span
-            class="truncate text-base font-[650] text-ink"
-          >
-            demo_1
-          </span>
-          <p
-            class="truncate text-sm text-ink-2"
-            title="Demo Step"
-          >
-            Demo Step
-          </p>
-        </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
-        >
-          <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
-      </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
-    </header>
-    <div
-      aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
-      role="tablist"
-    >
-      <button
-        aria-controls="step-panel-configure"
-        aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
-        id="step-tab-configure"
-        role="tab"
-        type="button"
-      >
-        <svg
-          aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
-          fill="none"
-          height="24"
-          stroke="currentColor"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="2"
-          viewBox="0 0 24 24"
-          width="24"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M10 5H3"
-          />
-          <path
-            d="M12 19H3"
-          />
-          <path
-            d="M14 3v4"
-          />
-          <path
-            d="M16 17v4"
-          />
-          <path
-            d="M21 12h-9"
-          />
-          <path
-            d="M21 19h-5"
-          />
-          <path
-            d="M21 5h-7"
-          />
-          <path
-            d="M8 10v4"
-          />
-          <path
-            d="M8 12H3"
-          />
-        </svg>
-        Configure
-      </button>
-      <button
-        aria-controls="step-panel-test"
-        aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
-        id="step-tab-test"
-        role="tab"
-        type="button"
-      >
-        <svg
-          aria-hidden="true"
-          class="lucide lucide-play size-4"
-          fill="none"
-          height="24"
-          stroke="currentColor"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="2"
-          viewBox="0 0 24 24"
-          width="24"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
-          />
-        </svg>
-        Test
-      </button>
-    </div>
-    <div
-      aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
-      id="step-panel-configure"
-      role="tabpanel"
-    >
-      <div
-        class="flex flex-col gap-1.5"
-      >
-        <label
-          class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
-        >
-          Body
-        </label>
-        <div
-          class="flex flex-col gap-1"
-        >
-          <textarea
-            class="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand pointer-coarse:min-h-11 font-mono text-sm leading-relaxed"
-            rows="4"
-            spellcheck="false"
-          >
-            {}
-          </textarea>
-        </div>
-      </div>
-    </div>
-  </aside>
-</div>
-`;
-
-exports[`ParamPanel field rendering > renders the load_options field 1`] = `
-<div>
-  <aside
-    class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
-  >
-    <header
-      class="border-b border-line"
-      style="background: var(--running-soft);"
-    >
-      <div
-        class="flex items-center gap-3 px-4 py-3"
-      >
-        <span
-          aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
-        >
-          <span
-            aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
-          >
-            ◇
-          </span>
-        </span>
-        <div
-          class="min-w-0 flex-1"
-        >
-          <span
-            class="truncate text-base font-[650] text-ink"
-          >
-            demo_1
-          </span>
-          <p
-            class="truncate text-sm text-ink-2"
-            title="Demo Step"
-          >
-            Demo Step
-          </p>
-        </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
-        >
-          <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
-      </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
-    </header>
-    <div
-      aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
-      role="tablist"
-    >
-      <button
-        aria-controls="step-panel-configure"
-        aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
-        id="step-tab-configure"
-        role="tab"
-        type="button"
-      >
-        <svg
-          aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
-          fill="none"
-          height="24"
-          stroke="currentColor"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="2"
-          viewBox="0 0 24 24"
-          width="24"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M10 5H3"
-          />
-          <path
-            d="M12 19H3"
-          />
-          <path
-            d="M14 3v4"
-          />
-          <path
-            d="M16 17v4"
-          />
-          <path
-            d="M21 12h-9"
-          />
-          <path
-            d="M21 19h-5"
-          />
-          <path
-            d="M21 5h-7"
-          />
-          <path
-            d="M8 10v4"
-          />
-          <path
-            d="M8 12H3"
-          />
-        </svg>
-        Configure
-      </button>
-      <button
-        aria-controls="step-panel-test"
-        aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
-        id="step-tab-test"
-        role="tab"
-        type="button"
-      >
-        <svg
-          aria-hidden="true"
-          class="lucide lucide-play size-4"
-          fill="none"
-          height="24"
-          stroke="currentColor"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          stroke-width="2"
-          viewBox="0 0 24 24"
-          width="24"
-          xmlns="http://www.w3.org/2000/svg"
-        >
-          <path
-            d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"
-          />
-        </svg>
-        Test
-      </button>
-    </div>
-    <div
-      aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
-      id="step-panel-configure"
-      role="tabpanel"
-    >
-      <div
-        class="flex flex-col gap-1.5"
-      >
-        <label
-          class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
-        >
-          Channel
-        </label>
-        <button
-          aria-autocomplete="none"
-          aria-expanded="false"
-          aria-label="Channel"
-          class="flex w-full items-center justify-between gap-2 rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink transition-[border-color,box-shadow] hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--focus-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
-          data-placeholder=""
-          data-state="closed"
-          dir="ltr"
-          role="combobox"
-          type="button"
-        >
-          <span
-            style="pointer-events: none;"
-          >
-            Loading choices…
-          </span>
-          <svg
-            aria-hidden="true"
-            class="lucide lucide-chevron-down size-4 text-ink-3"
-            fill="none"
-            height="24"
-            stroke="currentColor"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-            width="24"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="m6 9 6 6 6-6"
-            />
-          </svg>
-        </button>
       </div>
     </div>
   </aside>
@@ -1143,69 +1167,70 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1249,14 +1274,14 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1276,7 +1301,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -1288,27 +1313,29 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
         >
           Tags
         </label>
-        <div
-          class="flex flex-col gap-1.5"
-        >
-          <label
-            class="touch-row flex cursor-pointer items-center gap-2 text-sm text-ink"
+        <div>
+          <div
+            class="flex flex-col gap-1.5"
           >
-            <input
-              class="accent-brand"
-              type="checkbox"
-            />
-            Alpha
-          </label>
-          <label
-            class="touch-row flex cursor-pointer items-center gap-2 text-sm text-ink"
-          >
-            <input
-              class="accent-brand"
-              type="checkbox"
-            />
-            Beta
-          </label>
+            <label
+              class="touch-row flex cursor-pointer items-center gap-2 text-sm text-ink"
+            >
+              <input
+                class="accent-brand"
+                type="checkbox"
+              />
+              Alpha
+            </label>
+            <label
+              class="touch-row flex cursor-pointer items-center gap-2 text-sm text-ink"
+            >
+              <input
+                class="accent-brand"
+                type="checkbox"
+              />
+              Beta
+            </label>
+          </div>
         </div>
       </div>
     </div>
@@ -1322,69 +1349,70 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1428,14 +1456,14 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1455,7 +1483,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -1482,69 +1510,70 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1588,14 +1617,14 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1615,23 +1644,37 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >
       <div
-        class="flex flex-col gap-1.5"
+        class="divide-y divide-line overflow-hidden rounded-lg border border-line bg-surface"
       >
-        <label
-          class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
+        <div
+          class="flex items-center justify-between gap-3.5 px-3.5 py-[11px]"
         >
-          Count
-        </label>
-        <input
-          class="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand pointer-coarse:min-h-11"
-          type="number"
-          value="3"
-        />
+          <div
+            class="min-w-0 flex flex-col gap-0.5"
+          >
+            <span
+              class="text-sm font-bold text-ink"
+            >
+              Count
+            </span>
+          </div>
+          <div
+            class="shrink-0"
+          >
+            <div>
+              <input
+                class="rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand pointer-coarse:min-h-11 h-[34px] w-14 text-center text-sm font-bold"
+                type="number"
+                value="3"
+              />
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   </aside>
@@ -1644,69 +1687,70 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1750,14 +1794,14 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1777,7 +1821,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >
@@ -1789,40 +1833,42 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
         >
           Method
         </label>
-        <button
-          aria-autocomplete="none"
-          aria-expanded="false"
-          aria-label="Method"
-          class="flex w-full items-center justify-between gap-2 rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink transition-[border-color,box-shadow] hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--focus-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
-          data-placeholder=""
-          data-state="closed"
-          dir="ltr"
-          role="combobox"
-          type="button"
-        >
-          <span
-            style="pointer-events: none;"
+        <div>
+          <button
+            aria-autocomplete="none"
+            aria-expanded="false"
+            aria-label="Method"
+            class="flex w-full items-center justify-between gap-2 rounded-sm border border-line-2 bg-surface px-2.5 py-[7px] text-base text-ink transition-[border-color,box-shadow] hover:border-line-strong focus:border-focus focus:shadow-[0_0_0_3px_var(--focus-ring)] focus:outline-none disabled:bg-surface-2 disabled:text-ink-3 disabled:cursor-not-allowed data-[placeholder]:text-ink-3"
+            data-placeholder=""
+            data-state="closed"
+            dir="ltr"
+            role="combobox"
+            type="button"
           >
-            Choose method
-          </span>
-          <svg
-            aria-hidden="true"
-            class="lucide lucide-chevron-down size-4 text-ink-3"
-            fill="none"
-            height="24"
-            stroke="currentColor"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-            width="24"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="m6 9 6 6 6-6"
-            />
-          </svg>
-        </button>
+            <span
+              style="pointer-events: none;"
+            >
+              Choose method
+            </span>
+            <svg
+              aria-hidden="true"
+              class="lucide lucide-chevron-down size-4 text-ink-3"
+              fill="none"
+              height="24"
+              stroke="currentColor"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              width="24"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="m6 9 6 6 6-6"
+              />
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
   </aside>
@@ -1835,69 +1881,70 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1941,14 +1988,14 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -1968,58 +2015,66 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >
       <div
         class="flex flex-col gap-1.5"
       >
-        <div
-          class="flex items-center justify-between gap-2"
+        <label
+          class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
         >
-          <label
-            class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
-          >
-            Name
-          </label>
-          <button
-            aria-label="Edit as expression"
-            aria-pressed="false"
-            class="touch-target rounded-sm border px-[7px] py-[1px] font-mono text-xs font-semibold border-line-2 text-ink-3 hover:bg-surface-2"
-            title="Edit as expression"
-            type="button"
-          >
-            ƒx
-          </button>
-        </div>
-        <div
-          class="flex flex-col gap-1.5"
-        >
+          Name
+        </label>
+        <div>
           <div
-            aria-label="Name"
-            aria-multiline="false"
-            class="w-full rounded-btn border border-line-2 bg-surface px-[11px] py-[7px] text-sm text-ink placeholder:text-ink-3 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand pointer-coarse:min-h-11 whitespace-pre-wrap break-words caret-brand"
-            contenteditable="true"
-            role="textbox"
-            spellcheck="false"
-          />
-          <div>
-            <button
-              aria-expanded="false"
-              aria-haspopup="dialog"
-              class="touch-target inline-flex items-center gap-1 rounded-sm border border-line-2 bg-surface px-[8px] py-[3px] text-sm text-ink-2 hover:bg-surface-2"
-              data-state="closed"
-              type="button"
+            class="flex flex-col gap-1.5"
+          >
+            <div
+              class="overflow-hidden rounded-btn border border-line-2 bg-surface transition-[border-color,box-shadow] focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--focus-ring)]"
             >
-              <span
-                aria-hidden="true"
-                class="text-sm leading-none"
+              <div
+                class="min-w-0 overflow-y-auto w-full max-h-[112px] min-h-[72px]"
               >
-                ＋
-              </span>
-              Insert data
-            </button>
+                <div
+                  aria-label="Name"
+                  aria-multiline="true"
+                  class="w-full bg-transparent text-sm text-ink placeholder:text-ink-3 focus-visible:outline-none px-3 py-2.5 whitespace-pre-wrap break-words caret-brand min-h-[72px] leading-relaxed"
+                  contenteditable="true"
+                  role="textbox"
+                  spellcheck="false"
+                />
+              </div>
+              <div
+                class="flex items-center gap-1 border-t border-line bg-surface-2/60 px-1.5 py-1"
+              >
+                <button
+                  aria-label="Edit as expression"
+                  aria-pressed="false"
+                  class="touch-target rounded-sm font-mono text-xs font-semibold italic px-2 py-1 text-ink-2 hover:bg-surface-2"
+                  title="Edit as expression"
+                  type="button"
+                >
+                  ƒx
+                </button>
+                <button
+                  aria-expanded="false"
+                  aria-haspopup="dialog"
+                  class="touch-target inline-flex items-center justify-center rounded-sm text-ink-2 hover:bg-surface-2 gap-1 text-sm px-2 py-1 font-semibold"
+                  data-state="closed"
+                  type="button"
+                >
+                  <span
+                    aria-hidden="true"
+                    class="text-sm leading-none"
+                  >
+                    ＋
+                  </span>
+                  Insert data
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -2034,69 +2089,70 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
     class="flex h-full w-full flex-col overflow-hidden rounded-lg border border-line-2 bg-surface shadow-panel"
   >
     <header
-      class="border-b border-line"
+      class="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3"
       style="background: var(--running-soft);"
     >
       <div
-        class="flex items-center gap-3 px-4 py-3"
+        class="flex items-start gap-3"
       >
         <span
           aria-hidden="true"
           class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 56px; height: 56px; border-radius: 14px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent);"
+          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
-            style="font-size: 19.84px; line-height: 1; width: 32px; text-align: center;"
+            style="font-size: 15.5px; line-height: 1; width: 25px; text-align: center;"
           >
             ◇
           </span>
         </span>
         <div
-          class="min-w-0 flex-1"
+          class="min-w-0 flex-1 pt-0.5"
         >
           <span
-            class="truncate text-base font-[650] text-ink"
+            class="truncate text-base font-extrabold text-ink"
           >
             demo_1
           </span>
           <p
-            class="truncate text-sm text-ink-2"
+            class="truncate text-xs text-ink-3"
             title="Demo Step"
           >
             Demo Step
           </p>
         </div>
-        <span
-          class="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-xs font-semibold text-ink-3"
+        <div
+          class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            aria-hidden="true"
-            class="size-1.5 shrink-0 rounded-full bg-ink-3"
-          />
-          Not run yet
-        </span>
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+          >
+            <span
+              aria-hidden="true"
+              class="size-[7px] shrink-0 rounded-full bg-ink-3"
+            />
+            Not run yet
+          </span>
+        </div>
       </div>
-      <div
-        class="flex items-center gap-1.5 px-4 py-3"
-      />
     </header>
     <div
       aria-label="Step panel sections"
-      class="flex shrink-0 items-center gap-1 border-b border-line px-4"
+      class="flex shrink-0 items-center gap-0.5 border-b border-line px-3.5"
       role="tablist"
     >
       <button
         aria-controls="step-panel-configure"
         aria-selected="true"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-brand text-brand-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-brand font-extrabold text-brand-ink"
         id="step-tab-configure"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-sliders-horizontal size-4"
+          class="lucide lucide-sliders-horizontal size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -2140,14 +2196,14 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
       <button
         aria-controls="step-panel-test"
         aria-selected="false"
-        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-[650] transition-colors duration-fast ease-standard border-transparent text-ink-3 hover:border-line-2 hover:text-ink"
+        class="touch-target -mb-px flex items-center gap-1.5 border-b-2 px-2.5 py-[11px] text-sm transition-colors duration-fast ease-standard border-transparent font-bold text-ink-3 hover:border-line-2 hover:text-ink"
         id="step-tab-test"
         role="tab"
         type="button"
       >
         <svg
           aria-hidden="true"
-          class="lucide lucide-play size-4"
+          class="lucide lucide-play size-[15px]"
           fill="none"
           height="24"
           stroke="currentColor"
@@ -2167,7 +2223,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
     </div>
     <div
       aria-labelledby="step-tab-configure"
-      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*+*]:border-t [&>*+*]:border-line [&>*+*]:pt-4"
+      class="@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4"
       id="step-panel-configure"
       role="tabpanel"
     >

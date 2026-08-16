@@ -55,7 +55,7 @@ describe('SchemaBuilder field cards (T3.16)', () => {
   it('renders a saved schema as typed rows, not JSON', () => {
     setup(CUSTOMER);
     expect(screen.getByLabelText('Field name email')).toHaveValue('email');
-    expect(screen.getByRole('button', { name: 'Type of email' })).toHaveTextContent('Text');
+    expect(screen.getByRole('button', { name: 'Type of email' })).toHaveAttribute('title', 'Text');
     expect(screen.getByLabelText('Example for email')).toHaveValue('ada@example.com');
     // Required renders as a tag at rest, not a checkbox under the thumb (D3).
     expect(screen.getByText('always')).toBeInTheDocument();

@@ -64,7 +64,7 @@
  */
 
 import { ChevronLeft, ExternalLink } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Children, cloneElement, isValidElement, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router';
 
 import { docsUrl } from '../../lib/docs';
@@ -229,6 +229,69 @@ const HERO_FOLD =
 const HERO_FOLD_OPEN = 'grid-rows-[1fr] opacity-100';
 const HERO_FOLD_SHUT = 'grid-rows-[0fr] opacity-0';
 
+/**
+ * The title's initial, brand-coloured and one notch larger.
+ *
+ * `::first-letter` is the obvious way to draw this and it does not reach far
+ * enough. A detail hero passes `title` as an element — an `IdentityTile` beside
+ * the record's name, laid out with flex — and the pseudo-element applies to
+ * neither a flex container nor the text inside one, so it styled every listing
+ * and silently skipped every detail page. Splitting in the tree reaches both:
+ * the first string in the title, at whatever depth it sits, hands its first
+ * character to a span.
+ *
+ * Only that first string, and only its first non-space character. The walk
+ * descends through `children` alone, never into what a child component
+ * renders — which is what keeps an `IdentityTile`'s own initials out of it, and
+ * why the cap lands on the record's name and not on the avatar beside it.
+ *
+ * Both halves stay inline, so the `<h1>`'s accessible name is still one
+ * unbroken string: "expense-desk", not "e xpense-desk".
+ *
+ * `1.15em` scales with whatever the title is currently set at, so the cap rides
+ * the 28px → 20px condense instead of fighting that font-size transition, and
+ * against `leading-tight` (1.25) it stays inside the line box — the hero pays
+ * no height for it. `--brand-ink` is brand-as-text; at this size it is far past
+ * the 3:1 that large text is held to.
+ */
+function withDropCap(title: ReactNode): ReactNode {
+  let capped = false;
+
+  const walk = (node: ReactNode): ReactNode => {
+    if (capped) return node;
+
+    if (typeof node === 'string') {
+      const at = node.search(/\S/);
+      if (at < 0) return node;
+      capped = true;
+      // The three pieces go back inside **one** span, and that wrapper is
+      // load-bearing: a detail hero lays its title out with `flex gap-3`, where
+      // every run of text is its own anonymous flex item — returning a bare
+      // fragment put 12px of gap between the cap and the rest of the name, so
+      // "expense-desk" read as "e xpense-desk". Wrapped, the whole title is one
+      // item again and the gap goes back to separating it from the tile.
+      return (
+        <span>
+          {node.slice(0, at)}
+          <span className="text-[1.15em] text-brand-ink">{node.charAt(at)}</span>
+          {node.slice(at + 1)}
+        </span>
+      );
+    }
+
+    if (Array.isArray(node)) return Children.map(node, walk);
+
+    if (isValidElement(node)) {
+      const children = (node.props as { children?: ReactNode }).children;
+      return children === undefined ? node : cloneElement(node, undefined, walk(children));
+    }
+
+    return node;
+  };
+
+  return walk(title);
+}
+
 export function PageHeader({
   back,
   eyebrow,
@@ -338,15 +401,26 @@ export function PageHeader({
             link's `aria-label` would be folded into the heading's own
             accessible name — "Back to Agents Refund assessor" — and the
             heading has one job, which is to say which record this is. */}
-        {/* `min-h` is the 34px button, and it is what `items-center` on the
-            header used to buy: condensed, a listing's title row is the bare
-            27.5px `<h1>` (no back control), and top-aligned against a 34px
-            cluster in symmetric padding it reads as sitting high in its own
-            bar. Centring the title inside a row the cluster's height puts it
-            back on the cluster's centre line without either of them being
-            positioned against the other. At rest the row is already taller than
-            this — a 28px/1.25 `<h1>` is 35px — so the floor never applies. */}
-        <div className="flex min-h-[34px] items-center gap-3">
+        {/* `min-h` is the action cluster's own height in each state — 40px
+            beside `lg` buttons, 34px beside `md` — and it is what `items-center`
+            on the header used to buy. Condensed, a listing's title row is the
+            bare 27.5px `<h1>` (no back control), and top-aligned against a
+            taller cluster in symmetric padding it reads as sitting high in its
+            own bar. Centring the title inside a row the cluster's height puts
+            it back on the cluster's centre line without either of them being
+            positioned against the other — which is what lets the header stay
+            `items-start` and the cluster stay still.
+
+            It transitions on the same curve as everything else that moves in
+            the collapse: the floor drops 40px → 34px in the frame `condensed`
+            flips, and a title that jumps 3px while the hero glides is the
+            original complaint in miniature. */}
+        <div
+          className={cn(
+            'flex items-center gap-3 transition-[min-height] duration-[var(--base)] [transition-timing-function:var(--ease)]',
+            condensed ? 'min-h-[34px]' : 'min-h-10',
+          )}
+        >
           {back && (
             <Link
               to={back.to}
@@ -366,7 +440,7 @@ export function PageHeader({
               condensed ? 'text-xl leading-snug' : 'text-2xl leading-tight',
             )}
           >
-            {title}
+            {withDropCap(title)}
           </h1>
         </div>
         {lede && (
@@ -405,7 +479,14 @@ export function PageHeader({
           </div>
         )}
       </div>
-      {actions && <PageActions>{actions}</PageActions>}
+      {/* `lg` at rest, `md` once condensed — the hero's own two states applied
+          to the cluster. The full hero is the top of a page with nothing above
+          it, and the primary there is the largest single affordance the page
+          has; the bar is chrome pinned over content the user is reading, and a
+          40px button in it takes back a fifth of what condensing just gave up.
+          The title steps down one notch at the same moment and for the same
+          reason, so the two stay in proportion to each other in both states. */}
+      {actions && <PageActions size={condensed ? 'md' : 'lg'}>{actions}</PageActions>}
     </header>
   );
 }

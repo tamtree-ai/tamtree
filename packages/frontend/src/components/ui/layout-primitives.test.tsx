@@ -70,6 +70,41 @@ describe('PageHeader', () => {
     expect(heading.className).toContain('text-2xl');
   });
 
+  /* The initial is brand-coloured and one step larger. It is split in the tree
+     rather than drawn with `::first-letter`, so the thing to hold is that the
+     heading's accessible name comes through the split unbroken — both halves
+     are inline, so it is still one string and not "R efund Assistant". */
+  it('caps the title with a brand-coloured initial, and keeps the name whole', () => {
+    router(<PageHeader title="Refund Assistant" />);
+    const heading = screen.getByRole('heading', { level: 1, name: 'Refund Assistant' });
+    const cap = within(heading).getByText('R');
+    expect(cap.className).toContain('text-brand-ink');
+    expect(cap.className).toContain('text-[1.15em]');
+    expect(heading.textContent).toBe('Refund Assistant');
+  });
+
+  /* A detail hero passes an element, not a string: an `IdentityTile` beside the
+     record's name. The cap belongs to the name, and the walk gets there by
+     descending through `children` only — a tile renders its own initials, so
+     nothing the walk can see belongs to it. */
+  it('caps the record name, not the identity tile beside it', () => {
+    const Tile = () => <span data-testid="tile">EX</span>;
+    router(
+      <PageHeader
+        title={
+          <span className="flex items-center gap-3">
+            <Tile />
+            expense-desk
+          </span>
+        }
+      />,
+    );
+    const heading = screen.getByRole('heading', { level: 1 });
+    expect(screen.getByTestId('tile').textContent).toBe('EX');
+    expect(within(heading).getByText('e').className).toContain('text-brand-ink');
+    expect(heading.textContent).toBe('EXexpense-desk');
+  });
+
   /* One implementation of the cluster, not two: the in-page hero and the shell
      header's action slot both go through `PageActions`, so they cannot drift
      apart in gap or alignment. */

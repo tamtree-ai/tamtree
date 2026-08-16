@@ -353,7 +353,7 @@ describe('run detail usage and timeline', () => {
     // `closest('header')` rather than the nearest div — the hero's title now
     // sits in a row of its own alongside the back control, and the nearest div
     // is that row rather than the column holding the eyebrow.
-    const header = screen.getByText('Support Assistant').closest('header');
+    const header = screen.getByRole('heading', { name: 'Support Assistant' }).closest('header');
     expect(header?.textContent).toContain('Succeeded');
     expect(header?.textContent).toContain('Blocked');
   });
@@ -362,7 +362,7 @@ describe('run detail usage and timeline', () => {
     stubApi(baseRoutes());
     mount();
 
-    await screen.findByText('Support Assistant');
+    await screen.findByRole('heading', { name: 'Support Assistant' });
     expect(screen.queryByText('Clean')).toBeNull();
     expect(screen.queryByText('Blocked')).toBeNull();
   });
@@ -497,7 +497,7 @@ describe('RunDetailPage', () => {
     stubApi(baseRoutes());
     mount();
 
-    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
     expect(await screen.findByText('1 · Manual trigger')).toBeTruthy();
     expect(screen.getByText('2 · Set Fields')).toBeTruthy();
     expect(screen.getAllByText('0.0 s').length).toBeGreaterThanOrEqual(2); // 12 ms + 34 ms rows
@@ -529,7 +529,7 @@ describe('RunDetailPage', () => {
     );
     mount();
 
-    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
     expect(screen.queryByText('What this run produced.')).toBeNull();
   });
 
@@ -819,7 +819,7 @@ describe('RunDetailPage', () => {
     );
     mount();
 
-    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
     expect(screen.queryByTestId('run-failure-banner')).toBeNull();
   });
 
@@ -853,7 +853,7 @@ describe('RunDetailPage', () => {
     stubApi(baseRoutes());
     mount();
 
-    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
     expect(screen.queryByRole('link', { name: /Open in/ })).toBeNull();
     expect(screen.queryByText(/no stub for|not_found/)).toBeNull();
   });
@@ -912,7 +912,7 @@ describe('stopping a run', () => {
     stubApi(baseRoutes());
     mount();
 
-    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Stop run' })).toBeNull();
   });
 
@@ -1055,7 +1055,7 @@ describe('the approval banner', () => {
     stubApi(baseRoutes());
     mount();
 
-    expect(await screen.findByText('Support Assistant')).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
   });
 

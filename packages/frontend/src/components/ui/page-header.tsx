@@ -246,14 +246,16 @@ export function PageHeader({
     <header
       ref={ref}
       className={cn(
-        'flex flex-wrap justify-between gap-x-6 gap-y-4',
-        // At rest the hero is tall and the cluster belongs on the title line,
-        // level with it — `items-center` there would float the buttons down
-        // beside the lede. Condensed it is one row, and a title shorter than
-        // the cluster (a listing has no back control, so its row is the bare
-        // 27.5px `<h1>` against a 34px button) would otherwise sit visibly high
-        // in a bar whose padding is symmetric.
-        condensed ? 'items-center' : 'items-start',
+        // `items-start` in **both** states, and it has to be: the cluster is
+        // the one part of the hero that must not move while the rest of it
+        // collapses. Alignment is not an animatable property, but the box it
+        // resolves against is — the left column's height runs 140px → 34px over
+        // `--base` — so switching to `items-center` on the same frame the fold
+        // starts recomputes the cluster's offset from a column that is still
+        // full height, drops it ~53px in one frame, and then glides it back up
+        // as the column shrinks. That is the jump. Held at the top edge it
+        // simply stays where it already is.
+        'flex flex-wrap items-start justify-between gap-x-6 gap-y-4',
         // The strip itself is painted by the bleed layer below, not by this
         // box: a hero is laid out inside a centred, capped wrapper, and the
         // band has to run the full width of the scroll column.
@@ -336,7 +338,15 @@ export function PageHeader({
             link's `aria-label` would be folded into the heading's own
             accessible name — "Back to Agents Refund assessor" — and the
             heading has one job, which is to say which record this is. */}
-        <div className="flex items-center gap-3">
+        {/* `min-h` is the 34px button, and it is what `items-center` on the
+            header used to buy: condensed, a listing's title row is the bare
+            27.5px `<h1>` (no back control), and top-aligned against a 34px
+            cluster in symmetric padding it reads as sitting high in its own
+            bar. Centring the title inside a row the cluster's height puts it
+            back on the cluster's centre line without either of them being
+            positioned against the other. At rest the row is already taller than
+            this — a 28px/1.25 `<h1>` is 35px — so the floor never applies. */}
+        <div className="flex min-h-[34px] items-center gap-3">
           {back && (
             <Link
               to={back.to}

@@ -322,8 +322,17 @@ LINKEDIN_TYPE = CredentialTypeSpec(
     fields=[
         CredentialFieldSpec(name="client_id", label="Client ID", secret=False),
         CredentialFieldSpec(name="client_secret", label="Client secret", secret=True),
-        CredentialFieldSpec(name="authorize_url", label="Authorize URL", secret=False),
-        CredentialFieldSpec(name="token_url", label="Token URL", secret=False),
+        # Fixed by the vendor, so the type answers for them (1.28.0 `default`)
+        # instead of every author retyping two URLs exactly.
+        CredentialFieldSpec(
+            name="authorize_url",
+            label="Authorize URL",
+            secret=False,
+            default="http://idp/authorize",
+        ),
+        CredentialFieldSpec(
+            name="token_url", label="Token URL", secret=False, default="http://idp/token"
+        ),
     ],
 )
 
@@ -564,3 +573,52 @@ async def test_stable_callback_rejects_unknown_state(
         params={"code": "mock-code", "state": "wrong-state"},
     )
     assert callback.status_code == 403, callback.text
+
+
+async def test_field_defaults_fill_blank_urls_on_create(
+    plugin_api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Test 6 — client id + secret is the whole form for a vendor-fixed type."""
+    client, _ = plugin_api
+    created = await client.post(
+        "/api/credentials",
+        json={
+            "name": "LinkedIn defaults",
+            "type": "linkedin_api",
+            "data": {"client_id": "client-1", "client_secret": "secret-1"},
+        },
+        headers=CSRF,
+    )
+    # Without the defaults this is a 422: both URL fields are required.
+    assert created.status_code == 201, created.text
+
+    authorize = await client.get(f"/api/credentials/{created.json()['id']}/authorize")
+    assert authorize.status_code == 302, authorize.text
+    assert authorize.headers["location"].startswith("http://idp/authorize?")
+    callback = await _bounce_to_callback(client, authorize)
+    assert callback.status_code == 302, callback.text
+
+
+async def test_field_defaults_never_overwrite_a_supplied_value(
+    plugin_api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Test 6b — a default answers for a blank field, it does not win over one."""
+    client, _ = plugin_api
+    created = await client.post(
+        "/api/credentials",
+        json={
+            "name": "LinkedIn tenant",
+            "type": "linkedin_api",
+            "data": {
+                "client_id": "client-1",
+                "client_secret": "secret-1",
+                "authorize_url": "http://idp/authorize?tenant=acme",
+            },
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+
+    authorize = await client.get(f"/api/credentials/{created.json()['id']}/authorize")
+    assert authorize.status_code == 302, authorize.text
+    assert parse_qs(urlparse(authorize.headers["location"]).query)["tenant"] == ["acme"]

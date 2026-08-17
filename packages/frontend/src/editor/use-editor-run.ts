@@ -60,6 +60,15 @@ export interface EditorRunController {
   clear: (options?: { replace?: boolean }) => void;
 }
 
+/** A run's id, shortened to something a person can read back over a desk. Runs
+ *  have no sequence number — the id is all there is — and the first six
+ *  characters of a uuid are enough to tell two of today's runs apart, which is
+ *  the only comparison anyone makes here. The full id is a copy away on the run
+ *  detail page. */
+export function shortRunId(runId: string): string {
+  return runId.replace(/-/g, '').slice(0, 6);
+}
+
 /** §6.2: `queued → running → (awaiting_human ↔ running) → succeeded | failed |
  *  cancelled`. Anything short of the last three is a run still going, which is
  *  the question the canvas asks when it decides whether an unreached step is

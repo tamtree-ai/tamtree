@@ -35,12 +35,21 @@ const TONE = {
 export function RunFailureBanner({
   failure,
   flowId,
+  runId,
   details,
   inputItems,
 }: {
   failure: RunFailure;
   /** Enables the "Open the step" link — omit where there is no canvas to open. */
   flowId?: string;
+  /**
+   * A5: the run this failure belongs to, threaded onto the "Open the step"
+   * link. Without it the link named the right *step* on a canvas painted from
+   * whatever had run most recently — so the step that failed in this run could
+   * be shown with a green ring from another one, inspector open on it. The one
+   * screen the link exists to produce was the one it could get wrong.
+   */
+  runId?: string;
   /**
    * D-E8: the operator's capture, when the deployment serves it. The decision
    * to show a traceback was made by whoever set `TAMTREE_SHOW_ERROR_DETAILS`;
@@ -87,7 +96,10 @@ export function RunFailureBanner({
         )}
         {flowId && failure.nodeId && (
           <Link
-            to={`/flows/${flowId}/edit?node=${encodeURIComponent(failure.nodeId)}`}
+            to={
+              `/flows/${flowId}/edit?node=${encodeURIComponent(failure.nodeId)}` +
+              (runId ? `&run=${encodeURIComponent(runId)}` : '')
+            }
             className="font-semibold text-brand hover:underline"
           >
             Open the step that failed

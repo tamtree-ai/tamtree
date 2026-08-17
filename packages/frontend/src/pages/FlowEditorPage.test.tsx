@@ -144,6 +144,30 @@ function stubApi(
       // fixture has to have one.
       if (url.endsWith('/test-run') && init?.method === 'POST')
         return json({ id: 'run-7', flow_id: current.id, status: 'running' }, 201);
+      /* A4/A6: the pinned run's record, which the toolbar chip names it from —
+         and which the guard checks belongs to this flow. `run-elsewhere` is
+         the one that does not, so a test can walk that path. */
+      const pinned = /\/api\/runs\/([\w-]+)$/.exec(url);
+      if (pinned) {
+        if (pinned[1] === 'run-missing') return json({ error: { code: 'not_found', message: 'gone' } }, 404);
+        return json({
+          id: pinned[1],
+          flow_id: pinned[1] === 'run-elsewhere' ? 'flow-99' : current.id,
+          flow_version: 0,
+          status: 'succeeded',
+          trigger_type: 'manual',
+          error: null,
+          created_at: '2026-07-18T00:00:00Z',
+          started_at: '2026-07-18T00:00:00Z',
+          completed_at: '2026-07-18T00:00:05Z',
+          flow_name: current.name,
+          step_count: 1,
+          tokens_in: 0,
+          tokens_out: 0,
+          total_cost_usd: 0,
+          trust_status: 'clean',
+        });
+      }
       if (url.endsWith('/api/conversations') && init?.method === 'POST')
         return json({ id: 'conv-1', flow_id: 'flow-1' }, 201);
       if (url.startsWith('/api/guardrails/judge-profile'))
@@ -350,6 +374,27 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
     renderAt('/flows/flow-1/edit?node=root_1');
     fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
     await waitFor(() => expect(search()).toBe('?node=root_1&run=run-7'));
+  });
+
+  /* A6 — never substitute. The failure mode this replaces is the whole bug in
+     miniature: a `?run=` that could not be honoured used to fall through to
+     "the flow's latest run", so a purged or mistyped link showed the reader
+     *a* run and let them believe it was the one they asked for. */
+  it('drops a run that no longer exists, and says so rather than showing another', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-missing');
+    expect(await screen.findByText('That run is no longer available.')).toBeInTheDocument();
+    await waitFor(() => expect(search()).toBe(''));
+    expect(screen.queryByRole('region', { name: 'Run' })).toBeNull();
+  });
+
+  it('drops a run belonging to another workflow, and names that as the reason', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-elsewhere');
+    expect(
+      await screen.findByText('That run belongs to a different workflow.'),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(search()).toBe(''));
   });
 
   it('honours a run handed in by a link, and never replaces it with another', async () => {

@@ -85,6 +85,8 @@ import {
   createFlow,
   deactivateFlow,
   getFlow,
+  getRun,
+  listRuns,
   publishFlow,
   startTestRun,
   updateFlow,
@@ -291,6 +293,23 @@ export function FlowEditorPage() {
   /* A1: which execution this editor is showing, from `?run=`. The canvas calls
      the same hook — there is no state to share, because the URL is the store. */
   const editorRun = useEditorRun(progress);
+  /* A4: what the toolbar chip needs to *name* the pinned run — its record, and
+     whether it is the flow's newest. Both sit on the very query keys the canvas
+     already reads (`RunDetailPage` owns the first), so mounting them here costs
+     no round trip: react-query hands both mounts the one cache entry. */
+  const pinnedRun = useQuery({
+    queryKey: ['run', editorRun.runId],
+    queryFn: () => getRun(editorRun.runId as string),
+    enabled: Boolean(editorRun.runId),
+    staleTime: 5 * 60_000,
+  });
+  const latestRun = useQuery({
+    queryKey: ['runs', id, 'latest'],
+    queryFn: () => listRuns({ flowId: id, limit: 1 }),
+    enabled: Boolean(id),
+    staleTime: 5 * 60_000,
+  });
+  const latestRunId = latestRun.data?.items[0]?.id ?? null;
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
@@ -683,12 +702,20 @@ export function FlowEditorPage() {
   /* Run state. Its own cluster because in focus mode it belongs with the
      actions on the right, and in the bar it belongs beside the identity — it is
      the answer to "what is this thing doing right now", which sits differently
-     in the two layouts. */
+     in the two layouts.
+
+     A4: it is also the editor's *attribution*. The drawer can be collapsed
+     while the canvas stays painted, so the drawer header cannot be the only
+     thing naming the run — which is why the chip now shows whenever a run is
+     pinned, not only when this session started one. */
   const runCluster = (
     <>
-      {(progress || run.isError) && (
+      {(progress || pinnedRun.data || run.isError) && (
         <RunChip
-          progress={progress}
+          progress={editorRun.live}
+          run={pinnedRun.data ?? null}
+          isLatest={Boolean(editorRun.runId) && editorRun.runId === latestRunId}
+          onClear={editorRun.runId ? () => editorRun.clear() : undefined}
           triggerError={run.isError ? runTriggerErrorMessage(run.error) : null}
         />
       )}

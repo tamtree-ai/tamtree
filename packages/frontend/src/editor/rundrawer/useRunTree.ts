@@ -273,11 +273,20 @@ export function useRunTree({
     expandTo(row.id);
   }, [selectedId, rowForStep, expandTo, parents]);
 
-  /* Auto-expand to failure: a failed run opens itself to the step that actually
-     threw, because the first thing anyone does with a failed run is look for
-     it, and a tree that makes them click three times to find what it already
-     knows is a tree that has answered nothing. Keyed on the failure's path, so
-     it fires once per failure rather than fighting a reader who collapses it. */
+  /* Auto-open on the failure: a failed run opens itself to the step that
+     actually threw, because the first thing anyone does with a failed run is
+     look for it, and a tree that makes them click three times to find what it
+     already knows is a tree that has answered nothing. Keyed on the failure's
+     path, so it fires once per failure rather than fighting a reader who
+     collapses it.
+
+     A9: it *focuses* the row too. Expanding alone only made the failure
+     visible — the detail pane went on answering about the run root, so a
+     reader who followed "open the step that failed" still had to click the row
+     the drawer had just scrolled into view for them. Same two lines
+     `revealFailure` uses (`setView('output')` because the pane is now
+     answering about a different row), and it stays once-per-failure, so it
+     cannot pull the focus back off a row someone chose afterwards. */
   const failure = useMemo(() => (root ? (deepestFailure(root) ?? null) : null), [root]);
   const failurePath = failure?.id;
   const revealedFailure = useRef<string | undefined>(undefined);
@@ -285,6 +294,8 @@ export function useRunTree({
     if (!failurePath || revealedFailure.current === failurePath) return;
     revealedFailure.current = failurePath;
     expandTo(failurePath);
+    setFocusPath(failurePath);
+    setView('output');
   }, [failurePath, expandTo]);
 
   /**

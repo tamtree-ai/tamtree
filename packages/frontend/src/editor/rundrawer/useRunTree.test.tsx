@@ -84,6 +84,39 @@ describe('useRunTree — jump to failure', () => {
     expect(result.current.revealFailure()).toBeNull();
   });
 
+  /* A9: opening a failed run lands *on* the failure, without a click.
+     `revealFailure` (below) is the way back after scrolling off; this is
+     arrival. Before it, a failed run auto-*expanded* to the row that threw and
+     then left the detail pane answering about the run root — so "open the step
+     that failed" delivered the reader to a tree scrolled to their answer, with
+     the pane showing something else. */
+  it('opens on the failure without being asked', async () => {
+    const { result } = mount([
+      step('fetch'),
+      step('enrich', { status: 'failed', error: { message: 'boom' } }),
+    ]);
+    await waitFor(() => expect(result.current.focused?.id).toBe('enrich'));
+    expect(result.current.view).toBe('output');
+  });
+
+  it('leaves a row the reader chose afterwards alone', async () => {
+    const { result } = mount([
+      step('fetch'),
+      step('enrich', { status: 'failed', error: { message: 'boom' } }),
+    ]);
+    await waitFor(() => expect(result.current.focused?.id).toBe('enrich'));
+
+    // Once per failure, not once per render: reading a different row must not
+    // be undone by the next poll of the same failed run.
+    const fetchRow = result.current.rows.find(
+      (row) => row.kind === 'node' && row.node.id === 'fetch',
+    );
+    act(() => result.current.select((fetchRow as { node: typeof result.current.root }).node!));
+    expect(result.current.focused?.id).toBe('fetch');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(result.current.focused?.id).toBe('fetch');
+  });
+
   it('focuses the step that actually threw and pans to its own tile', async () => {
     const { result } = mount([
       step('fetch'),

@@ -53,6 +53,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { Button, useToast } from '../components/ui';
+import { ApiError } from '../lib/api';
 import {
   createFlow,
   getFlow,
@@ -102,7 +103,7 @@ import {
 import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
-import { isRunInFlight, useEditorRun } from './use-editor-run';
+import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
   crewMemberGraph,
@@ -263,14 +264,6 @@ function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): 
  * time live in the header chip, which is where a number belongs; a second
  * numeric readout on the canvas would compete with the tiles.
  */
-/** A run's id, shortened to something a person can read back over a desk. Runs
- *  have no sequence number — the id is all there is — and the first six
- *  characters of a uuid are enough to tell two of today's runs apart, which is
- *  the only comparison anyone makes here. The full id is a copy away on the run
- *  detail page. */
-function shortRunId(runId: string): string {
-  return runId.replace(/-/g, '').slice(0, 6);
-}
 
 function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
   // Elapsed is not shown here, so this only needs to re-render when the run
@@ -1956,7 +1949,12 @@ function FlowCanvasInner({
      never touches border/edge state, only `data.lastRun`. One fetch per flow
      for the latest run id, then that run's steps; a flow with no runs makes
      the one request and stops — `getRunSteps` stays disabled with no run to
-     ask about, so an empty `items` never turns into a retry loop. */
+     ask about, so an empty `items` never turns into a retry loop.
+
+     The latest run is still read in build mode (nothing is pinned, and "what
+     did this do last time" is the honest thing for an idle tile to say) and to
+     tell the chip whether the pinned run is the newest one (A4). What it no
+     longer does is decide what the editor is *showing*. */
   const latestRun = useQuery({
     queryKey: ['runs', flowId, 'latest'],
     queryFn: () => listRuns({ flowId, limit: 1 }),
@@ -1964,12 +1962,6 @@ function FlowCanvasInner({
     staleTime: 5 * 60_000,
   });
   const latestRunId = latestRun.data?.items[0]?.id ?? null;
-  const latestRunSteps = useQuery({
-    queryKey: ['run-steps', latestRunId],
-    queryFn: () => getRunSteps(latestRunId as string),
-    enabled: Boolean(latestRunId),
-    staleTime: 5 * 60_000,
-  });
 
   /* The pinned run's own record — its status (is it still going?), and from A7
      on its `flow_version`. On the same `['run', id]` key `RunDetailPage` uses,
@@ -1986,6 +1978,38 @@ function FlowCanvasInner({
      applies; otherwise the record does. */
   const pinnedStatus = live?.status ?? pinnedRun.data?.status ?? null;
   const pinnedInFlight = isRunInFlight(pinnedStatus);
+
+  /* A7 — the canvas is the draft, and a pinned run may not be. `flow_version`
+     is 0 for a manual test (the draft is exactly what it ran, so there is
+     nothing to say) and the published version otherwise — which the canvas is
+     not showing, whatever else is true. Undefined means "no disagreement to
+     report", which is also the answer while the record is still loading. */
+  const ranOnVersion =
+    pinnedRun.data && pinnedRun.data.flow_version > 0 ? pinnedRun.data.flow_version : undefined;
+
+  /* A6 — never substitute. A `?run=` that cannot be honoured drops to build
+     mode and *says so*; it does not quietly fall through to some other run,
+     which is the whole behaviour this change exists to end. Two ways it can
+     happen, and they need different sentences: a run purged by retention
+     (`settings.retention_days`, 365 days by default) or a mistyped link 404s,
+     and a link pasted from a *different* workflow resolves to a run that is
+     not this flow's. Either way the param goes — `replace`, so Back does not
+     walk straight into the dead link again.
+
+     A run that fails to load for any other reason (offline, a 500) is left
+     alone: the id is not known to be wrong, and dropping it would lose the
+     reader's place over a transient fetch. */
+  useEffect(() => {
+    if (!pinnedRunId) return;
+    const notFound = pinnedRun.error instanceof ApiError && pinnedRun.error.status === 404;
+    const foreign = Boolean(pinnedRun.data && pinnedRun.data.flow_id !== flowId);
+    if (!notFound && !foreign) return;
+    editorRun.clear({ replace: true });
+    toast(
+      notFound ? 'That run is no longer available.' : 'That run belongs to a different workflow.',
+      'info',
+    );
+  }, [pinnedRunId, pinnedRun.error, pinnedRun.data, flowId, editorRun, toast]);
 
   /* `selectedId` / `selectNodeById` are handed in rather than mirrored: there
      is exactly one selection in this editor, and the tree reads and writes the
@@ -2075,6 +2099,20 @@ function FlowCanvasInner({
     prevRunStatus.current = status;
   }, [run?.status, queryClient, flowId]);
 
+  /* A8/D5: the pill follows the *pinned* run when there is one, and the flow's
+     latest only in build mode. It used to follow the latest run unconditionally
+     while the tile's border followed the drawer's — so one tile could carry run
+     A's border over run B's "ran 2m ago · 180ms", which is the same two-runs-on-
+     one-screen confusion at tile scale. Costs no extra request: pinned, this is
+     the very key `useRunTree` already fetched. */
+  const telemetryRunId = pinnedRunId ?? latestRunId;
+  const telemetrySteps = useQuery({
+    queryKey: ['run-steps', telemetryRunId],
+    queryFn: () => getRunSteps(telemetryRunId as string),
+    enabled: Boolean(telemetryRunId),
+    staleTime: 5 * 60_000,
+  });
+
   /* Keyed off the run's own steps, not the canvas's node list — so this stays
      in the same "derived from external data" shape as `lintByNode` below and
      never needs `nodes` as a dependency (which would feed back into the
@@ -2082,7 +2120,7 @@ function FlowCanvasInner({
      since, or a skipped branch — simply has no entry, and `lastRunTelemetry`
      already returns `null` for that case. */
   const lastRunByNode = useMemo(() => {
-    const steps = latestRunSteps.data?.items;
+    const steps = telemetrySteps.data?.items;
     if (!steps) return null;
     const now = Date.now();
     const byNode = new Map<string, ReturnType<typeof lastRunTelemetry>>();
@@ -2091,7 +2129,7 @@ function FlowCanvasInner({
       byNode.set(step.node_id, lastRunTelemetry(steps, step.node_id, now));
     }
     return byNode;
-  }, [latestRunSteps.data]);
+  }, [telemetrySteps.data]);
 
   useEffect(() => {
     if (!lastRunByNode) return;
@@ -3883,6 +3921,7 @@ function FlowCanvasInner({
           runFinished={runTree.context.runFinished}
           durationMs={runTree.context.runDurationMs}
           itemsOut={runTree.root?.itemsOut}
+          ranOnVersion={ranOnVersion}
         />
       }
       headerAccessory={

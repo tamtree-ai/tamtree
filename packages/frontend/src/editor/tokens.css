@@ -60,17 +60,24 @@
   --motion-easing-enter: cubic-bezier(0, 0, 0.2, 1);
   --motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
 
-  /* Edges — resting, traversed-by-a-run, and the hot/insert state.
-     W2.5: `--edge-w` moved to 2.5px, "Workflow Canvas 03"'s idle weight (the
-     colour stays the audited `--edge`/`--edge-done` pair — see `DataEdge.tsx`'s
-     header). `--edge-w-done` moved with it, 2.25px → 2.75px, to stay the
-     "heavier than idle, short of hot" step it was chosen to be — 2.25 sat
-     *below* the new 2.5px idle weight, which would have made a traversed edge
-     read thinner than a resting one. */
-  --edge: #c6ccd6;
+  /* Edges — resting, traversed-by-a-run, and the hot/insert state. All five
+     are `tamtreecanvas.html`'s own `--edge*` block, mirrored value for value.
+
+     Both the weights and the resting colour moved back off "Workflow Canvas
+     03"'s numbers. The weights (2.5/2.75 → 2/2.25) because at a 60px tile a
+     2.5px connector is a twenty-fourth of the thing it connects and the canvas
+     read as heavy — the same complaint that took the tile borders down to a
+     hairline. The colour (`#c6ccd6` → a real slate) because the light grey was
+     chosen while the resting edge was treated as *background*; the prototype
+     treats it as drawing, and the slate is what lets an idle connection be
+     followed across the canvas at all. The slate is also the more accessible
+     of the two — ≈3.3:1 on `--canvas-bg` where `#c6ccd6` managed ≈1.6:1 — so
+     the contrast tradeoff recorded in `DataEdge.tsx`'s colour note is simply
+     gone rather than re-decided. */
+  --edge: #7c8ba1;
   --edge-done: #5b6b82;
-  --edge-w: 2.5px;
-  --edge-w-done: 2.75px;
+  --edge-w: 2px;
+  --edge-w-done: 2.25px;
   --edge-w-hot: 3px;
 
   /* W2.6: the tile's *in* port border, the mock's own literal `#b6bdca`
@@ -194,6 +201,41 @@
   --facet-tools: #60a5fa;
   --facet-memory: #34d399;
   --facet-accent: #fb923c;
+}
+
+/* Ports, on demand.
+
+   `tamtreecanvas.html` draws no ports: its connections leave one tile's edge
+   and arrive at another's, and the canvas is quiet for it — a resting flow is
+   n tiles and n-1 lines, not n tiles, 2n dots and n-1 lines. But the prototype
+   is a drawing and this is a graph you build, so the dot cannot simply be
+   deleted: dragging one is how a connection is made.
+
+   So it resolves exactly when it is useful — hovering the step you might
+   connect, hovering or focusing the port itself, and, mid-drag, on every
+   handle a dragged connection could actually land on. That last one is the
+   pair `.tamtree-port-connecting.connectionindicator`: React Flow narrows
+   `connectionindicator` to *valid ends* once a connection is in progress, but
+   at rest it also marks every handle you could start from, so on its own it
+   is on nearly always. `TamtreeNode.tsx` supplies the missing half from the
+   store's `connection.inProgress`.
+
+   Note this is opacity only, never `display` or `visibility`: React Flow
+   locates a drop target by measuring stored handle bounds against the pointer
+   (`connectionRadius`), not by hit-testing the DOM, so a hidden port would
+   still be droppable — but a zero-size or unrendered one would have no bounds
+   to store in the first place, and the connection would have nowhere to go. */
+.tamtree-port {
+  opacity: 0;
+  transition: opacity var(--motion-duration-micro) var(--motion-easing-standard);
+}
+.react-flow__node:hover .tamtree-port,
+.react-flow__node.selected .tamtree-port,
+.tamtree-port:hover,
+.tamtree-port:focus-visible,
+.tamtree-port.connectingfrom,
+.tamtree-port-connecting.connectionindicator {
+  opacity: 1;
 }
 
 /* The running tile's halo. A ring that expands and fades from the tile's own

@@ -138,19 +138,34 @@ describe('tile geometry', () => {
     const wrapper = tile(container).parentElement!;
     expect(wrapper.style.width).toBe('60px');
     expect(wrapper.style.height).toBe('60px');
-    expect(tile(container).className).toContain('border-2');
+    expect(tile(container).className).toContain('border-brand');
     expect(tile(container).className).not.toContain('scale-[1.06]');
   });
 
-  /* Chrome floors fractional border widths, so a "bold" 2.5px outcome border
-     rendered identical to the 1.5px resting hairline and the signal vanished.
-     Outcome borders are whole pixels on purpose. */
-  it('uses whole-pixel 3px borders for run outcomes', () => {
-    for (const status of ['running', 'succeeded', 'failed'] as const) {
-      const { container, unmount } = renderNode({ runStatus: status });
-      expect(tile(container).className, status).toContain('border-[3px]');
+  /* Every state is a 1px hairline, per the prototype — colour tells them
+     apart, never thickness. At 60px a heavier edge competes with the glyph's
+     own stroke, which is the whole reason the 2px/3px vocabulary was dropped. */
+  it('keeps a hairline border in every state', () => {
+    const states: Partial<TamtreeNodeData>[] = [
+      {},
+      { runStatus: 'running' },
+      { runStatus: 'succeeded' },
+      { runStatus: 'failed' },
+      // E1's two absences reach the tile through the run graph, not the wire.
+      { runState: 'queued' },
+      { runState: 'skipped' },
+    ];
+    for (const state of states) {
+      const { container, unmount } = renderNode(state);
+      const classes = tile(container).className.split(' ');
+      expect(classes, JSON.stringify(state)).toContain('border');
+      for (const heavy of ['border-2', 'border-[3px]']) {
+        expect(classes, JSON.stringify(state)).not.toContain(heavy);
+      }
       unmount();
     }
+    const { container } = renderNode({}, true);
+    expect(tile(container).className.split(' ')).toContain('border');
   });
 });
 
@@ -350,7 +365,9 @@ describe('state precedence', () => {
 
   it('keeps the category border when linted, and still paints run outcomes', () => {
     const idle = renderNode({ lintMessage: 'x' });
-    expect(tile(idle.container).className).toContain('border-current');
+    // The hairline is the category ink at 30%, so `currentColor` is what the
+    // assertion has to look for — `border-current` was the 2px full-ink era.
+    expect(tile(idle.container).className).toContain('currentColor_30%');
     expect(tile(idle.container).className).not.toContain('border-warn');
     idle.unmount();
 
@@ -359,7 +376,7 @@ describe('state precedence', () => {
     failed.unmount();
 
     const succeeded = renderNode({ runStatus: 'succeeded', lintMessage: 'x' });
-    expect(tile(succeeded.container).className).toContain('border-good');
+    expect(tile(succeeded.container).className).toContain('var(--good)_55%');
     succeeded.unmount();
   });
 });
@@ -457,6 +474,26 @@ describe('signals carried over from the old card', () => {
     // copy was a duplicate. Multi-output data ports render unlabeled now.
     expect(within(container).queryByText('main')).not.toBeInTheDocument();
     expect(within(container).queryByText('failed')).not.toBeInTheDocument();
+  });
+
+  /* The prototype draws no ports and starts every connection at the tile's own
+     edge. Both halves matter and they are separate mechanisms: the dot is
+     hidden by class, and the *anchor* is moved by the inline offset — an edge
+     drawn from a hidden-but-still-standing-off port would leave a 10px gap
+     between the step and its own connection, which is the visible half of the
+     complaint this answers. */
+  it('sits its data ports flush with the tile edge, and hides them at rest', () => {
+    const { container } = renderNode();
+    const left = container.querySelector<HTMLElement>('.react-flow__handle-left')!;
+    const right = container.querySelector<HTMLElement>('.react-flow__handle-right')!;
+    for (const port of [left, right]) {
+      expect(port.classList.contains('tamtree-port')).toBe(true);
+      // Half of the 11px dot on each side of the border, so its centre — which
+      // is where React Flow anchors the edge — lands exactly on the tile edge.
+      expect(port.style.width).toBe('11px');
+    }
+    expect(left.style.left).toBe('-5.5px');
+    expect(right.style.right).toBe('-5.5px');
   });
 });
 

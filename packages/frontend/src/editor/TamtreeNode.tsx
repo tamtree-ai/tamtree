@@ -70,7 +70,14 @@
  * top, accents from `PORT_COLORS`. Only the box they are anchored to changed.
  */
 
-import { Handle, Position, useNodeConnections, useStore, type NodeProps } from '@xyflow/react';
+import {
+  Handle,
+  Position,
+  useConnection,
+  useNodeConnections,
+  useStore,
+  type NodeProps,
+} from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
 import { Pin, StickyNote, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState, type ReactNode } from 'react';
@@ -143,42 +150,34 @@ function tileState(
   return 'idle';
 }
 
-/** Border and shadow per state. Outcome borders (running/errored/
- *  succeeded) are **3px whole pixels** and untouched by W2.5 — the mock never
- *  covers run-outcome colouring at all (its own states are told apart only by
- *  the status dot and the running halo), so this stays the vocabulary Tamtree
- *  already had. Chrome floors fractional widths, so a 2.5px "bold" border
- *  rendered indistinguishable from the resting hairline and the whole signal
- *  was lost. Widths never move the box: `box-sizing: border-box` means the
- *  1px→3px swap happens inside the same constant 60×60.
+/** Border and shadow per state. **Every state is a 1px hairline** — the
+ *  prototype's own geometry (`.box` in `tamtreecanvas.html`: `border:1px solid
+ *  rgba(96,44,186,.3)` at rest, nothing heavier in any state). This replaced
+ *  the earlier vocabulary — 2px full-ink idle borders, 3px outcome borders and
+ *  a 4px halo on every tile — after review against the prototype: at 60px the
+ *  tile is small enough that a 2px edge at full saturation is a third of the
+ *  glyph's own stroke weight, so the border competed with the drawing instead
+ *  of framing it, and rings on every tile turned a run into a wall of haloes.
+ *  Widths never move the box regardless: `box-sizing: border-box` keeps the
+ *  60×60 constant, so the only thing at stake here is weight.
  *
- *  Idle and selected *are* the mock's geometry, with one deliberate deviation
- *  (W2.6, D5 in the subproject spec): the mock only rings its *selected* tile
- *  (the "Classifier" node in its own screenshot) — the user wants that
- *  treatment on every tile, tinted per category rather than one flat accent.
- *  So idle now carries a genuine 2px border in the tile's own ink
- *  (`border-current`, resolving against the `color: tile.ink` set below) plus
- *  a 4px ring at 16% of that ink; selected keeps its own 2px *brand* border —
- *  a different colour is still the fastest way to tell "this one" from "every
- *  category" — but needs a visibly stronger ring (5px at ~28%) plus the
- *  mock's constant lift to still read as distinct now that idle tiles ring
- *  too. `currentColor` (not a template string) is what lets these stay static
- *  Tailwind classes rather than per-render inline shadow strings.
+ *  Two rules carry the whole set:
  *
- *  `succeeded` and `errored` also carry the same 4px ring idle does (added
- *  after launch: without one, a completed tile's border sits flush at the
- *  true edge while every idle tile floats a halo outside it, so the crisp
- *  outcome border read as *inset* relative to its idle neighbours instead of
- *  flush — the opposite of the emphasis a finished run should get). Ring
- *  colour is `color-mix(… 16%, transparent)` off the outcome colour itself
- *  (`--good`/`--danger`), matching idle's formula exactly — **not** the
- *  `-soft` tokens: those are pre-mixed near-white pastels (`--good-soft`
- *  renders barely distinguishable from `--canvas-bg`) meant for opaque fills
- *  like the failure-text badge below, so using one as a shadow colour renders an
- *  almost-invisible near-white ring on the near-white canvas — confirmed via
- *  computed styles in a live run: the rule applied, the ring just wasn't
- *  there to see. `color-mix` against a saturated source is what makes idle's
- *  ring visible at 16%; do not swap back to a `-soft` token here. */
+ *  - **Colour, not thickness, tells the states apart.** Idle is the tile's own
+ *    ink at 30% (`currentColor`, resolving against the `color: tile.ink` set
+ *    below — a static Tailwind class rather than a per-render inline string);
+ *    outcomes take `--good`/`--danger`/`--running` at the prototype's alphas.
+ *  - **Only a state that is *about* this instant rings.** Succeeded gets a 2px
+ *    ring at 20%, errored a 3px one (`--danger-ring`), selected a 3px brand
+ *    one plus the lift; idle, queued and skipped carry no ring at all, which
+ *    is what lets the three that do read as emphasis.
+ *
+ *  Ring colours are `color-mix(… %, transparent)` off the saturated source
+ *  token — **not** the `-soft` tokens, which are pre-mixed near-white pastels
+ *  (`--good-soft` renders barely distinguishable from `--canvas-bg`) meant for
+ *  opaque fills like the failure-text badge below. Mixing against a saturated
+ *  source is what keeps a low-alpha ring visible on the near-white canvas; do
+ *  not swap back to a `-soft` token here. */
 /*  D2 (answered 2026-08-17), and the reason this map changed: brand orange
  *  used to mean *running* and *selected* at once, so the one moment you most
  *  need to tell them apart — clicking the step that is running — was the one
@@ -189,21 +188,20 @@ function tileState(
 const STATE_CLASS: Record<TileState, string> = {
   /* The halo (`tamtree-tile-running`) is applied at the call site, not here —
      it is conditional on the stream still being live (A7). */
-  running: 'border-[3px] border-running',
-  errored:
-    'border-[3px] border-danger shadow-[0_0_0_4px_color-mix(in_srgb,var(--danger)_16%,transparent)]',
+  running: 'border border-running',
+  errored: 'border border-danger shadow-[0_0_0_3px_var(--danger-ring)]',
   selected:
-    'border-2 border-brand -translate-y-0.5 shadow-[0_0_0_5px_rgba(var(--brand-rgb),.28),0_10px_22px_-8px_rgba(17,24,39,.22)]',
+    'border border-brand -translate-y-0.5 shadow-[0_0_0_3px_rgba(var(--brand-rgb),.26),0_8px_18px_-10px_rgba(17,24,39,.22)]',
   succeeded:
-    'border-[3px] border-good shadow-[0_0_0_4px_color-mix(in_srgb,var(--good)_16%,transparent)]',
+    'border [border-color:color-mix(in_srgb,var(--good)_55%,transparent)] shadow-[0_0_0_2px_color-mix(in_srgb,var(--good)_20%,transparent)]',
   /* E1: both are *absences*, and both say so by going dashed and quiet rather
      than by taking a colour — a colour would claim something happened here.
      Queued keeps the tile's own ink (it is still going to run, and which step
      it is still matters); skipped drops further and loses the ring entirely,
      because the branch not taken is the single most common thing a person
      misreads on a canvas and it needs to recede, not compete. */
-  queued: 'border-2 border-dashed border-current opacity-[.55]',
-  skipped: 'border-2 border-dashed border-line-2 opacity-[.42]',
+  queued: 'border border-dashed border-current opacity-[.55]',
+  skipped: 'border border-dashed border-line-2 opacity-[.42]',
   /* B1: compose violet, dashed, and lighter than anything real. Violet because
      the Composer is the only thing on this canvas that speaks in it, and a
      proposal is the one thing here that is not yours yet. It used to be
@@ -213,9 +211,12 @@ const STATE_CLASS: Record<TileState, string> = {
      and translucent so a ghost never reads as a step someone forgot to
      configure. No ring: idle's halo is what makes a real tile sit on the
      canvas, and a ghost is supposed to hover above it. */
-  proposed: 'border-2 border-dashed border-compose opacity-[.62]',
+  proposed: 'border-[1.5px] border-dashed border-compose opacity-[.62]',
+  /* No resting shadow: the prototype's tiles sit flat on the canvas and are
+     lifted only by the pointer, which is what makes the hover read as an
+     affordance rather than as decoration every tile already wears. */
   idle:
-    'border-2 border-current shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_4px_12px_-6px_rgba(17,24,39,.18)] hover:shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_10px_22px_-8px_rgba(17,24,39,.26)] hover:-translate-y-0.5',
+    'border [border-color:color-mix(in_srgb,currentColor_30%,transparent)] hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]',
 };
 
 /** B1's *additive* marks, for the three states that sit on a tile that is
@@ -267,6 +268,10 @@ export function PortHandle({
    *  neutral `PORT_COLORS.main` they always had. */
   ink?: string;
 }) {
+  /* A boolean selector, not the whole connection object: this subscribes every
+     port on the canvas, and anything finer-grained would re-render all of them
+     on every pointer move of a drag. */
+  const connecting = useConnection((c) => c.inProgress);
   const isData = DATA_PORT_TYPES.has(port.type);
   const position = isData
     ? direction === 'in'
@@ -289,16 +294,20 @@ export function PortHandle({
      own semantic colour (danger red, brand) in both directions; that
      distinction predates the mock and isn't something it covers. */
   const borderColor = direction === 'out' && port.type === 'main' && ink ? ink : PORT_COLORS[port.type];
-  /* The mock's 10.5px standoff: an 11px dot at `-16px` on the axis-normal
-     side has its centre 10.5px outside the tile edge. Only the two data
-     directions (left/right) get the explicit offset — the `ai_*` cluster
-     ports (top/bottom) aren't part of the mock's model and keep React Flow's
-     own default placement. */
+  /* Flush, not standing off. The port used to sit 10.5px clear of the tile on
+     an earlier mock's advice, which put a visible dot in the gap and started
+     every connection from *it* rather than from the step: a tile, a floating
+     circle, and then a line. `tamtreecanvas.html` draws no port at all and
+     every path leaves the tile's own edge (`M112,242` against a tile whose
+     right edge is x=112), so the dot's centre moves onto the border — half its
+     11px on each side — and the edge it anchors now touches the step.
+     Left/right only; the `ai_*` cluster ports (top/bottom) are not part of the
+     prototype's model and keep React Flow's default placement. */
   const standoff =
     position === Position.Left
-      ? { left: -16 }
+      ? { left: -5.5 }
       : position === Position.Right
-        ? { right: -16 }
+        ? { right: -5.5 }
         : {};
 
   return (
@@ -308,6 +317,19 @@ export function PortHandle({
         type={direction === 'in' ? 'target' : 'source'}
         position={position}
         title={`${port.name} (${port.type})`}
+        /* Invisible until wanted — see `tamtree-port` in `tokens.css`. The
+           prototype has no ports on its canvas, but it is a drawing and this
+           is a graph you build: something has to be draggable, so the dot
+           resolves on hovering the step and while a connection is in flight,
+           and is not there the rest of the time.
+
+           `connecting` is the second half of that: React Flow's own
+           `connectionindicator` marks *valid ends* mid-drag, but at rest it
+           marks every startable handle too, so it cannot tell the two apart
+           on its own. Pairing it with the store's `inProgress` is what lets
+           the whole canvas show you where a dragged connection can land
+           without lighting every port on the canvas the rest of the time. */
+        className={cn('tamtree-port', connecting && 'tamtree-port-connecting')}
         style={{
           ...placement,
           ...standoff,

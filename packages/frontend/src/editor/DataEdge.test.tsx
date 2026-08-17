@@ -67,12 +67,26 @@ describe('DataEdge', () => {
     expect(EDGE_TYPES.data).toBe(DataEdge);
   });
 
-  /* W2.5: "Workflow Canvas 03" draws no arrowhead at all — direction is
-     legible from the ports themselves (enter left, leave right). */
-  it('draws no arrowhead', () => {
+  /* The prototype's `.ehead`: a filled 7×9 triangle in the edge's own colour,
+     pinned to that size by `userSpaceOnUse` so it stays put when the stroke
+     thickens on hover or during a run. */
+  it('points a fixed-size arrowhead at the target, in the edge colour', () => {
     const { container } = renderEdge();
-    expect(container.querySelector('marker')).toBeNull();
-    expect(path(container).getAttribute('marker-end')).toBeNull();
+    const marker = container.querySelector('marker')!;
+    expect(marker).not.toBeNull();
+    expect(marker.getAttribute('markerUnits')).toBe('userSpaceOnUse');
+    expect(marker.getAttribute('markerWidth')).toBe('7');
+    expect(marker.getAttribute('markerHeight')).toBe('9');
+    expect(marker.querySelector('path')!.getAttribute('fill')).toBe('var(--edge)');
+    expect(path(container).getAttribute('marker-end')).toBe(`url(#${marker.id})`);
+  });
+
+  /* The head takes whatever the line takes — including the two overrides that
+     are not run states at all (selection and the insert hover), which is the
+     case a shared `<defs>` could not have served. */
+  it('recolours the arrowhead with the line', () => {
+    const { container } = renderEdge({}, true);
+    expect(container.querySelector('marker path')!.getAttribute('fill')).toBe('var(--brand)');
   });
 
   it('reads the resting edge tokens by default', () => {
@@ -252,13 +266,33 @@ describe('DataEdge', () => {
     expect(path(container).classList.contains('tamtree-edge-flowing')).toBe(true);
   });
 
-  /* W2.5: a smooth curve, not right angles — "Workflow Canvas 03"'s own
-     routing, reversing the orthogonal-routing decision this file used to
-     document (see the header). */
-  it('routes as a bezier', () => {
+  /* Right angles, not a curve — the prototype's own routing, reversing the
+     bezier decision this file used to document (see the header). Straight on
+     the axis, and the only curvature is the 12px corner. */
+  it('routes orthogonally', () => {
     const { container } = renderEdge();
     const d = path(container).getAttribute('d')!;
-    expect(d).toContain('C'); // cubic bezier
-    expect(d).not.toContain('L'); // no straight runs
+    expect(d).toContain('L'); // straight runs
+    expect(d).not.toContain('C'); // no cubic bezier
+  });
+
+  /* A corner only exists where the path actually turns; a straight left-to-right
+     hop has none, which is why this asserts on an edge whose ports are offset. */
+  it('turns through the prototype’s 12px corner', () => {
+    const { container } = render(
+      <ReactFlowProvider>
+        <ReactFlow nodes={[]} edges={[]} />
+        <svg>
+          {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+          <DataEdge {...({ ...BASE, targetY: 120 } as any)} data={{}} />
+        </svg>
+      </ReactFlowProvider>,
+    );
+    /* `getSmoothStepPath` emits each corner as a quadratic that leaves the
+       straight run 12 units before the elbow and rejoins 12 units after it —
+       here the elbow is (100,0), so the turn runs 88→100 and lands at y=12.
+       Asserting the literal is what makes this a test of the *radius* rather
+       than of "there is a corner somewhere". */
+    expect(path(container).getAttribute('d')).toContain('Q 100,0 100,12');
   });
 });

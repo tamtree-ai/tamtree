@@ -5,17 +5,26 @@
  * `--line-2`, no arrowhead, no label, and no idea a run was happening.
  * Four things change.
  *
- * 1. **Bezier routing, no arrowhead.** W2.5 reverses an earlier decision
- *    (`getSmoothStepPath`, right-angle routing, a direction-carrying
- *    arrowhead — see git history if you need the old reasoning). "Workflow
- *    Canvas 03" draws every connection as a smooth curve with no arrowhead at
- *    all, and taken as a whole the canvas reads *better* for it at the 60px
- *    tile size: a diagram of small round tiles connected by right angles
- *    looked like a circuit board, and the arrowhead — sized for a 72px card —
- *    had nothing left to sit against. Direction is still legible without one:
- *    ports enter left/leave right (or bottom/top for `ai_*`), which already
- *    says which way data moves. `getBezierPath` replaces `getSmoothStepPath`;
- *    nothing else about *why* an edge exists (state, insert, label) changed.
+ * 1. **Orthogonal routing, with an arrowhead.** `getSmoothStepPath` at a 12px
+ *    corner radius, and a filled triangle at the target — both straight off
+ *    `tamtreecanvas.html`, whose every path is `H … Q … V … Q … H` with a
+ *    12-unit corner and a 7×9 `.ehead` polygon at its end.
+ *
+ *    This reverses W2.5, which had itself reversed the original orthogonal
+ *    routing in favour of `getBezierPath` on the strength of an older mock
+ *    ("Workflow Canvas 03") plus an argument that small round tiles joined by
+ *    right angles read as a circuit board. The current prototype settles it
+ *    the other way, and the argument turned out to be about *weight* rather
+ *    than about angles: at 2.5px in the old near-white grey, the right angles
+ *    were the only thing left carrying the drawing. At the prototype's slate
+ *    as a diagram. Curves also lost something concrete that the arrowhead had
+ *    been covering for — two edges converging on one tile from above and below
+ *    arrive as mirrored arcs, and which port each landed on is genuinely
+ *    ambiguous until you follow one back.
+ *
+ *    The arrowhead is `markerUnits="userSpaceOnUse"`, so it stays 7×9 whatever
+ *    the stroke weight is doing. The stroke-scaled default grew the head every
+ *    time an edge went hot, which read as the arrow lunging at the tile.
  * 2. **A name.** The source port's name renders on the edge when it isn't the
  *    default `main`, so an If's two branches say `true` and `false` on the
  *    canvas rather than only in the inspector.
@@ -36,16 +45,14 @@
  *    host one, and what the click then does to the graph, is in
  *    `edge-insert.ts` — this file only draws it.
  *
- * Colour note (superseded 2026-08-15, W2.6): W2.5 kept `--edge` at its
- * audited value because the mock's own idle grey clears only ≈1.5:1 against
- * the canvas backdrop, under the 3:1 `tokens.css` verified for it. The user
- * has since chosen mock fidelity for that colour anyway, deliberately, after
- * being shown the tradeoff — see `tokens.css`'s edge colour note for the
- * before/after values. `--edge-done` is untouched; only the idle edge moved.
+ * Colour note (closed 2026-08-17): the long-running tension between the mock's
+ * idle edge grey and the 3:1 `tokens.css` verifies for is over — the current
+ * prototype's `--edge` is a slate that clears it comfortably, so fidelity and
+ * contrast now want the same value. See `tokens.css`'s edge block.
  */
 
 import { useState } from 'react';
-import { BaseEdge, EdgeLabelRenderer, getBezierPath, type EdgeProps } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from '@xyflow/react';
 
 import { cn } from '../lib/utils';
 import { useEdgeInsert } from './edge-insert';
@@ -75,9 +82,10 @@ export interface DataEdgeData {
   [key: string]: unknown;
 }
 
-/** Stroke, weight and opacity per state, from `--edge-w*`. W2.5 drops the third
- *  (`marker`) column that used to size the arrowhead — there is no arrowhead
- *  any more (see the header).
+/** Stroke, weight and opacity per state, from `--edge-w*`. There is no fourth
+ *  column for the arrowhead: the prototype's head is one fixed 7×9 triangle
+ *  that only ever changes *colour*, and it takes that colour from this map's
+ *  `color` like everything else on the edge does.
  *
  *  E2 grows this from four states to six, and the two that split are the point:
  *  `untaken` used to mean both "the source chose the other branch" and "nothing
@@ -159,16 +167,18 @@ export function DataEdge({
   const [overPath, setOverPath] = useState(false);
   const [overPill, setOverPill] = useState(false);
   const requestInsert = useEdgeInsert();
-  // W2.5: bezier, not orthogonal — see the header. `getBezierPath` derives its
-  // own control-point offset from the distance between the two ports, the
-  // same "half the gap, with a floor" shape the mock's own path formula uses.
-  const [path, labelX, labelY] = getBezierPath({
+  const [path, labelX, labelY] = getSmoothStepPath({
     sourceX,
     sourceY,
     sourcePosition,
     targetX,
     targetY,
     targetPosition,
+    /* 12, the prototype's own corner: every one of its paths turns with
+       `Q` over 12 units. Wide enough that the turn reads as drawn rather
+       than as a mitre artefact, tight enough that two edges a slot apart
+       still turn independently instead of merging into one curve. */
+    borderRadius: 12,
   });
 
   const edgeData = data as DataEdgeData | undefined;
@@ -190,6 +200,11 @@ export function DataEdge({
      the canvas. `blocked` is the one state that suppresses it — its count comes
      from a source that never finished, so there is no number to trust. */
   const showCount = count !== undefined && state !== 'blocked';
+  /* One marker per edge rather than a shared `<defs>`: the head is filled with
+     *this* edge's colour, which changes per state and again on hover, and a
+     shared def would have to live inside React Flow's own edge `<svg>`, which
+     it does not expose. */
+  const markerId = `tamtree-arrow-${id}`;
 
   return (
     <g
@@ -199,9 +214,30 @@ export function DataEdge({
       onMouseEnter={() => setOverPath(true)}
       onMouseLeave={() => setOverPath(false)}
     >
+      <defs>
+        {/* The prototype's `.ehead`: a filled 7×9 triangle, tip on the target
+            port. `userSpaceOnUse` pins that size — the SVG default scales a
+            marker by the stroke width, which grew the head every time an edge
+            went hot and read as the arrow lunging at the tile. `auto` orients
+            it along the path's final segment, which after `getSmoothStepPath`
+            is always the axis the port faces. */}
+        <marker
+          id={markerId}
+          viewBox="0 0 7 9"
+          refX="7"
+          refY="4.5"
+          markerWidth="7"
+          markerHeight="9"
+          markerUnits="userSpaceOnUse"
+          orient="auto"
+        >
+          <path d="M0,0 L7,4.5 L0,9 Z" fill={color} />
+        </marker>
+      </defs>
       <BaseEdge
         id={id}
         path={path}
+        markerEnd={`url(#${markerId})`}
         interactionWidth={INTERACTION_WIDTH}
         /* `pathLength` normalises the dash reveal: without it the dash array
            would have to know how long this particular path is. Only set while

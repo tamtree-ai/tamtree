@@ -82,13 +82,12 @@ test.describe('canvas v4 tiles', () => {
         const s = getComputedStyle(el);
         return { color: s.borderTopColor, width: s.borderTopWidth };
       });
-    // W2.5: color-mix moved to 13% (was 30%) — still a real, partially
-    // transparent colour, not `transparent`, not the raw ink, and not a
-    // browser default.
+    // The category ink mixed down to 30% — still a real, partially transparent
+    // colour, not `transparent`, not the raw ink, and not a browser default.
     expect(border.color).not.toBe('rgba(0, 0, 0, 0)');
     expect(border.color).toMatch(/^(rgba?|color|oklab|oklch)\(/);
-    // A hairline. Declared as 1px because Chrome floors fractional widths
-    // anyway — the same rule that forced the 3px outcome borders.
+    // A hairline, and now the *only* width on this tile: colour tells the
+    // states apart, thickness never does (the prototype's own rule).
     expect(border.width).toBe('1px');
   });
 
@@ -151,8 +150,10 @@ test.describe('canvas v4 tiles', () => {
       const s = getComputedStyle(el);
       return { w: s.borderTopWidth, c: s.borderTopColor, box: (el as HTMLElement).offsetWidth };
     });
-    // Whole-pixel bold border, and the box is still exactly 60.
-    expect(border.w).toBe('3px');
+    // The outcome is a colour and a ring, never a thicker edge — the hairline
+    // holds through the run, and the box is still exactly 60.
+    expect(border.w).toBe('1px');
+    expect(border.c).not.toBe('rgba(0, 0, 0, 0)');
     expect(border.box).toBe(60);
     await page.screenshot({ path: `${SHOT_DIR}/tiles-after-run.png` });
   });

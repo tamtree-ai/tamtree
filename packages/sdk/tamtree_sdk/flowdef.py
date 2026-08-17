@@ -23,6 +23,30 @@ class NodeSettings(BaseModel):
     timeout_s: int | None = None  # None -> activity default (§6.5)
 
 
+class TestDataSource(BaseModel):
+    """Where a trigger's test fixture came from, so the editor can say so.
+
+    The fixture itself is `pinned_data[triggerId]` — items and nothing else, by
+    the §17.1 item contract. Provenance is *about* the fixture rather than part
+    of it, so it is recorded beside it here rather than by widening the item
+    shape, which the engine, the API and every pinned step would then carry.
+
+    Draft-only, exactly like the fixture: both are emptied at publish and at
+    git-sync, and the two must be emptied together or a published definition
+    would claim a source for a fixture that is no longer there.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["manual", "previous_run", "captured", "last_delivery"]
+    # The run the payload was taken from (`previous_run`), so the chip can name
+    # it and the picker can show it as already chosen.
+    run_id: str | None = None
+    # When it was recorded, ISO-8601. "2h ago" is the useful half of a source,
+    # and it cannot be derived from a payload.
+    at: str | None = None
+
+
 class FlowSettings(BaseModel):
     """Flow-level settings (WS7). `error_flow_id` names the pipeline flow to
     invoke with the error payload when a top-level run of this flow fails
@@ -32,6 +56,11 @@ class FlowSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     error_flow_id: str | None = None
+    # Appended in-major per §20.3. Keyed by node id, like `pinned_data`, and
+    # meaningful only for the entries that have one — a fixture with no entry
+    # predates this field and says `Entered by hand`, which is what every
+    # fixture was before there was anywhere else to get one from.
+    test_data_sources: dict[str, TestDataSource] = Field(default_factory=dict)
 
 
 class NodeInstance(BaseModel):

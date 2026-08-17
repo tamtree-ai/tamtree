@@ -1226,6 +1226,43 @@ async def test_publish_strips_pinned_data(
     assert definition["pinned_data"] == {}
 
 
+async def test_publish_strips_test_data_provenance_with_the_fixture(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A source is a statement *about* a fixture, so it leaves with it.
+
+    Left behind, a published definition would claim "from run #x" for a payload
+    that publishing has already removed — which is worse than saying nothing,
+    because it reads as a payload the published flow still uses."""
+    definition = dict(
+        DRAFT_DEFINITION,
+        pinned_data={"start": PINNED_START},
+        settings={
+            "test_data_sources": {
+                "start": {"kind": "previous_run", "run_id": "r1", "at": "2026-08-18T00:00:00Z"}
+            }
+        },
+    )
+    created = await api.post(
+        "/api/flows", json={"name": "sourced flow", "definition": definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    flow = created.json()
+    assert flow["definition"]["settings"]["test_data_sources"]["start"]["run_id"] == "r1"
+
+    published = await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    async with admin_engine.begin() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT definition FROM flow_versions WHERE flow_id = :id"),
+                {"id": flow["id"]},
+            )
+        ).scalar_one()
+    assert stored["pinned_data"] == {}
+    assert stored["settings"]["test_data_sources"] == {}
+
+
 async def test_run_from_node_uses_pinned_upstream(api: httpx.AsyncClient) -> None:
     flow = await _create_pinned_flow(api)
     started = await api.post(

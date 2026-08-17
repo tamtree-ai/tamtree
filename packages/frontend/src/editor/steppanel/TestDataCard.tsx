@@ -11,7 +11,7 @@
  * payload and watched the run emit `{}`.
  *
  * This card takes that slot and answers the question the trigger is actually
- * asked. Three properties are the whole design:
+ * asked. Four properties are the whole design:
  *
  * - **Data before shape.** You provide a payload; the declared field list is a
  *   by-product, below, and never a place values are typed.
@@ -20,14 +20,18 @@
  *   stripped at publish — the footer line says all of that in one sentence.
  * - **Never two truths.** There is one stored value; nothing can outrank
  *   anything, so no screen can show a payload a run does not use.
+ * - **Every fixture states where it came from.** Four ways in, one chip that
+ *   names which of them was used and when (`settings.test_data_sources`).
  */
 
-import { Check, Pencil, Trash2, Zap } from 'lucide-react';
+import { Check, ChevronDown, Pencil, Radio, Rewind, Trash2, Type, Zap } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button } from '../../components/ui';
-import { cn } from '../../lib/utils';
+import { Button, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui';
+import { relativeTime } from '../../lib/format';
+import { PreviousRunPicker } from '../PreviousRunPicker';
 import { TestDataForm } from '../TestDataForm';
+import { WebhookCaptureSection } from '../WebhookCaptureSection';
 import type { NodeRunState } from '../run';
 import {
   parseTestData,
@@ -35,29 +39,48 @@ import {
   testDataItemsDropped,
   testDataToText,
 } from '../test-data';
-import type { PinnedItem } from '../types';
+import type { PinnedItem, TestDataSource } from '../types';
 import { CompactEmpty, StepCard } from './StepCard';
 import { flattenItem, sampleText } from './InputCard';
 
-/** Where the fixture came from, said in words on the card rather than left for
- *  the author to remember. Only `manual` is reachable today; the previous-run,
- *  captured-request and last-delivery sources arrive with their pickers, and
- *  the chip is here first so no source can ship without stating itself. */
-export type TestDataSource = 'manual';
+/** The chip's words. A fixture with no recorded source predates the field and
+ *  reads as hand entry, which is what every fixture was before there was
+ *  anywhere else to get one from. */
+export function sourceLabel(source: TestDataSource | undefined): string {
+  if (!source) return 'Entered by hand';
+  const when = source.at ? ` · ${relativeTime(source.at)}` : '';
+  switch (source.kind) {
+    case 'previous_run':
+      return `From run #${(source.run_id ?? '').slice(-6)}${when}`;
+    case 'captured':
+      return `Caught from a real request${when}`;
+    case 'last_delivery':
+      return `From the last real delivery${when}`;
+    default:
+      return `Entered by hand${when}`;
+  }
+}
 
-const SOURCE_LABEL: Record<TestDataSource, string> = {
-  manual: 'Entered by hand',
-};
+/** Which way in the author picked. `paste` is hand entry that opens on the JSON
+ *  view — the same document, the other door. */
+type Editor = 'closed' | 'manual' | 'paste' | 'previous-run' | 'capture';
 
 export interface TestDataCardProps {
   /** The trigger's fixture — its `pinned_data` entry. */
   items?: PinnedItem[];
   /** The trigger's declared `input_schema`, which turns hand entry into a form. */
   schema?: Record<string, unknown>;
-  /** Write the fixture; `null` clears it. Omitted when the panel is read-only,
-   *  and then the card is a display. */
-  onChange?: (items: PinnedItem[] | null) => void;
+  /** Write the fixture and where it came from; `null` clears both. Omitted when
+   *  the panel is read-only, and then the card is a display. */
+  onChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
   source?: TestDataSource;
+  /** The flow and node, for the sources that ask the server for a payload. */
+  flowId?: string;
+  nodeId?: string;
+  nodeType?: string;
+  /** Adopt a caught payload's shape as `input_schema`, the way the capture
+   *  section always has — one gesture, both outcomes. */
+  onUseFields?: (schema: unknown) => void;
   /** The run this step took part in, for the "used by" line. */
   runId?: string;
   runState?: NodeRunState;
@@ -67,41 +90,90 @@ export function TestDataCard({
   items,
   schema,
   onChange,
-  source = 'manual',
+  source,
+  flowId,
+  nodeId,
+  nodeType,
+  onUseFields,
   runId,
   runState,
 }: TestDataCardProps) {
   const has = (items?.length ?? 0) > 0;
-  const [editing, setEditing] = useState(false);
+  const [editor, setEditor] = useState<Editor>('closed');
   const [text, setText] = useState('');
 
-  const startEditing = () => {
+  const openManual = (mode: 'manual' | 'paste') => {
     setText(testDataToText(items));
-    setEditing(true);
+    setEditor(mode);
   };
 
   const parsed = parseTestData(text);
   const save = () => {
     if (!parsed.ok) return;
-    onChange?.(parsed.items.length > 0 ? parsed.items : null);
-    setEditing(false);
+    onChange?.(
+      parsed.items.length > 0 ? parsed.items : null,
+      parsed.items.length > 0 ? { kind: 'manual', at: new Date().toISOString() } : undefined,
+    );
+    setEditor('closed');
   };
 
   const accessory = has ? (
     <span className="flex items-center gap-1.5 rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-2">
       <span className="size-1.5 rounded-full bg-brand" aria-hidden />
-      {SOURCE_LABEL[source]}
+      {sourceLabel(source)}
     </span>
   ) : (
     <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-3">Not set</span>
   );
 
-  if (editing) {
+  /* A manual trigger has no real sender, so "catch a real one" is *omitted*
+     rather than shown disabled — a menu item that can never do anything is a
+     dead end with a tooltip. */
+  const canCapture = nodeType === 'tamtree.webhook_trigger' && Boolean(flowId && nodeId);
+
+  const sourcesMenu = (label: string) => (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button variant={has ? 'ghost' : 'secondary'} size="sm">
+          {label}
+          <ChevronDown className="ml-1 size-3.5" aria-hidden />
+        </Button>
+      </MenuTrigger>
+      <MenuContent className="min-w-[240px]">
+        <MenuItem icon={<Type className="size-4" />} onSelect={() => openManual('manual')}>
+          Enter it by hand
+        </MenuItem>
+        <MenuItem
+          icon={<Rewind className="size-4" />}
+          disabled={!flowId || !nodeId}
+          onSelect={() => setEditor('previous-run')}
+        >
+          Use data from a previous run
+        </MenuItem>
+        {canCapture && (
+          <MenuItem icon={<Radio className="size-4" />} onSelect={() => setEditor('capture')}>
+            Catch a real one
+          </MenuItem>
+        )}
+        <MenuItem icon={<Pencil className="size-4" />} onSelect={() => openManual('paste')}>
+          Paste JSON
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+
+  if (editor === 'manual' || editor === 'paste') {
     return (
       <StepCard title="Test data" icon={Zap} accessory={accessory}>
-        <TestDataForm text={text} onChange={setText} schema={schema} autoFocus />
+        <TestDataForm
+          text={text}
+          onChange={setText}
+          schema={schema}
+          initialView={editor === 'paste' ? 'json' : undefined}
+          autoFocus
+        />
         <div className="flex items-center justify-end gap-1.5">
-          <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
+          <Button variant="ghost" size="sm" onClick={() => setEditor('closed')}>
             Cancel
           </Button>
           <Button
@@ -121,6 +193,53 @@ export function TestDataCard({
     );
   }
 
+  if (editor === 'previous-run' && flowId && nodeId) {
+    return (
+      <StepCard title="Test data" icon={Zap} accessory={accessory}>
+        <PreviousRunPicker
+          flowId={flowId}
+          nodeId={nodeId}
+          onCancel={() => setEditor('closed')}
+          onUse={(picked, run) => {
+            /* Straight in as items: `ports.main` is already `list[Item]`, so a
+               run that emitted twelve items yields a twelve-item fixture with
+               nothing parsed and no boundary to guess. */
+            onChange?.(picked, {
+              kind: 'previous_run',
+              run_id: run.id,
+              at: new Date().toISOString(),
+            });
+            setEditor('closed');
+          }}
+        />
+      </StepCard>
+    );
+  }
+
+  if (editor === 'capture' && flowId && nodeId) {
+    return (
+      <StepCard title="Test data" icon={Zap} accessory={accessory}>
+        <WebhookCaptureSection
+          flowId={flowId}
+          nodeId={nodeId}
+          onUseFields={(next) => onUseFields?.(next)}
+          onUsePayload={(payload) => {
+            onChange?.([{ json: payload }], {
+              kind: 'captured',
+              at: new Date().toISOString(),
+            });
+            setEditor('closed');
+          }}
+        />
+        <div className="flex items-center justify-end">
+          <Button variant="ghost" size="sm" onClick={() => setEditor('closed')}>
+            Done
+          </Button>
+        </div>
+      </StepCard>
+    );
+  }
+
   if (!has) {
     return (
       <StepCard title="Test data" icon={Zap} accessory={accessory}>
@@ -133,9 +252,7 @@ export function TestDataCard({
         </CompactEmpty>
         {onChange && (
           <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={startEditing}>
-              Add test data
-            </Button>
+            {sourcesMenu('Add test data')}
             <span className="text-xs text-ink-3">or run with no data</span>
           </div>
         )}
@@ -173,14 +290,7 @@ export function TestDataCard({
 
       {onChange && (
         <div className="flex items-center gap-1.5">
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<Pencil className="size-3.5" aria-hidden />}
-            onClick={startEditing}
-          >
-            Change
-          </Button>
+          {sourcesMenu('Change')}
           <Button
             variant="ghost"
             size="sm"
@@ -194,18 +304,11 @@ export function TestDataCard({
 
       {/* Lifetime and safety in one sentence — the sentence the old modal
           buried at its foot and the panel never said at all. */}
-      <p className={cn('text-xs leading-snug text-ink-3')}>
+      <p className="text-xs leading-snug text-ink-3">
         {count === 1 ? '1 field' : `${count} fields`} · saved with this draft · never used in
         production runs
-        {runId && runState?.status === 'succeeded' && (
-          <> · used by run #{shortId(runId)}</>
-        )}
+        {runId && runState?.status === 'succeeded' && <> · used by run #{runId.slice(-6)}</>}
       </p>
     </StepCard>
   );
-}
-
-/** The tail of a run id, which is what every other run surface prints. */
-function shortId(runId: string): string {
-  return runId.slice(-6);
 }

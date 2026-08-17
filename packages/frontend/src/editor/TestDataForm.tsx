@@ -32,11 +32,23 @@ export interface TestDataFormProps {
   /** Focus the JSON box on mount — true when the card opened the editor for a
    *  fixture that has no declared shape to offer controls for. */
   autoFocus?: boolean;
+  /** Which view to open on. Defaults to Fields when the trigger declares any,
+   *  and is forced to JSON by "Paste JSON" — the same document, the other
+   *  door, which is the whole difference between those two menu items. */
+  initialView?: 'fields' | 'json';
 }
 
-export function TestDataForm({ text, onChange, schema, autoFocus }: TestDataFormProps) {
+export function TestDataForm({
+  text,
+  onChange,
+  schema,
+  autoFocus,
+  initialView,
+}: TestDataFormProps) {
   const fields = rowsFromSchema(schema);
-  const [view, setView] = useState<'fields' | 'json'>(fields.length > 0 ? 'fields' : 'json');
+  const [view, setView] = useState<'fields' | 'json'>(
+    initialView ?? (fields.length > 0 ? 'fields' : 'json'),
+  );
   const parsed = parseTestData(text);
 
   return (

@@ -150,6 +150,22 @@ export type PinnedData = Record<string, PinnedItem[]>;
  *  with the error details when a run of this flow fails (P9.2). */
 export interface FlowSettings {
   error_flow_id?: string | null;
+  /** Where each trigger's test fixture came from, keyed by node id — the source
+   *  chip on the Test data card. Provenance is *about* the fixture rather than
+   *  part of it, so it sits beside `pinned_data` rather than inside an item,
+   *  and it is stripped wherever pins are stripped. A fixture with no entry
+   *  predates the field and reads as entered by hand. */
+  test_data_sources?: Record<string, TestDataSource>;
+}
+
+/** How a fixture was filled in. The four ways the card offers, and no fifth:
+ *  a source nothing can produce would be a chip nobody could ever see. */
+export interface TestDataSource {
+  kind: 'manual' | 'previous_run' | 'captured' | 'last_delivery';
+  /** The run the payload was taken from (`previous_run`). */
+  run_id?: string | null;
+  /** When it was recorded, ISO-8601 — "2h ago" is the useful half of a source. */
+  at?: string | null;
 }
 
 /** One run-scoped variable the flow declares (§6.7 `$vars`). The type words are

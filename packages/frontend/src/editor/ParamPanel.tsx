@@ -71,7 +71,6 @@ import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeOutputPreview } from './NodeOutputPreview';
-import { WebhookCaptureSection } from './WebhookCaptureSection';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
@@ -87,6 +86,7 @@ import type {
   ParamField,
   PinnedData,
   PinnedItem,
+  TestDataSource,
 } from './types';
 
 
@@ -1062,10 +1062,12 @@ export interface ParamPanelProps {
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
   pinnedData?: PinnedData;
-  /** Writes this node's pinned items, `null` to clear — what the trigger's Test
-   *  data card saves. Omitted by callers that cannot persist an edit, and then
-   *  the card is a read-only display of the fixture. */
-  onPinnedChange?: (items: PinnedItem[] | null) => void;
+  /** Writes this node's pinned items, `null` to clear, with where they came
+   *  from — what the trigger's Test data card saves. Omitted by callers that
+   *  cannot persist an edit, and then the card is a read-only display. */
+  onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
+  /** This node's fixture provenance, when one was recorded. */
+  testDataSource?: TestDataSource;
   onChange: (name: string, value: unknown) => void;
   /** P10.22: live (per-keystroke) update for text/expression params — no undo
    *  entry. Defaults to `onChange` when omitted (non-canvas callers / tests). */
@@ -1155,6 +1157,7 @@ export function ParamPanel({
   runId,
   pinnedData,
   onPinnedChange,
+  testDataSource,
   onChange,
   onInput,
   onCommit,
@@ -1331,11 +1334,6 @@ export function ParamPanel({
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
-  // T3.7: only a webhook trigger can catch a test delivery — it is the one
-  // step whose output nothing else in the system can know (no manifest can
-  // declare it, no inference can guess it, and there is no run until the flow
-  // is published and something fires it).
-  const isWebhookTrigger = manifest.name === 'tamtree.webhook_trigger';
   /* A trigger opens with its Test data instead of an Input card. The Input card
      told a trigger "this step starts the flow — it has no input", which is
      false the moment a test run carries a payload, and it took the slot the one
@@ -1602,6 +1600,11 @@ export function ParamPanel({
               items={pinnedData?.[instance.id]}
               schema={schemaParam(values['input_schema'])}
               onChange={onPinnedChange}
+              source={testDataSource}
+              flowId={flowId}
+              nodeId={instance.id}
+              nodeType={manifest.name}
+              onUseFields={(next) => onChange('input_schema', next)}
               runId={runId}
               runState={runState}
             />
@@ -1710,15 +1713,10 @@ export function ParamPanel({
           )}
           {isCodeNode && <CodeGenSection gen={codeGen} />}
 
-          {/* D1 — what the Test tab was for, as a card in the body. The tab is
-              gone; the answer is not. */}
-          {isWebhookTrigger && flowId && (
-            <WebhookCaptureSection
-              flowId={flowId}
-              nodeId={instance.id}
-              onUseFields={(schema) => onChange('input_schema', schema)}
-            />
-          )}
+          {/* D1's capture section used to sit here, at the foot, while the
+              question it answers — what does this run start with — was asked at
+              the top. It now lives inside the Test data card as one of that
+              card's four sources, so arm-and-catch and fixture are one place. */}
           <NodeOutputPreview
             nodeId={instance.id}
             runId={runId}

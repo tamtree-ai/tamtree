@@ -4,40 +4,48 @@ import { describe, expect, it, vi } from 'vitest';
 import { TestDataCard } from './TestDataCard';
 
 const box = () => screen.getByLabelText('Test data');
-const openEditor = () =>
-  fireEvent.click(screen.getByRole('button', { name: /Add test data|Change/ }));
+/** Hand entry records itself as the source, with the moment it was recorded. */
+const BY_HAND = { kind: 'manual', at: expect.any(String) };
+/** The sources menu, then hand entry. Radix opens on pointerdown, not click. */
+async function openEditor(item: RegExp = /Enter it by hand/) {
+  fireEvent.pointerDown(screen.getByRole('button', { name: /Add test data|Change/ }), {
+    button: 0,
+    pointerType: 'mouse',
+  });
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+}
 
 describe('TestDataCard', () => {
-  it('states what a run with no data means, rather than only that none is set', () => {
+  it('states what a run with no data means, rather than only that none is set', async () => {
     render(<TestDataCard onChange={vi.fn()} />);
 
     expect(screen.getByText(/starts with no data/i)).toBeInTheDocument();
     expect(screen.getByText('Not set')).toBeInTheDocument();
   });
 
-  it('saves the typed payload as one pinned item', () => {
+  it('saves the typed payload as one pinned item', async () => {
     const onChange = vi.fn();
     render(<TestDataCard onChange={onChange} />);
 
-    openEditor();
+    await openEditor();
     fireEvent.change(box(), { target: { value: '{"topic": "the water cycle"}' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(onChange).toHaveBeenCalledWith([{ json: { topic: 'the water cycle' } }]);
+    expect(onChange).toHaveBeenCalledWith([{ json: { topic: 'the water cycle' } }], BY_HAND);
   });
 
-  it('opens the editor on the stored fixture, so Change edits rather than retypes', () => {
+  it('opens the editor on the stored fixture, so Change edits rather than retypes', async () => {
     render(<TestDataCard items={[{ json: { topic: 'erosion' } }]} onChange={vi.fn()} />);
 
-    openEditor();
+    await openEditor();
     expect(box()).toHaveValue('{\n  "topic": "erosion"\n}');
   });
 
-  it('blocks save on broken JSON and names the problem', () => {
+  it('blocks save on broken JSON and names the problem', async () => {
     const onChange = vi.fn();
     render(<TestDataCard onChange={onChange} />);
 
-    openEditor();
+    await openEditor();
     fireEvent.change(box(), { target: { value: '{"topic":' } });
 
     const save = screen.getByRole('button', { name: 'Save' });
@@ -47,28 +55,28 @@ describe('TestDataCard', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it('refuses a top-level list, and says where several items come from', () => {
+  it('refuses a top-level list, and says where several items come from', async () => {
     render(<TestDataCard onChange={vi.fn()} />);
 
-    openEditor();
+    await openEditor();
     fireEvent.change(box(), { target: { value: '[{"topic": "x"}]' } });
 
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByText(/from a previous run/i)).toBeInTheDocument();
   });
 
-  it('saving an empty box clears the fixture — "run with no data" is a choice', () => {
+  it('saving an empty box clears the fixture — "run with no data" is a choice', async () => {
     const onChange = vi.fn();
     render(<TestDataCard items={[{ json: { topic: 'erosion' } }]} onChange={onChange} />);
 
-    openEditor();
+    await openEditor();
     fireEvent.change(box(), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(onChange).toHaveBeenCalledWith(null);
+    expect(onChange).toHaveBeenCalledWith(null, undefined);
   });
 
-  it('shows the stored payload’s fields and its provenance without opening anything', () => {
+  it('shows the stored payload’s fields and its provenance without opening anything', async () => {
     render(
       <TestDataCard items={[{ json: { topic: 'erosion', seats: 3 } }]} onChange={vi.fn()} />,
     );
@@ -80,7 +88,7 @@ describe('TestDataCard', () => {
     expect(screen.getByText(/saved with this draft/i)).toBeInTheDocument();
   });
 
-  it('clears the fixture', () => {
+  it('clears the fixture', async () => {
     const onChange = vi.fn();
     render(<TestDataCard items={[{ json: { topic: 'erosion' } }]} onChange={onChange} />);
 
@@ -88,7 +96,7 @@ describe('TestDataCard', () => {
     expect(onChange).toHaveBeenCalledWith(null);
   });
 
-  it('offers no edit controls when the panel cannot persist an edit', () => {
+  it('offers no edit controls when the panel cannot persist an edit', async () => {
     render(<TestDataCard items={[{ json: { topic: 'erosion' } }]} />);
 
     expect(screen.queryByRole('button', { name: /Change/ })).not.toBeInTheDocument();
@@ -96,7 +104,7 @@ describe('TestDataCard', () => {
     expect(screen.getByText('topic')).toBeInTheDocument();
   });
 
-  it('says a multi-item fixture only sends its first item, rather than dropping the rest silently', () => {
+  it('says a multi-item fixture only sends its first item, rather than dropping the rest silently', async () => {
     render(
       <TestDataCard
         items={[{ json: { n: 1 } }, { json: { n: 2 } }]}
@@ -120,13 +128,13 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
     required: ['topic'],
   };
 
-  const openRich = (items?: { json: Record<string, unknown> }[]) => {
+  const openRich = async (items?: { json: Record<string, unknown> }[]) => {
     render(<TestDataCard items={items} schema={RICH} onChange={vi.fn()} />);
-    openEditor();
+    await openEditor();
   };
 
-  it('renders a declared shape as controls, not a textarea', () => {
-    openRich();
+  it('renders a declared shape as controls, not a textarea', async () => {
+    await openRich();
 
     expect(screen.getByLabelText('topic')).toHaveAttribute('type', 'text');
     expect(screen.getByLabelText('seats')).toHaveAttribute('type', 'number');
@@ -136,23 +144,24 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
     expect(screen.getByLabelText('topic')).toHaveAttribute('placeholder', 'the water cycle');
   });
 
-  it('builds the payload from the controls, typed', () => {
+  it('builds the payload from the controls, typed', async () => {
     const onChange = vi.fn();
     render(<TestDataCard schema={RICH} onChange={onChange} />);
-    openEditor();
+    await openEditor();
 
     fireEvent.change(screen.getByLabelText('topic'), { target: { value: 'erosion' } });
     fireEvent.change(screen.getByLabelText('seats'), { target: { value: '3' } });
     fireEvent.click(screen.getByLabelText('urgent'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(onChange).toHaveBeenCalledWith([
-      { json: { topic: 'erosion', seats: 3, urgent: true } },
-    ]);
+    expect(onChange).toHaveBeenCalledWith(
+      [{ json: { topic: 'erosion', seats: 3, urgent: true } }],
+      BY_HAND,
+    );
   });
 
-  it('keeps the fields and the JSON view the same document', () => {
-    openRich();
+  it('keeps the fields and the JSON view the same document', async () => {
+    await openRich();
 
     fireEvent.change(screen.getByLabelText('topic'), { target: { value: 'erosion' } });
     fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
@@ -164,7 +173,7 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
     expect(screen.getByLabelText('seats')).toHaveValue(2);
   });
 
-  it('leaves keys the schema never mentioned alone', () => {
+  it('leaves keys the schema never mentioned alone', async () => {
     // A declaration is descriptive (P12.2 TR10e): a payload may carry more than
     // it promises, and editing a declared field must not drop the rest.
     const onChange = vi.fn();
@@ -175,16 +184,16 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
         onChange={onChange}
       />,
     );
-    openEditor();
+    await openEditor();
 
     fireEvent.change(screen.getByLabelText('topic'), { target: { value: 'deltas' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(onChange).toHaveBeenCalledWith([{ json: { topic: 'deltas', trace_id: 'abc' } }]);
+    expect(onChange).toHaveBeenCalledWith([{ json: { topic: 'deltas', trace_id: 'abc' } }], BY_HAND);
   });
 
-  it('sends the reader to the JSON view when the payload no longer parses', () => {
-    openRich();
+  it('sends the reader to the JSON view when the payload no longer parses', async () => {
+    await openRich();
 
     fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
     fireEvent.change(box(), { target: { value: '{"a":' } });
@@ -194,22 +203,72 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
-  it('takes an object field as JSON', () => {
+  it('takes an object field as JSON', async () => {
     const onChange = vi.fn();
     render(<TestDataCard schema={RICH} onChange={onChange} />);
-    openEditor();
+    await openEditor();
 
     fireEvent.change(screen.getByLabelText('meta'), { target: { value: '{"source":"api"}' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(onChange).toHaveBeenCalledWith([{ json: { meta: { source: 'api' } } }]);
+    expect(onChange).toHaveBeenCalledWith([{ json: { meta: { source: 'api' } } }], BY_HAND);
   });
 
-  it('says why there is a box and not a form when nothing is declared', () => {
+  it('says why there is a box and not a form when nothing is declared', async () => {
     render(<TestDataCard onChange={vi.fn()} />);
-    openEditor();
+    await openEditor();
 
     expect(screen.getByText(/hasn’t described its fields yet/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Fields' })).not.toBeInTheDocument();
+  });
+});
+
+describe('the source chip and the sources menu', () => {
+  const openMenu = () =>
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Add test data|Change/ }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+
+  it('names the run a fixture was taken from', () => {
+    render(
+      <TestDataCard
+        items={[{ json: { n: 1 } }]}
+        source={{ kind: 'previous_run', run_id: 'run-01a00f', at: new Date().toISOString() }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/From run #01a00f/)).toBeInTheDocument();
+  });
+
+  it('reads a fixture with no recorded source as hand entry', () => {
+    render(<TestDataCard items={[{ json: { n: 1 } }]} onChange={vi.fn()} />);
+    expect(screen.getByText('Entered by hand')).toBeInTheDocument();
+  });
+
+  it('offers "catch a real one" only where there is a real sender', async () => {
+    const { unmount } = render(
+      <TestDataCard onChange={vi.fn()} flowId="flow-1" nodeId="start" nodeType="tamtree.manual_trigger" />,
+    );
+    openMenu();
+    expect(await screen.findByRole('menuitem', { name: /previous run/i })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Catch a real one/ })).not.toBeInTheDocument();
+    unmount();
+
+    render(
+      <TestDataCard onChange={vi.fn()} flowId="flow-1" nodeId="hook" nodeType="tamtree.webhook_trigger" />,
+    );
+    openMenu();
+    expect(await screen.findByRole('menuitem', { name: /Catch a real one/ })).toBeInTheDocument();
+  });
+
+  it('cannot offer a past run without a flow to read runs from', async () => {
+    render(<TestDataCard onChange={vi.fn()} />);
+    openMenu();
+    expect(await screen.findByRole('menuitem', { name: /previous run/i })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
   });
 });

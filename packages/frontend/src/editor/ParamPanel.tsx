@@ -59,6 +59,7 @@ import { CodePane } from './steppanel/CodePane';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
+import { TestDataCard } from './steppanel/TestDataCard';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CompactEmpty, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
@@ -85,10 +86,21 @@ import type {
   NodeSettings,
   ParamField,
   PinnedData,
+  PinnedItem,
 } from './types';
 
 
 export { isFieldVisible, parseJsonParam };
+
+/** A param value read as a JSON Schema object, or undefined when it is blank,
+ *  a string that never parsed, or anything else. The trigger's `input_schema`
+ *  is what turns hand entry into a form, and a half-typed one has to yield the
+ *  JSON box rather than a broken form. */
+function schemaParam(value: unknown): Record<string, unknown> | undefined {
+  const parsed = typeof value === 'string' ? parseJsonParam(value) : value;
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  return parsed as Record<string, unknown>;
+}
 
 interface FieldControlProps {
   field: ParamField;
@@ -1050,6 +1062,10 @@ export interface ParamPanelProps {
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
   pinnedData?: PinnedData;
+  /** Writes this node's pinned items, `null` to clear — what the trigger's Test
+   *  data card saves. Omitted by callers that cannot persist an edit, and then
+   *  the card is a read-only display of the fixture. */
+  onPinnedChange?: (items: PinnedItem[] | null) => void;
   onChange: (name: string, value: unknown) => void;
   /** P10.22: live (per-keystroke) update for text/expression params — no undo
    *  entry. Defaults to `onChange` when omitted (non-canvas callers / tests). */
@@ -1138,6 +1154,7 @@ export function ParamPanel({
   upstreamSteps = [],
   runId,
   pinnedData,
+  onPinnedChange,
   onChange,
   onInput,
   onCommit,
@@ -1319,6 +1336,11 @@ export function ParamPanel({
   // declare it, no inference can guess it, and there is no run until the flow
   // is published and something fires it).
   const isWebhookTrigger = manifest.name === 'tamtree.webhook_trigger';
+  /* A trigger opens with its Test data instead of an Input card. The Input card
+     told a trigger "this step starts the flow — it has no input", which is
+     false the moment a test run carries a payload, and it took the slot the one
+     honest answer belongs in. */
+  const isTrigger = manifest.kind === 'trigger';
   // P2.2: the RAG node's `alpha` renders as the shared Keywords ↔ Meaning
   // slider. Keyed on the node as well as the field name because `alpha` is a
   // common enough parameter name that a future node could mean something else
@@ -1575,12 +1597,22 @@ export function ParamPanel({
           {/* C1 — what this step is about to receive, above the fields that read
               it. First in the body after the banner, because the input is the
               thing you are writing *against*. */}
-          <InputCard
-            upstreamSteps={upstreamSteps}
-            runId={runId}
-            pinnedData={pinnedData}
-            isFirstStep={upstreamSteps.length === 0}
-          />
+          {isTrigger ? (
+            <TestDataCard
+              items={pinnedData?.[instance.id]}
+              schema={schemaParam(values['input_schema'])}
+              onChange={onPinnedChange}
+              runId={runId}
+              runState={runState}
+            />
+          ) : (
+            <InputCard
+              upstreamSteps={upstreamSteps}
+              runId={runId}
+              pinnedData={pinnedData}
+              isFirstStep={upstreamSteps.length === 0}
+            />
+          )}
 
           {slots.map((requirement) => (
             <CredentialSlotRow

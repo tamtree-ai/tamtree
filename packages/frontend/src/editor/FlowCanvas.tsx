@@ -409,6 +409,9 @@ export interface EditorSidePanelProps {
   upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData: PinnedData;
+  /** Writes the selected node's pinned items (`null` clears) — what the
+   *  trigger's Test data card saves. */
+  onPinnedChange?: (items: PinnedItem[] | null) => void;
   onParamChange: (name: string, value: unknown) => void;
   /** Live (per-keystroke) update for text/expression params — no history entry.
    *  Defaults to `onParamChange` when omitted (tests / non-canvas callers). */
@@ -916,6 +919,7 @@ export function EditorSidePanel({
   upstreamSteps,
   runId,
   pinnedData,
+  onPinnedChange,
   onParamChange,
   onParamInput,
   onParamCommit,
@@ -993,6 +997,7 @@ export function EditorSidePanel({
       upstreamSteps={upstreamSteps}
       runId={runId}
       pinnedData={pinnedData}
+      onPinnedChange={onPinnedChange}
       onChange={onParamChange}
       onInput={onParamInput}
       onCommit={onParamCommit}
@@ -4493,6 +4498,11 @@ function FlowCanvasInner({
         upstreamSteps={upstreamSteps}
         runId={run?.runId}
         pinnedData={pinnedData}
+        onPinnedChange={
+          selectedId
+            ? (items) => (items ? pinNode(selectedId, items) : unpinNode(selectedId))
+            : undefined
+        }
         onParamChange={onParamChange}
         onParamInput={onParamInput}
         onParamCommit={onParamCommit}

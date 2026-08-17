@@ -41,6 +41,12 @@ import { useEffect, useRef } from 'react';
 
 export type CodeLanguage = 'python' | 'javascript';
 
+/** Where the caret is, 1-based — what a status bar means by `Ln 4, Col 12`. */
+export interface CodeCaret {
+  line: number;
+  col: number;
+}
+
 interface CodeEditorProps {
   language: CodeLanguage;
   value: string;
@@ -49,6 +55,18 @@ interface CodeEditorProps {
   placeholder?: string;
   /** `Cmd/Ctrl-Enter` handler (T1.5 Run code); returns true when it handled it. */
   onRun?: () => void;
+  /** C3: soft wrap. **Off by default** — a wrapped line renumbers nothing but
+   *  reflows everything, and a stack trace's "line 14" has to still be the
+   *  fourteenth line you can count. The toggle is one click away in the status
+   *  bar for the long-string case that wants it. */
+  wrap?: boolean;
+  /** C3: the caret, for the status bar. Fires on every selection change, so the
+   *  caller holds it in state near the readout and nowhere else. */
+  onCaret?: (caret: CodeCaret) => void;
+  /** Classes for the host element. The editor fills it, so this is how a caller
+   *  sizes the surface — a fixed height in the panel, the column in the
+   *  workspace. */
+  className?: string;
 }
 
 const languageExtension = (language: CodeLanguage) =>
@@ -79,6 +97,11 @@ const theme = EditorView.theme({
     color: 'var(--ink)',
     borderRadius: '8px',
     border: '1px solid var(--line-2)',
+    // C3: the editor fills whatever the host is sized to, and the scroller
+    // scrolls inside it. It used to cap itself at 340px of scroller no matter
+    // what surrounded it, which is why the editor could not be dragged taller
+    // and could not fill the workspace.
+    height: '100%',
   },
   '&.cm-focused': {
     outline: '2px solid var(--brand)',
@@ -87,7 +110,7 @@ const theme = EditorView.theme({
   '.cm-scroller': {
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
     lineHeight: '1.6',
-    maxHeight: '340px',
+    overflow: 'auto',
   },
   '.cm-content': { padding: '8px 0', caretColor: 'var(--ink)' },
   '.cm-gutters': {
@@ -124,16 +147,22 @@ export function CodeEditor({
   readOnly = false,
   placeholder,
   onRun,
+  wrap = false,
+  onCaret,
+  className,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const languageCompartment = useRef(new Compartment());
   const readOnlyCompartment = useRef(new Compartment());
+  const wrapCompartment = useRef(new Compartment());
   // Latest callbacks without recreating the editor when they change identity.
   const onChangeRef = useRef(onChange);
   const onRunRef = useRef(onRun);
+  const onCaretRef = useRef(onCaret);
   onChangeRef.current = onChange;
   onRunRef.current = onRun;
+  onCaretRef.current = onCaret;
 
   // Create the view once; the mount effect runs a single time.
   useEffect(() => {
@@ -152,9 +181,12 @@ export function CodeEditor({
       doc: value,
       extensions: [
         lineNumbers(),
-        // The inspector panel is narrow: wrap instead of scrolling sideways,
-        // so a long line is readable without losing the gutter.
-        EditorView.lineWrapping,
+        // C3: wrapping is now the caller's call, and its default flipped. The
+        // panel is narrow, which is the argument this line used to make for
+        // wrapping always — but a reflowed line breaks the one thing a
+        // traceback gives you ("line 14"), and the panel is no longer the only
+        // place this editor is mounted.
+        wrapCompartment.current.of(wrap ? EditorView.lineWrapping : []),
         highlightActiveLine(),
         highlightActiveLineGutter(),
         history(),
@@ -177,6 +209,14 @@ export function CodeEditor({
         keymap.of([...standardKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) onChangeRef.current(update.state.doc.toString());
+          // Selection moves without the doc changing (arrow keys, a click), and
+          // the doc changes without the selection being reported as moved — so
+          // the caret is read on either.
+          if (update.docChanged || update.selectionSet) {
+            const head = update.state.selection.main.head;
+            const line = update.state.doc.lineAt(head);
+            onCaretRef.current?.({ line: line.number, col: head - line.from + 1 });
+          }
         }),
       ],
     });
@@ -221,5 +261,13 @@ export function CodeEditor({
     });
   }, [readOnly]);
 
-  return <div ref={hostRef} data-testid="code-editor" />;
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: wrapCompartment.current.reconfigure(wrap ? EditorView.lineWrapping : []),
+    });
+  }, [wrap]);
+
+  return <div ref={hostRef} data-testid="code-editor" className={className} />;
 }

@@ -20,10 +20,10 @@ import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, S
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
-import { CodeEditor, type CodeLanguage } from './CodeEditor';
+import { type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
 import { DeclarativeNodeTest } from './DeclarativeNodeTest';
-import { CodeRunSection, useCodeRun, useSchemaInfer } from './CodeRunSection';
+import { CodeRunSection, codeRunSummary, useCodeRun, useSchemaInfer } from './CodeRunSection';
 import { isKnowledgeBound } from './knowledge-nodes';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
@@ -50,8 +50,11 @@ import { shortFieldHint, partitionSettingsFields } from './field-hints';
 import { ModelPickerControl } from './ModelPickerControl';
 import { PanelField } from './PanelField';
 import type { UpstreamRef } from './InsertDataMenu';
+import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
+import { CodePane } from './steppanel/CodePane';
+import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CompactEmpty, StepCard } from './steppanel/StepCard';
@@ -110,6 +113,10 @@ interface FieldControlProps {
   codeOnRun?: () => void;
   /** CN7: opens the "Generate with AI" prompt bar (T4.2). */
   codeOnGenerate?: () => void;
+  /** C3: the last run of this code, for the editor's status bar. */
+  codeLastRun?: string;
+  /** C3: `⌘E` — hand the whole editor to this step's code. */
+  codeOnOpenWorkspace?: () => void;
 }
 
 /** The params that hold a schema (§17.12) and render as the typed-row builder
@@ -201,12 +208,16 @@ function FieldControl(props: FieldControlProps) {
       return <JsonControl field={field} value={value} onChange={onChange} />;
 
     case 'code':
+      // C3: the editor is a framed, resizable surface with a status bar rather
+      // than a bare CodeMirror capped at 340px of scroll.
       return (
-        <CodeEditor
+        <CodePane
           language={props.codeLanguage ?? 'python'}
           value={toText(value)}
           onChange={onChange}
           onRun={props.codeOnRun}
+          lastRun={props.codeLastRun}
+          onOpenWorkspace={props.codeOnOpenWorkspace}
         />
       );
 
@@ -1093,6 +1104,10 @@ export interface ParamPanelProps {
    *  selected — closing is "let me look at the canvas", not "I'm done here".
    *  Omitted for the docked placeholder, which has nothing to close. */
   onClose?: () => void;
+  /** C3: where the code workspace mounts — the editor grid, so it covers the
+   *  canvas as well as this panel. Omitted by non-canvas callers, and then the
+   *  workspace falls back to a fixed overlay (`CodeWorkspace`). */
+  overlayHost?: HTMLElement | null;
   /** §20.3 soft freeze: a composer turn is editing this flow, so the user's own
    *  edits are held until it lands. `inert` (React 19) takes the whole body out
    *  of pointer *and* keyboard reach in one call — putting `disabled` on each
@@ -1132,6 +1147,7 @@ export function ParamPanel({
   downstreamCount,
   onRunScopeHover,
   onClose,
+  overlayHost,
   readOnly,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
@@ -1223,6 +1239,49 @@ export function ParamPanel({
       if (mode === 'fix') runButtonRef.current?.focus();
     },
   );
+  /* C3 — the code workspace's open flag, and the two keys that move it.
+     Declared before the early return so the hook order stays unconditional, and
+     inert on every step but a Code step.
+
+     It lives here rather than on the canvas because everything the workspace
+     needs — the code, the run, the commit boundary — is already here. What the
+     canvas owns is *where* it mounts (`overlayHost`), which is a layout fact
+     and the only thing that had to be passed down. */
+  const isCodeStep = manifest?.name === 'tamtree.code';
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+
+  /* Per step and transient: selecting another step leaves the workspace, the
+     same way it leaves everything else about the step you were editing. */
+  const workspaceStep = useRef(instance?.id);
+  if (workspaceStep.current !== instance?.id) {
+    workspaceStep.current = instance?.id;
+    if (workspaceOpen) setWorkspaceOpen(false);
+  }
+
+  useEffect(() => {
+    if (!isCodeStep) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== 'e') return;
+      /* Deliberately **not** guarded by `isEditableTarget`: the chord's whole
+         job is to be pressable from inside the editor you are typing in, which
+         is the state E6's modifier vocabulary exists to survive. */
+      event.preventDefault();
+      setWorkspaceOpen((open) => !open);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isCodeStep]);
+
+  useEscapeLayer(
+    'code-workspace',
+    useCallback(() => {
+      if (!workspaceOpen) return false;
+      setWorkspaceOpen(false);
+      return true;
+    }, [workspaceOpen]),
+  );
+
   if (!instance || !manifest) {
     return (
       <StepPanelShell className="items-center justify-center p-6 text-center text-sm text-ink-3">
@@ -1400,6 +1459,8 @@ export function ParamPanel({
                 codeOnGenerate={
                   isCodeNode && !codeGen.disabled ? () => codeGen.start('write') : undefined
                 }
+                codeLastRun={isCodeNode ? codeRunSummary(codeRun) : undefined}
+                codeOnOpenWorkspace={isCodeNode ? () => setWorkspaceOpen(true) : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -1625,6 +1686,26 @@ export function ParamPanel({
         onDelete={onDelete}
         readOnly={readOnly}
       />
+
+      {/* C3 — the workspace. Rendered from here because it edits this panel's
+          param through this panel's `onChange`; mounted (by portal) against the
+          editor grid, because what it covers is the whole editor. */}
+      {isCodeNode && workspaceOpen && (
+        <CodeWorkspace
+          stepName={instance.id}
+          language={values.language === 'javascript' ? 'javascript' : 'python'}
+          value={typeof values.code === 'string' ? values.code : ''}
+          onChange={(next) => (onInput ?? onChange)('code', next)}
+          onCommit={onCommit}
+          readOnly={readOnly}
+          codeRun={codeRun}
+          upstreamSteps={upstreamSteps}
+          runId={runId}
+          pinnedData={pinnedData}
+          onClose={() => setWorkspaceOpen(false)}
+          host={overlayHost}
+        />
+      )}
     </StepPanelShell>
   );
 }

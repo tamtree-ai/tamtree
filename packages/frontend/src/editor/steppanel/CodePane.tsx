@@ -1,0 +1,195 @@
+/**
+ * C3 — the Code step's editor, in the panel: a surface you can size, and a
+ * status bar that says where you are in it.
+ *
+ * What was here before was `CodeEditor` dropped into a field row with a 340px
+ * scroll cap baked into its theme. Three things followed from that, and all
+ * three are what this frame exists to fix:
+ *
+ * - **No way to make it bigger.** The cap was in the editor's own theme, so the
+ *   answer to "I need to see more than twenty lines" was to scroll, forever.
+ *   The grip drags 120–620px and the height is remembered (per user, not per
+ *   step — see `editor-prefs.ts`).
+ * - **No idea where you were.** A traceback says `line 14`; a wrapped editor
+ *   with no gutter readout leaves you counting. Wrap is now **off** by default
+ *   and the status bar prints `Ln, Col`.
+ * - **Nowhere bigger to go.** For anything past a screenful the answer is the
+ *   workspace (⌘E), and a mode nobody can find is a mode nobody has. The
+ *   button for it is in the status bar, next to the size controls, which is
+ *   where someone who has just run out of room is already looking.
+ *
+ * The editor's own undo stack stays separate from the flow document's — that is
+ * `keyboard.ts`'s `isEditableTarget` rule, and it is why ⌘Z inside the code
+ * never reverts a canvas change.
+ */
+
+import { Maximize2, WrapText } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+
+import { CodeEditor, type CodeCaret, type CodeLanguage } from '../CodeEditor';
+import { clearCodeHeight, readCodeHeight, useLayoutReset, writeCodeHeight } from '../editor-prefs';
+import { cn } from '../../lib/utils';
+import { CODE_DEFAULT_PX, clampCodeHeight, codeHeightFromDrag } from './code-layout';
+
+/** The remembered editor height, and the drag that sets it. Mirrors
+ *  `useRunDrawer`'s resize down to the pointer capture — one grip, one drag,
+ *  one write on release rather than one per pixel — because it is the same
+ *  gesture and a second dialect of it would be a second thing to get right. */
+function useCodeHeight() {
+  const [height, setHeight] = useState(() => clampCodeHeight(readCodeHeight() ?? CODE_DEFAULT_PX));
+  const [resizing, setResizing] = useState(false);
+  const drag = useRef<{ startY: number; startHeight: number } | null>(null);
+  const latest = useRef(height);
+  latest.current = height;
+
+  const startResize = useCallback((event: React.PointerEvent) => {
+    drag.current = { startY: event.clientY, startHeight: latest.current };
+    setResizing(true);
+    const target = event.currentTarget as HTMLElement;
+    target.setPointerCapture(event.pointerId);
+
+    const onMove = (move: PointerEvent) => {
+      const origin = drag.current;
+      if (!origin) return;
+      setHeight(codeHeightFromDrag(origin.startHeight, origin.startY, move.clientY));
+    };
+    const onUp = () => {
+      drag.current = null;
+      setResizing(false);
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      writeCodeHeight(latest.current);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+  }, []);
+
+  // Double-click the grip, and **Reset layout** — back to "never dragged"
+  // rather than to the default written down a second time.
+  const reset = useCallback(() => {
+    clearCodeHeight();
+    setHeight(CODE_DEFAULT_PX);
+  }, []);
+  useLayoutReset(reset);
+
+  return { height, resizing, startResize, reset };
+}
+
+export interface CodePaneProps {
+  language: CodeLanguage;
+  value: string;
+  onChange: (value: string) => void;
+  /** `Cmd/Ctrl-Enter` — the same run the button below the editor fires. */
+  onRun?: () => void;
+  readOnly?: boolean;
+  placeholder?: string;
+  /** The last run of *this code*, in a few words. Rendered at the right of the
+   *  status bar, which is the one line always visible under the editor. */
+  lastRun?: string;
+  /** Open the code workspace (⌘E). Omitted where there is no workspace to open
+   *  — a non-canvas caller — and then the button is not rendered rather than
+   *  rendered dead. */
+  onOpenWorkspace?: () => void;
+}
+
+/** `Ln 4, Col 12` — one space-free readout so the bar does not reflow as the
+ *  numbers grow. Exported for the test that pins the 1-based counting. */
+export function caretLabel(caret: CodeCaret): string {
+  return `Ln ${caret.line}, Col ${caret.col}`;
+}
+
+export function CodePane({
+  language,
+  value,
+  onChange,
+  onRun,
+  readOnly,
+  placeholder,
+  lastRun,
+  onOpenWorkspace,
+}: CodePaneProps) {
+  const { height, resizing, startResize, reset } = useCodeHeight();
+  // Wrap is per surface and per session, not a stored preference: it is a thing
+  // you turn on to read one long line and turn off again, and remembering it
+  // would hand the next step an editor whose line numbers no longer line up
+  // with its traceback for reasons nobody could see.
+  const [wrap, setWrap] = useState(false);
+  const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
+
+  return (
+    <div className="flex flex-col">
+      <div style={{ height }} className={cn(!resizing && 'transition-[height] duration-short ease-standard')}>
+        <CodeEditor
+          className="h-full"
+          language={language}
+          value={value}
+          onChange={onChange}
+          onRun={onRun}
+          readOnly={readOnly}
+          placeholder={placeholder}
+          wrap={wrap}
+          onCaret={setCaret}
+        />
+      </div>
+
+      {/* The grip. 5px of hit area over the editor's own bottom edge — the run
+          drawer's argument, unchanged: a 1px drag target is a target you miss.
+          Double-click resets, which is the universal splitter gesture and the
+          cheapest way out of a drag gone wrong. */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize the code editor"
+        title="Drag to resize · double-click to reset"
+        onPointerDown={startResize}
+        onDoubleClick={reset}
+        className={cn(
+          '-mt-[3px] h-[7px] shrink-0 cursor-row-resize',
+          'before:mx-auto before:mt-[3px] before:block before:h-[3px] before:w-8 before:rounded-full before:bg-line-2',
+          'hover:before:bg-ink-3',
+        )}
+      />
+
+      {/* The status bar. Everything on it answers a question you have *while*
+          looking at the editor, which is why it is under the editor and not in
+          the card header. */}
+      <div className="flex items-center gap-2 px-0.5 text-xs text-ink-3">
+        <span className="shrink-0 font-mono tabular-nums" data-testid="code-caret">
+          {caretLabel(caret)}
+        </span>
+        <span className="shrink-0">{language === 'javascript' ? 'JavaScript' : 'Python'}</span>
+        {lastRun && (
+          <span className="min-w-0 flex-1 truncate" title={lastRun}>
+            {lastRun}
+          </span>
+        )}
+        <span className={cn('flex shrink-0 items-center gap-0.5', !lastRun && 'ml-auto')}>
+          <button
+            type="button"
+            onClick={() => setWrap((current) => !current)}
+            aria-pressed={wrap}
+            title={wrap ? 'Turn off soft wrap' : 'Soft-wrap long lines'}
+            className={cn(
+              'touch-target rounded-sm p-1 hover:bg-hover',
+              wrap ? 'text-brand-ink' : 'text-ink-3',
+            )}
+          >
+            <WrapText className="size-3.5" aria-hidden />
+            <span className="sr-only">Soft wrap</span>
+          </button>
+          {onOpenWorkspace && (
+            <button
+              type="button"
+              onClick={onOpenWorkspace}
+              title="Open the code workspace (⌘E)"
+              className="touch-target rounded-sm p-1 text-ink-3 hover:bg-hover hover:text-ink-2"
+            >
+              <Maximize2 className="size-3.5" aria-hidden />
+              <span className="sr-only">Open the code workspace</span>
+            </button>
+          )}
+        </span>
+      </div>
+    </div>
+  );
+}

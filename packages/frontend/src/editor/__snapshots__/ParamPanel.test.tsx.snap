@@ -344,72 +344,146 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
         </label>
         <div>
           <div
-            data-testid="code-editor"
+            class="flex flex-col"
           >
             <div
-              class="cm-editor ͼ1 ͼ2 ͼ4 ͼ10"
+              class="transition-[height] duration-short ease-standard"
+              style="height: 240px;"
             >
               <div
-                aria-live="polite"
-                class="cm-announced"
-              />
-              <div
-                class="cm-scroller"
-                tabindex="-1"
+                class="h-full"
+                data-testid="code-editor"
               >
                 <div
-                  aria-hidden="true"
-                  class="cm-gutters cm-gutters-before"
-                  style="min-height: 14px; position: sticky;"
+                  class="cm-editor ͼ1 ͼ2 ͼ4 ͼ10"
                 >
                   <div
-                    class="cm-gutter cm-lineNumbers"
-                  >
-                    <div
-                      class="cm-gutterElement"
-                      style="height: 0px; visibility: hidden; pointer-events: none;"
-                    >
-                      9
-                    </div>
-                    <div
-                      class="cm-gutterElement cm-activeLineGutter"
-                      style="height: 14px;"
-                    >
-                      1
-                    </div>
-                  </div>
-                </div>
-                <div
-                  aria-autocomplete="list"
-                  aria-multiline="true"
-                  autocapitalize="off"
-                  autocorrect="off"
-                  class="cm-content cm-lineWrapping"
-                  contenteditable="true"
-                  data-language="python"
-                  role="textbox"
-                  spellcheck="false"
-                  style="tab-size: 2;"
-                  translate="no"
-                  writingsuggestions="false"
-                >
+                    aria-live="polite"
+                    class="cm-announced"
+                  />
                   <div
-                    class="cm-line cm-activeLine"
+                    class="cm-scroller"
+                    tabindex="-1"
                   >
-                    <br />
+                    <div
+                      aria-hidden="true"
+                      class="cm-gutters cm-gutters-before"
+                      style="min-height: 14px; position: sticky;"
+                    >
+                      <div
+                        class="cm-gutter cm-lineNumbers"
+                      >
+                        <div
+                          class="cm-gutterElement"
+                          style="height: 0px; visibility: hidden; pointer-events: none;"
+                        >
+                          9
+                        </div>
+                        <div
+                          class="cm-gutterElement cm-activeLineGutter"
+                          style="height: 14px;"
+                        >
+                          1
+                        </div>
+                      </div>
+                    </div>
+                    <div
+                      aria-autocomplete="list"
+                      aria-multiline="true"
+                      autocapitalize="off"
+                      autocorrect="off"
+                      class="cm-content"
+                      contenteditable="true"
+                      data-language="python"
+                      role="textbox"
+                      spellcheck="false"
+                      style="tab-size: 2;"
+                      translate="no"
+                      writingsuggestions="false"
+                    >
+                      <div
+                        class="cm-line cm-activeLine"
+                      >
+                        <br />
+                      </div>
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      class="cm-layer cm-layer-above cm-cursorLayer"
+                      style="z-index: 150; animation-duration: 1200ms;"
+                    />
+                    <div
+                      aria-hidden="true"
+                      class="cm-layer cm-selectionLayer"
+                      style="z-index: -2;"
+                    />
                   </div>
                 </div>
-                <div
-                  aria-hidden="true"
-                  class="cm-layer cm-layer-above cm-cursorLayer"
-                  style="z-index: 150; animation-duration: 1200ms;"
-                />
-                <div
-                  aria-hidden="true"
-                  class="cm-layer cm-selectionLayer"
-                  style="z-index: -2;"
-                />
               </div>
+            </div>
+            <div
+              aria-label="Resize the code editor"
+              aria-orientation="horizontal"
+              class="-mt-[3px] h-[7px] shrink-0 cursor-row-resize before:mx-auto before:mt-[3px] before:block before:h-[3px] before:w-8 before:rounded-full before:bg-line-2 hover:before:bg-ink-3"
+              role="separator"
+              title="Drag to resize · double-click to reset"
+            />
+            <div
+              class="flex items-center gap-2 px-0.5 text-xs text-ink-3"
+            >
+              <span
+                class="shrink-0 font-mono tabular-nums"
+                data-testid="code-caret"
+              >
+                Ln 1, Col 1
+              </span>
+              <span
+                class="shrink-0"
+              >
+                Python
+              </span>
+              <span
+                class="flex shrink-0 items-center gap-0.5 ml-auto"
+              >
+                <button
+                  aria-pressed="false"
+                  class="touch-target rounded-sm p-1 hover:bg-hover text-ink-3"
+                  title="Soft-wrap long lines"
+                  type="button"
+                >
+                  <svg
+                    aria-hidden="true"
+                    class="lucide lucide-text-wrap size-3.5"
+                    fill="none"
+                    height="24"
+                    stroke="currentColor"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    stroke-width="2"
+                    viewBox="0 0 24 24"
+                    width="24"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="m16 16-3 3 3 3"
+                    />
+                    <path
+                      d="M3 12h14.5a1 1 0 0 1 0 7H13"
+                    />
+                    <path
+                      d="M3 19h6"
+                    />
+                    <path
+                      d="M3 5h18"
+                    />
+                  </svg>
+                  <span
+                    class="sr-only"
+                  >
+                    Soft wrap
+                  </span>
+                </button>
+              </span>
             </div>
           </div>
         </div>

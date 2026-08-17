@@ -281,6 +281,14 @@ function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
 export { isEditableTarget };
 
 export interface EditorSidePanelProps {
+  /** C3: where a full-editor overlay owned by the inspector mounts. The code
+   *  workspace is the first of these — it belongs to `ParamPanel`, which holds
+   *  the code and the run, but what it covers is the whole editor, and an
+   *  `absolute` box rendered inside the floating panel would be positioned
+   *  against the panel. So the editor grid publishes a mount point and the
+   *  panel portals into it — the same arrangement the expanded run drawer
+   *  arrives at by being rendered as a grid child. */
+  overlayHost?: HTMLElement | null;
   /** Crew editor: chat panel is the default third column (deselected). */
   showCrewChat: boolean;
   /** §20.3: the Composer takes the third column — the cell the pipeline's
@@ -529,6 +537,7 @@ function PanelTabButton({
  * the width back on the way out.
  */
 export function EditorSidePanel({
+  overlayHost,
   showCrewChat,
   showComposer,
   flowType = 'pipeline',
@@ -690,6 +699,7 @@ export function EditorSidePanel({
       downstreamCount={downstreamCount}
       onRunScopeHover={onRunScopeHover}
       onClose={stepPanel ? () => setInspectorOpen(false) : undefined}
+      overlayHost={overlayHost}
     />
   );
 
@@ -1267,6 +1277,12 @@ function FlowCanvasInner({
      moves between them unmounts on the way. See `useRunDrawer`. Declared above
      the key handlers because the escape chain below reads it. */
   const runDrawer = useRunDrawer();
+
+  /* C3: the mount point full-editor overlays portal into — see
+     `EditorSidePanelProps.overlayHost`. State rather than a ref, because the
+     host has to be a *rendered* value and a ref's `.current` is still null on
+     the render that would pass it down. */
+  const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null);
 
   /* Undo/redo keys are bound at the document while the canvas is mounted, not on
      the wrapper div: a wrapper listener only fires once focus already sits on a
@@ -3795,6 +3811,10 @@ function FlowCanvasInner({
       {/* Expanded: mounted against the editor grid instead, which is what lets
           it cover the side panel as well as the canvas. */}
       {isOverlayMode(runDrawer.mode) && runDrawerElement}
+      {/* C3's mount point. `display: contents` so it is not a grid track of its
+          own — what portals into it positions against this grid, which is the
+          whole point of the arrangement. Empty whenever no overlay is open. */}
+      <div ref={setOverlayHost} className="contents" />
       {/* T4.3: one dialog, every question. "What can I add?" (the floating Add
           step, the empty-canvas CTA, ⌘K) and "what goes *here*?" (an edge's +)
           are the same catalogue, the same search and the same keyboard, plus
@@ -3850,6 +3870,7 @@ function FlowCanvasInner({
         getViewport={getViewport}
       >
       <EditorSidePanel
+        overlayHost={overlayHost}
         showCrewChat={showCrewChat}
         showComposer
         flowType={definition.flow_type}

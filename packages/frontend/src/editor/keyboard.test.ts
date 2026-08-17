@@ -2,7 +2,13 @@ import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { __resetDialogStackForTests, useDialogStack } from '../lib/dialog-stack';
-import { ESCAPE_ORDER, runEscapeChain, useEscapeChain, type EscapeLayer } from './keyboard';
+import {
+  ESCAPE_ORDER,
+  runEscapeChain,
+  useEscapeChain,
+  useEscapeLayer,
+  type EscapeLayer,
+} from './keyboard';
 
 afterEach(() => {
   __resetDialogStackForTests();
@@ -127,5 +133,58 @@ describe('useEscapeChain', () => {
     unmount();
     pressEscape();
     expect(selection).not.toHaveBeenCalled();
+  });
+});
+
+describe('useEscapeLayer (a layer claimed from outside the chain)', () => {
+  /* C3's workspace is owned by `ParamPanel`, three components below the canvas
+     that binds the chain. Registering rather than passing up is what keeps one
+     boolean about the panel from becoming state on the canvas — and the order
+     is still decided in exactly one place. */
+  function bind(handlers: Parameters<typeof useEscapeChain>[0] = {}) {
+    return renderHook(() => useEscapeChain(handlers));
+  }
+
+  it('is reached by a press the chain owner knows nothing about', () => {
+    const workspace = vi.fn(() => true);
+    bind();
+    renderHook(() => useEscapeLayer('code-workspace', workspace));
+
+    expect(pressEscape()).toBe(true);
+    expect(workspace).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps its place in ESCAPE_ORDER against the layers passed in', () => {
+    // The workspace sits above the expanded drawer, so one press leaves the
+    // workspace and the drawer behind it is still open.
+    const drawer = vi.fn(() => true);
+    const workspace = vi.fn(() => true);
+    bind({ 'expanded-drawer': drawer });
+    renderHook(() => useEscapeLayer('code-workspace', workspace));
+
+    pressEscape();
+    expect(workspace).toHaveBeenCalledTimes(1);
+    expect(drawer).not.toHaveBeenCalled();
+  });
+
+  it('falls through when the layer is not showing', () => {
+    const selection = vi.fn(() => true);
+    const workspace = vi.fn(() => false);
+    bind({ selection });
+    renderHook(() => useEscapeLayer('code-workspace', workspace));
+
+    pressEscape();
+    expect(workspace).toHaveBeenCalledTimes(1);
+    expect(selection).toHaveBeenCalledTimes(1);
+  });
+
+  it('unregisters on unmount', () => {
+    const workspace = vi.fn(() => true);
+    bind();
+    const { unmount } = renderHook(() => useEscapeLayer('code-workspace', workspace));
+    unmount();
+
+    expect(pressEscape()).toBe(false);
+    expect(workspace).not.toHaveBeenCalled();
   });
 });

@@ -79,7 +79,17 @@ export function sampleText(value: unknown): string {
   return String(value);
 }
 
-export function InputCard({ upstreamSteps, runId, pinnedData, isFirstStep }: InputCardProps) {
+/** What a step is about to receive: the nearest ancestor, and its items.
+ *
+ *  Extracted from the card when C3's workspace needed the same answer in its
+ *  Input pane. Two components asking this two ways would be two answers — one
+ *  preferring pinned data and one not, say — to a question the author reads as
+ *  "what arrives here", and they would disagree exactly when it mattered. */
+export function useStepInput({
+  upstreamSteps,
+  runId,
+  pinnedData,
+}: Pick<InputCardProps, 'upstreamSteps' | 'runId' | 'pinnedData'>) {
   /* The nearest ancestor is the source. `upstreamIds` is breadth-first back
      from the selected step, so the direct input leads the list — which is both
      the step whose items actually arrive and the one an author means by
@@ -95,6 +105,21 @@ export function InputCard({ upstreamSteps, runId, pinnedData, isFirstStep }: Inp
   });
 
   const items: PinnedItem[] = hasPin ? pinned! : ((output.data?.ports.main ?? []) as PinnedItem[]);
+  return {
+    source,
+    items,
+    hasPin,
+    isLoading: output.isLoading,
+    isError: output.isError,
+  };
+}
+
+export function InputCard({ upstreamSteps, runId, pinnedData, isFirstStep }: InputCardProps) {
+  const { source, items, hasPin, isLoading, isError } = useStepInput({
+    upstreamSteps,
+    runId,
+    pinnedData,
+  });
   const [index, setIndex] = useState(0);
   // A shorter list after a re-run must not leave the stepper past the end.
   useEffect(() => {
@@ -124,9 +149,9 @@ export function InputCard({ upstreamSteps, runId, pinnedData, isFirstStep }: Inp
     return (
       <StepCard title="Input" icon={Inbox} accessory={chip}>
         <CompactEmpty icon={Inbox}>
-          {output.isLoading
+          {isLoading
             ? 'Loading what this step will receive…'
-            : output.isError
+            : isError
               ? `Couldn’t load ${source.name}’s output.`
               : `Run the flow to see what ${source.name} sends this step.`}
         </CompactEmpty>

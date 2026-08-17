@@ -24,6 +24,8 @@ const DOCK_KEY = 'tamtree.editor.dock';
 const FOCUS_PREFIX = 'tamtree.editor.focus.';
 const RECENT_KEY = 'tamtree.editor.recent-steps';
 const DRAWER_HEIGHT_KEY = 'tamtree.editor.drawer-h';
+const CODE_HEIGHT_KEY = 'tamtree.editor.code-h';
+const CODE_SPLIT_KEY = 'tamtree.editor.code-split';
 
 /**
  * The keys **Reset layout** clears (E6) — the docks' sizes and open states, and
@@ -47,7 +49,7 @@ const DRAWER_HEIGHT_KEY = 'tamtree.editor.drawer-h';
  * `useLayoutReset` — a key cleared while a component holds the old value in
  * state resets the next reload rather than this press, which is not a reset.
  */
-const LAYOUT_KEYS = [DOCK_KEY, DRAWER_HEIGHT_KEY];
+const LAYOUT_KEYS = [DOCK_KEY, DRAWER_HEIGHT_KEY, CODE_HEIGHT_KEY, CODE_SPLIT_KEY];
 
 /** Subscribers that hold a layout value in React state and must snap back when
  *  it is cleared underneath them. A module-level set rather than props: the
@@ -171,6 +173,56 @@ export function clearDrawerHeight(): void {
     // storage unavailable: nothing was remembered to forget
   }
 }
+
+/** A remembered positive number, or `null` for "never set" — the same contract
+ *  `readDrawerHeight` states above, factored out once the code editor's height
+ *  and the workspace's split became the third and fourth of these. Callers own
+ *  their own defaults and their own clamps; storage only remembers. */
+function readNumber(key: string): number | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return null;
+    const value = Number(raw);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeNumber(key: string, value: number): void {
+  try {
+    localStorage.setItem(key, String(Math.round(value)));
+  } catch {
+    // storage unavailable: the drag still applies for this editor session
+  }
+}
+
+function clearNumber(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // storage unavailable: nothing was remembered to forget
+  }
+}
+
+/**
+ * How tall you last dragged the Code step's in-panel editor (C3) — per user,
+ * like the drawer, and for the same reason: how much of the panel you want
+ * given over to code is a fact about how you work, not about one step.
+ *
+ * Deliberately **not** per node. A flow with six Code steps would otherwise ask
+ * you to size each of them, and the height you want is the height of the editor
+ * you are looking at, not of the function inside it.
+ */
+export const readCodeHeight = () => readNumber(CODE_HEIGHT_KEY);
+export const writeCodeHeight = (height: number) => writeNumber(CODE_HEIGHT_KEY, height);
+export const clearCodeHeight = () => clearNumber(CODE_HEIGHT_KEY);
+
+/** Where you last dragged the code workspace's divider, as a percentage of its
+ *  width (C3). A percentage, not a pixel column — see `code-layout.ts`. */
+export const readCodeSplit = () => readNumber(CODE_SPLIT_KEY);
+export const writeCodeSplit = (pct: number) => writeNumber(CODE_SPLIT_KEY, pct);
+export const clearCodeSplit = () => clearNumber(CODE_SPLIT_KEY);
 
 /**
  * The step types this author reached for last, most recent first (T4.3).

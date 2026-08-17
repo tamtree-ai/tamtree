@@ -21,9 +21,12 @@
  * | `⌘⇧F` | Expand / restore the run drawer | `FlowCanvas` (D4) |
  * | `Esc` | Dismiss the topmost transient layer | here |
  *
- * `⌘E` is **reserved** for the code workspace and is deliberately unbound until
- * C3 builds one: a chord that toggles a surface which does not exist is a
- * keystroke that does nothing, which is worse than a keystroke nobody knows.
+ * | `⌘E` | Code workspace, on a Code step | `ParamPanel` (C3) |
+ *
+ * `⌘E` was reserved and unbound from E6 until C3 built the surface it toggles —
+ * a chord for something that does not exist is a keystroke that does nothing,
+ * which is worse than a keystroke nobody knows. It is bound now, and only while
+ * a Code step is selected: on every other step it is still the browser's.
  * Anything adding a chord adds a row above first — a vocabulary is only a
  * vocabulary while there is one list of it.
  *
@@ -99,8 +102,9 @@ export function isEditableTarget(target: EventTarget | null): boolean {
  *
  * - **`menu`** — the canvas right-click menu. A popup over everything else, and
  *   a menu only a click can dismiss is a trap for keyboard users.
- * - **`code-workspace`** — C3's full-height code surface. Unbound until it
- *   exists.
+ * - **`code-workspace`** — C3's full-height code surface, back to the panel.
+ *   Registered from `ParamPanel` rather than passed in by the canvas: see
+ *   `useEscapeLayer`.
  * - **`expanded-drawer`** — the run drawer over the whole editor, back to
  *   docked. Never further: collapsing a drawer you opened to read is not what
  *   the key was pressed for.
@@ -140,6 +144,60 @@ export function runEscapeChain(handlers: EscapeHandlers): EscapeLayer | null {
 }
 
 /**
+ * Layers registered by components that are **not** the chain's owner.
+ *
+ * The chain is bound by `FlowCanvas`, because Escape is a fact about the editor
+ * as a whole. But a layer's liveness is a fact about the component showing it,
+ * and C3's code workspace is owned by `ParamPanel` — three components down,
+ * holding the code, the run and the open flag. Passing that up would put the
+ * workspace's state on the canvas so that the canvas could ask a question about
+ * it, which is the wrong direction for one boolean.
+ *
+ * So the same shape `editor-prefs.ts` uses for **Reset layout**: a module-level
+ * registry, and the chain consults it in `ESCAPE_ORDER` alongside what it was
+ * handed. The ordering is still decided in exactly one place — here — which is
+ * the property the one-Esc rule actually rests on.
+ */
+const registeredLayers = new Map<EscapeLayer, Set<EscapeHandler>>();
+
+/** Claim an Escape layer for as long as this component is showing it. The
+ *  handler is its own liveness test, exactly as in `runEscapeChain`. */
+export function useEscapeLayer(layer: EscapeLayer, handler: EscapeHandler): void {
+  // A ref, so a handler re-created every render (they all are) is not a
+  // register/unregister storm — and is never called stale.
+  const latest = useRef(handler);
+  latest.current = handler;
+
+  useEffect(() => {
+    const call: EscapeHandler = () => latest.current();
+    const set = registeredLayers.get(layer) ?? new Set<EscapeHandler>();
+    set.add(call);
+    registeredLayers.set(layer, set);
+    return () => {
+      set.delete(call);
+      if (set.size === 0) registeredLayers.delete(layer);
+    };
+  }, [layer]);
+}
+
+/** What the chain actually walks: the caller's handlers, plus anything that
+ *  registered itself for a layer. The caller goes first — it is the component
+ *  that declared it owns the layer. */
+function withRegistered(handlers: EscapeHandlers): EscapeHandlers {
+  if (registeredLayers.size === 0) return handlers;
+  const merged: EscapeHandlers = { ...handlers };
+  for (const [layer, set] of registeredLayers) {
+    const own = handlers[layer];
+    merged[layer] = () => {
+      if (own?.() === true) return true;
+      for (const handler of set) if (handler() === true) return true;
+      return false;
+    };
+  }
+  return merged;
+}
+
+/**
  * Bind the editor's Escape chain for as long as the component is mounted.
  *
  * Two things it refuses to act on, both of them "someone else already owns this
@@ -166,7 +224,7 @@ export function useEscapeChain(handlers: EscapeHandlers): void {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
       if (isDialogOpen()) return;
-      const handled = runEscapeChain(latest.current);
+      const handled = runEscapeChain(withRegistered(latest.current));
       if (handled) event.preventDefault();
     };
     document.addEventListener('keydown', onKeyDown);

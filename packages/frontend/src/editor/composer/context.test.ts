@@ -98,5 +98,8 @@ describe('resolveContextSteps', () => {
       'http_1',
       'code_1',
     ]);
+    // The wire inherits that order. The two disagreeing makes the chips a
+    // description of something other than what was sent.
+    expect(resolveContextIds(context, null, STEPS)).toEqual(['http_1', 'code_1']);
   });
 });

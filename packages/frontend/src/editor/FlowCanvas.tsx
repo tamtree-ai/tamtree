@@ -3138,24 +3138,25 @@ function FlowCanvasInner({
      sort that degrades to the given order on a cycle; see `step-order.ts`. */
   const stepOrderIds = useMemo(() => stepOrder(nodeIdList, edges), [nodeIdList, edges]);
 
-  /* B3 — the same walk, named, for the Composer's context chips. The label
-     rule is `proposal.ts`'s: the step's own name if it has one, otherwise its
-     type's display name, so a chip and a change row about one step agree. */
+  /* B3 — the same walk, named, for the Composer's context chips.
+
+     **A step's name in this editor is its id.** Renaming rewrites the id and
+     every reference to it (`onRenameNode`), and `params.name` is not declared
+     by most manifests at all — so a chip built from the type's display name
+     would put three chips reading "HTTP Request" on a flow with three of them.
+     The chips therefore say what C8's `◂ parity` nav and the tile say, with
+     the type underneath in the picker, where it is what tells two steps
+     somebody called `check_1` and `check_2` apart.
+
+     (`proposal.ts` labels a change row by `params.name` falling back to the
+     type instead. That is the right rule *there*: a change row is often about
+     a step the canvas does not have yet, whose id means nothing yet.) */
   const contextSteps = useMemo(() => {
     const byId = new Map(nodes.map((node) => [node.id, node]));
     return stepOrderIds.flatMap((id) => {
-      const node = byId.get(id);
-      if (!node) return [];
-      const type = node.data.instance.type;
-      const typeLabel = manifests.get(type)?.display_name ?? type;
-      const named = node.data.instance.params?.name;
-      return [
-        {
-          id,
-          label: typeof named === 'string' && named.trim() ? named : typeLabel,
-          typeLabel,
-        },
-      ];
+      const type = byId.get(id)?.data.instance.type;
+      if (!type) return [];
+      return [{ id, label: id, typeLabel: manifests.get(type)?.display_name ?? type }];
     });
   }, [stepOrderIds, nodes, manifests]);
 

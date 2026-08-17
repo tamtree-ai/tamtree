@@ -236,6 +236,22 @@ export function ComposerChatPanel({
   /* B3. Mirrors the canvas selection until the user edits it — see
      `composer/context.ts` for why that is one rule and not two. */
   const [context, setContext] = useState<ContextSelection>(WHOLE_FLOW);
+  /* The canvas's **most recent** selection, which outlives the selection
+     itself. Not an optimization — without it the feature is invisible.
+     Selecting a step gives the dock's cell to the step inspector
+     (`sidePanelOccupant` → `'node'`), so this panel and a selected step are
+     never on screen at the same time: a chip mirroring the *live* selection
+     could only ever be drawn in the frames where nobody could see it, and the
+     `selected_node_id` this replaces was, for the same reason, almost always
+     null by the time the user could reach the input to send anything.
+
+     Remembering the last one instead is also what keeps browsing the canvas
+     from piling chips up: each selection *replaces* the mirrored one rather
+     than adding to it, and only while the context is still untouched. */
+  const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (selectedId) setLastSelectedId(selectedId);
+  }, [selectedId]);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const turnIdRef = useRef<string | null>(null);
@@ -268,13 +284,13 @@ export function ComposerChatPanel({
      the context as it stands when Send is pressed, not at whatever was true
      when the callback was last rebuilt. */
   const contextSteps = useMemo(
-    () => resolveContextSteps(context, selectedId, steps ?? []),
-    [context, selectedId, steps],
+    () => resolveContextSteps(context, lastSelectedId, steps ?? []),
+    [context, lastSelectedId, steps],
   );
   const contextIdsRef = useRef<string[]>([]);
   contextIdsRef.current = useMemo(
-    () => resolveContextIds(context, selectedId, steps ?? []),
-    [context, selectedId, steps],
+    () => resolveContextIds(context, lastSelectedId, steps ?? []),
+    [context, lastSelectedId, steps],
   );
 
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
@@ -677,9 +693,9 @@ export function ComposerChatPanel({
             chips={contextSteps}
             steps={steps}
             disabled={busy}
-            onAdd={(id) => setContext((current) => addContext(current, selectedId, steps, id))}
+            onAdd={(id) => setContext((current) => addContext(current, lastSelectedId, steps, id))}
             onRemove={(id) =>
-              setContext((current) => removeContext(current, selectedId, steps, id))
+              setContext((current) => removeContext(current, lastSelectedId, steps, id))
             }
             onHover={onHighlightNodes}
           />

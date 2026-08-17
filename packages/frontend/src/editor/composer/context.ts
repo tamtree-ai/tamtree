@@ -15,6 +15,14 @@
  * what makes it honest: the moment the user curates a set, browsing the canvas
  * stops rewriting it underneath them.
  *
+ * "The canvas selection" here means the **most recent** one, not the live one,
+ * and that is load-bearing rather than a nicety: selecting a step hands the
+ * dock's cell to the step inspector, so the Composer and a selected step are
+ * never on screen together. A chip mirroring the live selection would only
+ * ever be drawn in frames nobody can see. `ComposerChatPanel` holds that
+ * memory; every function here takes the resolved selection as an argument and
+ * has no opinion about which one it is.
+ *
  * That leaves exactly one state that would otherwise be an invisible mode:
  * removing the mirrored chip pins the context *empty*, which draws the same
  * `Whole flow` as never having touched it while behaving differently. So an
@@ -62,33 +70,38 @@ function expired(context: ContextSelection, selectedId: string | null): boolean 
 }
 
 /**
- * The step ids this turn is about — `[]` meaning the whole flow.
+ * The steps this turn is about — `[]` meaning the whole flow.
  *
- * Filtered against the steps that actually exist, because a chip outlives the
- * step it names by one render when that step is deleted, and a turn should
- * never be aimed at something the definition it travels with does not contain.
+ * Two properties, both of which the request inherits:
+ *
+ * - **Filtered against the steps that actually exist.** A chip outlives the
+ *   step it names by one render when that step is deleted, and a turn must
+ *   never be aimed at something the definition travelling with it lacks.
+ * - **In the canvas's execution order**, not the order they were picked. The
+ *   row would otherwise reorder itself as you add to it, and — found in the
+ *   browser — the row and the posted `context_node_ids` would disagree, which
+ *   makes the chips a description of something other than what was sent.
  */
-export function resolveContextIds(
-  context: ContextSelection,
-  selectedId: string | null,
-  steps: readonly ContextStep[],
-): string[] {
-  const known = new Set(steps.map((step) => step.id));
-  if (context.ids === null || expired(context, selectedId)) {
-    return selectedId && known.has(selectedId) ? [selectedId] : [];
-  }
-  return context.ids.filter((id) => known.has(id));
-}
-
-/** The chips, in the canvas's execution order rather than the order they were
- *  added — a row that reorders itself as you pick is a row you have to re-read. */
 export function resolveContextSteps(
   context: ContextSelection,
   selectedId: string | null,
   steps: readonly ContextStep[],
 ): ContextStep[] {
-  const ids = new Set(resolveContextIds(context, selectedId, steps));
-  return steps.filter((step) => ids.has(step.id));
+  if (context.ids === null || expired(context, selectedId)) {
+    const mirrored = steps.find((step) => step.id === selectedId);
+    return mirrored ? [mirrored] : [];
+  }
+  const chosen = new Set(context.ids);
+  return steps.filter((step) => chosen.has(step.id));
+}
+
+/** The same list, as ids — what goes on the wire. */
+export function resolveContextIds(
+  context: ContextSelection,
+  selectedId: string | null,
+  steps: readonly ContextStep[],
+): string[] {
+  return resolveContextSteps(context, selectedId, steps).map((step) => step.id);
 }
 
 /** Add a step. Adding always pins: the user has just said what the turn is

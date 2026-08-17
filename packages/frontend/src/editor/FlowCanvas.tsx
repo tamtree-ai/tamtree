@@ -27,6 +27,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
+  ChevronLeft,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -180,8 +181,11 @@ import type { NodeRunState, RunProgress } from './run';
 import { RunBody } from './rundrawer/RunBody';
 import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
+import { RunListView } from './rundrawer/RunListView';
 import { drawerRowHeight, isOverlayMode } from './rundrawer/drawer-layout';
+import { RUN_HISTORY_ENABLED, runListPageSize } from './rundrawer/run-list';
 import { useRunDrawer } from './rundrawer/useRunDrawer';
+import { useRunList } from './rundrawer/useRunList';
 import { useRunTree } from './rundrawer/useRunTree';
 import { TamtreeNode } from './TamtreeNode';
 import { stepOrder } from './steppanel/step-order';
@@ -3896,12 +3900,20 @@ function FlowCanvasInner({
      mount points; its state lives in `useRunDrawer` precisely because moving
      between them unmounts it.
 
-     Only while a run is pinned (A3) — it shows *that* run, and it used to show
-     whatever `latestRunId` happened to resolve to. Build mode has nothing for
-     it to describe yet: Phase B turns the drawer into the flow's run list,
-     which is what will stand here. Until then the way to a past run is a link
-     that carries one (`?run=`), or `/runs?flow=<id>`. */
-  const runDrawerElement = pinnedRunId ? (
+     B1 — **two views, one derived state.** `?run=` present ⇒ the run's detail;
+     absent ⇒ the flow's run list. Derived, never stored: two pieces of state
+     could disagree about which view is showing, and the back button walks a
+     derived one for free. It also keeps the build-and-test loop exactly as it
+     was — pressing Run pins the new run (A2), so the drawer lands on it. */
+  const runList = useRunList({
+    flowId,
+    pageSize: runListPageSize(runDrawer.height),
+    // A surface nobody can see must not fetch: the list only exists in build
+    // mode, and `RunDrawer` unmounts its body while collapsed.
+    enabled: RUN_HISTORY_ENABLED && !pinnedRunId && runDrawer.mode !== 'collapsed',
+  });
+  const runDrawerElement =
+    pinnedRunId || RUN_HISTORY_ENABLED ? (
     <RunDrawer
       mode={runDrawer.mode}
       height={runDrawer.height}
@@ -3910,44 +3922,74 @@ function FlowCanvasInner({
       onToggleExpand={runDrawer.toggleExpand}
       onStartResize={runDrawer.startResize}
       onResetLayout={runDrawer.resetLayout}
-      title="Run"
+      title={pinnedRunId ? 'Run' : 'Runs'}
       subtitle={
-        <RunHeadline
-          label={`#${shortRunId(pinnedRunId)}`}
-          startedIso={
-            live ? new Date(live.startedAt).toISOString() : (pinnedRun.data?.created_at ?? undefined)
-          }
-          status={runTree.context.runStatus}
-          runFinished={runTree.context.runFinished}
-          durationMs={runTree.context.runDurationMs}
-          itemsOut={runTree.root?.itemsOut}
-          ranOnVersion={ranOnVersion}
-        />
+        pinnedRunId ? (
+          <RunHeadline
+            label={`#${shortRunId(pinnedRunId)}`}
+            startedIso={
+              live ? new Date(live.startedAt).toISOString() : (pinnedRun.data?.created_at ?? undefined)
+            }
+            status={runTree.context.runStatus}
+            runFinished={runTree.context.runFinished}
+            durationMs={runTree.context.runDurationMs}
+            itemsOut={runTree.root?.itemsOut}
+            ranOnVersion={ranOnVersion}
+          />
+        ) : (
+          <span className="truncate text-xs text-ink-3">Newest first</span>
+        )
       }
       headerAccessory={
-        onTestRun && !runPending ? (
-          <button
-            type="button"
-            onClick={onTestRun}
-            className="rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
-          >
-            Re-run
-          </button>
+        pinnedRunId ? (
+          <>
+            {/* The way back to the list. It clears `?run=` rather than
+                navigating, so the view follows from the one piece of state
+                everything else here follows from. */}
+            {RUN_HISTORY_ENABLED && (
+              <button
+                type="button"
+                onClick={() => editorRun.clear()}
+                className="flex items-center gap-1 rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
+                Runs
+              </button>
+            )}
+            {onTestRun && !runPending ? (
+              <button
+                type="button"
+                onClick={onTestRun}
+                className="rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+              >
+                Re-run
+              </button>
+            ) : undefined}
+          </>
         ) : undefined
       }
     >
-      <RunBody
-        runId={pinnedRunId}
-        tree={runTree}
-        connections={definition.connections}
-        expanded={isOverlayMode(runDrawer.mode)}
-        /* A nested row's "Open sub-flow" is the same navigation an expanded
-           frame's step already offers — one drill-in, not two that differ. */
-        onOpenSubflow={onProjectedNodeClick}
-        isPinned={(stepId) => Boolean(pinnedData[stepId]?.length)}
-        onPin={pinNode}
-        onUnpin={unpinNode}
-      />
+      {pinnedRunId ? (
+        <RunBody
+          runId={pinnedRunId}
+          tree={runTree}
+          connections={definition.connections}
+          expanded={isOverlayMode(runDrawer.mode)}
+          /* A nested row's "Open sub-flow" is the same navigation an expanded
+             frame's step already offers — one drill-in, not two that differ. */
+          onOpenSubflow={onProjectedNodeClick}
+          isPinned={(stepId) => Boolean(pinnedData[stepId]?.length)}
+          onPin={pinNode}
+          onUnpin={unpinNode}
+        />
+      ) : (
+        <RunListView
+          flowId={flowId}
+          list={runList}
+          pinnedRunId={pinnedRunId}
+          onSelect={(runId) => editorRun.pin(runId)}
+        />
+      )}
     </RunDrawer>
   ) : null;
 

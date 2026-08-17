@@ -56,6 +56,7 @@ import { Button, useToast } from '../components/ui';
 import {
   createFlow,
   getFlow,
+  getRun,
   getRunSteps,
   listFlows,
   listRuns,
@@ -101,6 +102,7 @@ import {
 import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
+import { isRunInFlight, useEditorRun } from './use-editor-run';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
   crewMemberGraph,
@@ -1869,22 +1871,40 @@ function FlowCanvasInner({
     [composerBusy],
   );
 
+  /* A1/A3: the run this editor is showing — `?run=`, and nothing else.
+     `drawerRunId = run?.runId ?? latestRunId` used to decide this further down,
+     and that one line is what let a schedule firing (or a teammate pressing
+     Run) repaint the whole canvas from a different execution between two
+     refetches. There is no fallback now: no `?run=` is *build mode*, which
+     paints nothing (D4).
+
+     `live` is this session's stream only while it *is* the pinned run — pin an
+     older run mid-flight and the stream stops describing what is on screen, so
+     it is withheld rather than blended in. */
+  const editorRun = useEditorRun(run);
+  const pinnedRunId = editorRun.runId;
+  const live = editorRun.live;
+
   /* Live run progress → the tile's state layer, plus the failure reason and
-     the run it belongs to (so the failed tile's chip can link to the trace). */
+     the run it belongs to (so the failed tile's chip can link to the trace).
+
+     A3: the *pinned* run's stream, not merely this session's. Pin an older run
+     while your own is still going and this clears, because the tile would
+     otherwise carry one run's live status over another run's border. */
   useEffect(() => {
     setNodes((current) =>
       current.map((node) => {
-        const state = run?.nodes[node.id];
+        const state = live?.nodes[node.id];
         const status = state?.status ?? 'idle';
         const runError = state?.error ?? undefined;
-        const runId = run?.runId;
+        const runId = live?.runId;
         // W2: only meaningful while `status === 'running'`; carried along here
         // rather than in its own effect because it always changes in lockstep
         // with `status` (both come off the same `state`).
         const startedAt = state?.startedAt;
         // A7: the stream carrying this run has stopped delivering. The tile
         // keeps what it knows and stops animating it — see `TamtreeNodeData`.
-        const runStale = run?.connection === 'lost' || undefined;
+        const runStale = live?.connection === 'lost' || undefined;
         if (
           node.data.runStatus === status &&
           node.data.runError === runError &&
@@ -1900,7 +1920,7 @@ function FlowCanvasInner({
         };
       }),
     );
-  }, [run, setNodes]);
+  }, [live, setNodes]);
 
 
   /* P12.2 TR10e: registered-trigger health → the dot on trigger nodes. Polled
@@ -1951,32 +1971,39 @@ function FlowCanvasInner({
     staleTime: 5 * 60_000,
   });
 
-  /* A3–A5: the run the drawer is showing, and everything the tree knows about
-     it. The live run when this session started one; otherwise the flow's last
-     one, so re-opening an editor still answers "what did this do last time"
-     instead of hiding the run that produced the telemetry on every tile.
+  /* The pinned run's own record — its status (is it still going?), and from A7
+     on its `flow_version`. On the same `['run', id]` key `RunDetailPage` uses,
+     so arriving from a run page costs no round trip. Only the run's own status
+     can answer "has it finished": its rows cannot, because a run killed
+     mid-step leaves that step's row open forever. */
+  const pinnedRun = useQuery({
+    queryKey: ['run', pinnedRunId],
+    queryFn: () => getRun(pinnedRunId as string),
+    enabled: Boolean(pinnedRunId),
+    staleTime: 5 * 60_000,
+  });
+  /* The live stream is ahead of any fetch, so it answers first where it
+     applies; otherwise the record does. */
+  const pinnedStatus = live?.status ?? pinnedRun.data?.status ?? null;
+  const pinnedInFlight = isRunInFlight(pinnedStatus);
 
-     `selectedId` / `selectNodeById` are handed in rather than mirrored: there
+  /* `selectedId` / `selectNodeById` are handed in rather than mirrored: there
      is exactly one selection in this editor, and the tree reads and writes the
      canvas's own (A5). Owned here for the same reason `useRunDrawer` is — the
      drawer unmounts when it moves between its two mount points. */
-  const drawerRunId = run?.runId ?? latestRunId;
   const canvasNodeIds = useMemo(() => definition.nodes.map((node) => node.id), [definition.nodes]);
   const runTree = useRunTree({
-    runId: drawerRunId,
-    live: run,
+    runId: pinnedRunId,
+    live,
     canvasNodeIds,
     selectedId,
     onSelectStep: selectNodeById,
-    runLabel: drawerRunId ? `Run ${shortRunId(drawerRunId)}` : 'Run',
+    runLabel: pinnedRunId ? `Run ${shortRunId(pinnedRunId)}` : 'Run',
     /* A7: whether the run has ended, from the run *record* rather than rolled
        up from its rows. A run killed mid-step leaves that step's row open
        forever, so asking the rows would be asking the stuck row whether it is
-       stuck — see `settleRunningRows`. The live stream answers when there is
-       one; otherwise the run listing's own status does. */
-    finished: run
-      ? run.status !== 'running'
-      : latestRun.data?.items[0]?.status !== 'running',
+       stuck — see `settleRunningRows`. */
+    finished: !pinnedInFlight,
   });
 
   /* E1/E2: one derivation, one pass, feeding both the tiles and the edges
@@ -1991,7 +2018,12 @@ function FlowCanvasInner({
      which is built from the run's own rows. That is what makes a reloaded
      editor still colour its canvas — the stream only exists for a run this
      session started, so before this, refreshing on a finished run left every
-     tile idle beneath a drawer that was showing the same run in full. */
+     tile idle beneath a drawer that was showing the same run in full.
+
+     A3: both inputs now describe the *pinned* run and only it. In build mode
+     the facts are empty and nothing is in flight, so every tile comes back
+     `idle` and every edge neutral — paint is a claim about one execution, and
+     an unattributed claim is exactly the doubt this is here to remove (D4). */
   const runGraphState = useMemo(
     () =>
       runGraph({
@@ -2007,9 +2039,9 @@ function FlowCanvasInner({
           sourceHandle: edge.sourceHandle,
         })),
         facts: runTree.canvasFacts,
-        inFlight: run?.status === 'running',
+        inFlight: pinnedInFlight,
       }),
-    [canvasNodeIds, edges, runTree.canvasFacts, run?.status],
+    [canvasNodeIds, edges, runTree.canvasFacts, pinnedInFlight],
   );
 
   /* The graph's verdict → the tile's border and badge. Its own effect rather
@@ -2546,7 +2578,7 @@ function FlowCanvasInner({
      in one of those gaps means exactly what a pan mid-step means. Tying it to
      the frontier would make the rule fire or not depending on where the run
      happened to be when the hand moved. */
-  const runInFlight = run?.status === 'running';
+  const runInFlight = pinnedInFlight;
   const inFlightRef = useRef(runInFlight);
   inFlightRef.current = runInFlight;
   const onMoveStart = useCallback<OnMoveStart>((event) => {
@@ -3826,14 +3858,12 @@ function FlowCanvasInner({
      mount points; its state lives in `useRunDrawer` precisely because moving
      between them unmounts it.
 
-     Only while there is a run to show — this session's, or the flow's last one
-     (A3). A flow that has never run has nothing for this to show, and a
-     permanent empty drawer would take a slice of every canvas to say so; the
-     plan's one-line idle drawer is that slice, and the toolbar's Run is already
-     the affordance it would advertise. A *previous* run is different: the tiles
-     already carry its telemetry, and hiding the run behind a reload was the gap
-     worth closing. */
-  const runDrawerElement = drawerRunId ? (
+     Only while a run is pinned (A3) — it shows *that* run, and it used to show
+     whatever `latestRunId` happened to resolve to. Build mode has nothing for
+     it to describe yet: Phase B turns the drawer into the flow's run list,
+     which is what will stand here. Until then the way to a past run is a link
+     that carries one (`?run=`), or `/runs?flow=<id>`. */
+  const runDrawerElement = pinnedRunId ? (
     <RunDrawer
       mode={runDrawer.mode}
       height={runDrawer.height}
@@ -3845,9 +3875,9 @@ function FlowCanvasInner({
       title="Run"
       subtitle={
         <RunHeadline
-          label={`#${shortRunId(drawerRunId)}`}
+          label={`#${shortRunId(pinnedRunId)}`}
           startedIso={
-            run ? new Date(run.startedAt).toISOString() : (latestRun.data?.items[0]?.created_at ?? undefined)
+            live ? new Date(live.startedAt).toISOString() : (pinnedRun.data?.created_at ?? undefined)
           }
           status={runTree.context.runStatus}
           runFinished={runTree.context.runFinished}
@@ -3868,7 +3898,7 @@ function FlowCanvasInner({
       }
     >
       <RunBody
-        runId={drawerRunId}
+        runId={pinnedRunId}
         tree={runTree}
         connections={definition.connections}
         expanded={isOverlayMode(runDrawer.mode)}
@@ -4004,7 +4034,7 @@ function FlowCanvasInner({
           className="relative min-h-0 min-w-0 flex-1"
           data-pan-armed={panArmed || undefined}
         >
-        <RunProgressBar run={run} />
+        <RunProgressBar run={live} />
         {/* The page's floating chrome stops where the step panel begins. The
             canvas is full width again now that the panel floats over it, so a
             layer spanning it would centre the banners across the card and drop
@@ -4331,7 +4361,7 @@ function FlowCanvasInner({
             /* E3/E4: the run cluster, the legend and the minimap's run colours
                all appear on the same condition the drawer does — there is a run
                to talk about, this session's or the flow's last. */
-            hasRun={Boolean(drawerRunId)}
+            hasRun={Boolean(pinnedRunId)}
             runningId={runningId}
             followRun={followRun}
             onFollowRunChange={setFollowRun}
@@ -4491,7 +4521,7 @@ function FlowCanvasInner({
         onCloseConfigFacet={() => setConfigFacet(null)}
         upstreamNames={upstreamNames}
         upstreamSteps={upstreamSteps}
-        runId={run?.runId}
+        runId={pinnedRunId ?? undefined}
         pinnedData={pinnedData}
         onParamChange={onParamChange}
         onParamInput={onParamInput}
@@ -4515,7 +4545,7 @@ function FlowCanvasInner({
         onSettingsChange={onSettingsChange}
         onNoteInput={onNoteInput}
         onNoteCommit={onNoteCommit}
-        selectedRunState={selectedId ? run?.nodes[selectedId] : undefined}
+        selectedRunState={selectedId ? live?.nodes[selectedId] : undefined}
         onDuplicateNode={selectedId ? onDuplicateNode : undefined}
         onDeleteNode={selectedId ? onDeleteNode : undefined}
         onRenameNode={selectedId ? onRenameNode : undefined}

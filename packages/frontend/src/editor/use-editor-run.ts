@@ -1,0 +1,122 @@
+/**
+ * Which execution the editor is looking at — the one answer, in one place.
+ *
+ * **The rule this hook exists to enforce:** the editor is always looking at
+ * exactly zero or one run; which one is written in the URL, and it never
+ * changes without the user doing something.
+ *
+ * Before this, the answer was `run?.runId ?? latestRunId` — a derived fallback
+ * chain nobody could see, set, or link to. `latestRunId` is a moving target
+ * (a schedule fires, a teammate presses Run), so the drawer, the tree and the
+ * whole canvas paint could swap to a *different* execution on the next
+ * refetch, silently. And a link from a run page carried no run at all, so
+ * "Open workflow" landed the reader on whatever had run most recently.
+ *
+ * So the run id lives in `?run=` on `/flows/:id/edit`:
+ *
+ * - **Absent is a real state**, not a gap to fill — *build mode*: no run is
+ *   being shown, and nothing on the canvas claims otherwise (D4). Today's
+ *   editor cannot *not* be showing a run, which is precisely why it invents
+ *   one. Given somewhere honest to stand, the ambiguity has nowhere to live.
+ * - **Only the user writes it** — the Run button, a row in the run list, a
+ *   deep link, the chip's ✕. A run finishing, a poll, a schedule firing and a
+ *   teammate's run never do.
+ * - **A search param, not a nested route**, for the reason `?node=` already
+ *   gives: the link survives being sent to whoever owns the workflow. It also
+ *   composes — `?run=X&node=Y` is exactly what "open the step that failed"
+ *   needs.
+ *
+ * There is no state to hoist here (unlike `useRunDrawer`/`useRunTree`, which
+ * are hoisted because the drawer has two mount points): the URL *is* the
+ * store, so the page and the canvas can each call this and cannot disagree.
+ */
+
+import { useCallback, useMemo } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+
+import type { RunProgress } from './run';
+
+/** The search param. Exported so links can be built without spelling it. */
+export const RUN_PARAM = 'run';
+
+/** `run`: a run is pinned and every run-shaped surface derives from it.
+ *  `build`: none is, and none of them show anything. */
+export type EditorRunMode = 'build' | 'run';
+
+export interface EditorRunController {
+  /** The pinned run, or `null` in build mode. The only run id the editor has. */
+  runId: string | null;
+  mode: EditorRunMode;
+  /**
+   * This session's live run — but *only* when it is the pinned one. Pin an
+   * older run while your own is still going and this is `null`, because the
+   * stream describes an execution the screen is not showing.
+   */
+  live: RunProgress | null;
+  /** Show this run. `replace` for a run *started* here: pressing Run is an
+   *  action, not navigation, so Back should return to where the user was. */
+  pin: (runId: string, options?: { replace?: boolean }) => void;
+  /** Back to build mode. */
+  clear: (options?: { replace?: boolean }) => void;
+}
+
+/** §6.2: `queued → running → (awaiting_human ↔ running) → succeeded | failed |
+ *  cancelled`. Anything short of the last three is a run still going, which is
+ *  the question the canvas asks when it decides whether an unreached step is
+ *  *blocked* (waiting its turn) or *skipped* (it will never run). An unknown
+ *  or missing status is not in flight — a run we cannot describe must not
+ *  leave the graph spinning. */
+export function isRunInFlight(status: string | null | undefined): boolean {
+  return status === 'queued' || status === 'running' || status === 'awaiting_human';
+}
+
+export function useEditorRun(session?: RunProgress | null): EditorRunController {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { pathname, search, state } = location;
+
+  const runId = useMemo(() => new URLSearchParams(search).get(RUN_PARAM) || null, [search]);
+
+  /* Every other param is left exactly as it was — `?node=` in particular, so
+     "open the step that failed" can carry both. Router state rides along too:
+     the drill-in trail (T2.6) describes how this tab got here, and pinning a
+     run is not leaving. */
+  const write = useCallback(
+    (next: string | null, replace: boolean) => {
+      const params = new URLSearchParams(search);
+      if (next) params.set(RUN_PARAM, next);
+      else params.delete(RUN_PARAM);
+      const query = params.toString();
+      navigate({ pathname, search: query ? `?${query}` : '' }, { replace, state });
+    },
+    [navigate, pathname, search, state],
+  );
+
+  const pin = useCallback(
+    (next: string, options?: { replace?: boolean }) => {
+      // Re-pinning the run already showing is not a history entry.
+      if (next === runId) return;
+      write(next, options?.replace ?? false);
+    },
+    [runId, write],
+  );
+
+  const clear = useCallback(
+    (options?: { replace?: boolean }) => {
+      if (runId === null) return;
+      write(null, options?.replace ?? false);
+    },
+    [runId, write],
+  );
+
+  return useMemo(
+    () => ({
+      runId,
+      mode: runId ? 'run' : 'build',
+      live: session && session.runId === runId ? session : null,
+      pin,
+      clear,
+    }),
+    [runId, session, pin, clear],
+  );
+}

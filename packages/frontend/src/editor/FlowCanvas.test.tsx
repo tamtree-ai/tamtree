@@ -2141,12 +2141,17 @@ describe('the live run layer', () => {
     return events.reduce<RunProgress>(applyRunEvent, newRunProgress('run-1', 2, 1_000));
   }
 
-  function renderWithRun(run: RunProgress | null) {
+  /* A3: the canvas paints the run named in `?run=` and no other, so a live run
+     handed in without one is *build mode* — see the last test in this block.
+     Pressing Run writes the param (A2), which is why every case below that is
+     about a run in flight pins it. */
+  function renderWithRun(run: RunProgress | null, { pinned = true } = {}) {
     stubResizeObserver();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const url = pinned && run ? `/flows/flow-1/edit?run=${run.runId}` : '/flows/flow-1/edit';
     return render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[url]}>
           <ToastProvider>
             <FlowCanvas
               flowId="flow-1"
@@ -2217,6 +2222,22 @@ describe('the live run layer', () => {
     );
     expect(states).toContain('running');
     expect(screen.getByLabelText('Running')).toBeInTheDocument();
+  });
+
+  /* D4 — build mode paints nothing. Paint is a claim about one particular
+     execution; a canvas that colours itself from a run nothing on screen names
+     is the doubt this whole change exists to remove. So an unpinned run does
+     not reach the tiles, the bar or the drawer — however live it is. */
+  it('paints nothing at all with no run pinned', async () => {
+    const run = play([{ event: 'step_start', step_id: 'greet' }]);
+    const { container } = renderWithRun(run, { pinned: false });
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    const states = [...container.querySelectorAll('[data-state]')].map(
+      (el) => (el as HTMLElement).dataset.state,
+    );
+    expect(states).not.toContain('running');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByLabelText('Running')).toBeNull();
   });
 });
 
@@ -2506,9 +2527,12 @@ describe('the capability strip on a pipeline agent_step (W3)', () => {
       return null;
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // A3: the drawer shows the run named in `?run=`, so a fixture handing one
+    // in pins it — the same thing pressing Run does (A2).
+    const url = run ? `/flows/flow-1/edit?run=${run.runId}` : '/flows/flow-1/edit';
     return render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[url]}>
           <ToastProvider>
             <FlowCanvas
               flowId="flow-1"

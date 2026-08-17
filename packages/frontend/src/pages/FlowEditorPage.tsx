@@ -66,6 +66,7 @@ import { RunChip } from '../editor/RunChip';
 import { runAffordance } from '../editor/run-affordance';
 import { TestInputDialog } from '../editor/TestInputDialog';
 import { parseTestInput, triggerInputSchema } from '../editor/test-input';
+import { useEditorRun } from '../editor/use-editor-run';
 import type {
   FlowDefinition,
   FlowSettings,
@@ -287,6 +288,9 @@ export function FlowEditorPage() {
   }, []);
 
   const [progress, setProgress] = useState<RunProgress | null>(null);
+  /* A1: which execution this editor is showing, from `?run=`. The canvas calls
+     the same hook — there is no state to share, because the URL is the store. */
+  const editorRun = useEditorRun(progress);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
@@ -458,6 +462,13 @@ export function FlowEditorPage() {
       const steps = (draft.current ?? flowQuery.data?.definition)?.nodes.length ?? 0;
       setProgress(newRunProgress(started.id, steps));
       setActiveRunId(started.id);
+      /* A2: pressing Run is the user saying which execution they mean, so it
+         writes `?run=`. `replace`, because Run is an action rather than
+         navigation — Back should return to wherever the reader came from, not
+         to the same editor one run ago. This is the *only* place a started run
+         reaches the URL: the stream's terminal event, every poll and every
+         invalidate deliberately leave it alone (see `use-editor-run.ts`). */
+      editorRun.pin(started.id, { replace: true });
     },
   });
 

@@ -1,6 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createMemoryRouter, MemoryRouter, Route, RouterProvider, Routes } from 'react-router';
+import {
+  createMemoryRouter,
+  MemoryRouter,
+  Route,
+  RouterProvider,
+  Routes,
+  useLocation,
+} from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
@@ -133,6 +140,10 @@ function stubApi(
       if (url.endsWith('/api/flows/flow-1')) return json(current);
       if (url.endsWith('/api/flows/flow-1/publish') && init?.method === 'POST')
         return json({ ...current, published_version: current.published_version + 1 });
+      // A2: the run the click starts. `?run=` is written from this id, so the
+      // fixture has to have one.
+      if (url.endsWith('/test-run') && init?.method === 'POST')
+        return json({ id: 'run-7', flow_id: current.id, status: 'running' }, 201);
       if (url.endsWith('/api/conversations') && init?.method === 'POST')
         return json({ id: 'conv-1', flow_id: 'flow-1' }, 201);
       if (url.startsWith('/api/guardrails/judge-profile'))
@@ -282,6 +293,77 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     renderEditor();
     expect(await screen.findByText(/add an Agent to this crew/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled());
+  });
+});
+
+/* A1/A2 — which execution the editor is showing lives in `?run=`.
+
+   It used to be `run?.runId ?? latestRunId`: a derived fallback nobody could
+   see, set or link to. So a test run followed by a schedule firing left the
+   reader looking at the wrong execution, and every "Open workflow" link from a
+   run page landed them on some *other* run without saying so. What is asserted
+   here is the rule that replaces it — the user writes the run id, nothing else
+   ever does. */
+describe('FlowEditorPage run identity (A1/A2)', () => {
+  /** The URL the page is actually on, as a testable node. */
+  function LocationProbe() {
+    return <span data-testid="search">{useLocation().search}</span>;
+  }
+
+  function renderAt(entry: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route
+                path="/flows/:id/edit"
+                element={
+                  <>
+                    <FlowEditorPage />
+                    <LocationProbe />
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  const search = () => screen.getByTestId('search').textContent;
+
+  it('opens in build mode, showing no run at all', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit');
+    await screen.findByRole('button', { name: /^Run$/ });
+    // No substitute run: the flow's most recent execution is not silently
+    // adopted, so there is nothing here claiming to be what you are looking at.
+    expect(search()).toBe('');
+    expect(screen.queryByRole('region', { name: 'Run' })).toBeNull();
+  });
+
+  it('pressing Run names the run it started, and keeps the params already there', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?node=root_1');
+    fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
+    await waitFor(() => expect(search()).toBe('?node=root_1&run=run-7'));
+  });
+
+  it('honours a run handed in by a link, and never replaces it with another', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-from-a-link');
+    await screen.findByRole('button', { name: /^Run$/ });
+    // The flow's latest run is fetched (the tiles' W1 telemetry still reads
+    // it) but it does not get to decide what the editor is showing.
+    await waitFor(() =>
+      expect((globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls).toContainEqual(
+        expect.arrayContaining([expect.stringContaining('/api/runs?flow_id=flow-1')]),
+      ),
+    );
+    expect(search()).toBe('?run=run-from-a-link');
   });
 });
 

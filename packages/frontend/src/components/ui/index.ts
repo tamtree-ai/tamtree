@@ -24,6 +24,8 @@ export { ConfirmDialog } from './confirm-dialog';
 export type { ConfirmDialogProps } from './confirm-dialog';
 export { Checkbox } from './checkbox';
 export type { CheckboxProps } from './checkbox';
+export { ColorInput, isHexColor } from './color-input';
+export type { ColorInputProps } from './color-input';
 export { CountChip } from './count-chip';
 export type { CountChipProps } from './count-chip';
 export { RowActions, Table, TableFrame, TableSkeleton, Td, TdTitle, Th, Tr } from './data-table';

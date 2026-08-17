@@ -13,22 +13,25 @@
  *   a single history entry, which is what makes ⌘Z restore the pre-turn canvas
  *   instead of unwinding the agent's edits one at a time.
  *
+ * ## B1: nothing touches the canvas after `composer_done` either
+ *
+ * A turn now **proposes**. `composer_done`'s definition goes to `onPropose`,
+ * which puts it on the canvas as ghosts and leaves the document alone; the user
+ * decides on the proposal card and `onApplyProposal` is what finally commits.
+ * Undo stops being the only way back from a turn nobody asked for.
+ *
+ * The one exception is a turn whose derived change list is **empty** — the
+ * worker re-ran its auto-layout and moved every node, say, but changed nothing
+ * a person would call an edit. There is no decision there, so it applies
+ * straight through as before: an Apply button whose only effect is invisible
+ * teaches people to press Apply without reading.
+ *
  * The transcript is local and unpersisted (D-CO4) — a composer turn is an
  * editing session, not a conversation, and writes no rows anywhere.
  */
 
 import { useQuery } from '@tanstack/react-query';
-import {
-  Route,
-  Rss,
-  RotateCcw,
-  ShieldAlert,
-  Sparkles,
-  Users,
-  WandSparkles,
-  Wrench,
-  type LucideIcon,
-} from 'lucide-react';
+import { Plus, Route, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -41,9 +44,20 @@ import {
 } from '../lib/composer';
 import { listModelProfiles } from '../lib/models';
 import { cn } from '../lib/utils';
-import { UsageFooter } from './chat/ChatBubbles';
+import { changesBetween } from './composer/proposal';
 import { ComposerInputBar } from './composer/ComposerInputBar';
 import { ComposerMessageList } from './composer/ComposerMessages';
+import { ContextChips } from './composer/ContextChips';
+import {
+  addContext,
+  removeContext,
+  resolveContextIds,
+  resolveContextSteps,
+  WHOLE_FLOW,
+  type ContextSelection,
+  type ContextStep,
+} from './composer/context';
+import { starterGroups } from './composer/starters';
 import {
   applyRunEvent,
   idleChatProgress,
@@ -84,8 +98,33 @@ export interface ComposerChatPanelProps {
    *  can currently see. */
   getDraft: () => FlowDefinition | null;
   selectedId: string | null;
-  /** Apply the composed definition and commit exactly one history entry. */
+  /** B3: every step on the canvas, in execution order — the context chips'
+   *  labels and the picker's list. Empty (or absent) hides the chip row
+   *  entirely rather than drawing a `Whole flow` chip over an empty canvas,
+   *  where there is no other flow for it to be the whole of. */
+  steps?: readonly ContextStep[];
+  /** Apply the composed definition and commit exactly one history entry. B1
+   *  leaves this for the empty-change-list case only (see the header); every
+   *  turn a person would call an edit goes through `onPropose` first. */
   onApplyEdit: (definition: FlowDefinition) => void;
+  /** B1: hold this definition as the pending proposal — draw it on the canvas
+   *  as ghosts, change nothing. Called at most once per turn. */
+  onPropose?: (definition: FlowDefinition) => void;
+  /** B1: commit the pending proposal (`Apply to canvas`, or `Apply after all`
+   *  on one that was discarded — which is why the definition travels with the
+   *  call rather than being read from canvas state). */
+  onApplyProposal?: (definition: FlowDefinition) => void;
+  /** B1: drop the pending proposal's overlay. The document was never touched,
+   *  so there is nothing to roll back. */
+  onDiscardProposal?: () => void;
+  /** B2: light the steps a change row names, or clear the highlight. */
+  onHighlightNodes?: (nodeIds: readonly string[] | null) => void;
+  /** B2: go to what a change row names — select an existing step, frame a
+   *  ghost. The canvas decides which, because only it knows what is on it. */
+  onGoToNodes?: (nodeIds: readonly string[], ghost: boolean) => void;
+  /** A node type's display name, from the canvas's manifests. Falls back to a
+   *  de-slugged type when a manifest has not loaded. */
+  typeName?: (type: string) => string | undefined;
   /** Drives the canvas soft freeze while a turn is in flight. The turn's own
    *  abort rides along so the canvas overlay can offer ⏹ Stop too — the user
    *  is watching the graph, not the panel footer, while a turn runs. */
@@ -100,49 +139,42 @@ export interface ComposerChatPanelProps {
   canUndo?: boolean;
 }
 
-interface ComposerExample {
-  text: string;
-  icon: LucideIcon;
-  tint: string;
-}
-
-const PIPELINE_EXAMPLES: ComposerExample[] = [
-  {
-    text: 'Build a flow that fetches an RSS feed and posts new items to Slack',
-    icon: Rss,
-    tint: 'bg-brand-soft text-brand-ink',
-  },
-  {
-    text: 'Add error handling that emails me when this flow fails',
-    icon: ShieldAlert,
-    tint: 'bg-danger-soft text-danger-ink',
-  },
-];
-
-const CREW_EXAMPLES: ComposerExample[] = [
-  {
-    text: 'Add a researcher agent that looks things up before the writer replies',
-    icon: Users,
-    tint: 'bg-running-soft text-running-ink',
-  },
-  {
-    text: 'Give the crew a tool for searching our knowledge base',
-    icon: Wrench,
-    tint: 'bg-good-soft text-good-ink',
-  },
-];
-
 /** The assistant's closing word on a turn — synthesized here rather than sent
  *  over the wire: `composer_done` carries a status and open items, not prose,
- *  and inventing prose worker-side would cost a second model call. */
-function summaryMessage(result: ComposerResult): string {
+ *  and inventing prose worker-side would cost a second model call.
+ *
+ *  B1 changes the tense of the `applied` case and nothing else. "Made 3
+ *  changes" was true when the turn had already rewritten the document; now the
+ *  card below this line is asking a question, and a summary claiming the work
+ *  is done would be answering it. `changes` is the *derived* count, not the
+ *  worker's `revision` — the two disagree whenever the model edits the same
+ *  node twice, and the number in the sentence has to be the number of rows. */
+function summaryMessage(result: ComposerResult, changes: number | null): string {
   if (result.status === 'applied') {
-    return result.revision === 1
-      ? 'Made 1 change to your flow.'
-      : `Made ${result.revision} changes to your flow.`;
+    if (changes === null) {
+      return result.revision === 1
+        ? 'Made 1 change to your flow.'
+        : `Made ${result.revision} changes to your flow.`;
+    }
+    return changes === 1
+      ? 'Here is the 1 change I would make.'
+      : `Here are the ${changes} changes I would make.`;
   }
   if (result.status === 'no_changes') return 'I did not change anything.';
   return 'I could not finish this turn.';
+}
+
+/** Has the model already answered in its own words this turn?
+ *
+ *  The composer streams `token` deltas like any other agent, so an explanation
+ *  turn — B4's third group — arrives as a real assistant bubble and then ends
+ *  `no_changes`, because explaining is not editing. Appending "I did not change
+ *  anything." under that answer reads as a failure report on a turn that did
+ *  exactly what was asked. Anything after the last user message belongs to this
+ *  turn; the synthesized line is the fallback for a turn that said nothing. */
+function modelSpoke(messages: ChatItem[]): boolean {
+  const lastUser = messages.map((item) => item.type).lastIndexOf('user');
+  return messages.slice(lastUser + 1).some((item) => item.type === 'assistant');
 }
 
 /** Attach each open item to the step it is about, so it can be clicked.
@@ -181,7 +213,14 @@ export function ComposerChatPanel({
   flowType,
   getDraft,
   selectedId,
+  steps,
   onApplyEdit,
+  onPropose,
+  onApplyProposal,
+  onDiscardProposal,
+  onHighlightNodes,
+  onGoToNodes,
+  typeName,
   onTurnActive,
   onSelectNode,
   onUndo,
@@ -193,18 +232,65 @@ export function ComposerChatPanel({
   const [error, setError] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number }>({ text: '', nonce: 0 });
+  /* B3. Mirrors the canvas selection until the user edits it — see
+     `composer/context.ts` for why that is one rule and not two. */
+  const [context, setContext] = useState<ContextSelection>(WHOLE_FLOW);
+  /* The canvas's **most recent** selection, which outlives the selection
+     itself. Not an optimization — without it the feature is invisible.
+     Selecting a step gives the dock's cell to the step inspector
+     (`sidePanelOccupant` → `'node'`), so this panel and a selected step are
+     never on screen at the same time: a chip mirroring the *live* selection
+     could only ever be drawn in the frames where nobody could see it, and the
+     `selected_node_id` this replaces was, for the same reason, almost always
+     null by the time the user could reach the input to send anything.
+
+     Remembering the last one instead is also what keeps browsing the canvas
+     from piling chips up: each selection *replaces* the mirrored one rather
+     than adding to it, and only while the context is still untouched. */
+  const [lastSelectedId, setLastSelectedId] = useState<string | null>(null);
+  useEffect(() => {
+    if (selectedId) setLastSelectedId(selectedId);
+  }, [selectedId]);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const turnIdRef = useRef<string | null>(null);
   turnIdRef.current = turnId;
   const onApplyEditRef = useRef(onApplyEdit);
   onApplyEditRef.current = onApplyEdit;
+  const onProposeRef = useRef(onPropose);
+  onProposeRef.current = onPropose;
+  const onApplyProposalRef = useRef(onApplyProposal);
+  onApplyProposalRef.current = onApplyProposal;
+  const onDiscardProposalRef = useRef(onDiscardProposal);
+  onDiscardProposalRef.current = onDiscardProposal;
+  const typeNameRef = useRef(typeName);
+  typeNameRef.current = typeName;
+  /* The definitions behind the proposal cards, by item id. Kept out of the
+     transcript because a whole `FlowDefinition` per turn is not something a
+     render should carry — and out of the canvas because "Apply after all"
+     reaches for a proposal the canvas stopped holding the moment it was
+     discarded. A ref, not state: nothing renders from it. */
+  const proposalDefs = useRef(new Map<string, FlowDefinition>());
   const onTurnActiveRef = useRef(onTurnActive);
   onTurnActiveRef.current = onTurnActive;
   const selectedIdRef = useRef(selectedId);
   selectedIdRef.current = selectedId;
   const getDraftRef = useRef(getDraft);
   getDraftRef.current = getDraft;
+
+  /* B3: what the chips say, resolved once per render and read at send time.
+     A ref for the same reason `getDraft` is a function — a turn is aimed at
+     the context as it stands when Send is pressed, not at whatever was true
+     when the callback was last rebuilt. */
+  const contextSteps = useMemo(
+    () => resolveContextSteps(context, lastSelectedId, steps ?? []),
+    [context, lastSelectedId, steps],
+  );
+  const contextIdsRef = useRef<string[]>([]);
+  contextIdsRef.current = useMemo(
+    () => resolveContextIds(context, lastSelectedId, steps ?? []),
+    [context, lastSelectedId, steps],
+  );
 
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
   const items = useMemo(() => profiles.data?.items ?? [], [profiles.data]);
@@ -264,8 +350,9 @@ export function ComposerChatPanel({
     return () => clearTimeout(timer);
   }, [turnId, endTurn]);
 
-  // One apply per (turn, revision). The reducer records `composerResult`; this
-  // is where it reaches the canvas, exactly once, even if the effect re-runs.
+  // One decision per (turn, revision). The reducer records `composerResult`;
+  // this is where it reaches the canvas, exactly once, even if the effect
+  // re-runs. B1: what reaches it is a *proposal* — see the header.
   const appliedKeyRef = useRef<string | null>(null);
   const result = progress?.composerResult;
   const resultRunId = progress?.runId;
@@ -274,19 +361,64 @@ export function ComposerChatPanel({
     const key = `${resultRunId}:${result.revision}`;
     if (appliedKeyRef.current === key) return;
     appliedKeyRef.current = key;
-    if (result.status === 'applied' && result.definition) {
-      onApplyEditRef.current(result.definition);
+
+    /* The change list, derived against the draft as it stands right now. Null
+       when there is nothing to derive it from (a failed turn, no draft) — the
+       summary line keeps its old wording in that case rather than claiming a
+       count nobody computed. */
+    const base = getDraftRef.current();
+    const proposed = result.status === 'applied' ? result.definition : null;
+    const changes =
+      proposed && base ? changesBetween(base, proposed, typeNameRef.current) : null;
+
+    /* Non-empty *and* somewhere to send it. A caller that wires no `onPropose`
+       (the crew editor's Build tab, a test) keeps the pre-B1 behaviour rather
+       than showing an Apply button attached to nothing. */
+    const offered =
+      proposed && changes && changes.length > 0 && onProposeRef.current ? changes : null;
+    const proposalId = `composer-proposal-${key}`;
+
+    if (proposed) {
+      if (offered) {
+        proposalDefs.current.set(proposalId, proposed);
+        onProposeRef.current?.(proposed);
+      } else {
+        // Nothing to decide (or nowhere to propose to): the old path exactly.
+        onApplyEditRef.current(proposed);
+      }
     }
+
     setProgress((current) => {
       if (!current) return current;
-      const closing: ChatItem[] = [
-        {
-          id: `composer-summary-${key}`,
-          seq: nextChatSeq(current.messages),
-          type: 'assistant',
-          content: summaryMessage(result),
-        },
-      ];
+      /* B4: an explanation turn has already said its piece in prose and made no
+         edits on purpose. The synthesized line is skipped only there — a turn
+         that changed something still gets its sentence, because that one frames
+         the card underneath it. */
+      const quiet = result.status === 'no_changes' && modelSpoke(current.messages);
+      const closing: ChatItem[] = quiet
+        ? []
+        : [
+            {
+              id: `composer-summary-${key}`,
+              seq: nextChatSeq(current.messages),
+              type: 'assistant',
+              content: summaryMessage(result, offered ? offered.length : null),
+            },
+          ];
+      if (offered) {
+        closing.push({
+          id: proposalId,
+          seq: nextChatSeq([...current.messages, ...closing]),
+          type: 'proposal',
+          changes: offered,
+          status: 'pending',
+          addedNodes: offered.filter((change) => change.kind === 'add_node').length,
+          /* Frozen here rather than derived at render: this is how long the
+             turn took, and a card that recomputed it every paint would show
+             how long ago the turn was instead. */
+          elapsedMs: current.startedAt ? Date.now() - current.startedAt : null,
+        });
+      }
       if (result.openItems.length > 0) {
         closing.push({
           id: `composer-open-items-${key}`,
@@ -300,6 +432,44 @@ export function ComposerChatPanel({
       return { ...current, messages: [...current.messages, ...closing] };
     });
   }, [result, resultRunId]);
+
+  /* B1's three transitions, all of them one status field on one transcript
+     item. Stamped here rather than derived from canvas state because the
+     record has to outlive the decision: a discarded proposal stays in the log
+     saying it was discarded, and the canvas has already forgotten it. */
+  const setProposalStatus = useCallback(
+    (id: string, status: 'pending' | 'applied' | 'discarded') => {
+      setProgress((current) =>
+        current
+          ? {
+              ...current,
+              messages: current.messages.map((item) =>
+                item.id === id && item.type === 'proposal' ? { ...item, status } : item,
+              ),
+            }
+          : current,
+      );
+    },
+    [],
+  );
+
+  const applyProposal = useCallback(
+    (id: string) => {
+      const definition = proposalDefs.current.get(id);
+      if (!definition) return;
+      onApplyProposalRef.current?.(definition);
+      setProposalStatus(id, 'applied');
+    },
+    [setProposalStatus],
+  );
+
+  const discardProposal = useCallback(
+    (id: string) => {
+      onDiscardProposalRef.current?.();
+      setProposalStatus(id, 'discarded');
+    },
+    [setProposalStatus],
+  );
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -318,7 +488,20 @@ export function ComposerChatPanel({
       setPending(true);
       setError(null);
 
-      const priorMessages = progress?.messages ?? [];
+      /* B1: a new turn supersedes an undecided one. The next turn composes
+         against the *canvas*, not against the proposal, so leaving ghosts up
+         would draw one turn's suggestion over another turn's answer — and the
+         count in the bar would be describing a question nobody is being asked
+         any more. The card stays in the log as discarded, which is what it is:
+         a proposal that was overtaken. */
+      const priorMessages = (progress?.messages ?? []).map((item) =>
+        item.type === 'proposal' && item.status === 'pending'
+          ? { ...item, status: 'discarded' as const }
+          : item,
+      );
+      if (priorMessages.some((item, index) => item !== progress?.messages[index])) {
+        onDiscardProposalRef.current?.();
+      }
       const userItem: ChatItem = {
         id: `optimistic-${Date.now()}`,
         seq: nextChatSeq(priorMessages),
@@ -336,7 +519,7 @@ export function ComposerChatPanel({
           content,
           definition,
           messages: transcriptFor(priorMessages),
-          selected_node_id: selectedIdRef.current,
+          context_node_ids: contextIdsRef.current,
           model_profile_id: activeProfileId,
         });
         setProgress((current) => ({
@@ -358,7 +541,24 @@ export function ComposerChatPanel({
 
   const busy = turnId !== null;
   const messages = progress?.messages ?? [];
-  const examples = flowType === 'crew' ? CREW_EXAMPLES : PIPELINE_EXAMPLES;
+  /* How many changes the panel is holding a decision on, for the header's
+     status line. Only the *latest* proposal can be acted on (an older one's
+     Apply would silently revert everything decided since — the rule
+     `ComposerProposalCard`'s `isLast` already enforces), so an earlier pending
+     card is not something the user is being asked about. */
+  const pendingChanges = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const item = messages[i]!;
+      if (item.type !== 'proposal') continue;
+      return item.status === 'pending' ? item.changes.length : 0;
+    }
+    return 0;
+  }, [messages]);
+  /* B4: read off the graph rather than hard-coded, so the opening screen says
+     something about *this* flow. `steps` is the dependency because it changes
+     identity on every node and every edge the canvas gains or loses — the two
+     things `starterGroups` reads the draft for. */
+  const groups = useMemo(() => starterGroups(flowType, getDraftRef.current()), [flowType, steps]);
 
   // Local and unpersisted by design (D-CO4, see file banner) — "new chat" is
   // just clearing what is in memory, never a server call.
@@ -368,17 +568,40 @@ export function ComposerChatPanel({
   }, []);
 
   return (
-    <aside className="flex min-h-0 flex-col border-l border-line bg-surface">
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-brand to-brand-press shadow-sm">
+    /* E7: `border-r`. This is the editor's left column now, so its edge faces
+       the canvas — a `border-l` here drew a hairline against the window frame
+       and left the seam that matters undrawn. */
+    /* `h-full`, not content height: the dock's cell is a stretched grid item
+       but this panel is a block child inside it, so without it the panel ended
+       where its foot ended and the page's grey showed through the rest of the
+       column — a white panel that looked half-painted below the model row. */
+    <aside className="flex h-full min-h-0 flex-col border-r border-line bg-surface">
+      {/* The header wears the Composer's own wash rather than plain surface: a
+          gradient from `compose-soft` to nothing, so the violet is strongest at
+          the mark and has faded out by the first message. It says whose panel
+          this is without a second border or a filled bar, and it is the only
+          tinted chrome in the editor — which is what makes it read as identity
+          rather than as state. */}
+      <div className="flex items-center gap-2 border-b border-line bg-gradient-to-b from-compose-soft to-transparent px-3 py-2.5">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-compose to-compose-hover shadow-sm">
           <Sparkles className="h-[17px] w-[17px] text-white" strokeWidth={2.25} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden leading-tight">
           <span className="truncate text-sm font-extrabold text-ink">Composer</span>
+          {/* The subtitle is the panel's status line, in priority order: a turn
+              in flight, then a decision the panel is holding, then what it is
+              for. The middle one is the reason this is not a static tagline —
+              a proposal waiting behind a collapsed dock or a scrolled-away card
+              is the one state where the panel has something to say and the
+              header is the only part of it guaranteed to be on screen. */}
           {busy ? (
-            <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-bold text-brand-ink">
-              <span className="h-[5px] w-[5px] shrink-0 animate-pulse rounded-full bg-brand" />
+            <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-bold text-compose-ink">
+              <span className="h-[5px] w-[5px] shrink-0 animate-pulse rounded-full bg-compose" />
               Working…
+            </span>
+          ) : pendingChanges > 0 ? (
+            <span className="truncate text-xs font-bold text-compose-ink">
+              {pendingChanges === 1 ? '1 change' : `${pendingChanges} changes`} waiting for you
             </span>
           ) : (
             <span className="truncate text-xs font-semibold text-ink-3">
@@ -386,37 +609,17 @@ export function ComposerChatPanel({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {hasProfiles && (
-            <div className="flex h-[34px] max-w-[104px] items-center gap-1.5 overflow-hidden rounded-full border border-line-2 bg-surface pl-1.5 pr-2">
-              <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-ink">
-                <Route className="h-2.5 w-2.5 text-ink-inv" />
-              </span>
-              <select
-                className="w-full min-w-0 truncate border-0 bg-transparent text-xs font-bold text-ink-2 outline-none"
-                aria-label="Model"
-                value={activeProfileId ?? ''}
-                disabled={busy}
-                onChange={(event) => setProfileId(event.target.value)}
-              >
-                {items.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
+        <div className="flex shrink-0 items-center gap-0.5">
           {messages.length > 0 && (
             <button
               type="button"
-              title="New chat"
-              aria-label="New chat"
+              title="New conversation"
+              aria-label="New conversation"
               disabled={busy}
               onClick={resetConversation}
-              className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink disabled:pointer-events-none disabled:opacity-45"
+              className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-ink/[.07] hover:text-ink disabled:pointer-events-none disabled:opacity-45"
             >
-              <RotateCcw className="h-[17px] w-[17px]" />
+              <Plus className="h-[17px] w-[17px]" strokeWidth={2} />
             </button>
           )}
         </div>
@@ -429,16 +632,17 @@ export function ComposerChatPanel({
             <p className="mt-1 text-xs text-ink-3">
               The Composer runs on your own model profiles.
             </p>
-            <Link className="mt-4 text-sm font-medium text-brand-ink underline" to="/models">
+            <Link className="mt-4 text-sm font-medium text-compose-ink underline" to="/models">
               Add a model →
             </Link>
           </div>
         ) : messages.length === 0 ? (
           <div className="flex flex-col gap-4">
+            {/* No mark above the lede: the header already carries the
+                Composer's badge two rows up, and a second violet tile on the
+                same screen read as a logo for the sentence under it rather
+                than as identity. */}
             <div className="flex flex-col gap-2 pt-1">
-              <span className="grid h-[46px] w-[46px] place-items-center rounded-2xl border border-brand-soft-2 bg-brand-soft">
-                <WandSparkles className="h-[22px] w-[22px] text-brand-ink" />
-              </span>
               <p className="text-lg font-extrabold tracking-tight text-ink">
                 Describe the flow you want.
               </p>
@@ -448,36 +652,45 @@ export function ComposerChatPanel({
                 <b className="text-ink-2">one undo away</b>, so it&apos;s safe to iterate.
               </p>
             </div>
-            <div className="flex flex-col gap-2">
-              <p className="text-xs font-extrabold uppercase tracking-wide text-ink-3">
-                Try one of these
-              </p>
-              {examples.map((example, index) => {
-                const Icon = example.icon;
-                return (
-                  <button
-                    key={example.text}
-                    type="button"
-                    className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5 text-left hover:border-line-2 hover:bg-surface-2"
-                    onClick={() =>
-                      setPrefill({ text: example.text, nonce: index + prefill.nonce + 1 })
-                    }
-                  >
-                    <span
-                      className={cn(
-                        'grid h-9 w-9 shrink-0 place-items-center rounded-md',
-                        example.tint,
-                      )}
+            {groups.map((group) => (
+              <div key={group.title} className="flex flex-col gap-2">
+                <p className="text-xs font-extrabold uppercase tracking-wide text-ink-3">
+                  {group.title}
+                </p>
+                {group.items.map((starter, index) => {
+                  const Icon = starter.icon;
+                  return (
+                    <button
+                      key={starter.text}
+                      type="button"
+                      /* Hover is the Composer's violet, not another step of
+                         grey. A starter *is* a turn — pressing it loads the
+                         prompt — so the thing it lights up in should be the
+                         colour that panel speaks. */
+                      className="group flex items-start gap-2.5 rounded-lg border border-line bg-nested px-3 py-2.5 text-left transition-colors hover:border-compose-ring hover:bg-compose-soft"
+                      onClick={() =>
+                        setPrefill({ text: starter.text, nonce: index + prefill.nonce + 1 })
+                      }
                     >
-                      <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
-                    </span>
-                    <span className="min-w-0 flex-1 text-sm font-semibold leading-snug text-ink-2">
-                      {example.text}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                      <span
+                        className={cn(
+                          /* A neutral tile carrying a coloured glyph: the tile
+                             belongs to the list, the colour belongs to the
+                             starter. */
+                          'mt-px grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md border border-line bg-surface',
+                          starter.tint,
+                        )}
+                      >
+                        <Icon className="h-3.5 w-3.5" strokeWidth={2} />
+                      </span>
+                      <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-ink-2 group-hover:text-ink">
+                        {starter.text}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         ) : (
           <ComposerMessageList
@@ -486,12 +699,34 @@ export function ComposerChatPanel({
             onSelectNode={onSelectNode}
             onUndo={onUndo}
             canUndo={canUndo}
+            onApplyProposal={applyProposal}
+            onDiscardProposal={discardProposal}
+            onHoverChange={
+              onHighlightNodes
+                ? (change) => onHighlightNodes(change ? change.nodeIds : null)
+                : undefined
+            }
+            onGoToChange={
+              onGoToNodes ? (change) => onGoToNodes(change.nodeIds, change.ghost) : undefined
+            }
           />
         )}
         {error && <p className="mt-2 text-sm text-danger-ink">{error}</p>}
       </div>
 
       <div className="border-t border-line px-3.5 py-3">
+        {hasProfiles && steps && steps.length > 0 && (
+          <ContextChips
+            chips={contextSteps}
+            steps={steps}
+            disabled={busy}
+            onAdd={(id) => setContext((current) => addContext(current, lastSelectedId, steps, id))}
+            onRemove={(id) =>
+              setContext((current) => removeContext(current, lastSelectedId, steps, id))
+            }
+            onHover={onHighlightNodes}
+          />
+        )}
         <ComposerInputBar
           enabled={hasProfiles && !busy}
           pending={pending}
@@ -503,7 +738,60 @@ export function ComposerChatPanel({
           }
           onSend={(content) => void send(content)}
         />
-        <UsageFooter usage={progress?.usage ?? null} />
+        {/* The foot: which model is composing, and what a turn costs you.
+            The model picker sits here rather than in the header (where it was)
+            because it is a property of the *next* turn — it belongs beside the
+            button that sends one, in the reading order of the thing you are
+            about to do. In the header it was a control with no relationship to
+            anything around it, competing with the panel's own name for the one
+            row that should say whose panel this is.
+
+            The right side answers "what does pressing Send cost me". Before any
+            turn has run there is no number, so it answers the version of that
+            question a first-time reader is actually asking — the turn is
+            reversible — and hands the slot over to the real figures once there
+            are some. Two claims, one slot, never both at once. */}
+        <div className="mt-2.5 flex items-center gap-2 border-t border-line pt-2 text-xs text-ink-3">
+          {hasProfiles && (
+            <>
+              <span className="shrink-0">Model</span>
+              <span className="flex h-6 min-w-0 items-center gap-1.5 overflow-hidden rounded-md border border-line bg-surface px-1.5">
+                <Route className="h-3 w-3 shrink-0 text-ink-3" />
+                <select
+                  className="min-w-0 truncate border-0 bg-transparent text-xs font-bold text-ink-2 outline-none"
+                  aria-label="Model"
+                  value={activeProfileId ?? ''}
+                  disabled={busy}
+                  onChange={(event) => setProfileId(event.target.value)}
+                >
+                  {items.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </>
+          )}
+          {/* Spelled out rather than reusing `UsageFooter`: that component
+              carries its own rule and top margin, which is exactly the row this
+              already is — nesting it drew the hairline twice. */}
+          {progress?.usage ? (
+            <span className="ml-auto flex shrink-0 gap-3.5">
+              <span>
+                Tokens:{' '}
+                <b className="text-ink-2">
+                  {progress.usage.tokensIn + progress.usage.tokensOut}
+                </b>
+              </span>
+              <span>
+                Cost: <b className="text-ink-2">${progress.usage.costUsd.toFixed(4)}</b>
+              </span>
+            </span>
+          ) : (
+            <span className="ml-auto shrink-0">Every turn is one undo away</span>
+          )}
+        </div>
       </div>
     </aside>
   );

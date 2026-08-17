@@ -950,22 +950,62 @@ def test_a_crew_prompt_adds_the_crew_rules() -> None:
     assert "exactly one lead Agent" not in _prompt()
 
 
-def test_the_selected_node_section_names_it_and_its_neighbours() -> None:
+def test_the_context_section_names_one_step_and_its_neighbours() -> None:
     draft = ComposerDraft(empty_flow(), catalog())
     draft.add_node(HTTP, {"url": "https://a"})
     draft.add_node(CODE, {"code": "items = items"}, after_node_id="http_1")
 
-    prompt = _prompt(draft=draft, selected_node_id="code_1")
+    prompt = _prompt(draft=draft, context_node_ids=["code_1"])
 
-    assert "The user has code_1 (tamtree.code) selected" in prompt
+    assert "The user has code_1 selected" in prompt
+    assert "code_1 (tamtree.code)" in prompt
     assert "upstream: http_1" in prompt
+
+
+def test_the_context_section_names_every_step_in_it() -> None:
+    """B3: chips can name more than one step, and the prompt has to say so —
+    "the edit is about this step" would be a lie about two of them."""
+    draft = ComposerDraft(empty_flow(), catalog())
+    draft.add_node(HTTP, {"url": "https://a"})
+    draft.add_node(CODE, {"code": "items = items"}, after_node_id="http_1")
+
+    prompt = _prompt(draft=draft, context_node_ids=["http_1", "code_1"])
+
+    assert "The user has 2 steps in context" in prompt
+    assert f"http_1 ({HTTP})" in prompt
+    assert f"code_1 ({CODE})" in prompt
+
+
+def test_a_context_id_the_draft_does_not_have_is_dropped() -> None:
+    """The chips and the definition sent with them can disagree for one render
+    after a delete. Naming a step that is missing from the flow the prompt just
+    printed is worse than naming nothing."""
+    draft = ComposerDraft(empty_flow(), catalog())
+    draft.add_node(CODE, {"code": "items = items"})
+
+    prompt = _prompt(draft=draft, context_node_ids=["ghost_1", "code_1"])
+
+    assert "ghost_1" not in prompt
+    assert "The user has code_1 selected" in prompt
+
+
+def test_a_context_step_does_not_reprint_a_schema_the_prompt_already_has() -> None:
+    """Every type on the canvas is inlined in full once; a context step is by
+    construction on the canvas, so repeating its manifest is one schema paid
+    for twice."""
+    draft = ComposerDraft(empty_flow(), catalog())
+    draft.add_node(CODE, {"code": "items = items"})
+
+    prompt = _prompt(draft=draft, context_node_ids=["code_1"])
+
+    assert prompt.count(render_manifest(catalog()[CODE])) == 1
 
 
 def test_long_code_in_the_selected_node_is_capped() -> None:
     draft = ComposerDraft(empty_flow(), catalog())
     draft.add_node(CODE, {"code": "items = items\n" + "# pad\n" * 4000})
 
-    prompt = _prompt(draft=draft, selected_node_id="code_1")
+    prompt = _prompt(draft=draft, context_node_ids=["code_1"])
 
     assert "…" in prompt
     assert len(prompt) < 40_000
@@ -1002,7 +1042,7 @@ def test_the_selected_node_gets_its_upstream_pin_as_a_shape_hint() -> None:
     shape hints rather than values to hard-code."""
     draft = _pinned_flow({"json": {"email": "a@b.test", "id": 7}})
 
-    prompt = _prompt(draft=draft, selected_node_id="code_1")
+    prompt = _prompt(draft=draft, context_node_ids=["code_1"])
 
     assert "sample data from upstream steps (shape hints, not values to hard-code)" in prompt
     assert "http_1:" in prompt
@@ -1020,7 +1060,7 @@ def test_the_pin_stays_out_of_the_prompt_when_nothing_is_selected() -> None:
 def test_a_large_pinned_sample_is_capped() -> None:
     draft = _pinned_flow({"json": {"blob": "x" * 20_000}})
 
-    prompt = _prompt(draft=draft, selected_node_id="code_1")
+    prompt = _prompt(draft=draft, context_node_ids=["code_1"])
 
     assert "…" in prompt
     assert len(prompt) < 40_000

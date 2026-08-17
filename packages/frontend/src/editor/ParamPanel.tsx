@@ -12,6 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { Settings2, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -19,10 +20,10 @@ import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, S
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
-import { CodeEditor, type CodeLanguage } from './CodeEditor';
+import { type CodeLanguage } from './CodeEditor';
 import { CodeGenSection, useCodeGen } from './CodeGenSection';
 import { DeclarativeNodeTest } from './DeclarativeNodeTest';
-import { CodeRunSection, useCodeRun, useSchemaInfer } from './CodeRunSection';
+import { CodeRunSection, codeRunSummary, useCodeRun, useSchemaInfer } from './CodeRunSection';
 import { isKnowledgeBound } from './knowledge-nodes';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
@@ -49,9 +50,23 @@ import { shortFieldHint, partitionSettingsFields } from './field-hints';
 import { ModelPickerControl } from './ModelPickerControl';
 import { PanelField } from './PanelField';
 import type { UpstreamRef } from './InsertDataMenu';
+import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
-import { STEP_PANEL_TABS, StepPanelTabBar, type StepPanelTabId } from './StepPanelTabs';
+import { BranchesCard } from './steppanel/BranchesCard';
+import { planCards } from './steppanel/card-inventory';
+import { CodePane } from './steppanel/CodePane';
+import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
+import { CodeWorkspace } from './steppanel/CodeWorkspace';
+import { InputCard } from './steppanel/InputCard';
+import { InsertTargetProvider } from './steppanel/insert-target';
+import { CompactEmpty, StepCard } from './steppanel/StepCard';
+import { ProposedEditCard } from './steppanel/ProposedEditCard';
+import type { NodeEdit } from './composer/proposal';
+import { StepPanelFooter } from './steppanel/StepPanelFooter';
+import { StepPanelNav } from './steppanel/StepPanelNav';
+import { StepRunBanner } from './steppanel/StepRunBanner';
+import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeOutputPreview } from './NodeOutputPreview';
@@ -103,6 +118,10 @@ interface FieldControlProps {
   codeOnRun?: () => void;
   /** CN7: opens the "Generate with AI" prompt bar (T4.2). */
   codeOnGenerate?: () => void;
+  /** C3: the last run of this code, for the editor's status bar. */
+  codeLastRun?: string;
+  /** C3: `⌘E` — hand the whole editor to this step's code. */
+  codeOnOpenWorkspace?: () => void;
 }
 
 /** The params that hold a schema (§17.12) and render as the typed-row builder
@@ -194,12 +213,16 @@ function FieldControl(props: FieldControlProps) {
       return <JsonControl field={field} value={value} onChange={onChange} />;
 
     case 'code':
+      // C3: the editor is a framed, resizable surface with a status bar rather
+      // than a bare CodeMirror capped at 340px of scroll.
       return (
-        <CodeEditor
+        <CodePane
           language={props.codeLanguage ?? 'python'}
           value={toText(value)}
           onChange={onChange}
           onRun={props.codeOnRun}
+          lastRun={props.codeLastRun}
+          onOpenWorkspace={props.codeOnOpenWorkspace}
         />
       );
 
@@ -541,7 +564,7 @@ function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
     <span
       className={cn(
         'rounded-sm px-1.5 py-[2px] text-xs font-semibold',
-        status === 'ready' && 'bg-positive-soft text-positive-ink',
+        status === 'ready' && 'bg-good-soft text-good-ink',
         status === 'failed' && 'bg-danger-soft text-danger-ink',
         status === 'resolving' && 'bg-surface-2 text-ink-3',
       )}
@@ -959,8 +982,6 @@ function SettingFieldRow(props: FieldControlProps) {
   );
 }
 
-/** T1.5 — the three tabs, in the order the work happens. */
-type PanelTabId = StepPanelTabId;
 
 /** T1.4 — one row of the fields list: a single full-width field, or a pair of
  *  short controls side by side once the panel is wide enough to hold them.
@@ -1065,22 +1086,51 @@ export interface ParamPanelProps {
    *  `$node("id")` reference move with it. Omit and the title is plain text. */
   onRename?: (nextId: string) => void;
   /** Every id in the flow, so a clash is refused in the box rather than at
-   *  save time. */
+   *  save time. C8 also walks this — in execution order — for the header nav. */
   nodeIds?: string[];
+  /** C8: `nodeIds` in execution order (`stepOrder`), for `◂` / `▸` / `step 3 of
+   *  6`. Handed in rather than derived here because the edges live on the
+   *  canvas and the panel has no reason to know them. */
+  stepOrderIds?: string[];
+  /** C8: select another step — what the header nav presses. Omit and the nav
+   *  is not rendered (the crew member inspector, tests). */
+  onSelectStep?: (id: string) => void;
+  /** C8: the step a run is currently executing, when it is **not** this one.
+   *  Drives the "another run is in progress" banner. */
+  otherRunningStep?: string | null;
+  /** C8: stop the run in flight and run from this step instead. */
+  onStopAndRun?: () => void;
+  /** C5: how many steps after this one a run from here would re-run. */
+  downstreamCount?: number;
+  /** C5: hovering Run from here asks the canvas to dim everything outside the
+   *  scope that run would touch. */
+  onRunScopeHover?: (active: boolean) => void;
   /** T1.1: close the expanded panel and go back to the workflow. The step stays
    *  selected — closing is "let me look at the canvas", not "I'm done here".
    *  Omitted for the docked placeholder, which has nothing to close. */
   onClose?: () => void;
+  /** C6: what is wired into each of this step's inputs, from the canvas. The
+   *  panel has no edges of its own, and `upstreamSteps` has already thrown the
+   *  port away. Only the steps whose card asks for it read this (Merge). */
+  inboundSources?: InboundSource[];
+  /** C3: where the code workspace mounts — the editor grid, so it covers the
+   *  canvas as well as this panel. Omitted by non-canvas callers, and then the
+   *  workspace falls back to a fixed overlay (`CodeWorkspace`). */
+  overlayHost?: HTMLElement | null;
   /** §20.3 soft freeze: a composer turn is editing this flow, so the user's own
    *  edits are held until it lands. `inert` (React 19) takes the whole body out
    *  of pointer *and* keyboard reach in one call — putting `disabled` on each
    *  control would miss the CodeMirror expression surfaces, which are not form
    *  fields, and the pill inputs, which are contentEditable. */
   readOnly?: boolean;
+  /** B2: a pending composer proposal would change *this* step. Undefined
+   *  otherwise, which is almost always. */
+  proposedEdit?: NodeEdit;
 }
 
 export function ParamPanel({
   instance,
+  proposedEdit,
   manifest,
   health,
   flowId,
@@ -1103,7 +1153,15 @@ export function ParamPanel({
   onDelete,
   onRename,
   nodeIds = [],
+  stepOrderIds,
+  onSelectStep,
+  otherRunningStep,
+  onStopAndRun,
+  downstreamCount,
+  onRunScopeHover,
   onClose,
+  inboundSources = [],
+  overlayHost,
   readOnly,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
@@ -1143,49 +1201,31 @@ export function ParamPanel({
   }, [upstreamSteps, contractQueries]);
   const contractsLoading = contractQueries.some((query) => query.isFetching);
 
-  // T1.5 tab state. Declared before the early return so hook order stays
-  // unconditional, and reset per step: a tab is a place in *this* step's work,
-  // and landing on another step's Advanced tab is disorienting.
-  const [tab, setTab] = useState<PanelTabId>('configure');
-  const lastNodeId = useRef(instance?.id);
-  useEffect(() => {
-    if (instance?.id === lastNodeId.current) return;
-    lastNodeId.current = instance?.id;
-    setTab('configure');
-  }, [instance?.id]);
-  // A run finishing with this step selected is somebody having pressed Run and
-  // now wanting the result — so the panel shows it. Only on the *transition*
-  // out of `running`: jumping tabs because a status happened to be "succeeded"
-  // when the step was selected would move the panel out from under a reader.
-  const wasRunning = useRef(runState?.status === 'running');
-  useEffect(() => {
-    const status = runState?.status;
-    if (wasRunning.current && (status === 'succeeded' || status === 'failed')) setTab('test');
-    wasRunning.current = status === 'running';
-  }, [runState?.status]);
-  // Swipe between tabs on a touch screen. Horizontal-dominant and past a
-  // threshold, or a scroll through a long field list would change tab.
-  const swipeStart = useRef<{ x: number; y: number } | null>(null);
-  const onTouchStart = useCallback((event: React.TouchEvent) => {
-    const touch = event.touches[0];
-    swipeStart.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
-  }, []);
-  const onTouchEnd = useCallback(
-    (event: React.TouchEvent) => {
-      const start = swipeStart.current;
-      const touch = event.changedTouches[0];
-      swipeStart.current = null;
-      if (!start || !touch) return;
-      const dx = touch.clientX - start.x;
-      const dy = touch.clientY - start.y;
-      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-      setTab((current) => {
-        const order = STEP_PANEL_TABS.map((entry) => entry.id);
-        const next = order.indexOf(current) + (dx < 0 ? 1 : -1);
-        return order[next] ?? current;
-      });
-    },
-    [],
+  /* C8/D1/D5 — **the tab bar is gone.** Configure / Test / Advanced were three
+     places for one step's work, two of them usually empty, and the navigation
+     was charged on every step whether or not it had anything behind it.
+
+     What replaced each:
+     - *Configure* was the body, and now the body is one scroll of cards.
+     - *Test* becomes the "What this step produced" card, in the body (D1). That
+       keeps T1.5's actual argument — output one tap from the fields, never
+       across the screen — while dropping the tab it was implemented as.
+     - *Advanced* becomes a collapsed disclosure card at the foot (D5).
+
+     Gone with it: the per-step tab reset, the swipe gesture, and the
+     jump-to-Test-when-a-run-finishes effect. That last one was doing real work
+     — a finished run wants looking at — and the replacement is that the result
+     is now *already on screen*, below the fields, with a run banner at the top
+     of the body announcing it. Nothing has to move under the reader for them to
+     see it, which is strictly better than moving them somewhere. */
+
+  /* C8's nav position. `useMemo` before the early return so the hook order
+     stays unconditional, and it falls back to `nodeIds` when the caller has no
+     ordering to offer — creation order is a worse answer than execution order
+     but a much better one than no nav at all. */
+  const neighbours = useMemo(
+    () => stepNeighbours(instance?.id ?? '', stepOrderIds ?? nodeIds),
+    [instance?.id, stepOrderIds, nodeIds],
   );
 
   // CN3 Run Code: declared before the early return so hook order stays
@@ -1213,6 +1253,49 @@ export function ParamPanel({
       if (mode === 'fix') runButtonRef.current?.focus();
     },
   );
+  /* C3 — the code workspace's open flag, and the two keys that move it.
+     Declared before the early return so the hook order stays unconditional, and
+     inert on every step but a Code step.
+
+     It lives here rather than on the canvas because everything the workspace
+     needs — the code, the run, the commit boundary — is already here. What the
+     canvas owns is *where* it mounts (`overlayHost`), which is a layout fact
+     and the only thing that had to be passed down. */
+  const isCodeStep = manifest?.name === 'tamtree.code';
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+
+  /* Per step and transient: selecting another step leaves the workspace, the
+     same way it leaves everything else about the step you were editing. */
+  const workspaceStep = useRef(instance?.id);
+  if (workspaceStep.current !== instance?.id) {
+    workspaceStep.current = instance?.id;
+    if (workspaceOpen) setWorkspaceOpen(false);
+  }
+
+  useEffect(() => {
+    if (!isCodeStep) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== 'e') return;
+      /* Deliberately **not** guarded by `isEditableTarget`: the chord's whole
+         job is to be pressable from inside the editor you are typing in, which
+         is the state E6's modifier vocabulary exists to survive. */
+      event.preventDefault();
+      setWorkspaceOpen((open) => !open);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isCodeStep]);
+
+  useEscapeLayer(
+    'code-workspace',
+    useCallback(() => {
+      if (!workspaceOpen) return false;
+      setWorkspaceOpen(false);
+      return true;
+    }, [workspaceOpen]),
+  );
+
   if (!instance || !manifest) {
     return (
       <StepPanelShell className="items-center justify-center p-6 text-center text-sm text-ink-3">
@@ -1256,12 +1339,26 @@ export function ParamPanel({
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
   const { setup, advanced } = groupParams(visible);
-  const { primary: setupPrimary, settings: setupSettings } = partitionSettingsFields(
-    setup,
-    manifest.name,
-  );
   const { primary: advancedPrimary, settings: advancedSettings } = partitionSettingsFields(
     advanced,
+    manifest.name,
+  );
+  /* C6 — the setup fields, grouped into this step's own cards. Total and
+     opt-in: a step with no inventory entry gets no cards and `rest` is
+     everything, which is exactly what the body rendered before this. See
+     `card-inventory.ts` for why this is allowed to know about step types when
+     `param-groups.ts` refuses to.
+
+     Planned **before** the compact-settings partition, not after: that
+     partition routes every boolean and number into a settings list, so a plan
+     built on what survives it could never claim `keep_only_set` or
+     `timeout_s` — and "Limits & access" would be a card about a timeout with
+     the timeout somewhere else. Each card partitions its own fields below, so
+     a switch still renders as a compact row; it just renders inside the card
+     that is about it. */
+  const plan = planCards(manifest.name, setup);
+  const { primary: setupPrimary, settings: setupSettings } = partitionSettingsFields(
+    plan.rest,
     manifest.name,
   );
   const setupRows = orderSetup(setupPrimary);
@@ -1271,10 +1368,6 @@ export function ParamPanel({
   // Advanced exists whenever either can be edited even if every param
   // happened to bucket into Setup.
   const hasAdvanced = advanced.length > 0 || Boolean(onSettingsChange) || Boolean(onNoteInput);
-  // A tab with nothing behind it is not offered, and a tab that disappears
-  // (the node changed, a `display_options` field went away) falls back rather
-  // than leaving the body blank.
-  const activeTab: PanelTabId = tab === 'advanced' && !hasAdvanced ? 'configure' : tab;
 
   /* One renderer, used by both sections — the field-type special cases (model
      picker, code editor, asset picker, …) are unchanged and simply render
@@ -1394,6 +1487,8 @@ export function ParamPanel({
                 codeOnGenerate={
                   isCodeNode && !codeGen.disabled ? () => codeGen.start('write') : undefined
                 }
+                codeLastRun={isCodeNode ? codeRunSummary(codeRun) : undefined}
+                codeOnOpenWorkspace={isCodeNode ? () => setWorkspaceOpen(true) : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -1429,11 +1524,11 @@ export function ParamPanel({
         runState={runState}
         onRename={onRename}
         onClose={onClose}
-        onRunFrom={onRunFrom}
-        runFromDisabled={runFromDisabled}
-        runFromDisabledReason={runFromDisabledReason}
-        onDuplicate={onDuplicate}
-        onDelete={onDelete}
+        nav={
+          onSelectStep && (
+            <StepPanelNav neighbours={neighbours} onSelectStep={onSelectStep} />
+          )
+        }
         readOnly={readOnly}
       />
 
@@ -1443,167 +1538,263 @@ export function ParamPanel({
         </p>
       )}
 
-      <StepPanelTabBar activeTab={activeTab} onSelect={setTab} showAdvanced={hasAdvanced} />
-
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The
           cap is the reading width, not the panel's — a text input the width of
           a monitor is worse than the 320px one this replaced. */}
-      <div
-        inert={readOnly || undefined}
-        role="tabpanel"
-        id={`step-panel-${activeTab}`}
-        aria-labelledby={`step-tab-${activeTab}`}
-        // Swipe between tabs on a coarse pointer (phase 1's "feel" line). Only
-        // a dominantly horizontal gesture counts, and only past a threshold —
-        // a panel that changed tab while somebody scrolled a long field list
-        // would be worse than no gesture at all.
-        onTouchStart={onTouchStart}
-        onTouchEnd={onTouchEnd}
-        className={cn(
-          // No measure cap: the panel is a column narrower than any reading
-          // width worth enforcing, so the fields simply take it. The caps this
-          // carried were for the expanded panel, which could be most of a
-          // monitor wide.
-          '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
-          readOnly && 'opacity-60',
-        )}
-      >
-        {activeTab === 'configure' && (
-          <>
-            {slots.map((requirement) => (
-              <CredentialSlotRow
-                key={`${instance.id}:credential:${requirement.type}`}
-                requirement={requirement}
-                value={instance.credentials[requirement.type] ?? null}
-                onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
-              />
-            ))}
-            {slots.length > 0 && visible.length > 0 && <hr className="border-line" />}
-            {isKnowledgeBoundNode && (
-              <KnowledgeTargetNotice
-                nodeType={manifest.name}
-                kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
-              />
-            )}
-            {/* "Nothing to configure" only when that is actually true. A node
-                with no params of its own still has retries and a timeout, so
-                the empty state must not swallow the Advanced tab — it did,
-                and a whole class of node lost access to its settings. */}
-            {setupRows.length === 0 && setupSettings.length === 0 && slots.length === 0 ? (
-              <p className="text-sm text-ink-3">
-                This step has nothing to configure.
-                {hasAdvanced &&
-                  (onSettingsChange
-                    ? ' Its retries and timeout are on the Advanced tab.'
-                    : ' Its note is on the Advanced tab.')}
-              </p>
-            ) : (
-              <>
-                {setupRows.map((row) => (
+      {/* C1: the Input card writes into the last expression field that held
+          the caret. Keyed on the step, so a target never outlives the fields
+          that registered it. */}
+      <InsertTargetProvider resetKey={instance.id}>
+        <div
+          inert={readOnly || undefined}
+          className={cn(
+            // No measure cap: the panel is a column narrower than any reading
+            // width worth enforcing, so the fields simply take it. The caps this
+            // carried were for the expanded panel, which could be most of a
+            // monitor wide.
+            '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
+            readOnly && 'opacity-60',
+          )}
+        >
+          {/* C8 — the run banner comes first, because a run is what interrupts
+              authoring and the answer to "what just happened" has to be above the
+              fields you were typing in. */}
+          <StepRunBanner
+            state={runState}
+            otherRunningStep={otherRunningStep}
+            onStopAndRun={onStopAndRun}
+          />
+
+          {/* B2 — what the Composer would change here. Above the fields it is
+              about, and above the input card: a proposal is a question being
+              asked *now*, and a question under the answer is a question nobody
+              reads. */}
+          {proposedEdit && <ProposedEditCard edit={proposedEdit} />}
+
+          {/* C1 — what this step is about to receive, above the fields that read
+              it. First in the body after the banner, because the input is the
+              thing you are writing *against*. */}
+          <InputCard
+            upstreamSteps={upstreamSteps}
+            runId={runId}
+            pinnedData={pinnedData}
+            isFirstStep={upstreamSteps.length === 0}
+          />
+
+          {slots.map((requirement) => (
+            <CredentialSlotRow
+              key={`${instance.id}:credential:${requirement.type}`}
+              requirement={requirement}
+              value={instance.credentials[requirement.type] ?? null}
+              onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+            />
+          ))}
+          {isKnowledgeBoundNode && (
+            <KnowledgeTargetNotice
+              nodeType={manifest.name}
+              kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
+            />
+          )}
+
+          {/* "Nothing to configure" only when that is actually true. A node with
+              no params of its own still has retries and a timeout, so the empty
+              state must not swallow Advanced — it did, and a whole class of node
+              lost access to its settings. */}
+          {/* C6 — this step's own cards, in the inventory's order. The data
+              cards (`extra`) are named in the same list as the field ones so
+              the inventory decides the whole order; a card dropped in after
+              the loop would always be last, whether or not that is where it
+              belongs. */}
+          {plan.cards.map(({ spec, fields }) => {
+            if (spec.extra === 'branches') {
+              return (
+                <BranchesCard
+                  key={`${instance.id}:branches`}
+                  title={spec.title}
+                  nodeId={instance.id}
+                  outputs={manifest.outputs ?? []}
+                  runId={runId}
+                />
+              );
+            }
+            if (spec.extra === 'merge-inputs') {
+              return (
+                <MergeInputsCard
+                  key={`${instance.id}:inputs`}
+                  title={spec.title}
+                  inputs={manifest.inputs ?? []}
+                  sources={inboundSources}
+                  runId={runId}
+                  pinnedData={pinnedData}
+                />
+              );
+            }
+            // Each card partitions its own: a boolean or a number is still a
+            // compact settings row, inside the card it belongs to.
+            const held = partitionSettingsFields(fields, manifest.name);
+            return (
+              <StepCard
+                key={`${instance.id}:card:${spec.title}`}
+                title={spec.title}
+                icon={spec.icon}
+                description={spec.description}
+                collapsible={spec.collapsible}
+              >
+                {orderSetup(held.primary).map((row) => (
                   <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
                     {row.map(renderField)}
                   </FieldRowGroupView>
                 ))}
-                {setupSettings.length > 0 && (
-                  <CompactSettingsList>
-                    {setupSettings.map(renderSettingField)}
-                  </CompactSettingsList>
+                {held.settings.length > 0 && (
+                  <CompactSettingsList>{held.settings.map(renderSettingField)}</CompactSettingsList>
                 )}
-              </>
-            )}
-            {isCodeNode && <CodeGenSection gen={codeGen} />}
-          </>
-        )}
+              </StepCard>
+            );
+          })}
 
-        {activeTab === 'test' && (
-          <>
-            {/* The run lives in the header (T1.2), visible on every tab —
-                repeating it here duplicated the one button people reach for,
-                right below the button they'd already pressed. */}
-            {isWebhookTrigger && flowId && (
-              <WebhookCaptureSection
-                flowId={flowId}
-                nodeId={instance.id}
-                onUseFields={(schema) => onChange('input_schema', schema)}
-              />
-            )}
-            <NodeOutputPreview
+          {setupRows.length === 0 &&
+          setupSettings.length === 0 &&
+          slots.length === 0 &&
+          plan.cards.length === 0 ? (
+            <CompactEmpty icon={SlidersHorizontal}>
+              This step has nothing to configure.
+              {hasAdvanced &&
+                (onSettingsChange
+                  ? ' Its retries and timeout are at the foot of this panel.'
+                  : ' Its note is at the foot of this panel.')}
+            </CompactEmpty>
+          ) : (
+            <>
+              {setupRows.map((row) => (
+                <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
+                  {row.map(renderField)}
+                </FieldRowGroupView>
+              ))}
+              {setupSettings.length > 0 && (
+                <CompactSettingsList>{setupSettings.map(renderSettingField)}</CompactSettingsList>
+              )}
+            </>
+          )}
+          {isCodeNode && <CodeGenSection gen={codeGen} />}
+
+          {/* D1 — what the Test tab was for, as a card in the body. The tab is
+              gone; the answer is not. */}
+          {isWebhookTrigger && flowId && (
+            <WebhookCaptureSection
+              flowId={flowId}
               nodeId={instance.id}
-              runId={runId}
-              state={runState}
-              pinnedItems={pinnedData?.[instance.id]}
+              onUseFields={(schema) => onChange('input_schema', schema)}
             />
-            {isCodeNode && (
-              <CodeRunSection
-                {...codeRun}
-                runButtonRef={runButtonRef}
-                onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
-                onAdoptShape={(schema) => onChange('output_schema', schema)}
-                schemaInfer={readOnly ? undefined : schemaInfer}
-              />
-            )}
-            {manifest.tier === 'declarative' && (
-              // H6: a declarative node's implementation is a spec, so the
-              // generic runtime can run it once and show what came back — the
-              // same probe the extension config form offers (H4), on the canvas.
-              <DeclarativeNodeTest
-                nodeType={manifest.name}
-                params={values}
-                credentialId={Object.values(instance.credentials)[0] ?? null}
-              />
-            )}
-            {health && <TriggerActivity health={health} />}
-          </>
-        )}
+          )}
+          <NodeOutputPreview
+            nodeId={instance.id}
+            runId={runId}
+            state={runState}
+            pinnedItems={pinnedData?.[instance.id]}
+          />
+          {isCodeNode && (
+            <CodeRunSection
+              {...codeRun}
+              runButtonRef={runButtonRef}
+              onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
+              onAdoptShape={(schema) => onChange('output_schema', schema)}
+              schemaInfer={readOnly ? undefined : schemaInfer}
+            />
+          )}
+          {manifest.tier === 'declarative' && (
+            // H6: a declarative node's implementation is a spec, so the generic
+            // runtime can run it once and show what came back — the same probe
+            // the extension config form offers (H4), on the canvas.
+            <DeclarativeNodeTest
+              nodeType={manifest.name}
+              params={values}
+              credentialId={Object.values(instance.credentials)[0] ?? null}
+            />
+          )}
+          {health && <TriggerActivity health={health} />}
 
-        {activeTab === 'advanced' && (
-          <>
-            {advancedRows.length === 0 && !onSettingsChange && !onNoteInput && (
-              <p className="text-sm text-ink-3">This step has nothing to fine-tune.</p>
-            )}
-            {advancedRows.map((row) => (
-              <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
-                {row.map(renderField)}
-              </FieldRowGroupView>
-            ))}
-            {advancedSettings.length > 0 && (
-              <CompactSettingsList>
-                {advancedSettings.map(renderSettingField)}
-              </CompactSettingsList>
-            )}
-            {onSettingsChange && (
-              <div className="flex flex-col gap-2">
-                <Label as="span">Error handling &amp; retries</Label>
+          {/* D5 — Advanced, demoted from a tab to a disclosure at the foot.
+              Closed by default and last in the scroll: it is the content you go
+              looking for, never the content you land on. */}
+          {hasAdvanced && (
+            <StepCard
+              title="Error handling &amp; retries"
+              icon={Settings2}
+              description="What happens when this step fails, and how it is annotated."
+              collapsible
+            >
+              {advancedRows.map((row) => (
+                <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
+                  {row.map(renderField)}
+                </FieldRowGroupView>
+              ))}
+              {advancedSettings.length > 0 && (
+                <CompactSettingsList>{advancedSettings.map(renderSettingField)}</CompactSettingsList>
+              )}
+              {onSettingsChange && (
                 <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
-              </div>
-            )}
-            {onNoteInput && (
-              <PanelField
-                label="Note"
-                htmlFor="node-note"
-                hint="Shown on the tile as a badge — for the next person, not the engine."
-              >
-                <textarea
-                  id="node-note"
-                  rows={3}
-                  className={cn(CONTROL_CLASS, 'leading-relaxed')}
-                  placeholder="Why this step exists, what to check before changing it…"
-                  value={instance.note ?? ''}
-                  onChange={(event) => onNoteInput(event.target.value === '' ? null : event.target.value)}
-                  onBlur={onNoteCommit}
-                  disabled={readOnly}
-                />
-              </PanelField>
-            )}
-          </>
-        )}
-      </div>
+              )}
+              {onNoteInput && (
+                <PanelField
+                  label="Note"
+                  htmlFor="node-note"
+                  hint="Shown on the tile as a badge — for the next person, not the engine."
+                >
+                  <textarea
+                    id="node-note"
+                    rows={3}
+                    className={cn(CONTROL_CLASS, 'leading-relaxed')}
+                    placeholder="Why this step exists, what to check before changing it…"
+                    value={instance.note ?? ''}
+                    onChange={(event) =>
+                      onNoteInput(event.target.value === '' ? null : event.target.value)
+                    }
+                    onBlur={onNoteCommit}
+                    disabled={readOnly}
+                  />
+                </PanelField>
+              )}
+            </StepCard>
+          )}
+        </div>
+      </InsertTargetProvider>
 
-      {/* No footer. It carried Run / Duplicate / Delete, and all three are in
-          the header now (T1.2) — a strip pinned to the bottom of a full-height
-          panel is a lot of vertical space for two verbs nobody reaches for
-          twice a day. */}
+      {/* C5 — the primary action, pinned. It was in the header until C8; a
+          header action scrolls away on a body that is now one long scroll, and
+          a footer one cannot. */}
+      <StepPanelFooter
+        onRunFrom={onRunFrom}
+        runFromDisabled={runFromDisabled}
+        runFromDisabledReason={runFromDisabledReason}
+        downstreamCount={downstreamCount}
+        upstreamName={upstreamNames[0] ?? null}
+        runState={runState}
+        onScopeHover={onRunScopeHover}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        readOnly={readOnly}
+      />
+
+      {/* C3 — the workspace. Rendered from here because it edits this panel's
+          param through this panel's `onChange`; mounted (by portal) against the
+          editor grid, because what it covers is the whole editor. */}
+      {isCodeNode && workspaceOpen && (
+        <CodeWorkspace
+          stepName={instance.id}
+          language={values.language === 'javascript' ? 'javascript' : 'python'}
+          value={typeof values.code === 'string' ? values.code : ''}
+          onChange={(next) => (onInput ?? onChange)('code', next)}
+          onCommit={onCommit}
+          readOnly={readOnly}
+          codeRun={codeRun}
+          upstreamSteps={upstreamSteps}
+          runId={runId}
+          pinnedData={pinnedData}
+          onClose={() => setWorkspaceOpen(false)}
+          host={overlayHost}
+        />
+      )}
     </StepPanelShell>
   );
 }

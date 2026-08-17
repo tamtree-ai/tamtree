@@ -8,6 +8,7 @@ from dateutil.parser import isoparse
 
 if TYPE_CHECKING:
     from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
+    from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
 
 
 T = TypeVar("T", bound="StudioStepOut")
@@ -32,15 +33,33 @@ class StudioStepOut:
       writes it; `usage_ledger` is the row that actually carries both, keyed by
       the same `(run_id, node_id)`.
 
+    S1/S2 add the four fields the run tree is built from. Each is optional, for
+    one reason: a run recorded before they shipped has no value to give, and the
+    tree must render it degraded rather than refuse to render it or invent a
+    zero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a
+    measured nothing, and the tree draws `—` and `0` differently.
+
+    Note what is deliberately **not** here: a child-run id. A sub-flow, a
+    crew-as-node and each loop pass share their parent's `run_id` and namespace
+    their rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so
+    `node_id` on those rows is already the qualified path — `enrich.format`,
+    `batch:3.send`. A whole run tree, nesting and all, therefore arrives in one
+    response from this one endpoint; there is nothing to link out to and no
+    second fetch to make.
+
         Attributes:
             cost_usd (float):
             duration_ms (Union[None, int]):
             error (Union['StudioStepOutErrorType0', None]):
             finished_at (Union[None, datetime.datetime]):
+            items_in (Union[None, int]):
+            items_out (Union[None, int]):
+            iteration (Union[None, int]):
             model (Union[None, str]):
             node_id (Union[None, str]):
             node_type (str):
             output_ref (Union[None, str]):
+            ports (Union['StudioStepOutPortsType0', None]):
             provider (Union[None, str]):
             started_at (Union[None, datetime.datetime]):
             status (str):
@@ -53,10 +72,14 @@ class StudioStepOut:
     duration_ms: Union[None, int]
     error: Union["StudioStepOutErrorType0", None]
     finished_at: Union[None, datetime.datetime]
+    items_in: Union[None, int]
+    items_out: Union[None, int]
+    iteration: Union[None, int]
     model: Union[None, str]
     node_id: Union[None, str]
     node_type: str
     output_ref: Union[None, str]
+    ports: Union["StudioStepOutPortsType0", None]
     provider: Union[None, str]
     started_at: Union[None, datetime.datetime]
     status: str
@@ -67,6 +90,7 @@ class StudioStepOut:
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
+        from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
 
         cost_usd = self.cost_usd
 
@@ -85,6 +109,15 @@ class StudioStepOut:
         else:
             finished_at = self.finished_at
 
+        items_in: Union[None, int]
+        items_in = self.items_in
+
+        items_out: Union[None, int]
+        items_out = self.items_out
+
+        iteration: Union[None, int]
+        iteration = self.iteration
+
         model: Union[None, str]
         model = self.model
 
@@ -95,6 +128,12 @@ class StudioStepOut:
 
         output_ref: Union[None, str]
         output_ref = self.output_ref
+
+        ports: Union[None, dict[str, Any]]
+        if isinstance(self.ports, StudioStepOutPortsType0):
+            ports = self.ports.to_dict()
+        else:
+            ports = self.ports
 
         provider: Union[None, str]
         provider = self.provider
@@ -121,10 +160,14 @@ class StudioStepOut:
                 "duration_ms": duration_ms,
                 "error": error,
                 "finished_at": finished_at,
+                "items_in": items_in,
+                "items_out": items_out,
+                "iteration": iteration,
                 "model": model,
                 "node_id": node_id,
                 "node_type": node_type,
                 "output_ref": output_ref,
+                "ports": ports,
                 "provider": provider,
                 "started_at": started_at,
                 "status": status,
@@ -139,6 +182,7 @@ class StudioStepOut:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
+        from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
 
         d = dict(src_dict)
         cost_usd = d.pop("cost_usd")
@@ -180,6 +224,27 @@ class StudioStepOut:
 
         finished_at = _parse_finished_at(d.pop("finished_at"))
 
+        def _parse_items_in(data: object) -> Union[None, int]:
+            if data is None:
+                return data
+            return cast(Union[None, int], data)
+
+        items_in = _parse_items_in(d.pop("items_in"))
+
+        def _parse_items_out(data: object) -> Union[None, int]:
+            if data is None:
+                return data
+            return cast(Union[None, int], data)
+
+        items_out = _parse_items_out(d.pop("items_out"))
+
+        def _parse_iteration(data: object) -> Union[None, int]:
+            if data is None:
+                return data
+            return cast(Union[None, int], data)
+
+        iteration = _parse_iteration(d.pop("iteration"))
+
         def _parse_model(data: object) -> Union[None, str]:
             if data is None:
                 return data
@@ -202,6 +267,21 @@ class StudioStepOut:
             return cast(Union[None, str], data)
 
         output_ref = _parse_output_ref(d.pop("output_ref"))
+
+        def _parse_ports(data: object) -> Union["StudioStepOutPortsType0", None]:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                ports_type_0 = StudioStepOutPortsType0.from_dict(data)
+
+                return ports_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["StudioStepOutPortsType0", None], data)
+
+        ports = _parse_ports(d.pop("ports"))
 
         def _parse_provider(data: object) -> Union[None, str]:
             if data is None:
@@ -238,10 +318,14 @@ class StudioStepOut:
             duration_ms=duration_ms,
             error=error,
             finished_at=finished_at,
+            items_in=items_in,
+            items_out=items_out,
+            iteration=iteration,
             model=model,
             node_id=node_id,
             node_type=node_type,
             output_ref=output_ref,
+            ports=ports,
             provider=provider,
             started_at=started_at,
             status=status,

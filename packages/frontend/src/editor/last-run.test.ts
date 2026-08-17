@@ -26,6 +26,10 @@ function step(overrides: Partial<StepOut> = {}): StepOut {
     provider: null,
     started_at: null,
     finished_at: new Date(T0 - 120_000).toISOString(),
+    iteration: null,
+    items_in: null,
+    items_out: null,
+    ports: null,
     ...overrides,
   };
 }

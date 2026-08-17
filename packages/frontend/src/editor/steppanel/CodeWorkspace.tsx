@@ -1,0 +1,345 @@
+/**
+ * C3 — the code workspace: write, run and inspect in one place.
+ *
+ * The Code step is the one step whose authoring loop does not fit the panel.
+ * Everywhere else the loop is "fill a field, run the flow, read the drawer";
+ * here it is "write ten lines, run them, read what came back, change three
+ * characters, run again" — and until now that loop crossed three surfaces (the
+ * panel's editor, the panel's result strip, the run drawer) with the code
+ * scrolled off the top by the time the output was on screen.
+ *
+ * So: `⌘E` gives the whole editor over to one step. Code on the left, and on
+ * the right the three things you check it against — **Input** (what arrives),
+ * **Output** (what came back), **Logs** (what it printed). `Esc` closes it, via
+ * the editor's one Escape chain rather than a listener of its own.
+ *
+ * Three decisions worth keeping:
+ *
+ * - **It is transient and per step.** Nothing about being open is remembered.
+ *   You enter it to do a thing and leave when it is done — the same rule the
+ *   run drawer's expanded mode is held to (`editor-prefs.ts`). The *split* is
+ *   remembered, because that is a layout preference rather than a mode.
+ * - **It edits the same param, live.** There is no draft copy of the code and
+ *   no Apply button: `onChange` is the panel's own, so closing the workspace
+ *   cannot lose an edit and undo history is one history.
+ * - **It is mounted against the editor grid**, not the panel — which is what
+ *   lets it cover the canvas as well, and is the same reason the run drawer's
+ *   expanded mode is mounted there. The host comes in as a prop; without one
+ *   (tests, a non-canvas caller) it falls back to a fixed overlay so the
+ *   surface still works rather than rendering inside a 360px dock.
+ */
+
+import { Play, X } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+
+import { CodeEditor, type CodeCaret, type CodeLanguage } from '../CodeEditor';
+import { clearCodeSplit, readCodeSplit, useLayoutReset, writeCodeSplit } from '../editor-prefs';
+import { cn } from '../../lib/utils';
+import type { CodeRunState } from '../CodeRunSection';
+import type { UpstreamRef } from '../InsertDataMenu';
+import type { PinnedData, PinnedItem } from '../types';
+import { ItemTable } from '../rundrawer/ItemTable';
+import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
+import { caretLabel } from './CodePane';
+import { useStepInput } from './InputCard';
+
+type Pane = 'input' | 'output' | 'logs';
+
+/**
+ * A Code step's returned items as the table wants them.
+ *
+ * `items` comes back from the sandbox exactly as the code assigned it, and code
+ * assigns it both ways: `items = [{"json": {...}}]` (§17.1, what a real run
+ * emits) and `items = [{...}]` (the bare dict people write when they are
+ * thinking about their data rather than the item envelope). Both are legal, and
+ * the server passes either through unchanged.
+ *
+ * So the same rule `rowsFromItems` already applies: an object with a `json`
+ * object on it *is* the item; anything else is the payload of one. Wrapping
+ * unconditionally would print a table with a single column called `json`.
+ */
+export function toItems(raw: readonly Record<string, unknown>[]): PinnedItem[] {
+  return raw.map((entry) => {
+    const payload = entry?.json;
+    return payload != null && typeof payload === 'object' && !Array.isArray(payload)
+      ? (entry as unknown as PinnedItem)
+      : { json: entry };
+  });
+}
+
+/** The divider's position, remembered. Same gesture as every other dock in the
+ *  editor — drag, double-click to reset, cleared by **Reset layout**. */
+function useCodeSplit() {
+  const [pct, setPct] = useState(() => clampSplit(readCodeSplit() ?? SPLIT_DEFAULT_PCT));
+  const [resizing, setResizing] = useState(false);
+  const latest = useRef(pct);
+  latest.current = pct;
+
+  const startResize = useCallback((event: React.PointerEvent) => {
+    const frame = event.currentTarget.parentElement;
+    if (!frame) return;
+    setResizing(true);
+    const target = event.currentTarget as HTMLElement;
+    target.setPointerCapture(event.pointerId);
+
+    const onMove = (move: PointerEvent) => {
+      // Measured per move rather than captured on pointer-down: the workspace
+      // can be resized under the drag (the window, the drawer), and a stale
+      // origin would put the divider somewhere the cursor is not.
+      const box = frame.getBoundingClientRect();
+      setPct(splitFromDrag(move.clientX, box.left, box.width));
+    };
+    const onUp = () => {
+      setResizing(false);
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      writeCodeSplit(latest.current);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+  }, []);
+
+  const reset = useCallback(() => {
+    clearCodeSplit();
+    setPct(SPLIT_DEFAULT_PCT);
+  }, []);
+  useLayoutReset(reset);
+
+  return { pct, resizing, startResize, reset };
+}
+
+export interface CodeWorkspaceProps {
+  /** The step being written, by name — the workspace covers the canvas, so the
+   *  title bar is the only thing left saying which step this is. */
+  stepName: string;
+  language: CodeLanguage;
+  value: string;
+  onChange: (value: string) => void;
+  /** The panel's own commit boundary (P10.22): one undo entry per editing
+   *  session, recorded when the code surface loses focus. */
+  onCommit?: () => void;
+  readOnly?: boolean;
+  /** CN3's run, shared with the panel — the same `useCodeRun` instance, so a
+   *  run fired here is the run the panel shows when this closes. */
+  codeRun: CodeRunState;
+  /** For the Input pane: the same answer the Input card gives. */
+  upstreamSteps: UpstreamRef[];
+  runId?: string;
+  pinnedData?: PinnedData;
+  onClose: () => void;
+  /** Where to mount. The editor grid, in the product. */
+  host?: HTMLElement | null;
+}
+
+function PaneButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={active}
+      onClick={onClick}
+      className={cn(
+        'rounded-sm px-2 py-[3px] text-sm font-semibold',
+        active ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:bg-surface-2',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function CodeWorkspace({
+  stepName,
+  language,
+  value,
+  onChange,
+  onCommit,
+  readOnly,
+  codeRun,
+  upstreamSteps,
+  runId,
+  pinnedData,
+  onClose,
+  host,
+}: CodeWorkspaceProps) {
+  const { pct, resizing, startResize, reset } = useCodeSplit();
+  const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
+  const input = useStepInput({ upstreamSteps, runId, pinnedData });
+  // Which pane the reader picked; until they pick one the run decides, so the
+  // pane worth looking at is in front after every run — a failure opens on
+  // Logs, where the traceback is, and a success on Output.
+  const [picked, setPicked] = useState<Pane | null>(null);
+  const result = codeRun.result;
+  const active: Pane = picked ?? (result ? (result.ok ? 'output' : 'logs') : 'input');
+  const logs = result?.logs ?? [];
+  const outputItems = toItems(result?.items ?? []);
+
+  const body = (
+    <section
+      aria-label={`Code workspace for ${stepName}`}
+      className={cn(
+        'z-50 flex flex-col bg-surface',
+        // Against the editor grid when there is one, over the window when there
+        // is not. `absolute` deliberately: the grid is the positioned ancestor
+        // and clips to the editor, which is what "below the toolbar" means.
+        host ? 'absolute inset-0' : 'fixed inset-0',
+      )}
+    >
+      <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
+        <span className="min-w-0 flex-1 truncate text-sm font-[650] text-ink">
+          {stepName} — code
+        </span>
+        <button
+          type="button"
+          onClick={codeRun.run}
+          disabled={codeRun.running || codeRun.disabled || readOnly}
+          title={
+            codeRun.disabled ? 'Save this workflow first' : 'Run this step’s code (Cmd/Ctrl-Enter)'
+          }
+          className="flex items-center gap-1.5 rounded-btn bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+        >
+          <Play className="size-3.5" aria-hidden />
+          {codeRun.running ? 'Running…' : 'Run step'}
+        </button>
+        <button
+          type="button"
+          onClick={onClose}
+          title="Close the workspace (Esc)"
+          className="touch-target rounded-sm p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+        >
+          <X className="size-4" aria-hidden />
+          <span className="sr-only">Close the code workspace</span>
+        </button>
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {/* The code. `onBlur` here rather than on the editor: focusout bubbles
+            out of CodeMirror, and this is the same P10.22 boundary the panel's
+            field rows keep — one undo entry per editing session. */}
+        <div
+          className="flex min-w-0 flex-col gap-1 p-3"
+          style={{ width: `${pct}%` }}
+          onBlur={onCommit}
+        >
+          <CodeEditor
+            className="min-h-0 flex-1"
+            language={language}
+            value={value}
+            onChange={onChange}
+            onRun={codeRun.run}
+            readOnly={readOnly}
+            onCaret={setCaret}
+          />
+          <span className="shrink-0 px-0.5 font-mono text-xs tabular-nums text-ink-3">
+            {caretLabel(caret)}
+          </span>
+        </div>
+
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize the code column"
+          title="Drag to resize · double-click to reset"
+          onPointerDown={startResize}
+          onDoubleClick={reset}
+          className={cn(
+            'w-[7px] shrink-0 cursor-col-resize border-x border-line',
+            resizing ? 'bg-brand-soft' : 'hover:bg-hover',
+          )}
+        />
+
+        <div className="flex min-w-0 flex-1 flex-col gap-2 p-3">
+          <div role="tablist" className="flex shrink-0 items-center gap-1">
+            <PaneButton active={active === 'input'} onClick={() => setPicked('input')}>
+              Input{input.items.length > 0 ? ` (${input.items.length})` : ''}
+            </PaneButton>
+            <PaneButton active={active === 'output'} onClick={() => setPicked('output')}>
+              Output{outputItems.length > 0 ? ` (${outputItems.length})` : ''}
+            </PaneButton>
+            <PaneButton active={active === 'logs'} onClick={() => setPicked('logs')}>
+              Logs{logs.length > 0 ? ` (${logs.length})` : ''}
+            </PaneButton>
+            {/* The run's *shape* — how long, how many, or that it failed. The
+                failure's reason belongs to the Logs pane and is printed there
+                in full: C8 had this exact bug in the panel header, where a
+                truncated copy of the reason sat above the real one. */}
+            {result && !codeRun.running && (
+              <span className={cn('ml-auto text-xs', result.ok ? 'text-ink-3' : 'text-danger-ink')}>
+                {result.ok
+                  ? `Finished in ${result.duration_ms} ms`
+                  : `Failed after ${result.duration_ms} ms`}
+              </span>
+            )}
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-auto">
+            {active === 'input' &&
+              (input.items.length > 0 ? (
+                <ItemTable
+                  items={input.items}
+                  label={`What ${input.source?.name ?? 'the previous step'} sends this step`}
+                />
+              ) : (
+                <p className="text-sm text-ink-3">
+                  {input.source
+                    ? `Run the flow to see what ${input.source.name} sends this step.`
+                    : 'This step starts the flow — it has no input.'}
+                </p>
+              ))}
+
+            {active === 'output' &&
+              (outputItems.length > 0 ? (
+                <ItemTable items={outputItems} label="What this code produced" />
+              ) : (
+                <p className="text-sm text-ink-3">
+                  {result
+                    ? result.ok
+                      ? 'This run produced no items.'
+                      : 'This run didn’t finish, so there’s no output. See Logs.'
+                    : 'Run the step to see what its code produces.'}
+                </p>
+              ))}
+
+            {active === 'logs' && (
+              <div className="flex flex-col gap-2">
+                {result && !result.ok && (
+                  <p className="text-sm font-[650] text-danger-ink">
+                    {result.error ?? 'Something went wrong.'}
+                  </p>
+                )}
+                {/* Rendered as text, never HTML — the server strips control
+                    characters (MC-8) and this keeps them inert on the way in. */}
+                {logs.length > 0 ? (
+                  <pre className="whitespace-pre-wrap break-words rounded-btn border border-line-2 bg-surface-2 p-2.5 font-mono text-sm leading-relaxed text-ink">
+                    {logs.join('\n')}
+                  </pre>
+                ) : (
+                  <p className="text-sm text-ink-3">
+                    Nothing logged. Add <code className="font-mono text-ink-2">print()</code> to
+                    your code to see output here.
+                  </p>
+                )}
+                {result?.detail && result.detail !== result.error && (
+                  <pre className="whitespace-pre-wrap break-words rounded-btn border border-line-2 bg-surface-2 p-2.5 font-mono text-sm leading-relaxed text-ink">
+                    {result.detail}
+                  </pre>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+
+  return host ? createPortal(body, host) : body;
+}

@@ -166,7 +166,14 @@ export function CodeGenSection({ gen }: { gen: CodeGenController }) {
             onChange={(event) => gen.setPrompt(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) gen.submit();
-              if (event.key === 'Escape') gen.close();
+              if (event.key === 'Escape') {
+                /* E6: `preventDefault` is how a field claims Escape. Without it
+                   the press closes this section *and* carries on into the
+                   editor's chain (`keyboard.ts`), collapsing the run drawer
+                   behind it — one press, two layers. */
+                event.preventDefault();
+                gen.close();
+              }
             }}
             placeholder="Describe what this step should do…"
             aria-label="Describe what this step should do"

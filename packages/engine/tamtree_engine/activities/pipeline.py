@@ -10,7 +10,7 @@ import contextlib
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -444,6 +444,21 @@ def _expression_run_error(error: Exception, node_id: str) -> tuple[RunError, ...
     )
 
 
+def _items_in(inputs: Mapping[str, Sequence[Any]]) -> int:
+    """S2: how many items a step received, summed across every input port. A
+    Merge reads two ports, so the count has to mean "what arrived", not "what
+    arrived on main"."""
+    return sum(len(items) for items in inputs.values())
+
+
+def _port_counts(outputs: Mapping[str, Sequence[Any]]) -> dict[str, int]:
+    """S2: the per-port item breakdown a completion carries. A port that emitted
+    nothing keeps its `0` rather than being dropped — "the false branch took no
+    items" and "there is no false branch" are different answers, and the run
+    tree has to be able to tell them apart."""
+    return {port: len(items) for port, items in outputs.items()}
+
+
 def _step_complete_event(
     run_id: str,
     step_id: str,
@@ -454,6 +469,11 @@ def _step_complete_event(
     tokens_in: int = 0,
     tokens_out: int = 0,
     cost_usd: float = 0.0,
+    step_path: str | None = None,
+    iteration: int | None = None,
+    items_in: int | None = None,
+    items_out: int | None = None,
+    ports: dict[str, int] | None = None,
 ) -> StepCompleteEvent:
     return StepCompleteEvent(
         run_id=run_id,
@@ -466,6 +486,18 @@ def _step_complete_event(
         tokens_in=tokens_in,
         tokens_out=tokens_out,
         cost_usd=cost_usd,
+        # S1: the identity `step_start` already carried. `node_id` repeats
+        # `step_id` deliberately — it is named separately so a consumer reads
+        # the same pair of fields on both events rather than one field on one
+        # and two on the other.
+        node_id=step_id,
+        iteration=iteration,
+        # A top-level step's path *is* its node id; only nesting makes the two
+        # differ, and only the callers inside nesting pass it.
+        step_path=step_path if step_path is not None else step_id,
+        items_in=items_in,
+        items_out=items_out,
+        ports=ports,
     )
 
 
@@ -734,6 +766,14 @@ class PipelineActivities:
         else:
             doc = {"main": serialized}
         await self._store().put_json(ref, doc)
+        # S2: a pinned node emits its pinned items without ever receiving any —
+        # `items_in` stays unset rather than `0`, because "nothing arrived" and
+        # "this step was never fed" are different things and the tree says so.
+        # `items_out` is the pinned item count, not `sum(ports)`: a pinned If
+        # writes one set of items onto two port keys (`true` aliased to `main`,
+        # above) so that edges resolve, and counting that as double the items
+        # would be an artefact of the alias rather than anything that happened.
+        ports = _port_counts(doc)
         await self._record_step(
             StepRecord(
                 run_id=run.run_id,
@@ -744,10 +784,21 @@ class PipelineActivities:
                 status="succeeded",
                 output_ref=ref,
                 duration_ms=0,
+                items_out=len(items),
+                ports=ports,
             )
         )
         await self._publish(
-            _step_complete_event(run.run_id, node.id, "succeeded", 0, output_ref=ref),
+            _step_complete_event(
+                run.run_id,
+                node.id,
+                "succeeded",
+                0,
+                output_ref=ref,
+                step_path=self._step_id(run, node.id),
+                items_out=len(items),
+                ports=ports,
+            ),
             workspace_id=run.workspace_id,
         )
         return StepResult(
@@ -1063,14 +1114,21 @@ class PipelineActivities:
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
+        step_path = self._step_id(inp.run, inp.node_id)
+        # S2: the input count is knowable now, before the step runs, and it is
+        # the half of `items in → out` a *running* row can honestly show. The
+        # output half arrives with the terminal write; `record_step` coalesces,
+        # so neither erases the other.
+        items_in = _items_in(inputs)
         await self._record_step(
             StepRecord(
                 run_id=inp.run.run_id,
                 workspace_id=inp.run.workspace_id,
-                node_id=self._step_id(inp.run, inp.node_id),
+                node_id=step_path,
                 node_type=node.type,
                 step_index=step_index,
                 status="running",
+                items_in=items_in,
             )
         )
         await self._publish(
@@ -1082,6 +1140,7 @@ class PipelineActivities:
                 node_id=inp.node_id,
                 node_type=node.type,
                 iteration=None,
+                step_path=step_path,
             ),
             workspace_id=inp.run.workspace_id,
         )
@@ -1118,11 +1177,17 @@ class PipelineActivities:
                 StepRecord(
                     run_id=inp.run.run_id,
                     workspace_id=inp.run.workspace_id,
-                    node_id=self._step_id(inp.run, inp.node_id),
+                    node_id=step_path,
                     node_type=node.type,
                     step_index=step_index,
                     status="failed",
                     duration_ms=duration_ms,
+                    # S2: a step that raised emitted nothing, and that is a
+                    # measured zero rather than an unknown — `50 → 0` on the
+                    # failing row is exactly the reading that locates the break.
+                    items_in=items_in,
+                    items_out=0,
+                    ports={},
                     error={
                         **_step_error_bag(error),
                         # T3.2: how many items went down with this step. A step
@@ -1151,6 +1216,10 @@ class PipelineActivities:
                     tokens_in=usage.tokens_in,
                     tokens_out=usage.tokens_out,
                     cost_usd=float(usage.cost_usd),
+                    step_path=step_path,
+                    items_in=items_in,
+                    items_out=0,
+                    ports={},
                 ),
                 workspace_id=inp.run.workspace_id,
             )
@@ -1202,11 +1271,16 @@ class PipelineActivities:
         )
         duration_ms = int((time.monotonic() - started) * 1000)
         usage = await self._price_usage(exec_ctx.usage)
+        # S2: the same dict `emitted_ports` is derived from, counted instead of
+        # filtered — so the per-port breakdown and the branch-pruning decision
+        # can never disagree about what this step emitted.
+        ports = _port_counts(outputs)
+        items_out = sum(ports.values())
         await self._record_step(
             StepRecord(
                 run_id=inp.run.run_id,
                 workspace_id=inp.run.workspace_id,
-                node_id=self._step_id(inp.run, inp.node_id),
+                node_id=step_path,
                 node_type=node.type,
                 step_index=step_index,
                 status="succeeded",
@@ -1217,6 +1291,9 @@ class PipelineActivities:
                 cost_usd=usage.cost_usd,
                 provider=usage.provider,
                 model=usage.model,
+                items_in=items_in,
+                items_out=items_out,
+                ports=ports,
             )
         )
         await self._publish(
@@ -1229,6 +1306,10 @@ class PipelineActivities:
                 tokens_in=usage.tokens_in,
                 tokens_out=usage.tokens_out,
                 cost_usd=float(usage.cost_usd),
+                step_path=step_path,
+                items_in=items_in,
+                items_out=items_out,
+                ports=ports,
             ),
             workspace_id=inp.run.workspace_id,
         )
@@ -1562,6 +1643,11 @@ class PipelineActivities:
                 status="failed",
                 output_ref=ref,
                 error={"code": inp.code, "message": inp.message},
+                # S2: the §6.6 error item is one item on one port. Whether the
+                # step *received* anything is not knowable here — this activity
+                # materialises a routing decision, it does not load inputs.
+                items_out=1,
+                ports={inp.port: 1},
             )
         )
         return StepResult(
@@ -1601,6 +1687,11 @@ class PipelineActivities:
                 step_index=definition.nodes_in_order.index(inp.node_id),
                 status="succeeded",
                 output_ref=ref,
+                # S2: a crew node's answer is one item on `main`, whatever the
+                # child crew did internally — its own steps are rows of their
+                # own under this node's prefix and carry their own counts.
+                items_out=1,
+                ports={"main": 1},
             )
         )
         return StepResult(
@@ -1679,6 +1770,11 @@ class PipelineActivities:
                 step_index=definition.nodes_in_order.index(inp.node_id),
                 status="succeeded",
                 output_ref=ref,
+                # S2: what the child flow handed back. The sub-flow's own steps
+                # are separate rows under this node's prefix, so the tree can
+                # show both this one number and the whole story behind it.
+                items_out=len(output),
+                ports={"main": len(output)},
             )
         )
         return StepResult(
@@ -1876,6 +1972,12 @@ class PipelineActivities:
                 step_index=definition.nodes_in_order.index(inp.node_id),
                 status="succeeded",
                 output_ref=ref,
+                # S2: a loop collects onto two ports, and the split between them
+                # is the answer to "did every pass work?" — `main: 48,
+                # failed: 2` says more at a glance than the succeeded status
+                # this row carries regardless.
+                items_out=len(main) + len(failed),
+                ports={"main": len(main), "failed": len(failed)},
             )
         )
         return StepResult(
@@ -2026,6 +2128,12 @@ class PipelineActivities:
                 step_index=definition.nodes_in_order.index(inp.node_id),
                 status="succeeded",
                 output_ref=ref,
+                # S2: a gate passes its input through untouched onto exactly one
+                # of its two ports, so the counts match and the port names which
+                # way the decision went.
+                items_in=len(items),
+                items_out=len(serialized),
+                ports={port: len(serialized)},
             )
         )
         return StepResult(

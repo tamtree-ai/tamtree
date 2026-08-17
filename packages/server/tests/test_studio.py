@@ -1325,6 +1325,73 @@ async def test_steps_carry_the_usage_and_timings_the_timeline_draws(
     assert (finished_at - started_at).total_seconds() == pytest.approx(0.250, abs=0.001)
 
 
+async def test_steps_carry_the_item_counts_and_nesting_the_run_tree_is_built_from(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """S1/S2: the four fields that let a client draw a run's real shape.
+
+    Two things are being asserted at once, and they are the whole reason this
+    endpoint needs no companion:
+
+    * **The counts arrive.** `items_in → items_out` and the per-port split are
+      what make a run diagnosable by reading down it. `null` survives as `null`:
+      a step nothing measured must not arrive as a step that emitted nothing.
+    * **The nesting arrives with them.** A sub-flow and each loop pass share
+      this run and prefix their rows, so `node_id` is the qualified path and the
+      *whole tree* comes back from this one call. If that ever stopped being
+      true the client would need a child-run id and a fetch per expand, which is
+      exactly the design this replaces.
+    """
+    flow = await _create_flow(api)
+    started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()
+    finished = await _wait_terminal(api, started["id"])
+
+    async with admin_engine.begin() as conn:
+        workspace_id = (
+            await conn.execute(
+                text("SELECT workspace_id FROM runs WHERE id = :id"), {"id": finished["id"]}
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                "UPDATE run_steps SET items_in = 5, items_out = 5,"
+                ' ports = CAST(\'{"true": 2, "false": 3}\' AS jsonb)'
+                " WHERE run_id = :run AND node_id = 'greet'"
+            ),
+            {"run": finished["id"]},
+        )
+        # A step of a sub-flow this run invoked, and one pass of a loop: both
+        # are rows of *this* run, told apart by the prefix on `node_id` alone.
+        await conn.execute(
+            text(
+                "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
+                " node_type, status, duration_ms, items_in, items_out, iteration)"
+                " VALUES (:run, :ws, 1, 'enrich.format', 'tamtree.set', 'succeeded',"
+                "  4, 5, 5, NULL),"
+                "        (:run, :ws, 2, 'batch:3.send', 'tamtree.http', 'succeeded',"
+                "  7, 1, 1, 3)"
+            ),
+            {"run": finished["id"], "ws": str(workspace_id)},
+        )
+
+    steps = (await api.get(f"/api/runs/{finished['id']}/steps")).json()["items"]
+    by_id = {step["node_id"]: step for step in steps}
+
+    greet = by_id["greet"]
+    assert (greet["items_in"], greet["items_out"]) == (5, 5)
+    assert greet["ports"] == {"true": 2, "false": 3}
+
+    nested = by_id["enrich.format"]
+    assert (nested["items_in"], nested["items_out"]) == (5, 5)
+    # Unmeasured stays unmeasured all the way to the client — the one place a
+    # `0` here would make a pre-S2 run indistinguishable from an empty one.
+    assert nested["ports"] is None
+    assert nested["iteration"] is None
+
+    a_pass = by_id["batch:3.send"]
+    assert a_pass["iteration"] == 3
+
+
 async def test_a_failed_steps_whole_error_bag_reaches_the_client(
     api: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:

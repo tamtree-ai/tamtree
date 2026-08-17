@@ -13,6 +13,7 @@ import {
   CircleHelp,
   FileCode2,
   History,
+  LayoutDashboard,
   Maximize2,
   Minimize2,
   Moon,
@@ -42,7 +43,7 @@ import {
 import { useShellMode } from '../layouts/AppShell';
 import { useTheme } from '../lib/theme';
 import { AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
-import { useFocusMode } from '../editor/editor-prefs';
+import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
 import { FlowCanvas } from '../editor/FlowCanvas';
@@ -143,6 +144,13 @@ function EditableFlowName({
           event.preventDefault();
           commit();
         } else if (event.key === 'Escape') {
+          /* E6: claim the press, the same way Enter does. This field commits on
+             blur, and the editor's Escape chain (`editor/keyboard.ts`) blurs a
+             focused field as its first layer — so without this, an Escape
+             pressed to *revert* the name blurred the input, `onBlur` ran
+             `commit` on the closure's still-unreverted draft, and the revert
+             saved the very edit it was cancelling. */
+          event.preventDefault();
           setDraft(name);
           setEditing(false);
         }
@@ -320,6 +328,19 @@ export function FlowEditorPage() {
       });
     },
     onTerminal: () => setActiveRunId(null),
+    /* A7. The editor followed the stream without ever asking whether it was
+       still there, so a run whose connection died at step 3 of 5 kept a tile
+       spinning and a clock ticking for as long as the tab stayed open — a
+       frozen run rendered as a live one, which is the one thing a run surface
+       must not do. Debounced in the hook (10s), so a routine reconnect never
+       reaches here. */
+    onConnectionChange: (live) => {
+      setProgress((current) =>
+        !current || current.runId !== activeRunIdRef.current
+          ? current
+          : { ...current, connection: live ? 'live' : 'lost' },
+      );
+    },
   });
 
   const onFlowChanged = useCallback(
@@ -440,13 +461,24 @@ export function FlowEditorPage() {
     },
   });
 
-  // P0: the canvas's own Stop, for the test run it just started — same
-  // endpoint the run detail page uses. The stream (`onRunEvent` below)
-  // carries the eventual `cancelled` status back through `applyRunEvent`;
-  // this call only requests it.
+  /* P0: the canvas's own Stop, for the test run it just started — same endpoint
+     the run detail page uses. The stream carries the eventual `cancelled`
+     status back through `applyRunEvent`; this call only requests it.
+
+     A7 fixes two ways that reads as broken. The button labelled itself from
+     `isPending` alone, so the moment the POST returned — long before the
+     worker actually wound the run down — it flipped from "Stopping…" back to
+     "Stop", as though the click had been dropped. It now stays acknowledged
+     until the run reaches a terminal state, which is the thing the person
+     asked for and the only honest end of the interaction. And a *failed*
+     cancel used to be silent; it now says so, through the same refusal banner
+     save and publish use. */
   const cancelTestRun = useMutation({
     mutationFn: () => cancelRun(progress!.runId),
+    onSuccess: () => setRefusal(null),
+    onError: setRefusal,
   });
+  const stopping = cancelTestRun.isPending || (cancelTestRun.isSuccess && progress?.status === 'running');
 
   const flow = flowQuery.data;
 
@@ -653,10 +685,10 @@ export function FlowEditorPage() {
         <Button
           variant="ghost"
           size="sm"
-          disabled={cancelTestRun.isPending}
+          disabled={stopping}
           onClick={() => cancelTestRun.mutate()}
         >
-          {cancelTestRun.isPending ? 'Stopping…' : 'Stop'}
+          {stopping ? 'Stopping…' : 'Stop'}
         </Button>
       )}
     </>
@@ -807,6 +839,21 @@ export function FlowEditorPage() {
                 ⌘.
               </kbd>
             </MenuItem>
+            {/* E6: beneath focus mode, because both are "put the editor back
+                the way I can work in it" — and in the overflow rather than the
+                bar, because you press it on the day a dock ends up somewhere
+                you cannot drag it back from, and not otherwise.
+
+                Focus mode is pointedly *not* one of the things it resets: that
+                default is on, so a reset would hide the toolbar this item
+                lives on, and a control that removes itself when pressed is not
+                a way back from anything (`editor-prefs.ts`). */}
+            <MenuItem
+              icon={<LayoutDashboard className="h-4 w-4" />}
+              onSelect={() => resetEditorLayout()}
+            >
+              Reset layout
+            </MenuItem>
           </MenuContent>
         </Menu>
     </>
@@ -909,6 +956,24 @@ export function FlowEditorPage() {
           // a crew editor still has no route to `startTestRun` at all — not
           // from a control and not from a keystroke.
           onTestRun={affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined}
+          /* C8: the way out of the inspector's "another run is in progress"
+             banner. Cancel first and start only once the run is actually
+             terminal — firing both together would race the worker, and the
+             backend refuses a second run while one is in flight, so the
+             optimistic version's failure mode is "nothing happened" with a
+             banner still saying a run is in progress. */
+          onStopAndRun={
+            affordance.kind === 'test_run'
+              ? (nodeId) =>
+                  cancelTestRun.mutateAsync().then(
+                    () => run.mutate(nodeId),
+                    // A refused cancel already surfaced through `setRefusal`;
+                    // starting a second run on top of one we failed to stop
+                    // would be the worse of the two outcomes.
+                    () => undefined,
+                  )
+              : undefined
+          }
           runPending={run.isPending || running}
           focusNodeId={issueFocusNodeId ?? focusNodeId}
           /* The canvas owns the keyboard and the command palette, so ⌘. and the

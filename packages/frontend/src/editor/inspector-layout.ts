@@ -15,11 +15,18 @@
  * can see the whole graph beside says the same thing without the trade.
  *
  * `sidePanelOccupant` is the one place that decides which of the cell's
- * occupants (node inspector, composer/crew chat, member inspector, agent
- * config) holds it, because two callers need the same answer for different
- * reasons: `EditorSidePanel` renders that occupant, and `FlowCanvas` sizes the
- * grid's panel track from it — the inspector's track is its own width, the
- * chat dock's is the dock's.
+ * occupants (node inspector, member inspector, agent config) holds it, because
+ * two callers need the same answer for different reasons: `EditorSidePanel`
+ * renders that occupant, and `FlowCanvas` sizes the grid's right track from it.
+ *
+ * **E7: the chat dock is no longer one of those occupants.** The Composer sits
+ * in its own track down the *left* of the editor, which is where the prototype
+ * always had it, and the two panels no longer take turns holding one cell. That
+ * was not a cosmetic swap: sharing the right cell is what made "aim a context
+ * chip at a step, then read that step's fields while you describe the change"
+ * unreachable — selecting the step was what closed the Composer you were typing
+ * into. On opposite edges they simply coexist, and the canvas keeps whatever is
+ * between them. `editorGridColumns` is the one place that arithmetic lives.
  */
 
 /** The inspector's width: about three tenths of the screen, floored and capped.
@@ -62,8 +69,34 @@ export const FLOAT_BOTTOM_CLASS = 'bottom-3';
 export const INSPECTOR_FORM_MIN_PX = 360;
 export const INSPECTOR_FORM_MAX_PX = 560;
 
+/** The widest the form goes when the *user* asks for it (C7).
+ *
+ *  Deliberately past `INSPECTOR_FORM_MAX_PX`, and the gap between the two is
+ *  the point: 560px is the widest the layout will choose **for** you, 700px is
+ *  the widest you may ask for. The 560 cap exists because a text input dragged
+ *  far from its label costs more than the width gives — that is an argument
+ *  about a *column of labelled fields*, and it is still right for the width
+ *  nobody picked. It is not an argument about a Code step, whose panel is now
+ *  a code editor with a status bar under it (C3), and where 700px is the
+ *  difference between reading a line and wrapping it.
+ *
+ *  So: automatic stays conservative, explicit is allowed to be wider. A
+ *  preference nobody set should not be the widest thing on the screen; one
+ *  someone dragged to should be exactly what they dragged to. */
+export const INSPECTOR_FORM_DRAG_MAX_PX = 700;
+
+/** What the canvas keeps no matter how far the grip is dragged. A panel is a
+ *  thing laid *on* a workflow, and past this there is no workflow left under
+ *  it — the drag has quietly become a full-screen form, which is the modal
+ *  this whole layout exists to avoid. It also does the job `clampDrawerHeight`
+ *  does for the drawer: a width dragged on a 27" monitor has to still open
+ *  something on a laptop, and this is what makes the remembered number safe to
+ *  restore anywhere. */
+export const CANVAS_MIN_PX = 480;
+
 export const INSPECTOR_MIN_PX = INSPECTOR_FORM_MIN_PX + 2 * FLOAT_INSET_PX;
 export const INSPECTOR_MAX_PX = INSPECTOR_FORM_MAX_PX + 2 * FLOAT_INSET_PX;
+export const INSPECTOR_DRAG_MAX_PX = INSPECTOR_FORM_DRAG_MAX_PX + 2 * FLOAT_INSET_PX;
 export const INSPECTOR_VW = 30;
 
 /** The width as the utility that applies it, via the `--inspector-w` custom
@@ -86,16 +119,52 @@ export const INSPECTOR_WIDTH_CLASS = 'w-[var(--inspector-w)]';
 export const INSPECTOR_DRAWER_CLASS =
   'animate-[inspectorDrawerIn_var(--motion-duration-short)_var(--motion-easing-standard)]';
 
-/** The inspector's settled width for a given viewport width — the CSS `clamp`
- *  above, in JS.
+/** The widest the grip may drag to on *this* viewport: the drag ceiling, or
+ *  whatever is left once the canvas has kept its minimum, whichever is less —
+ *  and never below the floor, so a window too narrow for both does not invert
+ *  the range and hand back a ceiling under the floor. */
+export function inspectorDragMaxPx(viewportWidth: number): number {
+  return Math.max(INSPECTOR_MIN_PX, Math.min(INSPECTOR_DRAG_MAX_PX, viewportWidth - CANVAS_MIN_PX));
+}
+
+/** Keep a dragged width inside the bounds this viewport allows. Also the guard
+ *  on what comes back from storage — a width remembered on a wide monitor has
+ *  to still leave a canvas on a laptop, and `viewportWidth` is the only thing
+ *  that knows which of those we are on now.
+ *
+ *  A non-number falls back to the settled width rather than to the floor: it
+ *  means "nothing usable was remembered", and the answer to that is the layout
+ *  nobody dragged, not the narrowest one. */
+export function clampInspectorWidth(width: number, viewportWidth: number): number {
+  if (!Number.isFinite(width)) return inspectorWidthPx(viewportWidth);
+  return Math.min(inspectorDragMaxPx(viewportWidth), Math.max(INSPECTOR_MIN_PX, Math.round(width)));
+}
+
+/** The width a drag on the panel's **left** edge lands on: the panel is
+ *  anchored right, so leftwards is wider — the sign flip that makes this a
+ *  different function from `codeHeightFromDrag` rather than a shared one. */
+export function inspectorWidthFromDrag(
+  startWidth: number,
+  startX: number,
+  currentX: number,
+  viewportWidth: number,
+): number {
+  return clampInspectorWidth(startWidth - (currentX - startX), viewportWidth);
+}
+
+/** The inspector's width for a given viewport width: what the user dragged it
+ *  to, or — for `null`, which is "never dragged" — the CSS `clamp` above, in
+ *  JS.
  *
  *  The canvas needs this number at the instant a step is selected: it frames
  *  that step against the width it is *about* to have, so that the pan can run
  *  alongside the drawer instead of queueing behind it. Measuring the panel
  *  would measure a drawer mid-slide and answer for a layout that is gone a
  *  frame later; a pure function of the viewport is the one form of that number
- *  which is already true before the motion starts. */
-export function inspectorWidthPx(viewportWidth: number): number {
+ *  which is already true before the motion starts. A dragged width keeps that
+ *  property — it is settled before the panel opens, not measured off it. */
+export function inspectorWidthPx(viewportWidth: number, dragged?: number | null): number {
+  if (dragged != null) return clampInspectorWidth(dragged, viewportWidth);
   const share = (viewportWidth * INSPECTOR_VW) / 100;
   return Math.min(INSPECTOR_MAX_PX, Math.max(INSPECTOR_MIN_PX, share));
 }
@@ -105,38 +174,100 @@ export type SidePanelOccupant =
   | 'config'
   /** A selected crew member's inspector. */
   | 'member'
-  /** The node inspector, with a step selected — the docked step panel. */
+  /** The node inspector, with a step selected — the floating step panel. */
   | 'node'
-  /** The node inspector's "select a step" placeholder. */
-  | 'node-empty'
-  /** Composer / crew chat. */
-  | 'chat';
+  /** Nothing. The right edge is canvas, and the canvas runs to it. */
+  | 'none';
 
 export interface SidePanelState {
   configFacet: boolean;
   selectedMember: boolean;
   /** A pipeline/crew step is selected. */
   selectedNode: boolean;
-  showCrewChat: boolean;
-  showComposer: boolean;
 }
 
-/** Who holds the side-panel cell right now. Priority order, highest first:
- *  a config facet, a selected member, a selected step, then the chat panels.
- *  With no chat panel to fall back on the inspector holds the cell empty —
- *  that is the "select a step" placeholder, and it stays docked. */
+/** Who holds the right-hand cell right now. Priority order, highest first:
+ *  a config facet, a selected member, a selected step — and otherwise nobody.
+ *
+ *  E7 removed the "select a step" placeholder along with the chat occupant. It
+ *  existed to keep a cell that was reserved anyway from sitting visibly empty;
+ *  with the Composer moved to the left the cell is not reserved at all, and an
+ *  empty state you have to build a track for is a wall where canvas should be.
+ */
 export function sidePanelOccupant(state: SidePanelState): SidePanelOccupant {
   if (state.configFacet) return 'config';
   if (state.selectedMember) return 'member';
   if (state.selectedNode) return 'node';
-  if (state.showCrewChat || state.showComposer) return 'chat';
-  return 'node-empty';
+  return 'none';
 }
 
 /** True when the inspector holds the cell with a step selected — the step
- *  panel, which owns its own grid track at `INSPECTOR_WIDTH_CLASS` and can be
- *  closed. The placeholder (`node-empty`) is neither: it sits in the dock's
- *  track, and an empty state has nothing to close. */
+ *  panel, which floats over the canvas at `INSPECTOR_WIDTH_CLASS` rather than
+ *  taking a track, and can be closed. */
 export function isStepInspector(occupant: SidePanelOccupant): boolean {
   return occupant === 'node';
+}
+
+/** True when the occupant wants a real grid track down the right edge. The
+ *  step panel does not — it floats (see `isStepInspector`) — so this is the
+ *  crew-only pair, and on a pipeline it is always false. */
+export function hasRightDock(occupant: SidePanelOccupant): boolean {
+  return occupant === 'config' || occupant === 'member';
+}
+
+/** The Composer's own track (E7). Narrower than the crew dock below because a
+ *  pipeline's Composer is a transcript and a prompt box — no tab strip, no
+ *  member cards — and 320px is where its change rows stop wrapping. */
+export const CHAT_DOCK_PX = 320;
+
+/** The same dock on a crew, where it carries the **Build | Test** tab strip and
+ *  a Test transcript of full agent turns. The extra 60px is that tab row's
+ *  keep and the width those turns need to not read as a column of fragments. */
+export const CHAT_DOCK_CREW_PX = 380;
+
+/** B5's collapsed rail: the icon, the vertical label and the in-flight dot. A
+ *  track rather than zero, so opening the dock moves the canvas by exactly the
+ *  dock's width and not by a hair more. */
+export const CHAT_RAIL_PX = 52;
+
+/** The crew node palette, between the Composer and the canvas. It stays canvas-
+ *  adjacent when the Composer arrives on its left: the palette is a thing you
+ *  drag *onto* the graph, and putting the transcript between the two would make
+ *  the shortest gesture in the editor the longest. */
+export const PALETTE_PX = 240;
+
+/** The crew right dock — member inspector and agent config facet. */
+export const RIGHT_DOCK_PX = 380;
+
+export interface EditorGridState {
+  /** The Composer dock is open rather than collapsed to B5's rail. */
+  chatDockOpen: boolean;
+  /** A crew: the tabbed dock, and the node palette between it and the canvas. */
+  crew: boolean;
+  /** An occupant that takes a real track down the right — see `hasRightDock`. */
+  rightDock: boolean;
+}
+
+/**
+ * The editor grid's columns, left to right: Composer, (crew palette,) canvas,
+ * (right dock).
+ *
+ * Built as a string rather than as a ladder of `grid-cols-[…]` classes. Three
+ * independent booleans is eight arms, every one of them a literal that has to
+ * stay in step with the constants above and with the collapsed rail's own
+ * width — and Tailwind cannot compile an arbitrary value it does not see
+ * spelled out, so the ladder could never have been generated anyway. One
+ * function with one unit test is the honest shape of an eight-way answer.
+ *
+ * The canvas track is `minmax(0,1fr)`, never bare `1fr`: a grid item defaults
+ * to `min-width:auto` and so refuses to shrink under its content, which is how
+ * a wide graph used to push the docks off the edge instead of scrolling itself.
+ */
+export function editorGridColumns(state: EditorGridState): string {
+  const chat = state.chatDockOpen ? (state.crew ? CHAT_DOCK_CREW_PX : CHAT_DOCK_PX) : CHAT_RAIL_PX;
+  const columns = [`${chat}px`];
+  if (state.crew) columns.push(`${PALETTE_PX}px`);
+  columns.push('minmax(0,1fr)');
+  if (state.rightDock) columns.push(`${RIGHT_DOCK_PX}px`);
+  return columns.join(' ');
 }

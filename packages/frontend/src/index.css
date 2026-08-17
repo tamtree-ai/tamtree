@@ -96,6 +96,32 @@
   --brand-ring: rgba(234, 88, 12, 0.32);
   --brand-rgb: 234, 88, 12;
 
+  /* ── Compose: the Composer's own violet ────────────────────────────────────
+     The one hue in this file that is not the product's. Everything the Composer
+     authored or is offering wears it: the panel's mark and its Send, the Apply
+     on a proposal card, the dashed ghost tiles and edges on the canvas, the
+     "Proposed" swatch in the legend, the collapsed rail's in-flight dot.
+
+     Deliberately not --brand. The canvas already speaks ember for *your* state —
+     the selection, the running step, the primary action — and a proposal is
+     precisely the thing that is not yours yet. Two meanings on one hue is how a
+     dashed ember tile reads as a step someone forgot to configure rather than as
+     an offer nobody has accepted. Separating them is what makes "everything
+     violet is waiting on your decision" a rule a reader learns once.
+
+     #7c3aed measures 5.98:1 on --surface, so unlike --brand-ink it carries body
+     text as well as the non-text jobs — which it has to, because the change rows
+     on a proposal card are text. --compose-hover is a pressed state, never a
+     resting colour. */
+  --compose: #7c3aed;
+  --compose-solid: #7c3aed;
+  --compose-hover: #6d2fd6;
+  --compose-ink: #7c3aed;
+  --compose-soft: rgba(124, 58, 237, 0.07);
+  --compose-soft-2: rgba(124, 58, 237, 0.16);
+  --compose-ring: rgba(124, 58, 237, 0.28);
+  --compose-rgb: 124, 58, 237;
+
   /* ── Focus ─────────────────────────────────────────────────────────────────
      Focus is not a brand moment. It is a blue that no other token in this file
      claims, so a focused field never reads as "ember state" — the border goes
@@ -344,6 +370,18 @@
     --brand-ring: rgba(249, 115, 22, 0.42);
     --brand-rgb: 249, 115, 22;
 
+    /* Lifted off #7c3aed the way --brand-ink is: on a near-black surface the
+       light-mode violet goes muddy, so the hue stays and the lightness climbs.
+       The washes gain alpha for the same reason every other -soft does here. */
+    --compose: #a78bfa;
+    --compose-solid: #8b5cf6;
+    --compose-hover: #a78bfa;
+    --compose-ink: #a78bfa;
+    --compose-soft: rgba(167, 139, 250, 0.16);
+    --compose-soft-2: rgba(167, 139, 250, 0.26);
+    --compose-ring: rgba(167, 139, 250, 0.42);
+    --compose-rgb: 167, 139, 250;
+
     --focus: #60a5fa;
     --focus-ring: rgba(96, 165, 250, 0.28);
 
@@ -454,6 +492,18 @@
   --brand-ring: rgba(249, 115, 22, 0.42);
   --brand-rgb: 249, 115, 22;
 
+  /* Lifted off #7c3aed the way --brand-ink is: on a near-black surface the
+     light-mode violet goes muddy, so the hue stays and the lightness climbs.
+     The washes gain alpha for the same reason every other -soft does here. */
+  --compose: #a78bfa;
+  --compose-solid: #8b5cf6;
+  --compose-hover: #a78bfa;
+  --compose-ink: #a78bfa;
+  --compose-soft: rgba(167, 139, 250, 0.16);
+  --compose-soft-2: rgba(167, 139, 250, 0.26);
+  --compose-ring: rgba(167, 139, 250, 0.42);
+  --compose-rgb: 167, 139, 250;
+
   --focus: #60a5fa;
   --focus-ring: rgba(96, 165, 250, 0.28);
 
@@ -557,6 +607,13 @@
   --color-brand-soft: var(--brand-soft);
   --color-brand-soft-2: var(--brand-soft-2);
   --color-brand-ring: var(--brand-ring);
+  --color-compose: var(--compose);
+  --color-compose-solid: var(--compose-solid);
+  --color-compose-hover: var(--compose-hover);
+  --color-compose-ink: var(--compose-ink);
+  --color-compose-soft: var(--compose-soft);
+  --color-compose-soft-2: var(--compose-soft-2);
+  --color-compose-ring: var(--compose-ring);
   --color-focus: var(--focus);
   --color-focus-ring: var(--focus-ring);
   --color-series-1: var(--series-1);

@@ -383,6 +383,20 @@ class StudioStepOut(StepOut):
     * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
       writes it; `usage_ledger` is the row that actually carries both, keyed by
       the same `(run_id, node_id)`.
+
+    S1/S2 add the four fields the run tree is built from. Each is optional, for
+    one reason: a run recorded before they shipped has no value to give, and the
+    tree must render it degraded rather than refuse to render it or invent a
+    zero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a
+    measured nothing, and the tree draws `—` and `0` differently.
+
+    Note what is deliberately **not** here: a child-run id. A sub-flow, a
+    crew-as-node and each loop pass share their parent's `run_id` and namespace
+    their rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so
+    `node_id` on those rows is already the qualified path — `enrich.format`,
+    `batch:3.send`. A whole run tree, nesting and all, therefore arrives in one
+    response from this one endpoint; there is nothing to link out to and no
+    second fetch to make.
     """
 
     tokens_in: int
@@ -392,6 +406,10 @@ class StudioStepOut(StepOut):
     provider: str | None
     started_at: datetime | None
     finished_at: datetime | None
+    iteration: int | None
+    items_in: int | None
+    items_out: int | None
+    ports: dict[str, int] | None
 
 
 class StudioStepPage(BaseModel):
@@ -2580,6 +2598,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                 text(
                     "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
+                    " s.iteration, s.items_in, s.items_out, s.ports,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
                     "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
@@ -2607,6 +2626,13 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         cost_usd=float(row.cost_usd or 0),
         model=row.model,
         provider=row.provider,
+        iteration=row.iteration,
+        # S2: passed through as-is, `None` included. Coercing an unmeasured
+        # count to `0` here would be the one place that makes a pre-S2 run
+        # indistinguishable from a step that genuinely emitted nothing.
+        items_in=row.items_in,
+        items_out=row.items_out,
+        ports=row.ports,
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(
             finished_at - timedelta(milliseconds=duration_ms)

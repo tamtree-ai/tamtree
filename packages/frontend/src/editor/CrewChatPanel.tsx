@@ -150,7 +150,10 @@ export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewCha
   const canStart = !progress || progress.messages.length === 0;
 
   return (
-    <aside className="flex min-h-0 flex-col border-l border-line bg-surface">
+    /* `h-full` for the same reason the Composer carries it: a block child of
+       the dock's stretched cell stops at its own content, and the column's grey
+       showed below the foot. */
+    <aside className="flex h-full min-h-0 flex-col border-l border-line bg-surface">
       <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
         <h2 className="text-sm font-semibold text-ink">Test your crew</h2>
         {/* R2-F-004: this used to say "Draft" unconditionally, even once the

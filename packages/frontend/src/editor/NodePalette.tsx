@@ -19,7 +19,7 @@ import {
   type PaletteNodeItem,
 } from './palette-mode';
 import { NodeIcon } from './node-icons';
-import { KIND_TILE, tileFor } from './tiles';
+import { KIND_TILE, tileFor, tileStyle } from './tiles';
 import type { FlowDefinition, NodeManifest } from './types';
 
 export const PALETTE_DRAG_TYPE = 'application/tamtree-node';
@@ -91,7 +91,7 @@ export function NodePalette({
           )}
           onClick={() => !item.disabled && item.action === 'add-member' && onAddMember?.()}
         >
-          <span aria-hidden className={cn(TILE_CLASS, KIND_TILE.ai_sub.className)}>
+          <span aria-hidden className={TILE_CLASS} style={tileStyle(KIND_TILE.ai_sub)}>
             {item.glyph}
           </span>
           {item.label}
@@ -118,7 +118,11 @@ export function NodePalette({
         onDragStart={(event) => onDragStart(event, item)}
         onClick={() => !item.disabled && onAdd(item.manifest)}
       >
-        <span aria-hidden className={cn(TILE_CLASS, tile.className)}>
+        {/* The chip is painted from the tile's one colour (`tileStyle`), which
+            is the same style object the canvas node uses — so "a step looks the
+            same in the palette as it will on the canvas" is enforced by the
+            shared derivation rather than by two class lists agreeing. */}
+        <span aria-hidden className={TILE_CLASS} style={tileStyle(tile)}>
           <NodeIcon type={item.manifest.name} manifest={item.manifest} size={16} />
         </span>
         <span className="min-w-0 flex-1 truncate">{item.manifest.display_name}</span>

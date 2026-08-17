@@ -3,17 +3,30 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CANVAS_MIN_PX,
   FLOAT_BOTTOM_CLASS,
   FLOAT_INSET_CLASS,
   FLOAT_INSET_PX,
   FLOAT_TOP_CLASS,
+  INSPECTOR_DRAG_MAX_PX,
   INSPECTOR_DRAWER_CLASS,
+  INSPECTOR_FORM_DRAG_MAX_PX,
   INSPECTOR_FORM_MAX_PX,
   INSPECTOR_FORM_MIN_PX,
   INSPECTOR_MAX_PX,
   INSPECTOR_MIN_PX,
   INSPECTOR_VW,
   INSPECTOR_WIDTH_CLASS,
+  CHAT_DOCK_CREW_PX,
+  CHAT_DOCK_PX,
+  CHAT_RAIL_PX,
+  PALETTE_PX,
+  RIGHT_DOCK_PX,
+  clampInspectorWidth,
+  editorGridColumns,
+  hasRightDock,
+  inspectorDragMaxPx,
+  inspectorWidthFromDrag,
   inspectorWidthPx,
   isStepInspector,
   sidePanelOccupant,
@@ -26,8 +39,6 @@ const base: SidePanelState = {
   configFacet: false,
   selectedMember: false,
   selectedNode: false,
-  showCrewChat: false,
-  showComposer: true,
 };
 
 describe('sidePanelOccupant', () => {
@@ -41,28 +52,78 @@ describe('sidePanelOccupant', () => {
     expect(sidePanelOccupant({ ...base, selectedMember: true, selectedNode: true })).toBe('member');
   });
 
-  it('is the node inspector while a step is selected, on either flow type', () => {
+  it('is the node inspector while a step is selected', () => {
     expect(sidePanelOccupant({ ...base, selectedNode: true })).toBe('node');
-    expect(sidePanelOccupant({ ...base, selectedNode: true, showCrewChat: true })).toBe('node');
   });
 
-  it('falls back to the chat panels when nothing is selected', () => {
-    expect(sidePanelOccupant(base)).toBe('chat');
-    expect(sidePanelOccupant({ ...base, showComposer: false, showCrewChat: true })).toBe('chat');
-  });
-
-  it('is the docked placeholder for a caller with no chat panel and no selection', () => {
-    expect(sidePanelOccupant({ ...base, showComposer: false })).toBe('node-empty');
+  it('is nobody when nothing is selected — E7 took the chat and the placeholder out', () => {
+    // The Composer used to fall into this cell, and the "select a step"
+    // placeholder used to fill it when there was no Composer. Neither is here
+    // now: the right edge is canvas.
+    expect(sidePanelOccupant(base)).toBe('none');
   });
 });
 
 describe('isStepInspector', () => {
-  it('is true only for a selected step — the placeholder is not the step panel', () => {
+  it('is true only for a selected step', () => {
     expect(isStepInspector('node')).toBe(true);
-    expect(isStepInspector('node-empty')).toBe(false);
-    expect(isStepInspector('chat')).toBe(false);
+    expect(isStepInspector('none')).toBe(false);
     expect(isStepInspector('member')).toBe(false);
     expect(isStepInspector('config')).toBe(false);
+  });
+});
+
+describe('hasRightDock', () => {
+  it('is the crew pair, and only the crew pair', () => {
+    // The step panel floats; a reserved band down the right is what made it
+    // read as a section of the app rather than a card on the workflow.
+    expect(hasRightDock('member')).toBe(true);
+    expect(hasRightDock('config')).toBe(true);
+    expect(hasRightDock('node')).toBe(false);
+    expect(hasRightDock('none')).toBe(false);
+  });
+});
+
+describe('editorGridColumns (E7)', () => {
+  const open = { chatDockOpen: true, crew: false, rightDock: false };
+
+  it('puts the Composer first on a pipeline, canvas taking the rest', () => {
+    expect(editorGridColumns(open)).toBe(`${CHAT_DOCK_PX}px minmax(0,1fr)`);
+  });
+
+  it('keeps the crew palette between the Composer and the canvas', () => {
+    // The palette is a thing you drag *onto* the graph; the transcript sitting
+    // between the two would make the shortest gesture in the editor the
+    // longest.
+    expect(editorGridColumns({ ...open, crew: true })).toBe(
+      `${CHAT_DOCK_CREW_PX}px ${PALETTE_PX}px minmax(0,1fr)`,
+    );
+  });
+
+  it('collapses to the rail without giving the width to the canvas twice', () => {
+    // A track, not zero: opening the dock moves the canvas by the dock's width
+    // and not by a hair more.
+    expect(editorGridColumns({ ...open, chatDockOpen: false })).toBe(
+      `${CHAT_RAIL_PX}px minmax(0,1fr)`,
+    );
+  });
+
+  it('adds the right track only for the occupants that take one', () => {
+    expect(editorGridColumns({ chatDockOpen: true, crew: true, rightDock: true })).toBe(
+      `${CHAT_DOCK_CREW_PX}px ${PALETTE_PX}px minmax(0,1fr) ${RIGHT_DOCK_PX}px`,
+    );
+  });
+
+  it('never gives the canvas a bare 1fr', () => {
+    // `min-width:auto` on a grid item is how a wide graph used to push the
+    // docks off the edge instead of scrolling itself.
+    for (const chatDockOpen of [true, false]) {
+      for (const crew of [true, false]) {
+        for (const rightDock of [true, false]) {
+          expect(editorGridColumns({ chatDockOpen, crew, rightDock })).toContain('minmax(0,1fr)');
+        }
+      }
+    }
   });
 });
 
@@ -115,5 +176,69 @@ describe('the inspector width', () => {
     expect(inspectorWidthPx(1440)).toBe(432); // 30vw, between the bounds
     expect(inspectorWidthPx(600)).toBe(INSPECTOR_MIN_PX); // 40vw is under the floor
     expect(inspectorWidthPx(4000)).toBe(INSPECTOR_MAX_PX); // and over the cap
+  });
+});
+
+describe('dragging the inspector wider (C7)', () => {
+  /* The gap between the two ceilings is the decision, not an oversight: the
+     layout will not *choose* a width past 560px of form, and the reader may
+     still ask for one — which after C3 is a Code step's editor asking. */
+  it('lets a drag go wider than the width the layout would pick on its own', () => {
+    expect(INSPECTOR_FORM_DRAG_MAX_PX).toBeGreaterThan(INSPECTOR_FORM_MAX_PX);
+    expect(INSPECTOR_DRAG_MAX_PX).toBe(INSPECTOR_FORM_DRAG_MAX_PX + 2 * FLOAT_INSET_PX);
+  });
+
+  it('never drags away the canvas the panel is laid on', () => {
+    // Wide enough for both: the drag ceiling is the whole ask.
+    expect(inspectorDragMaxPx(1920)).toBe(INSPECTOR_DRAG_MAX_PX);
+    // Not wide enough: the canvas keeps its minimum and the panel takes what
+    // is left, so a width remembered on a 27" still opens a workflow here.
+    expect(inspectorDragMaxPx(1024)).toBe(1024 - CANVAS_MIN_PX);
+  });
+
+  /* A window narrower than floor + canvas minimum would otherwise hand back a
+     ceiling *below* the floor, and `Math.min(ceiling, …)` would then pin the
+     panel under the width its form reads at — a clamp that inverts is worse
+     than one that gives up. */
+  it('keeps the floor when the window is too narrow for the floor and the canvas', () => {
+    expect(inspectorDragMaxPx(700)).toBe(INSPECTOR_MIN_PX);
+    expect(clampInspectorWidth(600, 700)).toBe(INSPECTOR_MIN_PX);
+  });
+
+  it('holds a dragged width inside this viewport’s bounds', () => {
+    expect(clampInspectorWidth(500, 1920)).toBe(500);
+    expect(clampInspectorWidth(120, 1920)).toBe(INSPECTOR_MIN_PX);
+    expect(clampInspectorWidth(2000, 1920)).toBe(INSPECTOR_DRAG_MAX_PX);
+  });
+
+  /* "Nothing usable was remembered" is answered with the layout nobody
+     dragged, not with the narrowest one — the floor is a bound, never a
+     default. */
+  it('falls back to the settled width rather than the floor for a non-number', () => {
+    expect(clampInspectorWidth(Number.NaN, 1440)).toBe(inspectorWidthPx(1440));
+  });
+
+  /* The panel is anchored right, so the grip going left makes it wider. This
+     sign is the whole reason it is not `codeHeightFromDrag`. */
+  it('widens as the grip is dragged left, and narrows to the right', () => {
+    expect(inspectorWidthFromDrag(500, 900, 800, 1920)).toBe(600);
+    expect(inspectorWidthFromDrag(500, 900, 1000, 1920)).toBe(400);
+  });
+
+  it('stops at the bounds however far the pointer runs past them', () => {
+    expect(inspectorWidthFromDrag(500, 900, 0, 1920)).toBe(INSPECTOR_DRAG_MAX_PX);
+    expect(inspectorWidthFromDrag(500, 900, 1900, 1920)).toBe(INSPECTOR_MIN_PX);
+  });
+
+  /* The canvas frames a step against the width the panel is *about* to have.
+     A dragged width has to be the width it answers with, or every fit after a
+     drag frames the step against a column that is no longer there. */
+  it('is the width the canvas frames against, once one has been dragged', () => {
+    expect(inspectorWidthPx(1440, 640)).toBe(640);
+    expect(inspectorWidthPx(1440, null)).toBe(inspectorWidthPx(1440));
+    expect(inspectorWidthPx(1440, undefined)).toBe(inspectorWidthPx(1440));
+    // …and it is clamped on the way through, so a width restored from a wider
+    // monitor cannot frame the step against a canvas that does not exist.
+    expect(inspectorWidthPx(1024, 720)).toBe(1024 - CANVAS_MIN_PX);
   });
 });

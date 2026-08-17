@@ -2160,13 +2160,21 @@
         "type": "object"
       },
       "ComposerMessageIn": {
-        "description": "One composer message plus the editor state it was sent against.\n\n`definition` is the client's *draft* as it stands, parsed but deliberately\nnot `validate_flow`'d: a draft mid-edit legitimately carries advisory gaps\n(an unconnected credential, a param the user has not filled in yet), and\nrefusing to compose against one would make the panel useless exactly when\nit is most wanted. The structural rules are enforced per edit by\n`ComposerDraft` on the worker instead.",
+        "description": "One composer message plus the editor state it was sent against.\n\n`definition` is the client's *draft* as it stands, parsed but deliberately\nnot `validate_flow`'d: a draft mid-edit legitimately carries advisory gaps\n(an unconnected credential, a param the user has not filled in yet), and\nrefusing to compose against one would make the panel useless exactly when\nit is most wanted. The structural rules are enforced per edit by\n`ComposerDraft` on the worker instead.\n\n**Context (B3).** `context_node_ids` names the steps this turn is about \u2014\nwhat the panel's chips say out loud. `selected_node_id` is the one-node\nshorthand that predates it and is kept because a generated client already\nships it; `context()` normalizes the two into one list before anything\ndownstream reads them, so the worker only ever sees a single concept.",
         "properties": {
           "content": {
             "maxLength": 8000,
             "minLength": 1,
             "title": "Content",
             "type": "string"
+          },
+          "context_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Context Node Ids",
+            "type": "array"
           },
           "definition": {
             "$ref": "#/components/schemas/FlowDefinition"
@@ -2833,6 +2841,17 @@
       },
       "CredentialFieldSpec": {
         "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -2872,6 +2891,17 @@
       },
       "CredentialOut": {
         "properties": {
+          "auth_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Kind"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -13047,7 +13077,7 @@
         "type": "object"
       },
       "StudioStepOut": {
-        "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 `run_steps.model` exists but `record_step` never\n  writes it; `usage_ledger` is the row that actually carries both, keyed by\n  the same `(run_id, node_id)`.",
+        "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 `run_steps.model` exists but `record_step` never\n  writes it; `usage_ledger` is the row that actually carries both, keyed by\n  the same `(run_id, node_id)`.\n\nS1/S2 add the four fields the run tree is built from. Each is optional, for\none reason: a run recorded before they shipped has no value to give, and the\ntree must render it degraded rather than refuse to render it or invent a\nzero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a\nmeasured nothing, and the tree draws `\u2014` and `0` differently.\n\nNote what is deliberately **not** here: a child-run id. A sub-flow, a\ncrew-as-node and each loop pass share their parent's `run_id` and namespace\ntheir rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so\n`node_id` on those rows is already the qualified path \u2014 `enrich.format`,\n`batch:3.send`. A whole run tree, nesting and all, therefore arrives in one\nresponse from this one endpoint; there is nothing to link out to and no\nsecond fetch to make.",
         "properties": {
           "cost_usd": {
             "title": "Cost Usd",
@@ -13088,6 +13118,39 @@
             ],
             "title": "Finished At"
           },
+          "items_in": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items In"
+          },
+          "items_out": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items Out"
+          },
+          "iteration": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Iteration"
+          },
           "model": {
             "anyOf": [
               {
@@ -13124,6 +13187,20 @@
               }
             ],
             "title": "Output Ref"
+          },
+          "ports": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ports"
           },
           "provider": {
             "anyOf": [
@@ -13179,7 +13256,11 @@
           "model",
           "provider",
           "started_at",
-          "finished_at"
+          "finished_at",
+          "iteration",
+          "items_in",
+          "items_out",
+          "ports"
         ],
         "title": "StudioStepOut",
         "type": "object"

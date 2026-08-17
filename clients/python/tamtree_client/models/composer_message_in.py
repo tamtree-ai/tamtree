@@ -25,9 +25,16 @@ class ComposerMessageIn:
     it is most wanted. The structural rules are enforced per edit by
     `ComposerDraft` on the worker instead.
 
+    **Context (B3).** `context_node_ids` names the steps this turn is about —
+    what the panel's chips say out loud. `selected_node_id` is the one-node
+    shorthand that predates it and is kept because a generated client already
+    ships it; `context()` normalizes the two into one list before anything
+    downstream reads them, so the worker only ever sees a single concept.
+
         Attributes:
             content (str):
             definition (FlowDefinition):
+            context_node_ids (Union[Unset, list[str]]):
             messages (Union[Unset, list['ComposerChatTurn']]):
             model_profile_id (Union[None, Unset, str]):
             selected_node_id (Union[None, Unset, str]):
@@ -35,6 +42,7 @@ class ComposerMessageIn:
 
     content: str
     definition: "FlowDefinition"
+    context_node_ids: Union[Unset, list[str]] = UNSET
     messages: Union[Unset, list["ComposerChatTurn"]] = UNSET
     model_profile_id: Union[None, Unset, str] = UNSET
     selected_node_id: Union[None, Unset, str] = UNSET
@@ -44,6 +52,10 @@ class ComposerMessageIn:
         content = self.content
 
         definition = self.definition.to_dict()
+
+        context_node_ids: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.context_node_ids, Unset):
+            context_node_ids = self.context_node_ids
 
         messages: Union[Unset, list[dict[str, Any]]] = UNSET
         if not isinstance(self.messages, Unset):
@@ -72,6 +84,8 @@ class ComposerMessageIn:
                 "definition": definition,
             }
         )
+        if context_node_ids is not UNSET:
+            field_dict["context_node_ids"] = context_node_ids
         if messages is not UNSET:
             field_dict["messages"] = messages
         if model_profile_id is not UNSET:
@@ -90,6 +104,8 @@ class ComposerMessageIn:
         content = d.pop("content")
 
         definition = FlowDefinition.from_dict(d.pop("definition"))
+
+        context_node_ids = cast(list[str], d.pop("context_node_ids", UNSET))
 
         messages = []
         _messages = d.pop("messages", UNSET)
@@ -119,6 +135,7 @@ class ComposerMessageIn:
         composer_message_in = cls(
             content=content,
             definition=definition,
+            context_node_ids=context_node_ids,
             messages=messages,
             model_profile_id=model_profile_id,
             selected_node_id=selected_node_id,

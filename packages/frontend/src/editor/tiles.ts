@@ -10,18 +10,32 @@
  * graceful degradation for plugin and declarative nodes whose category isn't
  * one we ship — never hard-code a plugin category into `CATEGORY_TILE`.
  *
- * Each entry carries the pair twice: `className` for Tailwind (literal class
- * names — the build-time scanner only sees classes written as text, so these
- * cannot be assembled from a template string, same constraint as
- * `lib/identity.ts`), and `soft`/`ink` as raw custom properties for the places
- * a class can't reach: React Flow's `MiniMap` `nodeColor` prop, SVG strokes,
- * and the `color-mix()` that derives a tile's resting border.
+ * **A tile declares exactly one colour — `ink` — and everything else is derived
+ * from it** (`tile()`, `tileWash`, `tileLine`, `tileStyle`). Change a category's
+ * hue in `tokens.css` and the palette, the picker popup, the canvas tile, the
+ * minimap, the run's step list and the inspector's identity band all move
+ * together, because none of them holds a colour of its own.
  *
- * The hues are borrowed from the 12-step identity ramp rather than invented, so
- * they already have audited dark-mode values and letter-on-wash contrast. AI
- * takes the brand itself — the agent story is the product's centre of gravity —
- * and Data takes the neutral wash, because "some data moved" is the one thing
- * on a canvas that shouldn't shout.
+ * That is the fix for a real bug, and the reason the entries no longer carry a
+ * Tailwind `className` pair: they used to hold the same colour twice, once as
+ * `bg-identity-9-soft text-identity-9-ink` for the palette-side surfaces and
+ * once as raw `soft`/`ink` custom properties for the ones a class cannot reach
+ * (React Flow's `MiniMap` `nodeColor`, SVG strokes, `color-mix()`). W2.6 then
+ * retargeted `ink` to the saturated `--node-*` hues and left the other two
+ * behind, so a single category was **three** colours at once: a Logic step was
+ * indigo on the canvas, pink in the palette and pink-washed in the inspector.
+ * Two of the three were never chosen by anyone — they were what a duplicated
+ * value looks like once one copy moves.
+ *
+ * The cost of deriving is that the tile chips are inline styles rather than
+ * classes (`tileStyle`), because Tailwind's scanner only sees classes written
+ * out as literal text and `--node-*` cannot be spelled as one. That is the
+ * right trade here: a class name that has to be typed out per category is
+ * exactly the duplication that caused this.
+ *
+ * AI takes the brand itself — the agent story is the product's centre of
+ * gravity. Data is the quietest hue on the canvas, because "some data moved" is
+ * the one thing on a canvas that shouldn't shout.
  */
 
 import { CATEGORY_ORDER } from './palette-mode';
@@ -63,110 +77,92 @@ export interface Tile {
   /** A representative glyph. Real per-type icons arrive in PR 2's
    *  `node-icons`; this stays as that module's last-resort fallback. */
   glyph: string;
-  /** Tailwind literals: soft background + ink foreground. */
-  className: string;
-  /** The soft/wash value as a CSS custom property reference. */
-  soft: string;
-  /** The ink/accent value as a CSS custom property reference. */
+  /** **The one colour a tile declares** — a `var()` reference, never a literal,
+   *  so the theme owns the value and dark mode comes for free. */
   ink: string;
+  /** `ink` as a wash. Derived by `tile()`; never written by hand. */
+  soft: string;
+  /** `ink` as a hairline. Derived by `tile()`; never written by hand. */
+  line: string;
 }
 
+/** Builds a tile from its one colour, so a mismatched wash/ink pair cannot be
+ *  written at all. Every entry in both maps below goes through this. */
+function tile(glyph: string, ink: string): Tile {
+  return { glyph, ink, soft: tileWash(ink), line: tileLine(ink) };
+}
+
+/** How every tile chip in the app is painted: the wash behind, the ink in front.
+ *  Icons inherit `currentColor`, so one style covers the drawing too — and a
+ *  border of `currentColor` at some alpha covers the frame, which is what the
+ *  canvas tile does on top of this.
+ *
+ *  Spread it, don't reimplement it: the palette row, the picker popup's chip,
+ *  the crew member tile, the run's step list and the canvas tile are supposed to
+ *  be the same picture, and five call sites each choosing their own pair is how
+ *  they stopped being one. */
+export function tileStyle(t: Tile): { background: string; color: string } {
+  return { background: t.soft, color: t.ink };
+}
+
+/** W2.5: the tile's fill. "Workflow Canvas 03"'s tiles are visibly pastel —
+ *  `#e6f7ee`, `#ece9fe`, `#ffece0` — and every one of them is its category ink
+ *  mixed ~12% into white. This reproduces the mock's *construction rule* rather
+ *  than its literal hexes: it keeps the audited hues, matches the mock's
+ *  saturation, and derives itself correctly in dark mode for free (mixing 12%
+ *  of a saturated hue into a dark `--surface` stays dark).
+ *
+ *  It is also the only definition of "the wash for this ink": `tile()` is the
+ *  only caller that stores one, and the maps below cannot spell a wash without
+ *  going through it. */
+export function tileWash(ink: string): string {
+  return `color-mix(in srgb, ${ink} 12%, var(--surface))`;
+}
+
+/** The hairline that goes with a wash — the prototype's `--id-*-ln`, which is
+ *  its category ink at 20%. Used where the wash meets an untinted surface and
+ *  would otherwise end in nothing (the inspector band's foot). */
+export function tileLine(ink: string): string {
+  return `color-mix(in srgb, ${ink} 20%, transparent)`;
+}
+
+/** The engine's four kinds, for a node whose category we ship no colour for.
+ *  Their inks are the app's own status/brand tokens rather than `--node-*`: a
+ *  plugin node has no category to be, and borrowing a category's hue would say
+ *  it belongs to one. */
 export const KIND_TILE: Record<NodeManifest['kind'], Tile> = {
-  trigger: {
-    glyph: '⚡',
-    className: 'bg-warn-soft text-warn-ink',
-    soft: 'var(--warn-soft)',
-    ink: 'var(--warn-ink)',
-  },
-  action: {
-    glyph: '◇',
-    className: 'bg-running-soft text-running-ink',
-    soft: 'var(--running-soft)',
-    ink: 'var(--running-ink)',
-  },
-  ai_root: {
-    glyph: '✦',
-    className: 'bg-brand-soft text-brand-ink',
-    soft: 'var(--brand-soft)',
-    ink: 'var(--brand-ink)',
-  },
-  ai_sub: {
-    glyph: '◈',
-    className: 'bg-neutral-soft text-ink-2',
-    soft: 'var(--neutral-soft)',
-    ink: 'var(--ink-2)',
-  },
+  trigger: tile('⚡', 'var(--warn-ink)'),
+  action: tile('◇', 'var(--running-ink)'),
+  ai_root: tile('✦', 'var(--brand-ink)'),
+  ai_sub: tile('◈', 'var(--ink-2)'),
 };
 
 /** Keyed on the `CATEGORY_ORDER` strings. Deliberately a plain string-keyed
  *  record, not a map over `CATEGORY_ORDER` — the point of `tileFor`'s fallback
  *  is that a category *absent* from this table is a supported case.
  *
- *  W2.6: `ink` now points at the canvas-scoped `--node-*` tokens
- *  (`tokens.css`) instead of the `--identity-*` ramp — nine saturated hues
- *  lifted from "Workflow Canvas 03"'s own category map, replacing the muted
- *  audited-contrast ramp everywhere a tile's fill, border and icon colour are
- *  derived from `ink` (which is every canvas surface — the palette, rail,
- *  picker, minimap and inspector header all read `CATEGORY_TILE` too).
- *  `className`/`soft` are untouched: nothing here changed their contract. */
+ *  W2.6: the inks are the canvas-scoped `--node-*` tokens (`tokens.css`) — nine
+ *  saturated hues lifted from "Workflow Canvas 03"'s own category map, replacing
+ *  the muted audited-contrast ramp. `tokens.css` is where a category's colour is
+ *  *changed*; this table only says which token each one uses, and every surface
+ *  in the editor derives its wash, border and icon colour from that one value
+ *  (see the module header for the three-way drift that taught us to).
+ *
+ *  Nine entries, nine tokens, nothing else: a new category is one line here plus
+ *  one token there. */
 export const CATEGORY_TILE: Record<string, Tile> = {
-  // What starts a flow — warm amber, the one "something arrived" colour.
-  Triggers: {
-    glyph: '⚡',
-    className: 'bg-identity-1-soft text-identity-1-ink',
-    soft: 'var(--identity-1-soft)',
-    ink: 'var(--node-triggers)',
-  },
+  // What starts a flow — the one "something arrived" colour.
+  Triggers: tile('⚡', 'var(--node-triggers)'),
   // The brand itself: this is what the product is for.
-  AI: {
-    glyph: '✦',
-    className: 'bg-brand-soft text-brand-ink',
-    soft: 'var(--brand-soft)',
-    ink: 'var(--node-ai)',
-  },
-  Knowledge: {
-    glyph: '◍',
-    className: 'bg-identity-5-soft text-identity-5-ink',
-    soft: 'var(--identity-5-soft)',
-    ink: 'var(--node-knowledge)',
-  },
-  Logic: {
-    glyph: '⑂',
-    className: 'bg-identity-9-soft text-identity-9-ink',
-    soft: 'var(--identity-9-soft)',
-    ink: 'var(--node-logic)',
-  },
-  // Neutral on purpose — "data moved" is the quietest thing on a canvas.
-  Data: {
-    glyph: '▤',
-    className: 'bg-neutral-soft text-ink-2',
-    soft: 'var(--neutral-soft)',
-    ink: 'var(--node-data)',
-  },
-  Human: {
-    glyph: '☺',
-    className: 'bg-identity-11-soft text-identity-11-ink',
-    soft: 'var(--identity-11-soft)',
-    ink: 'var(--node-human)',
-  },
-  Connectors: {
-    glyph: '⇄',
-    className: 'bg-identity-7-soft text-identity-7-ink',
-    soft: 'var(--identity-7-soft)',
-    ink: 'var(--node-connectors)',
-  },
-  'Files & media': {
-    glyph: '▣',
-    className: 'bg-identity-6-soft text-identity-6-ink',
-    soft: 'var(--identity-6-soft)',
-    ink: 'var(--node-files)',
-  },
-  Flow: {
-    glyph: '↻',
-    className: 'bg-identity-8-soft text-identity-8-ink',
-    soft: 'var(--identity-8-soft)',
-    ink: 'var(--node-flow)',
-  },
+  AI: tile('✦', 'var(--node-ai)'),
+  Knowledge: tile('◍', 'var(--node-knowledge)'),
+  Logic: tile('⑂', 'var(--node-logic)'),
+  // The quietest hue on the canvas — "some data moved" shouldn't shout.
+  Data: tile('▤', 'var(--node-data)'),
+  Human: tile('☺', 'var(--node-human)'),
+  Connectors: tile('⇄', 'var(--node-connectors)'),
+  'Files & media': tile('▣', 'var(--node-files)'),
+  Flow: tile('↻', 'var(--node-flow)'),
 };
 
 /** The lookup contract, in one place: category first, kind as the fallback.
@@ -190,16 +186,3 @@ export const TILED_CATEGORIES: readonly string[] = CATEGORY_ORDER.filter(
   (category) => category in CATEGORY_TILE,
 );
 
-/** W2.5: the tile's fill. "Workflow Canvas 03"'s tiles are visibly pastel —
- *  `#e6f7ee`, `#ece9fe`, `#ffece0` — and every one of them is its category ink
- *  mixed ~12% into white. `Tile.soft` (the audited identity-ramp wash) is
- *  near-white by design and swapping it in one-for-one would give a
- *  colourless canvas that misses the mock badly. So this reproduces the
- *  mock's *construction rule* — ink mixed 12% into the surface — rather than
- *  its literal hexes: it keeps the audited hues, matches the mock's
- *  saturation, and derives itself correctly in dark mode for free.
- *  `Tile.soft` itself is untouched: the palette, picker and inspector header
- *  still consume it and are out of this task's scope. */
-export function tileWash(ink: string): string {
-  return `color-mix(in srgb, ${ink} 12%, var(--surface))`;
-}

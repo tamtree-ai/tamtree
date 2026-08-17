@@ -4,6 +4,7 @@
  * — the canvas rings, output drawer, and chat panel all read `RunProgress`.
  */
 
+import type { ProposedChange } from './composer/proposal';
 import type { FlowDefinition, RunStatus } from './types';
 
 export interface NodeRunState {
@@ -81,7 +82,27 @@ export type ChatItem =
   // by the panel against the applied definition — an item naming a real step
   // becomes a chip that selects it, landing the user on the param panel where
   // the job actually gets done.
-  | (ChatItemBase & { type: 'open_items'; items: { text: string; nodeId: string | null }[] });
+  | (ChatItemBase & { type: 'open_items'; items: { text: string; nodeId: string | null }[] })
+  // B1: the turn's product, offered rather than applied. Derived client-side
+  // from the definition `composer_done` carried (`composer/proposal.ts`) and
+  // frozen at that moment: the list is a statement about what *this turn*
+  // proposed, and one that rewrote itself as the canvas moved underneath would
+  // stop being that. The canvas holds the pending definition and draws it; this
+  // holds the record, including after the decision is made — a discarded
+  // proposal stays in the log, because discarding is a decision, not a delete.
+  | (ChatItemBase & {
+      type: 'proposal';
+      changes: ProposedChange[];
+      status: 'pending' | 'applied' | 'discarded';
+      /** How many steps it adds — the applied footer's "+N nodes". */
+      addedNodes: number;
+      /** How long the turn that produced this took, measured client-side from
+       *  `RunProgress.startedAt`. Recorded once, when the card is built, for the
+       *  same reason a step's `durationMs` is: a number that keeps ticking after
+       *  the thing it measures has finished is not an elapsed time. `null` when
+       *  the turn had no start to measure from. */
+      elapsedMs: number | null;
+    });
 
 export interface UsageState {
   tokensIn: number;
@@ -125,6 +146,21 @@ export interface RunProgress {
   awaitingHuman: AwaitingHumanState | null;
   usage: UsageState | null;
   composerResult?: ComposerResult;
+  /**
+   * A7: whether the SSE stream is still carrying this run.
+   *
+   * Not a run status — the run on the server is unaffected by our socket, and
+   * conflating the two would report a network blip as a failed run. It is a
+   * statement about *this view's* evidence, which is why everything derived
+   * from `nodes` keeps its last value while it is `lost`: freezing is the
+   * honest response to losing the stream. What was missing is saying so. A run
+   * frozen at step 3 of 5 used to go on spinning its tile and ticking its clock
+   * indefinitely, indistinguishable from a step taking a long time.
+   *
+   * Set by `useRunStream`'s debounced `onConnectionChange`, never by a wire
+   * event. Absent on a progress built outside a stream.
+   */
+  connection?: 'live' | 'lost';
 }
 
 /** §17.4's per-run monotonic ordering — every wire event carries it except
@@ -133,16 +169,40 @@ interface WirePayloadBase {
   seq: number;
 }
 /** §17.4 wire shapes, narrowed to the fields the editor consumes. */
-interface StepStartPayload extends WirePayloadBase {
+/**
+ * S1: the qualified step id, equal to the `node_id` of the `run_steps` row this
+ * event opens or closes (`enrich.format`, `batch:3.send` — see
+ * `RUN_STEP_PATH_SEP` in `lib/flows.ts`). `step_id` stays the bare canvas node
+ * id, which means a nested step's `step_id` can collide with an unrelated node
+ * of *this* flow; `step_path` is the identity that cannot. Optional: a pre-S1
+ * worker sends none, and a reader falls back to `step_id` — right for a
+ * top-level step, ambiguous only inside nesting, which is the behaviour today.
+ */
+interface StepPathFields {
+  step_path?: string | null;
+}
+interface StepStartPayload extends WirePayloadBase, StepPathFields {
   event: 'step_start';
   step_id: string;
 }
-interface StepCompletePayload extends WirePayloadBase {
+interface StepCompletePayload extends WirePayloadBase, StepPathFields {
   event: 'step_complete';
   step_id: string;
   status: string;
   duration_ms: number;
   output_ref: string | null;
+  /**
+   * S1/S2. `node_id` repeats `step_id` so both step events read the same pair;
+   * `iteration` names the loop pass. The counts are `null` when unmeasured and
+   * `0` for a measured nothing — the tree draws `—` for the first and `0` for
+   * the second, and a failed step reports `0` out because that is a fact about
+   * the step rather than a gap in the record.
+   */
+  node_id?: string | null;
+  iteration?: number | null;
+  items_in?: number | null;
+  items_out?: number | null;
+  ports?: Record<string, number> | null;
 }
 interface RunCompletePayload extends WirePayloadBase {
   event: 'run_complete';

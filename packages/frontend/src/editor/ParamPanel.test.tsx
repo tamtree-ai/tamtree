@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Credential, CredentialTypeSpec } from '../lib/credentials';
 import type { TriggerHealth } from '../lib/flows';
 import { isFieldVisible, ParamPanel, parseJsonParam } from './ParamPanel';
+import type { NodeRunState } from './run';
 import {
   DEFAULT_NODE_SETTINGS,
   type CredentialRequirement,
@@ -112,12 +113,19 @@ function panel(
   return { ...result, onChange, onCredentialChange };
 }
 
-/** T1.5: the body is tabbed, so a section that used to be a disclosure in one
- *  long scroll now lives behind a tab — and a tab's content is genuinely not
- *  in the DOM until it is chosen. Tests that assert on Test/Advanced content
- *  say which tab they mean. */
+/** C8/D1/D5: **there is no tab bar.** The body is one scroll, so Configure's
+ *  and Test's content is simply present, and Advanced is a collapsed
+ *  disclosure at the foot.
+ *
+ *  Kept under the old name so the ~20 call sites still read as "make this
+ *  section's content reachable", which is the thing they actually mean. Only
+ *  Advanced does any work now: `<details>` keeps its children in the DOM, but
+ *  asserting on content inside a closed disclosure would pass while the user
+ *  cannot see it, so the tests still open it. */
 function openTab(name: 'Configure' | 'Test' | 'Advanced') {
-  fireEvent.click(screen.getByRole('tab', { name }));
+  if (name !== 'Advanced') return;
+  const summary = screen.getByText('Error handling & retries').closest('summary');
+  if (summary) fireEvent.click(summary);
 }
 
 // One field of each ParamField.type, snapshotted in isolation so a control's
@@ -565,9 +573,10 @@ describe('manifest credential slots', () => {
     expect(await screen.findByText(/Nothing saved for this yet/)).toBeInTheDocument();
   });
 
-  it('renders slots alongside params with a divider', () => {
-    const { container } = panel([FIELDS.string], {}, [], { slots: [{ type: 'slack_api' }] });
-    expect(container.querySelector('hr')).toBeInTheDocument();
+  it('renders slots alongside params', () => {
+    // C8 dropped the `<hr>`: the body is a scroll of bordered cards, and a rule
+    // between two things that already have edges is a third edge.
+    panel([FIELDS.string], {}, [], { slots: [{ type: 'slack_api' }] });
     expect(screen.getByText('Name')).toBeInTheDocument();
   });
 
@@ -829,14 +838,18 @@ describe('Setup / Advanced', () => {
   it('shows Setup fields on Configure and keeps Advanced ones off it', () => {
     panel([required, mode, gated], { mode: 'batch' });
     expect(screen.getByText('Flow')).toBeInTheDocument();
-    expect(screen.queryByText('Batch size')).toBeNull();
+    // D5: Advanced is a closed disclosure at the foot, not a tab — its content
+    // is in the DOM but behind a `<details>` nobody has opened.
+    const card = screen.getByText('Batch size').closest('details');
+    expect(card).not.toBeNull();
+    expect(card).not.toHaveAttribute('open');
     openTab('Advanced');
-    expect(screen.getByText('Batch size')).toBeInTheDocument();
+    expect(card).toHaveAttribute('open');
   });
 
-  it('offers no Advanced tab when there is nothing to put in it', () => {
-    panel([required, mode]);
-    expect(screen.queryByRole('tab', { name: 'Advanced' })).toBeNull();
+  it('offers no Advanced card when there is nothing to put in it', () => {
+    const { container } = panel([required, mode]);
+    expect(container.querySelector('details')).toBeNull();
   });
 
   /* Conditional visibility runs first and is untouched: a field the node has
@@ -847,9 +860,9 @@ describe('Setup / Advanced', () => {
   });
 
   it('keeps the empty state for a node with nothing to configure', () => {
-    panel([]);
+    const { container } = panel([]);
     expect(screen.getByText(/This step has nothing to configure/)).toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Advanced' })).toBeNull();
+    expect(container.querySelector('details')).toBeNull();
   });
 
   /* The empty state must not swallow the settings: a node with no params of
@@ -857,7 +870,9 @@ describe('Setup / Advanced', () => {
      access to them once already. */
   it('still offers Advanced when only the settings live there', () => {
     panel([], {}, [], { props: { onSettingsChange: vi.fn() } });
-    expect(screen.getByText(/retries and timeout are on the Advanced tab/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/retries and timeout are at the foot of this panel/),
+    ).toBeInTheDocument();
     openTab('Advanced');
     expect(screen.getByLabelText('Retry if it fails')).toBeInTheDocument();
   });
@@ -959,19 +974,20 @@ describe('note (W4)', () => {
   });
 });
 
-describe('the tabbed body (T1.5)', () => {
-  it('lands on Configure, where the fields are', () => {
+describe('the one-scroll body (C8/D1/D5)', () => {
+  it('shows the fields with no tab bar in the way', () => {
     panel([FIELDS.string]);
-    expect(screen.getByRole('tab', { name: 'Configure' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.getByText('Name')).toBeInTheDocument();
   });
 
-  it('puts the run and its output on Test', () => {
+  it('shows the fields and what the step produced in the same scroll (D1)', () => {
+    // The Test tab is gone and its answer is not: both are present at once,
+    // which is the whole of D1.
     panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn() } });
-    openTab('Test');
+    expect(screen.getByText('Name')).toBeInTheDocument();
     expect(screen.getByText('What this step produced')).toBeInTheDocument();
-    // The fields are genuinely not rendered — a tab, not a scroll position.
-    expect(screen.queryByText('Name')).toBeNull();
   });
 
   it('shows what a run produced, as a table of the fields it emitted', () => {
@@ -989,7 +1005,6 @@ describe('the tabbed body (T1.5)', () => {
         },
       },
     });
-    openTab('Test');
     expect(screen.getByRole('columnheader', { name: 'sku' })).toBeInTheDocument();
     // The second item has no `qty`: an em dash, because "absent" and "empty"
     // are different answers and the difference is usually the bug.
@@ -998,40 +1013,149 @@ describe('the tabbed body (T1.5)', () => {
     expect(screen.getByText(/"sku": "A-1"/)).toBeInTheDocument();
   });
 
-  it('goes back to Configure when another step is selected', () => {
-    const { rerender } = panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn() } });
-    openTab('Test');
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
-    rerender(
-      <QueryClientProvider client={new QueryClient()}>
-        <MemoryRouter>
-          <ParamPanel
-            instance={{
-              id: 'other_1',
-              type: 'tamtree.demo',
-              type_version: 1,
-              params: {},
-              position: [0, 0],
-              settings: { ...DEFAULT_NODE_SETTINGS },
-              credentials: {},
-            }}
-            manifest={{
-              name: 'tamtree.demo',
-              display_name: 'Demo Step',
-              description: '',
-              category: 'Core',
-              kind: 'action',
-              inputs: [],
-              outputs: [],
-              params: [FIELDS.string],
-            }}
-            upstreamNames={[]}
-            onChange={vi.fn()}
-          />
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    expect(screen.getByRole('tab', { name: 'Configure' })).toHaveAttribute('aria-selected', 'true');
+  it('keeps Advanced closed until it is asked for (D5)', () => {
+    const onSettingsChange = vi.fn();
+    panel([FIELDS.string], {}, [], { props: { onSettingsChange } });
+    const summary = screen.getByText('Error handling & retries').closest('summary');
+    expect(summary).not.toBeNull();
+    expect(summary!.closest('details')).not.toHaveAttribute('open');
+    fireEvent.click(summary!);
+    expect(summary!.closest('details')).toHaveAttribute('open');
+  });
+
+  it('puts Advanced last, after the step\u2019s own fields', () => {
+    const { container } = panel([FIELDS.string], {}, [], { props: { onSettingsChange: vi.fn() } });
+    const body = container.querySelector('details');
+    expect(body).not.toBeNull();
+    // It is the content you go looking for, never the content you land on.
+    const fieldLabel = screen.getByText('Name');
+    expect(fieldLabel.compareDocumentPosition(body!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
+describe('step-to-step navigation in the header (C8)', () => {
+  it('names both neighbours and the position', () => {
+    panel([FIELDS.string], {}, [], {
+      props: {
+        onSelectStep: vi.fn(),
+        stepOrderIds: ['trigger', 'demo_1', 'send'],
+      },
+    });
+    expect(screen.getByRole('button', { name: /go to the previous step, trigger/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /go to the next step, send/i })).toBeInTheDocument();
+    expect(screen.getByText('step 2 of 3')).toBeInTheDocument();
+  });
+
+  it('selects the neighbour it names', () => {
+    const onSelectStep = vi.fn();
+    panel([FIELDS.string], {}, [], {
+      props: { onSelectStep, stepOrderIds: ['trigger', 'demo_1', 'send'] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /go to the next step, send/i }));
+    expect(onSelectStep).toHaveBeenCalledWith('send');
+  });
+
+  it('does not wrap at the ends', () => {
+    panel([FIELDS.string], {}, [], {
+      props: { onSelectStep: vi.fn(), stepOrderIds: ['demo_1', 'send'] },
+    });
+    // "step 1 of 2": there is no previous, and saying so beats wrapping to the
+    // last step, which would make the counter a lie about where you land.
+    expect(screen.getByRole('button', { name: /no previous step/i })).toBeDisabled();
+  });
+
+  it('is absent for a caller with no flow to walk', () => {
+    panel([FIELDS.string]);
+    expect(screen.queryByText(/^step \d+ of/)).toBeNull();
+  });
+});
+
+describe('the run banners (C8)', () => {
+  const state = (over: Partial<NodeRunState>): NodeRunState => ({
+    status: 'idle',
+    outputRef: null,
+    durationMs: null,
+    stepStatus: null,
+    error: null,
+    startedAt: null,
+    ...over,
+  });
+
+  it('says another run is in progress, and names the step holding it up', () => {
+    panel([FIELDS.string], {}, [], { props: { otherRunningStep: 'even' } });
+    expect(screen.getByText(/another run is in progress/i)).toBeInTheDocument();
+    expect(screen.getByText('“even”')).toBeInTheDocument();
+  });
+
+  it('offers to take the run over', () => {
+    const onStopAndRun = vi.fn();
+    panel([FIELDS.string], {}, [], { props: { otherRunningStep: 'even', onStopAndRun } });
+    fireEvent.click(screen.getByRole('button', { name: /stop it and run this step instead/i }));
+    expect(onStopAndRun).toHaveBeenCalled();
+  });
+
+  it('reports this step\u2019s own failure, with the reason', () => {
+    panel([FIELDS.string], {}, [], {
+      props: {
+        runState: state({ status: 'failed', durationMs: 9, error: 'TypeError on item 1 of 2' }),
+      },
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed');
+    expect(screen.getByText('TypeError on item 1 of 2')).toBeInTheDocument();
+  });
+
+  it('lets this step\u2019s own run win over another step\u2019s', () => {
+    // What is true of *this* step comes before what is true elsewhere.
+    panel([FIELDS.string], {}, [], {
+      props: { otherRunningStep: 'even', runState: state({ status: 'running', startedAt: Date.now() }) },
+    });
+    expect(screen.queryByText(/another run is in progress/i)).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('Running');
+  });
+
+  it('says nothing when there is nothing to say', () => {
+    const { container } = panel([FIELDS.string]);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe('the sticky footer (C5)', () => {
+  it('carries Run from here, out of the header', () => {
+    panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn() } });
+    const footer = screen.getByRole('button', { name: 'Run from here' }).closest('footer');
+    expect(footer).not.toBeNull();
+  });
+
+  it('says how many steps downstream a run would re-run', () => {
+    panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn(), downstreamCount: 3 } });
+    expect(screen.getByText(/3 steps downstream will re-run/)).toBeInTheDocument();
+  });
+
+  it('says so plainly when nothing follows, rather than printing "0 steps"', () => {
+    panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn(), downstreamCount: 0 } });
+    expect(screen.getByText(/nothing runs after this step/i)).toBeInTheDocument();
+  });
+
+  it('agrees with the singular', () => {
+    panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn(), downstreamCount: 1 } });
+    expect(screen.getByText(/1 step downstream will re-run/)).toBeInTheDocument();
+  });
+
+  it('asks the canvas to dim the out-of-scope steps while the button is hovered', () => {
+    const onRunScopeHover = vi.fn();
+    panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn(), onRunScopeHover } });
+    const button = screen.getByRole('button', { name: 'Run from here' });
+    fireEvent.mouseEnter(button);
+    expect(onRunScopeHover).toHaveBeenCalledWith(true);
+    fireEvent.mouseLeave(button);
+    expect(onRunScopeHover).toHaveBeenCalledWith(false);
+  });
+
+  it('dims for a keyboard user too', () => {
+    const onRunScopeHover = vi.fn();
+    panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn(), onRunScopeHover } });
+    fireEvent.focus(screen.getByRole('button', { name: 'Run from here' }));
+    expect(onRunScopeHover).toHaveBeenCalledWith(true);
   });
 });
 
@@ -1124,7 +1248,8 @@ describe('the header action bar', () => {
         },
       },
     });
-    expect(screen.getByText(/credential expired/)).toBeInTheDocument();
+    // C8: once, in the body's failed banner — not also truncated in the header.
+    expect(screen.getByRole('alert')).toHaveTextContent('credential expired');
   });
 
   /* T1.2: the run is the header's primary — it is this panel's "test step" and
@@ -1164,8 +1289,9 @@ describe('the header action bar', () => {
     const header = container.querySelector('header') as HTMLElement;
     expect(header.style.background).not.toBe('');
     expect(within(header).getByText(/Not run yet/)).toBeInTheDocument();
-    expect(within(header).getByRole('button', { name: 'Delete step' })).toBeInTheDocument();
-    expect(within(header).getByRole('button', { name: /Run from here/ })).toHaveClass('text-brand-ink');
+    // C8: the header keeps identity; Run / Duplicate / Delete are the footer's.
+    expect(within(header).queryByRole('button', { name: 'Delete step' })).toBeNull();
+    expect(within(header).queryByRole('button', { name: /Run from here/ })).toBeNull();
   });
 
   /* A control that refuses without explaining is worse than no control — and a
@@ -1183,11 +1309,16 @@ describe('the header action bar', () => {
     expect(screen.getByText('A run is already in flight')).toBeInTheDocument();
   });
 
-  it('has no footer left to steal vertical space', () => {
+  it('pins the actions in a footer, where a primary action belongs (C5)', () => {
+    // The inverse of what T1.2 asserted. That reasoning held while the body was
+    // tabbed and short; on one long scroll a header action scrolls away.
     const { container } = panel([], {}, [], {
       props: { onRunFrom: vi.fn(), onDuplicate: vi.fn(), onDelete: vi.fn() },
     });
-    expect(container.querySelector('footer')).toBeNull();
+    const footer = container.querySelector('footer') as HTMLElement;
+    expect(footer).not.toBeNull();
+    expect(within(footer).getByRole('button', { name: 'Run from here' })).toBeInTheDocument();
+    expect(within(footer).getByRole('button', { name: 'Delete step' })).toBeInTheDocument();
   });
 
   it('offers no actions at all when the caller supplies none', () => {

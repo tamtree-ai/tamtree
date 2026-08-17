@@ -48,6 +48,18 @@ export function useDialogStack(isOpen: boolean, onClose: () => void): number {
   return depth;
 }
 
+/**
+ * Whether any `Modal`/`SlidePanel`/palette is open right now.
+ *
+ * For listeners that must stand down while a dialog has the screen — the
+ * editor's Escape chain (`editor/keyboard.ts`) is the one that needs it, since
+ * its `document` listener fires *before* the `window` listeners above and would
+ * otherwise dismiss a layer behind the modal in the same press that closed it.
+ */
+export function isDialogOpen(): boolean {
+  return stack.length > 0;
+}
+
 /** Test-only reset — the module-level stack otherwise leaks between tests. */
 export function __resetDialogStackForTests() {
   nextId = 0;

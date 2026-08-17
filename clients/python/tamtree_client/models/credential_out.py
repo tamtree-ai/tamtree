@@ -21,6 +21,7 @@ class CredentialOut:
         name (str):
         type_ (str):
         updated_at (datetime.datetime):
+        auth_kind (Union[None, Unset, str]):
         oauth_status (Union[None, Unset, str]):
     """
 
@@ -30,6 +31,7 @@ class CredentialOut:
     name: str
     type_: str
     updated_at: datetime.datetime
+    auth_kind: Union[None, Unset, str] = UNSET
     oauth_status: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -45,6 +47,12 @@ class CredentialOut:
         type_ = self.type_
 
         updated_at = self.updated_at.isoformat()
+
+        auth_kind: Union[None, Unset, str]
+        if isinstance(self.auth_kind, Unset):
+            auth_kind = UNSET
+        else:
+            auth_kind = self.auth_kind
 
         oauth_status: Union[None, Unset, str]
         if isinstance(self.oauth_status, Unset):
@@ -64,6 +72,8 @@ class CredentialOut:
                 "updated_at": updated_at,
             }
         )
+        if auth_kind is not UNSET:
+            field_dict["auth_kind"] = auth_kind
         if oauth_status is not UNSET:
             field_dict["oauth_status"] = oauth_status
 
@@ -84,6 +94,15 @@ class CredentialOut:
 
         updated_at = isoparse(d.pop("updated_at"))
 
+        def _parse_auth_kind(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        auth_kind = _parse_auth_kind(d.pop("auth_kind", UNSET))
+
         def _parse_oauth_status(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -100,6 +119,7 @@ class CredentialOut:
             name=name,
             type_=type_,
             updated_at=updated_at,
+            auth_kind=auth_kind,
             oauth_status=oauth_status,
         )
 

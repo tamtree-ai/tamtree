@@ -11,6 +11,7 @@ the worker connects as the non-owner `tamtree_engine` role (§10.1).
 
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy import text
@@ -295,13 +296,31 @@ class PostgresRunStore:
                 "tokens_in": record.tokens_in,
                 "tokens_out": record.tokens_out,
                 "cost_usd": record.cost_usd,
+                # S2/S1: unset on the opening `running` write and on every
+                # caller that cannot measure them — see the COALESCE below.
+                "items_in": record.items_in,
+                "items_out": record.items_out,
+                "ports": _as_json(record.ports) if record.ports is not None else None,
+                "iteration": record.iteration,
             }
             updated = await conn.execute(
                 text(
                     "UPDATE run_steps SET status = :status, output_ref = :output_ref,"
                     " duration_ms = :duration_ms, error = CAST(:error AS jsonb),"
                     " tokens_in = :tokens_in, tokens_out = :tokens_out,"
-                    " cost_usd = :cost_usd, updated_at = now()"
+                    " cost_usd = :cost_usd,"
+                    # S2: COALESCE, not assignment. A step is upserted twice —
+                    # `running` on the way in, terminal on the way out — and the
+                    # counts are only knowable at one of those two moments
+                    # (which one depends on the field). Assigning would let
+                    # whichever write happens to be second erase what the first
+                    # measured; this way an unset value means "I did not learn
+                    # anything new", never "set it back to nothing". Clearing a
+                    # count is not a thing any caller needs to do.
+                    " items_in = COALESCE(:items_in, items_in),"
+                    " items_out = COALESCE(:items_out, items_out),"
+                    " ports = COALESCE(CAST(:ports AS jsonb), ports),"
+                    " iteration = COALESCE(:iteration, iteration), updated_at = now()"
                     " WHERE run_id = :run_id AND node_id = :node_id"
                 ),
                 params,
@@ -311,10 +330,12 @@ class PostgresRunStore:
                     text(
                         "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                         " node_type, status, output_ref, duration_ms, error,"
-                        " tokens_in, tokens_out, cost_usd)"
+                        " tokens_in, tokens_out, cost_usd,"
+                        " items_in, items_out, ports, iteration)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
-                        " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd)"
+                        " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
+                        " :items_in, :items_out, CAST(:ports AS jsonb), :iteration)"
                     ),
                     params,
                 )
@@ -919,5 +940,5 @@ class PostgresPluginGate:
         return frozenset(str(row.plugin_name) for row in rows)
 
 
-def _as_json(value: dict[str, str]) -> str:
+def _as_json(value: Mapping[str, Any]) -> str:
     return json.dumps(value)

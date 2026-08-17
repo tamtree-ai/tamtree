@@ -118,6 +118,85 @@ async def test_step_writes_upsert_on_run_and_node(
     assert [tuple(row) for row in rows] == [("succeeded", "ref-1", 12)]
 
 
+async def test_a_terminal_step_write_never_erases_a_count_the_opening_one_measured(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """S2: a step is upserted twice — `running` on the way in, terminal on the
+    way out — and the two counts are knowable at different moments. `items_in`
+    is known before the node runs; `items_out`/`ports` only after. Plain
+    assignment would let whichever write happens second blank what the first
+    measured, so `record_step` coalesces: an unset value means "nothing new to
+    say", never "set it back to nothing"."""
+    ws_id, run_id = seeded_run
+    opening = StepRecord(
+        run_id=run_id,
+        workspace_id=ws_id,
+        node_id="branch",
+        node_type="tamtree.if",
+        step_index=0,
+        status="running",
+        items_in=5,
+    )
+    await store.record_step(opening)
+    await store.record_step(
+        # The terminal write knows the outputs and says nothing about the input.
+        opening.model_copy(
+            update={
+                "status": "succeeded",
+                "duration_ms": 9,
+                "items_out": 5,
+                "ports": {"true": 2, "false": 3},
+            }
+        )
+    )
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT status, items_in, items_out, ports FROM run_steps"
+                    " WHERE run_id = :r AND node_id = 'branch'"
+                ),
+                {"r": run_id},
+            )
+        ).one()
+    assert row.status == "succeeded"
+    assert (row.items_in, row.items_out) == (5, 5)
+    # The per-port split is what lets a branch state what it did instead of
+    # having the UI guess from whether the downstream step started.
+    assert row.ports == {"true": 2, "false": 3}
+
+
+async def test_an_unmeasured_count_stays_null_rather_than_becoming_zero(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """S2: "never measured" and "measured nothing" are different answers, and
+    the run tree draws them differently (`—` against `0`). Every caller that
+    cannot count leaves the column NULL, and nothing downstream may coerce it."""
+    ws_id, run_id = seeded_run
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="legacy",
+            node_type="tamtree.set",
+            step_index=0,
+            status="succeeded",
+            duration_ms=3,
+        )
+    )
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT items_in, items_out, ports FROM run_steps"
+                    " WHERE run_id = :r AND node_id = 'legacy'"
+                ),
+                {"r": run_id},
+            )
+        ).one()
+    assert (row.items_in, row.items_out, row.ports) == (None, None, None)
+
+
 async def test_succeeded_transition_assembles_output_ref_from_last_step(
     store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
 ) -> None:

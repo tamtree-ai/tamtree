@@ -27,6 +27,23 @@ export interface CodeRunState {
   disabled: boolean;
 }
 
+/**
+ * The last run of this code, in the few words a status bar has room for (C3).
+ *
+ * Deliberately says nothing at all before the first run. "Not run yet" under an
+ * editor you have not run is a line that is true of every step, every time,
+ * which makes it furniture rather than information — and this bar's other two
+ * readouts (the caret, the language) are always worth the pixels.
+ */
+export function codeRunSummary(state: CodeRunState): string | undefined {
+  if (state.running) return 'Running…';
+  const result = state.result;
+  if (!result) return undefined;
+  if (!result.ok) return `Failed after ${result.duration_ms} ms`;
+  const count = result.items?.length ?? 0;
+  return `Ran in ${result.duration_ms} ms · ${count} item${count === 1 ? '' : 's'}`;
+}
+
 /** Runs the selected Code node against sample input. Reads the node's params
  *  through a ref so the keyboard shortcut always sends what is on screen, not
  *  what was there when the handler was created. */

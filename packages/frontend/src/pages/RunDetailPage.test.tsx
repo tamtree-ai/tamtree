@@ -29,6 +29,10 @@ const step = (overrides: Partial<StepOut>): StepOut => ({
   provider: null,
   started_at: null,
   finished_at: null,
+  iteration: null,
+  items_in: null,
+  items_out: null,
+  ports: null,
   ...overrides,
 });
 

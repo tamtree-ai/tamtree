@@ -23,11 +23,12 @@ import {
   type Connection as RFConnection,
   type Edge,
   type IsValidConnection,
+  type OnMoveStart,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
-  PanelRightClose,
-  PanelRightOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Redo2,
   Repeat2,
@@ -44,6 +45,7 @@ import {
   useState,
   type DragEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from 'react';
 
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -78,8 +80,8 @@ import { useNavigate } from 'react-router';
 
 import { EDGE_TYPES } from './DataEdge';
 import {
-  downstreamOf,
   EdgeInsertContext,
+  downstreamOf,
   insertEligibility,
   insertLayout,
   insertPorts,
@@ -87,8 +89,16 @@ import {
   spliceEdges,
   type EdgeInsertTarget,
 } from './edge-insert';
-import { edgePortLabel, edgeRunState } from './edge-run-state';
-import { useDockOpen } from './editor-prefs';
+import { edgePortLabel } from './edge-run-state';
+import { runGraph } from './run-graph';
+import {
+  clearInspectorWidth,
+  readInspectorWidth,
+  useDockOpen,
+  useLayoutReset,
+  writeInspectorWidth,
+} from './editor-prefs';
+import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
@@ -96,11 +106,19 @@ import {
   crewMemberGraph,
   edgeId,
   flowToGraph,
+  graphToConnections,
   graphToFlow,
   newNodeInstance,
   type CanvasNode,
   type MemberCanvasNode,
 } from './convert';
+import type { ContextStep } from './composer/context';
+import {
+  isEmptyOverlay,
+  overlayChangeCount,
+  proposalOverlay,
+  type NodeEdit,
+} from './composer/proposal';
 import {
   agentReferenceLint,
   agentToolLint,
@@ -140,6 +158,10 @@ import {
   FLOAT_TOP_CLASS,
   INSPECTOR_DRAWER_CLASS,
   INSPECTOR_WIDTH_CLASS,
+  clampInspectorWidth,
+  editorGridColumns,
+  hasRightDock,
+  inspectorWidthFromDrag,
   inspectorWidthPx,
   isStepInspector,
   sidePanelOccupant,
@@ -148,11 +170,18 @@ import { MemberInspector } from './MemberInspector';
 import { MemberNode } from './MemberNode';
 import { MemberReadthrough } from './MemberReadthrough';
 import type { MemberFacet } from './member-readthrough';
-import { OutputDrawer } from './OutputDrawer';
 import { ParamPanel } from './ParamPanel';
+import type { InboundSource } from './steppanel/MergeInputsCard';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
+import { RunBody } from './rundrawer/RunBody';
+import { RunDrawer } from './rundrawer/RunDrawer';
+import { RunHeadline } from './rundrawer/RunHeadline';
+import { drawerRowHeight, isOverlayMode } from './rundrawer/drawer-layout';
+import { useRunDrawer } from './rundrawer/useRunDrawer';
+import { useRunTree } from './rundrawer/useRunTree';
 import { TamtreeNode } from './TamtreeNode';
+import { stepOrder } from './steppanel/step-order';
 import { upstreamIds } from './upstream-steps';
 import type {
   FlowDefinition,
@@ -175,6 +204,11 @@ const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode, subflowGroup: Sub
 /** A stable identity for "no trail", so the drill-in context's memo does not
  *  see a new array on every render. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
+
+/** B1: the resting value of the two node-id sets this file keeps — a shared
+ *  empty rather than a fresh `new Set()` per render, which would make every
+ *  memo that depends on one re-run forever. */
+const EMPTY_IDS: ReadonlySet<string> = new Set<string>();
 
 /** Why a frame refused to open, in the words the canvas uses. Short, because
  *  it sits on a 72px tile; the reason is the useful half, not the apology. */
@@ -214,22 +248,6 @@ function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): 
   return handle.startsWith(prefix) ? handle.slice(prefix.length) : handle;
 }
 
-/** Input types that hold no text, so they have no undo stack of their own to
- *  protect. A checkbox is the one that matters: the member inspector's tools and
- *  skills pickers leave one focused after a toggle, and treating that as "the
- *  browser will handle undo" made ⌘Z silently do nothing right after the edit
- *  the user would most want to take back (found in a real browser, CW-MC 1.3). */
-const TEXTLESS_INPUT_TYPES = new Set([
-  'checkbox',
-  'radio',
-  'button',
-  'submit',
-  'reset',
-  'range',
-  'color',
-  'file',
-]);
-
 /**
  * A hairline across the top of the canvas while a run is in flight.
  *
@@ -243,6 +261,15 @@ const TEXTLESS_INPUT_TYPES = new Set([
  * time live in the header chip, which is where a number belongs; a second
  * numeric readout on the canvas would compete with the tiles.
  */
+/** A run's id, shortened to something a person can read back over a desk. Runs
+ *  have no sequence number — the id is all there is — and the first six
+ *  characters of a uuid are enough to tell two of today's runs apart, which is
+ *  the only comparison anyone makes here. The full id is a copy away on the run
+ *  detail page. */
+function shortRunId(runId: string): string {
+  return runId.replace(/-/g, '').slice(0, 6);
+}
+
 function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
   // Elapsed is not shown here, so this only needs to re-render when the run
   // does — no timer.
@@ -271,35 +298,61 @@ function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
   );
 }
 
-/** True when a keystroke landed inside something that owns its own text undo —
- * a text field, a contentEditable (PillInput), or a CodeMirror surface (the ƒx
- * expression editors). Canvas undo/redo must never intercept those keys. */
-export function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  if (tag === 'INPUT') return !TEXTLESS_INPUT_TYPES.has((target as HTMLInputElement).type);
-  if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
-  if (target.isContentEditable) return true;
-  return target.closest('[contenteditable="true"], .cm-editor') !== null;
-}
+/* E6 moved `isEditableTarget` to `keyboard.ts`, beside the Escape chain that
+   needs it: "did this keystroke land in a text field" is a rule about the
+   editor's keyboard, not about the canvas, and the canvas is simply its
+   loudest caller. Re-exported so the four call sites below and everything that
+   already imported it from here keep one name for it. */
+export { isEditableTarget };
 
-export interface EditorSidePanelProps {
-  /** Crew editor: chat panel is the default third column (deselected). */
+/**
+ * E7 — the Composer's own dock, down the **left** edge of the editor.
+ *
+ * Split out of `EditorSidePanel` rather than left in it with a different class
+ * name: the two are now on opposite edges of the grid and are simultaneously
+ * visible, so they are two components, and the DOM has to say so. A grid `order`
+ * would have moved the pixels while leaving the Composer *after* the canvas for
+ * tab order and for a screen reader — the left-hand panel read last.
+ */
+export interface EditorChatDockProps {
+  /** Crew editor: the dock carries a **Build | Test** tab strip, Test being the
+   *  crew chat. A pipeline has only the Composer and no strip. */
   showCrewChat: boolean;
-  /** §20.3: the Composer takes the third column — the cell the pipeline's
-   *  "select a step" placeholder used to fill, and on a crew the **Build** half
-   *  of a Build | Test tab strip over the crew chat. Off by default so
-   *  non-canvas callers keep the old placeholder. */
+  /** §20.3: the Composer holds the dock. Off by default so non-canvas callers
+   *  (and the crew-chat-only tests) get the Test panel alone. */
   showComposer?: boolean;
   flowType?: FlowDefinition['flow_type'];
+  /** Persisted flow id — crew chat threads are keyed on this. */
+  flowId: string;
+  /** Bumped by the header's "Test chat" control to focus the chat input. */
+  chatFocusSignal?: number;
+  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
+   *  "Draft" — 0 or undefined means never published. */
+  publishedVersion?: number;
+  /** The selected node's id — the Composer's default context chip (B3). */
+  selectedId: string | null;
+  /** B3: every step, named — the Composer's context chips and its picker. */
+  contextSteps?: ContextStep[];
   /** The live canvas draft, read at send time — see `ComposerChatPanelProps`. */
   getDraft?: () => FlowDefinition | null;
   /** Apply a composed definition as one undo step. */
   onComposerApply?: (definition: FlowDefinition) => void;
+  /** B1: hold a turn's product as a proposal, decide on it, drop it. The
+   *  canvas owns the pending definition (it is what draws the ghosts); the
+   *  panel owns the record of what was decided. */
+  onComposerPropose?: (definition: FlowDefinition) => void;
+  onComposerApplyProposal?: (definition: FlowDefinition) => void;
+  onComposerDiscardProposal?: () => void;
+  /** B2: a change row hovered, and a change row clicked. */
+  onComposerHighlight?: (nodeIds: readonly string[] | null) => void;
+  onComposerGoToChange?: (nodeIds: readonly string[], ghost: boolean) => void;
+  /** A node type's display name, so a change row can say "HTTP Request" rather
+   *  than `tamtree.http_request`. */
+  typeName?: (type: string) => string | undefined;
   /** Raised while a composer turn is in flight; carries the turn's stop handle
    *  so the canvas overlay can offer ⏹ Stop as well as the panel footer. */
   onComposerTurnActive?: (active: boolean, stop?: () => void) => void;
-  /** Soft freeze: hold the user's param edits while a turn is in flight. */
+  /** A turn is in flight — the rail's pulsing dot reads this. */
   composerBusy?: boolean;
   /** Select a step from an open item the composer raised about it (§4). */
   onComposerSelectNode?: (nodeId: string) => void;
@@ -308,10 +361,37 @@ export interface EditorSidePanelProps {
    *  Undo: a no-op while a turn is in flight or the stack is empty. */
   onComposerUndo?: () => void;
   composerCanUndo?: boolean;
-  /** Persisted flow id — crew chat threads are keyed on this. */
+  /** T4.4: whether the dock holds its full column or B5's 52px rail. The panels
+   *  inside stay **mounted either way** — an in-flight composer turn or a crew
+   *  chat SSE stream must survive a collapse. Undefined means always open, for
+   *  the tests and non-canvas callers that have no collapse control. */
+  dockOpen?: boolean;
+  onToggleDock?: () => void;
+}
+
+export interface EditorSidePanelProps {
+  /** C3: where a full-editor overlay owned by the inspector mounts. The code
+   *  workspace is the first of these — it belongs to `ParamPanel`, which holds
+   *  the code and the run, but what it covers is the whole editor, and an
+   *  `absolute` box rendered inside the floating panel would be positioned
+   *  against the panel. So the editor grid publishes a mount point and the
+   *  panel portals into it — the same arrangement the expanded run drawer
+   *  arrives at by being rendered as a grid child. */
+  overlayHost?: HTMLElement | null;
+  /** C6: the selected step's inbound edges, by input port — what a Merge's
+   *  Inputs card names. Derived on the canvas because the panel has no edges. */
+  inboundSources?: InboundSource[];
+  /** Crew editor. Not a cell occupant any more (E7 moved the chat dock to the
+   *  left edge) — it is still what suppresses the inspector's **Run from here**,
+   *  which a crew has no per-step run for. */
+  showCrewChat: boolean;
+  /** B2: the pending proposal's before/after for the selected step, when it
+   *  has one — the inspector prints it above the fields it is about. */
+  proposedEdit?: NodeEdit;
+  /** Soft freeze: hold the user's param edits while a turn is in flight. */
+  composerBusy?: boolean;
+  /** Persisted flow id. */
   flowId: string;
-  /** Bumped by the header's "Test chat" control to focus the chat input. */
-  chatFocusSignal?: number;
   /** The selected node, or null when nothing is selected. */
   selected: CanvasNode | null;
   selectedId: string | null;
@@ -348,6 +428,18 @@ export interface EditorSidePanelProps {
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
+  /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
+  stepOrderIds?: string[];
+  /** C8: select another step from the inspector's nav. */
+  onSelectStep?: (id: string) => void;
+  /** C8: the step a run is executing, when it is not the selected one. */
+  otherRunningStep?: string | null;
+  /** C8: stop the run in flight and run from the selected step instead. */
+  onStopAndRun?: () => void;
+  /** C5: how many steps a run from the selected step would re-run after it. */
+  downstreamCount?: number;
+  /** C5: hovering Run from here dims the canvas outside that run's scope. */
+  onRunScopeHover?: (active: boolean) => void;
   /** §17.10 per-node settings (retries / on_error / timeout). */
   onSettingsChange?: (patch: Partial<NodeSettings>) => void;
   /** W4: live (per-keystroke) update / blur commit for the note field, same
@@ -363,9 +455,6 @@ export interface EditorSidePanelProps {
   onRenameNode?: (nextId: string) => void;
   /** Every id currently in the graph — what a rename is checked against. */
   nodeIds?: string[];
-  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
-   *  "Draft" — 0 or undefined means never published. */
-  publishedVersion?: number;
   /** T1.1: bumped when a step is clicked on the canvas, including one that is
    *  already selected. Re-opens the step panel after it has been closed
    *  — clicking the lit tile is the way back in, and re-clicking the same step
@@ -377,13 +466,15 @@ export interface EditorSidePanelProps {
    *  its own (a close is a look at the workflow, not a deselection, so it
    *  cannot be derived from `selected`). */
   onPanelOpenChange?: (open: boolean) => void;
-  /** T4.4: whether the dock holds its full column or is a 40px strip. The
-   *  panels inside stay **mounted either way** — an in-flight composer turn or
-   *  a crew-chat SSE stream must survive a collapse, which is the same reason
-   *  selecting a node does not unmount them. Undefined means always open, for
-   *  the tests and non-canvas callers that have no collapse control. */
-  dockOpen?: boolean;
-  onToggleDock?: () => void;
+  /** C7: told the width the panel has been dragged to, and `null` when it has
+   *  been reset to "never dragged". Reported *up* rather than applied here for
+   *  the same reason `--run-drawer-h` is published down: `--inspector-w` is
+   *  read by the canvas furniture, the read-through strip and the drawer
+   *  keyframe as well as by this panel, and the one element that is an ancestor
+   *  of all of them is the editor grid — which this component is inside.
+   *  Everything visual comes back through that property, so the panel's own box
+   *  still measures itself in `INSPECTOR_WIDTH_CLASS` and never in state. */
+  onInspectorWidthChange?: (width: number | null) => void;
 }
 
 /** `--motion-duration-short`, which is what the drawer's keyframe and its
@@ -403,72 +494,106 @@ const DRAWER_PAN = { duration: DRAWER_MS, ease: EASE_STANDARD } as const;
 /**
  * T4.4 — the dock's collapse/expand control, on the panel's own edge.
  *
- * The right column used to be reserved whether or not anything wanted it: 320px
- * of composer (380 on a crew) held open while the author dragged steps around.
+ * The column used to be reserved whether or not anything wanted it: 320px of
+ * composer (380 on a crew) held open while the author dragged steps around.
  * This gives it back on demand, and the *panel stays mounted* behind the
  * collapse — an in-flight composer turn or a crew-chat stream must not be
  * killed by someone asking for room.
  *
- * One control in two positions rather than two controls. Collapsed, the strip
- * badge shares the run pill's top edge (`pt-3`). Open, the handle hangs off the
- * panel's left edge below the floating run rail (`top-16`).
- * Both are ≥44px on a coarse pointer (phase-1's touch baseline) and neither
- * is a hover-only reveal, because a control you cannot find on a tablet is a
- * column you can never get back.
+ * One control in two positions rather than two controls. Open, the handle hangs
+ * off the dock's **right** edge below the floating run rail (`top-16`) — E7 put
+ * the dock on the left, and a handle that stayed on the left would be a control
+ * for closing the panel sitting outside the window. Collapsed, the control is
+ * the whole rail (`CollapsedDockButton`). Both are ≥44px on a coarse pointer
+ * (phase-1's touch baseline) and neither is a hover-only reveal, because a
+ * control you cannot find on a tablet is a column you can never get back.
  */
-function DockHandle({
-  open,
-  onClick,
-  collapsedBrand,
-}: {
-  open: boolean;
-  onClick: () => void;
-  /** When the dock is collapsed, swap the generic panel icon for the occupant's
-   *  own badge so the strip reads as "Composer" rather than anonymous chrome. */
-  collapsedBrand?: 'composer';
-}) {
-  if (!open && collapsedBrand === 'composer') {
-    return (
-      <button
-        type="button"
-        data-testid="dock-handle"
-        data-brand="composer"
-        aria-expanded={false}
-        title="Show the Composer (⌘\\)"
-        onClick={onClick}
-        className={cn(
-          'z-30 grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-brand to-brand-press text-white shadow-sm',
-          'hover:brightness-105 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
-        )}
-      >
-        <Sparkles className="h-[17px] w-[17px]" strokeWidth={2.25} aria-hidden />
-        <span className="sr-only">Show the Composer</span>
-      </button>
-    );
-  }
-
-  const Icon = open ? PanelRightClose : PanelRightOpen;
+function DockHandle({ open, onClick }: { open: true; onClick: () => void }) {
   return (
     <button
       type="button"
       data-testid="dock-handle"
       aria-expanded={open}
-      title={open ? 'Hide the panel (⌘\\)' : 'Show the panel (⌘\\)'}
+      title="Hide the panel (⌘\\)"
       onClick={onClick}
       className={cn(
         'z-30 flex items-center justify-center rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm',
         'hover:border-brand hover:text-brand-ink pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
-        open
-          ? // Hangs entirely over the canvas, flush with the panel's left edge.
-            // `-left-3` on a 28px control left 16px sitting on the Composer
-            // lede ("Describe…"). `-translate-x-full` keeps the whole button
-            // out of the panel at both the 28px and the 44px coarse sizes.
-            'absolute left-0 top-16 h-7 w-7 -translate-x-full'
-          : 'h-8 w-8',
+        // Hangs entirely over the canvas, flush with the dock's right edge.
+        // `-right-3` on a 28px control left 16px sitting on the Composer lede
+        // ("Describe…"). `translate-x-full` keeps the whole button out of the
+        // panel at both the 28px and the 44px coarse sizes.
+        'absolute right-0 top-16 h-7 w-7 translate-x-full',
       )}
     >
-      <Icon className="h-4 w-4" aria-hidden />
-      <span className="sr-only">{open ? 'Hide the panel' : 'Show the panel'}</span>
+      <PanelLeftClose className="h-4 w-4" aria-hidden />
+      <span className="sr-only">Hide the panel</span>
+    </button>
+  );
+}
+
+/**
+ * The collapsed dock: the rail's full height *is* the button. Nothing else
+ * lives on a 52px column, so asking the author to hit the 34px badge on it was
+ * a precision demand with no competing target to justify it — the badge is now
+ * the affordance, not the hit area.
+ *
+ * It keeps `dock-handle`'s testid and `aria-expanded={false}`: to a screen
+ * reader and to a test this is still the one control that reopens the column,
+ * and folding the badge into it means there is no nested button to disagree
+ * with about what a click on the rail does.
+ */
+function CollapsedDockButton({
+  onClick,
+  collapsedBrand,
+  children,
+}: {
+  onClick: () => void;
+  /** Swaps the generic panel icon for the occupant's own badge so the strip
+   *  reads as "Composer" rather than anonymous chrome. */
+  collapsedBrand?: 'composer';
+  children?: ReactNode;
+}) {
+  const composer = collapsedBrand === 'composer';
+  return (
+    <button
+      type="button"
+      data-testid="dock-handle"
+      data-brand={collapsedBrand}
+      aria-expanded={false}
+      title={composer ? 'Show the Composer (⌘\\)' : 'Show the panel (⌘\\)'}
+      onClick={onClick}
+      className={cn(
+        // `pt-3` sits on the button, not the rail around it: the badge still
+        // shares the floating run pill's top edge, and the padding above it is
+        // part of the hit area rather than an inert 12px lip.
+        'group z-30 flex min-h-0 flex-1 flex-col items-center gap-2.5 pt-3 transition-colors',
+        composer ? 'hover:bg-compose-soft' : 'hover:bg-surface-2',
+      )}
+    >
+      {/* Soft, not solid. The rail is a closed door, not an action — a filled
+          violet tile on a 52px strip reads with the weight of the panel's own
+          Send button while doing nothing but reopening a column. The wash and
+          the ring say "Composer" just as clearly at a tenth the volume.
+          `group-hover` moves with the rail now, so the badge still lights up
+          for a click landing anywhere on the column. */}
+      <span
+        aria-hidden
+        className={cn(
+          'grid shrink-0 place-items-center',
+          composer
+            ? 'h-[34px] w-[34px] rounded-xl border border-compose-ring bg-compose-soft text-compose group-hover:bg-compose-soft-2'
+            : 'h-8 w-8 rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm group-hover:border-brand group-hover:text-brand-ink',
+        )}
+      >
+        {composer ? (
+          <Sparkles className="h-[17px] w-[17px]" strokeWidth={2.25} />
+        ) : (
+          <PanelLeftOpen className="h-4 w-4" />
+        )}
+      </span>
+      <span className="sr-only">{composer ? 'Show the Composer' : 'Show the panel'}</span>
+      {children}
     </button>
   );
 }
@@ -500,38 +625,288 @@ function PanelTabButton({
 }
 
 /**
- * The editor's third column. Pipelines always show the node inspector
- * (`ParamPanel`). Crews show the inspector while a node is selected and the
- * chat panels otherwise — those stay mounted (hidden via CSS) so selecting a
- * node never resets their conversation/SSE state (see CrewChatPanel). Exactly
- * one child occupies the grid cell at a time. Extracted so the gating is unit
- * testable without mounting React Flow.
+ * C7 — how wide the reader has made the step panel, and the drag that sets it.
  *
- * On a crew the cell is split by a **Build | Test** tab strip — Build composes
- * the crew, Test exercises it. Both panels stay mounted for the same reason
- * selection does not unmount them: a tab switch mid-turn must not drop an
- * in-flight SSE stream on either side.
+ * Mirrors `useCodeHeight` down to the pointer capture and the double-click
+ * reset, because it is the same gesture on a different axis and a second
+ * dialect of it would be a second thing to get right. Three things differ, and
+ * each of them is a property of *this* dock rather than a preference:
  *
- * The node inspector is a column like the rest: with a step selected it takes
- * the cell at `INSPECTOR_WIDTH_CLASS` and the editor beside it gives up the
- * width, rather than being covered by it. Closing collapses the column to zero
- * instead of unmounting the panel, so a half-typed field, an open ƒx toggle and
- * the scroll position all survive a look at the canvas — and the canvas takes
- * the width back on the way out.
+ * - **The value can be `null`.** The other docks open at a default written
+ *   down in JS; this one opens at a CSS `clamp` of the viewport. "Never
+ *   dragged" therefore has to stay expressible all the way out to the caller,
+ *   or resetting would mean pinning the panel at whatever the clamp happened
+ *   to say on the monitor the reset was pressed on.
+ * - **The clamp needs the viewport**, which the drag reads at pointer-down
+ *   rather than on every move: a window resized mid-drag is not a thing, and
+ *   `window.innerWidth` per pointer event is a layout read per frame.
+ * - **Nothing here sizes anything.** The number goes up to the grid, which
+ *   publishes it as `--inspector-w`; the panel then measures itself off that
+ *   property like every other consumer. State that drew the panel *and* was
+ *   reported upward would be the same width in two places, disagreeing for one
+ *   frame on every drag.
  */
-export function EditorSidePanel({
+function useInspectorWidth(onChange?: (width: number | null) => void) {
+  const [width, setWidth] = useState<number | null>(() => {
+    const stored = readInspectorWidth();
+    return stored === null ? null : clampInspectorWidth(stored, window.innerWidth);
+  });
+  const [resizing, setResizing] = useState(false);
+  const latest = useRef(width);
+  latest.current = width;
+
+  // Reported from an effect, so a width restored from storage reaches the grid
+  // on the first render — the same argument `onPanelOpenChange` makes for the
+  // open that nobody pressed.
+  useEffect(() => {
+    onChange?.(width);
+  }, [width, onChange]);
+
+  const startResize = useCallback((event: React.PointerEvent) => {
+    const viewport = window.innerWidth;
+    const startWidth = latest.current ?? inspectorWidthPx(viewport);
+    const startX = event.clientX;
+    setResizing(true);
+    const target = event.currentTarget as HTMLElement;
+    target.setPointerCapture(event.pointerId);
+
+    const onMove = (move: PointerEvent) => {
+      setWidth(inspectorWidthFromDrag(startWidth, startX, move.clientX, viewport));
+    };
+    const onUp = () => {
+      setResizing(false);
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      // One write on release rather than one per pixel, and only if the drag
+      // actually moved: a click on the grip is not a preference.
+      if (latest.current !== null) writeInspectorWidth(latest.current);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+  }, []);
+
+  /** Double-click the grip, and **Reset layout** — back to "never dragged",
+   *  which is the viewport clamp, rather than to a default written down here a
+   *  second time. */
+  const reset = useCallback(() => {
+    clearInspectorWidth();
+    setWidth(null);
+  }, []);
+  useLayoutReset(reset);
+
+  return { width, resizing, startResize, reset };
+}
+
+/**
+ * E7 — the editor's **first** column: the Composer, and on a crew the
+ * **Build | Test** tab strip that puts the crew chat behind it.
+ *
+ * It used to be the third column, taking turns with the node inspector for one
+ * cell on the right. Turn-taking was the defect: the Composer's whole job is to
+ * describe a change to the flow you are looking at, and selecting the step you
+ * wanted to describe was what closed it. On the left it simply stays, the
+ * inspector floats on the right, and the canvas keeps what is between them.
+ *
+ * Both panels stay mounted (hidden via CSS) across a tab switch *and* across a
+ * collapse to B5's rail: an in-flight composer turn or a crew-chat SSE stream
+ * must not be dropped by someone asking for room. Extracted from
+ * `EditorSidePanel` so the two edges are two components — see
+ * `EditorChatDockProps` for why `order` was not enough.
+ */
+export function EditorChatDock({
   showCrewChat,
   showComposer,
   flowType = 'pipeline',
+  flowId,
+  chatFocusSignal,
+  publishedVersion,
+  selectedId,
+  contextSteps,
   getDraft,
   onComposerApply,
+  onComposerPropose,
+  onComposerApplyProposal,
+  onComposerDiscardProposal,
+  onComposerHighlight,
+  onComposerGoToChange,
+  typeName,
   onComposerTurnActive,
   composerBusy,
   onComposerSelectNode,
   onComposerUndo,
   composerCanUndo,
+  dockOpen = true,
+  onToggleDock,
+}: EditorChatDockProps) {
+  const tabbed = showCrewChat && showComposer;
+  const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
+  /** The badge on T4.4's collapsed strip — Composer when that is what hides
+   *  behind the dock, generic panel chrome otherwise (crew Test chat). */
+  const collapsedBrand =
+    showComposer && (!tabbed || panelTab === 'build') ? ('composer' as const) : undefined;
+
+  // The header's "Test chat" control names the Test panel, so it has to reach
+  // it: focusing an input inside a CSS-hidden tab would otherwise do nothing
+  // visible and look like a dead button.
+  const lastFocusSignal = useRef(chatFocusSignal);
+  useEffect(() => {
+    if (chatFocusSignal === lastFocusSignal.current) return;
+    lastFocusSignal.current = chatFocusSignal;
+    setPanelTab('test');
+  }, [chatFocusSignal]);
+
+  const composer = showComposer && (
+    <ComposerChatPanel
+      flowId={flowId}
+      flowType={flowType}
+      getDraft={getDraft ?? (() => null)}
+      selectedId={selectedId}
+      steps={contextSteps}
+      onApplyEdit={onComposerApply ?? (() => {})}
+      onPropose={onComposerPropose}
+      onApplyProposal={onComposerApplyProposal}
+      onDiscardProposal={onComposerDiscardProposal}
+      onHighlightNodes={onComposerHighlight}
+      onGoToNodes={onComposerGoToChange}
+      typeName={typeName}
+      onTurnActive={onComposerTurnActive}
+      onSelectNode={onComposerSelectNode}
+      onUndo={onComposerUndo}
+      canUndo={composerCanUndo}
+    />
+  );
+  const crewChat = showCrewChat && (
+    <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} publishedVersion={publishedVersion} />
+  );
+
+  /* The three chat arrangements are mutually exclusive by construction
+     (`tabbed` is exactly "both"), so they are one cell with one occupant — and
+     one place for T4.4's collapse affordance rather than three. */
+  const chatCell = tabbed ? (
+    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
+      <div
+        role="tablist"
+        aria-label="Crew editor"
+        className="flex items-center gap-1 border-b border-r border-line bg-surface px-2.5 py-1.5"
+      >
+        <PanelTabButton active={panelTab === 'build'} onClick={() => setPanelTab('build')}>
+          Build
+        </PanelTabButton>
+        <PanelTabButton active={panelTab === 'test'} onClick={() => setPanelTab('test')}>
+          Test
+        </PanelTabButton>
+      </div>
+      {/* Both panels keep their row; only `display` moves, so neither
+          unmounts on a tab switch. */}
+      <div className={cn('row-start-2 min-h-0', panelTab !== 'build' && 'hidden')}>{composer}</div>
+      <div className={cn('row-start-2 min-h-0', panelTab !== 'test' && 'hidden')}>{crewChat}</div>
+    </div>
+  ) : showCrewChat ? (
+    crewChat
+  ) : showComposer ? (
+    composer
+  ) : null;
+
+  if (!chatCell) return null;
+
+  return (
+    <>
+      {/* §20.3 + T4.4: mounted-hidden while the dock is collapsed, so an
+          in-flight turn's EventSource and transcript survive the user reaching
+          for more room.
+
+          E7 dropped the other half of that condition. This used to hide
+          whenever a step, a member or a config facet was selected, because the
+          panel behind it was about to take this same cell. Nothing takes this
+          cell any more — it is the Composer's own column on the far side of the
+          editor — and the hide was the mechanism behind the "select the step
+          you were describing and the Composer closes" defect. */}
+      <div
+        data-testid="editor-dock"
+        data-open={dockOpen || undefined}
+        className={cn('relative min-h-0', !dockOpen && 'hidden')}
+      >
+        {chatCell}
+        {onToggleDock && <DockHandle open onClick={onToggleDock} />}
+      </div>
+      {/* The collapsed dock: a 52px rail that is still a grid track, so the
+          canvas does not jump by a hair when it opens. A `display:none` panel is
+          not a grid item, so exactly one of these two ever holds the column.
+
+          B5 folds the Composer's rail into this strip rather than adding a
+          second collapse — two mechanisms for one column is how a panel ends up
+          hidden by one of them and reopened by the other. What it adds is a
+          vertical label (the badge alone was anonymous chrome at 40px) and the
+          in-flight dot: a turn started, then collapsed, is exactly when the
+          panel most needs to say it is still working. */}
+      {!dockOpen && onToggleDock && (
+        <div
+          data-testid="editor-dock-rail"
+          className="relative flex min-h-0 flex-col border-r border-line bg-surface"
+        >
+          {/* The rail *is* the control, not a strip with a control on it. At
+              52px wide there is nothing else on this column to hit, and a 34px
+              badge inside a full-height closed door is a target you have to aim
+              at to get your panel back. The badge stays the visual affordance —
+              it just no longer has a monopoly on the click. */}
+          <CollapsedDockButton onClick={onToggleDock} collapsedBrand={collapsedBrand}>
+          {collapsedBrand === 'composer' && (
+            /* `my-auto` centres the label in whatever the rail has left below
+               the handle, rather than stacking it under one. On a rail this
+               narrow the name is the only thing to read, and at the top it read
+               as a caption on the badge above it. */
+            <div className="my-auto flex flex-col items-center gap-3">
+              {/* Pulsing only while a turn is in flight, and absent otherwise:
+                  a dot that is always there says nothing when it matters. */}
+              <span
+                data-testid="rail-turn-dot"
+                aria-hidden
+                className={cn(
+                  'h-[6px] w-[6px] rounded-full bg-compose',
+                  composerBusy ? 'animate-pulse' : 'invisible',
+                )}
+              />
+              {/* Rotated to read bottom-to-top: `vertical-rl` alone turns the
+                  word the other way, which on a left-hand rail means tipping
+                  your head toward the canvas to read the panel beside it. */}
+              <span
+                aria-hidden
+                className="rotate-180 text-sm font-extrabold uppercase tracking-widest text-ink-3 [writing-mode:vertical-rl]"
+              >
+                {composerBusy ? 'Working…' : 'Composer'}
+              </span>
+            </div>
+          )}
+          </CollapsedDockButton>
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * The editor's right-hand cell: the crew's member inspector and agent config
+ * facet, which take a real grid track, and the node inspector, which floats
+ * over the canvas at `INSPECTOR_WIDTH_CLASS`. Exactly one of them occupies it
+ * at a time — `sidePanelOccupant` decides, and it is extracted so that gating
+ * is unit testable without mounting React Flow.
+ *
+ * E7 took the chat panels out of this cell entirely; they are `EditorChatDock`
+ * on the opposite edge now. What went with them is the "select a step"
+ * placeholder: the cell is no longer reserved, so with nothing selected there
+ * is nothing here and the canvas runs to the right edge of the editor.
+ *
+ * Closing the step panel collapses it to zero width instead of unmounting it,
+ * so a half-typed field, an open ƒx toggle and the scroll position all survive
+ * a look at the canvas — and the canvas takes the width back on the way out.
+ */
+export function EditorSidePanel({
+  overlayHost,
+  inboundSources,
+  showCrewChat,
+  proposedEdit,
+  composerBusy,
   flowId,
-  chatFocusSignal,
   selected,
   selectedId,
   selectedMember,
@@ -552,6 +927,12 @@ export function EditorSidePanel({
   memberFocus,
   onRunFrom,
   runPending,
+  stepOrderIds,
+  onSelectStep,
+  otherRunningStep,
+  onStopAndRun,
+  downstreamCount,
+  onRunScopeHover,
   onSettingsChange,
   onNoteInput,
   onNoteCommit,
@@ -560,26 +941,17 @@ export function EditorSidePanel({
   onDeleteNode,
   onRenameNode,
   nodeIds,
-  publishedVersion,
   reopenSignal,
-  dockOpen = true,
-  onToggleDock,
   onPanelOpenChange,
+  onInspectorWidthChange,
 }: EditorSidePanelProps) {
-  const tabbed = showCrewChat && showComposer;
-  const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
-  /** The badge on T4.4's collapsed strip — Composer when that is what hides
-   *  behind the dock, generic panel chrome otherwise (crew Test chat). */
-  const collapsedBrand =
-    showComposer && (!tabbed || panelTab === 'build') ? ('composer' as const) : undefined;
   const occupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
     selectedMember: Boolean(selectedMember),
     selectedNode: Boolean(selected),
-    showCrewChat,
-    showComposer: Boolean(showComposer),
   });
   const stepPanel = isStepInspector(occupant);
+  const inspectorResize = useInspectorWidth(onInspectorWidthChange);
   // T1.1: closing the panel is not deselecting. The step stays lit on the
   // canvas — you closed the panel to *look at* the workflow around the step you
   // are configuring, and losing the selection would take the readthrough strip
@@ -610,36 +982,6 @@ export function EditorSidePanel({
     onPanelOpenChange?.(stepPanel && inspectorOpen);
   }, [stepPanel, inspectorOpen, onPanelOpenChange]);
 
-  // The header's "Test chat" control names the Test panel, so it has to reach
-  // it: focusing an input inside a CSS-hidden tab would otherwise do nothing
-  // visible and look like a dead button.
-  const lastFocusSignal = useRef(chatFocusSignal);
-  useEffect(() => {
-    if (chatFocusSignal === lastFocusSignal.current) return;
-    lastFocusSignal.current = chatFocusSignal;
-    setPanelTab('test');
-  }, [chatFocusSignal]);
-
-  const composer = showComposer && (
-    <ComposerChatPanel
-      flowId={flowId}
-      flowType={flowType}
-      getDraft={getDraft ?? (() => null)}
-      selectedId={selectedId}
-      onApplyEdit={onComposerApply ?? (() => {})}
-      onTurnActive={onComposerTurnActive}
-      onSelectNode={onComposerSelectNode}
-      onUndo={onComposerUndo}
-      canUndo={composerCanUndo}
-    />
-  );
-  const crewChat = showCrewChat && (
-    <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} publishedVersion={publishedVersion} />
-  );
-
-  // One inspector, rendered either as the step panel (a step is selected) or as
-  // the placeholder — the props are identical, and building it twice is how the
-  // two drift apart.
   const inspector = (
     <ParamPanel
       readOnly={composerBusy}
@@ -668,76 +1010,28 @@ export function EditorSidePanel({
       onDelete={onDeleteNode}
       onRename={onRenameNode}
       nodeIds={nodeIds}
+      stepOrderIds={stepOrderIds}
+      onSelectStep={onSelectStep}
+      otherRunningStep={otherRunningStep}
+      onStopAndRun={onStopAndRun}
+      downstreamCount={downstreamCount}
+      onRunScopeHover={onRunScopeHover}
+      proposedEdit={proposedEdit}
       onClose={stepPanel ? () => setInspectorOpen(false) : undefined}
+      inboundSources={inboundSources}
+      overlayHost={overlayHost}
     />
   );
 
-  // A selected member owns the panel cell: its inspector edits the lead's
-  // `params.members`, pre-empting the node inspector. The chat panels stay
-  // mounted (CSS-hidden) either way, so selecting a member never resets their
-  // conversation/SSE state. `configFacet` pre-empts everything the same way —
-  // issues-manual #4: it used to open as a fixed-overlay `SlidePanel` covering
-  // the whole editor (including this cell's own test chat); now it is just
-  // another occupant of this shared cell, so the swap is the same CSS-hidden
-  // trick as every other panel here, and closing it returns you to whatever
-  // this cell was already showing.
-  /* The three chat arrangements are mutually exclusive by construction
-     (`tabbed` is exactly "both"), so they are one cell with one occupant — and
-     one place for T4.4's collapse affordance rather than three. */
-  const chatCell = tabbed ? (
-    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
-      <div
-        role="tablist"
-        aria-label="Crew editor"
-        className="flex items-center gap-1 border-b border-l border-line bg-surface px-2.5 py-1.5"
-      >
-        <PanelTabButton active={panelTab === 'build'} onClick={() => setPanelTab('build')}>
-          Build
-        </PanelTabButton>
-        <PanelTabButton active={panelTab === 'test'} onClick={() => setPanelTab('test')}>
-          Test
-        </PanelTabButton>
-      </div>
-      {/* Both panels keep their row; only `display` moves, so neither
-          unmounts on a tab switch. */}
-      <div className={cn('row-start-2 min-h-0', panelTab !== 'build' && 'hidden')}>{composer}</div>
-      <div className={cn('row-start-2 min-h-0', panelTab !== 'test' && 'hidden')}>{crewChat}</div>
-    </div>
-  ) : showCrewChat ? (
-    crewChat
-  ) : showComposer ? (
-    composer
-  ) : null;
-
+  // A selected member owns this cell: its inspector edits the lead's
+  // `params.members`, pre-empting the node inspector. `configFacet` pre-empts
+  // everything the same way — issues-manual #4: it used to open as a
+  // fixed-overlay `SlidePanel` covering the whole editor; now it is just another
+  // occupant of this cell, and closing it returns you to whatever the cell was
+  // already showing. Neither of them touches the Composer any more: that is a
+  // dock on the far edge of the grid, and it stays put through all of this.
   return (
     <>
-      {/* §20.3 + T4.4: mounted-hidden while a node is selected *and* while the
-          dock is collapsed — an in-flight turn's EventSource and transcript must
-          survive both the user clicking around the canvas and the user reaching
-          for more room. */}
-      {chatCell && (
-        <div
-          data-testid="editor-dock"
-          data-open={dockOpen || undefined}
-          className={cn(
-            'relative min-h-0',
-            (configFacet || selected || selectedMember || !dockOpen) && 'hidden',
-          )}
-        >
-          {chatCell}
-          {onToggleDock && (
-            <DockHandle open onClick={onToggleDock} />
-          )}
-        </div>
-      )}
-      {/* The collapsed dock: a 40px strip that is still a grid track, so the
-          canvas does not jump by a hair when it opens. A `display:none` panel is
-          not a grid item, so exactly one of these two ever holds the column. */}
-      {chatCell && !dockOpen && !configFacet && !selected && !selectedMember && onToggleDock && (
-        <div className="relative flex min-h-0 flex-col items-center border-l border-line bg-surface pt-3">
-          <DockHandle open={false} onClick={onToggleDock} collapsedBrand={collapsedBrand} />
-        </div>
-      )}
       {configFacet && (
         <AgentConfigDrawer
           agentId={configFacet.agentId}
@@ -756,16 +1050,6 @@ export function EditorSidePanel({
           focusFacet={memberFocus}
           readOnly={composerBusy}
         />
-      )}
-      {/* With the Composer holding the cell, a pipeline no longer needs the
-          "select a step" placeholder — the inspector appears only on selection,
-          which is now true for both flow types. The placeholder that remains
-          (a caller with neither chat panel) stays a docked column: an empty
-          state has nothing to be roomy about. */}
-      {/* Same card, same inset — the placeholder is the panel with nothing in
-          it, not a different surface. */}
-      {occupant === 'node-empty' && (
-        <div className={cn('min-h-0', FLOAT_INSET_CLASS)}>{inspector}</div>
       )}
       {stepPanel && (
         <>
@@ -797,12 +1081,53 @@ export function EditorSidePanel({
             data-testid="inspector-panel"
             data-open={inspectorOpen || undefined}
             className={cn(
-              'pointer-events-none absolute bottom-0 right-0 top-0 z-30 flex min-h-0 overflow-hidden',
-              'transition-[width] duration-short ease-standard',
+              'pointer-events-none absolute right-0 top-0 z-30 flex min-h-0 overflow-hidden',
+              /* C7: not while the grip is held. A 200ms ease on the width is
+                 right for an open and a close, which are one movement to a
+                 known end; under a drag it is 200ms of the panel arriving
+                 where the pointer was, which reads as lag rather than as
+                 motion. Same suppression `CodePane` makes on its own grip. */
+              !inspectorResize.resizing && 'transition-[width] duration-short ease-standard',
               INSPECTOR_DRAWER_CLASS,
               inspectorOpen ? INSPECTOR_WIDTH_CLASS : 'w-0',
             )}
+            /* A1: the panel stops where the run drawer starts. It is positioned
+               against the *editor grid*, not the canvas column, so a plain
+               `bottom-0` runs it down past the drawer and lays the card over
+               the drawer's header — its controls become unclickable the moment
+               a step is selected, which is most of the time. `0px` when there
+               is no drawer, so nothing moves on a flow that has never run.
+               Found in the browser; a unit test would never have caught it,
+               because both elements are correct on their own. */
+            style={{ bottom: 'var(--run-drawer-h, 0px)' }}
           >
+            {/* C7: the grip, over the card's own left edge rather than at the
+                box's — the card is the object being resized, and a handle
+                floating 12px out in the canvas belongs to nothing. 7px of hit
+                area over a 3px rule, which is `CodePane`'s argument unchanged:
+                a 1px drag target is a target you miss.
+
+                Only while the panel is open. Closed, the box is `w-0` and this
+                would be a handle for resizing something that is not on screen
+                — and `overflow-hidden` would clip it to nothing anyway, which
+                is a dead 7px column rather than an honest absence. */}
+            {inspectorOpen && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize the step panel"
+                title="Drag to resize · double-click to reset"
+                data-testid="inspector-grip"
+                onPointerDown={inspectorResize.startResize}
+                onDoubleClick={inspectorResize.reset}
+                className={cn(
+                  'pointer-events-auto absolute inset-y-3 left-[9px] z-10 flex w-[7px] cursor-col-resize items-center justify-center',
+                  'before:block before:h-8 before:w-[3px] before:rounded-full before:bg-line-2',
+                  'hover:before:bg-ink-3',
+                  inspectorResize.resizing && 'before:bg-brand',
+                )}
+              />
+            )}
             {/* The card floats in that box rather than filling it: the inset is
                 what lets the panel read as a thing laid on the canvas instead
                 of a wall built at its edge. */}
@@ -853,6 +1178,10 @@ export interface FlowCanvasProps {
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
+  /** C8: stop the run in flight and run from this step instead — the way out of
+   *  the "another run is in progress" banner. Needs the page, which owns the
+   *  cancel mutation; omit and the banner still explains, it just cannot act. */
+  onStopAndRun?: (nodeId: string) => void;
   /** Fires the whole draft — the header's "Run", reachable from ⌘K so a
    *  build/run loop never needs the mouse. Undefined for a crew, which has no
    *  test run at all (the backend 409s); the command is then absent, not
@@ -898,6 +1227,7 @@ function FlowCanvasInner({
   run,
   onRunFrom,
   runPending,
+  onStopAndRun,
   onTestRun,
   focusNodeId,
   publishedVersion,
@@ -1088,6 +1418,170 @@ function FlowCanvasInner({
     [nodes, setNodes],
   );
 
+  /* E6's `selection` escape layer: deselect, which closes the inspector with
+     it. Both halves are cleared here rather than left to `onSelectionChange`,
+     because a member node's selection never reaches React Flow at all
+     (`handleNodesChange` owns it) — clearing only the flags would leave the
+     inspector open on a member nothing on the canvas still calls selected.
+
+     Returns whether there was a selection to clear, so a press with nothing
+     selected falls through to the next layer rather than being swallowed. */
+  /* ---- B1/B2: a turn proposes, the canvas draws it, the user decides ----- */
+
+  /* The turn's product, held instead of applied. Only ever one: a second turn
+     supersedes the first (the panel marks the old card discarded), because two
+     proposals drawn over one graph is two futures on one canvas. */
+  const [proposal, setProposal] = useState<FlowDefinition | null>(null);
+  /* The steps the proposal the user *just approved* added — carried for the
+     rest of the turn as a `✦ Added` tag and a green ring, so the thing you
+     approved and the thing that landed can be seen to be the same thing. */
+  const [appliedNodes, setAppliedNodes] = useState<ReadonlySet<string>>(EMPTY_IDS);
+  /* B2: the steps a hovered change row names. Declared up here rather than
+     beside the run-scope dim it shares an effect with, because `displayNodes`
+     reads it and hook order is call order. */
+  const [changeScope, setChangeScope] = useState<ReadonlySet<string> | null>(null);
+
+  const onComposerPropose = useCallback((definition: FlowDefinition) => {
+    // The previous turn's applause stops when the next turn speaks.
+    setAppliedNodes(EMPTY_IDS);
+    setProposal(definition);
+  }, []);
+
+  const onComposerDiscardProposal = useCallback(() => {
+    setProposal(null);
+    setChangeScope(null);
+  }, []);
+
+  /* Apply is the *first* moment the document changes. It goes through the same
+     `onComposerApply` a turn used to reach directly, so the whole proposal is
+     still exactly one history entry and ⌘Z is still the way back. */
+  const onComposerApplyProposal = useCallback(
+    (definition: FlowDefinition) => {
+      const existing = new Set(nodes.map((node) => node.id));
+      setAppliedNodes(
+        new Set(definition.nodes.filter((node) => !existing.has(node.id)).map((node) => node.id)),
+      );
+      setProposal(null);
+      setChangeScope(null);
+      onComposerApply(definition);
+    },
+    [nodes, onComposerApply],
+  );
+
+  /* A change row says "HTTP Request", not `tamtree.http_request`. The manifests
+     live here, so the name does too — `proposal.ts` stays free of them and
+     falls back to a de-slugged type when one has not loaded. */
+  const typeName = useCallback(
+    (type: string) => manifests.get(type)?.display_name,
+    [manifests],
+  );
+
+  const onComposerHighlight = useCallback((nodeIds: readonly string[] | null) => {
+    setChangeScope(nodeIds && nodeIds.length > 0 ? new Set(nodeIds) : null);
+  }, []);
+
+  /* A change row was clicked. A row about a step that exists selects it — the
+     inspector is where the user finishes the job, and B2's before/after card is
+     waiting there. A row about a ghost has no inspector to open (the document
+     has never heard of that step), so it frames it instead: seeing where the
+     new step would sit is the whole of what can be said about it yet. */
+  const onComposerGoToChange = useCallback(
+    (nodeIds: readonly string[], ghost: boolean) => {
+      const frame = () => {
+        if (nodeIds.length === 0) return;
+        void fitView({ nodes: nodeIds.map((id) => ({ id })), ...FOCUS_VIEW_OPTIONS });
+      };
+      if (ghost) {
+        frame();
+        return;
+      }
+      const target = nodeIds.find((id) => nodes.some((node) => node.id === id));
+      if (!target) {
+        frame();
+        return;
+      }
+      selectNodeById(target);
+      void fitView({ nodes: [{ id: target }], ...FOCUS_VIEW_OPTIONS });
+    },
+    [nodes, selectNodeById, fitView],
+  );
+
+  /* What the proposal does to the graph *as it stands now* — recomputed on
+     every edit under it, so a ghost never outlives the step it was about. */
+  const proposalView = useMemo(
+    () =>
+      proposal
+        ? proposalOverlay(
+            nodes.map((node) => node.data.instance),
+            graphToConnections(edges),
+            proposal,
+            /* Flow settings and variables are not on the canvas, so they come
+               from the definition rather than from the graph — but they still
+               count, or the bar and the card disagree. */
+            { settings: definition.settings, variables: definition.variables },
+          )
+        : null,
+    [proposal, nodes, edges, definition.settings, definition.variables],
+  );
+
+  /* The number in the bar, and the number in the card, from one overlay — a
+     canvas claiming "2 changes" beside a list of three is the exact failure
+     `compareGraphs` exists to prevent. */
+  const proposalChangeCount = proposalView ? overlayChangeCount(proposalView) : 0;
+
+  /* The ghosts as React Flow sees them. Built by the same `flowToGraph` the
+     real canvas is built by — a second converter is how the ghost and the tile
+     it becomes on Apply would drift — then locked down: out of `nodes` state
+     entirely, so `graphToFlow` never sees one and a proposal can never be
+     saved by accident, and undraggable/unselectable/undeletable, so none of
+     the canvas's verbs can reach a step that is not there. */
+  const ghostGraph = useMemo(() => {
+    if (!proposalView || proposalView.ghostNodes.length === 0) {
+      return { nodes: [] as CanvasNode[], edges: [] as Edge[] };
+    }
+    const graph = flowToGraph(
+      {
+        ...(proposal as FlowDefinition),
+        nodes: proposalView.ghostNodes,
+        connections: proposalView.ghostEdges,
+      },
+      manifests,
+    );
+    return {
+      nodes: graph.nodes.map((node) => ({
+        ...node,
+        draggable: false,
+        selectable: false,
+        deletable: false,
+        focusable: false,
+        /* React Flow keeps no measurement for a node that is not in its own
+           state — the crew-member projection feeds one back from a
+           ResizeObserver for exactly this reason, and a node with no size
+           renders `visibility: hidden` forever. A tile does not need
+           observing: `TILE_SIZE` is its geometry in every state, by
+           construction (`tiles.ts`). */
+        measured: { width: TILE_SIZE, height: TILE_SIZE },
+        data: { ...node.data, proposed: 'added' as const },
+      })),
+      edges: graph.edges.map((edge) => ({
+        ...edge,
+        selectable: false,
+        deletable: false,
+        data: { ...edge.data, proposed: 'added' as const },
+      })),
+    };
+  }, [proposalView, proposal, manifests]);
+
+  const clearSelection = useCallback(() => {
+    if (!selectedId && selectedIds.length === 0) return false;
+    setNodes((current) =>
+      current.map((node) => (node.selected ? { ...node, selected: false } : node)),
+    );
+    setSelectedId(null);
+    setSelectedIds([]);
+    return true;
+  }, [selectedId, selectedIds.length, setNodes]);
+
   /* ---- the canvas moves with the drawer -------------------------------- */
 
   /* The panel is a column, so opening it takes ~40% of the canvas's width away
@@ -1122,6 +1616,17 @@ function FlowCanvasInner({
      opens — so stepping from one step to the next reframes each of them but
      still returns you to where you started, not to the step before. */
   const [panelOpen, setPanelOpen] = useState(false);
+  /** C7: the width the panel has been dragged to, or `null` for "never
+   *  dragged" — the viewport clamp in `tokens.css`, which is the default and
+   *  is deliberately not copied here. Reported up by the panel because the
+   *  grid is what publishes it (see `--inspector-w` below) and what frames the
+   *  step against it. A ref alongside the state so the framing effect can read
+   *  the current width without re-running every time the grip moves a pixel:
+   *  a drag is not a reason to re-frame the canvas, and the fit only ever asks
+   *  on a selection change. */
+  const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
+  const inspectorWidthRef = useRef(inspectorWidth);
+  inspectorWidthRef.current = inspectorWidth;
   const lastMove = useRef<{ id: string | null; open: boolean }>({ id: null, open: false });
   /** Where the canvas was before the panel took it over, or null while no panel
    *  visit is in progress. */
@@ -1148,7 +1653,10 @@ function FlowCanvasInner({
       /* The canvas column once the drawer has settled: its left edge does not
          move, and its right edge lands where the panel begins. */
       const box = el.getBoundingClientRect();
-      const width = grid.getBoundingClientRect().right - inspectorWidthPx(window.innerWidth) - box.left;
+      const width =
+        grid.getBoundingClientRect().right -
+        inspectorWidthPx(window.innerWidth, inspectorWidthRef.current) -
+        box.left;
       void setViewport(
         getViewportForBounds(
           bounds,
@@ -1208,6 +1716,19 @@ function FlowCanvasInner({
     void setViewport(restoreViewport);
   }, [restoreViewport, nodes.length, setViewport]);
 
+  /* A1: the run drawer's mode and height. Owned here, not by the drawer, because
+     the drawer has two mount points — a row of the canvas column when docked,
+     an overlay of the whole editor grid when expanded — and a component that
+     moves between them unmounts on the way. See `useRunDrawer`. Declared above
+     the key handlers because the escape chain below reads it. */
+  const runDrawer = useRunDrawer();
+
+  /* C3: the mount point full-editor overlays portal into — see
+     `EditorSidePanelProps.overlayHost`. State rather than a ref, because the
+     host has to be a *rendered* value and a ref's `.current` is still null on
+     the render that would pass it down. */
+  const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null);
+
   /* Undo/redo keys are bound at the document while the canvas is mounted, not on
      the wrapper div: a wrapper listener only fires once focus already sits on a
      focusable descendant, so a palette-click-only session (focus stays on the
@@ -1215,12 +1736,6 @@ function FlowCanvasInner({
      still excludes text-input contexts (PillInput / CodeMirror own their undo). */
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      /* Escape closes the right-click menu wherever focus is — a menu that
-         only a click can dismiss is a trap for keyboard users. */
-      if (event.key === 'Escape') {
-        setMenuAt(null);
-        return;
-      }
       if (!(event.metaKey || event.ctrlKey)) return;
       if (isEditableTarget(event.target)) return;
       const key = event.key.toLowerCase();
@@ -1246,6 +1761,25 @@ function FlowCanvasInner({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [undo, redo, toggleDock, onToggleFocusMode]);
+
+  /* E6: the one Esc rule, and the canvas's three layers of it. The order itself
+     lives in `keyboard.ts` — this is only the list of what the canvas can
+     dismiss, which is the half a component is entitled to know.
+
+     Each handler is its own liveness test, so a press falls through a layer
+     that has nothing to show. That fall-through is the fix: `collapseOverlay`
+     has always reported whether it did anything, and the handler this replaces
+     threw the answer away and returned regardless — so `Esc` on a docked drawer
+     dismissed nothing at all, and the selection had no keyboard route out. */
+  useEscapeChain({
+    menu: () => {
+      if (!menuAt) return false;
+      setMenuAt(null);
+      return true;
+    },
+    'expanded-drawer': runDrawer.collapseOverlay,
+    selection: clearSelection,
+  });
 
   /* Space arms panning — mirrored onto the wrapper as `data-pan-armed` purely
      so CSS can show the `grab` cursor (index.css). React Flow does the panning
@@ -1348,18 +1882,26 @@ function FlowCanvasInner({
         // rather than in its own effect because it always changes in lockstep
         // with `status` (both come off the same `state`).
         const startedAt = state?.startedAt;
+        // A7: the stream carrying this run has stopped delivering. The tile
+        // keeps what it knows and stops animating it — see `TamtreeNodeData`.
+        const runStale = run?.connection === 'lost' || undefined;
         if (
           node.data.runStatus === status &&
           node.data.runError === runError &&
           node.data.runId === runId &&
-          node.data.startedAt === startedAt
+          node.data.startedAt === startedAt &&
+          node.data.runStale === runStale
         ) {
           return node;
         }
-        return { ...node, data: { ...node.data, runStatus: status, runError, runId, startedAt } };
+        return {
+          ...node,
+          data: { ...node.data, runStatus: status, runError, runId, startedAt, runStale },
+        };
       }),
     );
   }, [run, setNodes]);
+
 
   /* P12.2 TR10e: registered-trigger health → the dot on trigger nodes. Polled
      on a 30 s interval and on window focus — fires are minutes apart at best
@@ -1408,6 +1950,84 @@ function FlowCanvasInner({
     enabled: Boolean(latestRunId),
     staleTime: 5 * 60_000,
   });
+
+  /* A3–A5: the run the drawer is showing, and everything the tree knows about
+     it. The live run when this session started one; otherwise the flow's last
+     one, so re-opening an editor still answers "what did this do last time"
+     instead of hiding the run that produced the telemetry on every tile.
+
+     `selectedId` / `selectNodeById` are handed in rather than mirrored: there
+     is exactly one selection in this editor, and the tree reads and writes the
+     canvas's own (A5). Owned here for the same reason `useRunDrawer` is — the
+     drawer unmounts when it moves between its two mount points. */
+  const drawerRunId = run?.runId ?? latestRunId;
+  const canvasNodeIds = useMemo(() => definition.nodes.map((node) => node.id), [definition.nodes]);
+  const runTree = useRunTree({
+    runId: drawerRunId,
+    live: run,
+    canvasNodeIds,
+    selectedId,
+    onSelectStep: selectNodeById,
+    runLabel: drawerRunId ? `Run ${shortRunId(drawerRunId)}` : 'Run',
+    /* A7: whether the run has ended, from the run *record* rather than rolled
+       up from its rows. A run killed mid-step leaves that step's row open
+       forever, so asking the rows would be asking the stuck row whether it is
+       stuck — see `settleRunningRows`. The live stream answers when there is
+       one; otherwise the run listing's own status does. */
+    finished: run
+      ? run.status !== 'running'
+      : latestRun.data?.items[0]?.status !== 'running',
+  });
+
+  /* E1/E2: one derivation, one pass, feeding both the tiles and the edges
+     (`run-graph.ts` owns the rules). Two things changed here.
+
+     The rules moved out of `edge-run-state.ts` because deciding an edge is
+     `skipped` rather than `blocked` needs the whole graph, not two endpoints —
+     and because the tiles were inferring the same thing separately, which is
+     how the edges and the tiles came to disagree about one run.
+
+     The *input* moved too: from the live SSE stream to `runTree.canvasFacts`,
+     which is built from the run's own rows. That is what makes a reloaded
+     editor still colour its canvas — the stream only exists for a run this
+     session started, so before this, refreshing on a finished run left every
+     tile idle beneath a drawer that was showing the same run in full. */
+  const runGraphState = useMemo(
+    () =>
+      runGraph({
+        // The canvas's own ids and edges, not the definition's: these are the
+        // ids `displayEdges` and the tiles are keyed by, and a graph keyed
+        // differently from what reads it is a lookup that silently returns
+        // nothing.
+        nodeIds: canvasNodeIds,
+        edges: edges.map((edge) => ({
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: edge.sourceHandle,
+        })),
+        facts: runTree.canvasFacts,
+        inFlight: run?.status === 'running',
+      }),
+    [canvasNodeIds, edges, runTree.canvasFacts, run?.status],
+  );
+
+  /* The graph's verdict → the tile's border and badge. Its own effect rather
+     than folded into the live-status one above, because the two have different
+     lifetimes: that one is the SSE stream (present only during a run this
+     session started), this one is derived from the run's rows and is what a
+     reloaded editor has. Merging them would make the tile's drawn state depend
+     on a stream that may never arrive. */
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const runState = runGraphState.nodes[node.id] ?? 'idle';
+        return node.data.runState === runState
+          ? node
+          : { ...node, data: { ...node.data, runState } };
+      }),
+    );
+  }, [runGraphState, setNodes]);
 
   /* A live run's terminal transition (this session's `run` prop, from the SSE
      reducer) invalidates the "latest run" read, so the pill picks up the run
@@ -1895,6 +2515,56 @@ function FlowCanvasInner({
     [selectNodeById, fitView, getViewport],
   );
 
+  /* E3 — Follow run.
+
+     The state is here rather than in `CanvasFurniture` for one reason: turning
+     it *off* is the important half, and only the canvas hears the gesture that
+     does it. React Flow reports a user pan or zoom through `onMoveStart` with
+     the source event attached, and its own programmatic transitions — every
+     `fitView` in this file, including the one following does — report `null`.
+     That is the whole test: a canvas that yanks itself back under the cursor is
+     worse than one that never moved, and the moment someone drags the graph
+     they have said where they want to be looking. */
+  const [followRun, setFollowRun] = useState(true);
+
+  /* The step to keep framed: the graph's verdict, not the stream's, so it is
+     the same "running" the tile is drawing. At most one step runs at a time
+     today; if that ever stops being true, following the first is still a
+     defensible answer and following none is not. */
+  const runningId = useMemo(
+    () => canvasNodeIds.find((id) => runGraphState.nodes[id] === 'running') ?? null,
+    [canvasNodeIds, runGraphState],
+  );
+
+  /* …but only while a run is in flight. Panning around a canvas is what
+     building one *is*, and a rule that switched follow off on any pan would
+     leave it off for the run you press Run for ten minutes later, silently,
+     having never once moved the viewport on you.
+
+     In flight, not "a step is running this instant": a run spends real time
+     between steps — waiting on a timer, on a queue, on an approval — and a pan
+     in one of those gaps means exactly what a pan mid-step means. Tying it to
+     the frontier would make the rule fire or not depending on where the run
+     happened to be when the hand moved. */
+  const runInFlight = run?.status === 'running';
+  const inFlightRef = useRef(runInFlight);
+  inFlightRef.current = runInFlight;
+  const onMoveStart = useCallback<OnMoveStart>((event) => {
+    if (event && inFlightRef.current) setFollowRun(false);
+  }, []);
+
+  /* E3 — ⚑. The drawer answers "what failed" and the canvas answers "where",
+     so this fires both: the tree focuses the row that actually threw (which may
+     be inside a sub-flow, where the canvas has nothing to select) and the canvas
+     pans to the outermost tile standing in for it. A collapsed drawer opens on
+     the way — jumping to a failure and hiding the one surface that can describe
+     it would answer half the question. */
+  const jumpToFailure = useCallback(() => {
+    const stepId = runTree.revealFailure();
+    if (runDrawer.mode === 'collapsed') runDrawer.setMode('docked');
+    if (stepId) jumpToNode(stepId);
+  }, [runTree, runDrawer, jumpToNode]);
+
   /* What ⌘K can do right now. Built here because only the canvas knows: a crew
      has no test run, a run already in flight can't start another, and the list
      of steps is the graph. `disabledReason` rather than omission wherever the
@@ -2013,6 +2683,35 @@ function FlowCanvasInner({
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [pickerOpen, insertTarget, paletteOpen, composerBusy]);
+
+  /* A1 gives the run view the whole window; **D4** (answered 2026-08-17) decides
+     which key does it.
+
+     It shipped as a bare `F`, which — like `/` above and unlike ⌘K — stood
+     aside for text input, correctly: an `f` typed into a param field is an `f`.
+     What the browser pass found is that selecting a step *autofocuses* the
+     inspector's first textarea, so the keyboard route to expand was dead in
+     exactly the state you most want it: you have clicked the step you are
+     debugging, and now the only way to see its run in full is the mouse.
+
+     ⌘⇧F / Ctrl+⇧F survives text input, so the shortcut works where it is needed.
+     Autofocus stays — it is what makes the panel typeable straight after a
+     click, and losing that to win a keystroke is the wrong trade. `⇧` is in
+     there because ⌘F is Find in every browser.
+
+     E6 owns the vocabulary this now joins (⌘E code workspace, ⌘\ Composer
+     rail); until it lands, this is the first member of it. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'f' && event.key !== 'F') return;
+      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
+      if (pickerOpen || insertTarget || paletteOpen) return;
+      event.preventDefault();
+      runDrawer.toggleExpand();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [pickerOpen, insertTarget, paletteOpen, runDrawer]);
 
   /* The prompt has done its job the moment the step is wired to anything, and
      it must not outlive the step itself (undo of the splice). Watching the
@@ -2345,9 +3044,40 @@ function FlowCanvasInner({
             } as SubflowGroupNodeType;
           });
 
-    if (memberGraph.nodes.length === 0 && subflowGraph.nodes.length === 0) return withFrames;
+    /* B1: what a pending proposal — or the one just applied — says about each
+       real tile. Display-only, like the ghosts below: writing a mark that lives
+       for one decision into `nodes` state would put it on the path every save
+       runs through. */
+    const marked =
+      proposalView || appliedNodes.size > 0
+        ? withFrames.map((node): DisplayNode => {
+            const mark =
+              proposalView?.nodes.get(node.id) ??
+              (appliedNodes.has(node.id) ? ('applied' as const) : undefined);
+            /* The cast is the same one the frame swap above needs: TypeScript
+               will not distribute a spread across a union of node types, and
+               every member of that union carries `data`. */
+            return mark ? ({ ...node, data: { ...node.data, proposed: mark } } as DisplayNode) : node;
+          })
+        : withFrames;
+
+    if (
+      memberGraph.nodes.length === 0 &&
+      subflowGraph.nodes.length === 0 &&
+      ghostGraph.nodes.length === 0
+    ) {
+      return marked;
+    }
     return [
-      ...withFrames,
+      ...marked,
+      /* B2: a ghost is out of `nodes` state, so the effect that dims everything
+         a hovered change row does *not* name never reaches it. Same set, applied
+         here. */
+      ...ghostGraph.nodes.map((node) =>
+        changeScope && !changeScope.has(node.id)
+          ? { ...node, data: { ...node.data, outOfScope: true } }
+          : node,
+      ),
       ...subflowGraph.nodes.map((node) => {
         const dims = memberDims[node.id];
         return dims ? { ...node, measured: dims } : node;
@@ -2364,10 +3094,19 @@ function FlowCanvasInner({
         };
       }),
     ];
-  }, [nodes, memberGraph, selectedId, memberDims, subflowGraph, expandedSteps, toggleExpanded]);
-  /* Edge run state is decided once, here, from the same `RunProgress` the tiles
-     read (`edge-run-state.ts` owns the rules). Deriving it inside `DataEdge`
-     would let the edges and the tiles tell different stories about one run. */
+  }, [
+    nodes,
+    memberGraph,
+    selectedId,
+    memberDims,
+    subflowGraph,
+    expandedSteps,
+    toggleExpanded,
+    proposalView,
+    appliedNodes,
+    ghostGraph,
+    changeScope,
+  ]);
   const displayEdges = useMemo(() => {
     /* One pass over the nodes rather than a `find` per edge end: this memo
        re-runs on every frame of a node drag (it depends on `nodes` for the
@@ -2379,7 +3118,7 @@ function FlowCanvasInner({
         ?.[side].find((port) => port.name === handleName(handle, side === 'inputs' ? 'in-' : 'out-'))
         ?.type;
     const decorated = edges.map((edge) => {
-      const runState = edgeRunState(edge, run?.nodes);
+      const { state: runState, count } = runGraphState.edges[edge.id] ?? { state: 'idle' as const };
       const portLabel = edgePortLabel(edge.sourceHandle);
       /* Whether a step can be spliced in here. Decided from the *port types*
          at both ends, so an Agent's `ai_model` attachment never offers one —
@@ -2393,19 +3132,34 @@ function FlowCanvasInner({
           typeOf(edge.target, edge.targetHandle, 'inputs'),
         );
       const data = edge.data as
-        | { runState?: string; portLabel?: string; insertable?: boolean }
+        | {
+            runState?: string;
+            portLabel?: string;
+            insertable?: boolean;
+            count?: number;
+            proposed?: string;
+          }
         | undefined;
+      /* B1: what a pending proposal would do to this connection, marked on the
+         real edge — an edge the proposal removes is still on the canvas until
+         Apply, and dashing it red is the only way to say so. */
+      const proposed = proposalView?.edges.get(edge.id);
       if (
         data?.runState === runState &&
         data?.portLabel === portLabel &&
-        data?.insertable === insertable
+        data?.insertable === insertable &&
+        data?.count === count &&
+        data?.proposed === proposed
       ) {
         return edge;
       }
-      return { ...edge, data: { ...edge.data, runState, portLabel, insertable } };
+      return {
+        ...edge,
+        data: { ...edge.data, runState, portLabel, insertable, count, proposed },
+      };
     });
-    return [...decorated, ...memberGraph.edges, ...subflowGraph.edges];
-  }, [edges, nodes, memberGraph, subflowGraph, run, composerBusy]);
+    return [...decorated, ...ghostGraph.edges, ...memberGraph.edges, ...subflowGraph.edges];
+  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy, proposalView, ghostGraph]);
   const selectedMember = useMemo(
     () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
     [memberGraph, selectedId],
@@ -2451,15 +3205,11 @@ function FlowCanvasInner({
      section of the app rather than a card on the workflow. Same helper the
      panel itself reads, so the two can never disagree about who holds the
      cell. */
-  const inspectorFloating = isStepInspector(
-    sidePanelOccupant({
-      configFacet: Boolean(configFacet),
-      selectedMember: Boolean(selectedMember),
-      selectedNode: Boolean(selected),
-      showCrewChat,
-      showComposer: true,
-    }),
-  );
+  const rightOccupant = sidePanelOccupant({
+    configFacet: Boolean(configFacet),
+    selectedMember: Boolean(selectedMember),
+    selectedNode: Boolean(selected),
+  });
   /* Clicking a step that is already selected changes no prop the panel could
      notice, and that click has to be able to bring a closed panel back. */
   const [inspectorReopen, setInspectorReopen] = useState(0);
@@ -2552,6 +3302,17 @@ function FlowCanvasInner({
     pendingCommit.current = true;
   }, [setNodes, composerBusy]);
 
+  /* C6: what is wired into each of the selected step's *inputs*, port and all.
+     `upstreamSteps` below cannot answer this — it is every ancestor, flattened,
+     with the port thrown away — and "which branch is on `secondary`" is the
+     first question asked of a Merge that produced half what was expected. */
+  const inboundSources = useMemo(() => {
+    if (!selected) return [];
+    return edges
+      .filter((edge) => edge.target === selected.id)
+      .map((edge) => ({ port: handleName(edge.targetHandle, 'in-'), from: edge.source }));
+  }, [selected, edges]);
+
   /* Steps feeding the selected node — the "Insert data" source and the
      expression hints. `upstreamNames` stays derived from it for the code hint.
      Every ancestor, nearest first, not just the direct input: see
@@ -2582,6 +3343,88 @@ function FlowCanvasInner({
   /** T1.3: the names already taken, so the rename box can refuse a clash in the
    *  panel rather than at save time. */
   const nodeIdList = useMemo(() => nodes.map((node) => node.id), [nodes]);
+
+  /* C8 — the inspector's `◂` / `▸` walk the flow in **execution** order, not
+     the order tiles were dropped on the canvas. `stepOrder` is a topological
+     sort that degrades to the given order on a cycle; see `step-order.ts`. */
+  const stepOrderIds = useMemo(() => stepOrder(nodeIdList, edges), [nodeIdList, edges]);
+
+  /* B3 — the same walk, named, for the Composer's context chips.
+
+     **A step's name in this editor is its id.** Renaming rewrites the id and
+     every reference to it (`onRenameNode`), and `params.name` is not declared
+     by most manifests at all — so a chip built from the type's display name
+     would put three chips reading "HTTP Request" on a flow with three of them.
+     The chips therefore say what C8's `◂ parity` nav and the tile say, with
+     the type underneath in the picker, where it is what tells two steps
+     somebody called `check_1` and `check_2` apart.
+
+     (`proposal.ts` labels a change row by `params.name` falling back to the
+     type instead. That is the right rule *there*: a change row is often about
+     a step the canvas does not have yet, whose id means nothing yet.) */
+  const contextSteps = useMemo(() => {
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    return stepOrderIds.flatMap((id) => {
+      const type = byId.get(id)?.data.instance.type;
+      if (!type) return [];
+      return [{ id, label: id, typeLabel: manifests.get(type)?.display_name ?? type }];
+    });
+  }, [stepOrderIds, nodes, manifests]);
+
+  /* C8 — the step a run is executing, when it is *not* the selected one. This
+     is the banner nobody plans for and everybody hits: you select a step, press
+     Run, and nothing happens because something else is already running. */
+  const otherRunningStep = useMemo(() => {
+    if (!run || run.status !== 'running') return null;
+    const running = Object.entries(run.nodes).find(([, state]) => state.status === 'running');
+    if (!running) return null;
+    return running[0] === selectedId ? null : running[0];
+  }, [run, selectedId]);
+
+  /* C5 — how many steps a "Run from here" would re-run after this one.
+     `downstreamOf` includes the root, and the count is about what follows, so
+     the root comes back off. Reused rather than re-walked: the splice logic
+     already owns "everything after this node, cycles terminating". */
+  const downstreamCount = useMemo(() => {
+    if (!selectedId) return undefined;
+    return Math.max(0, downstreamOf(selectedId, edges, new Set<string>()).size - 1);
+  }, [selectedId, edges]);
+
+  /* C5 — hovering Run from here dims everything the run would not touch. The
+     set is computed on hover rather than kept live: it is only ever read while
+     a pointer rests on one button, and recomputing a graph walk on every edge
+     change to serve a hover nobody is performing is work for nothing. */
+  const [runScope, setRunScope] = useState<ReadonlySet<string> | null>(null);
+  const onRunScopeHover = useCallback(
+    (active: boolean) => {
+      if (!active || !selectedId) {
+        setRunScope(null);
+        return;
+      }
+      setRunScope(downstreamOf(selectedId, edges, new Set<string>()));
+    },
+    [selectedId, edges],
+  );
+
+  /* The dim itself. Its own effect rather than a branch of the run-progress one
+     above, because that effect is declared earlier than `runScope` is — hook
+     order is call order, and reaching backwards for state that has not been
+     declared yet is not something React lets you do quietly. */
+  /* B2 joins this effect rather than adding a second dim: hovering a change row
+     asks the same question C5's Run-scope hover does — "which steps is this
+     about?" — and two mechanisms writing `outOfScope` would fight over any
+     frame in which both are set. `runScope` wins, because it is the one whose
+     button the pointer is physically resting on. */
+  useEffect(() => {
+    const scope = runScope ?? changeScope;
+    setNodes((current) =>
+      current.map((node) => {
+        const outOfScope = scope != null && !scope.has(node.id) ? true : undefined;
+        if (node.data.outOfScope === outOfScope) return node;
+        return { ...node, data: { ...node.data, outOfScope } };
+      }),
+    );
+  }, [runScope, changeScope, setNodes]);
 
   /* Live draft update for a param — mutates the selected node's params and
      re-emits (autosave stays keystroke-responsive). Whether this becomes its
@@ -2977,6 +3820,68 @@ function FlowCanvasInner({
     [definition.flow_type, selectedIds, selectNodeById],
   );
 
+  /* A1: the run drawer, built once and mounted in one of two places — a row at
+     the foot of the canvas column, or an overlay of the whole editor grid when
+     expanded (which is how it covers the side panel too). One element, two
+     mount points; its state lives in `useRunDrawer` precisely because moving
+     between them unmounts it.
+
+     Only while there is a run to show — this session's, or the flow's last one
+     (A3). A flow that has never run has nothing for this to show, and a
+     permanent empty drawer would take a slice of every canvas to say so; the
+     plan's one-line idle drawer is that slice, and the toolbar's Run is already
+     the affordance it would advertise. A *previous* run is different: the tiles
+     already carry its telemetry, and hiding the run behind a reload was the gap
+     worth closing. */
+  const runDrawerElement = drawerRunId ? (
+    <RunDrawer
+      mode={runDrawer.mode}
+      height={runDrawer.height}
+      resizing={runDrawer.resizing}
+      onModeChange={runDrawer.setMode}
+      onToggleExpand={runDrawer.toggleExpand}
+      onStartResize={runDrawer.startResize}
+      onResetLayout={runDrawer.resetLayout}
+      title="Run"
+      subtitle={
+        <RunHeadline
+          label={`#${shortRunId(drawerRunId)}`}
+          startedIso={
+            run ? new Date(run.startedAt).toISOString() : (latestRun.data?.items[0]?.created_at ?? undefined)
+          }
+          status={runTree.context.runStatus}
+          runFinished={runTree.context.runFinished}
+          durationMs={runTree.context.runDurationMs}
+          itemsOut={runTree.root?.itemsOut}
+        />
+      }
+      headerAccessory={
+        onTestRun && !runPending ? (
+          <button
+            type="button"
+            onClick={onTestRun}
+            className="rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+          >
+            Re-run
+          </button>
+        ) : undefined
+      }
+    >
+      <RunBody
+        runId={drawerRunId}
+        tree={runTree}
+        connections={definition.connections}
+        expanded={isOverlayMode(runDrawer.mode)}
+        /* A nested row's "Open sub-flow" is the same navigation an expanded
+           frame's step already offers — one drill-in, not two that differ. */
+        onOpenSubflow={onProjectedNodeClick}
+        isPinned={(stepId) => Boolean(pinnedData[stepId]?.length)}
+        onPin={pinNode}
+        onUnpin={unpinNode}
+      />
+    </RunDrawer>
+  ) : null;
+
   return (
     <div
       ref={editorGrid}
@@ -2994,30 +3899,86 @@ function FlowCanvasInner({
            the node picker, the command palette) are portalled or `fixed`, and
            this box carries no transform, so none of them is caught by it. */
         'relative grid h-full overflow-hidden grid-rows-[minmax(0,1fr)]',
-        /* T4.4: the third track is 320/380px when the chat dock is open, 40px
-           when it is collapsed to its strip, and gone when the step panel holds
-           the cell — that one floats. The collapsed dock track is a track, not
-           zero, so opening the dock does not shift the canvas by a hair more
-           than the panel's own width. */
-        showCrewChat
-          ? inspectorFloating
-            ? 'grid-cols-[240px_1fr]'
-            : dockOpen
-              ? 'grid-cols-[240px_1fr_380px]'
-              : 'grid-cols-[240px_1fr_40px]'
-          : /* Pipeline: the 240px palette column is gone — the node library is
-               the rail docked above the canvas instead, inside the canvas
-               column, so its right edge stops exactly at the inspector. Crew
-               keeps its three columns and its (trivial) palette: a crew's
-               palette offers a lead and "Add member", which is a two-item list
-               with nothing to browse. */
-            inspectorFloating
-            ? 'grid-cols-[1fr]'
-            : dockOpen
-              ? 'grid-cols-[1fr_320px]'
-              : 'grid-cols-[1fr_40px]',
+        /* The columns themselves come through `--editor-cols` below — the same
+           device `--inspector-w` and `--run-drawer-h` already use on this
+           element, and the one that keeps the track list out of the class
+           string where Tailwind would have to see all eight arms spelled out. */
+        'grid-cols-[var(--editor-cols)]',
       )}
+      style={
+        {
+          /* E7: Composer, (crew palette,) canvas, (crew right dock) — computed
+             rather than laddered through `grid-cols-[…]` classes, because three
+             independent booleans is eight arms and Tailwind cannot compile an
+             arbitrary value it never sees spelled out. `editorGridColumns` owns
+             the arithmetic and `inspector-layout.test.ts` holds it.
+
+             The step panel is deliberately absent from that list: it floats
+             over the canvas, and a reserved band down the right is exactly what
+             made it read as a section of the app rather than a card on the
+             workflow. The collapsed Composer is still a track (52px, not zero),
+             so opening it moves the canvas by the dock's width and no more. */
+          '--editor-cols': editorGridColumns({
+            chatDockOpen: dockOpen,
+            crew: showCrewChat,
+            rightDock: hasRightDock(rightOccupant),
+          }),
+          /* A1: how much of the grid's foot the run drawer has taken, published
+             for the one thing that floats over the whole editor and has to stop
+             short of it — the step inspector. A custom property rather than a
+             prop because the inspector is three components away and this is a
+             *layout* fact about the page, the same argument `--inspector-w`
+             already makes in the other axis. Zero when the drawer is an
+             overlay: it is covering the inspector at that point, so there is
+             nothing to make room for. */
+          '--run-drawer-h':
+            runDrawerElement && !isOverlayMode(runDrawer.mode)
+              ? `${drawerRowHeight(runDrawer.mode, runDrawer.height)}px`
+              : '0px',
+          /* C7: the width the reader dragged the inspector to, overriding the
+             `:root` clamp for this editor and everything inside it — the panel
+             box, the card, the drawer keyframe, the furniture row and the
+             read-through strip's right inset all read the same property, so
+             one declaration here moves all of them together and none of them
+             learns that a drag exists.
+
+             Omitted, not zeroed, when nothing was dragged: an inline `''` on a
+             custom property is still a declaration, and it would shadow the
+             clamp with nothing. Undefined leaves `tokens.css` in charge, which
+             is what "never dragged" means. */
+          '--inspector-w': inspectorWidth === null ? undefined : `${inspectorWidth}px`,
+        } as React.CSSProperties
+      }
     >
+      {/* E7: first column, first in the DOM. The Composer is the surface you
+          describe a change from, and it now stays put while you select the step
+          you are describing — the canvas and the step panel are both to its
+          right and neither displaces it. */}
+      <EditorChatDock
+        showCrewChat={showCrewChat}
+        showComposer
+        flowType={definition.flow_type}
+        flowId={flowId}
+        chatFocusSignal={chatFocusSignal}
+        publishedVersion={publishedVersion}
+        selectedId={selectedId}
+        contextSteps={contextSteps}
+        getDraft={() => latestDraft.current}
+        onComposerApply={onComposerApply}
+        onComposerPropose={onComposerPropose}
+        onComposerApplyProposal={onComposerApplyProposal}
+        onComposerDiscardProposal={onComposerDiscardProposal}
+        onComposerHighlight={onComposerHighlight}
+        onComposerGoToChange={onComposerGoToChange}
+        typeName={typeName}
+        onComposerTurnActive={onComposerTurnActive}
+        composerBusy={composerBusy}
+        onComposerSelectNode={selectNodeById}
+        onComposerUndo={undo}
+        composerCanUndo={canUndo(history)}
+        dockOpen={dockOpen}
+        onToggleDock={toggleDock}
+      />
       {showCrewChat && (
         <NodePalette
           flowType={definition.flow_type}
@@ -3220,6 +4181,36 @@ function FlowCanvasInner({
             </button>
           </div>
         )}
+        {/* B1's propose bar. It deliberately carries **no Apply button**: the
+            decision belongs beside the list of what would change, and two
+            Apply buttons in one editor is two places to learn, one of which
+            asks you to approve a set of edits you cannot see from there. So
+            this says what is on the canvas and points at where to decide —
+            opening the dock when it is closed, because otherwise it would be
+            pointing at something that is not on screen. */}
+        {proposalView && !isEmptyOverlay(proposalView) && !composerBusy && (
+          <div
+            data-testid="propose-bar"
+            className={cn(
+              'absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-compose-soft-2 bg-surface/95 py-1 pl-3.5 pr-1.5 text-sm text-ink-2 shadow-sm backdrop-blur',
+              focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS,
+            )}
+          >
+            <span className="font-semibold text-compose-ink">
+              ✦ {proposalChangeCount === 1 ? '1 change' : `${proposalChangeCount} changes`} proposed
+            </span>
+            <span className="text-ink-3">· shown dashed</span>
+            <button
+              type="button"
+              className="rounded-full px-2 py-0.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+              onClick={() => {
+                if (!dockOpen) toggleDock();
+              }}
+            >
+              Decide in the Composer
+            </button>
+          </div>
+        )}
         {/* An edge's "+" is drawn deep inside React Flow's own edge layer, so
             the request comes back up by context rather than through a dozen
             props. `null` while the composer holds the freeze — the affordance
@@ -3309,6 +4300,10 @@ function FlowCanvasInner({
              canvas used double-click. */
           zoomOnDoubleClick={false}
           onNodeDoubleClick={onNodeDoubleClick}
+          /* E3: a user pan or zoom switches Follow run off. React Flow hands
+             the source event here and `null` for its own transitions, which is
+             what keeps `fitView` from switching off the thing that called it. */
+          onMoveStart={onMoveStart}
           /* React Flow's default floor of 0.5 is too close for a workflow of
              any size: you can never get far enough out to see its shape, which
              is the one thing the tile redesign is for. 0.25 is roughly where a
@@ -3333,6 +4328,14 @@ function FlowCanvasInner({
           <CanvasFurniture
             selectedId={selectedId}
             showMiniMap={showMiniMap}
+            /* E3/E4: the run cluster, the legend and the minimap's run colours
+               all appear on the same condition the drawer does — there is a run
+               to talk about, this session's or the flow's last. */
+            hasRun={Boolean(drawerRunId)}
+            runningId={runningId}
+            followRun={followRun}
+            onFollowRunChange={setFollowRun}
+            onJumpToFailure={runTree.failure ? jumpToFailure : null}
             /* Clear of the floating step panel. `var(--inspector-w)` rather
                than the measured width: it is the same value the panel is drawn
                at, and being CSS it re-resolves on a resize without this
@@ -3372,22 +4375,11 @@ function FlowCanvasInner({
             </button>
           </div>
         )}
-        {/* W3: the strip and the run-output drawer both anchor bottom-of-canvas,
-            and now that agent_step can carry a strip too they collide often (a
-            step that just ran is exactly when it's selected). The plan calls
-            this explicitly: the strip wins — capabilities are config-time, the
-            drawer is run-time, and the drawer's information is a click away
-            once selection moves off the strip-bearing node. */}
-        {run && selectedId && run.nodes[selectedId] && readthroughAgentId === undefined && (
-          <OutputDrawer
-            runId={run.runId}
-            nodeId={selectedId}
-            state={run.nodes[selectedId]}
-            pinned={Boolean(pinnedData[selectedId]?.length)}
-            onPin={(items) => pinNode(selectedId, items)}
-            onUnpin={() => unpinNode(selectedId)}
-          />
-        )}
+        {/* A1: the per-node output used to float here, over the canvas foot,
+            and it now renders inside the run drawer instead. That also settles
+            W3's collision with the read-through strip by removing one of the
+            two things that were competing for this corner — the strip keeps it
+            outright, and the output has a home of its own. */}
         {readthroughAgentId !== undefined && (
           <AgentReadthrough
             agentId={readthroughAgentId}
@@ -3420,7 +4412,17 @@ function FlowCanvasInner({
           />
         )}
         </div>
+        {/* Docked or collapsed: a real row of the canvas column, so the graph
+            shrinks to make room rather than hiding under a sheet. */}
+        {!isOverlayMode(runDrawer.mode) && runDrawerElement}
       </div>
+      {/* Expanded: mounted against the editor grid instead, which is what lets
+          it cover the side panel as well as the canvas. */}
+      {isOverlayMode(runDrawer.mode) && runDrawerElement}
+      {/* C3's mount point. `display: contents` so it is not a grid track of its
+          own — what portals into it positions against this grid, which is the
+          whole point of the arrangement. Empty whenever no overlay is open. */}
+      <div ref={setOverlayHost} className="contents" />
       {/* T4.3: one dialog, every question. "What can I add?" (the floating Add
           step, the empty-canvas CTA, ⌘K) and "what goes *here*?" (an edge's +)
           are the same catalogue, the same search and the same keyboard, plus
@@ -3476,18 +4478,12 @@ function FlowCanvasInner({
         getViewport={getViewport}
       >
       <EditorSidePanel
+        overlayHost={overlayHost}
+        inboundSources={inboundSources}
         showCrewChat={showCrewChat}
-        showComposer
-        flowType={definition.flow_type}
-        getDraft={() => latestDraft.current}
-        onComposerApply={onComposerApply}
-        onComposerTurnActive={onComposerTurnActive}
+        proposedEdit={selectedId ? proposalView?.edits.get(selectedId) : undefined}
         composerBusy={composerBusy}
-        onComposerSelectNode={selectNodeById}
-        onComposerUndo={undo}
-        composerCanUndo={canUndo(history)}
         flowId={flowId}
-        chatFocusSignal={chatFocusSignal}
         selected={selected}
         selectedId={selectedId}
         selectedMember={selectedMember}
@@ -3508,6 +4504,14 @@ function FlowCanvasInner({
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         runPending={runPending}
+        stepOrderIds={stepOrderIds}
+        onSelectStep={selectNodeById}
+        otherRunningStep={otherRunningStep}
+        onStopAndRun={
+          onStopAndRun && selectedId ? () => onStopAndRun(selectedId) : undefined
+        }
+        downstreamCount={downstreamCount}
+        onRunScopeHover={onRunScopeHover}
         onSettingsChange={onSettingsChange}
         onNoteInput={onNoteInput}
         onNoteCommit={onNoteCommit}
@@ -3516,11 +4520,9 @@ function FlowCanvasInner({
         onDeleteNode={selectedId ? onDeleteNode : undefined}
         onRenameNode={selectedId ? onRenameNode : undefined}
         nodeIds={nodeIdList}
-        publishedVersion={publishedVersion}
         reopenSignal={inspectorReopen}
-        dockOpen={dockOpen}
-        onToggleDock={toggleDock}
         onPanelOpenChange={setPanelOpen}
+        onInspectorWidthChange={setInspectorWidth}
       />
       </DrillInProvider>
     </div>

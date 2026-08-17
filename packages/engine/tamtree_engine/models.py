@@ -781,6 +781,21 @@ class StepRecord(BaseModel):
     cost_usd: Decimal = Decimal(0)
     provider: str = ""
     model: str = ""
+    # S2: how many items the step received and emitted, and the per-port
+    # breakdown of the latter. `None` means "never measured" — the opening
+    # `running` upsert has no counts yet, and a row written before this shipped
+    # has none at all — so the run tree renders `—` rather than claiming a step
+    # emitted nothing. `record_step` leaves a column untouched when its value is
+    # `None`, which is what stops the terminal write from clearing an earlier
+    # one and what keeps every pre-S2 caller's behaviour identical.
+    items_in: int | None = None
+    items_out: int | None = None
+    ports: dict[str, int] | None = None
+    # §WS2 Loop: which pass of an enclosing loop this row belongs to. The column
+    # has existed since 0002 and was never written. The pass is also encoded in
+    # `node_id`'s prefix (`batch:3.send`), but grouping iterations should not
+    # require parsing an id.
+    iteration: int | None = None
 
 
 class UsageTotals(BaseModel):

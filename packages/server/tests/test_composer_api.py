@@ -376,7 +376,9 @@ async def test_message_streams_edits_and_composed_definition(
     # The input document the API parked: request fields + server-listed grounding.
     document = runner.documents[0]
     assert document["content"] == "add a Set step"
-    assert document["selected_node_id"] == "start"
+    # The pre-B3 spelling still steers a turn, normalized to the one key the
+    # worker reads.
+    assert document["context_node_ids"] == ["start"]
     assert document["flow_type"] == "pipeline"
     assert document["model_profile_name"] == "default"
     assert document["definition"]["nodes_in_order"] == ["start"]
@@ -385,6 +387,46 @@ async def test_message_streams_edits_and_composed_definition(
     ]
     # The flow being composed is not offered back to itself as a reference.
     assert all(flow["id"] != flow_id for flow in document["flows"])
+
+
+async def test_context_chips_win_over_the_selection_and_are_deduplicated(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    runner: ScriptedComposerRunner,
+) -> None:
+    """B3: the chips are what the user can see, so they are what the turn is
+    about. A client that sends both must not have its selection appended to a
+    context the user curated by hand — that is the silent steering B3 removes."""
+    workspace_id = await _workspace_id(api)
+    await _seed_profile(admin_engine, workspace_id)
+    flow_id = await _create_flow(api)
+
+    accepted = await _message(
+        api,
+        flow_id,
+        selected_node_id="start",
+        context_node_ids=["set_1", "code_1", "set_1"],
+    )
+    assert accepted.status_code == 202, accepted.text
+
+    assert runner.documents[0]["context_node_ids"] == ["set_1", "code_1"]
+
+
+async def test_whole_flow_sends_no_context_at_all(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    runner: ScriptedComposerRunner,
+) -> None:
+    """The `Whole flow` chip is the absence of context, not a step named
+    "everything" — the prompt pays for a step's params and pins per chip."""
+    workspace_id = await _workspace_id(api)
+    await _seed_profile(admin_engine, workspace_id)
+    flow_id = await _create_flow(api)
+
+    accepted = await _message(api, flow_id)
+    assert accepted.status_code == 202, accepted.text
+
+    assert runner.documents[0]["context_node_ids"] == []
 
 
 # -- 2/3. model-profile resolution ---------------------------------------------

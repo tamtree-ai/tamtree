@@ -26,11 +26,23 @@ import type {
   RunStatus,
 } from './types';
 import { DEFAULT_NODE_SETTINGS } from './types';
+import type { TileRunState } from './run-graph';
 
 export interface TamtreeNodeData {
   instance: NodeInstance;
   manifest: NodeManifest | undefined;
+  /** What the *wire* said about this step — the live SSE stream's own word.
+   *  Owns everything strictly about a step in flight: the elapsed ticker, the
+   *  failure text, the link to the trace. */
   runStatus: RunStatus;
+  /** E1: what the *graph* concluded, which is a superset — it adds `queued`
+   *  and `skipped`, neither of which any single step can report about itself
+   *  (`run-graph.ts`). This is what the tile draws. Two fields rather than one
+   *  because they answer different questions and only one of them survives a
+   *  reload: `runStatus` needs a live stream, `runState` is derived from the
+   *  run's own rows. Undefined on a synthetic node, where the tile falls back
+   *  to `runStatus`. */
+  runState?: TileRunState;
   /** This step's output is pinned (P3.4): test runs reuse the pinned items. */
   pinned?: boolean;
   /** P12.2 TR10e: this trigger's registration health, once the flow is active.
@@ -53,6 +65,27 @@ export interface TamtreeNodeData {
    *  Undefined outside a run; null once the step is no longer running — see
    *  `NodeRunState.startedAt`. */
   startedAt?: number | null;
+  /** A7: the SSE stream carrying this run has been down long enough to say so
+   *  (`RunProgress.connection`). The tile keeps its last known state — that is
+   *  the honest thing to do with no news — but stops *animating* it: a pulsing
+   *  border and a ticking elapsed pill are both claims about right now, and
+   *  neither is true once the stream is gone. */
+  runStale?: boolean;
+  /** C5: the inspector's "Run from here" is hovered and this step is **not** in
+   *  the scope that run would touch. The dim is the count in the footer drawn
+   *  on the graph — the count says how many, this says which. Undefined (not
+   *  `false`) when nothing is hovered, so the common case adds no node data. */
+  outOfScope?: boolean;
+  /** B1: what a *pending composer proposal* would do to this step — or, for
+   *  `applied`, what the turn the user just approved did to it. Undefined (not
+   *  a `'none'` member) when there is no proposal, so the common case adds no
+   *  node data.
+   *
+   *  `added` is a **ghost**: that tile is drawn from the proposed definition
+   *  and is not in the canvas's node state at all, so it cannot be dragged,
+   *  selected, deleted or saved. The other three mark a tile that is really
+   *  there. */
+  proposed?: 'added' | 'edited' | 'removed' | 'applied';
   /** T2.9: this step runs a child flow that can be expanded in place. The tile
    *  draws a visible Expand/Collapse pill from it — the canvas owns expansion
    *  state, so the tile is told rather than asked. Undefined on every step

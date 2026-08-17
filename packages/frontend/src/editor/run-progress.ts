@@ -34,15 +34,24 @@ export interface RunSummary {
   elapsedMs: number;
   /** True once a step has failed — the bar stops here and turns critical. */
   failed: boolean;
+  /** E5: the step the run failed at, when one reported a failure. `null` when
+   *  nothing did — a run can fail before any step does (a trigger error, a
+   *  worker that died), and naming a step then would be inventing one. */
+  failedStep: string | null;
   /** Plain-language elapsed, e.g. `4s`, `1m 12s`. */
   elapsed: string;
-  /** Short status for the toolbar trigger: `Run failed`, `Run succeeded`. */
+  /** Short status for the toolbar trigger: `Failed at "even"`, `Run succeeded`. */
   headline: string;
   /** Facts that belong in the dropdown, not the rail: elapsed, steps, cost. */
   detail: string;
   /** The whole chip in one string, e.g. `12s · 3 of 5 steps`, or
    *  `Ran in 12s · 5 steps · $0.012` once the run has stopped and spent
-   *  something (W2) — never mid-run, and never when it spent nothing. */
+   *  something (W2) — never mid-run, and never when it spent nothing.
+   *
+   *  Stays `Run failed · 5s` where `headline` now names the step: this is the
+   *  canvas hairline's `aria-valuetext`, a sentence about the *run's* progress,
+   *  and a screen reader reading "Failed at even, 40%" off a progress bar is
+   *  being told about a step it is not measuring. */
   label: string;
 }
 
@@ -58,6 +67,17 @@ export function formatElapsed(ms: number): string {
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+/** How much of a step's name the headline will carry. Twenty-four characters
+ *  is longer than every step id in the sample flows and short enough that the
+ *  chip cannot grow past the space the toolbar has for it. */
+const STEP_NAME_MAX = 24;
+
+function clipStepName(name: string): string {
+  // An ellipsis character, not three dots: three dots inside quotes read as
+  // part of the name.
+  return name.length > STEP_NAME_MAX ? `${name.slice(0, STEP_NAME_MAX - 1)}…` : name;
 }
 
 /**
@@ -88,9 +108,24 @@ export function runSummary(
   const elapsed = formatElapsed(elapsedMs);
 
   const steps = total > 0 ? `${Math.min(completed, total)} of ${total} steps` : `${completed} steps`;
+  /* E5: which step it was. The first node the run recorded as failed — first,
+     not last, because `nodes` is in the order the stream reported them and the
+     failure that stopped the run is the one that came first; anything after it
+     failed *because* of it. */
+  const failedStep =
+    Object.entries(progress.nodes).find(([, state]) => state.status === 'failed')?.[0] ?? null;
   const headline =
     progress.status === 'failed'
-      ? 'Run failed'
+      ? /* "Failed at" and the step, not a bare "Run failed": on a five-step
+           flow the next question after "it failed" is always "where", and the
+           run's own state already knows. The name is clipped because this sits
+           on the toolbar rail beside Save and Publish, and a step called
+           `fetch_customer_invoices_for_reconciliation` must not be able to
+           push them off it — the untruncated name is one row down in the
+           drawer's tree. */
+        failedStep
+        ? `Failed at "${clipStepName(failedStep)}"`
+        : 'Run failed'
       : progress.status === 'cancelled'
         ? 'Run stopped'
         : progress.status === 'succeeded'
@@ -117,6 +152,7 @@ export function runSummary(
     fraction,
     elapsedMs,
     failed,
+    failedStep,
     elapsed,
     headline,
     detail,

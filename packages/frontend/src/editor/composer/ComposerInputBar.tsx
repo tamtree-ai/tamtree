@@ -5,7 +5,7 @@
  * attach/mention affordances and Stop treatment are Composer-specific.
  */
 
-import { AtSign, ArrowUp, Paperclip, Square } from 'lucide-react';
+import { AtSign, CornerDownLeft, Paperclip, Square } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { Textarea } from '../../components/ui';
@@ -51,10 +51,17 @@ export function ComposerInputBar({
   };
 
   return (
+    /* The field sits on --surface, not the filled --surface-2 well it used to:
+       against the panel's own surface the grey read as a disabled block rather
+       than something to type into. What says "field" is the hairline, which is
+       why it stays --line-2 (the 3:1 border WCAG 1.4.11 asks of a control) and
+       firms on hover; the caret then takes it to violet with a ring.
+       `focus-within`, not `focus`: the target is the textarea inside. */
     <div
       className={cn(
-        'rounded-2xl border bg-surface shadow-sm transition-colors',
-        busy ? 'border-brand-soft-2' : 'border-line-2',
+        'rounded-lg border bg-surface transition-all',
+        'focus-within:border-compose focus-within:ring-[3px] focus-within:ring-compose-ring',
+        busy ? 'border-compose-soft-2' : 'border-line-2 hover:border-line-strong',
         !enabled && 'opacity-55',
       )}
     >
@@ -114,15 +121,19 @@ export function ComposerInputBar({
             </button>
           </>
         ) : (
+          /* Labelled, not a bare arrow. This is the one committing action in
+             the panel and the only one that spends a model call; an icon-only
+             circle made the primary indistinguishable in weight from the two
+             quiet controls beside it. The `↵` is the shortcut, shown where the
+             shortcut applies. */
           <button
             type="button"
-            aria-label="Send"
-            title="Send"
             onClick={submit}
             disabled={!enabled || pending || !draft.trim()}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-brand-solid shadow-sm hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-45"
+            className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-compose-solid px-3 text-xs font-bold text-white hover:bg-compose-hover disabled:pointer-events-none disabled:opacity-45"
           >
-            <ArrowUp className="h-[18px] w-[18px] text-white" strokeWidth={2.5} />
+            Send
+            <CornerDownLeft className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden />
           </button>
         )}
       </div>

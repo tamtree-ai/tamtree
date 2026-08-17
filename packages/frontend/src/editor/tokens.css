@@ -60,17 +60,24 @@
   --motion-easing-enter: cubic-bezier(0, 0, 0.2, 1);
   --motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
 
-  /* Edges — resting, traversed-by-a-run, and the hot/insert state.
-     W2.5: `--edge-w` moved to 2.5px, "Workflow Canvas 03"'s idle weight (the
-     colour stays the audited `--edge`/`--edge-done` pair — see `DataEdge.tsx`'s
-     header). `--edge-w-done` moved with it, 2.25px → 2.75px, to stay the
-     "heavier than idle, short of hot" step it was chosen to be — 2.25 sat
-     *below* the new 2.5px idle weight, which would have made a traversed edge
-     read thinner than a resting one. */
-  --edge: #c6ccd6;
+  /* Edges — resting, traversed-by-a-run, and the hot/insert state. All five
+     are `tamtreecanvas.html`'s own `--edge*` block, mirrored value for value.
+
+     Both the weights and the resting colour moved back off "Workflow Canvas
+     03"'s numbers. The weights (2.5/2.75 → 2/2.25) because at a 60px tile a
+     2.5px connector is a twenty-fourth of the thing it connects and the canvas
+     read as heavy — the same complaint that took the tile borders down to a
+     hairline. The colour (`#c6ccd6` → a real slate) because the light grey was
+     chosen while the resting edge was treated as *background*; the prototype
+     treats it as drawing, and the slate is what lets an idle connection be
+     followed across the canvas at all. The slate is also the more accessible
+     of the two — ≈3.3:1 on `--canvas-bg` where `#c6ccd6` managed ≈1.6:1 — so
+     the contrast tradeoff recorded in `DataEdge.tsx`'s colour note is simply
+     gone rather than re-decided. */
+  --edge: #7c8ba1;
   --edge-done: #5b6b82;
-  --edge-w: 2.5px;
-  --edge-w-done: 2.75px;
+  --edge-w: 2px;
+  --edge-w-done: 2.25px;
   --edge-w-hot: 3px;
 
   /* W2.6: the tile's *in* port border, the mock's own literal `#b6bdca`
@@ -89,7 +96,13 @@
      below (which has to name the value it opens *to*), and `inspectorWidthPx`
      in `editor/inspector-layout.ts`, which the canvas uses to slide itself over
      by exactly the width it is about to lose. `inspector-layout.test.ts` holds
-     this declaration and those constants together. */
+     this declaration and those constants together.
+
+     C7: this is the *undragged* width. Once the reader drags the panel's grip
+     the editor grid re-declares the property inline, so every consumer above
+     follows without any of them learning that a grip exists — and clearing it
+     (double-click the grip, or **Reset layout**) drops back to exactly this
+     clamp rather than to a pixel width written down somewhere as its equal. */
   --inspector-w: clamp(384px, 30vw, 584px);
 
   /* The canvas dot grid. Not `--grid`: that token is shared with the chart
@@ -190,6 +203,41 @@
   --facet-accent: #fb923c;
 }
 
+/* Ports, on demand.
+
+   `tamtreecanvas.html` draws no ports: its connections leave one tile's edge
+   and arrive at another's, and the canvas is quiet for it — a resting flow is
+   n tiles and n-1 lines, not n tiles, 2n dots and n-1 lines. But the prototype
+   is a drawing and this is a graph you build, so the dot cannot simply be
+   deleted: dragging one is how a connection is made.
+
+   So it resolves exactly when it is useful — hovering the step you might
+   connect, hovering or focusing the port itself, and, mid-drag, on every
+   handle a dragged connection could actually land on. That last one is the
+   pair `.tamtree-port-connecting.connectionindicator`: React Flow narrows
+   `connectionindicator` to *valid ends* once a connection is in progress, but
+   at rest it also marks every handle you could start from, so on its own it
+   is on nearly always. `TamtreeNode.tsx` supplies the missing half from the
+   store's `connection.inProgress`.
+
+   Note this is opacity only, never `display` or `visibility`: React Flow
+   locates a drop target by measuring stored handle bounds against the pointer
+   (`connectionRadius`), not by hit-testing the DOM, so a hidden port would
+   still be droppable — but a zero-size or unrendered one would have no bounds
+   to store in the first place, and the connection would have nowhere to go. */
+.tamtree-port {
+  opacity: 0;
+  transition: opacity var(--motion-duration-micro) var(--motion-easing-standard);
+}
+.react-flow__node:hover .tamtree-port,
+.react-flow__node.selected .tamtree-port,
+.tamtree-port:hover,
+.tamtree-port:focus-visible,
+.tamtree-port.connectingfrom,
+.tamtree-port-connecting.connectionindicator {
+  opacity: 1;
+}
+
 /* The running tile's halo. A ring that expands and fades from the tile's own
    border, rather than a spinner or a colour cycle: it reads at any zoom,
    costs one composited property, and doesn't compete with the spinner badge in
@@ -197,13 +245,18 @@
    W2.5: replaces the old `tamtree-run-pulse` (a two-stop box-shadow pulse) with
    "Workflow Canvas 03"'s `wfring` — one continuous 0→12px expansion, ease-out,
    1.6s. The class name stays `tamtree-tile-running`; only the keyframe body and
-   timing changed, so nothing that toggles the class needed to move. */
+   timing changed, so nothing that toggles the class needed to move.
+   E1/D2: the ring moves off brand onto `--running` with its border. There is no
+   `--running-rgb` to interpolate the way `--brand-rgb` allows, so the alpha
+   comes from `color-mix` instead — which is what the outcome rings in
+   `STATE_CLASS` already use, and the same reason: mixing against a saturated
+   source is what keeps a low-alpha ring visible on the near-white canvas. */
 @keyframes tamtree-tile-ring {
   0% {
-    box-shadow: 0 0 0 0 rgba(var(--brand-rgb), 0.4);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--running) 40%, transparent);
   }
   100% {
-    box-shadow: 0 0 0 12px rgba(var(--brand-rgb), 0);
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--running) 0%, transparent);
   }
 }
 .tamtree-tile-running {
@@ -227,6 +280,19 @@
 }
 .tamtree-status-pulse {
   animation: tamtree-dot-pulse var(--motion-duration-dot-pulse) ease-in-out infinite;
+}
+
+/* E1: the running badge's spinner. Sits *inside* a badge that is itself
+   breathing (`tamtree-status-pulse`), so it turns at a steady linear rate and
+   leaves the easing to the badge — two eased animations on one 19px target
+   read as a wobble. */
+@keyframes tamtree-badge-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.tamtree-badge-spin {
+  animation: tamtree-badge-spin 0.7s linear infinite;
 }
 
 /* The edge feeding the step that is running right now. A marching dash rather
@@ -385,11 +451,17 @@
      movement, not less information. */
   .tamtree-tile-running {
     animation: none;
-    box-shadow: 0 0 0 3px var(--brand);
+    box-shadow: 0 0 0 3px var(--running);
   }
   /* The dot keeps its resting opacity and scale — still "running" by colour
      and position, just not breathing. */
   .tamtree-status-pulse {
+    animation: none;
+  }
+  /* E1: the badge's spinner stops turning but keeps its one contrasting arc,
+     which is what tells it apart from the solid check and bang discs beside it.
+     The shape carries the state; the rotation only ever said "still going". */
+  .tamtree-badge-spin {
     animation: none;
   }
   /* The dash goes too — but the edge keeps the brand colour and the hot

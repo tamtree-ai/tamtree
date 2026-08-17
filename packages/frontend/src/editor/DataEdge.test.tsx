@@ -67,12 +67,26 @@ describe('DataEdge', () => {
     expect(EDGE_TYPES.data).toBe(DataEdge);
   });
 
-  /* W2.5: "Workflow Canvas 03" draws no arrowhead at all — direction is
-     legible from the ports themselves (enter left, leave right). */
-  it('draws no arrowhead', () => {
+  /* The prototype's `.ehead`: a filled 7×9 triangle in the edge's own colour,
+     pinned to that size by `userSpaceOnUse` so it stays put when the stroke
+     thickens on hover or during a run. */
+  it('points a fixed-size arrowhead at the target, in the edge colour', () => {
     const { container } = renderEdge();
-    expect(container.querySelector('marker')).toBeNull();
-    expect(path(container).getAttribute('marker-end')).toBeNull();
+    const marker = container.querySelector('marker')!;
+    expect(marker).not.toBeNull();
+    expect(marker.getAttribute('markerUnits')).toBe('userSpaceOnUse');
+    expect(marker.getAttribute('markerWidth')).toBe('7');
+    expect(marker.getAttribute('markerHeight')).toBe('9');
+    expect(marker.querySelector('path')!.getAttribute('fill')).toBe('var(--edge)');
+    expect(path(container).getAttribute('marker-end')).toBe(`url(#${marker.id})`);
+  });
+
+  /* The head takes whatever the line takes — including the two overrides that
+     are not run states at all (selection and the insert hover), which is the
+     case a shared `<defs>` could not have served. */
+  it('recolours the arrowhead with the line', () => {
+    const { container } = renderEdge({}, true);
+    expect(container.querySelector('marker path')!.getAttribute('fill')).toBe('var(--brand)');
   });
 
   it('reads the resting edge tokens by default', () => {
@@ -91,17 +105,63 @@ describe('DataEdge', () => {
      in tokens.css can switch it off — an inline `animation` would win over the
      media query and there would be no way to stop it. */
   it('marks the live edge with a class the reduced-motion rule can reach', () => {
-    const { container } = renderEdge({ runState: 'flowing' });
+    const { container } = renderEdge({ runState: 'hot' });
     expect(path(container).classList.contains('tamtree-edge-flowing')).toBe(true);
-    expect(path(container).style.stroke).toBe('var(--brand)');
+    // E1/D2: the live edge moved off brand with the running tile.
+    expect(path(container).style.stroke).toBe('var(--running)');
     expect(path(container).style.strokeWidth).toBe('var(--edge-w-hot)');
     expect(path(container).style.animation).toBe('');
   });
 
+  /* E2: `untaken` split in two. Both recede, but not by the same amount and
+     not for the same reason — a decision the flow made stays readable, a part
+     of the graph nothing ever reached does not need to be. */
   it('dims the branch not taken without hiding it', () => {
-    const { container } = renderEdge({ runState: 'untaken' });
+    const { container } = renderEdge({ runState: 'skipped' });
     expect(Number(path(container).style.opacity)).toBeLessThan(1);
     expect(Number(path(container).style.opacity)).toBeGreaterThan(0);
+    expect(path(container).style.strokeDasharray).not.toBe('');
+  });
+
+  it('fades a blocked edge further than a skipped one', () => {
+    const skipped = Number(path(renderEdge({ runState: 'skipped' }).container).style.opacity);
+    const blocked = Number(path(renderEdge({ runState: 'blocked' }).container).style.opacity);
+    expect(blocked).toBeLessThan(skipped);
+    expect(blocked).toBeGreaterThan(0);
+  });
+
+  /* The state S2 exists to make possible: a measured count, not an inference
+     from whether the target happened to start. */
+  it('marks a measured branch as taken and prints its count', () => {
+    const { container } = renderEdge({ runState: 'taken', count: 5 });
+    expect(path(container).style.stroke).toBe('var(--good)');
+    expect(screen.getByText('5 items')).toBeInTheDocument();
+  });
+
+  /* `null` is not `0` (S2's rule, carried all the way to the pixel): an
+     unmeasured pre-S2 run draws no pill at all, while a measured nothing draws
+     "0 items" — which is the most useful count on a canvas, because it is the
+     one that explains a branch. */
+  it('prints a measured zero', () => {
+    renderEdge({ runState: 'skipped', count: 0 });
+    expect(screen.getByText('0 items')).toBeInTheDocument();
+  });
+
+  it('stays silent when nothing was measured', () => {
+    renderEdge({ runState: 'done' });
+    expect(screen.queryByText(/item/)).toBeNull();
+  });
+
+  /* A blocked edge's source never finished, so whatever count is attached to
+     it is not a measurement of this run. */
+  it('suppresses the pill on a blocked edge', () => {
+    renderEdge({ runState: 'blocked', count: 3 });
+    expect(screen.queryByText(/item/)).toBeNull();
+  });
+
+  it('says "1 item", not "1 items"', () => {
+    renderEdge({ runState: 'taken', count: 1 });
+    expect(screen.getByText('1 item')).toBeInTheDocument();
   });
 
   it('takes the brand colour when selected, whatever the run said', () => {
@@ -201,18 +261,38 @@ describe('DataEdge', () => {
   });
 
   it('never reveals and runs at the same time', () => {
-    const { container } = renderEdge({ entering: true, runState: 'flowing' });
+    const { container } = renderEdge({ entering: true, runState: 'hot' });
     expect(path(container).classList.contains('tamtree-edge-entering')).toBe(false);
     expect(path(container).classList.contains('tamtree-edge-flowing')).toBe(true);
   });
 
-  /* W2.5: a smooth curve, not right angles — "Workflow Canvas 03"'s own
-     routing, reversing the orthogonal-routing decision this file used to
-     document (see the header). */
-  it('routes as a bezier', () => {
+  /* Right angles, not a curve — the prototype's own routing, reversing the
+     bezier decision this file used to document (see the header). Straight on
+     the axis, and the only curvature is the 12px corner. */
+  it('routes orthogonally', () => {
     const { container } = renderEdge();
     const d = path(container).getAttribute('d')!;
-    expect(d).toContain('C'); // cubic bezier
-    expect(d).not.toContain('L'); // no straight runs
+    expect(d).toContain('L'); // straight runs
+    expect(d).not.toContain('C'); // no cubic bezier
+  });
+
+  /* A corner only exists where the path actually turns; a straight left-to-right
+     hop has none, which is why this asserts on an edge whose ports are offset. */
+  it('turns through the prototype’s 12px corner', () => {
+    const { container } = render(
+      <ReactFlowProvider>
+        <ReactFlow nodes={[]} edges={[]} />
+        <svg>
+          {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+          <DataEdge {...({ ...BASE, targetY: 120 } as any)} data={{}} />
+        </svg>
+      </ReactFlowProvider>,
+    );
+    /* `getSmoothStepPath` emits each corner as a quadratic that leaves the
+       straight run 12 units before the elbow and rejoins 12 units after it —
+       here the elbow is (100,0), so the turn runs 88→100 and lands at y=12.
+       Asserting the literal is what makes this a test of the *radius* rather
+       than of "there is a corner somewhere". */
+    expect(path(container).getAttribute('d')).toContain('Q 100,0 100,12');
   });
 });

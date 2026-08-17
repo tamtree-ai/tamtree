@@ -896,7 +896,9 @@ async def _start_draft_run(
 
 
 async def test_pinned_node_is_precompleted_not_executed(client: Client) -> None:
-    definition = LINEAR_FLOW.model_copy(update={"pinned_data": {"emit": _pin({"value": "Pinned"})}})
+    definition = LINEAR_FLOW.model_copy(
+        update={"pinned_data": {"template": _pin({"text": "Pinned"})}}
+    )
     ctx, store = _runtime(definition)
     async with create_worker(client, ctx, TQ_DEFAULT):
         result = await client.execute_workflow(
@@ -906,11 +908,31 @@ async def test_pinned_node_is_precompleted_not_executed(client: Client) -> None:
             task_queue=TQ_DEFAULT,
         )
     assert result == RunOutput(run_id="run-pinned", status="succeeded")
-    # The output doc is the pin — had the node executed it would say "Ada".
-    doc = await store.get_json(step_output_key("ws-1", "run-pinned", "emit"))
-    assert doc == {"main": [{"json": {"value": "Pinned"}, "binary": None}]}
+    # The output doc is the pin — had the node executed it would say "Hello Ada (Ada)".
+    doc = await store.get_json(step_output_key("ws-1", "run-pinned", "template"))
+    assert doc == {"main": [{"json": {"text": "Pinned"}, "binary": None}]}
     captured = CaptureNode.received["capture"]
-    assert [item.json_ for item in captured] == [{"text": "Hello Pinned (Pinned)"}]
+    assert [item.json_ for item in captured] == [{"text": "Pinned"}]
+
+
+async def test_a_pinned_trigger_still_runs_on_a_whole_flow_run(client: Client) -> None:
+    """The trigger's pin is the editor's *test data*, delivered as the run's
+    input — so on a whole-flow run the trigger executes and passes that input
+    through, rather than being precompleted from the pin as well. Two routes
+    carrying the same bytes is two answers to "how did the payload get in", and
+    a precompleted step reports `duration_ms=0` with no `items_in`."""
+    definition = LINEAR_FLOW.model_copy(update={"pinned_data": {"emit": _pin({"value": "Pinned"})}})
+    ctx, store = _runtime(definition)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-pinned-trigger"),
+            id="wf-run-pinned-trigger",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result.status == "succeeded"
+    doc = await store.get_json(step_output_key("ws-1", "run-pinned-trigger", "emit"))
+    assert doc == {"main": [{"json": {"value": "Ada"}, "binary": None}]}
 
 
 async def test_partial_run_injects_pins_and_skips_upstream(client: Client) -> None:

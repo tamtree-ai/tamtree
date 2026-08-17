@@ -5,12 +5,12 @@
 
 Every node type registered in a stock instance, straight from its `NodeManifest` — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.
 
-**49 node types** in 9 palette categories.
+**50 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
 | AI | 6 |
-| Connectors | 10 |
+| Connectors | 11 |
 | Data | 5 |
 | Files & media | 4 |
 | Flow | 6 |
@@ -101,6 +101,18 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `prompt` | `string` | yes | — |  |
 
 ## Connectors
+
+### `linkedin.create_post`
+
+**LinkedIn — Create post** — Publish a text post to the authenticated member's LinkedIn feed.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `linkedin_api`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `commentary` | `string` | yes | — | Body of the post. Map from an upstream item with {{ }}. |
+| `visibility` | `options` | no | `PUBLIC` |  |
+| `author_urn` | `string` | no | — | Leave blank to resolve from OpenID userinfo (urn:li:person:{sub}). Override only if you already have the URN. |
 
 ### `tamtree.github_create_issue`
 
@@ -586,13 +598,13 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 ### `tamtree.manual_trigger`
 
-**Manual Trigger** — Starts the flow when you run it from the editor or CLI.
+**Manual Trigger** — Starts the flow when you run it from the editor or CLI. Runs it with the test data you set on this step.
 
 `kind: trigger` · `tier: code` · `version: 1` · inputs: none · outputs: `main`
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `input_schema` | `json` | no | — | Optional JSON Schema describing the data this trigger produces, so later steps can offer its fields before it has ever run. Nothing is rejected for not matching. |
+| `input_schema` | `json` | no | — | This does not change what a test run starts with — set that under Test data. Optional JSON Schema describing the data this trigger produces, so later steps can offer its fields before it has ever run. Nothing is rejected for not matching. |
 
 ### `tamtree.poll_trigger`
 
@@ -609,7 +621,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `fire_mode` | `options` | no | `batch` |  |
 | `jitter_seconds` | `number` | no | `0` | Run each check at a random moment up to N seconds after it is due, instead of exactly on the interval. |
 | `filter` | `string` | no | — | Optional condition each item must meet to start a run, e.g. {{ $json['status'] == 'open' }}. Items that do not match are ignored. Leave empty to accept everything. |
-| `input_schema` | `json` | no | — | Optional JSON Schema describing the data this trigger produces, so later steps can offer its fields before it has ever run. Nothing is rejected for not matching. |
+| `input_schema` | `json` | no | — | This does not change what a test run starts with — set that under Test data. Optional JSON Schema describing the data this trigger produces, so later steps can offer its fields before it has ever run. Nothing is rejected for not matching. |
 
 ### `tamtree.schedule_trigger`
 
@@ -647,4 +659,4 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `respond` | `options` | no | `immediately` |  |
 | `idempotency_header` | `string` | no | — | Optional request header (e.g. X-Idempotency-Key) whose value makes redeliveries safe: a repeat with the same value returns the original run instead of starting a new one. |
 | `filter` | `string` | no | — | Optional condition each item must meet to start a run, e.g. {{ $json['body']['status'] == 'open' }}. Items that do not match are ignored. Leave empty to accept everything. |
-| `input_schema` | `json` | no | — | Optional JSON Schema describing the data this trigger produces, so later steps can offer its fields before it has ever run. Nothing is rejected for not matching. A webhook's data is {'body': …, 'headers': …, 'query': …} — declare those top-level keys (the request payload goes under 'body'), not the payload's own fields. |
+| `input_schema` | `json` | no | — | This does not change what a test run starts with — set that under Test data. Optional JSON Schema describing the data this trigger produces, so later steps can offer its fields before it has ever run. Nothing is rejected for not matching. A webhook's data is {'body': …, 'headers': …, 'query': …} — declare those top-level keys (the request payload goes under 'body'), not the payload's own fields. |

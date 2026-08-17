@@ -67,6 +67,13 @@ export interface SchemaBuilderProps {
   onChange: (value: unknown) => void;
   /** Marks the param required in the label, as `FieldRow` does. */
   required?: boolean;
+  /** The trigger's test data, by field name. When a field has a value here the
+   *  example column shows *that*, read-only and labelled — because "example"
+   *  and "test data" looked like two ways to do one thing, and only one of them
+   *  ever reached a run. The free-text example stays editable only where there
+   *  is no fixture to show. Top level only: a fixture's nested values are shown
+   *  by the Test data card itself. */
+  fixtureValues?: Record<string, unknown>;
 }
 
 export function SchemaBuilder({
@@ -75,6 +82,7 @@ export function SchemaBuilder({
   value,
   onChange,
   required = false,
+  fixtureValues,
 }: SchemaBuilderProps) {
   const [mode, setMode] = useState<Mode>('fields');
   const [rows, setRows] = useState<SchemaRow[]>(() => rowsFromSchema(value));
@@ -148,7 +156,13 @@ export function SchemaBuilder({
             />
           ) : (
             <>
-              <RowList rows={rows} onChange={commit} depth={0} path="" />
+              <RowList
+                rows={rows}
+                onChange={commit}
+                depth={0}
+                path=""
+                fixtureValues={fixtureValues}
+              />
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -231,7 +245,9 @@ function RowList({
   onChange,
   depth,
   path,
+  fixtureValues,
 }: {
+  fixtureValues?: Record<string, unknown>;
   rows: SchemaRow[];
   onChange: (rows: SchemaRow[]) => void;
   depth: number;
@@ -243,6 +259,7 @@ function RowList({
     <FieldRow
       key={row.id}
       row={row}
+      fixture={fixtureValues ? fixtureValues[row.name.trim()] : undefined}
       clash={row.name.trim() !== '' && duplicates.has(row.name.trim())}
       depth={depth}
       path={path}
@@ -289,6 +306,7 @@ function RowList({
  *  parent group. */
 function FieldRow({
   row,
+  fixture,
   clash,
   depth,
   path,
@@ -301,6 +319,8 @@ function FieldRow({
   onMove,
 }: {
   row: SchemaRow;
+  /** This field's value in the trigger's test data, when it has one. */
+  fixture?: unknown;
   clash: boolean;
   depth: number;
   path: string;
@@ -339,16 +359,31 @@ function FieldRow({
           spellCheck={false}
           onChange={(event) => onPatch({ name: event.target.value })}
         />
-        {!nests && (
-          <Input
-            aria-label={`Example for ${label}`}
-            placeholder="example"
-            className={cn(SCHEMA_GHOST_INPUT_CLASS, 'min-w-0 flex-1 text-ink-3')}
-            value={row.example}
-            spellCheck={false}
-            onChange={(event) => onPatch({ example: event.target.value })}
-          />
-        )}
+        {!nests &&
+          (fixture === undefined ? (
+            <Input
+              aria-label={`Example for ${label}`}
+              placeholder="example"
+              className={cn(SCHEMA_GHOST_INPUT_CLASS, 'min-w-0 flex-1 text-ink-3')}
+              value={row.example}
+              spellCheck={false}
+              onChange={(event) => onPatch({ example: event.target.value })}
+            />
+          ) : (
+            /* The fixture wins the column, muted and labelled. Two editable
+               boxes that both look like "a value for this field", only one of
+               which any run ever reads, is the confusion this whole card
+               exists to end. */
+            <span
+              title={`from test data: ${JSON.stringify(fixture)}`}
+              className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-mono text-xs text-ink-3"
+            >
+              <span className="truncate">{JSON.stringify(fixture)}</span>
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-surface-2 px-1.5 py-0.5 font-sans text-xs text-ink-3">
+                from test data
+              </span>
+            </span>
+          ))}
         {row.required && (
           <span className="shrink-0 whitespace-nowrap rounded-full bg-brand-soft px-1.5 py-0.5 text-xs font-semibold text-brand-ink">
             always

@@ -34,6 +34,7 @@ import { TestDataForm } from '../TestDataForm';
 import { WebhookCaptureSection } from '../WebhookCaptureSection';
 import type { NodeRunState } from '../run';
 import {
+  oversize,
   parseTestData,
   testDataFieldCount,
   testDataItemsDropped,
@@ -101,9 +102,28 @@ export function TestDataCard({
   const has = (items?.length ?? 0) > 0;
   const [editor, setEditor] = useState<Editor>('closed');
   const [text, setText] = useState('');
+  /* A refusal from one of the *data* sources, which do not go through the
+     parser and so have nowhere else to say it. Cleared whenever another source
+     is opened — an old complaint beside a new payload is a lie. */
+  const [refused, setRefused] = useState<string | null>(null);
+
+  /** Save a fixture that came from data rather than from text, unless it is
+   *  over the cap. Whole object or nothing: a payload sliced at a byte boundary
+   *  is a broken object, not a smaller one. */
+  const useItems = (picked: PinnedItem[], recorded: TestDataSource) => {
+    const tooBig = oversize(picked);
+    if (tooBig) {
+      setRefused(tooBig.problem);
+      return;
+    }
+    setRefused(null);
+    onChange?.(picked, recorded);
+    setEditor('closed');
+  };
 
   const openManual = (mode: 'manual' | 'paste') => {
     setText(testDataToText(items));
+    setRefused(null);
     setEditor(mode);
   };
 
@@ -196,21 +216,21 @@ export function TestDataCard({
   if (editor === 'previous-run' && flowId && nodeId) {
     return (
       <StepCard title="Test data" icon={Zap} accessory={accessory}>
+        {refused && <p className="text-xs leading-snug text-warn-ink">{refused}</p>}
         <PreviousRunPicker
           flowId={flowId}
           nodeId={nodeId}
           onCancel={() => setEditor('closed')}
-          onUse={(picked, run) => {
+          onUse={(picked, run) =>
             /* Straight in as items: `ports.main` is already `list[Item]`, so a
                run that emitted twelve items yields a twelve-item fixture with
                nothing parsed and no boundary to guess. */
-            onChange?.(picked, {
+            useItems(picked, {
               kind: 'previous_run',
               run_id: run.id,
               at: new Date().toISOString(),
-            });
-            setEditor('closed');
-          }}
+            })
+          }
         />
       </StepCard>
     );
@@ -219,17 +239,14 @@ export function TestDataCard({
   if (editor === 'capture' && flowId && nodeId) {
     return (
       <StepCard title="Test data" icon={Zap} accessory={accessory}>
+        {refused && <p className="text-xs leading-snug text-warn-ink">{refused}</p>}
         <WebhookCaptureSection
           flowId={flowId}
           nodeId={nodeId}
           onUseFields={(next) => onUseFields?.(next)}
-          onUsePayload={(payload) => {
-            onChange?.([{ json: payload }], {
-              kind: 'captured',
-              at: new Date().toISOString(),
-            });
-            setEditor('closed');
-          }}
+          onUsePayload={(payload) =>
+            useItems([{ json: payload }], { kind: 'captured', at: new Date().toISOString() })
+          }
         />
         <div className="flex items-center justify-end">
           <Button variant="ghost" size="sm" onClick={() => setEditor('closed')}>

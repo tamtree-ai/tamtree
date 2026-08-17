@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  FIXTURE_MAX_BYTES,
+  fixtureBytes,
+  oversize,
   parseTestData,
   testDataFieldCount,
   testDataItemsDropped,
@@ -132,5 +135,27 @@ describe('testDataItemsDropped / testDataFieldCount', () => {
   it('counts the first item’s fields', () => {
     expect(testDataFieldCount([{ json: { a: 1, b: 2 } }])).toBe(2);
     expect(testDataFieldCount(undefined)).toBe(0);
+  });
+});
+
+describe('the fixture size cap (D1/R4)', () => {
+  /** Comfortably over 256KB once encoded. */
+  const huge = { blob: 'x'.repeat(FIXTURE_MAX_BYTES + 1) };
+
+  it('refuses an oversized payload whole rather than storing half of it', () => {
+    // `runstore.py`'s rule, not its number: slicing encoded JSON at a byte
+    // boundary stores a broken object.
+    const parsed = parseTestData(JSON.stringify(huge));
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.problem).toMatch(/capped at 256KB/);
+  });
+
+  it('applies to payloads that never went through the parser', () => {
+    expect(oversize([{ json: huge }])?.problem).toMatch(/capped at 256KB/);
+    expect(oversize([{ json: { topic: 'erosion' } }])).toBeUndefined();
+  });
+
+  it('measures the payload, not the wrapper', () => {
+    expect(fixtureBytes([{ json: { a: 1 } }])).toBe(JSON.stringify([{ a: 1 }]).length);
   });
 });

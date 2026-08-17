@@ -23,6 +23,23 @@
 
 import type { FlowDefinition, NodeManifest, PinnedItem } from './types';
 
+/**
+ * The fixture size cap.
+ *
+ * `pinned_data` is part of the definition, which is saved on every
+ * keystroke-debounced draft write and snapshotted per test run — so a 2MB
+ * caught webhook body is paid for over and over. There is no definition cap
+ * today and pinning has always had this exposure; this card is what makes it
+ * easy to reach.
+ *
+ * The rule is `runstore.py`'s `SAMPLE_MAX_BYTES` rule, not its number: store
+ * the whole object or refuse it, because slicing encoded JSON at a byte
+ * boundary stores a broken object. The number is different because the reads
+ * are: 16KB is sized for a health endpoint read on every poll, a fixture is
+ * read when a panel opens.
+ */
+export const FIXTURE_MAX_BYTES = 256 * 1024;
+
 export type TestDataParse =
   | { ok: true; items: PinnedItem[] }
   | { ok: false; problem: string };
@@ -61,7 +78,27 @@ export function parseTestData(text: string): TestDataParse {
       problem: 'The payload has to be a JSON object, like {"topic": "the water cycle"}.',
     };
   }
-  return { ok: true, items: [{ json: parsed as Record<string, unknown> }] };
+  const items = [{ json: parsed as Record<string, unknown> }];
+  return oversize(items) ?? { ok: true, items };
+}
+
+/** The cap, applied to items from *any* source — hand entry, a previous run, a
+ *  caught delivery. Returns the refusal, or undefined when it fits. */
+export function oversize(items: PinnedItem[]): { ok: false; problem: string } | undefined {
+  const bytes = fixtureBytes(items);
+  if (bytes <= FIXTURE_MAX_BYTES) return undefined;
+  return {
+    ok: false,
+    problem: `That payload is ${Math.round(bytes / 1024)}KB. Test data is saved with the draft on every edit, so it is capped at ${FIXTURE_MAX_BYTES / 1024}KB — take a smaller sample, or trim the fields the flow doesn’t read.`,
+  };
+}
+
+/** What the fixture costs on the wire, which is what the cap is about. */
+export function fixtureBytes(items: PinnedItem[]): number {
+  const encoded = JSON.stringify(items.map((item) => item.json));
+  // The editor runs in browsers where `TextEncoder` is always present; the
+  // length fallback keeps a jsdom-less unit test honest rather than exact.
+  return typeof TextEncoder === 'undefined' ? encoded.length : new TextEncoder().encode(encoded).length;
 }
 
 /** The fixture as text for the JSON view. One item is its object — the shape an

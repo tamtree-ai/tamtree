@@ -109,7 +109,11 @@ const DASHED: ReadonlySet<EdgeRunState> = new Set<EdgeRunState>(['skipped', 'blo
  *  hypothetical as a skipped one, and dashing is the part of that signal that
  *  survives colour-blindness and a zoomed-out canvas. */
 const PROPOSED_STROKE: Record<'added' | 'removed', { color: string; width: string; opacity: number }> = {
-  added: { color: 'var(--brand)', width: 'var(--edge-w-done)', opacity: 0.85 },
+  /* `--compose`, the same violet the ghost tiles this edge runs between are
+     drawn in. It was `--brand`, which meant a proposed connection and a
+     *selected* one were the same colour — see `color` below, where selection
+     still claims brand. */
+  added: { color: 'var(--compose)', width: 'var(--edge-w-done)', opacity: 0.85 },
   removed: { color: 'var(--danger)', width: 'var(--edge-w)', opacity: 0.6 },
 };
 

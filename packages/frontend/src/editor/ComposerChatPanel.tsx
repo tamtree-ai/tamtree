@@ -44,7 +44,6 @@ import {
 } from '../lib/composer';
 import { listModelProfiles } from '../lib/models';
 import { cn } from '../lib/utils';
-import { UsageFooter } from './chat/ChatBubbles';
 import { changesBetween } from './composer/proposal';
 import { ComposerInputBar } from './composer/ComposerInputBar';
 import { ComposerMessageList } from './composer/ComposerMessages';
@@ -552,16 +551,25 @@ export function ComposerChatPanel({
   }, []);
 
   return (
-    <aside className="flex min-h-0 flex-col border-l border-line bg-surface">
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2.5">
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-brand to-brand-press shadow-sm">
+    /* E7: `border-r`. This is the editor's left column now, so its edge faces
+       the canvas — a `border-l` here drew a hairline against the window frame
+       and left the seam that matters undrawn. */
+    <aside className="flex min-h-0 flex-col border-r border-line bg-surface">
+      {/* The header wears the Composer's own wash rather than plain surface: a
+          gradient from `compose-soft` to nothing, so the violet is strongest at
+          the mark and has faded out by the first message. It says whose panel
+          this is without a second border or a filled bar, and it is the only
+          tinted chrome in the editor — which is what makes it read as identity
+          rather than as state. */}
+      <div className="flex items-center gap-2 border-b border-line bg-gradient-to-b from-compose-soft to-transparent px-3 py-2.5">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-compose to-compose-hover shadow-sm">
           <Sparkles className="h-[17px] w-[17px] text-white" strokeWidth={2.25} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden leading-tight">
           <span className="truncate text-sm font-extrabold text-ink">Composer</span>
           {busy ? (
-            <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-bold text-brand-ink">
-              <span className="h-[5px] w-[5px] shrink-0 animate-pulse rounded-full bg-brand" />
+            <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-bold text-compose-ink">
+              <span className="h-[5px] w-[5px] shrink-0 animate-pulse rounded-full bg-compose" />
               Working…
             </span>
           ) : (
@@ -571,26 +579,6 @@ export function ComposerChatPanel({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {hasProfiles && (
-            <div className="flex h-[34px] max-w-[104px] items-center gap-1.5 overflow-hidden rounded-full border border-line-2 bg-surface pl-1.5 pr-2">
-              <span className="grid h-4 w-4 shrink-0 place-items-center rounded bg-ink">
-                <Route className="h-2.5 w-2.5 text-ink-inv" />
-              </span>
-              <select
-                className="w-full min-w-0 truncate border-0 bg-transparent text-xs font-bold text-ink-2 outline-none"
-                aria-label="Model"
-                value={activeProfileId ?? ''}
-                disabled={busy}
-                onChange={(event) => setProfileId(event.target.value)}
-              >
-                {items.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
           {messages.length > 0 && (
             <button
               type="button"
@@ -613,15 +601,15 @@ export function ComposerChatPanel({
             <p className="mt-1 text-xs text-ink-3">
               The Composer runs on your own model profiles.
             </p>
-            <Link className="mt-4 text-sm font-medium text-brand-ink underline" to="/models">
+            <Link className="mt-4 text-sm font-medium text-compose-ink underline" to="/models">
               Add a model →
             </Link>
           </div>
         ) : messages.length === 0 ? (
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2 pt-1">
-              <span className="grid h-[46px] w-[46px] place-items-center rounded-2xl border border-brand-soft-2 bg-brand-soft">
-                <WandSparkles className="h-[22px] w-[22px] text-brand-ink" />
+              <span className="grid h-[46px] w-[46px] place-items-center rounded-2xl border border-compose-soft-2 bg-compose-soft">
+                <WandSparkles className="h-[22px] w-[22px] text-compose-ink" />
               </span>
               <p className="text-lg font-extrabold tracking-tight text-ink">
                 Describe the flow you want.
@@ -643,20 +631,27 @@ export function ComposerChatPanel({
                     <button
                       key={starter.text}
                       type="button"
-                      className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5 text-left hover:border-line-2 hover:bg-surface-2"
+                      /* Hover is the Composer's violet, not another step of
+                         grey. A starter *is* a turn — pressing it loads the
+                         prompt — so the thing it lights up in should be the
+                         colour that panel speaks. */
+                      className="group flex items-start gap-2.5 rounded-lg border border-line bg-nested px-3 py-2.5 text-left transition-colors hover:border-compose-ring hover:bg-compose-soft"
                       onClick={() =>
                         setPrefill({ text: starter.text, nonce: index + prefill.nonce + 1 })
                       }
                     >
                       <span
                         className={cn(
-                          'grid h-9 w-9 shrink-0 place-items-center rounded-md',
+                          /* A neutral tile carrying a coloured glyph: the tile
+                             belongs to the list, the colour belongs to the
+                             starter. */
+                          'mt-px grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md border border-line bg-surface',
                           starter.tint,
                         )}
                       >
-                        <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
+                        <Icon className="h-3.5 w-3.5" strokeWidth={2} />
                       </span>
-                      <span className="min-w-0 flex-1 text-sm font-semibold leading-snug text-ink-2">
+                      <span className="min-w-0 flex-1 text-sm font-medium leading-snug text-ink-2 group-hover:text-ink">
                         {starter.text}
                       </span>
                     </button>
@@ -711,7 +706,60 @@ export function ComposerChatPanel({
           }
           onSend={(content) => void send(content)}
         />
-        <UsageFooter usage={progress?.usage ?? null} />
+        {/* The foot: which model is composing, and what a turn costs you.
+            The model picker sits here rather than in the header (where it was)
+            because it is a property of the *next* turn — it belongs beside the
+            button that sends one, in the reading order of the thing you are
+            about to do. In the header it was a control with no relationship to
+            anything around it, competing with the panel's own name for the one
+            row that should say whose panel this is.
+
+            The right side answers "what does pressing Send cost me". Before any
+            turn has run there is no number, so it answers the version of that
+            question a first-time reader is actually asking — the turn is
+            reversible — and hands the slot over to the real figures once there
+            are some. Two claims, one slot, never both at once. */}
+        <div className="mt-2.5 flex items-center gap-2 border-t border-line pt-2 text-xs text-ink-3">
+          {hasProfiles && (
+            <>
+              <span className="shrink-0">Model</span>
+              <span className="flex h-6 min-w-0 items-center gap-1.5 overflow-hidden rounded-md border border-line bg-surface px-1.5">
+                <Route className="h-3 w-3 shrink-0 text-ink-3" />
+                <select
+                  className="min-w-0 truncate border-0 bg-transparent text-xs font-bold text-ink-2 outline-none"
+                  aria-label="Model"
+                  value={activeProfileId ?? ''}
+                  disabled={busy}
+                  onChange={(event) => setProfileId(event.target.value)}
+                >
+                  {items.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
+            </>
+          )}
+          {/* Spelled out rather than reusing `UsageFooter`: that component
+              carries its own rule and top margin, which is exactly the row this
+              already is — nesting it drew the hairline twice. */}
+          {progress?.usage ? (
+            <span className="ml-auto flex shrink-0 gap-3.5">
+              <span>
+                Tokens:{' '}
+                <b className="text-ink-2">
+                  {progress.usage.tokensIn + progress.usage.tokensOut}
+                </b>
+              </span>
+              <span>
+                Cost: <b className="text-ink-2">${progress.usage.costUsd.toFixed(4)}</b>
+              </span>
+            </span>
+          ) : (
+            <span className="ml-auto shrink-0">Every turn is one undo away</span>
+          )}
+        </div>
       </div>
     </aside>
   );

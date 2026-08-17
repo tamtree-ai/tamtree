@@ -55,10 +55,17 @@ const MANUAL_TRIGGER = 'tamtree.manual_trigger';
 const CODE = 'tamtree.code';
 const BRANCHING = new Set(['tamtree.if', 'tamtree.switch']);
 
-const BRAND = 'bg-brand-soft text-brand-ink';
-const DANGER = 'bg-danger-soft text-danger-ink';
-const RUNNING = 'bg-running-soft text-running-ink';
-const GOOD = 'bg-good-soft text-good-ink';
+/* The icon's ink, and only its ink. These used to carry a filled `-soft` wash
+   as well, which put four saturated chips down the quietest surface in the
+   editor — the opening screen of a panel whose whole job is to be read. The
+   distinction each colour draws is real (error handling is not a question, a
+   schedule is not a branch) and it survives at glyph weight; the filled tile
+   was volume, not information. The tile is neutral now, and the only colour a
+   starter row takes is the Composer's own violet, on hover. */
+const BRAND = 'text-brand-ink';
+const DANGER = 'text-danger-ink';
+const RUNNING = 'text-running-ink';
+const GOOD = 'text-good-ink';
 
 /**
  * A flow nobody has started yet.

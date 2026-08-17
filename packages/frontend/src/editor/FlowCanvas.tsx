@@ -529,7 +529,7 @@ function DockHandle({
         title="Show the Composer (⌘\\)"
         onClick={onClick}
         className={cn(
-          'z-30 grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-brand to-brand-press text-white shadow-sm',
+          'z-30 grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-compose to-compose-hover text-white shadow-sm',
           'hover:brightness-105 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
         )}
       >
@@ -820,7 +820,7 @@ export function EditorChatDock({
                 data-testid="rail-turn-dot"
                 aria-hidden
                 className={cn(
-                  'h-[6px] w-[6px] rounded-full bg-brand',
+                  'h-[6px] w-[6px] rounded-full bg-compose',
                   composerBusy ? 'animate-pulse' : 'invisible',
                 )}
               />
@@ -4146,11 +4146,11 @@ function FlowCanvasInner({
           <div
             data-testid="propose-bar"
             className={cn(
-              'absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-brand-soft-2 bg-surface/95 py-1 pl-3.5 pr-1.5 text-sm text-ink-2 shadow-sm backdrop-blur',
+              'absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-compose-soft-2 bg-surface/95 py-1 pl-3.5 pr-1.5 text-sm text-ink-2 shadow-sm backdrop-blur',
               focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS,
             )}
           >
-            <span className="font-semibold text-brand-ink">
+            <span className="font-semibold text-compose-ink">
               ✦ {proposalChangeCount === 1 ? '1 change' : `${proposalChangeCount} changes`} proposed
             </span>
             <span className="text-ink-3">· shown dashed</span>

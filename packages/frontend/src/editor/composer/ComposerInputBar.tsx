@@ -54,7 +54,7 @@ export function ComposerInputBar({
     <div
       className={cn(
         'rounded-2xl border bg-surface shadow-sm transition-colors',
-        busy ? 'border-brand-soft-2' : 'border-line-2',
+        busy ? 'border-compose-soft-2' : 'border-line-2',
         !enabled && 'opacity-55',
       )}
     >
@@ -120,7 +120,7 @@ export function ComposerInputBar({
             title="Send"
             onClick={submit}
             disabled={!enabled || pending || !draft.trim()}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-brand-solid shadow-sm hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-45"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-compose-solid shadow-sm hover:bg-compose-hover disabled:pointer-events-none disabled:opacity-45"
           >
             <ArrowUp className="h-[18px] w-[18px] text-white" strokeWidth={2.5} />
           </button>

@@ -78,7 +78,15 @@ export function ContextChips({
             data-testid="context-chip"
             data-node-id={chip.id}
             onMouseEnter={() => onHover?.([chip.id])}
-            className="inline-flex h-6 max-w-[180px] items-center gap-1 rounded-full border border-brand-soft-2 bg-brand-soft pl-2 pr-1 text-xs font-bold text-brand-ink"
+            /* Neutral, deliberately. Compose violet means "the Composer made
+               this, and you have not accepted it yet" — a context chip is the
+               opposite on both counts: you chose it, and it is a statement about
+               what you are *about* to ask. Tinting it would have put the one
+               colour that marks unaccepted work on the one control in this
+               panel that is entirely the user's. It matches `Whole flow`
+               beside it for the same reason: they are two spellings of the same
+               fact. */
+            className="inline-flex h-6 max-w-[180px] items-center gap-1 rounded-full border border-line-2 bg-surface-2 pl-2 pr-1 text-xs font-bold text-ink-2"
           >
             <span className="truncate">{chip.label}</span>
             <button
@@ -86,7 +94,7 @@ export function ContextChips({
               aria-label={`Remove ${chip.label} from context`}
               disabled={disabled}
               onClick={() => onRemove(chip.id)}
-              className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-brand-ink hover:bg-brand-soft-2 disabled:pointer-events-none"
+              className="grid h-4 w-4 shrink-0 place-items-center rounded-full text-ink-3 hover:bg-line-2 hover:text-ink disabled:pointer-events-none"
             >
               <X className="h-3 w-3" strokeWidth={2.5} aria-hidden />
             </button>
@@ -111,7 +119,7 @@ export function ContextChips({
             // matches nothing must not disable the control the search box lives
             // behind.
             disabled={disabled || unchosen.length === 0}
-            className="inline-flex h-6 items-center gap-0.5 rounded-full border border-dashed border-line-2 pl-1.5 pr-2 text-xs font-bold text-ink-3 hover:border-brand hover:text-brand-ink disabled:pointer-events-none disabled:opacity-45"
+            className="inline-flex h-6 items-center gap-0.5 rounded-full border border-dashed border-line-2 pl-1.5 pr-2 text-xs font-bold text-ink-3 hover:border-compose hover:text-compose-ink disabled:pointer-events-none disabled:opacity-45"
           >
             <Plus className="h-3 w-3" strokeWidth={2.5} aria-hidden />
             Add context

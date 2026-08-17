@@ -75,7 +75,7 @@ const OP_ICON: Record<string, typeof Plus> = {
 };
 
 const OP_TINT: Record<string, string> = {
-  add_node: 'bg-brand-soft text-brand-ink',
+  add_node: 'bg-compose-soft text-compose-ink',
   update_node: 'bg-running-soft text-running-ink',
   remove_node: 'bg-danger-soft text-danger-ink',
   add_connection: 'bg-good-soft text-good-ink',
@@ -94,10 +94,18 @@ function EditRowIcon({ op }: { op: string }) {
   );
 }
 
+/** What *you* said: solid ink, right-aligned, no violet anywhere on it.
+ *
+ *  It was a violet wash, which broke the one rule this panel's colour buys —
+ *  violet means the Composer wrote it and you have not accepted it. Your own
+ *  message is the single thing in the transcript that is neither. Ink against
+ *  the model's bordered light bubble also separates the two speakers by
+ *  *weight* rather than by hue, so the alternation stays readable to a reader
+ *  who cannot tell the two colours apart. */
 export function ComposerUserBubble({ content }: { content: string }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-br-[4px] border border-brand-soft-2 bg-brand-soft px-3.5 py-2.5 text-sm font-medium leading-relaxed text-brand-ink">
+      <div className="max-w-[85%] rounded-2xl rounded-br-[4px] bg-ink px-3.5 py-2.5 text-sm font-medium leading-relaxed text-ink-inv">
         {content}
       </div>
     </div>
@@ -118,7 +126,7 @@ export function ComposerLine({
 }) {
   return (
     <div className="flex items-start gap-2">
-      <span className="mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-sm bg-gradient-to-br from-brand to-brand-press">
+      <span className="mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-sm bg-gradient-to-br from-compose to-compose-hover">
         <Sparkles className="h-[13px] w-[13px] text-white" strokeWidth={2.5} />
       </span>
       <p
@@ -131,7 +139,7 @@ export function ComposerLine({
         {streaming && (
           <span
             aria-hidden
-            className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-[2px] animate-pulse bg-brand-ink"
+            className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-[2px] animate-pulse bg-compose-ink"
           />
         )}
       </p>
@@ -165,7 +173,7 @@ export function ComposerBuildCard({
     <div
       className={cn(
         'ml-[30px] overflow-hidden rounded-2xl border bg-surface shadow-sm',
-        streaming ? 'border-brand-soft-2' : 'border-line',
+        streaming ? 'border-compose-soft-2' : 'border-line',
       )}
     >
       {items.map((item, index) => {
@@ -187,7 +195,7 @@ export function ComposerBuildCard({
               {rowStreaming ? (
                 <span
                   aria-hidden
-                  className="h-[15px] w-[15px] shrink-0 animate-spin rounded-full border-2 border-brand-soft-2 border-t-brand"
+                  className="h-[15px] w-[15px] shrink-0 animate-spin rounded-full border-2 border-compose-soft-2 border-t-compose"
                 />
               ) : (
                 <Check className="h-[15px] w-[15px] shrink-0 text-good-ink" strokeWidth={2.5} />
@@ -264,7 +272,7 @@ export function ComposerProposalCard({
       data-status={status}
       className={cn(
         'ml-[30px] overflow-hidden rounded-2xl border bg-surface shadow-sm',
-        pending ? 'border-brand-soft-2' : 'border-line',
+        pending ? 'border-compose-soft-2' : 'border-line',
         status === 'discarded' && 'opacity-70',
       )}
     >
@@ -300,7 +308,7 @@ export function ComposerProposalCard({
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2 px-3 py-2">
         {pending ? (
           <>
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-brand-ink">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-compose-ink">
               <Sparkles className="h-3.5 w-3.5" strokeWidth={2.5} />
               {count === 1 ? '1 change proposed' : `${count} changes proposed`} · shown dashed
             </span>
@@ -315,7 +323,7 @@ export function ComposerProposalCard({
               <button
                 type="button"
                 onClick={onApply}
-                className="flex h-7 items-center gap-1.5 rounded-btn bg-brand px-2.5 text-xs font-semibold text-ink-inv hover:bg-brand-press"
+                className="flex h-7 items-center gap-1.5 rounded-btn bg-compose px-2.5 text-xs font-semibold text-ink-inv hover:bg-compose-hover"
               >
                 <Check className="h-3.5 w-3.5" strokeWidth={3} />
                 Apply to canvas

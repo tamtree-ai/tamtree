@@ -204,13 +204,16 @@ const STATE_CLASS: Record<TileState, string> = {
      misreads on a canvas and it needs to recede, not compete. */
   queued: 'border-2 border-dashed border-current opacity-[.55]',
   skipped: 'border-2 border-dashed border-line-2 opacity-[.42]',
-  /* B1: brand, dashed, and lighter than anything real. Brand because the
-     Composer is the only thing on this canvas that speaks in it, dashed for
-     the same reason E1's absences are — this step is not there yet — and
-     translucent so a ghost never reads as a step someone forgot to configure.
-     No ring: idle's halo is what makes a real tile sit on the canvas, and a
-     ghost is supposed to hover above it. */
-  proposed: 'border-2 border-dashed border-brand opacity-[.62]',
+  /* B1: compose violet, dashed, and lighter than anything real. Violet because
+     the Composer is the only thing on this canvas that speaks in it, and a
+     proposal is the one thing here that is not yours yet. It used to be
+     `brand` — the hue the selection and the running step already own — which
+     left a ghost distinguishable from your own state by dash pattern alone.
+     Dashed for the same reason E1's absences are (this step is not there yet)
+     and translucent so a ghost never reads as a step someone forgot to
+     configure. No ring: idle's halo is what makes a real tile sit on the
+     canvas, and a ghost is supposed to hover above it. */
+  proposed: 'border-2 border-dashed border-compose opacity-[.62]',
   idle:
     'border-2 border-current shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_4px_12px_-6px_rgba(17,24,39,.18)] hover:shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_10px_22px_-8px_rgba(17,24,39,.26)] hover:-translate-y-0.5',
 };
@@ -221,7 +224,7 @@ const STATE_CLASS: Record<TileState, string> = {
  *  both. It follows the tile's `borderRadius`, so it reads as a second edge of
  *  the same shape rather than a box drawn around it. */
 const PROPOSAL_OUTLINE: Record<'edited' | 'removed' | 'applied', string> = {
-  edited: 'outline-2 outline-dashed outline-brand outline-offset-4',
+  edited: 'outline-2 outline-dashed outline-compose outline-offset-4',
   removed: 'outline-2 outline-dashed outline-danger outline-offset-4',
   /* Solid and green: this one is not a proposal any more, it is the proof that
      what you approved is what landed. */
@@ -232,8 +235,8 @@ const PROPOSAL_OUTLINE: Record<'edited' | 'removed' | 'applied', string> = {
  *  the Composer's own mark, so "this is not something you did" needs no
  *  explaining. */
 const PROPOSAL_TAG: Record<NonNullable<TamtreeNodeData['proposed']>, { text: string; className: string }> = {
-  added: { text: '✦ Proposed', className: 'bg-brand-soft text-brand-ink' },
-  edited: { text: '✦ Edits', className: 'bg-brand-soft text-brand-ink' },
+  added: { text: '✦ Proposed', className: 'bg-compose-soft text-compose-ink' },
+  edited: { text: '✦ Edits', className: 'bg-compose-soft text-compose-ink' },
   removed: { text: '✦ Removing', className: 'bg-danger-soft text-danger-ink' },
   applied: { text: '✦ Added', className: 'bg-good-soft text-good-ink' },
 };

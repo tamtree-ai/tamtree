@@ -204,10 +204,29 @@ describe('EditorChatDock (E7 — the Composer on the left)', () => {
       .filter((handle) => handle.closest('.hidden') === null);
     expect(handles).toHaveLength(1);
     expect(handles[0]).toHaveAttribute('aria-expanded', 'false');
-    // Same top edge as the floating run pill (`FLOAT_TOP_CLASS`).
-    expect(handles[0].parentElement?.className).toContain('pt-3');
+    // Same top edge as the floating run pill (`FLOAT_TOP_CLASS`) — the padding
+    // is on the control itself, because collapsed the control *is* the rail.
+    expect(handles[0].className).toContain('pt-3');
+    expect(handles[0].className).toContain('flex-1');
+    expect(handles[0].parentElement).toBe(screen.getByTestId('editor-dock-rail'));
     fireEvent.click(handles[0]);
     expect(onToggleDock).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes a click anywhere on the collapsed rail, not just on the badge', () => {
+    // 52px of column with one 34px target on it: the rail is the closed door,
+    // so the whole of it opens the panel — the label at its middle included.
+    stubChatApi();
+    const onToggleDock = vi.fn();
+    renderDock({ showComposer: true, dockOpen: false, onToggleDock });
+
+    const rail = screen.getByTestId('editor-dock-rail');
+    const label = within(rail).getByText('Composer');
+    expect(label.closest('[data-testid="dock-handle"]')).not.toBeNull();
+    fireEvent.click(label);
+    expect(onToggleDock).toHaveBeenCalledTimes(1);
+    // One control on the rail, not a button inside a button.
+    expect(rail.querySelectorAll('button')).toHaveLength(1);
   });
 
   it('shows the Composer badge on the collapsed strip for a pipeline', () => {

@@ -45,6 +45,7 @@ import {
   useState,
   type DragEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from 'react';
 
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -499,72 +500,100 @@ const DRAWER_PAN = { duration: DRAWER_MS, ease: EASE_STANDARD } as const;
  * collapse — an in-flight composer turn or a crew-chat stream must not be
  * killed by someone asking for room.
  *
- * One control in two positions rather than two controls. Collapsed, the strip
- * badge shares the run pill's top edge (`pt-3`). Open, the handle hangs off the
- * dock's **right** edge below the floating run rail (`top-16`) — E7 put the
- * dock on the left, and a handle that stayed on the left would be a control for
- * closing the panel sitting outside the window.
- * Both are ≥44px on a coarse pointer (phase-1's touch baseline) and neither
- * is a hover-only reveal, because a control you cannot find on a tablet is a
- * column you can never get back.
+ * One control in two positions rather than two controls. Open, the handle hangs
+ * off the dock's **right** edge below the floating run rail (`top-16`) — E7 put
+ * the dock on the left, and a handle that stayed on the left would be a control
+ * for closing the panel sitting outside the window. Collapsed, the control is
+ * the whole rail (`CollapsedDockButton`). Both are ≥44px on a coarse pointer
+ * (phase-1's touch baseline) and neither is a hover-only reveal, because a
+ * control you cannot find on a tablet is a column you can never get back.
  */
-function DockHandle({
-  open,
-  onClick,
-  collapsedBrand,
-}: {
-  open: boolean;
-  onClick: () => void;
-  /** When the dock is collapsed, swap the generic panel icon for the occupant's
-   *  own badge so the strip reads as "Composer" rather than anonymous chrome. */
-  collapsedBrand?: 'composer';
-}) {
-  if (!open && collapsedBrand === 'composer') {
-    return (
-      <button
-        type="button"
-        data-testid="dock-handle"
-        data-brand="composer"
-        aria-expanded={false}
-        title="Show the Composer (⌘\\)"
-        onClick={onClick}
-        /* Soft, not solid. The rail is a closed door, not an action — a filled
-           violet tile on a 52px strip reads with the weight of the panel's own
-           Send button while doing nothing but reopening a column. The wash and
-           the ring say "Composer" just as clearly at a tenth the volume. */
-        className={cn(
-          'z-30 grid h-[34px] w-[34px] place-items-center rounded-xl border border-compose-ring bg-compose-soft text-compose',
-          'hover:bg-compose-soft-2 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
-        )}
-      >
-        <Sparkles className="h-[17px] w-[17px]" strokeWidth={2.25} aria-hidden />
-        <span className="sr-only">Show the Composer</span>
-      </button>
-    );
-  }
-
-  const Icon = open ? PanelLeftClose : PanelLeftOpen;
+function DockHandle({ open, onClick }: { open: true; onClick: () => void }) {
   return (
     <button
       type="button"
       data-testid="dock-handle"
       aria-expanded={open}
-      title={open ? 'Hide the panel (⌘\\)' : 'Show the panel (⌘\\)'}
+      title="Hide the panel (⌘\\)"
       onClick={onClick}
       className={cn(
         'z-30 flex items-center justify-center rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm',
         'hover:border-brand hover:text-brand-ink pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
-        open
-          ? // Hangs entirely over the canvas, flush with the dock's right edge.
-            // `-right-3` on a 28px control left 16px sitting on the Composer
-            // lede ("Describe…"). `translate-x-full` keeps the whole button
-            // out of the panel at both the 28px and the 44px coarse sizes.
-            'absolute right-0 top-16 h-7 w-7 translate-x-full'
-          : 'h-8 w-8',
+        // Hangs entirely over the canvas, flush with the dock's right edge.
+        // `-right-3` on a 28px control left 16px sitting on the Composer lede
+        // ("Describe…"). `translate-x-full` keeps the whole button out of the
+        // panel at both the 28px and the 44px coarse sizes.
+        'absolute right-0 top-16 h-7 w-7 translate-x-full',
       )}
     >
-      <Icon className="h-4 w-4" aria-hidden />
-      <span className="sr-only">{open ? 'Hide the panel' : 'Show the panel'}</span>
+      <PanelLeftClose className="h-4 w-4" aria-hidden />
+      <span className="sr-only">Hide the panel</span>
+    </button>
+  );
+}
+
+/**
+ * The collapsed dock: the rail's full height *is* the button. Nothing else
+ * lives on a 52px column, so asking the author to hit the 34px badge on it was
+ * a precision demand with no competing target to justify it — the badge is now
+ * the affordance, not the hit area.
+ *
+ * It keeps `dock-handle`'s testid and `aria-expanded={false}`: to a screen
+ * reader and to a test this is still the one control that reopens the column,
+ * and folding the badge into it means there is no nested button to disagree
+ * with about what a click on the rail does.
+ */
+function CollapsedDockButton({
+  onClick,
+  collapsedBrand,
+  children,
+}: {
+  onClick: () => void;
+  /** Swaps the generic panel icon for the occupant's own badge so the strip
+   *  reads as "Composer" rather than anonymous chrome. */
+  collapsedBrand?: 'composer';
+  children?: ReactNode;
+}) {
+  const composer = collapsedBrand === 'composer';
+  return (
+    <button
+      type="button"
+      data-testid="dock-handle"
+      data-brand={collapsedBrand}
+      aria-expanded={false}
+      title={composer ? 'Show the Composer (⌘\\)' : 'Show the panel (⌘\\)'}
+      onClick={onClick}
+      className={cn(
+        // `pt-3` sits on the button, not the rail around it: the badge still
+        // shares the floating run pill's top edge, and the padding above it is
+        // part of the hit area rather than an inert 12px lip.
+        'group z-30 flex min-h-0 flex-1 flex-col items-center gap-2.5 pt-3 transition-colors',
+        composer ? 'hover:bg-compose-soft' : 'hover:bg-surface-2',
+      )}
+    >
+      {/* Soft, not solid. The rail is a closed door, not an action — a filled
+          violet tile on a 52px strip reads with the weight of the panel's own
+          Send button while doing nothing but reopening a column. The wash and
+          the ring say "Composer" just as clearly at a tenth the volume.
+          `group-hover` moves with the rail now, so the badge still lights up
+          for a click landing anywhere on the column. */}
+      <span
+        aria-hidden
+        className={cn(
+          'grid shrink-0 place-items-center',
+          composer
+            ? 'h-[34px] w-[34px] rounded-xl border border-compose-ring bg-compose-soft text-compose group-hover:bg-compose-soft-2'
+            : 'h-8 w-8 rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm group-hover:border-brand group-hover:text-brand-ink',
+        )}
+      >
+        {composer ? (
+          <Sparkles className="h-[17px] w-[17px]" strokeWidth={2.25} />
+        ) : (
+          <PanelLeftOpen className="h-4 w-4" />
+        )}
+      </span>
+      <span className="sr-only">{composer ? 'Show the Composer' : 'Show the panel'}</span>
+      {children}
     </button>
   );
 }
@@ -813,11 +842,20 @@ export function EditorChatDock({
       {!dockOpen && onToggleDock && (
         <div
           data-testid="editor-dock-rail"
-          className="relative flex min-h-0 flex-col items-center gap-2.5 border-r border-line bg-surface pt-3"
+          className="relative flex min-h-0 flex-col border-r border-line bg-surface"
         >
-          <DockHandle open={false} onClick={onToggleDock} collapsedBrand={collapsedBrand} />
+          {/* The rail *is* the control, not a strip with a control on it. At
+              52px wide there is nothing else on this column to hit, and a 34px
+              badge inside a full-height closed door is a target you have to aim
+              at to get your panel back. The badge stays the visual affordance —
+              it just no longer has a monopoly on the click. */}
+          <CollapsedDockButton onClick={onToggleDock} collapsedBrand={collapsedBrand}>
           {collapsedBrand === 'composer' && (
-            <>
+            /* `my-auto` centres the label in whatever the rail has left below
+               the handle, rather than stacking it under one. On a rail this
+               narrow the name is the only thing to read, and at the top it read
+               as a caption on the badge above it. */
+            <div className="my-auto flex flex-col items-center gap-3">
               {/* Pulsing only while a turn is in flight, and absent otherwise:
                   a dot that is always there says nothing when it matters. */}
               <span
@@ -828,14 +866,18 @@ export function EditorChatDock({
                   composerBusy ? 'animate-pulse' : 'invisible',
                 )}
               />
+              {/* Rotated to read bottom-to-top: `vertical-rl` alone turns the
+                  word the other way, which on a left-hand rail means tipping
+                  your head toward the canvas to read the panel beside it. */}
               <span
                 aria-hidden
-                className="text-xs font-extrabold uppercase tracking-wide text-ink-3 [writing-mode:vertical-rl]"
+                className="rotate-180 text-sm font-extrabold uppercase tracking-widest text-ink-3 [writing-mode:vertical-rl]"
               >
                 {composerBusy ? 'Working…' : 'Composer'}
               </span>
-            </>
+            </div>
           )}
+          </CollapsedDockButton>
         </div>
       )}
     </>

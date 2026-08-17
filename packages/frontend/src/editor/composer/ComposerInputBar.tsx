@@ -51,16 +51,17 @@ export function ComposerInputBar({
   };
 
   return (
-    /* The field is a filled well that turns white and takes a violet ring when
-       the caret is in it, rather than a white box that only changes its border.
-       It is the one thing in this panel you are meant to type into, and on a
-       surface this quiet a hairline was not enough to say so. `focus-within`,
-       not `focus`: the target is the textarea inside. */
+    /* The field sits on --surface, not the filled --surface-2 well it used to:
+       against the panel's own surface the grey read as a disabled block rather
+       than something to type into. What says "field" is the hairline, which is
+       why it stays --line-2 (the 3:1 border WCAG 1.4.11 asks of a control) and
+       firms on hover; the caret then takes it to violet with a ring.
+       `focus-within`, not `focus`: the target is the textarea inside. */
     <div
       className={cn(
-        'rounded-lg border bg-surface-2 transition-all',
-        'focus-within:border-compose focus-within:bg-surface focus-within:ring-[3px] focus-within:ring-compose-ring',
-        busy ? 'border-compose-soft-2' : 'border-line-2',
+        'rounded-lg border bg-surface transition-all',
+        'focus-within:border-compose focus-within:ring-[3px] focus-within:ring-compose-ring',
+        busy ? 'border-compose-soft-2' : 'border-line-2 hover:border-line-strong',
         !enabled && 'opacity-55',
       )}
     >

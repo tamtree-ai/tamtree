@@ -57,6 +57,7 @@ export function NewPersonaDrawer({
     >
       <PersonaFields
         formId={FORM_ID}
+        autoFocus
         form={form}
         onChange={setForm}
         onSubmit={() => create.mutate()}

@@ -1,11 +1,14 @@
 /**
- * The model-profile form's fields (task 2.4) — lifted out of `ModelsPage`,
- * which uses it for both create and edit. `NewModelProfileDrawer` only ever
+ * The model-profile form's fields — shared by `/models/new`, `/models/:id` and
+ * `NewModelProfileDrawer`, so the three cannot drift. The drawer only ever
  * uses the create path (a drawer has no notion of "editing" a profile you
- * didn't open from).
+ * didn't open from), which is what `editingName` marks.
+ *
+ * Every row is a `Field`: it owns the label, the hint and the wiring between
+ * them, which a bare `Label` + control pair left to each caller to remember.
  */
 
-import { Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
+import { Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
 import { PROVIDERS, providerFor } from '../../lib/model-providers';
 import {
   MODALITIES,
@@ -138,18 +141,24 @@ export function ModelProfileFields({
           credential fields blank to keep the saved key.
         </p>
       )}
-      <div className="grid grid-cols-2 gap-4">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${formId}-name`}>Name</Label>
-          <Input
-            id={`${formId}-name`}
-            placeholder="e.g. Fast drafts"
-            value={form.name}
-            onChange={(event) => onChange({ ...form, name: event.target.value })}
-          />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${formId}-provider`}>Provider</Label>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field
+          htmlFor={`${formId}-name`}
+          label="Name"
+          hint="What you'll pick this model by, in plain language."
+        >
+          {(field) => (
+            <Input
+              {...field}
+              placeholder="e.g. Fast drafts"
+              value={form.name}
+              onChange={(event) => onChange({ ...form, name: event.target.value })}
+            />
+          )}
+        </Field>
+        {/* Plain-children `Field`: the id belongs on `SelectTrigger`, not on the
+            composite's root, so the function form has nothing to hand it. */}
+        <Field htmlFor={`${formId}-provider`} label="Provider">
           <Select value={form.provider} onValueChange={(value) => onChange({ ...form, provider: value })}>
             <SelectTrigger id={`${formId}-provider`}>
               <SelectValue placeholder="Choose a provider" />
@@ -162,18 +171,22 @@ export function ModelProfileFields({
               ))}
             </SelectContent>
           </Select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${formId}-model`}>Model</Label>
-          <Input
-            id={`${formId}-model`}
-            placeholder={modelPlaceholder}
-            value={form.model}
-            onChange={(event) => onChange({ ...form, model: event.target.value })}
-          />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor={`${formId}-modality`}>What is this model for?</Label>
+        </Field>
+        <Field htmlFor={`${formId}-model`} label="Model">
+          {(field) => (
+            <Input
+              {...field}
+              placeholder={modelPlaceholder}
+              value={form.model}
+              onChange={(event) => onChange({ ...form, model: event.target.value })}
+            />
+          )}
+        </Field>
+        <Field
+          htmlFor={`${formId}-modality`}
+          label="What is this model for?"
+          hint={MODALITY_HINT[form.modality as Modality] ?? ''}
+        >
           <Select
             value={form.modality}
             onValueChange={(value) => onChange({ ...form, modality: value })}
@@ -189,61 +202,63 @@ export function ModelProfileFields({
               ))}
             </SelectContent>
           </Select>
-          <p className="text-xs text-ink-3">
-            {MODALITY_HINT[form.modality as Modality] ?? ''}
-          </p>
-        </div>
+        </Field>
         {provider?.needsKey ? (
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-key`}>API key</Label>
-            <Input
-              id={`${formId}-key`}
-              type="password"
-              placeholder="Paste the provider's API key"
-              value={form.apiKey}
-              onChange={(event) => onChange({ ...form, apiKey: event.target.value })}
-            />
-          </div>
+          <Field htmlFor={`${formId}-key`} label="API key">
+            {(field) => (
+              <Input
+                {...field}
+                type="password"
+                placeholder="Paste the provider's API key"
+                value={form.apiKey}
+                onChange={(event) => onChange({ ...form, apiKey: event.target.value })}
+              />
+            )}
+          </Field>
         ) : isBedrock ? (
           <>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${formId}-aws-key`}>AWS access key ID (optional)</Label>
-              <Input
-                id={`${formId}-aws-key`}
-                placeholder="AKIA…"
-                value={form.awsAccessKeyId}
-                onChange={(event) => onChange({ ...form, awsAccessKeyId: event.target.value })}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${formId}-aws-secret`}>AWS secret access key</Label>
-              <Input
-                id={`${formId}-aws-secret`}
-                type="password"
-                placeholder="Paste the secret access key"
-                value={form.awsSecretAccessKey}
-                onChange={(event) => onChange({ ...form, awsSecretAccessKey: event.target.value })}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${formId}-aws-token`}>AWS session token (optional)</Label>
-              <Input
-                id={`${formId}-aws-token`}
-                type="password"
-                placeholder="For temporary credentials"
-                value={form.awsSessionToken}
-                onChange={(event) => onChange({ ...form, awsSessionToken: event.target.value })}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${formId}-region`}>AWS region (optional)</Label>
-              <Input
-                id={`${formId}-region`}
-                placeholder="e.g. us-east-1"
-                value={form.region}
-                onChange={(event) => onChange({ ...form, region: event.target.value })}
-              />
-            </div>
+            <Field htmlFor={`${formId}-aws-key`} label="AWS access key ID (optional)">
+              {(field) => (
+                <Input
+                  {...field}
+                  placeholder="AKIA…"
+                  value={form.awsAccessKeyId}
+                  onChange={(event) => onChange({ ...form, awsAccessKeyId: event.target.value })}
+                />
+              )}
+            </Field>
+            <Field htmlFor={`${formId}-aws-secret`} label="AWS secret access key">
+              {(field) => (
+                <Input
+                  {...field}
+                  type="password"
+                  placeholder="Paste the secret access key"
+                  value={form.awsSecretAccessKey}
+                  onChange={(event) => onChange({ ...form, awsSecretAccessKey: event.target.value })}
+                />
+              )}
+            </Field>
+            <Field htmlFor={`${formId}-aws-token`} label="AWS session token (optional)">
+              {(field) => (
+                <Input
+                  {...field}
+                  type="password"
+                  placeholder="For temporary credentials"
+                  value={form.awsSessionToken}
+                  onChange={(event) => onChange({ ...form, awsSessionToken: event.target.value })}
+                />
+              )}
+            </Field>
+            <Field htmlFor={`${formId}-region`} label="AWS region (optional)">
+              {(field) => (
+                <Input
+                  {...field}
+                  placeholder="e.g. us-east-1"
+                  value={form.region}
+                  onChange={(event) => onChange({ ...form, region: event.target.value })}
+                />
+              )}
+            </Field>
           </>
         ) : (
           // Keyless providers only: a keyed one authenticates with its bearer
@@ -255,15 +270,16 @@ export function ModelProfileFields({
           // address. That is main's call to make and main kept them exclusive
           // (CHG-G1), so this follows main. A gateway that needs both is still
           // reachable through the API, which sets no allowlist on `provider`.
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor={`${formId}-url`}>Server address (optional)</Label>
-            <Input
-              id={`${formId}-url`}
-              placeholder="e.g. http://localhost:11434"
-              value={form.baseUrl}
-              onChange={(event) => onChange({ ...form, baseUrl: event.target.value })}
-            />
-          </div>
+          <Field htmlFor={`${formId}-url`} label="Server address (optional)">
+            {(field) => (
+              <Input
+                {...field}
+                placeholder="e.g. http://localhost:11434"
+                value={form.baseUrl}
+                onChange={(event) => onChange({ ...form, baseUrl: event.target.value })}
+              />
+            )}
+          </Field>
         )}
       </div>
       {isBedrock && (

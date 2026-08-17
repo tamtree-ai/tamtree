@@ -1,7 +1,7 @@
 /**
  * WS5 route map: /login /dashboard /flows /flows/{id}/edit /runs /runs/{id}
- * /agents /agents/new /agents/{id} /tools /tools/servers/{id} /models /skills /skills/new /skills/{id} /personas /trust
- * /trust/policies/{id} /knowledge /evals /budgets /settings/* — everything
+ * /agents /agents/new /agents/{id} /tools /tools/servers/new /tools/servers/{id} /models /skills /skills/new /skills/{id} /personas /widgets /widgets/new /widgets/{id} /trust
+ * /trust/policies/{id} /knowledge /credentials /credentials/new /credentials/{id}/edit /evals /budgets /settings/* — everything
  * except /login and /register
  * sits behind the session gate inside the studio shell. `/policies`,
  * `/policies/{id}` and `/guardrails` permanently redirect into `/trust`
@@ -21,6 +21,8 @@ import { AgentNewPage } from './pages/AgentNewPage';
 import { AgentsPage } from './pages/AgentsPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { BudgetsPage } from './pages/BudgetsPage';
+import { CredentialEditPage } from './pages/CredentialEditPage';
+import { CredentialNewPage } from './pages/CredentialNewPage';
 import { CredentialsPage } from './pages/CredentialsPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EvalsPage } from './pages/EvalsPage';
@@ -32,9 +34,14 @@ import { LoginPage } from './pages/LoginPage';
 import { KnowledgeDetailPage } from './pages/KnowledgeDetailPage';
 import { KnowledgePage } from './pages/KnowledgePage';
 import { McpServerDetailPage } from './pages/McpServerDetailPage';
+import { McpServerNewPage } from './pages/McpServerNewPage';
 import { MemoriesPage } from './pages/MemoriesPage';
+import { ModelDetailPage } from './pages/ModelDetailPage';
+import { ModelNewPage } from './pages/ModelNewPage';
 import { ModelsPage } from './pages/ModelsPage';
 import { ObservabilityPage } from './pages/ObservabilityPage';
+import { PersonaDetailPage } from './pages/PersonaDetailPage';
+import { PersonaNewPage } from './pages/PersonaNewPage';
 import { PersonasPage } from './pages/PersonasPage';
 import { FoundationsPage } from './pages/foundations/FoundationsPage';
 import { SampleFormPage } from './pages/foundations/samples/SampleFormPage';
@@ -54,6 +61,8 @@ import { SkillsPage } from './pages/SkillsPage';
 import { TemplatesPage } from './pages/TemplatesPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { TrustPage } from './pages/TrustPage';
+import { WidgetDetailPage } from './pages/WidgetDetailPage';
+import { WidgetNewPage } from './pages/WidgetNewPage';
 import { WidgetsPage } from './pages/WidgetsPage';
 
 export function App() {
@@ -76,17 +85,23 @@ export function App() {
           <Route path="/agents/new" element={<AgentNewPage />} />
           <Route path="/agents/:id" element={<AgentDetailPage />} />
           <Route path="/tools" element={<ToolsPage />} />
+          {/* Before `:id`, or `new` matches the detail route as an id. */}
+          <Route path="/tools/servers/new" element={<McpServerNewPage />} />
           <Route path="/tools/servers/:id" element={<McpServerDetailPage />} />
           <Route path="/extensions" element={<ExtensionsPage />} />
           {/* Linked from docs and bookmarked by operators (TC-D1-style permanent
               redirect, same shape as /policies -> /trust below). */}
           <Route path="/plugins" element={<Navigate to="/extensions" replace />} />
           <Route path="/models" element={<ModelsPage />} />
+          <Route path="/models/new" element={<ModelNewPage />} />
+          <Route path="/models/:id" element={<ModelDetailPage />} />
           <Route path="/routing" element={<RoutingPage />} />
           <Route path="/skills" element={<SkillsPage />} />
           <Route path="/skills/new" element={<SkillNewPage />} />
           <Route path="/skills/:id" element={<SkillDetailPage />} />
           <Route path="/personas" element={<PersonasPage />} />
+          <Route path="/personas/new" element={<PersonaNewPage />} />
+          <Route path="/personas/:id" element={<PersonaDetailPage />} />
           <Route path="/trust" element={<TrustPage />} />
           <Route path="/trust/policies/:id" element={<PolicyDetailPage />} />
           <Route path="/policies" element={<Navigate to="/trust" replace />} />
@@ -101,7 +116,13 @@ export function App() {
           <Route path="/feedback" element={<FeedbackPage />} />
           <Route path="/budgets" element={<BudgetsPage />} />
           <Route path="/credentials" element={<CredentialsPage />} />
+          <Route path="/credentials/new" element={<CredentialNewPage />} />
+          <Route path="/credentials/:id/edit" element={<CredentialEditPage />} />
           <Route path="/widgets" element={<WidgetsPage />} />
+          {/* Static before `:id` for readability; the router ranks it higher
+              either way, so /widgets/new is never a widget. */}
+          <Route path="/widgets/new" element={<WidgetNewPage />} />
+          <Route path="/widgets/:id" element={<WidgetDetailPage />} />
           {/* Ahead of the `/settings/*` catch-all, which would otherwise
               swallow it — and its own page rather than a Settings tab because
               a viewer may read it while SettingsPage is admin-only (OB-T8). */}

@@ -7,9 +7,9 @@ part a reviewer reads end to end.
 
 The size rule the layout follows: the **catalog is summarized, one line per
 node type**, and the model pulls full schemas on demand with
-`get_node_details`. Types already on the canvas (and the selected node's type)
-are inlined in full, because those are the ones an edit turn almost always
-touches — paying for them up front beats a round trip. Everything user-supplied
+`get_node_details`. Types already on the canvas are inlined in full — and
+exactly once, which is why the context section (B3) does not repeat them —
+because those are the ones an edit turn almost always touches — paying for them up front beats a round trip. Everything user-supplied
 that could be unbounded (params, code, pinned samples, transcript) is capped
 here, not trusted to be small.
 """
@@ -40,6 +40,9 @@ MAX_TRANSCRIPT_CHARS = 32_000
 
 _MAX_SELECTED_CODE = 6_000
 _MAX_PINNED_SAMPLE = 2_000
+#: How many context steps (B3) get the full treatment before the rest are just
+#: named. See `_context_section`.
+_MAX_CONTEXT_DETAIL = 4
 _MAX_FLOWS = 50
 _MAX_AGENT_INSTRUCTIONS = 200
 _MAX_SUMMARY_PARAM = 200
@@ -193,9 +196,15 @@ def _truncate(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _selected_section(
-    draft: ComposerDraft, node: NodeInstance, manifest: NodeManifest | None
-) -> str:
+def _node_context(draft: ComposerDraft, node: NodeInstance) -> list[str]:
+    """One context step in full: its params, its neighbours, and whatever real
+    data sits upstream of it.
+
+    Its *schema* is deliberately not here. Every type on the canvas is already
+    inlined in full by `build_composer_prompt`, and a context step is by
+    construction on the canvas — so rendering the manifest again printed the
+    same schema twice for a single selected step, and would print it three
+    times for three context steps of one type."""
     params: list[str] = []
     for key, value in node.params.items():
         rendered = value if isinstance(value, str) else repr(value)
@@ -203,19 +212,53 @@ def _selected_section(
         params.append(f"  {key}: {_truncate(rendered, limit)}")
     upstream, downstream = draft.neighbors(node.id)
     lines = [
-        f"The user has {node.id} ({node.type}) selected. Unless they say otherwise, "
-        "your edit is about this step.",
+        f"{node.id} ({node.type})",
         "current params:",
         *(params or ["  (none)"]),
         f"upstream: {', '.join(upstream) or 'nothing'}",
         f"downstream: {', '.join(downstream) or 'nothing'}",
     ]
-    if manifest is not None:
-        lines += ["", render_manifest(manifest)]
     samples = _upstream_samples(draft, upstream)
     if samples:
         lines += ["", "sample data from upstream steps (shape hints, not values to hard-code):"]
         lines += samples
+    return lines
+
+
+def _context_section(draft: ComposerDraft, nodes: Sequence[NodeInstance]) -> str:
+    """B3 — the steps the turn is about, as the panel's context chips name them.
+
+    This is the old single-selection section generalized, and the generalization
+    is the point: the panel used to send whichever step happened to be selected,
+    which meant clicking a tile to *look* at it silently re-aimed the next turn.
+    Chips make the aim explicit, and explicit means there can be more than one.
+
+    A context step is not free — it costs its params, its neighbours and a
+    pinned sample each — so only the first `_MAX_CONTEXT_DETAIL` get the full
+    treatment and the rest are named as `id (type)`. A turn aimed at eight
+    steps is a turn about a *region* of the flow, and the region's shape is
+    already in `draft.compact()` above.
+    """
+    if not nodes:
+        return ""
+    if len(nodes) == 1:
+        head = (
+            f"The user has {nodes[0].id} selected. Unless they say otherwise, "
+            "your edit is about this step."
+        )
+    else:
+        head = (
+            f"The user has {len(nodes)} steps in context. Unless they say otherwise, "
+            "your edit is about these steps."
+        )
+    lines = [head, ""]
+    for index, node in enumerate(nodes):
+        if index >= _MAX_CONTEXT_DETAIL:
+            lines.append(f"{node.id} ({node.type})")
+            continue
+        if index:
+            lines.append("")
+        lines += _node_context(draft, node)
     return "\n".join(lines)
 
 
@@ -291,21 +334,27 @@ def build_composer_prompt(
     *,
     draft: ComposerDraft,
     manifests: Mapping[str, NodeManifest],
-    selected_node_id: str | None = None,
+    context_node_ids: Sequence[str] = (),
     agents: Sequence[Mapping[str, Any]] = (),
     model_profiles: Sequence[Mapping[str, Any]] = (),
     flows: Sequence[Mapping[str, Any]] = (),
     user_message: str | None = None,
 ) -> str:
-    """The system prompt for one composer turn."""
+    """The system prompt for one composer turn.
+
+    `context_node_ids` is B3's context set — the steps the panel's chips say
+    this turn is about. An id the draft has never heard of is dropped rather
+    than named: the client's chips and the definition it sent can disagree for
+    one render after a delete, and a prompt naming a step that is not in the
+    flow it just printed is worse than one naming nothing."""
     sections = [_RULES]
     if draft.flow_type == "crew":
         sections.append(_CREW_RULES)
 
     in_flow = {node.type for node in draft.definition.nodes}
-    selected = draft.node(selected_node_id) if selected_node_id else None
-    if selected is not None:
-        in_flow.add(selected.type)
+    context = [node for node in (draft.node(node_id) for node_id in context_node_ids) if node]
+    for node in context:
+        in_flow.add(node.type)
 
     if CODE_NODE_TYPE in in_flow or _wants_code(user_message):
         sections.append(CODE_NODE_GUIDE)
@@ -339,8 +388,8 @@ def build_composer_prompt(
             + "\n".join(f"- {item}" for item in open_items)
         )
 
-    if selected is not None:
-        sections.append(_selected_section(draft, selected, manifests.get(selected.type)))
+    if context:
+        sections.append(_context_section(draft, context))
 
     workspace = _workspace_section(agents, model_profiles, flows)
     if workspace:

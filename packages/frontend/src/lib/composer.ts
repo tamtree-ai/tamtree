@@ -26,6 +26,10 @@ export interface ComposerMessageBody {
    *  mid-edit legitimately carries advisory gaps the worker tolerates. */
   definition: FlowDefinition;
   messages: ComposerChatTurn[];
+  /** B3's context chips — the steps this turn is about, `[]` meaning the whole
+   *  flow. Supersedes `selected_node_id`, which the server still accepts as the
+   *  one-node shorthand for clients that predate the chips. */
+  context_node_ids?: string[];
   selected_node_id?: string | null;
   /** Omitted / null → the workspace default profile. */
   model_profile_id?: string | null;

@@ -1366,10 +1366,18 @@ export interface components {
          *     refusing to compose against one would make the panel useless exactly when
          *     it is most wanted. The structural rules are enforced per edit by
          *     `ComposerDraft` on the worker instead.
+         *
+         *     **Context (B3).** `context_node_ids` names the steps this turn is about —
+         *     what the panel's chips say out loud. `selected_node_id` is the one-node
+         *     shorthand that predates it and is kept because a generated client already
+         *     ships it; `context()` normalizes the two into one list before anything
+         *     downstream reads them, so the worker only ever sees a single concept.
          */
         ComposerMessageIn: {
             /** Content */
             content: string;
+            /** Context Node Ids */
+            context_node_ids?: string[];
             definition: components["schemas"]["FlowDefinition"];
             /** Messages */
             messages?: components["schemas"]["ComposerChatTurn"][];
@@ -1633,6 +1641,8 @@ export interface components {
         };
         /** CredentialFieldSpec */
         CredentialFieldSpec: {
+            /** Default */
+            default?: string | null;
             /** Label */
             label: string;
             /** Name */
@@ -1652,6 +1662,8 @@ export interface components {
         };
         /** CredentialOut */
         CredentialOut: {
+            /** Auth Kind */
+            auth_kind?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -5716,6 +5728,20 @@ export interface components {
          *     * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
          *       writes it; `usage_ledger` is the row that actually carries both, keyed by
          *       the same `(run_id, node_id)`.
+         *
+         *     S1/S2 add the four fields the run tree is built from. Each is optional, for
+         *     one reason: a run recorded before they shipped has no value to give, and the
+         *     tree must render it degraded rather than refuse to render it or invent a
+         *     zero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a
+         *     measured nothing, and the tree draws `—` and `0` differently.
+         *
+         *     Note what is deliberately **not** here: a child-run id. A sub-flow, a
+         *     crew-as-node and each loop pass share their parent's `run_id` and namespace
+         *     their rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so
+         *     `node_id` on those rows is already the qualified path — `enrich.format`,
+         *     `batch:3.send`. A whole run tree, nesting and all, therefore arrives in one
+         *     response from this one endpoint; there is nothing to link out to and no
+         *     second fetch to make.
          */
         StudioStepOut: {
             /** Cost Usd */
@@ -5728,6 +5754,12 @@ export interface components {
             } | null;
             /** Finished At */
             finished_at: string | null;
+            /** Items In */
+            items_in: number | null;
+            /** Items Out */
+            items_out: number | null;
+            /** Iteration */
+            iteration: number | null;
             /** Model */
             model: string | null;
             /** Node Id */
@@ -5736,6 +5768,10 @@ export interface components {
             node_type: string;
             /** Output Ref */
             output_ref: string | null;
+            /** Ports */
+            ports: {
+                [key: string]: number;
+            } | null;
             /** Provider */
             provider: string | null;
             /** Started At */

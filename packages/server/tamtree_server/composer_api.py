@@ -96,13 +96,33 @@ class ComposerMessageIn(BaseModel):
     refusing to compose against one would make the panel useless exactly when
     it is most wanted. The structural rules are enforced per edit by
     `ComposerDraft` on the worker instead.
+
+    **Context (B3).** `context_node_ids` names the steps this turn is about —
+    what the panel's chips say out loud. `selected_node_id` is the one-node
+    shorthand that predates it and is kept because a generated client already
+    ships it; `context()` normalizes the two into one list before anything
+    downstream reads them, so the worker only ever sees a single concept.
     """
 
     content: str = Field(min_length=1, max_length=8_000)
     definition: FlowDefinition
     messages: list[ComposerChatTurn] = Field(default_factory=list, max_length=20)
     selected_node_id: str | None = None
+    #: Capped rather than unbounded: each context step costs the prompt its
+    #: params, its neighbours and a pinned sample, and a picker pointed at a
+    #: fifty-step flow would otherwise spend the whole context window saying
+    #: "the edit is about everything", which is what `Whole flow` already says.
+    context_node_ids: list[str] = Field(default_factory=list, max_length=20)
     model_profile_id: str | None = None  # None → the workspace default profile
+
+    def context(self) -> list[str]:
+        """The steps this turn is about, de-duplicated and order-preserving.
+
+        Explicit chips win. `selected_node_id` fills in only when there are
+        none, so a client that sends both does not get its selection appended
+        to a context the user curated by hand."""
+        ids = self.context_node_ids or ([self.selected_node_id] if self.selected_node_id else [])
+        return list(dict.fromkeys(ids))
 
 
 class ComposerTurnAccepted(BaseModel):
@@ -236,7 +256,8 @@ async def post_composer_message(
         "content": body.content,
         "definition": body.definition.model_dump(mode="json"),
         "messages": [turn.model_dump(mode="json") for turn in body.messages],
-        "selected_node_id": body.selected_node_id,
+        # One key, already normalized — the worker never sees the two spellings.
+        "context_node_ids": body.context(),
         "model_profile_name": profile_name,
         "flow_type": flow.flow_type,
         **grounding,

@@ -2160,13 +2160,21 @@
         "type": "object"
       },
       "ComposerMessageIn": {
-        "description": "One composer message plus the editor state it was sent against.\n\n`definition` is the client's *draft* as it stands, parsed but deliberately\nnot `validate_flow`'d: a draft mid-edit legitimately carries advisory gaps\n(an unconnected credential, a param the user has not filled in yet), and\nrefusing to compose against one would make the panel useless exactly when\nit is most wanted. The structural rules are enforced per edit by\n`ComposerDraft` on the worker instead.",
+        "description": "One composer message plus the editor state it was sent against.\n\n`definition` is the client's *draft* as it stands, parsed but deliberately\nnot `validate_flow`'d: a draft mid-edit legitimately carries advisory gaps\n(an unconnected credential, a param the user has not filled in yet), and\nrefusing to compose against one would make the panel useless exactly when\nit is most wanted. The structural rules are enforced per edit by\n`ComposerDraft` on the worker instead.\n\n**Context (B3).** `context_node_ids` names the steps this turn is about \u2014\nwhat the panel's chips say out loud. `selected_node_id` is the one-node\nshorthand that predates it and is kept because a generated client already\nships it; `context()` normalizes the two into one list before anything\ndownstream reads them, so the worker only ever sees a single concept.",
         "properties": {
           "content": {
             "maxLength": 8000,
             "minLength": 1,
             "title": "Content",
             "type": "string"
+          },
+          "context_node_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Context Node Ids",
+            "type": "array"
           },
           "definition": {
             "$ref": "#/components/schemas/FlowDefinition"
@@ -2833,6 +2841,17 @@
       },
       "CredentialFieldSpec": {
         "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
           "label": {
             "title": "Label",
             "type": "string"
@@ -2872,6 +2891,17 @@
       },
       "CredentialOut": {
         "properties": {
+          "auth_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Kind"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",

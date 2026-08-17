@@ -235,6 +235,34 @@ describe('EditorSidePanel', () => {
     expect(screen.getByText('Show the Composer')).toBeInTheDocument();
   });
 
+  it('names the collapsed rail, and says nothing about a turn that is not running', () => {
+    // B5: at 40px the badge was anonymous chrome. The dot is `invisible`
+    // rather than absent so the label does not shift down when a turn starts.
+    stubChatApi();
+    renderPanel({ showComposer: true, dockOpen: false, onToggleDock: vi.fn() });
+
+    expect(screen.getByTestId('editor-dock-rail')).toHaveTextContent('Composer');
+    expect(screen.getByTestId('rail-turn-dot').className).toContain('invisible');
+  });
+
+  it('pulses on the collapsed rail while a turn is in flight', () => {
+    // The state B5 exists for: you start a turn, collapse the dock for room,
+    // and the only thing left that can tell you it is still working is 52px
+    // wide.
+    stubChatApi();
+    renderPanel({
+      showComposer: true,
+      dockOpen: false,
+      onToggleDock: vi.fn(),
+      composerBusy: true,
+    });
+
+    expect(screen.getByTestId('editor-dock-rail')).toHaveTextContent('Working…');
+    const dot = screen.getByTestId('rail-turn-dot');
+    expect(dot.className).toContain('animate-pulse');
+    expect(dot.className).not.toContain('invisible');
+  });
+
   it('shows the panel and its collapse handle when the dock is open', () => {
     stubChatApi();
     renderPanel({ showCrewChat: true, dockOpen: true, onToggleDock: vi.fn() });
@@ -256,8 +284,9 @@ describe('EditorSidePanel', () => {
   });
 
   it('keeps the strip out of the way of the occupants that need the room', () => {
-    // A member inspector or an agent config facet pre-empts the cell. Showing a
-    // 40px strip instead would leave the author with no way to edit either.
+    // A member inspector or an agent config facet pre-empts the cell. Showing
+    // the collapsed rail instead would leave the author with no way to edit
+    // either.
     stubChatApi();
     renderPanel({
       showCrewChat: true,

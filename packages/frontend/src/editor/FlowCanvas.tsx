@@ -105,6 +105,7 @@ import {
   type CanvasNode,
   type MemberCanvasNode,
 } from './convert';
+import type { ContextStep } from './composer/context';
 import {
   isEmptyOverlay,
   overlayChangeCount,
@@ -386,6 +387,10 @@ export interface EditorSidePanelProps {
   runPending?: boolean;
   /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
   stepOrderIds?: string[];
+  /** B3: the same steps, named — the Composer's context chips and its picker.
+   *  Derived from `stepOrderIds`, so the picker and the inspector's nav cannot
+   *  disagree about what comes after what. */
+  contextSteps?: ContextStep[];
   /** C8: select another step from the inspector's nav. */
   onSelectStep?: (id: string) => void;
   /** C8: the step a run is executing, when it is not the selected one. */
@@ -610,6 +615,7 @@ export function EditorSidePanel({
   onRunFrom,
   runPending,
   stepOrderIds,
+  contextSteps,
   onSelectStep,
   otherRunningStep,
   onStopAndRun,
@@ -689,6 +695,7 @@ export function EditorSidePanel({
       flowType={flowType}
       getDraft={getDraft ?? (() => null)}
       selectedId={selectedId}
+      steps={contextSteps}
       onApplyEdit={onComposerApply ?? (() => {})}
       onPropose={onComposerPropose}
       onApplyProposal={onComposerApplyProposal}
@@ -808,12 +815,42 @@ export function EditorSidePanel({
           )}
         </div>
       )}
-      {/* The collapsed dock: a 40px strip that is still a grid track, so the
+      {/* The collapsed dock: a 52px rail that is still a grid track, so the
           canvas does not jump by a hair when it opens. A `display:none` panel is
-          not a grid item, so exactly one of these two ever holds the column. */}
+          not a grid item, so exactly one of these two ever holds the column.
+
+          B5 folds the Composer's rail into this strip rather than adding a
+          second collapse — two mechanisms for one column is how a panel ends up
+          hidden by one of them and reopened by the other. What it adds is a
+          vertical label (the badge alone was anonymous chrome at 40px) and the
+          in-flight dot: a turn started, then collapsed, is exactly when the
+          panel most needs to say it is still working. */}
       {chatCell && !dockOpen && !configFacet && !selected && !selectedMember && onToggleDock && (
-        <div className="relative flex min-h-0 flex-col items-center border-l border-line bg-surface pt-3">
+        <div
+          data-testid="editor-dock-rail"
+          className="relative flex min-h-0 flex-col items-center gap-2.5 border-l border-line bg-surface pt-3"
+        >
           <DockHandle open={false} onClick={onToggleDock} collapsedBrand={collapsedBrand} />
+          {collapsedBrand === 'composer' && (
+            <>
+              {/* Pulsing only while a turn is in flight, and absent otherwise:
+                  a dot that is always there says nothing when it matters. */}
+              <span
+                data-testid="rail-turn-dot"
+                aria-hidden
+                className={cn(
+                  'h-[6px] w-[6px] rounded-full bg-brand',
+                  composerBusy ? 'animate-pulse' : 'invisible',
+                )}
+              />
+              <span
+                aria-hidden
+                className="text-xs font-extrabold uppercase tracking-wide text-ink-3 [writing-mode:vertical-rl]"
+              >
+                {composerBusy ? 'Working…' : 'Composer'}
+              </span>
+            </>
+          )}
         </div>
       )}
       {configFacet && (
@@ -3101,6 +3138,27 @@ function FlowCanvasInner({
      sort that degrades to the given order on a cycle; see `step-order.ts`. */
   const stepOrderIds = useMemo(() => stepOrder(nodeIdList, edges), [nodeIdList, edges]);
 
+  /* B3 — the same walk, named, for the Composer's context chips. The label
+     rule is `proposal.ts`'s: the step's own name if it has one, otherwise its
+     type's display name, so a chip and a change row about one step agree. */
+  const contextSteps = useMemo(() => {
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    return stepOrderIds.flatMap((id) => {
+      const node = byId.get(id);
+      if (!node) return [];
+      const type = node.data.instance.type;
+      const typeLabel = manifests.get(type)?.display_name ?? type;
+      const named = node.data.instance.params?.name;
+      return [
+        {
+          id,
+          label: typeof named === 'string' && named.trim() ? named : typeLabel,
+          typeLabel,
+        },
+      ];
+    });
+  }, [stepOrderIds, nodes, manifests]);
+
   /* C8 — the step a run is executing, when it is *not* the selected one. This
      is the banner nobody plans for and everybody hits: you select a step, press
      Run, and nothing happens because something else is already running. */
@@ -3629,8 +3687,8 @@ function FlowCanvasInner({
            the node picker, the command palette) are portalled or `fixed`, and
            this box carries no transform, so none of them is caught by it. */
         'relative grid h-full overflow-hidden grid-rows-[minmax(0,1fr)]',
-        /* T4.4: the third track is 320/380px when the chat dock is open, 40px
-           when it is collapsed to its strip, and gone when the step panel holds
+        /* T4.4: the third track is 320/380px when the chat dock is open, 52px
+           when it is collapsed to B5's rail, and gone when the step panel holds
            the cell — that one floats. The collapsed dock track is a track, not
            zero, so opening the dock does not shift the canvas by a hair more
            than the panel's own width. */
@@ -3639,7 +3697,7 @@ function FlowCanvasInner({
             ? 'grid-cols-[240px_1fr]'
             : dockOpen
               ? 'grid-cols-[240px_1fr_380px]'
-              : 'grid-cols-[240px_1fr_40px]'
+              : 'grid-cols-[240px_1fr_52px]'
           : /* Pipeline: the 240px palette column is gone — the node library is
                the rail docked above the canvas instead, inside the canvas
                column, so its right edge stops exactly at the inspector. Crew
@@ -3650,7 +3708,7 @@ function FlowCanvasInner({
             ? 'grid-cols-[1fr]'
             : dockOpen
               ? 'grid-cols-[1fr_320px]'
-              : 'grid-cols-[1fr_40px]',
+              : 'grid-cols-[1fr_52px]',
       )}
       /* A1: how much of the grid's foot the run drawer has taken, published for
          the one thing that floats over the whole editor and has to stop short
@@ -4209,6 +4267,7 @@ function FlowCanvasInner({
         onRunFrom={onRunFrom}
         runPending={runPending}
         stepOrderIds={stepOrderIds}
+        contextSteps={contextSteps}
         onSelectStep={selectNodeById}
         otherRunningStep={otherRunningStep}
         onStopAndRun={

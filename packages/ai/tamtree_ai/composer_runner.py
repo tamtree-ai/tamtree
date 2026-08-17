@@ -723,11 +723,17 @@ class ComposerRunner:
         from langchain.agents import create_agent
         from langgraph.errors import GraphRecursionError
 
-        selected_node_id = document.get("selected_node_id")
+        # B3's context chips. `selected_node_id` is the pre-B3 spelling and is
+        # read only as a fallback: the server normalizes the two spellings
+        # before it writes the document, so this covers turn documents already
+        # in the object store when a deploy rolls, and nothing else.
+        context_node_ids = document.get("context_node_ids") or []
+        if not context_node_ids and document.get("selected_node_id"):
+            context_node_ids = [document["selected_node_id"]]
         prompt = build_composer_prompt(
             draft=draft,
             manifests=manifests,
-            selected_node_id=str(selected_node_id) if selected_node_id else None,
+            context_node_ids=[str(node_id) for node_id in context_node_ids],
             agents=document.get("agents") or [],
             model_profiles=document.get("model_profiles") or [],
             flows=document.get("flows") or [],

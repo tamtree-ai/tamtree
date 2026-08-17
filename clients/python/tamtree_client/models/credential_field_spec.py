@@ -15,6 +15,7 @@ class CredentialFieldSpec:
     Attributes:
         label (str):
         name (str):
+        default (Union[None, Unset, str]):
         placeholder (Union[None, Unset, str]):
         required (Union[Unset, bool]):  Default: True.
         secret (Union[Unset, bool]):  Default: False.
@@ -22,6 +23,7 @@ class CredentialFieldSpec:
 
     label: str
     name: str
+    default: Union[None, Unset, str] = UNSET
     placeholder: Union[None, Unset, str] = UNSET
     required: Union[Unset, bool] = True
     secret: Union[Unset, bool] = False
@@ -31,6 +33,12 @@ class CredentialFieldSpec:
         label = self.label
 
         name = self.name
+
+        default: Union[None, Unset, str]
+        if isinstance(self.default, Unset):
+            default = UNSET
+        else:
+            default = self.default
 
         placeholder: Union[None, Unset, str]
         if isinstance(self.placeholder, Unset):
@@ -50,6 +58,8 @@ class CredentialFieldSpec:
                 "name": name,
             }
         )
+        if default is not UNSET:
+            field_dict["default"] = default
         if placeholder is not UNSET:
             field_dict["placeholder"] = placeholder
         if required is not UNSET:
@@ -65,6 +75,15 @@ class CredentialFieldSpec:
         label = d.pop("label")
 
         name = d.pop("name")
+
+        def _parse_default(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        default = _parse_default(d.pop("default", UNSET))
 
         def _parse_placeholder(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -82,6 +101,7 @@ class CredentialFieldSpec:
         credential_field_spec = cls(
             label=label,
             name=name,
+            default=default,
             placeholder=placeholder,
             required=required,
             secret=secret,

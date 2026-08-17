@@ -31,17 +31,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import {
-  Route,
-  Rss,
-  RotateCcw,
-  ShieldAlert,
-  Sparkles,
-  Users,
-  WandSparkles,
-  Wrench,
-  type LucideIcon,
-} from 'lucide-react';
+import { Route, RotateCcw, Sparkles, WandSparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -58,6 +48,17 @@ import { UsageFooter } from './chat/ChatBubbles';
 import { changesBetween } from './composer/proposal';
 import { ComposerInputBar } from './composer/ComposerInputBar';
 import { ComposerMessageList } from './composer/ComposerMessages';
+import { ContextChips } from './composer/ContextChips';
+import {
+  addContext,
+  removeContext,
+  resolveContextIds,
+  resolveContextSteps,
+  WHOLE_FLOW,
+  type ContextSelection,
+  type ContextStep,
+} from './composer/context';
+import { starterGroups } from './composer/starters';
 import {
   applyRunEvent,
   idleChatProgress,
@@ -98,6 +99,11 @@ export interface ComposerChatPanelProps {
    *  can currently see. */
   getDraft: () => FlowDefinition | null;
   selectedId: string | null;
+  /** B3: every step on the canvas, in execution order — the context chips'
+   *  labels and the picker's list. Empty (or absent) hides the chip row
+   *  entirely rather than drawing a `Whole flow` chip over an empty canvas,
+   *  where there is no other flow for it to be the whole of. */
+  steps?: readonly ContextStep[];
   /** Apply the composed definition and commit exactly one history entry. B1
    *  leaves this for the empty-change-list case only (see the header); every
    *  turn a person would call an edit goes through `onPropose` first. */
@@ -134,38 +140,6 @@ export interface ComposerChatPanelProps {
   canUndo?: boolean;
 }
 
-interface ComposerExample {
-  text: string;
-  icon: LucideIcon;
-  tint: string;
-}
-
-const PIPELINE_EXAMPLES: ComposerExample[] = [
-  {
-    text: 'Build a flow that fetches an RSS feed and posts new items to Slack',
-    icon: Rss,
-    tint: 'bg-brand-soft text-brand-ink',
-  },
-  {
-    text: 'Add error handling that emails me when this flow fails',
-    icon: ShieldAlert,
-    tint: 'bg-danger-soft text-danger-ink',
-  },
-];
-
-const CREW_EXAMPLES: ComposerExample[] = [
-  {
-    text: 'Add a researcher agent that looks things up before the writer replies',
-    icon: Users,
-    tint: 'bg-running-soft text-running-ink',
-  },
-  {
-    text: 'Give the crew a tool for searching our knowledge base',
-    icon: Wrench,
-    tint: 'bg-good-soft text-good-ink',
-  },
-];
-
 /** The assistant's closing word on a turn — synthesized here rather than sent
  *  over the wire: `composer_done` carries a status and open items, not prose,
  *  and inventing prose worker-side would cost a second model call.
@@ -189,6 +163,19 @@ function summaryMessage(result: ComposerResult, changes: number | null): string 
   }
   if (result.status === 'no_changes') return 'I did not change anything.';
   return 'I could not finish this turn.';
+}
+
+/** Has the model already answered in its own words this turn?
+ *
+ *  The composer streams `token` deltas like any other agent, so an explanation
+ *  turn — B4's third group — arrives as a real assistant bubble and then ends
+ *  `no_changes`, because explaining is not editing. Appending "I did not change
+ *  anything." under that answer reads as a failure report on a turn that did
+ *  exactly what was asked. Anything after the last user message belongs to this
+ *  turn; the synthesized line is the fallback for a turn that said nothing. */
+function modelSpoke(messages: ChatItem[]): boolean {
+  const lastUser = messages.map((item) => item.type).lastIndexOf('user');
+  return messages.slice(lastUser + 1).some((item) => item.type === 'assistant');
 }
 
 /** Attach each open item to the step it is about, so it can be clicked.
@@ -227,6 +214,7 @@ export function ComposerChatPanel({
   flowType,
   getDraft,
   selectedId,
+  steps,
   onApplyEdit,
   onPropose,
   onApplyProposal,
@@ -245,6 +233,9 @@ export function ComposerChatPanel({
   const [error, setError] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [prefill, setPrefill] = useState<{ text: string; nonce: number }>({ text: '', nonce: 0 });
+  /* B3. Mirrors the canvas selection until the user edits it — see
+     `composer/context.ts` for why that is one rule and not two. */
+  const [context, setContext] = useState<ContextSelection>(WHOLE_FLOW);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const turnIdRef = useRef<string | null>(null);
@@ -271,6 +262,20 @@ export function ComposerChatPanel({
   selectedIdRef.current = selectedId;
   const getDraftRef = useRef(getDraft);
   getDraftRef.current = getDraft;
+
+  /* B3: what the chips say, resolved once per render and read at send time.
+     A ref for the same reason `getDraft` is a function — a turn is aimed at
+     the context as it stands when Send is pressed, not at whatever was true
+     when the callback was last rebuilt. */
+  const contextSteps = useMemo(
+    () => resolveContextSteps(context, selectedId, steps ?? []),
+    [context, selectedId, steps],
+  );
+  const contextIdsRef = useRef<string[]>([]);
+  contextIdsRef.current = useMemo(
+    () => resolveContextIds(context, selectedId, steps ?? []),
+    [context, selectedId, steps],
+  );
 
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
   const items = useMemo(() => profiles.data?.items ?? [], [profiles.data]);
@@ -370,14 +375,21 @@ export function ComposerChatPanel({
 
     setProgress((current) => {
       if (!current) return current;
-      const closing: ChatItem[] = [
-        {
-          id: `composer-summary-${key}`,
-          seq: nextChatSeq(current.messages),
-          type: 'assistant',
-          content: summaryMessage(result, offered ? offered.length : null),
-        },
-      ];
+      /* B4: an explanation turn has already said its piece in prose and made no
+         edits on purpose. The synthesized line is skipped only there — a turn
+         that changed something still gets its sentence, because that one frames
+         the card underneath it. */
+      const quiet = result.status === 'no_changes' && modelSpoke(current.messages);
+      const closing: ChatItem[] = quiet
+        ? []
+        : [
+            {
+              id: `composer-summary-${key}`,
+              seq: nextChatSeq(current.messages),
+              type: 'assistant',
+              content: summaryMessage(result, offered ? offered.length : null),
+            },
+          ];
       if (offered) {
         closing.push({
           id: proposalId,
@@ -488,7 +500,7 @@ export function ComposerChatPanel({
           content,
           definition,
           messages: transcriptFor(priorMessages),
-          selected_node_id: selectedIdRef.current,
+          context_node_ids: contextIdsRef.current,
           model_profile_id: activeProfileId,
         });
         setProgress((current) => ({
@@ -510,7 +522,11 @@ export function ComposerChatPanel({
 
   const busy = turnId !== null;
   const messages = progress?.messages ?? [];
-  const examples = flowType === 'crew' ? CREW_EXAMPLES : PIPELINE_EXAMPLES;
+  /* B4: read off the graph rather than hard-coded, so the opening screen says
+     something about *this* flow. `steps` is the dependency because it changes
+     identity on every node and every edge the canvas gains or loses — the two
+     things `starterGroups` reads the draft for. */
+  const groups = useMemo(() => starterGroups(flowType, getDraftRef.current()), [flowType, steps]);
 
   // Local and unpersisted by design (D-CO4, see file banner) — "new chat" is
   // just clearing what is in memory, never a server call.
@@ -600,36 +616,38 @@ export function ComposerChatPanel({
                 <b className="text-ink-2">one undo away</b>, so it&apos;s safe to iterate.
               </p>
             </div>
-            <div className="flex flex-col gap-2">
-              <p className="text-xs font-extrabold uppercase tracking-wide text-ink-3">
-                Try one of these
-              </p>
-              {examples.map((example, index) => {
-                const Icon = example.icon;
-                return (
-                  <button
-                    key={example.text}
-                    type="button"
-                    className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5 text-left hover:border-line-2 hover:bg-surface-2"
-                    onClick={() =>
-                      setPrefill({ text: example.text, nonce: index + prefill.nonce + 1 })
-                    }
-                  >
-                    <span
-                      className={cn(
-                        'grid h-9 w-9 shrink-0 place-items-center rounded-md',
-                        example.tint,
-                      )}
+            {groups.map((group) => (
+              <div key={group.title} className="flex flex-col gap-2">
+                <p className="text-xs font-extrabold uppercase tracking-wide text-ink-3">
+                  {group.title}
+                </p>
+                {group.items.map((starter, index) => {
+                  const Icon = starter.icon;
+                  return (
+                    <button
+                      key={starter.text}
+                      type="button"
+                      className="flex items-center gap-3 rounded-2xl border border-line px-3 py-2.5 text-left hover:border-line-2 hover:bg-surface-2"
+                      onClick={() =>
+                        setPrefill({ text: starter.text, nonce: index + prefill.nonce + 1 })
+                      }
                     >
-                      <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
-                    </span>
-                    <span className="min-w-0 flex-1 text-sm font-semibold leading-snug text-ink-2">
-                      {example.text}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+                      <span
+                        className={cn(
+                          'grid h-9 w-9 shrink-0 place-items-center rounded-md',
+                          starter.tint,
+                        )}
+                      >
+                        <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
+                      </span>
+                      <span className="min-w-0 flex-1 text-sm font-semibold leading-snug text-ink-2">
+                        {starter.text}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </div>
         ) : (
           <ComposerMessageList
@@ -654,6 +672,18 @@ export function ComposerChatPanel({
       </div>
 
       <div className="border-t border-line px-3.5 py-3">
+        {hasProfiles && steps && steps.length > 0 && (
+          <ContextChips
+            chips={contextSteps}
+            steps={steps}
+            disabled={busy}
+            onAdd={(id) => setContext((current) => addContext(current, selectedId, steps, id))}
+            onRemove={(id) =>
+              setContext((current) => removeContext(current, selectedId, steps, id))
+            }
+            onHover={onHighlightNodes}
+          />
+        )}
         <ComposerInputBar
           enabled={hasProfiles && !busy}
           pending={pending}

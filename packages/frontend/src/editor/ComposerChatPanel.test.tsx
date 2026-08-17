@@ -4,9 +4,16 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ComposerChatPanel } from './ComposerChatPanel';
+import type { ContextStep } from './composer/context';
 import type { FlowDefinition } from './types';
 
 const TURN_ID = 'turn-1';
+
+/** B3: a two-step canvas for the context chips to name. */
+const STEPS: ContextStep[] = [
+  { id: 'set_1', label: 'Set fields', typeLabel: 'Set' },
+  { id: 'code_1', label: 'Parity', typeLabel: 'Code' },
+];
 
 function draft(): FlowDefinition {
   return {
@@ -104,6 +111,9 @@ interface MountOptions {
   onDiscardProposal?: () => void;
   onHighlightNodes?: (nodeIds: readonly string[] | null) => void;
   onGoToNodes?: (nodeIds: readonly string[], ghost: boolean) => void;
+  /** B3. Absent by default: the chip row needs a canvas to name steps from,
+   *  and most tests here have none. */
+  steps?: ContextStep[];
 }
 
 function mount(options: MountOptions = {}) {
@@ -116,6 +126,7 @@ function mount(options: MountOptions = {}) {
           flowType="pipeline"
           getDraft={draft}
           selectedId={options.selectedId ?? null}
+          steps={options.steps}
           onApplyEdit={options.onApplyEdit ?? (() => {})}
           onTurnActive={options.onTurnActive}
           onSelectNode={options.onSelectNode}
@@ -290,12 +301,140 @@ describe('ComposerChatPanel — B1 propose before apply', () => {
   });
 });
 
-describe('ComposerChatPanel', () => {
-  it('posts the draft, the selection and the default profile, then tails the turn', async () => {
+describe('B4 — grouped starters', () => {
+  it('groups the opening screen and reads it off the graph', async () => {
+    stubApi();
+
+    // `draft()` has no nodes at all, so this is a flow nobody has started.
+    mount();
+
+    expect(await screen.findByText('Start something')).toBeInTheDocument();
+    expect(screen.queryByText('Change this flow')).not.toBeInTheDocument();
+  });
+
+  it('leaves an explanation turn as its own answer', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    const stream = await send('what does this flow do?');
+    stream.emit('token', { event: 'token', delta: 'It fetches a feed and posts to Slack.' });
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'no_changes',
+      definition: null,
+      open_items: [],
+      revision: 0,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    expect(
+      await screen.findByText('It fetches a feed and posts to Slack.'),
+    ).toBeInTheDocument();
+    // Explaining is not editing. "I did not change anything." under a good
+    // answer reads as a failure report on a turn that did what was asked.
+    expect(screen.queryByText('I did not change anything.')).not.toBeInTheDocument();
+  });
+
+  it('still says so when a silent turn changes nothing', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    const stream = await send();
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'no_changes',
+      definition: null,
+      open_items: [],
+      revision: 0,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    expect(await screen.findByText('I did not change anything.')).toBeInTheDocument();
+  });
+});
+
+describe('B3 — context chips', () => {
+  async function chipRow() {
+    // The row lives beside the input, so the model list has to have answered.
+    await screen.findByPlaceholderText('Describe a change…');
+    return screen.getByTestId('composer-context');
+  }
+
+  it('says Whole flow when nothing is selected', async () => {
+    stubApi();
+
+    mount({ steps: STEPS });
+
+    expect(await chipRow()).toHaveTextContent('Whole flow');
+  });
+
+  it('names the selected step, and posts it as context', async () => {
     const fetchMock = stubApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
-    mount({ selectedId: 'set_1' });
+    mount({ selectedId: 'code_1', steps: STEPS });
+    expect(await chipRow()).toHaveTextContent('Parity');
+
+    await send();
+    const post = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes('/composer/message') && (init as RequestInit)?.method === 'POST',
+    );
+    const body = JSON.parse(String((post![1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body.context_node_ids).toEqual(['code_1']);
+  });
+
+  it('takes the selection off the turn when its chip is removed', async () => {
+    const fetchMock = stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount({ selectedId: 'code_1', steps: STEPS });
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove Parity from context' }),
+    );
+    expect(await chipRow()).toHaveTextContent('Whole flow');
+
+    await send();
+    const post = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes('/composer/message') && (init as RequestInit)?.method === 'POST',
+    );
+    const body = JSON.parse(String((post![1] as RequestInit).body)) as Record<string, unknown>;
+    // The whole point: the step is still selected on the canvas and no longer
+    // steering the turn.
+    expect(body.context_node_ids).toEqual([]);
+  });
+
+  it('adds a step from the picker, on top of the selected one', async () => {
+    stubApi();
+
+    mount({ selectedId: 'code_1', steps: STEPS });
+    fireEvent.click(await screen.findByRole('button', { name: /Add context/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /Set fields/ }));
+
+    const row = await chipRow();
+    expect(row).toHaveTextContent('Set fields');
+    expect(row).toHaveTextContent('Parity');
+  });
+
+  it('is not drawn at all on an empty canvas', async () => {
+    stubApi();
+
+    mount({ steps: [] });
+
+    await screen.findByPlaceholderText('Describe a change…');
+    expect(screen.queryByTestId('composer-context')).not.toBeInTheDocument();
+  });
+});
+
+describe('ComposerChatPanel', () => {
+  it('posts the draft, the context and the default profile, then tails the turn', async () => {
+    const fetchMock = stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount({ selectedId: 'set_1', steps: STEPS });
     const stream = await send('add a slack step');
 
     const post = fetchMock.mock.calls.find(([url, init]) =>
@@ -304,7 +443,9 @@ describe('ComposerChatPanel', () => {
     const body = JSON.parse(String((post![1] as RequestInit).body)) as Record<string, unknown>;
     expect(body).toMatchObject({
       content: 'add a slack step',
-      selected_node_id: 'set_1',
+      // B3: the selection reaches the worker as a context chip, which is the
+      // one the user can see and take off.
+      context_node_ids: ['set_1'],
       model_profile_id: 'p1',
       messages: [],
     });

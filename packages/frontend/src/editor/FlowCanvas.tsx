@@ -79,8 +79,8 @@ import { useNavigate } from 'react-router';
 
 import { EDGE_TYPES } from './DataEdge';
 import {
-  downstreamOf,
   EdgeInsertContext,
+  downstreamOf,
   insertEligibility,
   insertLayout,
   insertPorts,
@@ -161,6 +161,7 @@ import { drawerRowHeight, isOverlayMode } from './rundrawer/drawer-layout';
 import { useRunDrawer } from './rundrawer/useRunDrawer';
 import { useRunTree } from './rundrawer/useRunTree';
 import { TamtreeNode } from './TamtreeNode';
+import { stepOrder } from './steppanel/step-order';
 import { upstreamIds } from './upstream-steps';
 import type {
   FlowDefinition,
@@ -344,6 +345,18 @@ export interface EditorSidePanelProps {
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
+  /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
+  stepOrderIds?: string[];
+  /** C8: select another step from the inspector's nav. */
+  onSelectStep?: (id: string) => void;
+  /** C8: the step a run is executing, when it is not the selected one. */
+  otherRunningStep?: string | null;
+  /** C8: stop the run in flight and run from the selected step instead. */
+  onStopAndRun?: () => void;
+  /** C5: how many steps a run from the selected step would re-run after it. */
+  downstreamCount?: number;
+  /** C5: hovering Run from here dims the canvas outside that run's scope. */
+  onRunScopeHover?: (active: boolean) => void;
   /** §17.10 per-node settings (retries / on_error / timeout). */
   onSettingsChange?: (patch: Partial<NodeSettings>) => void;
   /** W4: live (per-keystroke) update / blur commit for the note field, same
@@ -548,6 +561,12 @@ export function EditorSidePanel({
   memberFocus,
   onRunFrom,
   runPending,
+  stepOrderIds,
+  onSelectStep,
+  otherRunningStep,
+  onStopAndRun,
+  downstreamCount,
+  onRunScopeHover,
   onSettingsChange,
   onNoteInput,
   onNoteCommit,
@@ -664,6 +683,12 @@ export function EditorSidePanel({
       onDelete={onDeleteNode}
       onRename={onRenameNode}
       nodeIds={nodeIds}
+      stepOrderIds={stepOrderIds}
+      onSelectStep={onSelectStep}
+      otherRunningStep={otherRunningStep}
+      onStopAndRun={onStopAndRun}
+      downstreamCount={downstreamCount}
+      onRunScopeHover={onRunScopeHover}
       onClose={stepPanel ? () => setInspectorOpen(false) : undefined}
     />
   );
@@ -858,6 +883,10 @@ export interface FlowCanvasProps {
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
   runPending?: boolean;
+  /** C8: stop the run in flight and run from this step instead — the way out of
+   *  the "another run is in progress" banner. Needs the page, which owns the
+   *  cancel mutation; omit and the banner still explains, it just cannot act. */
+  onStopAndRun?: (nodeId: string) => void;
   /** Fires the whole draft — the header's "Run", reachable from ⌘K so a
    *  build/run loop never needs the mouse. Undefined for a crew, which has no
    *  test run at all (the backend 409s); the command is then absent, not
@@ -903,6 +932,7 @@ function FlowCanvasInner({
   run,
   onRunFrom,
   runPending,
+  onStopAndRun,
   onTestRun,
   focusNodeId,
   publishedVersion,
@@ -2789,6 +2819,60 @@ function FlowCanvasInner({
    *  panel rather than at save time. */
   const nodeIdList = useMemo(() => nodes.map((node) => node.id), [nodes]);
 
+  /* C8 — the inspector's `◂` / `▸` walk the flow in **execution** order, not
+     the order tiles were dropped on the canvas. `stepOrder` is a topological
+     sort that degrades to the given order on a cycle; see `step-order.ts`. */
+  const stepOrderIds = useMemo(() => stepOrder(nodeIdList, edges), [nodeIdList, edges]);
+
+  /* C8 — the step a run is executing, when it is *not* the selected one. This
+     is the banner nobody plans for and everybody hits: you select a step, press
+     Run, and nothing happens because something else is already running. */
+  const otherRunningStep = useMemo(() => {
+    if (!run || run.status !== 'running') return null;
+    const running = Object.entries(run.nodes).find(([, state]) => state.status === 'running');
+    if (!running) return null;
+    return running[0] === selectedId ? null : running[0];
+  }, [run, selectedId]);
+
+  /* C5 — how many steps a "Run from here" would re-run after this one.
+     `downstreamOf` includes the root, and the count is about what follows, so
+     the root comes back off. Reused rather than re-walked: the splice logic
+     already owns "everything after this node, cycles terminating". */
+  const downstreamCount = useMemo(() => {
+    if (!selectedId) return undefined;
+    return Math.max(0, downstreamOf(selectedId, edges, new Set<string>()).size - 1);
+  }, [selectedId, edges]);
+
+  /* C5 — hovering Run from here dims everything the run would not touch. The
+     set is computed on hover rather than kept live: it is only ever read while
+     a pointer rests on one button, and recomputing a graph walk on every edge
+     change to serve a hover nobody is performing is work for nothing. */
+  const [runScope, setRunScope] = useState<ReadonlySet<string> | null>(null);
+  const onRunScopeHover = useCallback(
+    (active: boolean) => {
+      if (!active || !selectedId) {
+        setRunScope(null);
+        return;
+      }
+      setRunScope(downstreamOf(selectedId, edges, new Set<string>()));
+    },
+    [selectedId, edges],
+  );
+
+  /* The dim itself. Its own effect rather than a branch of the run-progress one
+     above, because that effect is declared earlier than `runScope` is — hook
+     order is call order, and reaching backwards for state that has not been
+     declared yet is not something React lets you do quietly. */
+  useEffect(() => {
+    setNodes((current) =>
+      current.map((node) => {
+        const outOfScope = runScope != null && !runScope.has(node.id) ? true : undefined;
+        if (node.data.outOfScope === outOfScope) return node;
+        return { ...node, data: { ...node.data, outOfScope } };
+      }),
+    );
+  }, [runScope, setNodes]);
+
   /* Live draft update for a param — mutates the selected node's params and
      re-emits (autosave stays keystroke-responsive). Whether this becomes its
      own history entry is the caller's choice: discrete controls commit here,
@@ -3798,6 +3882,14 @@ function FlowCanvasInner({
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         runPending={runPending}
+        stepOrderIds={stepOrderIds}
+        onSelectStep={selectNodeById}
+        otherRunningStep={otherRunningStep}
+        onStopAndRun={
+          onStopAndRun && selectedId ? () => onStopAndRun(selectedId) : undefined
+        }
+        downstreamCount={downstreamCount}
+        onRunScopeHover={onRunScopeHover}
         onSettingsChange={onSettingsChange}
         onNoteInput={onNoteInput}
         onNoteCommit={onNoteCommit}

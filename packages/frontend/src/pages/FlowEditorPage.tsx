@@ -956,6 +956,24 @@ export function FlowEditorPage() {
           // a crew editor still has no route to `startTestRun` at all — not
           // from a control and not from a keystroke.
           onTestRun={affordance.kind === 'test_run' ? () => run.mutate(undefined) : undefined}
+          /* C8: the way out of the inspector's "another run is in progress"
+             banner. Cancel first and start only once the run is actually
+             terminal — firing both together would race the worker, and the
+             backend refuses a second run while one is in flight, so the
+             optimistic version's failure mode is "nothing happened" with a
+             banner still saying a run is in progress. */
+          onStopAndRun={
+            affordance.kind === 'test_run'
+              ? (nodeId) =>
+                  cancelTestRun.mutateAsync().then(
+                    () => run.mutate(nodeId),
+                    // A refused cancel already surfaced through `setRefusal`;
+                    // starting a second run on top of one we failed to stop
+                    // would be the worse of the two outcomes.
+                    () => undefined,
+                  )
+              : undefined
+          }
           runPending={run.isPending || running}
           focusNodeId={issueFocusNodeId ?? focusNodeId}
           /* The canvas owns the keyboard and the command palette, so ⌘. and the

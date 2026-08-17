@@ -12,6 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { Settings2, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -51,7 +52,11 @@ import { PanelField } from './PanelField';
 import type { UpstreamRef } from './InsertDataMenu';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
-import { STEP_PANEL_TABS, StepPanelTabBar, type StepPanelTabId } from './StepPanelTabs';
+import { CompactEmpty, StepCard } from './steppanel/StepCard';
+import { StepPanelFooter } from './steppanel/StepPanelFooter';
+import { StepPanelNav } from './steppanel/StepPanelNav';
+import { StepRunBanner } from './steppanel/StepRunBanner';
+import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeOutputPreview } from './NodeOutputPreview';
@@ -541,7 +546,7 @@ function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
     <span
       className={cn(
         'rounded-sm px-1.5 py-[2px] text-xs font-semibold',
-        status === 'ready' && 'bg-positive-soft text-positive-ink',
+        status === 'ready' && 'bg-good-soft text-good-ink',
         status === 'failed' && 'bg-danger-soft text-danger-ink',
         status === 'resolving' && 'bg-surface-2 text-ink-3',
       )}
@@ -959,8 +964,6 @@ function SettingFieldRow(props: FieldControlProps) {
   );
 }
 
-/** T1.5 — the three tabs, in the order the work happens. */
-type PanelTabId = StepPanelTabId;
 
 /** T1.4 — one row of the fields list: a single full-width field, or a pair of
  *  short controls side by side once the panel is wide enough to hold them.
@@ -1065,8 +1068,25 @@ export interface ParamPanelProps {
    *  `$node("id")` reference move with it. Omit and the title is plain text. */
   onRename?: (nextId: string) => void;
   /** Every id in the flow, so a clash is refused in the box rather than at
-   *  save time. */
+   *  save time. C8 also walks this — in execution order — for the header nav. */
   nodeIds?: string[];
+  /** C8: `nodeIds` in execution order (`stepOrder`), for `◂` / `▸` / `step 3 of
+   *  6`. Handed in rather than derived here because the edges live on the
+   *  canvas and the panel has no reason to know them. */
+  stepOrderIds?: string[];
+  /** C8: select another step — what the header nav presses. Omit and the nav
+   *  is not rendered (the crew member inspector, tests). */
+  onSelectStep?: (id: string) => void;
+  /** C8: the step a run is currently executing, when it is **not** this one.
+   *  Drives the "another run is in progress" banner. */
+  otherRunningStep?: string | null;
+  /** C8: stop the run in flight and run from this step instead. */
+  onStopAndRun?: () => void;
+  /** C5: how many steps after this one a run from here would re-run. */
+  downstreamCount?: number;
+  /** C5: hovering Run from here asks the canvas to dim everything outside the
+   *  scope that run would touch. */
+  onRunScopeHover?: (active: boolean) => void;
   /** T1.1: close the expanded panel and go back to the workflow. The step stays
    *  selected — closing is "let me look at the canvas", not "I'm done here".
    *  Omitted for the docked placeholder, which has nothing to close. */
@@ -1103,6 +1123,12 @@ export function ParamPanel({
   onDelete,
   onRename,
   nodeIds = [],
+  stepOrderIds,
+  onSelectStep,
+  otherRunningStep,
+  onStopAndRun,
+  downstreamCount,
+  onRunScopeHover,
   onClose,
   readOnly,
 }: ParamPanelProps) {
@@ -1143,49 +1169,31 @@ export function ParamPanel({
   }, [upstreamSteps, contractQueries]);
   const contractsLoading = contractQueries.some((query) => query.isFetching);
 
-  // T1.5 tab state. Declared before the early return so hook order stays
-  // unconditional, and reset per step: a tab is a place in *this* step's work,
-  // and landing on another step's Advanced tab is disorienting.
-  const [tab, setTab] = useState<PanelTabId>('configure');
-  const lastNodeId = useRef(instance?.id);
-  useEffect(() => {
-    if (instance?.id === lastNodeId.current) return;
-    lastNodeId.current = instance?.id;
-    setTab('configure');
-  }, [instance?.id]);
-  // A run finishing with this step selected is somebody having pressed Run and
-  // now wanting the result — so the panel shows it. Only on the *transition*
-  // out of `running`: jumping tabs because a status happened to be "succeeded"
-  // when the step was selected would move the panel out from under a reader.
-  const wasRunning = useRef(runState?.status === 'running');
-  useEffect(() => {
-    const status = runState?.status;
-    if (wasRunning.current && (status === 'succeeded' || status === 'failed')) setTab('test');
-    wasRunning.current = status === 'running';
-  }, [runState?.status]);
-  // Swipe between tabs on a touch screen. Horizontal-dominant and past a
-  // threshold, or a scroll through a long field list would change tab.
-  const swipeStart = useRef<{ x: number; y: number } | null>(null);
-  const onTouchStart = useCallback((event: React.TouchEvent) => {
-    const touch = event.touches[0];
-    swipeStart.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
-  }, []);
-  const onTouchEnd = useCallback(
-    (event: React.TouchEvent) => {
-      const start = swipeStart.current;
-      const touch = event.changedTouches[0];
-      swipeStart.current = null;
-      if (!start || !touch) return;
-      const dx = touch.clientX - start.x;
-      const dy = touch.clientY - start.y;
-      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-      setTab((current) => {
-        const order = STEP_PANEL_TABS.map((entry) => entry.id);
-        const next = order.indexOf(current) + (dx < 0 ? 1 : -1);
-        return order[next] ?? current;
-      });
-    },
-    [],
+  /* C8/D1/D5 — **the tab bar is gone.** Configure / Test / Advanced were three
+     places for one step's work, two of them usually empty, and the navigation
+     was charged on every step whether or not it had anything behind it.
+
+     What replaced each:
+     - *Configure* was the body, and now the body is one scroll of cards.
+     - *Test* becomes the "What this step produced" card, in the body (D1). That
+       keeps T1.5's actual argument — output one tap from the fields, never
+       across the screen — while dropping the tab it was implemented as.
+     - *Advanced* becomes a collapsed disclosure card at the foot (D5).
+
+     Gone with it: the per-step tab reset, the swipe gesture, and the
+     jump-to-Test-when-a-run-finishes effect. That last one was doing real work
+     — a finished run wants looking at — and the replacement is that the result
+     is now *already on screen*, below the fields, with a run banner at the top
+     of the body announcing it. Nothing has to move under the reader for them to
+     see it, which is strictly better than moving them somewhere. */
+
+  /* C8's nav position. `useMemo` before the early return so the hook order
+     stays unconditional, and it falls back to `nodeIds` when the caller has no
+     ordering to offer — creation order is a worse answer than execution order
+     but a much better one than no nav at all. */
+  const neighbours = useMemo(
+    () => stepNeighbours(instance?.id ?? '', stepOrderIds ?? nodeIds),
+    [instance?.id, stepOrderIds, nodeIds],
   );
 
   // CN3 Run Code: declared before the early return so hook order stays
@@ -1271,10 +1279,6 @@ export function ParamPanel({
   // Advanced exists whenever either can be edited even if every param
   // happened to bucket into Setup.
   const hasAdvanced = advanced.length > 0 || Boolean(onSettingsChange) || Boolean(onNoteInput);
-  // A tab with nothing behind it is not offered, and a tab that disappears
-  // (the node changed, a `display_options` field went away) falls back rather
-  // than leaving the body blank.
-  const activeTab: PanelTabId = tab === 'advanced' && !hasAdvanced ? 'configure' : tab;
 
   /* One renderer, used by both sections — the field-type special cases (model
      picker, code editor, asset picker, …) are unchanged and simply render
@@ -1429,11 +1433,11 @@ export function ParamPanel({
         runState={runState}
         onRename={onRename}
         onClose={onClose}
-        onRunFrom={onRunFrom}
-        runFromDisabled={runFromDisabled}
-        runFromDisabledReason={runFromDisabledReason}
-        onDuplicate={onDuplicate}
-        onDelete={onDelete}
+        nav={
+          onSelectStep && (
+            <StepPanelNav neighbours={neighbours} onSelectStep={onSelectStep} />
+          )
+        }
         readOnly={readOnly}
       />
 
@@ -1443,23 +1447,12 @@ export function ParamPanel({
         </p>
       )}
 
-      <StepPanelTabBar activeTab={activeTab} onSelect={setTab} showAdvanced={hasAdvanced} />
-
       {/* T1.1: the panel is now as wide as the editor, so the body is a
           measured column inside it rather than fields stretched to 1800px. The
           cap is the reading width, not the panel's — a text input the width of
           a monitor is worse than the 320px one this replaced. */}
       <div
         inert={readOnly || undefined}
-        role="tabpanel"
-        id={`step-panel-${activeTab}`}
-        aria-labelledby={`step-tab-${activeTab}`}
-        // Swipe between tabs on a coarse pointer (phase 1's "feel" line). Only
-        // a dominantly horizontal gesture counts, and only past a threshold —
-        // a panel that changed tab while somebody scrolled a long field list
-        // would be worse than no gesture at all.
-        onTouchStart={onTouchStart}
-        onTouchEnd={onTouchEnd}
         className={cn(
           // No measure cap: the panel is a column narrower than any reading
           // width worth enforcing, so the fields simply take it. The caps this
@@ -1469,114 +1462,112 @@ export function ParamPanel({
           readOnly && 'opacity-60',
         )}
       >
-        {activeTab === 'configure' && (
+        {/* C8 — the run banner comes first, because a run is what interrupts
+            authoring and the answer to "what just happened" has to be above the
+            fields you were typing in. */}
+        <StepRunBanner
+          state={runState}
+          otherRunningStep={otherRunningStep}
+          onStopAndRun={onStopAndRun}
+        />
+
+        {slots.map((requirement) => (
+          <CredentialSlotRow
+            key={`${instance.id}:credential:${requirement.type}`}
+            requirement={requirement}
+            value={instance.credentials[requirement.type] ?? null}
+            onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+          />
+        ))}
+        {isKnowledgeBoundNode && (
+          <KnowledgeTargetNotice
+            nodeType={manifest.name}
+            kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
+          />
+        )}
+
+        {/* "Nothing to configure" only when that is actually true. A node with
+            no params of its own still has retries and a timeout, so the empty
+            state must not swallow Advanced — it did, and a whole class of node
+            lost access to its settings. */}
+        {setupRows.length === 0 && setupSettings.length === 0 && slots.length === 0 ? (
+          <CompactEmpty icon={SlidersHorizontal}>
+            This step has nothing to configure.
+            {hasAdvanced &&
+              (onSettingsChange
+                ? ' Its retries and timeout are at the foot of this panel.'
+                : ' Its note is at the foot of this panel.')}
+          </CompactEmpty>
+        ) : (
           <>
-            {slots.map((requirement) => (
-              <CredentialSlotRow
-                key={`${instance.id}:credential:${requirement.type}`}
-                requirement={requirement}
-                value={instance.credentials[requirement.type] ?? null}
-                onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
-              />
+            {setupRows.map((row) => (
+              <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
+                {row.map(renderField)}
+              </FieldRowGroupView>
             ))}
-            {slots.length > 0 && visible.length > 0 && <hr className="border-line" />}
-            {isKnowledgeBoundNode && (
-              <KnowledgeTargetNotice
-                nodeType={manifest.name}
-                kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
-              />
+            {setupSettings.length > 0 && (
+              <CompactSettingsList>{setupSettings.map(renderSettingField)}</CompactSettingsList>
             )}
-            {/* "Nothing to configure" only when that is actually true. A node
-                with no params of its own still has retries and a timeout, so
-                the empty state must not swallow the Advanced tab — it did,
-                and a whole class of node lost access to its settings. */}
-            {setupRows.length === 0 && setupSettings.length === 0 && slots.length === 0 ? (
-              <p className="text-sm text-ink-3">
-                This step has nothing to configure.
-                {hasAdvanced &&
-                  (onSettingsChange
-                    ? ' Its retries and timeout are on the Advanced tab.'
-                    : ' Its note is on the Advanced tab.')}
-              </p>
-            ) : (
-              <>
-                {setupRows.map((row) => (
-                  <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
-                    {row.map(renderField)}
-                  </FieldRowGroupView>
-                ))}
-                {setupSettings.length > 0 && (
-                  <CompactSettingsList>
-                    {setupSettings.map(renderSettingField)}
-                  </CompactSettingsList>
-                )}
-              </>
-            )}
-            {isCodeNode && <CodeGenSection gen={codeGen} />}
           </>
         )}
+        {isCodeNode && <CodeGenSection gen={codeGen} />}
 
-        {activeTab === 'test' && (
-          <>
-            {/* The run lives in the header (T1.2), visible on every tab —
-                repeating it here duplicated the one button people reach for,
-                right below the button they'd already pressed. */}
-            {isWebhookTrigger && flowId && (
-              <WebhookCaptureSection
-                flowId={flowId}
-                nodeId={instance.id}
-                onUseFields={(schema) => onChange('input_schema', schema)}
-              />
-            )}
-            <NodeOutputPreview
-              nodeId={instance.id}
-              runId={runId}
-              state={runState}
-              pinnedItems={pinnedData?.[instance.id]}
-            />
-            {isCodeNode && (
-              <CodeRunSection
-                {...codeRun}
-                runButtonRef={runButtonRef}
-                onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
-                onAdoptShape={(schema) => onChange('output_schema', schema)}
-                schemaInfer={readOnly ? undefined : schemaInfer}
-              />
-            )}
-            {manifest.tier === 'declarative' && (
-              // H6: a declarative node's implementation is a spec, so the
-              // generic runtime can run it once and show what came back — the
-              // same probe the extension config form offers (H4), on the canvas.
-              <DeclarativeNodeTest
-                nodeType={manifest.name}
-                params={values}
-                credentialId={Object.values(instance.credentials)[0] ?? null}
-              />
-            )}
-            {health && <TriggerActivity health={health} />}
-          </>
+        {/* D1 — what the Test tab was for, as a card in the body. The tab is
+            gone; the answer is not. */}
+        {isWebhookTrigger && flowId && (
+          <WebhookCaptureSection
+            flowId={flowId}
+            nodeId={instance.id}
+            onUseFields={(schema) => onChange('input_schema', schema)}
+          />
         )}
+        <NodeOutputPreview
+          nodeId={instance.id}
+          runId={runId}
+          state={runState}
+          pinnedItems={pinnedData?.[instance.id]}
+        />
+        {isCodeNode && (
+          <CodeRunSection
+            {...codeRun}
+            runButtonRef={runButtonRef}
+            onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
+            onAdoptShape={(schema) => onChange('output_schema', schema)}
+            schemaInfer={readOnly ? undefined : schemaInfer}
+          />
+        )}
+        {manifest.tier === 'declarative' && (
+          // H6: a declarative node's implementation is a spec, so the generic
+          // runtime can run it once and show what came back — the same probe
+          // the extension config form offers (H4), on the canvas.
+          <DeclarativeNodeTest
+            nodeType={manifest.name}
+            params={values}
+            credentialId={Object.values(instance.credentials)[0] ?? null}
+          />
+        )}
+        {health && <TriggerActivity health={health} />}
 
-        {activeTab === 'advanced' && (
-          <>
-            {advancedRows.length === 0 && !onSettingsChange && !onNoteInput && (
-              <p className="text-sm text-ink-3">This step has nothing to fine-tune.</p>
-            )}
+        {/* D5 — Advanced, demoted from a tab to a disclosure at the foot.
+            Closed by default and last in the scroll: it is the content you go
+            looking for, never the content you land on. */}
+        {hasAdvanced && (
+          <StepCard
+            title="Error handling &amp; retries"
+            icon={Settings2}
+            description="What happens when this step fails, and how it is annotated."
+            collapsible
+          >
             {advancedRows.map((row) => (
               <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
                 {row.map(renderField)}
               </FieldRowGroupView>
             ))}
             {advancedSettings.length > 0 && (
-              <CompactSettingsList>
-                {advancedSettings.map(renderSettingField)}
-              </CompactSettingsList>
+              <CompactSettingsList>{advancedSettings.map(renderSettingField)}</CompactSettingsList>
             )}
             {onSettingsChange && (
-              <div className="flex flex-col gap-2">
-                <Label as="span">Error handling &amp; retries</Label>
-                <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
-              </div>
+              <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
             )}
             {onNoteInput && (
               <PanelField
@@ -1590,20 +1581,33 @@ export function ParamPanel({
                   className={cn(CONTROL_CLASS, 'leading-relaxed')}
                   placeholder="Why this step exists, what to check before changing it…"
                   value={instance.note ?? ''}
-                  onChange={(event) => onNoteInput(event.target.value === '' ? null : event.target.value)}
+                  onChange={(event) =>
+                    onNoteInput(event.target.value === '' ? null : event.target.value)
+                  }
                   onBlur={onNoteCommit}
                   disabled={readOnly}
                 />
               </PanelField>
             )}
-          </>
+          </StepCard>
         )}
       </div>
 
-      {/* No footer. It carried Run / Duplicate / Delete, and all three are in
-          the header now (T1.2) — a strip pinned to the bottom of a full-height
-          panel is a lot of vertical space for two verbs nobody reaches for
-          twice a day. */}
+      {/* C5 — the primary action, pinned. It was in the header until C8; a
+          header action scrolls away on a body that is now one long scroll, and
+          a footer one cannot. */}
+      <StepPanelFooter
+        onRunFrom={onRunFrom}
+        runFromDisabled={runFromDisabled}
+        runFromDisabledReason={runFromDisabledReason}
+        downstreamCount={downstreamCount}
+        upstreamName={upstreamNames[0] ?? null}
+        runState={runState}
+        onScopeHover={onRunScopeHover}
+        onDuplicate={onDuplicate}
+        onDelete={onDelete}
+        readOnly={readOnly}
+      />
     </StepPanelShell>
   );
 }

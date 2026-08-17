@@ -2311,8 +2311,10 @@ describe('the capability strip on a pipeline agent_step (W3)', () => {
   it('shows nothing for a selected step that is not an agent_step', async () => {
     renderStep('agent_1', { focusNodeId: 'trigger_1' });
     // trigger_1 is selected (its inspector opens, doubling its own label), so
-    // assert readiness via the *other* tile instead of the ambiguous one.
-    await waitFor(() => expect(screen.getByText('agent_step_1')).toBeInTheDocument());
+    // assert readiness via the *other* tile instead of the ambiguous one — and
+    // since C8 the inspector's `▸` names that other tile too, so it is
+    // `getAllByText`: the tile and the nav button both say `agent_step_1`.
+    await waitFor(() => expect(screen.getAllByText('agent_step_1').length).toBeGreaterThan(0));
     expect(screen.queryByText('Pick an agent to see what it can do.')).toBeNull();
     expect(screen.queryByRole('link', { name: /Model:/ })).toBeNull();
   });

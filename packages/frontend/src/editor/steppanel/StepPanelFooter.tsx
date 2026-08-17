@@ -1,0 +1,152 @@
+/**
+ * C5 — the panel's sticky footer.
+ *
+ * **Run from here** used to sit in the header, which is the right place for it
+ * only while the body is short. On a Code step with a dozen fields the primary
+ * action scrolls out of the panel, and the acceptance criterion this task
+ * exists to meet is that it never does: reachable without scrolling at any
+ * panel height ≥ 480px. So it is pinned to the foot, where a primary action
+ * goes, and the header keeps identity.
+ *
+ * Three things share the strip, in decreasing order of how often they are read:
+ *
+ * - **Run from here** — the verb.
+ * - **`N steps downstream will re-run`** — the consequence. Running from the
+ *   middle of a flow is not a local act, and the number is the whole warning:
+ *   "1 step" and "14 steps" are different decisions.
+ * - **The last-run line** — the context. What happened the last time you
+ *   pressed it, so pressing it again is a comparison rather than a guess.
+ *
+ * Hovering the button asks the canvas to dim everything outside that scope
+ * (`onScopeHover`), which is the same statement as the count, drawn. The count
+ * is the half you can read without looking away; the dim is the half that says
+ * *which* steps.
+ */
+
+import { Copy, Play, Trash2 } from 'lucide-react';
+
+import { Button } from '../../components/ui';
+import { cn } from '../../lib/utils';
+import { formatElapsed } from '../run-progress';
+import type { NodeRunState } from '../run';
+
+export interface StepPanelFooterProps {
+  onRunFrom?: () => void;
+  runFromDisabled?: boolean;
+  runFromDisabledReason?: string;
+  /** How many steps after this one a run from here would re-run. `0` means
+   *  this is a leaf, and the strip says so rather than printing "0 steps". */
+  downstreamCount?: number;
+  /** Where this step's data comes from — named in the scope caption, because
+   *  "run from here" silently reuses the upstream step's last output and that
+   *  is the part people are surprised by. */
+  upstreamName?: string | null;
+  /** This step's state in the last run, for the summary line. */
+  runState?: NodeRunState;
+  /** Hovering (or focusing) Run from here asks the canvas to dim everything
+   *  outside the scope this run would touch. */
+  onScopeHover?: (active: boolean) => void;
+  onDuplicate?: () => void;
+  onDelete?: () => void;
+  readOnly?: boolean;
+}
+
+/** What happened last time, in one line. Null when it has never run — an
+ *  absent line is a truer answer than "Not run yet" repeated under a button. */
+function lastRunLine(state?: NodeRunState): string | null {
+  if (!state || state.status === 'idle') return null;
+  if (state.status === 'running') return 'Running now';
+  const took = state.durationMs != null ? ` in ${formatElapsed(state.durationMs)}` : '';
+  if (state.status === 'failed') return `Last run failed${took}`;
+  return `Last run succeeded${took}`;
+}
+
+export function StepPanelFooter({
+  onRunFrom,
+  runFromDisabled,
+  runFromDisabledReason,
+  downstreamCount,
+  upstreamName,
+  runState,
+  onScopeHover,
+  onDuplicate,
+  onDelete,
+  readOnly,
+}: StepPanelFooterProps) {
+  if (!onRunFrom && !onDuplicate && !onDelete) return null;
+
+  const last = lastRunLine(runState);
+  const scope =
+    downstreamCount == null
+      ? null
+      : downstreamCount === 0
+        ? 'Nothing runs after this step'
+        : `${downstreamCount} step${downstreamCount === 1 ? '' : 's'} downstream will re-run`;
+
+  return (
+    <footer className="flex shrink-0 flex-col gap-2 border-t border-line bg-surface px-3 py-2.5">
+      {onRunFrom && runFromDisabled && (
+        <p className="rounded-btn bg-warn-soft px-2.5 py-1.5 text-xs leading-snug text-warn-ink">
+          {runFromDisabledReason ??
+            'Earlier steps need pinned outputs before this step can run on its own'}
+        </p>
+      )}
+
+      <div className="flex items-center gap-2">
+        {onRunFrom && (
+          <Button
+            variant="run"
+            icon={<Play className="size-3.5 fill-current" aria-hidden />}
+            onClick={onRunFrom}
+            disabled={runFromDisabled || readOnly}
+            // Focus counts as hover here: the dim is an explanation of what the
+            // button is about to do, and a keyboard user is owed it too.
+            onMouseEnter={() => onScopeHover?.(true)}
+            onMouseLeave={() => onScopeHover?.(false)}
+            onFocus={() => onScopeHover?.(true)}
+            onBlur={() => onScopeHover?.(false)}
+            className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
+          >
+            Run from here
+          </Button>
+        )}
+        {onDuplicate && (
+          <Button
+            variant="secondary"
+            onClick={onDuplicate}
+            disabled={readOnly}
+            aria-label="Duplicate step"
+            title="Duplicate step"
+            className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
+            icon={<Copy className="size-[18px]" aria-hidden />}
+          />
+        )}
+        {onDelete && (
+          <Button
+            variant="danger"
+            onClick={onDelete}
+            disabled={readOnly}
+            aria-label="Delete step"
+            title="Delete step (⌫)"
+            className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
+            icon={<Trash2 className="size-[18px]" aria-hidden />}
+          />
+        )}
+      </div>
+
+      {(scope || last || upstreamName) && (
+        <p className={cn('flex flex-wrap items-center gap-x-1.5 text-xs text-ink-3')}>
+          {scope && <span>{scope}</span>}
+          {scope && upstreamName && <span aria-hidden>·</span>}
+          {upstreamName && (
+            <span>
+              input from <span className="font-[650] text-ink-2">{upstreamName}</span>
+            </span>
+          )}
+          {last && (scope || upstreamName) && <span aria-hidden>·</span>}
+          {last && <span>{last}</span>}
+        </p>
+      )}
+    </footer>
+  );
+}

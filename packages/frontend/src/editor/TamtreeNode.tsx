@@ -604,7 +604,19 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
        positioned and so contributes nothing to React Flow's measured node
        size — which is what keeps edges anchored to the tile's edges and keeps
        a long name from changing where a connection lands. */
-    <div className="group relative" style={{ width: TILE_SIZE, height: TILE_SIZE }}>
+    <div
+      className={cn(
+        'group relative',
+        /* C5: outside the scope "Run from here" would touch. A dim, not a
+           state — the tile keeps whatever it is already saying about its last
+           run, and this is a transient answer to "what would that button do".
+           On the wrapper rather than the tile box so the label and the badges
+           fade with it; a tile at 35% under a full-strength name reads as a
+           rendering fault rather than an explanation. */
+        data.outOfScope && 'opacity-35 transition-opacity duration-short ease-standard',
+      )}
+      style={{ width: TILE_SIZE, height: TILE_SIZE }}
+    >
       <div
         data-state={state}
         title={tooltip}

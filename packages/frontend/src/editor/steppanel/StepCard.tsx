@@ -1,0 +1,223 @@
+/**
+ * C4 — the step panel's card and strip system.
+ *
+ * The panel body used to be a flat run of fields separated by `<hr>`, with
+ * loose grey prose doing the work of a callout. C8 turns the body into **one
+ * scroll of cards**, and a scroll of cards only reads as structure if the cards
+ * agree on their type scale, their header, and their spacing. That agreement
+ * lives here rather than in each caller.
+ *
+ * **Why not `components/ui`'s `Disclosure`.** It exists and it is the right
+ * component — on a detail *page*. Its header is `text-base` with 16px padding
+ * and a 32px icon chip, sized for a page's reading column. The inspector is a
+ * 360–560px dock, and C4 fixes its scale at 13px section titles with a 22px
+ * icon tile. Passing that in as overrides would leave two components claiming
+ * one job with the panel's scale reachable only through a className, which is
+ * how the page and the panel drift a pixel apart per change. So: same idea,
+ * the panel's own scale, and `<details>` underneath for the same reason the
+ * page component uses it — keyboard operation, `aria-expanded`, and
+ * find-in-page all come free and correct.
+ */
+
+import { ChevronDown, type LucideIcon } from 'lucide-react';
+import type { ReactNode } from 'react';
+
+import { cn } from '../../lib/utils';
+
+/** The panel's advisory tones.
+ *
+ *  `ai` borrows **brand**, which is the Composer's own tint (`ComposerChatPanel`
+ *  uses `bg-brand-soft`/`text-brand-ink` for exactly this), so a model-authored
+ *  suggestion reads as coming from the same place the Composer does. This does
+ *  not contradict D2's "brand is actions only" — that rule is about the
+ *  *canvas*, where brand competed with running and selected for one tile. There
+ *  is no run state in the inspector's body to collide with. */
+export type StripTone = 'info' | 'warn' | 'error' | 'ai';
+
+const STRIP_CLASS: Record<StripTone, string> = {
+  info: 'border-line-2 bg-surface-2 text-ink-2',
+  warn: 'border-warn/40 bg-warn-soft text-warn-ink',
+  error: 'border-danger/40 bg-danger-soft text-danger-ink',
+  ai: 'border-brand/40 bg-brand-soft text-brand-ink',
+};
+
+export interface AdvisoryStripProps {
+  tone?: StripTone;
+  icon?: LucideIcon;
+  children: ReactNode;
+  /** Trailing action — a button, never a second paragraph. */
+  action?: ReactNode;
+  className?: string;
+}
+
+/**
+ * One line of advice with a tone, replacing the loose grey helper prose the
+ * panel scattered between fields. A strip says one thing and optionally offers
+ * one way to act on it; anything longer belongs in a card.
+ *
+ * Tone is never carried by colour alone — every caller passes an icon, and the
+ * text says what the colour means.
+ */
+export function AdvisoryStrip({
+  tone = 'info',
+  icon: Icon,
+  children,
+  action,
+  className,
+}: AdvisoryStripProps) {
+  return (
+    <div
+      className={cn(
+        'flex items-start gap-2 rounded-btn border px-2.5 py-2 text-xs leading-snug',
+        STRIP_CLASS[tone],
+        className,
+      )}
+    >
+      {Icon && <Icon className="mt-px size-3.5 shrink-0" aria-hidden />}
+      <span className="min-w-0 flex-1">{children}</span>
+      {action && <span className="shrink-0">{action}</span>}
+    </div>
+  );
+}
+
+export interface StepCardProps {
+  title: string;
+  icon?: LucideIcon;
+  /** One line under the title. Say when this matters, not what it is. */
+  description?: ReactNode;
+  /** Right-hand slot in the header — a count, a chip, a small control. */
+  accessory?: ReactNode;
+  /** Render as a `<details>` disclosure. C8's Advanced card is the reason this
+   *  exists; a card that is always open should not pay for a twisty. */
+  collapsible?: boolean;
+  defaultOpen?: boolean;
+  className?: string;
+  /** Padding-free body, for a card whose content is its own frame (a table). */
+  flush?: boolean;
+  children: ReactNode;
+}
+
+/** The card header, shared by both the static and the collapsible shape so the
+ *  two cannot drift. */
+function CardHead({
+  title,
+  icon: Icon,
+  description,
+  accessory,
+  twisty,
+}: Pick<StepCardProps, 'title' | 'icon' | 'description' | 'accessory'> & { twisty?: boolean }) {
+  return (
+    <>
+      {Icon && (
+        <span
+          className="flex size-[22px] shrink-0 items-center justify-center rounded-sm bg-surface-2 text-ink-2"
+          aria-hidden
+        >
+          <Icon className="size-[13px]" />
+        </span>
+      )}
+      <span className="min-w-0 flex-1">
+        {/* `text-sm` is this scale's 13px — C4's section size, sentence case.
+            Written as the token rather than an arbitrary pixel value: the
+            page-conformance gate refuses those outright, and it is right to,
+            since the two drift the moment the scale moves. (That gate greps the
+            file, so naming the offending class here — even in prose — trips it.
+            Learned the direct way.) Not a heading element by
+            default: the panel is a form, and a card title that announces itself
+            as an `<h3>` in a list of eight is noise in a screen reader's
+            outline. `title` carries the meaning; the fields carry the labels. */}
+        <span className="block truncate text-sm font-[650] text-ink">{title}</span>
+        {description && (
+          <span className="mt-0.5 block text-xs leading-snug text-ink-3">{description}</span>
+        )}
+      </span>
+      {accessory && <span className="shrink-0">{accessory}</span>}
+      {twisty && (
+        <ChevronDown
+          aria-hidden
+          className="size-4 shrink-0 text-ink-3 transition-transform duration-fast ease-standard group-open:rotate-180"
+        />
+      )}
+    </>
+  );
+}
+
+const HEAD_CLASS = 'flex items-center gap-2 px-3 py-2.5';
+const BODY_CLASS = 'flex flex-col gap-3.5';
+
+export function StepCard({
+  title,
+  icon,
+  description,
+  accessory,
+  collapsible,
+  defaultOpen = false,
+  className,
+  flush,
+  children,
+}: StepCardProps) {
+  const frame = 'rounded-md border border-line-2 bg-surface';
+
+  if (collapsible) {
+    return (
+      <details open={defaultOpen} className={cn('group', frame, className)}>
+        <summary
+          className={cn(
+            HEAD_CLASS,
+            'cursor-pointer list-none rounded-md hover:bg-hover',
+            '[&::-webkit-details-marker]:hidden',
+          )}
+        >
+          <CardHead
+            title={title}
+            icon={icon}
+            description={description}
+            accessory={accessory}
+            twisty
+          />
+        </summary>
+        <div className={cn('border-t border-line', BODY_CLASS, !flush && 'px-3 py-3')}>
+          {children}
+        </div>
+      </details>
+    );
+  }
+
+  return (
+    <section className={cn(frame, className)}>
+      <div className={cn(HEAD_CLASS, 'border-b border-line')}>
+        <CardHead title={title} icon={icon} description={description} accessory={accessory} />
+      </div>
+      <div className={cn(BODY_CLASS, !flush && 'px-3 py-3')}>{children}</div>
+    </section>
+  );
+}
+
+export interface CompactEmptyProps {
+  icon?: LucideIcon;
+  children: ReactNode;
+  action?: ReactNode;
+}
+
+/**
+ * C4's empty state: a filled row — icon tile, one line, an action — not a
+ * paragraph and not a large dashed box. An empty state is a fact plus a way
+ * out of it; a dashed rectangle the size of the content it lacks just prints
+ * the absence bigger.
+ */
+export function CompactEmpty({ icon: Icon, children, action }: CompactEmptyProps) {
+  return (
+    <div className="flex items-center gap-2.5 rounded-btn bg-surface-2 px-2.5 py-2.5">
+      {Icon && (
+        <span
+          className="flex size-[22px] shrink-0 items-center justify-center rounded-sm bg-surface text-ink-3"
+          aria-hidden
+        >
+          <Icon className="size-[13px]" />
+        </span>
+      )}
+      <span className="min-w-0 flex-1 text-xs leading-snug text-ink-2">{children}</span>
+      {action && <span className="shrink-0">{action}</span>}
+    </div>
+  );
+}

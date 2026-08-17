@@ -71,6 +71,11 @@ export interface TamtreeNodeData {
    *  border and a ticking elapsed pill are both claims about right now, and
    *  neither is true once the stream is gone. */
   runStale?: boolean;
+  /** C5: the inspector's "Run from here" is hovered and this step is **not** in
+   *  the scope that run would touch. The dim is the count in the footer drawn
+   *  on the graph — the count says how many, this says which. Undefined (not
+   *  `false`) when nothing is hovered, so the common case adds no node data. */
+  outOfScope?: boolean;
   /** T2.9: this step runs a child flow that can be expanded in place. The tile
    *  draws a visible Expand/Collapse pill from it — the canvas owns expansion
    *  state, so the tile is told rather than asked. Undefined on every step

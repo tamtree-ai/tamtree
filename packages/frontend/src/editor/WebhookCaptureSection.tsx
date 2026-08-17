@@ -167,7 +167,7 @@ export function WebhookCaptureSection({
 
       {caught && (
         <>
-          <p className="text-sm text-positive-ink">
+          <p className="text-sm text-good-ink">
             Caught one. Here is what arrived — check it looks right before using it.
           </p>
           <pre

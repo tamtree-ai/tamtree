@@ -1,5 +1,5 @@
-import { Copy, Play, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Button, Input } from '../components/ui';
 import { cn } from '../lib/utils';
@@ -37,7 +37,9 @@ export function RunStatusChip({ state }: { state?: NodeRunState }) {
         ? 'text-running-ink'
         : status === 'idle'
           ? 'text-ink-2'
-          : 'text-positive-ink';
+          : // `good`, not `positive` — there is no `positive-*` token, so this
+            // chip rendered its succeeded state with no colour at all (C4).
+            'text-good-ink';
   const dot =
     status === 'failed'
       ? 'bg-danger'
@@ -45,7 +47,7 @@ export function RunStatusChip({ state }: { state?: NodeRunState }) {
         ? 'bg-running-ink'
         : status === 'idle'
           ? 'bg-ink-3'
-          : 'bg-positive-ink';
+          : 'bg-good-ink';
   return (
     <span
       className={cn(
@@ -166,15 +168,24 @@ export interface StepPanelHeaderProps {
   runState?: NodeRunState;
   onRename?: (next: string) => void;
   onClose?: () => void;
-  onRunFrom?: () => void;
-  runFromDisabled?: boolean;
-  runFromDisabledReason?: string;
-  onDuplicate?: () => void;
-  onDelete?: () => void;
+  /** C8 — `◂ parity` / `step 3 of 6` / `combine ▸`. Omitted for callers with no
+   *  flow to walk (the crew member inspector, tests). */
+  nav?: ReactNode;
   readOnly?: boolean;
 }
 
-/** Identity band + run/duplicate/delete — shared by every node inspector. */
+/**
+ * The identity band: tile, name, type, run status — and, since C8, the
+ * step-to-step nav.
+ *
+ * **Run / Duplicate / Delete are no longer here.** They moved to the sticky
+ * footer (C5), because a primary action belongs at the foot of a form and the
+ * header's job is saying *what you are looking at*. The header carried them
+ * since T1.2 on the reasoning that a footer was "a lot of vertical space for
+ * two verbs" — true while the body was tabbed and short, and false now that the
+ * body is one long scroll, where a header action scrolls away and a footer one
+ * cannot.
+ */
 export function StepPanelHeader({
   tile,
   manifest,
@@ -183,11 +194,7 @@ export function StepPanelHeader({
   runState,
   onRename,
   onClose,
-  onRunFrom,
-  runFromDisabled,
-  runFromDisabledReason,
-  onDuplicate,
-  onDelete,
+  nav,
   readOnly,
 }: StepPanelHeaderProps) {
   return (
@@ -221,9 +228,10 @@ export function StepPanelHeader({
             {manifest.display_name}
             {manifest.description ? ` · ${manifest.description}` : ''}
           </p>
-          {runState?.error && (
-            <p className="mt-1 truncate text-xs font-medium text-danger-ink">{runState.error}</p>
-          )}
+          {/* C8: the failure reason used to print here too. It now belongs to
+              the body's failed banner, which says it once, in full rather than
+              truncated, and carries the link to the field that caused it. Two
+              printings of one error is how a reader learns to skim past both. */}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 self-start">
           <RunStatusChip state={runState} />
@@ -239,50 +247,7 @@ export function StepPanelHeader({
         </div>
       </div>
 
-      {(onRunFrom || onDuplicate || onDelete) && (
-        <div className="flex items-center gap-2">
-          {onRunFrom && (
-            <Button
-              variant="run"
-              icon={<Play className="size-3.5 fill-current" aria-hidden />}
-              onClick={onRunFrom}
-              disabled={runFromDisabled || readOnly}
-              className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
-            >
-              Run from here
-            </Button>
-          )}
-          {onDuplicate && (
-            <Button
-              variant="secondary"
-              onClick={onDuplicate}
-              disabled={readOnly}
-              aria-label="Duplicate step"
-              title="Duplicate step"
-              className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
-              icon={<Copy className="size-[18px]" aria-hidden />}
-            />
-          )}
-          {onDelete && (
-            <Button
-              variant="danger"
-              onClick={onDelete}
-              disabled={readOnly}
-              aria-label="Delete step"
-              title="Delete step (⌫)"
-              className="size-[38px] shrink-0 rounded-md px-0 pointer-coarse:size-11"
-              icon={<Trash2 className="size-[18px]" aria-hidden />}
-            />
-          )}
-        </div>
-      )}
-
-      {onRunFrom && runFromDisabled && (
-        <p className="rounded-btn bg-warn-soft px-3 py-2 text-sm text-warn-ink">
-          {runFromDisabledReason ??
-            'Earlier steps need pinned outputs before this step can run on its own'}
-        </p>
-      )}
+      {nav}
     </header>
   );
 }

@@ -66,6 +66,12 @@ export interface DataEdgeData {
   /** This edge was just drawn by a splice — reveal it rather than blinking it
    *  into place. Set by `spliceEdges`; the animation runs once. */
   entering?: boolean;
+  /** B1: a pending composer proposal would draw this connection (`added`, a
+   *  ghost edge that is not in the canvas's edge state at all) or remove it
+   *  (`removed`, a real edge marked). Pre-empts `runState` for the stroke —
+   *  what a connection *will* be is the question on screen while a proposal is
+   *  up — and takes brand, the one colour the Composer speaks in. */
+  proposed?: 'added' | 'removed';
   [key: string]: unknown;
 }
 
@@ -97,6 +103,15 @@ const STROKE: Record<EdgeRunState, { color: string; width: string; opacity: numb
  *  the part that survives being colour-blind, printed, or zoomed to where every
  *  edge is a hairline — the opacity above is the refinement, not the signal. */
 const DASHED: ReadonlySet<EdgeRunState> = new Set<EdgeRunState>(['skipped', 'blocked']);
+
+/** B1's two, in the same shape as `STROKE` so the proposal and the run states
+ *  are drawn by one mechanism. Both dash — a proposed connection is exactly as
+ *  hypothetical as a skipped one, and dashing is the part of that signal that
+ *  survives colour-blindness and a zoomed-out canvas. */
+const PROPOSED_STROKE: Record<'added' | 'removed', { color: string; width: string; opacity: number }> = {
+  added: { color: 'var(--brand)', width: 'var(--edge-w-done)', opacity: 0.85 },
+  removed: { color: 'var(--danger)', width: 'var(--edge-w)', opacity: 0.6 },
+};
 
 /** The port and count chips, adopting the edge's state. Literal class names,
  *  not assembled strings — Tailwind's scanner only sees classes written as
@@ -154,6 +169,7 @@ export function DataEdge({
 
   const edgeData = data as DataEdgeData | undefined;
   const state = edgeData?.runState ?? 'idle';
+  const proposed = edgeData?.proposed;
   const portLabel = edgeData?.portLabel;
   const count = edgeData?.count;
   const insertable = Boolean(edgeData?.insertable) && requestInsert !== null;
@@ -162,7 +178,7 @@ export function DataEdge({
      it. It is the same weight the live-run edge uses, on purpose: both mean
      "this line is the one that matters right now". */
   const hot = insertable && (overPath || overPill);
-  const tone = STROKE[state];
+  const tone = proposed ? PROPOSED_STROKE[proposed] : STROKE[state];
   const color = selected || hot ? 'var(--brand)' : tone.color;
   const width = hot ? 'var(--edge-w-hot)' : tone.width;
   /* E2: a pill only where there is a measurement. `undefined` is a pre-S2 run
@@ -200,7 +216,9 @@ export function DataEdge({
              reveal the path, and a second `strokeDasharray` here would fight
              it. A spliced edge is never `skipped` or `blocked` anyway — it was
              drawn a frame ago. */
-          ...(DASHED.has(state) && !entering ? { strokeDasharray: '6 5' } : {}),
+          ...((proposed || DASHED.has(state)) && !entering
+            ? { strokeDasharray: '6 5' }
+            : {}),
           opacity: tone.opacity,
           transition:
             'stroke var(--motion-duration-micro) var(--motion-easing-standard),' +

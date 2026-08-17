@@ -76,6 +76,16 @@ export interface TamtreeNodeData {
    *  on the graph — the count says how many, this says which. Undefined (not
    *  `false`) when nothing is hovered, so the common case adds no node data. */
   outOfScope?: boolean;
+  /** B1: what a *pending composer proposal* would do to this step — or, for
+   *  `applied`, what the turn the user just approved did to it. Undefined (not
+   *  a `'none'` member) when there is no proposal, so the common case adds no
+   *  node data.
+   *
+   *  `added` is a **ghost**: that tile is drawn from the proposed definition
+   *  and is not in the canvas's node state at all, so it cannot be dragged,
+   *  selected, deleted or saved. The other three mark a tile that is really
+   *  there. */
+  proposed?: 'added' | 'edited' | 'removed' | 'applied';
   /** T2.9: this step runs a child flow that can be expanded in place. The tile
    *  draws a visible Expand/Collapse pill from it — the canvas owns expansion
    *  state, so the tile is told rather than asked. Undefined on every step

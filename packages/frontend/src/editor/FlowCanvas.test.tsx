@@ -1010,6 +1010,71 @@ describe('the Composer on the canvas (§20.3)', () => {
     return ComposerEventSource.instances[0];
   }
 
+  /* B1: a turn no longer applies itself. Every test below that used to assert
+     "the canvas has two nodes now" is asserting the same thing one click
+     later — which is the whole behaviour change, so pressing the button is
+     part of what these tests are for. */
+  async function applyProposal() {
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply to canvas' }));
+  }
+
+  it('proposes rather than applies — the canvas is untouched until Apply', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    mountCanvas(drafts);
+
+    const stream = await startTurn();
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: composedDefinition(),
+      open_items: [],
+      revision: 2,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+
+    // The bar on the canvas and the card in the panel, both saying two.
+    await screen.findByTestId('propose-bar');
+    expect(screen.getByTestId('propose-bar')).toHaveTextContent('2 changes proposed');
+    expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'pending');
+    // …and nothing whatsoever on the document.
+    expect(drafts.at(-1)!.nodes).toHaveLength(1);
+
+    await applyProposal();
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+    expect(screen.queryByTestId('propose-bar')).toBeNull();
+    expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'applied');
+  });
+
+  it('Discard drops the proposal without touching the document', async () => {
+    stubResizeObserver();
+    stubComposerApi();
+    const drafts: FlowDefinition[] = [];
+    mountCanvas(drafts);
+
+    const stream = await startTurn();
+    stream.emit('composer_done', {
+      event: 'composer_done',
+      status: 'applied',
+      definition: composedDefinition(),
+      open_items: [],
+      revision: 2,
+    });
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await screen.findByTestId('propose-bar');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByTestId('propose-bar')).toBeNull());
+    expect(drafts.at(-1)!.nodes).toHaveLength(1);
+
+    // Discarding is a decision, not a delete: the card stays, and offers a
+    // way back for as long as it is the latest proposal.
+    expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'discarded');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply after all' }));
+    await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
+  });
+
   it('applies a turn as ONE undo step — ⌘Z restores the pre-turn canvas', async () => {
     stubResizeObserver();
     stubComposerApi();
@@ -1048,6 +1113,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     });
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
 
+    await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
     await waitFor(() => expect(undoButton).toBeEnabled());
 
@@ -1170,6 +1236,7 @@ describe('the Composer on the canvas (§20.3)', () => {
       revision: 1,
     });
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
     fireEvent.click(await screen.findByRole('button', { name: /set_1 needs a value/ }));
@@ -1283,6 +1350,7 @@ describe('the Composer on the canvas (§20.3)', () => {
     });
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
 
+    await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
     await waitFor(() => expect(undoButton).toBeEnabled());
 
@@ -1316,6 +1384,7 @@ describe('the Composer on the canvas (§20.3)', () => {
       revision: 1,
     });
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
     // Thawed: the same click now lands.
@@ -1335,8 +1404,9 @@ describe('the Composer on the canvas (§20.3)', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Test' }));
     expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
 
-    // The turn is still live behind the hidden tab: its result lands on the
-    // canvas whether or not the user is watching the Build panel.
+    // The turn is still live behind the hidden tab: its result reaches the
+    // canvas as a proposal whether or not the user is watching the Build
+    // panel, and the Build tab it lands on is where the decision is taken.
     stream.emit('composer_done', {
       event: 'composer_done',
       status: 'applied',
@@ -1345,6 +1415,9 @@ describe('the Composer on the canvas (§20.3)', () => {
       revision: 1,
     });
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await screen.findByTestId('propose-bar');
+    fireEvent.click(screen.getByRole('tab', { name: 'Build' }));
+    await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
   });
 });

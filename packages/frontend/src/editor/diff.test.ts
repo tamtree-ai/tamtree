@@ -126,11 +126,13 @@ describe('diffDefinitions', () => {
       [conn('a', 'c')],
     );
     const diff = diffDefinitions(a, b);
+    // B1 added the endpoint ids alongside the labels: the dialog renders the
+    // labels, a change row has to be able to point at the tiles.
     expect(diff.connectionsAdded).toEqual([
-      { fromLabel: 'A', toLabel: 'C', fromPort: 'main', toPort: 'main' },
+      { fromLabel: 'A', toLabel: 'C', fromPort: 'main', toPort: 'main', fromNode: 'a', toNode: 'c' },
     ]);
     expect(diff.connectionsRemoved).toEqual([
-      { fromLabel: 'A', toLabel: 'B', fromPort: 'main', toPort: 'main' },
+      { fromLabel: 'A', toLabel: 'B', fromPort: 'main', toPort: 'main', fromNode: 'a', toNode: 'b' },
     ]);
   });
 

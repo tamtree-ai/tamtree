@@ -97,6 +97,13 @@ interface MountOptions {
   selectedId?: string | null;
   onUndo?: () => void;
   canUndo?: boolean;
+  // B1/B2. Absent by default, which is deliberate: a caller that wires none of
+  // them keeps the pre-B1 auto-apply, and the tests above go on testing it.
+  onPropose?: (definition: FlowDefinition) => void;
+  onApplyProposal?: (definition: FlowDefinition) => void;
+  onDiscardProposal?: () => void;
+  onHighlightNodes?: (nodeIds: readonly string[] | null) => void;
+  onGoToNodes?: (nodeIds: readonly string[], ghost: boolean) => void;
 }
 
 function mount(options: MountOptions = {}) {
@@ -114,6 +121,11 @@ function mount(options: MountOptions = {}) {
           onSelectNode={options.onSelectNode}
           onUndo={options.onUndo}
           canUndo={options.canUndo}
+          onPropose={options.onPropose}
+          onApplyProposal={options.onApplyProposal}
+          onDiscardProposal={options.onDiscardProposal}
+          onHighlightNodes={options.onHighlightNodes}
+          onGoToNodes={options.onGoToNodes}
         />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -146,6 +158,137 @@ function doneEvent(definition: FlowDefinition | null = composed(), openItems: st
     revision: 1,
   };
 }
+
+/** A composed definition that really adds a step — `composed()` deliberately
+ *  does not (it only moves `nodes_in_order`), which is what makes it the
+ *  fixture for B1's "nothing to decide" path. */
+function composedWithNode(): FlowDefinition {
+  return {
+    ...draft(),
+    nodes: [
+      {
+        id: 'slack_1',
+        type: 'tamtree.slack_post_message',
+        type_version: 1,
+        params: { name: 'Post to Slack' },
+        position: [0, 0],
+        settings: { retries: 0, retry_backoff_s: 1, timeout_s: 60, continue_on_error: false },
+        credentials: {},
+      },
+    ],
+    nodes_in_order: ['slack_1'],
+  } as unknown as FlowDefinition;
+}
+
+async function landTurn(definition: FlowDefinition = composedWithNode()) {
+  const stream = await send();
+  stream.emit('flow_edit', CHIP);
+  stream.emit('composer_done', { ...doneEvent(definition) });
+  // The terminal event is what ends the turn and re-enables the input — a
+  // proposal that supersedes another has to be sendable.
+  stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+  return stream;
+}
+
+describe('ComposerChatPanel — B1 propose before apply', () => {
+  it('offers the turn as a proposal and leaves the document alone', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onPropose = vi.fn();
+    const onApplyEdit = vi.fn();
+    mount({ onPropose, onApplyEdit });
+
+    await landTurn();
+
+    await screen.findByTestId('composer-proposal');
+    expect(onPropose).toHaveBeenCalledTimes(1);
+    expect(onPropose.mock.calls[0][0]).toEqual(composedWithNode());
+    // The old path is not also taken — that would be applying it twice over.
+    expect(onApplyEdit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'pending');
+    expect(screen.getByText('Add Post to Slack')).toBeInTheDocument();
+    // The turn's own narration is in the future tense, and the streamed chip
+    // it duplicates is gone.
+    expect(screen.getByText('Here is the 1 change I would make.')).toBeInTheDocument();
+    expect(screen.queryByText('Added "Slack" as slack_1')).toBeNull();
+  });
+
+  it('applies straight through when there is nothing to decide', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onPropose = vi.fn();
+    const onApplyEdit = vi.fn();
+    mount({ onPropose, onApplyEdit });
+
+    // `composed()` re-orders and nothing else: no rows, so no question.
+    await landTurn(composed());
+
+    await waitFor(() => expect(onApplyEdit).toHaveBeenCalledTimes(1));
+    expect(onPropose).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('composer-proposal')).toBeNull();
+  });
+
+  it('Apply hands the definition back; Discard hands nothing back but keeps the card', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onApplyProposal = vi.fn();
+    const onDiscardProposal = vi.fn();
+    mount({ onPropose: vi.fn(), onApplyProposal, onDiscardProposal });
+
+    await landTurn();
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+
+    expect(onDiscardProposal).toHaveBeenCalledTimes(1);
+    expect(onApplyProposal).not.toHaveBeenCalled();
+    expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'discarded');
+
+    // The definition survives the discard — that is what makes the offer real.
+    fireEvent.click(screen.getByRole('button', { name: 'Apply after all' }));
+    expect(onApplyProposal).toHaveBeenCalledWith(composedWithNode());
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'applied'),
+    );
+  });
+
+  it('a new turn supersedes an undecided proposal', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onDiscardProposal = vi.fn();
+    mount({ onPropose: vi.fn(), onDiscardProposal });
+
+    await landTurn();
+    await screen.findByTestId('composer-proposal');
+
+    await send('actually, use email');
+    // The ghosts come down, and the card says what became of it rather than
+    // sitting there still asking.
+    expect(onDiscardProposal).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.getByTestId('composer-proposal')).toHaveAttribute('data-status', 'discarded'),
+    );
+  });
+
+  it('B2: a change row reports what it is about, on hover and on click', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    const onHighlightNodes = vi.fn();
+    const onGoToNodes = vi.fn();
+    mount({ onPropose: vi.fn(), onHighlightNodes, onGoToNodes });
+
+    await landTurn();
+    const row = await screen.findByTestId('change-row');
+
+    fireEvent.mouseEnter(row);
+    expect(onHighlightNodes).toHaveBeenLastCalledWith(['slack_1']);
+    fireEvent.mouseLeave(row);
+    expect(onHighlightNodes).toHaveBeenLastCalledWith(null);
+
+    // A step the document has never heard of: the canvas is told so, because
+    // only it can decide that framing a ghost is the most it can do.
+    fireEvent.click(row);
+    expect(onGoToNodes).toHaveBeenCalledWith(['slack_1'], true);
+  });
+});
 
 describe('ComposerChatPanel', () => {
   it('posts the draft, the selection and the default profile, then tails the turn', async () => {

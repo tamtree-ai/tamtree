@@ -61,6 +61,8 @@ import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CompactEmpty, StepCard } from './steppanel/StepCard';
+import { ProposedEditCard } from './steppanel/ProposedEditCard';
+import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
 import { StepPanelNav } from './steppanel/StepPanelNav';
 import { StepRunBanner } from './steppanel/StepRunBanner';
@@ -1121,10 +1123,14 @@ export interface ParamPanelProps {
    *  control would miss the CodeMirror expression surfaces, which are not form
    *  fields, and the pill inputs, which are contentEditable. */
   readOnly?: boolean;
+  /** B2: a pending composer proposal would change *this* step. Undefined
+   *  otherwise, which is almost always. */
+  proposedEdit?: NodeEdit;
 }
 
 export function ParamPanel({
   instance,
+  proposedEdit,
   manifest,
   health,
   flowId,
@@ -1559,6 +1565,12 @@ export function ParamPanel({
             otherRunningStep={otherRunningStep}
             onStopAndRun={onStopAndRun}
           />
+
+          {/* B2 — what the Composer would change here. Above the fields it is
+              about, and above the input card: a proposal is a question being
+              asked *now*, and a question under the answer is a question nobody
+              reads. */}
+          {proposedEdit && <ProposedEditCard edit={proposedEdit} />}
 
           {/* C1 — what this step is about to receive, above the fields that read
               it. First in the body after the banner, because the input is the

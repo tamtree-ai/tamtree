@@ -99,11 +99,18 @@ import {
   crewMemberGraph,
   edgeId,
   flowToGraph,
+  graphToConnections,
   graphToFlow,
   newNodeInstance,
   type CanvasNode,
   type MemberCanvasNode,
 } from './convert';
+import {
+  isEmptyOverlay,
+  overlayChangeCount,
+  proposalOverlay,
+  type NodeEdit,
+} from './composer/proposal';
 import {
   agentReferenceLint,
   agentToolLint,
@@ -185,6 +192,11 @@ const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode, subflowGroup: Sub
 /** A stable identity for "no trail", so the drill-in context's memo does not
  *  see a new array on every render. */
 const EMPTY_TRAIL: readonly TrailStep[] = [];
+
+/** B1: the resting value of the two node-id sets this file keeps — a shared
+ *  empty rather than a fresh `new Set()` per render, which would make every
+ *  memo that depends on one re-run forever. */
+const EMPTY_IDS: ReadonlySet<string> = new Set<string>();
 
 /** Why a frame refused to open, in the words the canvas uses. Short, because
  *  it sits on a 72px tile; the reason is the useful half, not the apology. */
@@ -305,6 +317,21 @@ export interface EditorSidePanelProps {
   getDraft?: () => FlowDefinition | null;
   /** Apply a composed definition as one undo step. */
   onComposerApply?: (definition: FlowDefinition) => void;
+  /** B1: hold a turn's product as a proposal, decide on it, drop it. The
+   *  canvas owns the pending definition (it is what draws the ghosts); the
+   *  panel owns the record of what was decided. */
+  onComposerPropose?: (definition: FlowDefinition) => void;
+  onComposerApplyProposal?: (definition: FlowDefinition) => void;
+  onComposerDiscardProposal?: () => void;
+  /** B2: the pending proposal's before/after for the selected step, when it
+   *  has one — the inspector prints it above the fields it is about. */
+  proposedEdit?: NodeEdit;
+  /** B2: a change row hovered, and a change row clicked. */
+  onComposerHighlight?: (nodeIds: readonly string[] | null) => void;
+  onComposerGoToChange?: (nodeIds: readonly string[], ghost: boolean) => void;
+  /** A node type's display name, so a change row can say "HTTP Request" rather
+   *  than `tamtree.http_request`. */
+  typeName?: (type: string) => string | undefined;
   /** Raised while a composer turn is in flight; carries the turn's stop handle
    *  so the canvas overlay can offer ⏹ Stop as well as the panel footer. */
   onComposerTurnActive?: (active: boolean, stop?: () => void) => void;
@@ -548,6 +575,13 @@ export function EditorSidePanel({
   flowType = 'pipeline',
   getDraft,
   onComposerApply,
+  onComposerPropose,
+  onComposerApplyProposal,
+  onComposerDiscardProposal,
+  onComposerHighlight,
+  onComposerGoToChange,
+  proposedEdit,
+  typeName,
   onComposerTurnActive,
   composerBusy,
   onComposerSelectNode,
@@ -656,6 +690,12 @@ export function EditorSidePanel({
       getDraft={getDraft ?? (() => null)}
       selectedId={selectedId}
       onApplyEdit={onComposerApply ?? (() => {})}
+      onPropose={onComposerPropose}
+      onApplyProposal={onComposerApplyProposal}
+      onDiscardProposal={onComposerDiscardProposal}
+      onHighlightNodes={onComposerHighlight}
+      onGoToNodes={onComposerGoToChange}
+      typeName={typeName}
       onTurnActive={onComposerTurnActive}
       onSelectNode={onComposerSelectNode}
       onUndo={onComposerUndo}
@@ -703,6 +743,7 @@ export function EditorSidePanel({
       onStopAndRun={onStopAndRun}
       downstreamCount={downstreamCount}
       onRunScopeHover={onRunScopeHover}
+      proposedEdit={proposedEdit}
       onClose={stepPanel ? () => setInspectorOpen(false) : undefined}
       inboundSources={inboundSources}
       overlayHost={overlayHost}
@@ -1147,6 +1188,152 @@ function FlowCanvasInner({
 
      Returns whether there was a selection to clear, so a press with nothing
      selected falls through to the next layer rather than being swallowed. */
+  /* ---- B1/B2: a turn proposes, the canvas draws it, the user decides ----- */
+
+  /* The turn's product, held instead of applied. Only ever one: a second turn
+     supersedes the first (the panel marks the old card discarded), because two
+     proposals drawn over one graph is two futures on one canvas. */
+  const [proposal, setProposal] = useState<FlowDefinition | null>(null);
+  /* The steps the proposal the user *just approved* added — carried for the
+     rest of the turn as a `✦ Added` tag and a green ring, so the thing you
+     approved and the thing that landed can be seen to be the same thing. */
+  const [appliedNodes, setAppliedNodes] = useState<ReadonlySet<string>>(EMPTY_IDS);
+  /* B2: the steps a hovered change row names. Declared up here rather than
+     beside the run-scope dim it shares an effect with, because `displayNodes`
+     reads it and hook order is call order. */
+  const [changeScope, setChangeScope] = useState<ReadonlySet<string> | null>(null);
+
+  const onComposerPropose = useCallback((definition: FlowDefinition) => {
+    // The previous turn's applause stops when the next turn speaks.
+    setAppliedNodes(EMPTY_IDS);
+    setProposal(definition);
+  }, []);
+
+  const onComposerDiscardProposal = useCallback(() => {
+    setProposal(null);
+    setChangeScope(null);
+  }, []);
+
+  /* Apply is the *first* moment the document changes. It goes through the same
+     `onComposerApply` a turn used to reach directly, so the whole proposal is
+     still exactly one history entry and ⌘Z is still the way back. */
+  const onComposerApplyProposal = useCallback(
+    (definition: FlowDefinition) => {
+      const existing = new Set(nodes.map((node) => node.id));
+      setAppliedNodes(
+        new Set(definition.nodes.filter((node) => !existing.has(node.id)).map((node) => node.id)),
+      );
+      setProposal(null);
+      setChangeScope(null);
+      onComposerApply(definition);
+    },
+    [nodes, onComposerApply],
+  );
+
+  /* A change row says "HTTP Request", not `tamtree.http_request`. The manifests
+     live here, so the name does too — `proposal.ts` stays free of them and
+     falls back to a de-slugged type when one has not loaded. */
+  const typeName = useCallback(
+    (type: string) => manifests.get(type)?.display_name,
+    [manifests],
+  );
+
+  const onComposerHighlight = useCallback((nodeIds: readonly string[] | null) => {
+    setChangeScope(nodeIds && nodeIds.length > 0 ? new Set(nodeIds) : null);
+  }, []);
+
+  /* A change row was clicked. A row about a step that exists selects it — the
+     inspector is where the user finishes the job, and B2's before/after card is
+     waiting there. A row about a ghost has no inspector to open (the document
+     has never heard of that step), so it frames it instead: seeing where the
+     new step would sit is the whole of what can be said about it yet. */
+  const onComposerGoToChange = useCallback(
+    (nodeIds: readonly string[], ghost: boolean) => {
+      const frame = () => {
+        if (nodeIds.length === 0) return;
+        void fitView({ nodes: nodeIds.map((id) => ({ id })), ...FOCUS_VIEW_OPTIONS });
+      };
+      if (ghost) {
+        frame();
+        return;
+      }
+      const target = nodeIds.find((id) => nodes.some((node) => node.id === id));
+      if (!target) {
+        frame();
+        return;
+      }
+      selectNodeById(target);
+      void fitView({ nodes: [{ id: target }], ...FOCUS_VIEW_OPTIONS });
+    },
+    [nodes, selectNodeById, fitView],
+  );
+
+  /* What the proposal does to the graph *as it stands now* — recomputed on
+     every edit under it, so a ghost never outlives the step it was about. */
+  const proposalView = useMemo(
+    () =>
+      proposal
+        ? proposalOverlay(
+            nodes.map((node) => node.data.instance),
+            graphToConnections(edges),
+            proposal,
+            /* Flow settings and variables are not on the canvas, so they come
+               from the definition rather than from the graph — but they still
+               count, or the bar and the card disagree. */
+            { settings: definition.settings, variables: definition.variables },
+          )
+        : null,
+    [proposal, nodes, edges, definition.settings, definition.variables],
+  );
+
+  /* The number in the bar, and the number in the card, from one overlay — a
+     canvas claiming "2 changes" beside a list of three is the exact failure
+     `compareGraphs` exists to prevent. */
+  const proposalChangeCount = proposalView ? overlayChangeCount(proposalView) : 0;
+
+  /* The ghosts as React Flow sees them. Built by the same `flowToGraph` the
+     real canvas is built by — a second converter is how the ghost and the tile
+     it becomes on Apply would drift — then locked down: out of `nodes` state
+     entirely, so `graphToFlow` never sees one and a proposal can never be
+     saved by accident, and undraggable/unselectable/undeletable, so none of
+     the canvas's verbs can reach a step that is not there. */
+  const ghostGraph = useMemo(() => {
+    if (!proposalView || proposalView.ghostNodes.length === 0) {
+      return { nodes: [] as CanvasNode[], edges: [] as Edge[] };
+    }
+    const graph = flowToGraph(
+      {
+        ...(proposal as FlowDefinition),
+        nodes: proposalView.ghostNodes,
+        connections: proposalView.ghostEdges,
+      },
+      manifests,
+    );
+    return {
+      nodes: graph.nodes.map((node) => ({
+        ...node,
+        draggable: false,
+        selectable: false,
+        deletable: false,
+        focusable: false,
+        /* React Flow keeps no measurement for a node that is not in its own
+           state — the crew-member projection feeds one back from a
+           ResizeObserver for exactly this reason, and a node with no size
+           renders `visibility: hidden` forever. A tile does not need
+           observing: `TILE_SIZE` is its geometry in every state, by
+           construction (`tiles.ts`). */
+        measured: { width: TILE_SIZE, height: TILE_SIZE },
+        data: { ...node.data, proposed: 'added' as const },
+      })),
+      edges: graph.edges.map((edge) => ({
+        ...edge,
+        selectable: false,
+        deletable: false,
+        data: { ...edge.data, proposed: 'added' as const },
+      })),
+    };
+  }, [proposalView, proposal, manifests]);
+
   const clearSelection = useCallback(() => {
     if (!selectedId && selectedIds.length === 0) return false;
     setNodes((current) =>
@@ -2605,9 +2792,40 @@ function FlowCanvasInner({
             } as SubflowGroupNodeType;
           });
 
-    if (memberGraph.nodes.length === 0 && subflowGraph.nodes.length === 0) return withFrames;
+    /* B1: what a pending proposal — or the one just applied — says about each
+       real tile. Display-only, like the ghosts below: writing a mark that lives
+       for one decision into `nodes` state would put it on the path every save
+       runs through. */
+    const marked =
+      proposalView || appliedNodes.size > 0
+        ? withFrames.map((node): DisplayNode => {
+            const mark =
+              proposalView?.nodes.get(node.id) ??
+              (appliedNodes.has(node.id) ? ('applied' as const) : undefined);
+            /* The cast is the same one the frame swap above needs: TypeScript
+               will not distribute a spread across a union of node types, and
+               every member of that union carries `data`. */
+            return mark ? ({ ...node, data: { ...node.data, proposed: mark } } as DisplayNode) : node;
+          })
+        : withFrames;
+
+    if (
+      memberGraph.nodes.length === 0 &&
+      subflowGraph.nodes.length === 0 &&
+      ghostGraph.nodes.length === 0
+    ) {
+      return marked;
+    }
     return [
-      ...withFrames,
+      ...marked,
+      /* B2: a ghost is out of `nodes` state, so the effect that dims everything
+         a hovered change row does *not* name never reaches it. Same set, applied
+         here. */
+      ...ghostGraph.nodes.map((node) =>
+        changeScope && !changeScope.has(node.id)
+          ? { ...node, data: { ...node.data, outOfScope: true } }
+          : node,
+      ),
       ...subflowGraph.nodes.map((node) => {
         const dims = memberDims[node.id];
         return dims ? { ...node, measured: dims } : node;
@@ -2624,7 +2842,19 @@ function FlowCanvasInner({
         };
       }),
     ];
-  }, [nodes, memberGraph, selectedId, memberDims, subflowGraph, expandedSteps, toggleExpanded]);
+  }, [
+    nodes,
+    memberGraph,
+    selectedId,
+    memberDims,
+    subflowGraph,
+    expandedSteps,
+    toggleExpanded,
+    proposalView,
+    appliedNodes,
+    ghostGraph,
+    changeScope,
+  ]);
   const displayEdges = useMemo(() => {
     /* One pass over the nodes rather than a `find` per edge end: this memo
        re-runs on every frame of a node drag (it depends on `nodes` for the
@@ -2650,20 +2880,34 @@ function FlowCanvasInner({
           typeOf(edge.target, edge.targetHandle, 'inputs'),
         );
       const data = edge.data as
-        | { runState?: string; portLabel?: string; insertable?: boolean; count?: number }
+        | {
+            runState?: string;
+            portLabel?: string;
+            insertable?: boolean;
+            count?: number;
+            proposed?: string;
+          }
         | undefined;
+      /* B1: what a pending proposal would do to this connection, marked on the
+         real edge — an edge the proposal removes is still on the canvas until
+         Apply, and dashing it red is the only way to say so. */
+      const proposed = proposalView?.edges.get(edge.id);
       if (
         data?.runState === runState &&
         data?.portLabel === portLabel &&
         data?.insertable === insertable &&
-        data?.count === count
+        data?.count === count &&
+        data?.proposed === proposed
       ) {
         return edge;
       }
-      return { ...edge, data: { ...edge.data, runState, portLabel, insertable, count } };
+      return {
+        ...edge,
+        data: { ...edge.data, runState, portLabel, insertable, count, proposed },
+      };
     });
-    return [...decorated, ...memberGraph.edges, ...subflowGraph.edges];
-  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy]);
+    return [...decorated, ...ghostGraph.edges, ...memberGraph.edges, ...subflowGraph.edges];
+  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy, proposalView, ghostGraph]);
   const selectedMember = useMemo(
     () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
     [memberGraph, selectedId],
@@ -2896,15 +3140,21 @@ function FlowCanvasInner({
      above, because that effect is declared earlier than `runScope` is — hook
      order is call order, and reaching backwards for state that has not been
      declared yet is not something React lets you do quietly. */
+  /* B2 joins this effect rather than adding a second dim: hovering a change row
+     asks the same question C5's Run-scope hover does — "which steps is this
+     about?" — and two mechanisms writing `outOfScope` would fight over any
+     frame in which both are set. `runScope` wins, because it is the one whose
+     button the pointer is physically resting on. */
   useEffect(() => {
+    const scope = runScope ?? changeScope;
     setNodes((current) =>
       current.map((node) => {
-        const outOfScope = runScope != null && !runScope.has(node.id) ? true : undefined;
+        const outOfScope = scope != null && !scope.has(node.id) ? true : undefined;
         if (node.data.outOfScope === outOfScope) return node;
         return { ...node, data: { ...node.data, outOfScope } };
       }),
     );
-  }, [runScope, setNodes]);
+  }, [runScope, changeScope, setNodes]);
 
   /* Live draft update for a param — mutates the selected node's params and
      re-emits (autosave stays keystroke-responsive). Whether this becomes its
@@ -3620,6 +3870,36 @@ function FlowCanvasInner({
             </button>
           </div>
         )}
+        {/* B1's propose bar. It deliberately carries **no Apply button**: the
+            decision belongs beside the list of what would change, and two
+            Apply buttons in one editor is two places to learn, one of which
+            asks you to approve a set of edits you cannot see from there. So
+            this says what is on the canvas and points at where to decide —
+            opening the dock when it is closed, because otherwise it would be
+            pointing at something that is not on screen. */}
+        {proposalView && !isEmptyOverlay(proposalView) && !composerBusy && (
+          <div
+            data-testid="propose-bar"
+            className={cn(
+              'absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-brand-soft-2 bg-surface/95 py-1 pl-3.5 pr-1.5 text-sm text-ink-2 shadow-sm backdrop-blur',
+              focusMode ? 'top-[60px]' : FLOAT_TOP_CLASS,
+            )}
+          >
+            <span className="font-semibold text-brand-ink">
+              ✦ {proposalChangeCount === 1 ? '1 change' : `${proposalChangeCount} changes`} proposed
+            </span>
+            <span className="text-ink-3">· shown dashed</span>
+            <button
+              type="button"
+              className="rounded-full px-2 py-0.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+              onClick={() => {
+                if (!dockOpen) toggleDock();
+              }}
+            >
+              Decide in the Composer
+            </button>
+          </div>
+        )}
         {/* An edge's "+" is drawn deep inside React Flow's own edge layer, so
             the request comes back up by context rather than through a dozen
             props. `null` while the composer holds the freeze — the affordance
@@ -3894,6 +4174,13 @@ function FlowCanvasInner({
         flowType={definition.flow_type}
         getDraft={() => latestDraft.current}
         onComposerApply={onComposerApply}
+        onComposerPropose={onComposerPropose}
+        onComposerApplyProposal={onComposerApplyProposal}
+        onComposerDiscardProposal={onComposerDiscardProposal}
+        onComposerHighlight={onComposerHighlight}
+        onComposerGoToChange={onComposerGoToChange}
+        proposedEdit={selectedId ? proposalView?.edits.get(selectedId) : undefined}
+        typeName={typeName}
         onComposerTurnActive={onComposerTurnActive}
         composerBusy={composerBusy}
         onComposerSelectNode={selectNodeById}

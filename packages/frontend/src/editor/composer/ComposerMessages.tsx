@@ -29,8 +29,10 @@ import { type ReactNode } from 'react';
 import { cn } from '../../lib/utils';
 import { GuardrailBadge, OpenItemsList, RetractedBubble, RunBanner } from '../chat/ChatBubbles';
 import type { ChatItem } from '../run';
+import type { ProposedChange } from './proposal';
 
 type FlowEditItem = Extract<ChatItem, { type: 'flow_edit' }>;
+type ProposalItem = Extract<ChatItem, { type: 'proposal' }>;
 
 type ComposerRenderItem = ChatItem | { type: 'build_card'; id: string; items: FlowEditItem[] };
 
@@ -57,6 +59,11 @@ export function groupComposerMessages(items: ChatItem[]): ComposerRenderItem[] {
   return grouped;
 }
 
+/** Keyed by the wire's own op names *and* by B1's `ChangeKind`, which is why
+ *  the two vocabularies were made to agree: a streamed `add_node` chip and a
+ *  derived `add_node` row are the same event seen twice, and drawing them with
+ *  two different icons would be the panel disagreeing with itself. `settings`
+ *  is the one name that differs (the wire says `set_flow_settings`). */
 const OP_ICON: Record<string, typeof Plus> = {
   add_node: Plus,
   update_node: Pencil,
@@ -64,6 +71,7 @@ const OP_ICON: Record<string, typeof Plus> = {
   add_connection: Link2,
   remove_connection: Unlink,
   set_flow_settings: Settings,
+  settings: Settings,
 };
 
 const OP_TINT: Record<string, string> = {
@@ -73,6 +81,7 @@ const OP_TINT: Record<string, string> = {
   add_connection: 'bg-good-soft text-good-ink',
   remove_connection: 'bg-danger-soft text-danger-ink',
   set_flow_settings: 'bg-neutral-soft text-neutral-ink',
+  settings: 'bg-neutral-soft text-neutral-ink',
 };
 
 function EditRowIcon({ op }: { op: string }) {
@@ -211,6 +220,152 @@ export function ComposerBuildCard({
   );
 }
 
+/** B1's card: the same rows, one decision, and the three states a proposal can
+ *  be in. It replaces the build card for the turn that produced it (see
+ *  `groupComposerMessages`) rather than sitting beside it — the streamed chips
+ *  and the derived list describe the same edits, and a panel that shows both
+ *  asks the user to read the turn twice and then work out which one Apply is
+ *  about.
+ *
+ *  The rows are buttons even before there is anything to decide, which is B2:
+ *  hovering one lights the steps it names on the canvas, clicking one goes
+ *  there. That is what turns a receipt into a way of navigating the flow, and
+ *  it stays true after the decision — "which step did it add?" is a question
+ *  people ask *after* applying. */
+export function ComposerProposalCard({
+  item,
+  isLast,
+  onApply,
+  onDiscard,
+  onUndo,
+  canUndo,
+  onHoverChange,
+  onGoToChange,
+}: {
+  item: ProposalItem;
+  /** The most recent proposal in the transcript. An older one's Apply would
+   *  silently revert everything decided since, so only the last is offered a
+   *  way back — the same rule the build card's Undo already follows. */
+  isLast: boolean;
+  onApply?: () => void;
+  onDiscard?: () => void;
+  onUndo?: () => void;
+  canUndo?: boolean;
+  onHoverChange?: (change: ProposedChange | null) => void;
+  onGoToChange?: (change: ProposedChange) => void;
+}) {
+  const { changes, status, addedNodes } = item;
+  const count = changes.length;
+  const pending = status === 'pending';
+
+  return (
+    <div
+      data-testid="composer-proposal"
+      data-status={status}
+      className={cn(
+        'ml-[30px] overflow-hidden rounded-2xl border bg-surface shadow-sm',
+        pending ? 'border-brand-soft-2' : 'border-line',
+        status === 'discarded' && 'opacity-70',
+      )}
+    >
+      {changes.map((change, index) => (
+        <div key={change.id}>
+          {index > 0 && <div className="mx-3.5 h-px bg-line" />}
+          <button
+            type="button"
+            data-testid="change-row"
+            data-change={change.id}
+            onMouseEnter={() => onHoverChange?.(change)}
+            onMouseLeave={() => onHoverChange?.(null)}
+            onFocus={() => onHoverChange?.(change)}
+            onBlur={() => onHoverChange?.(null)}
+            onClick={() => onGoToChange?.(change)}
+            className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left hover:bg-surface-2"
+          >
+            <EditRowIcon op={change.kind} />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm font-medium leading-snug text-ink-2">
+                {change.title}
+              </span>
+              {change.detail && (
+                <span className="block truncate text-xs font-medium leading-snug text-ink-3">
+                  {change.detail}
+                </span>
+              )}
+            </span>
+          </button>
+        </div>
+      ))}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2 px-3 py-2">
+        {pending ? (
+          <>
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-brand-ink">
+              <Sparkles className="h-3.5 w-3.5" strokeWidth={2.5} />
+              {count === 1 ? '1 change proposed' : `${count} changes proposed`} · shown dashed
+            </span>
+            <span className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onDiscard}
+                className="flex h-7 items-center rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+              >
+                Discard
+              </button>
+              <button
+                type="button"
+                onClick={onApply}
+                className="flex h-7 items-center gap-1.5 rounded-btn bg-brand px-2.5 text-xs font-semibold text-ink-inv hover:bg-brand-press"
+              >
+                <Check className="h-3.5 w-3.5" strokeWidth={3} />
+                Apply to canvas
+              </button>
+            </span>
+          </>
+        ) : status === 'applied' ? (
+          <>
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-good-ink">
+              <span className="grid h-4 w-4 place-items-center rounded-full bg-good-soft">
+                <Check className="h-2.5 w-2.5" strokeWidth={3} />
+              </span>
+              {addedNodes > 0
+                ? `Applied to canvas · +${addedNodes} node${addedNodes === 1 ? '' : 's'}`
+                : `Applied to canvas · ${count} change${count === 1 ? '' : 's'}`}
+            </span>
+            {isLast && onUndo && canUndo && (
+              <button
+                type="button"
+                onClick={onUndo}
+                className="flex h-7 items-center gap-1.5 rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                Undo
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="text-xs font-semibold text-ink-3">
+              Discarded · the canvas was not touched
+            </span>
+            {/* Discarding is a decision, not a delete: the proposal stays
+                readable and, while it is still the latest one, re-appliable. */}
+            {isLast && onApply && (
+              <button
+                type="button"
+                onClick={onApply}
+                className="flex h-7 items-center rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+              >
+                Apply after all
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 const TRACE_ITEM_TYPES: ReadonlySet<ChatItem['type']> = new Set(['think', 'act', 'observe']);
 
 /** Whether the turn that produced the build card at `buildCardIndex` has
@@ -231,12 +386,34 @@ function turnWasApplied(grouped: ComposerRenderItem[], buildCardIndex: number): 
   return false;
 }
 
+/** B1: whether this build card's turn went on to produce a proposal. Scanned
+ *  the same way and stopped by the same boundaries as `turnWasApplied` — the
+ *  proposal item is appended in the same `setProgress` as the closing summary,
+ *  so it lands after the card and before the next turn's user message.
+ *
+ *  When it did, the card is dropped: its streamed chips and the proposal's
+ *  derived rows are two renderings of one set of edits, and the derived one is
+ *  the one with the decision on it. The chips still did their job — they were
+ *  the live progress while the turn ran. */
+function turnProducedProposal(grouped: ComposerRenderItem[], buildCardIndex: number): boolean {
+  for (let i = buildCardIndex + 1; i < grouped.length; i += 1) {
+    const type = grouped[i]!.type;
+    if (type === 'proposal') return true;
+    if (type === 'user' || type === 'build_card') return false;
+  }
+  return false;
+}
+
 export function ComposerMessageList({
   items,
   busy,
   onSelectNode,
   onUndo,
   canUndo,
+  onApplyProposal,
+  onDiscardProposal,
+  onHoverChange,
+  onGoToChange,
 }: {
   items: ChatItem[];
   /** A turn is currently streaming — drives the spinner on the last row of
@@ -248,9 +425,19 @@ export function ComposerMessageList({
    *  stack — an older card's Undo would silently do the wrong thing. */
   onUndo?: () => void;
   canUndo?: boolean;
+  /** B1: the decision, taken on the proposal card and carried out by the
+   *  canvas — `id` names which proposal, so a stale card can never apply the
+   *  wrong turn. */
+  onApplyProposal?: (id: string) => void;
+  onDiscardProposal?: (id: string) => void;
+  /** B2: a change row is hovered (or focused), or the pointer left it. */
+  onHoverChange?: (change: ProposedChange | null) => void;
+  /** B2: a change row was clicked — go to what it names. */
+  onGoToChange?: (change: ProposedChange) => void;
 }) {
   const grouped = groupComposerMessages(items);
   const lastBuildCardIndex = grouped.map((item) => item.type).lastIndexOf('build_card');
+  const lastProposalIndex = grouped.map((item) => item.type).lastIndexOf('proposal');
 
   const rendered: ReactNode[] = [];
   grouped.forEach((item, index) => {
@@ -264,7 +451,26 @@ export function ComposerMessageList({
       );
       return;
     }
+    if (item.type === 'proposal') {
+      rendered.push(
+        <ComposerProposalCard
+          key={item.id}
+          item={item}
+          isLast={index === lastProposalIndex}
+          onApply={onApplyProposal ? () => onApplyProposal(item.id) : undefined}
+          onDiscard={onDiscardProposal ? () => onDiscardProposal(item.id) : undefined}
+          onUndo={onUndo}
+          canUndo={canUndo}
+          onHoverChange={onHoverChange}
+          onGoToChange={onGoToChange}
+        />,
+      );
+      return;
+    }
     if (item.type === 'build_card') {
+      // B1: dropped once its turn produced a proposal — the same edits, with
+      // the decision on them, are rendered by the card above.
+      if (turnProducedProposal(grouped, index)) return;
       const isLast = index === lastBuildCardIndex;
       // A card is "applied" once its turn's closing summary landed — the
       // panel appends that synthesized assistant line the moment

@@ -57,6 +57,12 @@
  * step can make about itself. `data.runStatus` is still the wire's word and
  * still owns the live-only chrome (the elapsed ticker, the failure text).
  *
+ * B1's `data.proposed` is the one thing that can pre-empt the list, and only in
+ * its `added` form — a ghost tile has no run and no selection to compete with.
+ * Its other three values are an outline and a tag laid *over* whatever the
+ * precedence above decided, because a step the Composer wants to edit is still
+ * a step that succeeded, failed, or is the one you have selected.
+ *
  * ## Ports
  *
  * Unchanged in behaviour from the card: data ports (`main`/`error`) enter left
@@ -75,7 +81,7 @@ import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 import { useCanvasActions } from './canvas-actions';
 import { canvasTapProps, counterScaleStyle, useCanvasCounterScale } from './canvas-touch';
-import type { CanvasNode } from './convert';
+import type { CanvasNode, TamtreeNodeData } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
 import { formatStepDuration } from './last-run';
 import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow-nodes';
@@ -101,6 +107,10 @@ type TileState =
   | 'queued'
   /** E1: a branch decision means it never will. */
   | 'skipped'
+  /** B1: a step the composer proposes adding. Not a run state and not in the
+   *  precedence list below — a ghost has no run to report and cannot be
+   *  selected, so it is the whole of what this tile is. */
+  | 'proposed'
   | 'idle';
 
 /** The single active state, in precedence order (see the header). `hover` is
@@ -111,7 +121,19 @@ type TileState =
  *  sit above it: an outcome is a fact worth interrupting a selection to show,
  *  whereas "hasn't run" and "won't run" are exactly the states you select a
  *  tile to ask about, so the selection ring has to survive them. */
-function tileState(runState: TileRunState, selected: boolean): TileState {
+function tileState(
+  runState: TileRunState,
+  selected: boolean,
+  proposed: TamtreeNodeData['proposed'],
+): TileState {
+  /* B1: a ghost is drawn from the proposal, not from the document — there is
+     no run row behind it and React Flow never lets it be selected, so nothing
+     below can apply. The *other* proposal marks (`edited`, `removed`,
+     `applied`) are deliberately **not** here: they sit on a tile that has a
+     real run state and a real selection, and swallowing either would mean
+     clicking a change row lit a tile that then refused to show it was
+     selected. They are an outline and a tag over whatever this says. */
+  if (proposed === 'added') return 'proposed';
   if (runState === 'running') return 'running';
   if (runState === 'failed') return 'errored';
   if (selected) return 'selected';
@@ -182,8 +204,38 @@ const STATE_CLASS: Record<TileState, string> = {
      misreads on a canvas and it needs to recede, not compete. */
   queued: 'border-2 border-dashed border-current opacity-[.55]',
   skipped: 'border-2 border-dashed border-line-2 opacity-[.42]',
+  /* B1: brand, dashed, and lighter than anything real. Brand because the
+     Composer is the only thing on this canvas that speaks in it, dashed for
+     the same reason E1's absences are — this step is not there yet — and
+     translucent so a ghost never reads as a step someone forgot to configure.
+     No ring: idle's halo is what makes a real tile sit on the canvas, and a
+     ghost is supposed to hover above it. */
+  proposed: 'border-2 border-dashed border-brand opacity-[.62]',
   idle:
     'border-2 border-current shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_4px_12px_-6px_rgba(17,24,39,.18)] hover:shadow-[0_0_0_4px_color-mix(in_srgb,currentColor_16%,transparent),0_10px_22px_-8px_rgba(17,24,39,.26)] hover:-translate-y-0.5',
+};
+
+/** B1's *additive* marks, for the three states that sit on a tile that is
+ *  really there. An `outline` rather than a border: the border is spoken for by
+ *  the run outcome and the selection ring, and this has to be readable over
+ *  both. It follows the tile's `borderRadius`, so it reads as a second edge of
+ *  the same shape rather than a box drawn around it. */
+const PROPOSAL_OUTLINE: Record<'edited' | 'removed' | 'applied', string> = {
+  edited: 'outline-2 outline-dashed outline-brand outline-offset-4',
+  removed: 'outline-2 outline-dashed outline-danger outline-offset-4',
+  /* Solid and green: this one is not a proposal any more, it is the proof that
+     what you approved is what landed. */
+  applied: 'outline-2 outline-good outline-offset-4',
+};
+
+/** The tag above the tile. Four words for four states, all of them sparkled —
+ *  the Composer's own mark, so "this is not something you did" needs no
+ *  explaining. */
+const PROPOSAL_TAG: Record<NonNullable<TamtreeNodeData['proposed']>, { text: string; className: string }> = {
+  added: { text: '✦ Proposed', className: 'bg-brand-soft text-brand-ink' },
+  edited: { text: '✦ Edits', className: 'bg-brand-soft text-brand-ink' },
+  removed: { text: '✦ Removing', className: 'bg-danger-soft text-danger-ink' },
+  applied: { text: '✦ Added', className: 'bg-good-soft text-good-ink' },
 };
 
 function offsetPercent(index: number, count: number): string {
@@ -472,6 +524,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
     startedAt,
     entering,
     expansion,
+    proposed,
   } = data;
   const tile = manifest ? tileFor(manifest) : tileFor({ category: '', kind: 'action' });
   /* E1: what the *graph* concluded, which is a superset of what the wire said.
@@ -482,7 +535,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
      Absent (a synthetic node, a test, an unmounted canvas) it falls back to the
      wire, which is exactly the old behaviour. */
   const runState: TileRunState = data.runState ?? tileFromStatus(runStatus);
-  const state = tileState(runState, Boolean(selected));
+  const state = tileState(runState, Boolean(selected), proposed);
   /* W2: only while this step is actually running — a step that already finished
      has no "elapsed" left to tick, whatever `startedAt` still holds. A7 adds
      the second condition: nor does one whose stream is gone. A clock counting
@@ -614,11 +667,30 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
            fade with it; a tile at 35% under a full-strength name reads as a
            rendering fault rather than an explanation. */
         data.outOfScope && 'opacity-35 transition-opacity duration-short ease-standard',
+        /* B1: a step the proposal would delete. Dimmed on the wrapper, like
+           the scope dim above, so its name goes with it — a full-strength
+           label under a faded tile reads as a rendering fault. */
+        proposed === 'removed' && 'opacity-55',
       )}
       style={{ width: TILE_SIZE, height: TILE_SIZE }}
     >
+      {/* B1: what the Composer is proposing here, said in words. The outline
+          alone cannot distinguish "this step changes" from "this step goes",
+          and the whole point of proposing is that the user can tell. */}
+      {proposed && !collapsed && (
+        <span
+          className={cn(
+            'pointer-events-none absolute left-1/2 z-[4] -translate-x-1/2 whitespace-nowrap rounded-full px-1.5 py-px text-xs font-bold tracking-wide',
+            PROPOSAL_TAG[proposed].className,
+          )}
+          style={{ top: -20 }}
+        >
+          {PROPOSAL_TAG[proposed].text}
+        </span>
+      )}
       <div
         data-state={state}
+        data-proposed={proposed}
         title={tooltip}
         className={cn(
           'relative flex h-full w-full items-center justify-center border-solid',
@@ -630,6 +702,9 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
              colour stays — that is still the last thing we were told — and the
              animation stops making a claim nobody can back. */
           state === 'running' && !data.runStale && 'tamtree-tile-running',
+          /* B1: additive, so the tile underneath keeps saying whatever it was
+             already saying about the run and the selection. */
+          proposed && proposed !== 'added' && PROPOSAL_OUTLINE[proposed],
           /* The entrance scales *this* box, never the wrapper. React Flow
              measures each handle's offset inside the node element, so a
              transform on anything the handles sit inside is measured along
@@ -672,7 +747,9 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             none: the dashed tile already says "not yet", and a badge on every
             step ahead of the frontier would turn a running canvas into a wall
             of markers. W2.6's "Ready" dot survives as `idle`'s. */}
-        {badgeFor(runState)}
+        {/* B1: never on a ghost — a step that is not there yet has no run to
+            report, and "Ready" on a proposal claims it is part of the flow. */}
+        {proposed !== 'added' && badgeFor(runState)}
         {lintMessage && (
           <Badge
             placement="right-[4px] bottom-[4px] h-[14px] w-[14px]"

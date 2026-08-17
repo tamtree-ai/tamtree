@@ -13,6 +13,19 @@
  *   a single history entry, which is what makes ⌘Z restore the pre-turn canvas
  *   instead of unwinding the agent's edits one at a time.
  *
+ * ## B1: nothing touches the canvas after `composer_done` either
+ *
+ * A turn now **proposes**. `composer_done`'s definition goes to `onPropose`,
+ * which puts it on the canvas as ghosts and leaves the document alone; the user
+ * decides on the proposal card and `onApplyProposal` is what finally commits.
+ * Undo stops being the only way back from a turn nobody asked for.
+ *
+ * The one exception is a turn whose derived change list is **empty** — the
+ * worker re-ran its auto-layout and moved every node, say, but changed nothing
+ * a person would call an edit. There is no decision there, so it applies
+ * straight through as before: an Apply button whose only effect is invisible
+ * teaches people to press Apply without reading.
+ *
  * The transcript is local and unpersisted (D-CO4) — a composer turn is an
  * editing session, not a conversation, and writes no rows anywhere.
  */
@@ -42,6 +55,7 @@ import {
 import { listModelProfiles } from '../lib/models';
 import { cn } from '../lib/utils';
 import { UsageFooter } from './chat/ChatBubbles';
+import { changesBetween } from './composer/proposal';
 import { ComposerInputBar } from './composer/ComposerInputBar';
 import { ComposerMessageList } from './composer/ComposerMessages';
 import {
@@ -84,8 +98,28 @@ export interface ComposerChatPanelProps {
    *  can currently see. */
   getDraft: () => FlowDefinition | null;
   selectedId: string | null;
-  /** Apply the composed definition and commit exactly one history entry. */
+  /** Apply the composed definition and commit exactly one history entry. B1
+   *  leaves this for the empty-change-list case only (see the header); every
+   *  turn a person would call an edit goes through `onPropose` first. */
   onApplyEdit: (definition: FlowDefinition) => void;
+  /** B1: hold this definition as the pending proposal — draw it on the canvas
+   *  as ghosts, change nothing. Called at most once per turn. */
+  onPropose?: (definition: FlowDefinition) => void;
+  /** B1: commit the pending proposal (`Apply to canvas`, or `Apply after all`
+   *  on one that was discarded — which is why the definition travels with the
+   *  call rather than being read from canvas state). */
+  onApplyProposal?: (definition: FlowDefinition) => void;
+  /** B1: drop the pending proposal's overlay. The document was never touched,
+   *  so there is nothing to roll back. */
+  onDiscardProposal?: () => void;
+  /** B2: light the steps a change row names, or clear the highlight. */
+  onHighlightNodes?: (nodeIds: readonly string[] | null) => void;
+  /** B2: go to what a change row names — select an existing step, frame a
+   *  ghost. The canvas decides which, because only it knows what is on it. */
+  onGoToNodes?: (nodeIds: readonly string[], ghost: boolean) => void;
+  /** A node type's display name, from the canvas's manifests. Falls back to a
+   *  de-slugged type when a manifest has not loaded. */
+  typeName?: (type: string) => string | undefined;
   /** Drives the canvas soft freeze while a turn is in flight. The turn's own
    *  abort rides along so the canvas overlay can offer ⏹ Stop too — the user
    *  is watching the graph, not the panel footer, while a turn runs. */
@@ -134,12 +168,24 @@ const CREW_EXAMPLES: ComposerExample[] = [
 
 /** The assistant's closing word on a turn — synthesized here rather than sent
  *  over the wire: `composer_done` carries a status and open items, not prose,
- *  and inventing prose worker-side would cost a second model call. */
-function summaryMessage(result: ComposerResult): string {
+ *  and inventing prose worker-side would cost a second model call.
+ *
+ *  B1 changes the tense of the `applied` case and nothing else. "Made 3
+ *  changes" was true when the turn had already rewritten the document; now the
+ *  card below this line is asking a question, and a summary claiming the work
+ *  is done would be answering it. `changes` is the *derived* count, not the
+ *  worker's `revision` — the two disagree whenever the model edits the same
+ *  node twice, and the number in the sentence has to be the number of rows. */
+function summaryMessage(result: ComposerResult, changes: number | null): string {
   if (result.status === 'applied') {
-    return result.revision === 1
-      ? 'Made 1 change to your flow.'
-      : `Made ${result.revision} changes to your flow.`;
+    if (changes === null) {
+      return result.revision === 1
+        ? 'Made 1 change to your flow.'
+        : `Made ${result.revision} changes to your flow.`;
+    }
+    return changes === 1
+      ? 'Here is the 1 change I would make.'
+      : `Here are the ${changes} changes I would make.`;
   }
   if (result.status === 'no_changes') return 'I did not change anything.';
   return 'I could not finish this turn.';
@@ -182,6 +228,12 @@ export function ComposerChatPanel({
   getDraft,
   selectedId,
   onApplyEdit,
+  onPropose,
+  onApplyProposal,
+  onDiscardProposal,
+  onHighlightNodes,
+  onGoToNodes,
+  typeName,
   onTurnActive,
   onSelectNode,
   onUndo,
@@ -199,6 +251,20 @@ export function ComposerChatPanel({
   turnIdRef.current = turnId;
   const onApplyEditRef = useRef(onApplyEdit);
   onApplyEditRef.current = onApplyEdit;
+  const onProposeRef = useRef(onPropose);
+  onProposeRef.current = onPropose;
+  const onApplyProposalRef = useRef(onApplyProposal);
+  onApplyProposalRef.current = onApplyProposal;
+  const onDiscardProposalRef = useRef(onDiscardProposal);
+  onDiscardProposalRef.current = onDiscardProposal;
+  const typeNameRef = useRef(typeName);
+  typeNameRef.current = typeName;
+  /* The definitions behind the proposal cards, by item id. Kept out of the
+     transcript because a whole `FlowDefinition` per turn is not something a
+     render should carry — and out of the canvas because "Apply after all"
+     reaches for a proposal the canvas stopped holding the moment it was
+     discarded. A ref, not state: nothing renders from it. */
+  const proposalDefs = useRef(new Map<string, FlowDefinition>());
   const onTurnActiveRef = useRef(onTurnActive);
   onTurnActiveRef.current = onTurnActive;
   const selectedIdRef = useRef(selectedId);
@@ -264,8 +330,9 @@ export function ComposerChatPanel({
     return () => clearTimeout(timer);
   }, [turnId, endTurn]);
 
-  // One apply per (turn, revision). The reducer records `composerResult`; this
-  // is where it reaches the canvas, exactly once, even if the effect re-runs.
+  // One decision per (turn, revision). The reducer records `composerResult`;
+  // this is where it reaches the canvas, exactly once, even if the effect
+  // re-runs. B1: what reaches it is a *proposal* — see the header.
   const appliedKeyRef = useRef<string | null>(null);
   const result = progress?.composerResult;
   const resultRunId = progress?.runId;
@@ -274,9 +341,33 @@ export function ComposerChatPanel({
     const key = `${resultRunId}:${result.revision}`;
     if (appliedKeyRef.current === key) return;
     appliedKeyRef.current = key;
-    if (result.status === 'applied' && result.definition) {
-      onApplyEditRef.current(result.definition);
+
+    /* The change list, derived against the draft as it stands right now. Null
+       when there is nothing to derive it from (a failed turn, no draft) — the
+       summary line keeps its old wording in that case rather than claiming a
+       count nobody computed. */
+    const base = getDraftRef.current();
+    const proposed = result.status === 'applied' ? result.definition : null;
+    const changes =
+      proposed && base ? changesBetween(base, proposed, typeNameRef.current) : null;
+
+    /* Non-empty *and* somewhere to send it. A caller that wires no `onPropose`
+       (the crew editor's Build tab, a test) keeps the pre-B1 behaviour rather
+       than showing an Apply button attached to nothing. */
+    const offered =
+      proposed && changes && changes.length > 0 && onProposeRef.current ? changes : null;
+    const proposalId = `composer-proposal-${key}`;
+
+    if (proposed) {
+      if (offered) {
+        proposalDefs.current.set(proposalId, proposed);
+        onProposeRef.current?.(proposed);
+      } else {
+        // Nothing to decide (or nowhere to propose to): the old path exactly.
+        onApplyEditRef.current(proposed);
+      }
     }
+
     setProgress((current) => {
       if (!current) return current;
       const closing: ChatItem[] = [
@@ -284,9 +375,19 @@ export function ComposerChatPanel({
           id: `composer-summary-${key}`,
           seq: nextChatSeq(current.messages),
           type: 'assistant',
-          content: summaryMessage(result),
+          content: summaryMessage(result, offered ? offered.length : null),
         },
       ];
+      if (offered) {
+        closing.push({
+          id: proposalId,
+          seq: nextChatSeq([...current.messages, ...closing]),
+          type: 'proposal',
+          changes: offered,
+          status: 'pending',
+          addedNodes: offered.filter((change) => change.kind === 'add_node').length,
+        });
+      }
       if (result.openItems.length > 0) {
         closing.push({
           id: `composer-open-items-${key}`,
@@ -300,6 +401,44 @@ export function ComposerChatPanel({
       return { ...current, messages: [...current.messages, ...closing] };
     });
   }, [result, resultRunId]);
+
+  /* B1's three transitions, all of them one status field on one transcript
+     item. Stamped here rather than derived from canvas state because the
+     record has to outlive the decision: a discarded proposal stays in the log
+     saying it was discarded, and the canvas has already forgotten it. */
+  const setProposalStatus = useCallback(
+    (id: string, status: 'pending' | 'applied' | 'discarded') => {
+      setProgress((current) =>
+        current
+          ? {
+              ...current,
+              messages: current.messages.map((item) =>
+                item.id === id && item.type === 'proposal' ? { ...item, status } : item,
+              ),
+            }
+          : current,
+      );
+    },
+    [],
+  );
+
+  const applyProposal = useCallback(
+    (id: string) => {
+      const definition = proposalDefs.current.get(id);
+      if (!definition) return;
+      onApplyProposalRef.current?.(definition);
+      setProposalStatus(id, 'applied');
+    },
+    [setProposalStatus],
+  );
+
+  const discardProposal = useCallback(
+    (id: string) => {
+      onDiscardProposalRef.current?.();
+      setProposalStatus(id, 'discarded');
+    },
+    [setProposalStatus],
+  );
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -318,7 +457,20 @@ export function ComposerChatPanel({
       setPending(true);
       setError(null);
 
-      const priorMessages = progress?.messages ?? [];
+      /* B1: a new turn supersedes an undecided one. The next turn composes
+         against the *canvas*, not against the proposal, so leaving ghosts up
+         would draw one turn's suggestion over another turn's answer — and the
+         count in the bar would be describing a question nobody is being asked
+         any more. The card stays in the log as discarded, which is what it is:
+         a proposal that was overtaken. */
+      const priorMessages = (progress?.messages ?? []).map((item) =>
+        item.type === 'proposal' && item.status === 'pending'
+          ? { ...item, status: 'discarded' as const }
+          : item,
+      );
+      if (priorMessages.some((item, index) => item !== progress?.messages[index])) {
+        onDiscardProposalRef.current?.();
+      }
       const userItem: ChatItem = {
         id: `optimistic-${Date.now()}`,
         seq: nextChatSeq(priorMessages),
@@ -486,6 +638,16 @@ export function ComposerChatPanel({
             onSelectNode={onSelectNode}
             onUndo={onUndo}
             canUndo={canUndo}
+            onApplyProposal={applyProposal}
+            onDiscardProposal={discardProposal}
+            onHoverChange={
+              onHighlightNodes
+                ? (change) => onHighlightNodes(change ? change.nodeIds : null)
+                : undefined
+            }
+            onGoToChange={
+              onGoToNodes ? (change) => onGoToNodes(change.nodeIds, change.ghost) : undefined
+            }
           />
         )}
         {error && <p className="mt-2 text-sm text-danger-ink">{error}</p>}

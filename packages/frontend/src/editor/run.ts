@@ -4,6 +4,7 @@
  * — the canvas rings, output drawer, and chat panel all read `RunProgress`.
  */
 
+import type { ProposedChange } from './composer/proposal';
 import type { FlowDefinition, RunStatus } from './types';
 
 export interface NodeRunState {
@@ -81,7 +82,21 @@ export type ChatItem =
   // by the panel against the applied definition — an item naming a real step
   // becomes a chip that selects it, landing the user on the param panel where
   // the job actually gets done.
-  | (ChatItemBase & { type: 'open_items'; items: { text: string; nodeId: string | null }[] });
+  | (ChatItemBase & { type: 'open_items'; items: { text: string; nodeId: string | null }[] })
+  // B1: the turn's product, offered rather than applied. Derived client-side
+  // from the definition `composer_done` carried (`composer/proposal.ts`) and
+  // frozen at that moment: the list is a statement about what *this turn*
+  // proposed, and one that rewrote itself as the canvas moved underneath would
+  // stop being that. The canvas holds the pending definition and draws it; this
+  // holds the record, including after the decision is made — a discarded
+  // proposal stays in the log, because discarding is a decision, not a delete.
+  | (ChatItemBase & {
+      type: 'proposal';
+      changes: ProposedChange[];
+      status: 'pending' | 'applied' | 'discarded';
+      /** How many steps it adds — the applied footer's "+N nodes". */
+      addedNodes: number;
+    });
 
 export interface UsageState {
   tokensIn: number;

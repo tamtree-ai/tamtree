@@ -18,7 +18,7 @@
  * state is `useRunDrawer`'s — see that file for why the state is not in here.
  */
 
-import { ChevronDown, Maximize2, Minimize2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Maximize2, Minimize2 } from 'lucide-react';
 
 import { cn } from '../../lib/utils';
 import {
@@ -50,10 +50,10 @@ export interface RunDrawerProps {
   onResetLayout: () => void;
   /** What the header says this drawer is showing — a run's name or status. */
   title: string;
-  /** A3: the run's one-line summary, beside the title rather than inside it.
-   *  Inside would put five facts into the collapse control's accessible name,
-   *  and "Collapse run drawer #<short id> · just now · Succeeded · 0.9 s" is not a
-   *  button anyone can pick out of a list. */
+  /** A3: the run's one-line summary, beside the title rather than inside it —
+   *  "Run" names the surface and stays one short, stable word, while these five
+   *  facts change on every run. They share the header's left half and truncate
+   *  there rather than pushing the centred collapse control off centre. */
   subtitle?: React.ReactNode;
   /** Right-hand header slot: the run's own chips and controls. */
   headerAccessory?: React.ReactNode;
@@ -130,28 +130,52 @@ export function RunDrawer({
         className="flex shrink-0 items-center gap-2 px-3"
         style={{ height: DRAWER_COLLAPSED_PX }}
       >
+        {/* Two equal halves around a centred control. `flex-1` on both sides
+            rather than an absolutely-placed handle: geometry does the centring,
+            so the grabber cannot drift onto the headline as the bar narrows —
+            the headline truncates inside its own half instead. */}
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="text-sm font-semibold text-ink">{title}</span>
+          {subtitle && <div className="flex min-w-0 items-center">{subtitle}</div>}
+        </div>
+
+        {/* The collapse control, centred on the bar rather than tucked into its
+            left corner. A drawer folds along its whole edge, so the affordance
+            belongs where the edge's midpoint is — the same place a sheet, a
+            splitter or a bottom panel puts its grabber, and the first thing the
+            eye lands on when the bar is all that is left of the drawer. It was
+            a chevron beside the title, which read as a disclosure triangle for
+            the word "Run" rather than for the row. */}
         <button
           type="button"
           onClick={() => onModeChange(collapsed ? 'docked' : 'collapsed')}
           aria-expanded={!collapsed}
-          /* Named, not left to its visible text. The title reads "Run", and so
-             does the editor toolbar's primary action — two buttons with one
-             accessible name, one of which starts a workflow and one of which
-             folds a panel. A screen-reader user picking from a list of buttons
-             would have no way to tell them apart, and the e2e run found the
-             same ambiguity from the other side. The visible word stays inside
-             the name (WCAG 2.5.3) so speech control still works. */
+          /* Named, not left to its icon. The title reads "Run", and so does the
+             editor toolbar's primary action — two buttons with one accessible
+             name, one of which starts a workflow and one of which folds a
+             panel. A screen-reader user picking from a list of buttons would
+             have no way to tell them apart, and the e2e run found the same
+             ambiguity from the other side. */
           aria-label={collapsed ? 'Show run drawer' : 'Collapse run drawer'}
-          className="-ml-1 flex items-center gap-1.5 rounded px-1 py-0.5 text-sm font-semibold text-ink hover:bg-surface-2"
+          /* The gesture in words, because a bare chevron is only obvious once
+             you have already clicked it. */
+          title={collapsed ? 'Show the run' : 'Collapse to the header bar'}
+          className={cn(
+            'flex h-5 w-11 shrink-0 items-center justify-center rounded-full border text-ink-3',
+            'border-line-2 hover:border-brand hover:bg-surface-2 hover:text-ink-2',
+          )}
         >
-          <ChevronDown
-            className={cn('h-3.5 w-3.5 text-ink-3 transition-transform', collapsed && '-rotate-90')}
-            aria-hidden
-          />
-          {title}
+          {/* Points the way the drawer is about to move: down to fold away,
+              up to come back. A rotating single chevron says the same thing,
+              but only to someone watching it turn. */}
+          {collapsed ? (
+            <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+          )}
         </button>
-        {subtitle && <div className="flex min-w-0 items-center">{subtitle}</div>}
-        <div className="ml-auto flex items-center gap-1">
+
+        <div className="flex flex-1 items-center justify-end gap-1">
           {headerAccessory}
           <button
             type="button"

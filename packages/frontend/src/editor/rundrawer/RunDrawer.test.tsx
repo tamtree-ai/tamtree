@@ -70,6 +70,21 @@ describe('RunDrawer', () => {
     expect(props.onModeChange).toHaveBeenCalledWith('collapsed');
   });
 
+  it('puts the collapse control in the middle of the bar, between equal halves', () => {
+    mount({ subtitle: <span>#48 · just now · Succeeded</span> });
+    const collapse = screen.getByRole('button', { name: 'Collapse run drawer' });
+    // The title is text now, not the control: a chevron beside the word "Run"
+    // read as a disclosure triangle for the word rather than for the row.
+    expect(screen.getByText('Run').tagName).toBe('SPAN');
+    // Centred by geometry — a growing half on each side — so the grabber cannot
+    // drift onto the headline as the bar narrows.
+    const [left, right] = [collapse.previousElementSibling!, collapse.nextElementSibling!];
+    expect(left.className).toContain('flex-1');
+    expect(right.className).toContain('flex-1');
+    // The headline gives way inside its own half instead of shoving the centre.
+    expect(left.className).toContain('min-w-0');
+  });
+
   it('starts a resize from the top edge', () => {
     const { props } = mount();
     fireEvent.pointerDown(screen.getByRole('separator', { name: 'Resize run drawer' }));

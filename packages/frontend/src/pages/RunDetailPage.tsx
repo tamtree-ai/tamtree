@@ -42,7 +42,7 @@ import {
   fieldClass,
 } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
-import { KIND_TILE, tileFor } from '../editor/tiles';
+import { KIND_TILE, tileFor, tileStyle } from '../editor/tiles';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
 import { ApiError, api } from '../lib/api';
@@ -977,10 +977,8 @@ export function RunDetailPage() {
                   )}
                 >
                   <span
-                    className={cn(
-                      'flex size-7 shrink-0 items-center justify-center rounded text-sm',
-                      tile.className,
-                    )}
+                    className="flex size-7 shrink-0 items-center justify-center rounded text-sm"
+                    style={tileStyle(tile)}
                   >
                     {tile.glyph}
                   </span>

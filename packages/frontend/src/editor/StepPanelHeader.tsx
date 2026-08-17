@@ -198,7 +198,19 @@ export function StepPanelHeader({
   readOnly,
 }: StepPanelHeaderProps) {
   return (
-    <header className="flex flex-col gap-2.5 px-3.5 pt-3.5 pb-3" style={{ background: tile.soft }}>
+    <header
+      className="flex flex-col gap-2.5 border-b border-solid px-3.5 pt-3.5 pb-3"
+      /* The band is the *canvas tile's own wash* — open a step and the header is
+         the colour of the tile you just clicked. It used to read as an untinted
+         white for half the categories and as the wrong hue for the rest (a Logic
+         step: indigo tile, pink header), because `Tile.soft` was a second copy
+         of the colour that stopped tracking `ink`. Both are the same bug and it
+         is fixed in `tiles.ts`: `soft` and `line` are now derived from `ink`, so
+         this reads them rather than mixing its own.
+         The hairline is the prototype's `--id-*-ln`: the wash meets the body's
+         white below it, and without it the band ends in nothing. */
+      style={{ background: tile.soft, borderBottomColor: tile.line }}
+    >
       <div className="flex items-start gap-3">
         <span
           className="flex shrink-0 items-center justify-center border border-solid bg-surface"

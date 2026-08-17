@@ -35,7 +35,7 @@ import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
 import { FLOAT_BOTTOM_CLASS, FLOAT_INSET_PX } from './inspector-layout';
 import type { TileRunState } from './run-graph';
-import { tileFor } from './tiles';
+import { KIND_TILE, tileFor } from './tiles';
 
 /** Breathing room left above the graph when fitting or focusing, so a framed
  *  node never sits flush under the canvas's top chrome. A fixed pad, not
@@ -263,19 +263,21 @@ export function CanvasFurniture({
   );
 }
 
-/** Category wash for the minimap body. Member nodes (crew) carry no manifest,
- *  and neither does a node whose type isn't registered — both fall through to
- *  the neutral wash rather than disappearing. */
+/** Category wash for the minimap body — the tile's own, so a thumbnail dot is
+ *  the colour of the tile it stands for. Member nodes (crew) carry no manifest,
+ *  and neither does a node whose type isn't registered; both fall through to the
+ *  `ai_sub` tile rather than to a hand-written token, which is what keeps the
+ *  fallback inside the same system as everything else here. */
 function miniMapNodeColor(node: { data?: unknown }): string {
   const manifest = (node.data as CanvasNode['data'] | undefined)?.manifest;
-  return manifest ? tileFor(manifest).soft : 'var(--neutral-soft)';
+  return manifest ? tileFor(manifest).soft : KIND_TILE.ai_sub.soft;
 }
 
 /** Category ink as the outline — at minimap scale a 148px-wide thumbnail is
  *  mostly outline, so the stroke is what actually carries the colour. */
 function miniMapNodeStroke(node: { data?: unknown }): string {
   const manifest = (node.data as CanvasNode['data'] | undefined)?.manifest;
-  return manifest ? tileFor(manifest).ink : 'var(--ink-3)';
+  return manifest ? tileFor(manifest).ink : KIND_TILE.ai_sub.ink;
 }
 
 /**

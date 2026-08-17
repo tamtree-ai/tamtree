@@ -11,7 +11,7 @@ import { memo } from 'react';
 
 import { cn } from '../lib/utils';
 import { MEMBER_TARGET_HANDLE, type MemberCanvasNode } from './convert';
-import { KIND_TILE } from './tiles';
+import { KIND_TILE, tileStyle } from './tiles';
 
 const tile = KIND_TILE.ai_sub;
 
@@ -49,10 +49,8 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
       <div className="flex items-center gap-2 px-[11px] py-[9px]">
         <span
           aria-hidden
-          className={cn(
-            'flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm text-sm',
-            tile.className,
-          )}
+          className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-sm text-sm"
+          style={tileStyle(tile)}
         >
           {tile.glyph}
         </span>

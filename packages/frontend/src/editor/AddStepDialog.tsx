@@ -47,7 +47,7 @@ import { agenticSections, isAgentic } from './agentic-collection';
 import { pushRecentStep, readRecentSteps } from './editor-prefs';
 import { NodeIcon } from './node-icons';
 import { groupByCategory } from './palette-mode';
-import { tileFor } from './tiles';
+import { tileFor, tileStyle } from './tiles';
 import type { NodeManifest } from './types';
 
 const ALL = '__all__';
@@ -421,10 +421,10 @@ function StepCard({
     >
       <span
         aria-hidden
-        className={cn(
-          'relative flex size-9 shrink-0 items-center justify-center rounded-md',
-          tile.className,
-        )}
+        className="relative flex size-9 shrink-0 items-center justify-center rounded-md"
+        /* Same derivation as the canvas tile and the palette row: pick a step
+           here and its colour does not change on the way to the canvas. */
+        style={tileStyle(tile)}
       >
         <NodeIcon type={manifest.name} manifest={manifest} size={22} />
         {isAgentic(manifest.name) && (

@@ -26,12 +26,13 @@ const RECENT_KEY = 'tamtree.editor.recent-steps';
 const DRAWER_HEIGHT_KEY = 'tamtree.editor.drawer-h';
 const CODE_HEIGHT_KEY = 'tamtree.editor.code-h';
 const CODE_SPLIT_KEY = 'tamtree.editor.code-split';
+const INSPECTOR_WIDTH_KEY = 'tamtree.editor.inspector-w';
 
 /**
  * The keys **Reset layout** clears (E6) — the docks' sizes and open states, and
  * nothing else.
  *
- * Four independently draggable, independently persisted docks is four ways to
+ * Five independently draggable, independently persisted docks is five ways to
  * end up with a layout you cannot undo, and a dock dragged to nothing is
  * hardest to drag back precisely because it is now the thinnest target on the
  * screen. One button, every default.
@@ -49,7 +50,13 @@ const CODE_SPLIT_KEY = 'tamtree.editor.code-split';
  * `useLayoutReset` — a key cleared while a component holds the old value in
  * state resets the next reload rather than this press, which is not a reset.
  */
-const LAYOUT_KEYS = [DOCK_KEY, DRAWER_HEIGHT_KEY, CODE_HEIGHT_KEY, CODE_SPLIT_KEY];
+const LAYOUT_KEYS = [
+  DOCK_KEY,
+  DRAWER_HEIGHT_KEY,
+  CODE_HEIGHT_KEY,
+  CODE_SPLIT_KEY,
+  INSPECTOR_WIDTH_KEY,
+];
 
 /** Subscribers that hold a layout value in React state and must snap back when
  *  it is cleared underneath them. A module-level set rather than props: the
@@ -223,6 +230,26 @@ export const clearCodeHeight = () => clearNumber(CODE_HEIGHT_KEY);
 export const readCodeSplit = () => readNumber(CODE_SPLIT_KEY);
 export const writeCodeSplit = (pct: number) => writeNumber(CODE_SPLIT_KEY, pct);
 export const clearCodeSplit = () => clearNumber(CODE_SPLIT_KEY);
+
+/**
+ * How wide you last dragged the step inspector (C7) — per user, like every
+ * other dock size here, and for the same reason: how much of the screen a
+ * step's form is worth is a fact about how you work, not about one workflow.
+ *
+ * Pixels rather than the workspace split's percentage, and the difference is
+ * the one `code-layout.ts` draws: the split divides a box that is always the
+ * full editor, so a share survives a change of monitor. The inspector is a
+ * *column of labelled fields* laid beside a canvas — the width it needs is the
+ * width those fields read at, which is the same number of pixels on a laptop
+ * as on a 27". What does not survive the move is the room left for the canvas,
+ * and that is `clampInspectorWidth`'s job on the way back out, not storage's.
+ *
+ * `null` for "never dragged", so the viewport clamp stays the default rather
+ * than being written down here as a second copy of itself.
+ */
+export const readInspectorWidth = () => readNumber(INSPECTOR_WIDTH_KEY);
+export const writeInspectorWidth = (width: number) => writeNumber(INSPECTOR_WIDTH_KEY, width);
+export const clearInspectorWidth = () => clearNumber(INSPECTOR_WIDTH_KEY);
 
 /**
  * The step types this author reached for last, most recent first (T4.3).

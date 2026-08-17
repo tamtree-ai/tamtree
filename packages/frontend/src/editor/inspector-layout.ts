@@ -62,8 +62,34 @@ export const FLOAT_BOTTOM_CLASS = 'bottom-3';
 export const INSPECTOR_FORM_MIN_PX = 360;
 export const INSPECTOR_FORM_MAX_PX = 560;
 
+/** The widest the form goes when the *user* asks for it (C7).
+ *
+ *  Deliberately past `INSPECTOR_FORM_MAX_PX`, and the gap between the two is
+ *  the point: 560px is the widest the layout will choose **for** you, 700px is
+ *  the widest you may ask for. The 560 cap exists because a text input dragged
+ *  far from its label costs more than the width gives — that is an argument
+ *  about a *column of labelled fields*, and it is still right for the width
+ *  nobody picked. It is not an argument about a Code step, whose panel is now
+ *  a code editor with a status bar under it (C3), and where 700px is the
+ *  difference between reading a line and wrapping it.
+ *
+ *  So: automatic stays conservative, explicit is allowed to be wider. A
+ *  preference nobody set should not be the widest thing on the screen; one
+ *  someone dragged to should be exactly what they dragged to. */
+export const INSPECTOR_FORM_DRAG_MAX_PX = 700;
+
+/** What the canvas keeps no matter how far the grip is dragged. A panel is a
+ *  thing laid *on* a workflow, and past this there is no workflow left under
+ *  it — the drag has quietly become a full-screen form, which is the modal
+ *  this whole layout exists to avoid. It also does the job `clampDrawerHeight`
+ *  does for the drawer: a width dragged on a 27" monitor has to still open
+ *  something on a laptop, and this is what makes the remembered number safe to
+ *  restore anywhere. */
+export const CANVAS_MIN_PX = 480;
+
 export const INSPECTOR_MIN_PX = INSPECTOR_FORM_MIN_PX + 2 * FLOAT_INSET_PX;
 export const INSPECTOR_MAX_PX = INSPECTOR_FORM_MAX_PX + 2 * FLOAT_INSET_PX;
+export const INSPECTOR_DRAG_MAX_PX = INSPECTOR_FORM_DRAG_MAX_PX + 2 * FLOAT_INSET_PX;
 export const INSPECTOR_VW = 30;
 
 /** The width as the utility that applies it, via the `--inspector-w` custom
@@ -86,16 +112,52 @@ export const INSPECTOR_WIDTH_CLASS = 'w-[var(--inspector-w)]';
 export const INSPECTOR_DRAWER_CLASS =
   'animate-[inspectorDrawerIn_var(--motion-duration-short)_var(--motion-easing-standard)]';
 
-/** The inspector's settled width for a given viewport width — the CSS `clamp`
- *  above, in JS.
+/** The widest the grip may drag to on *this* viewport: the drag ceiling, or
+ *  whatever is left once the canvas has kept its minimum, whichever is less —
+ *  and never below the floor, so a window too narrow for both does not invert
+ *  the range and hand back a ceiling under the floor. */
+export function inspectorDragMaxPx(viewportWidth: number): number {
+  return Math.max(INSPECTOR_MIN_PX, Math.min(INSPECTOR_DRAG_MAX_PX, viewportWidth - CANVAS_MIN_PX));
+}
+
+/** Keep a dragged width inside the bounds this viewport allows. Also the guard
+ *  on what comes back from storage — a width remembered on a wide monitor has
+ *  to still leave a canvas on a laptop, and `viewportWidth` is the only thing
+ *  that knows which of those we are on now.
+ *
+ *  A non-number falls back to the settled width rather than to the floor: it
+ *  means "nothing usable was remembered", and the answer to that is the layout
+ *  nobody dragged, not the narrowest one. */
+export function clampInspectorWidth(width: number, viewportWidth: number): number {
+  if (!Number.isFinite(width)) return inspectorWidthPx(viewportWidth);
+  return Math.min(inspectorDragMaxPx(viewportWidth), Math.max(INSPECTOR_MIN_PX, Math.round(width)));
+}
+
+/** The width a drag on the panel's **left** edge lands on: the panel is
+ *  anchored right, so leftwards is wider — the sign flip that makes this a
+ *  different function from `codeHeightFromDrag` rather than a shared one. */
+export function inspectorWidthFromDrag(
+  startWidth: number,
+  startX: number,
+  currentX: number,
+  viewportWidth: number,
+): number {
+  return clampInspectorWidth(startWidth - (currentX - startX), viewportWidth);
+}
+
+/** The inspector's width for a given viewport width: what the user dragged it
+ *  to, or — for `null`, which is "never dragged" — the CSS `clamp` above, in
+ *  JS.
  *
  *  The canvas needs this number at the instant a step is selected: it frames
  *  that step against the width it is *about* to have, so that the pan can run
  *  alongside the drawer instead of queueing behind it. Measuring the panel
  *  would measure a drawer mid-slide and answer for a layout that is gone a
  *  frame later; a pure function of the viewport is the one form of that number
- *  which is already true before the motion starts. */
-export function inspectorWidthPx(viewportWidth: number): number {
+ *  which is already true before the motion starts. A dragged width keeps that
+ *  property — it is settled before the panel opens, not measured off it. */
+export function inspectorWidthPx(viewportWidth: number, dragged?: number | null): number {
+  if (dragged != null) return clampInspectorWidth(dragged, viewportWidth);
   const share = (viewportWidth * INSPECTOR_VW) / 100;
   return Math.min(INSPECTOR_MAX_PX, Math.max(INSPECTOR_MIN_PX, share));
 }

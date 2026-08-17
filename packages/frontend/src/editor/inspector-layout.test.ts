@@ -3,17 +3,23 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import {
+  CANVAS_MIN_PX,
   FLOAT_BOTTOM_CLASS,
   FLOAT_INSET_CLASS,
   FLOAT_INSET_PX,
   FLOAT_TOP_CLASS,
+  INSPECTOR_DRAG_MAX_PX,
   INSPECTOR_DRAWER_CLASS,
+  INSPECTOR_FORM_DRAG_MAX_PX,
   INSPECTOR_FORM_MAX_PX,
   INSPECTOR_FORM_MIN_PX,
   INSPECTOR_MAX_PX,
   INSPECTOR_MIN_PX,
   INSPECTOR_VW,
   INSPECTOR_WIDTH_CLASS,
+  clampInspectorWidth,
+  inspectorDragMaxPx,
+  inspectorWidthFromDrag,
   inspectorWidthPx,
   isStepInspector,
   sidePanelOccupant,
@@ -115,5 +121,69 @@ describe('the inspector width', () => {
     expect(inspectorWidthPx(1440)).toBe(432); // 30vw, between the bounds
     expect(inspectorWidthPx(600)).toBe(INSPECTOR_MIN_PX); // 40vw is under the floor
     expect(inspectorWidthPx(4000)).toBe(INSPECTOR_MAX_PX); // and over the cap
+  });
+});
+
+describe('dragging the inspector wider (C7)', () => {
+  /* The gap between the two ceilings is the decision, not an oversight: the
+     layout will not *choose* a width past 560px of form, and the reader may
+     still ask for one — which after C3 is a Code step's editor asking. */
+  it('lets a drag go wider than the width the layout would pick on its own', () => {
+    expect(INSPECTOR_FORM_DRAG_MAX_PX).toBeGreaterThan(INSPECTOR_FORM_MAX_PX);
+    expect(INSPECTOR_DRAG_MAX_PX).toBe(INSPECTOR_FORM_DRAG_MAX_PX + 2 * FLOAT_INSET_PX);
+  });
+
+  it('never drags away the canvas the panel is laid on', () => {
+    // Wide enough for both: the drag ceiling is the whole ask.
+    expect(inspectorDragMaxPx(1920)).toBe(INSPECTOR_DRAG_MAX_PX);
+    // Not wide enough: the canvas keeps its minimum and the panel takes what
+    // is left, so a width remembered on a 27" still opens a workflow here.
+    expect(inspectorDragMaxPx(1024)).toBe(1024 - CANVAS_MIN_PX);
+  });
+
+  /* A window narrower than floor + canvas minimum would otherwise hand back a
+     ceiling *below* the floor, and `Math.min(ceiling, …)` would then pin the
+     panel under the width its form reads at — a clamp that inverts is worse
+     than one that gives up. */
+  it('keeps the floor when the window is too narrow for the floor and the canvas', () => {
+    expect(inspectorDragMaxPx(700)).toBe(INSPECTOR_MIN_PX);
+    expect(clampInspectorWidth(600, 700)).toBe(INSPECTOR_MIN_PX);
+  });
+
+  it('holds a dragged width inside this viewport’s bounds', () => {
+    expect(clampInspectorWidth(500, 1920)).toBe(500);
+    expect(clampInspectorWidth(120, 1920)).toBe(INSPECTOR_MIN_PX);
+    expect(clampInspectorWidth(2000, 1920)).toBe(INSPECTOR_DRAG_MAX_PX);
+  });
+
+  /* "Nothing usable was remembered" is answered with the layout nobody
+     dragged, not with the narrowest one — the floor is a bound, never a
+     default. */
+  it('falls back to the settled width rather than the floor for a non-number', () => {
+    expect(clampInspectorWidth(Number.NaN, 1440)).toBe(inspectorWidthPx(1440));
+  });
+
+  /* The panel is anchored right, so the grip going left makes it wider. This
+     sign is the whole reason it is not `codeHeightFromDrag`. */
+  it('widens as the grip is dragged left, and narrows to the right', () => {
+    expect(inspectorWidthFromDrag(500, 900, 800, 1920)).toBe(600);
+    expect(inspectorWidthFromDrag(500, 900, 1000, 1920)).toBe(400);
+  });
+
+  it('stops at the bounds however far the pointer runs past them', () => {
+    expect(inspectorWidthFromDrag(500, 900, 0, 1920)).toBe(INSPECTOR_DRAG_MAX_PX);
+    expect(inspectorWidthFromDrag(500, 900, 1900, 1920)).toBe(INSPECTOR_MIN_PX);
+  });
+
+  /* The canvas frames a step against the width the panel is *about* to have.
+     A dragged width has to be the width it answers with, or every fit after a
+     drag frames the step against a column that is no longer there. */
+  it('is the width the canvas frames against, once one has been dragged', () => {
+    expect(inspectorWidthPx(1440, 640)).toBe(640);
+    expect(inspectorWidthPx(1440, null)).toBe(inspectorWidthPx(1440));
+    expect(inspectorWidthPx(1440, undefined)).toBe(inspectorWidthPx(1440));
+    // …and it is clamped on the way through, so a width restored from a wider
+    // monitor cannot frame the step against a canvas that does not exist.
+    expect(inspectorWidthPx(1024, 720)).toBe(1024 - CANVAS_MIN_PX);
   });
 });

@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { MemoryRouter } from 'react-router';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 import type { CanvasNode } from './convert';
@@ -453,6 +453,113 @@ describe('EditorSidePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: /configure step/i }));
 
     expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
+  });
+
+  /* C7 — the grip. What it produces is a *number reported upward*: the editor
+     grid re-declares `--inspector-w` from it and the panel measures itself off
+     that property, so there is nothing here for jsdom to measure and the width
+     itself is a browser check. What these pin is the contract in between. */
+  describe('resizing the step panel', () => {
+    // The width is remembered per user, so a test that does not start from a
+    // clean slate is testing the previous test's drag.
+    beforeEach(() => localStorage.clear());
+
+    /** The drag, in a DOM that has none of it: jsdom implements no pointer
+     *  capture at all, and the two moving events are dispatched by hand
+     *  because the handler binds them with `addEventListener` on the grip
+     *  rather than through React — which also means they need `act` around
+     *  them, or the state they set is never flushed to the effect that reports
+     *  it upward. */
+    function dragGrip(from: number, to: number) {
+      const grip = screen.getByTestId('inspector-grip');
+      grip.setPointerCapture = vi.fn();
+      grip.releasePointerCapture = vi.fn();
+      fireEvent.pointerDown(grip, { clientX: from });
+      act(() => {
+        grip.dispatchEvent(new MouseEvent('pointermove', { clientX: to, bubbles: true }));
+      });
+      act(() => {
+        grip.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      });
+      return grip;
+    }
+
+    function renderResizable(onInspectorWidthChange = vi.fn()) {
+      stubChatApi();
+      renderPanel({
+        showCrewChat: false,
+        showComposer: true,
+        selected: agentNode(),
+        selectedId: 'agent_1',
+        onInspectorWidthChange,
+      });
+      return onInspectorWidthChange;
+    }
+
+    it('starts at "never dragged", so the viewport clamp stays in charge', () => {
+      const onChange = renderResizable();
+      // `null`, not a number: a width reported on mount would pin the panel at
+      // whatever the clamp said on the monitor it first opened on.
+      expect(onChange).toHaveBeenLastCalledWith(null);
+      expect(localStorage.getItem('tamtree.editor.inspector-w')).toBeNull();
+    });
+
+    it('reports the width a leftward drag lands on, and remembers it', () => {
+      const onChange = renderResizable();
+      // The panel is anchored right: 120px left is 120px wider than the
+      // starting clamp (30vw of jsdom's 1024px viewport, floored at 384).
+      dragGrip(900, 780);
+      expect(onChange).toHaveBeenLastCalledWith(384 + 120);
+      // One write, on release — not one per pixel.
+      expect(localStorage.getItem('tamtree.editor.inspector-w')).toBe('504');
+    });
+
+    it('re-opens at the width it was left at', () => {
+      localStorage.setItem('tamtree.editor.inspector-w', '520');
+      expect(renderResizable()).toHaveBeenLastCalledWith(520);
+    });
+
+    /* A width remembered on a 27" has to still open a workflow on a laptop,
+       and the panel is laid *on* a canvas — past this there is no canvas left
+       under it. jsdom's viewport is 1024, so the ceiling here is 544. */
+    it('clamps a width remembered on a wider screen to what this one allows', () => {
+      localStorage.setItem('tamtree.editor.inspector-w', '724');
+      expect(renderResizable()).toHaveBeenLastCalledWith(1024 - 480);
+    });
+
+    it('double-clicking the grip goes back to "never dragged", not to a number', () => {
+      const onChange = renderResizable();
+      const grip = dragGrip(900, 780);
+      expect(onChange).toHaveBeenLastCalledWith(504);
+
+      fireEvent.doubleClick(grip);
+
+      expect(onChange).toHaveBeenLastCalledWith(null);
+      expect(localStorage.getItem('tamtree.editor.inspector-w')).toBeNull();
+    });
+
+    it('drops the width transition while the grip is held, and takes it back', () => {
+      renderResizable();
+      const panel = screen.getByTestId('inspector-panel');
+      expect(panel.className).toContain('transition-[width]');
+
+      const grip = screen.getByTestId('inspector-grip');
+      grip.setPointerCapture = vi.fn();
+      fireEvent.pointerDown(grip, { clientX: 900 });
+      // 200ms of the panel arriving where the pointer *was* reads as lag.
+      expect(screen.getByTestId('inspector-panel').className).not.toContain('transition-[width]');
+
+      act(() => {
+        grip.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+      });
+      expect(screen.getByTestId('inspector-panel').className).toContain('transition-[width]');
+    });
+
+    it('has no grip while the panel is closed — there is nothing to resize', () => {
+      renderResizable();
+      fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+      expect(screen.queryByTestId('inspector-grip')).not.toBeInTheDocument();
+    });
   });
 
   it('re-clicking the step already selected reopens the panel (the lit tile)', () => {

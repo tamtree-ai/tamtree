@@ -90,7 +90,13 @@ import {
 } from './edge-insert';
 import { edgePortLabel } from './edge-run-state';
 import { runGraph } from './run-graph';
-import { useDockOpen } from './editor-prefs';
+import {
+  clearInspectorWidth,
+  readInspectorWidth,
+  useDockOpen,
+  useLayoutReset,
+  writeInspectorWidth,
+} from './editor-prefs';
 import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
@@ -151,6 +157,8 @@ import {
   FLOAT_TOP_CLASS,
   INSPECTOR_DRAWER_CLASS,
   INSPECTOR_WIDTH_CLASS,
+  clampInspectorWidth,
+  inspectorWidthFromDrag,
   inspectorWidthPx,
   isStepInspector,
   sidePanelOccupant,
@@ -430,6 +438,15 @@ export interface EditorSidePanelProps {
    *  its own (a close is a look at the workflow, not a deselection, so it
    *  cannot be derived from `selected`). */
   onPanelOpenChange?: (open: boolean) => void;
+  /** C7: told the width the panel has been dragged to, and `null` when it has
+   *  been reset to "never dragged". Reported *up* rather than applied here for
+   *  the same reason `--run-drawer-h` is published down: `--inspector-w` is
+   *  read by the canvas furniture, the read-through strip and the drawer
+   *  keyframe as well as by this panel, and the one element that is an ancestor
+   *  of all of them is the editor grid — which this component is inside.
+   *  Everything visual comes back through that property, so the panel's own box
+   *  still measures itself in `INSPECTOR_WIDTH_CLASS` and never in state. */
+  onInspectorWidthChange?: (width: number | null) => void;
   /** T4.4: whether the dock holds its full column or is a 40px strip. The
    *  panels inside stay **mounted either way** — an in-flight composer turn or
    *  a crew-chat SSE stream must survive a collapse, which is the same reason
@@ -553,6 +570,79 @@ function PanelTabButton({
 }
 
 /**
+ * C7 — how wide the reader has made the step panel, and the drag that sets it.
+ *
+ * Mirrors `useCodeHeight` down to the pointer capture and the double-click
+ * reset, because it is the same gesture on a different axis and a second
+ * dialect of it would be a second thing to get right. Three things differ, and
+ * each of them is a property of *this* dock rather than a preference:
+ *
+ * - **The value can be `null`.** The other docks open at a default written
+ *   down in JS; this one opens at a CSS `clamp` of the viewport. "Never
+ *   dragged" therefore has to stay expressible all the way out to the caller,
+ *   or resetting would mean pinning the panel at whatever the clamp happened
+ *   to say on the monitor the reset was pressed on.
+ * - **The clamp needs the viewport**, which the drag reads at pointer-down
+ *   rather than on every move: a window resized mid-drag is not a thing, and
+ *   `window.innerWidth` per pointer event is a layout read per frame.
+ * - **Nothing here sizes anything.** The number goes up to the grid, which
+ *   publishes it as `--inspector-w`; the panel then measures itself off that
+ *   property like every other consumer. State that drew the panel *and* was
+ *   reported upward would be the same width in two places, disagreeing for one
+ *   frame on every drag.
+ */
+function useInspectorWidth(onChange?: (width: number | null) => void) {
+  const [width, setWidth] = useState<number | null>(() => {
+    const stored = readInspectorWidth();
+    return stored === null ? null : clampInspectorWidth(stored, window.innerWidth);
+  });
+  const [resizing, setResizing] = useState(false);
+  const latest = useRef(width);
+  latest.current = width;
+
+  // Reported from an effect, so a width restored from storage reaches the grid
+  // on the first render — the same argument `onPanelOpenChange` makes for the
+  // open that nobody pressed.
+  useEffect(() => {
+    onChange?.(width);
+  }, [width, onChange]);
+
+  const startResize = useCallback((event: React.PointerEvent) => {
+    const viewport = window.innerWidth;
+    const startWidth = latest.current ?? inspectorWidthPx(viewport);
+    const startX = event.clientX;
+    setResizing(true);
+    const target = event.currentTarget as HTMLElement;
+    target.setPointerCapture(event.pointerId);
+
+    const onMove = (move: PointerEvent) => {
+      setWidth(inspectorWidthFromDrag(startWidth, startX, move.clientX, viewport));
+    };
+    const onUp = () => {
+      setResizing(false);
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      // One write on release rather than one per pixel, and only if the drag
+      // actually moved: a click on the grip is not a preference.
+      if (latest.current !== null) writeInspectorWidth(latest.current);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+  }, []);
+
+  /** Double-click the grip, and **Reset layout** — back to "never dragged",
+   *  which is the viewport clamp, rather than to a default written down here a
+   *  second time. */
+  const reset = useCallback(() => {
+    clearInspectorWidth();
+    setWidth(null);
+  }, []);
+  useLayoutReset(reset);
+
+  return { width, resizing, startResize, reset };
+}
+
+/**
  * The editor's third column. Pipelines always show the node inspector
  * (`ParamPanel`). Crews show the inspector while a node is selected and the
  * chat panels otherwise — those stay mounted (hidden via CSS) so selecting a
@@ -634,6 +724,7 @@ export function EditorSidePanel({
   dockOpen = true,
   onToggleDock,
   onPanelOpenChange,
+  onInspectorWidthChange,
 }: EditorSidePanelProps) {
   const tabbed = showCrewChat && showComposer;
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
@@ -649,6 +740,7 @@ export function EditorSidePanel({
     showComposer: Boolean(showComposer),
   });
   const stepPanel = isStepInspector(occupant);
+  const inspectorResize = useInspectorWidth(onInspectorWidthChange);
   // T1.1: closing the panel is not deselecting. The step stays lit on the
   // canvas — you closed the panel to *look at* the workflow around the step you
   // are configuring, and losing the selection would take the readthrough strip
@@ -913,7 +1005,12 @@ export function EditorSidePanel({
             data-open={inspectorOpen || undefined}
             className={cn(
               'pointer-events-none absolute right-0 top-0 z-30 flex min-h-0 overflow-hidden',
-              'transition-[width] duration-short ease-standard',
+              /* C7: not while the grip is held. A 200ms ease on the width is
+                 right for an open and a close, which are one movement to a
+                 known end; under a drag it is 200ms of the panel arriving
+                 where the pointer was, which reads as lag rather than as
+                 motion. Same suppression `CodePane` makes on its own grip. */
+              !inspectorResize.resizing && 'transition-[width] duration-short ease-standard',
               INSPECTOR_DRAWER_CLASS,
               inspectorOpen ? INSPECTOR_WIDTH_CLASS : 'w-0',
             )}
@@ -927,6 +1024,33 @@ export function EditorSidePanel({
                because both elements are correct on their own. */
             style={{ bottom: 'var(--run-drawer-h, 0px)' }}
           >
+            {/* C7: the grip, over the card's own left edge rather than at the
+                box's — the card is the object being resized, and a handle
+                floating 12px out in the canvas belongs to nothing. 7px of hit
+                area over a 3px rule, which is `CodePane`'s argument unchanged:
+                a 1px drag target is a target you miss.
+
+                Only while the panel is open. Closed, the box is `w-0` and this
+                would be a handle for resizing something that is not on screen
+                — and `overflow-hidden` would clip it to nothing anyway, which
+                is a dead 7px column rather than an honest absence. */}
+            {inspectorOpen && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize the step panel"
+                title="Drag to resize · double-click to reset"
+                data-testid="inspector-grip"
+                onPointerDown={inspectorResize.startResize}
+                onDoubleClick={inspectorResize.reset}
+                className={cn(
+                  'pointer-events-auto absolute inset-y-3 left-[9px] z-10 flex w-[7px] cursor-col-resize items-center justify-center',
+                  'before:block before:h-8 before:w-[3px] before:rounded-full before:bg-line-2',
+                  'hover:before:bg-ink-3',
+                  inspectorResize.resizing && 'before:bg-brand',
+                )}
+              />
+            )}
             {/* The card floats in that box rather than filling it: the inset is
                 what lets the panel read as a thing laid on the canvas instead
                 of a wall built at its edge. */}
@@ -1415,6 +1539,17 @@ function FlowCanvasInner({
      opens — so stepping from one step to the next reframes each of them but
      still returns you to where you started, not to the step before. */
   const [panelOpen, setPanelOpen] = useState(false);
+  /** C7: the width the panel has been dragged to, or `null` for "never
+   *  dragged" — the viewport clamp in `tokens.css`, which is the default and
+   *  is deliberately not copied here. Reported up by the panel because the
+   *  grid is what publishes it (see `--inspector-w` below) and what frames the
+   *  step against it. A ref alongside the state so the framing effect can read
+   *  the current width without re-running every time the grip moves a pixel:
+   *  a drag is not a reason to re-frame the canvas, and the fit only ever asks
+   *  on a selection change. */
+  const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
+  const inspectorWidthRef = useRef(inspectorWidth);
+  inspectorWidthRef.current = inspectorWidth;
   const lastMove = useRef<{ id: string | null; open: boolean }>({ id: null, open: false });
   /** Where the canvas was before the panel took it over, or null while no panel
    *  visit is in progress. */
@@ -1441,7 +1576,10 @@ function FlowCanvasInner({
       /* The canvas column once the drawer has settled: its left edge does not
          move, and its right edge lands where the panel begins. */
       const box = el.getBoundingClientRect();
-      const width = grid.getBoundingClientRect().right - inspectorWidthPx(window.innerWidth) - box.left;
+      const width =
+        grid.getBoundingClientRect().right -
+        inspectorWidthPx(window.innerWidth, inspectorWidthRef.current) -
+        box.left;
       void setViewport(
         getViewportForBounds(
           bounds,
@@ -3724,6 +3862,18 @@ function FlowCanvasInner({
             runDrawerElement && !isOverlayMode(runDrawer.mode)
               ? `${drawerRowHeight(runDrawer.mode, runDrawer.height)}px`
               : '0px',
+          /* C7: the width the reader dragged the inspector to, overriding the
+             `:root` clamp for this editor and everything inside it — the panel
+             box, the card, the drawer keyframe, the furniture row and the
+             read-through strip's right inset all read the same property, so
+             one declaration here moves all of them together and none of them
+             learns that a drag exists.
+
+             Omitted, not zeroed, when nothing was dragged: an inline `''` on a
+             custom property is still a declaration, and it would shadow the
+             clamp with nothing. Undefined leaves `tokens.css` in charge, which
+             is what "never dragged" means. */
+          '--inspector-w': inspectorWidth === null ? undefined : `${inspectorWidth}px`,
         } as React.CSSProperties
       }
     >
@@ -4289,6 +4439,7 @@ function FlowCanvasInner({
         dockOpen={dockOpen}
         onToggleDock={toggleDock}
         onPanelOpenChange={setPanelOpen}
+        onInspectorWidthChange={setInspectorWidth}
       />
       </DrillInProvider>
     </div>

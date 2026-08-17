@@ -7,6 +7,7 @@ import {
   readDockOpen,
   readDrawerHeight,
   readFocusMode,
+  readInspectorWidth,
   readRecentSteps,
   RECENT_STEPS_MAX,
   resetEditorLayout,
@@ -15,6 +16,7 @@ import {
   writeDockOpen,
   writeDrawerHeight,
   writeFocusMode,
+  writeInspectorWidth,
 } from './editor-prefs';
 
 beforeEach(() => {
@@ -152,11 +154,15 @@ describe('Reset layout (E6)', () => {
   it('forgets the dragged sizes and the docks that were closed', () => {
     writeDockOpen(false);
     writeDrawerHeight(420);
+    writeInspectorWidth(660);
 
     resetEditorLayout();
 
     expect(readDockOpen()).toBe(true);
     expect(readDrawerHeight()).toBeNull();
+    // C7's dock is the fifth key on the list, and back to "never dragged"
+    // rather than to the viewport clamp written down here as a number.
+    expect(readInspectorWidth()).toBeNull();
   });
 
   it('leaves focus mode and the recent steps alone', () => {

@@ -89,7 +89,13 @@
      below (which has to name the value it opens *to*), and `inspectorWidthPx`
      in `editor/inspector-layout.ts`, which the canvas uses to slide itself over
      by exactly the width it is about to lose. `inspector-layout.test.ts` holds
-     this declaration and those constants together. */
+     this declaration and those constants together.
+
+     C7: this is the *undragged* width. Once the reader drags the panel's grip
+     the editor grid re-declares the property inline, so every consumer above
+     follows without any of them learning that a grip exists — and clearing it
+     (double-click the grip, or **Reset layout**) drops back to exactly this
+     clamp rather than to a pixel width written down somewhere as its equal. */
   --inspector-w: clamp(384px, 30vw, 584px);
 
   /* The canvas dot grid. Not `--grid`: that token is shared with the chart

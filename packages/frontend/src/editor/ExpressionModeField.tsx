@@ -23,6 +23,7 @@ import { makePathRef, parseSegments } from './expression-pills';
 import { InsertDataMenu, type UpstreamRef } from './InsertDataMenu';
 import { PillInput, type PillInputHandle } from './PillInput';
 import { fieldLookup, mismatchHint, type RefLookup } from './pill-types';
+import { useInsertTargetClaim } from './steppanel/insert-target';
 
 interface ExpressionModeFieldProps {
   ariaLabel: string;
@@ -126,6 +127,12 @@ export function ExpressionModeField({
     });
   };
 
+  /* C1: while the caret is in this field, it is where the Input card's
+     click-to-insert writes. `ariaLabel` is both the identity and the name the
+     card prints — two fields in one panel cannot share a label without already
+     being ambiguous to a screen reader. */
+  const insertClaim = useInsertTargetClaim(ariaLabel, ariaLabel, insertRef);
+
   const hasMapping = fxMode || text.includes('{{');
   const showInlineToolbar = toolbarReveal !== 'focus' || hasMapping || focused;
   const inlineToolbar =
@@ -173,10 +180,15 @@ export function ExpressionModeField({
           'overflow-hidden rounded-btn border border-line-2 bg-surface transition-[border-color,box-shadow] focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--focus-ring)]',
           toolbarPlacement === 'inline-end' && 'flex min-w-0 items-stretch',
         )}
-        onFocus={() => setFocused(true)}
+        onFocus={() => {
+          setFocused(true);
+          insertClaim.onFocus();
+        }}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
             setFocused(false);
+            // The insert claim deliberately survives this — clicking the Input
+            // card blurs the field it is about to write into.
           }
         }}
       >

@@ -228,3 +228,62 @@ test('a run puts its banner above the fields, and its result below them', async 
      Test tab's job, done without a tab. */
   await expect(page.getByRole('columnheader', { name: 'b' })).toBeVisible({ timeout: 30_000 });
 });
+
+/**
+ * C1 — the Input card, and the question jsdom cannot answer: does the click
+ * actually put a working reference into the field the card named?
+ *
+ * The insertion path is three real behaviours stacked — the pill editor's
+ * caret handling, a focus that has already moved away by the time the click
+ * lands, and a contenteditable that is not a form field. A test that asserts a
+ * mock was called proves the wiring; only a browser proves the text arrived.
+ */
+test('the Input card inserts into the field it named', async ({ page }) => {
+  await openFlow(page);
+
+  // A run first: the card shows what the upstream step actually sent, so it
+  // needs an upstream step that has actually sent something.
+  await page.getByRole('button', { name: /^Run$/ }).click();
+
+  await tile(page, 'beta').click();
+  // The step panel, not the Composer — both are `aside`.
+  const panel = page.locator('aside').filter({ hasText: 'Run from here' }).first();
+  const card = panel.locator('section').filter({ hasText: 'Input' }).first();
+
+  // It names where the data comes from: alpha is beta's direct input.
+  await expect(card.getByText(/from alpha/)).toBeVisible();
+  // `alpha` sets `{ a: 1 }`, so that is the field the card should offer — and
+  // it only appears once the run has actually delivered it.
+  const field = card.getByRole('button', { name: /^a\b/ });
+  await expect(field).toBeVisible({ timeout: 30_000 });
+
+  // -- 1. before anything has focus, the card refuses rather than misfiring --
+  await expect(panel.getByText(/put the cursor in a field/i)).toBeVisible();
+  await expect(field).toBeDisabled();
+
+  // -- 2. focus a field; the card names it ----------------------------------
+  /* `beta` is a Set step: its expression inputs live on the Fields rows, and a
+     fresh row has to be added before there is one to insert into. */
+  await panel.getByRole('button', { name: /Add field/i }).click();
+  const target = panel.locator('[contenteditable="true"]').first();
+  await expect(target).toBeVisible();
+  await target.click();
+  await expect(panel.getByText(/click a field to insert it into/i)).toBeVisible();
+
+  // -- 3. click a field in the card, and the reference lands ----------------
+  await expect(field).toBeEnabled();
+  await field.click();
+  /* The assertion that matters: real text, in the real pill editor,
+     referencing the real upstream node. Not "a mock was called" — and note the
+     click happened *after* focus left the field, which is the case the whole
+     last-focused-wins design exists to serve. */
+  await expect(target).toContainText('alpha', { timeout: 5_000 });
+});
+
+test('the Input card says a trigger has no input, rather than showing an empty table', async ({
+  page,
+}) => {
+  await openFlow(page);
+  await tile(page, 'trigger').click();
+  await expect(page.getByText(/starts the flow — it has no input/i)).toBeVisible();
+});

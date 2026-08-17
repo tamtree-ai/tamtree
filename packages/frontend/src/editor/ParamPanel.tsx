@@ -52,6 +52,8 @@ import { PanelField } from './PanelField';
 import type { UpstreamRef } from './InsertDataMenu';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
+import { InputCard } from './steppanel/InputCard';
+import { InsertTargetProvider } from './steppanel/insert-target';
 import { CompactEmpty, StepCard } from './steppanel/StepCard';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
 import { StepPanelNav } from './steppanel/StepPanelNav';
@@ -1451,147 +1453,162 @@ export function ParamPanel({
           measured column inside it rather than fields stretched to 1800px. The
           cap is the reading width, not the panel's — a text input the width of
           a monitor is worse than the 320px one this replaced. */}
-      <div
-        inert={readOnly || undefined}
-        className={cn(
-          // No measure cap: the panel is a column narrower than any reading
-          // width worth enforcing, so the fields simply take it. The caps this
-          // carried were for the expanded panel, which could be most of a
-          // monitor wide.
-          '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
-          readOnly && 'opacity-60',
-        )}
-      >
-        {/* C8 — the run banner comes first, because a run is what interrupts
-            authoring and the answer to "what just happened" has to be above the
-            fields you were typing in. */}
-        <StepRunBanner
-          state={runState}
-          otherRunningStep={otherRunningStep}
-          onStopAndRun={onStopAndRun}
-        />
-
-        {slots.map((requirement) => (
-          <CredentialSlotRow
-            key={`${instance.id}:credential:${requirement.type}`}
-            requirement={requirement}
-            value={instance.credentials[requirement.type] ?? null}
-            onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+      {/* C1: the Input card writes into the last expression field that held
+          the caret. Keyed on the step, so a target never outlives the fields
+          that registered it. */}
+      <InsertTargetProvider resetKey={instance.id}>
+        <div
+          inert={readOnly || undefined}
+          className={cn(
+            // No measure cap: the panel is a column narrower than any reading
+            // width worth enforcing, so the fields simply take it. The caps this
+            // carried were for the expanded panel, which could be most of a
+            // monitor wide.
+            '@container/params flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
+            readOnly && 'opacity-60',
+          )}
+        >
+          {/* C8 — the run banner comes first, because a run is what interrupts
+              authoring and the answer to "what just happened" has to be above the
+              fields you were typing in. */}
+          <StepRunBanner
+            state={runState}
+            otherRunningStep={otherRunningStep}
+            onStopAndRun={onStopAndRun}
           />
-        ))}
-        {isKnowledgeBoundNode && (
-          <KnowledgeTargetNotice
-            nodeType={manifest.name}
-            kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
+
+          {/* C1 — what this step is about to receive, above the fields that read
+              it. First in the body after the banner, because the input is the
+              thing you are writing *against*. */}
+          <InputCard
+            upstreamSteps={upstreamSteps}
+            runId={runId}
+            pinnedData={pinnedData}
+            isFirstStep={upstreamSteps.length === 0}
           />
-        )}
 
-        {/* "Nothing to configure" only when that is actually true. A node with
-            no params of its own still has retries and a timeout, so the empty
-            state must not swallow Advanced — it did, and a whole class of node
-            lost access to its settings. */}
-        {setupRows.length === 0 && setupSettings.length === 0 && slots.length === 0 ? (
-          <CompactEmpty icon={SlidersHorizontal}>
-            This step has nothing to configure.
-            {hasAdvanced &&
-              (onSettingsChange
-                ? ' Its retries and timeout are at the foot of this panel.'
-                : ' Its note is at the foot of this panel.')}
-          </CompactEmpty>
-        ) : (
-          <>
-            {setupRows.map((row) => (
-              <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
-                {row.map(renderField)}
-              </FieldRowGroupView>
-            ))}
-            {setupSettings.length > 0 && (
-              <CompactSettingsList>{setupSettings.map(renderSettingField)}</CompactSettingsList>
-            )}
-          </>
-        )}
-        {isCodeNode && <CodeGenSection gen={codeGen} />}
+          {slots.map((requirement) => (
+            <CredentialSlotRow
+              key={`${instance.id}:credential:${requirement.type}`}
+              requirement={requirement}
+              value={instance.credentials[requirement.type] ?? null}
+              onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
+            />
+          ))}
+          {isKnowledgeBoundNode && (
+            <KnowledgeTargetNotice
+              nodeType={manifest.name}
+              kbId={typeof values.kb_id === 'string' && values.kb_id ? values.kb_id : null}
+            />
+          )}
 
-        {/* D1 — what the Test tab was for, as a card in the body. The tab is
-            gone; the answer is not. */}
-        {isWebhookTrigger && flowId && (
-          <WebhookCaptureSection
-            flowId={flowId}
+          {/* "Nothing to configure" only when that is actually true. A node with
+              no params of its own still has retries and a timeout, so the empty
+              state must not swallow Advanced — it did, and a whole class of node
+              lost access to its settings. */}
+          {setupRows.length === 0 && setupSettings.length === 0 && slots.length === 0 ? (
+            <CompactEmpty icon={SlidersHorizontal}>
+              This step has nothing to configure.
+              {hasAdvanced &&
+                (onSettingsChange
+                  ? ' Its retries and timeout are at the foot of this panel.'
+                  : ' Its note is at the foot of this panel.')}
+            </CompactEmpty>
+          ) : (
+            <>
+              {setupRows.map((row) => (
+                <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
+                  {row.map(renderField)}
+                </FieldRowGroupView>
+              ))}
+              {setupSettings.length > 0 && (
+                <CompactSettingsList>{setupSettings.map(renderSettingField)}</CompactSettingsList>
+              )}
+            </>
+          )}
+          {isCodeNode && <CodeGenSection gen={codeGen} />}
+
+          {/* D1 — what the Test tab was for, as a card in the body. The tab is
+              gone; the answer is not. */}
+          {isWebhookTrigger && flowId && (
+            <WebhookCaptureSection
+              flowId={flowId}
+              nodeId={instance.id}
+              onUseFields={(schema) => onChange('input_schema', schema)}
+            />
+          )}
+          <NodeOutputPreview
             nodeId={instance.id}
-            onUseFields={(schema) => onChange('input_schema', schema)}
+            runId={runId}
+            state={runState}
+            pinnedItems={pinnedData?.[instance.id]}
           />
-        )}
-        <NodeOutputPreview
-          nodeId={instance.id}
-          runId={runId}
-          state={runState}
-          pinnedItems={pinnedData?.[instance.id]}
-        />
-        {isCodeNode && (
-          <CodeRunSection
-            {...codeRun}
-            runButtonRef={runButtonRef}
-            onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
-            onAdoptShape={(schema) => onChange('output_schema', schema)}
-            schemaInfer={readOnly ? undefined : schemaInfer}
-          />
-        )}
-        {manifest.tier === 'declarative' && (
-          // H6: a declarative node's implementation is a spec, so the generic
-          // runtime can run it once and show what came back — the same probe
-          // the extension config form offers (H4), on the canvas.
-          <DeclarativeNodeTest
-            nodeType={manifest.name}
-            params={values}
-            credentialId={Object.values(instance.credentials)[0] ?? null}
-          />
-        )}
-        {health && <TriggerActivity health={health} />}
+          {isCodeNode && (
+            <CodeRunSection
+              {...codeRun}
+              runButtonRef={runButtonRef}
+              onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
+              onAdoptShape={(schema) => onChange('output_schema', schema)}
+              schemaInfer={readOnly ? undefined : schemaInfer}
+            />
+          )}
+          {manifest.tier === 'declarative' && (
+            // H6: a declarative node's implementation is a spec, so the generic
+            // runtime can run it once and show what came back — the same probe
+            // the extension config form offers (H4), on the canvas.
+            <DeclarativeNodeTest
+              nodeType={manifest.name}
+              params={values}
+              credentialId={Object.values(instance.credentials)[0] ?? null}
+            />
+          )}
+          {health && <TriggerActivity health={health} />}
 
-        {/* D5 — Advanced, demoted from a tab to a disclosure at the foot.
-            Closed by default and last in the scroll: it is the content you go
-            looking for, never the content you land on. */}
-        {hasAdvanced && (
-          <StepCard
-            title="Error handling &amp; retries"
-            icon={Settings2}
-            description="What happens when this step fails, and how it is annotated."
-            collapsible
-          >
-            {advancedRows.map((row) => (
-              <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
-                {row.map(renderField)}
-              </FieldRowGroupView>
-            ))}
-            {advancedSettings.length > 0 && (
-              <CompactSettingsList>{advancedSettings.map(renderSettingField)}</CompactSettingsList>
-            )}
-            {onSettingsChange && (
-              <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
-            )}
-            {onNoteInput && (
-              <PanelField
-                label="Note"
-                htmlFor="node-note"
-                hint="Shown on the tile as a badge — for the next person, not the engine."
-              >
-                <textarea
-                  id="node-note"
-                  rows={3}
-                  className={cn(CONTROL_CLASS, 'leading-relaxed')}
-                  placeholder="Why this step exists, what to check before changing it…"
-                  value={instance.note ?? ''}
-                  onChange={(event) =>
-                    onNoteInput(event.target.value === '' ? null : event.target.value)
-                  }
-                  onBlur={onNoteCommit}
-                  disabled={readOnly}
-                />
-              </PanelField>
-            )}
-          </StepCard>
-        )}
-      </div>
+          {/* D5 — Advanced, demoted from a tab to a disclosure at the foot.
+              Closed by default and last in the scroll: it is the content you go
+              looking for, never the content you land on. */}
+          {hasAdvanced && (
+            <StepCard
+              title="Error handling &amp; retries"
+              icon={Settings2}
+              description="What happens when this step fails, and how it is annotated."
+              collapsible
+            >
+              {advancedRows.map((row) => (
+                <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
+                  {row.map(renderField)}
+                </FieldRowGroupView>
+              ))}
+              {advancedSettings.length > 0 && (
+                <CompactSettingsList>{advancedSettings.map(renderSettingField)}</CompactSettingsList>
+              )}
+              {onSettingsChange && (
+                <NodeSettingsSection settings={instance.settings} onChange={onSettingsChange} />
+              )}
+              {onNoteInput && (
+                <PanelField
+                  label="Note"
+                  htmlFor="node-note"
+                  hint="Shown on the tile as a badge — for the next person, not the engine."
+                >
+                  <textarea
+                    id="node-note"
+                    rows={3}
+                    className={cn(CONTROL_CLASS, 'leading-relaxed')}
+                    placeholder="Why this step exists, what to check before changing it…"
+                    value={instance.note ?? ''}
+                    onChange={(event) =>
+                      onNoteInput(event.target.value === '' ? null : event.target.value)
+                    }
+                    onBlur={onNoteCommit}
+                    disabled={readOnly}
+                  />
+                </PanelField>
+              )}
+            </StepCard>
+          )}
+        </div>
+      </InsertTargetProvider>
 
       {/* C5 — the primary action, pinned. It was in the header until C8; a
           header action scrolls away on a body that is now one long scroll, and

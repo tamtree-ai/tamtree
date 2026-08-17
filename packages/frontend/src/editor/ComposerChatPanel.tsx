@@ -31,7 +31,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { Plus, Route, Sparkles, WandSparkles } from 'lucide-react';
+import { Plus, Route, Sparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -571,7 +571,11 @@ export function ComposerChatPanel({
     /* E7: `border-r`. This is the editor's left column now, so its edge faces
        the canvas — a `border-l` here drew a hairline against the window frame
        and left the seam that matters undrawn. */
-    <aside className="flex min-h-0 flex-col border-r border-line bg-surface">
+    /* `h-full`, not content height: the dock's cell is a stretched grid item
+       but this panel is a block child inside it, so without it the panel ended
+       where its foot ended and the page's grey showed through the rest of the
+       column — a white panel that looked half-painted below the model row. */
+    <aside className="flex h-full min-h-0 flex-col border-r border-line bg-surface">
       {/* The header wears the Composer's own wash rather than plain surface: a
           gradient from `compose-soft` to nothing, so the violet is strongest at
           the mark and has faded out by the first message. It says whose panel
@@ -634,10 +638,11 @@ export function ComposerChatPanel({
           </div>
         ) : messages.length === 0 ? (
           <div className="flex flex-col gap-4">
+            {/* No mark above the lede: the header already carries the
+                Composer's badge two rows up, and a second violet tile on the
+                same screen read as a logo for the sentence under it rather
+                than as identity. */}
             <div className="flex flex-col gap-2 pt-1">
-              <span className="grid h-[46px] w-[46px] place-items-center rounded-2xl border border-compose-soft-2 bg-compose-soft">
-                <WandSparkles className="h-[22px] w-[22px] text-compose-ink" />
-              </span>
               <p className="text-lg font-extrabold tracking-tight text-ink">
                 Describe the flow you want.
               </p>

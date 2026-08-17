@@ -53,7 +53,10 @@ import type { UpstreamRef } from './InsertDataMenu';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
+import { BranchesCard } from './steppanel/BranchesCard';
+import { planCards } from './steppanel/card-inventory';
 import { CodePane } from './steppanel/CodePane';
+import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { InsertTargetProvider } from './steppanel/insert-target';
@@ -1104,6 +1107,10 @@ export interface ParamPanelProps {
    *  selected — closing is "let me look at the canvas", not "I'm done here".
    *  Omitted for the docked placeholder, which has nothing to close. */
   onClose?: () => void;
+  /** C6: what is wired into each of this step's inputs, from the canvas. The
+   *  panel has no edges of its own, and `upstreamSteps` has already thrown the
+   *  port away. Only the steps whose card asks for it read this (Merge). */
+  inboundSources?: InboundSource[];
   /** C3: where the code workspace mounts — the editor grid, so it covers the
    *  canvas as well as this panel. Omitted by non-canvas callers, and then the
    *  workspace falls back to a fixed overlay (`CodeWorkspace`). */
@@ -1147,6 +1154,7 @@ export function ParamPanel({
   downstreamCount,
   onRunScopeHover,
   onClose,
+  inboundSources = [],
   overlayHost,
   readOnly,
 }: ParamPanelProps) {
@@ -1325,12 +1333,26 @@ export function ParamPanel({
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
   const { setup, advanced } = groupParams(visible);
-  const { primary: setupPrimary, settings: setupSettings } = partitionSettingsFields(
-    setup,
-    manifest.name,
-  );
   const { primary: advancedPrimary, settings: advancedSettings } = partitionSettingsFields(
     advanced,
+    manifest.name,
+  );
+  /* C6 — the setup fields, grouped into this step's own cards. Total and
+     opt-in: a step with no inventory entry gets no cards and `rest` is
+     everything, which is exactly what the body rendered before this. See
+     `card-inventory.ts` for why this is allowed to know about step types when
+     `param-groups.ts` refuses to.
+
+     Planned **before** the compact-settings partition, not after: that
+     partition routes every boolean and number into a settings list, so a plan
+     built on what survives it could never claim `keep_only_set` or
+     `timeout_s` — and "Limits & access" would be a card about a timeout with
+     the timeout somewhere else. Each card partitions its own fields below, so
+     a switch still renders as a compact row; it just renders inside the card
+     that is about it. */
+  const plan = planCards(manifest.name, setup);
+  const { primary: setupPrimary, settings: setupSettings } = partitionSettingsFields(
+    plan.rest,
     manifest.name,
   );
   const setupRows = orderSetup(setupPrimary);
@@ -1567,7 +1589,62 @@ export function ParamPanel({
               no params of its own still has retries and a timeout, so the empty
               state must not swallow Advanced — it did, and a whole class of node
               lost access to its settings. */}
-          {setupRows.length === 0 && setupSettings.length === 0 && slots.length === 0 ? (
+          {/* C6 — this step's own cards, in the inventory's order. The data
+              cards (`extra`) are named in the same list as the field ones so
+              the inventory decides the whole order; a card dropped in after
+              the loop would always be last, whether or not that is where it
+              belongs. */}
+          {plan.cards.map(({ spec, fields }) => {
+            if (spec.extra === 'branches') {
+              return (
+                <BranchesCard
+                  key={`${instance.id}:branches`}
+                  title={spec.title}
+                  nodeId={instance.id}
+                  outputs={manifest.outputs ?? []}
+                  runId={runId}
+                />
+              );
+            }
+            if (spec.extra === 'merge-inputs') {
+              return (
+                <MergeInputsCard
+                  key={`${instance.id}:inputs`}
+                  title={spec.title}
+                  inputs={manifest.inputs ?? []}
+                  sources={inboundSources}
+                  runId={runId}
+                  pinnedData={pinnedData}
+                />
+              );
+            }
+            // Each card partitions its own: a boolean or a number is still a
+            // compact settings row, inside the card it belongs to.
+            const held = partitionSettingsFields(fields, manifest.name);
+            return (
+              <StepCard
+                key={`${instance.id}:card:${spec.title}`}
+                title={spec.title}
+                icon={spec.icon}
+                description={spec.description}
+                collapsible={spec.collapsible}
+              >
+                {orderSetup(held.primary).map((row) => (
+                  <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
+                    {row.map(renderField)}
+                  </FieldRowGroupView>
+                ))}
+                {held.settings.length > 0 && (
+                  <CompactSettingsList>{held.settings.map(renderSettingField)}</CompactSettingsList>
+                )}
+              </StepCard>
+            );
+          })}
+
+          {setupRows.length === 0 &&
+          setupSettings.length === 0 &&
+          slots.length === 0 &&
+          plan.cards.length === 0 ? (
             <CompactEmpty icon={SlidersHorizontal}>
               This step has nothing to configure.
               {hasAdvanced &&

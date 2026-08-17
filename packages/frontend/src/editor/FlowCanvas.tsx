@@ -152,6 +152,7 @@ import { MemberNode } from './MemberNode';
 import { MemberReadthrough } from './MemberReadthrough';
 import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
+import type { InboundSource } from './steppanel/MergeInputsCard';
 import { arePortsCompatible } from './ports';
 import type { NodeRunState, RunProgress } from './run';
 import { RunBody } from './rundrawer/RunBody';
@@ -289,6 +290,9 @@ export interface EditorSidePanelProps {
    *  panel portals into it — the same arrangement the expanded run drawer
    *  arrives at by being rendered as a grid child. */
   overlayHost?: HTMLElement | null;
+  /** C6: the selected step's inbound edges, by input port — what a Merge's
+   *  Inputs card names. Derived on the canvas because the panel has no edges. */
+  inboundSources?: InboundSource[];
   /** Crew editor: chat panel is the default third column (deselected). */
   showCrewChat: boolean;
   /** §20.3: the Composer takes the third column — the cell the pipeline's
@@ -538,6 +542,7 @@ function PanelTabButton({
  */
 export function EditorSidePanel({
   overlayHost,
+  inboundSources,
   showCrewChat,
   showComposer,
   flowType = 'pipeline',
@@ -699,6 +704,7 @@ export function EditorSidePanel({
       downstreamCount={downstreamCount}
       onRunScopeHover={onRunScopeHover}
       onClose={stepPanel ? () => setInspectorOpen(false) : undefined}
+      inboundSources={inboundSources}
       overlayHost={overlayHost}
     />
   );
@@ -2804,6 +2810,17 @@ function FlowCanvasInner({
     pendingCommit.current = true;
   }, [setNodes, composerBusy]);
 
+  /* C6: what is wired into each of the selected step's *inputs*, port and all.
+     `upstreamSteps` below cannot answer this — it is every ancestor, flattened,
+     with the port thrown away — and "which branch is on `secondary`" is the
+     first question asked of a Merge that produced half what was expected. */
+  const inboundSources = useMemo(() => {
+    if (!selected) return [];
+    return edges
+      .filter((edge) => edge.target === selected.id)
+      .map((edge) => ({ port: handleName(edge.targetHandle, 'in-'), from: edge.source }));
+  }, [selected, edges]);
+
   /* Steps feeding the selected node — the "Insert data" source and the
      expression hints. `upstreamNames` stays derived from it for the code hint.
      Every ancestor, nearest first, not just the direct input: see
@@ -3871,6 +3888,7 @@ function FlowCanvasInner({
       >
       <EditorSidePanel
         overlayHost={overlayHost}
+        inboundSources={inboundSources}
         showCrewChat={showCrewChat}
         showComposer
         flowType={definition.flow_type}

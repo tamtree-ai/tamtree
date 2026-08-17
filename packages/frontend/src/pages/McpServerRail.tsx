@@ -1,6 +1,8 @@
 /**
  * McpServerDetailPage's rail (P-TOOLS.4, implementation-plan.md §3.2): four
- * read-only widgets — Connection, Tools, Used by, Activity. Every number is
+ * read-only widgets — Connection, Tools, Used by, Activity, plus
+ * `McpServerRailEmpty` at the bottom of this file — the same four for
+ * `/tools/servers/new`, before there is a server to measure. Every number is
  * measured, never estimated (IA10); the Activity widget is omitted entirely
  * when the caller has no rollup item to show (the Phase 0 spike's contract —
  * see `handover.md`'s "Phase 0" note — is green, so this only happens while
@@ -122,6 +124,38 @@ export function McpServerRail({
             )}
           </>
         )}
+      </RailWidget>
+    </div>
+  );
+}
+
+/**
+ * The same four widgets, for `/tools/servers/new` — the server does not exist
+ * yet, so every body is that widget's empty state (IA10: an empty state, never
+ * a zero). It lives beside the real rail so a widget added to one is a visibly
+ * missing widget in the other.
+ *
+ * Auth is the one line already knowable: it is the method the form has
+ * selected, rendered through the same `authTypeLabel` the detail page uses.
+ */
+export function McpServerRailEmpty({ authType }: { authType: string }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <RailWidget icon={Cable} label="Connection">
+        <RailStat label="Auth" value={authTypeLabel(authType)} />
+        <RailEmpty>Not connected yet</RailEmpty>
+      </RailWidget>
+
+      <RailWidget icon={Wrench} label="Tools">
+        <RailEmpty>Nothing synced yet</RailEmpty>
+      </RailWidget>
+
+      <RailWidget icon={Users} label="Used by">
+        <RailEmpty>Not used by any agent yet</RailEmpty>
+      </RailWidget>
+
+      <RailWidget icon={Activity} label="Activity">
+        <RailEmpty>Nothing has run yet</RailEmpty>
       </RailWidget>
     </div>
   );

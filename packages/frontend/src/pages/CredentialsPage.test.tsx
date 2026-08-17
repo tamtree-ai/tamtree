@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
@@ -77,12 +77,19 @@ function stubApi(items: Credential[]) {
   return fetchMock;
 }
 
+/** Prints the current path, so a test can assert where a button navigated to
+ *  without mounting the destination page and its whole query surface. */
+function LocationProbe() {
+  return <span data-testid="location">{useLocation().pathname}</span>;
+}
+
 function mount(initialEntries: string[] = ['/credentials']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
         <MemoryRouter initialEntries={initialEntries}>
+          <LocationProbe />
           <CredentialsPage />
         </MemoryRouter>
       </ToastProvider>
@@ -115,11 +122,21 @@ describe('CredentialsPage', () => {
     expect(screen.queryByText('sk-')).not.toBeInTheDocument();
   });
 
-  it('opens the add form', async () => {
-    stubApi([]);
+  /* The listing no longer creates anything — the header primary, the empty
+     state's button and each row's Edit route to pages, whose forms are covered
+     by `CredentialNewPage.test.tsx` and `CredentialEditPage.test.tsx`. What
+     matters here is that none of them writes. */
+  it('routes to /credentials/new from the header action without posting', async () => {
+    const fetchMock = stubApi([]);
     mount();
+    await screen.findByText('No credentials yet.');
+
     fireEvent.click(screen.getByRole('button', { name: 'Add credential' }));
-    expect(await screen.findByLabelText('Name')).toBeInTheDocument();
+
+    expect(await screen.findByTestId('location')).toHaveTextContent('/credentials/new');
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST'),
+    ).toBe(false);
   });
 
   it('shows connect for pending OAuth credentials', async () => {
@@ -172,13 +189,14 @@ describe('CredentialsPage', () => {
     expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument();
   });
 
-  it('shows an empty-state call to action that opens the add form', async () => {
+  it('routes to /credentials/new from the empty state', async () => {
     stubApi([]);
     mount();
     expect(await screen.findByText('No credentials yet.')).toBeInTheDocument();
+
     fireEvent.click(screen.getByRole('button', { name: 'Add your first credential' }));
-    expect(await screen.findByLabelText('Name')).toBeInTheDocument();
-    expect(screen.queryByText('No credentials yet.')).not.toBeInTheDocument();
+
+    expect(await screen.findByTestId('location')).toHaveTextContent('/credentials/new');
   });
 
   it('shows an error state when the list cannot load', async () => {
@@ -193,13 +211,6 @@ describe('CredentialsPage', () => {
     );
     mount();
     expect(await screen.findByText(/Couldn.t load your credentials/)).toBeInTheDocument();
-  });
-
-  it('describes the selected credential type in the add form', async () => {
-    stubApi([]);
-    mount();
-    fireEvent.click(screen.getByRole('button', { name: 'Add credential' }));
-    expect(await screen.findByText('Secret token')).toBeInTheDocument();
   });
 
   it('surfaces a 409 delete conflict with the dependent servers, and force-deletes on confirm', async () => {
@@ -232,21 +243,18 @@ describe('CredentialsPage', () => {
     );
   });
 
-  it('rotates a key in place via the Rotate key drawer', async () => {
+  it('routes a row to its edit page without writing', async () => {
     const fetchMock = stubApi([credential({})]);
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Rotate key' }));
-    fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'sk-new' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save new key' }));
 
-    await waitFor(() =>
-      expect(
-        fetchMock.mock.calls.some((call: unknown[]) => {
-          const init = call[1] as RequestInit | undefined;
-          return String(call[0]).endsWith(credential({}).id) && init?.method === 'PUT';
-        }),
-      ).toBe(true),
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+
+    expect(await screen.findByTestId('location')).toHaveTextContent(
+      `/credentials/${credential({}).id}/edit`,
     );
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'PUT'),
+    ).toBe(false);
   });
 
   it('scrolls to and highlights the credential named by ?id=', async () => {
@@ -258,30 +266,4 @@ describe('CredentialsPage', () => {
     scrollSpy.mockRestore();
   });
 
-  it('surfaces a create failure in the form', async () => {
-    const json = (body: unknown, status = 200) =>
-      Promise.resolve(
-        new Response(JSON.stringify(body), {
-          status,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-      );
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url.endsWith('/types')) return json({ items: types });
-        if (init?.method === 'POST') {
-          return json({ error: { code: 'validation_error', message: 'Name already used' } }, 422);
-        }
-        return json({ items: [] });
-      }),
-    );
-    mount();
-    fireEvent.click(screen.getByRole('button', { name: 'Add credential' }));
-    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Stripe' } });
-    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-test' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save credential' }));
-    expect(await screen.findByText('Name already used')).toBeInTheDocument();
-  });
 });

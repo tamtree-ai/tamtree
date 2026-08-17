@@ -6,9 +6,10 @@
  * server to attach to (D1).
  *
  * Deviation from the listing-page skill's zone 3 (noted per that skill):
- * create is not an inline form — the header action opens the existing
- * `ConnectMcpServerDrawer`, which already handles the OAuth round-trip an
- * inline form can't.
+ * create is not an inline form — every "connect" affordance here routes to
+ * `/tools/servers/new`, a page. The OAuth round-trip an inline form can't hold
+ * is the reason; a slide-over (`ConnectMcpServerDrawer`) used to be, and still
+ * is where the picker on the agent page needs one.
  *
  * Two data domains share one page: `visibleServers` (cards/table, sortable,
  * pinnable) backs the `Servers` / `Recently used` / `Needs review` tabs;
@@ -33,7 +34,6 @@ import { useNavigate } from 'react-router';
 import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
-import { ConnectMcpServerDrawer } from '../components/create/ConnectMcpServerDrawer';
 import { relativeTime } from '../lib/format';
 import {
   authTypeLabel,
@@ -514,6 +514,7 @@ function ServersStatStrip({
 const LOADING_CARD_COUNT = 6;
 
 export function ToolsPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const session = useSession();
@@ -523,7 +524,6 @@ export function ToolsPage() {
   const rollup = useQuery({ queryKey: ['mcp-servers-rollup', 7], queryFn: () => getMcpServersRollup(7) });
   const tools = useQuery({ queryKey: ['tools', 'approved'], queryFn: () => listTools('approved') });
 
-  const [connecting, setConnecting] = useState(false);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<StatusFilter>('');
   const [auth, setAuth] = useState<AuthFilter>('');
@@ -673,7 +673,7 @@ export function ToolsPage() {
         lede="Connect an MCP server and its tools become available to every agent."
         docs="extend/mcp"
         actions={
-          <Button onClick={() => setConnecting(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
+          <Button onClick={() => navigate('/tools/servers/new')} icon={<Plus className="h-4 w-4" aria-hidden />}>
             Connect MCP server
           </Button>
         }
@@ -804,7 +804,7 @@ export function ToolsPage() {
               detail="An MCP server brings in real actions your agents can take — search, send, update. Connect one to get started."
               action={
                 <div className="mt-4 flex flex-col items-center gap-2">
-                  <Button variant="secondary" onClick={() => setConnecting(true)}>
+                  <Button variant="secondary" onClick={() => navigate('/tools/servers/new')}>
                     Connect your first MCP server
                   </Button>
                   <a
@@ -883,7 +883,7 @@ export function ToolsPage() {
                     approving={approve.isPending && approve.variables === server.id}
                   />
                 ))}
-                <ConnectTile onClick={() => setConnecting(true)} />
+                <ConnectTile onClick={() => navigate('/tools/servers/new')} />
               </CardGrid>
             ) : (
               <ServersTable
@@ -919,14 +919,6 @@ export function ToolsPage() {
           )}
         </>
       )}
-
-      <ConnectMcpServerDrawer
-        isOpen={connecting}
-        onClose={() => setConnecting(false)}
-        onConnected={() => {
-          invalidate();
-        }}
-      />
 
       <ToolDetailDrawer
         tool={selectedTool}

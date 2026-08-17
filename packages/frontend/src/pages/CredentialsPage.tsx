@@ -1,63 +1,43 @@
 /**
  * /credentials — encrypted connection store (P5.2/P5.3). Add API keys, basic
  * auth, and OAuth2 credentials; secrets are write-only and never shown again.
+ *
+ * The listing lists. Both forms it used to open over itself — "Add credential"
+ * and "Rotate key", two `SlidePanel`s — are pages now: `/credentials/new` and
+ * `/credentials/:id/edit`. A type spec can ask for five fields, the secret is
+ * unrecoverable once typed, and an OAuth type navigates the whole window on
+ * Save; none of that survives a panel a stray click dismisses.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { Plus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, ConfirmDialog, Input, Label, LIST_PAGE_FRAME, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, SlidePanel, Table, TableFrame, TableSkeleton, Td, Th, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, LIST_PAGE_FRAME, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr, useToast } from '../components/ui';
 import {
-  createCredential,
   deleteCredential,
   listCredentialTypes,
   listCredentials,
   oauthAuthorizeUrl,
   testCredential,
-  updateCredential,
-  type Credential,
-  type CredentialTypeSpec,
   type TestConnectionResult,
 } from '../lib/credentials';
-import { guardedClose } from '../lib/guarded-close';
 import { cn } from '../lib/utils';
-
-const EMPTY_DATA: Record<string, string> = {};
-
-function oauthStatusLabel(status: string | null | undefined): string {
-  if (status === 'connected') return 'Connected';
-  if (status === 'pending') return 'Not connected';
-  if (status === 'expired') return 'Reconnect required';
-  return '—';
-}
+import { oauthStatusLabel } from './CredentialFields';
 
 export function CredentialsPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [searchParams] = useSearchParams();
   const highlightId = searchParams.get('id');
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
   const types = useQuery({ queryKey: ['credential-types'], queryFn: listCredentialTypes });
-  const [adding, setAdding] = useState(false);
-  const [type, setType] = useState('api_key');
-  const [name, setName] = useState('');
-  const [data, setData] = useState(EMPTY_DATA);
   const [testResults, setTestResults] = useState<Record<string, TestConnectionResult>>({});
-  const [rotating, setRotating] = useState<Credential | null>(null);
-  const [rotateData, setRotateData] = useState(EMPTY_DATA);
   const [deleteConflict, setDeleteConflict] = useState<{ id: string; name: string; message: string } | null>(
     null,
-  );
-
-  const selectedType: CredentialTypeSpec | undefined = useMemo(
-    () => types.data?.items.find((entry) => entry.type === type),
-    [type, types.data?.items],
-  );
-  const rotatingType: CredentialTypeSpec | undefined = useMemo(
-    () => types.data?.items.find((entry) => entry.type === rotating?.type),
-    [rotating, types.data?.items],
   );
 
   useEffect(() => {
@@ -70,29 +50,6 @@ export function CredentialsPage() {
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: ['credentials'] });
   };
-
-  const create = useMutation({
-    mutationFn: () => createCredential({ name: name.trim(), type, data }),
-    onSuccess: (created) => {
-      setName('');
-      setData(EMPTY_DATA);
-      setAdding(false);
-      invalidate();
-      if (created.auth_kind === 'oauth2') {
-        window.location.assign(oauthAuthorizeUrl(created.id));
-      }
-    },
-  });
-
-  const rotate = useMutation({
-    mutationFn: () => updateCredential(rotating!.id, { data: rotateData }),
-    onSuccess: () => {
-      setRotating(null);
-      setRotateData(EMPTY_DATA);
-      invalidate();
-      toast('Key rotated — every linked server keeps its connection.', 'success');
-    },
-  });
 
   // `force` re-runs the same delete after the caller has seen the 409's
   // dependent-server list and chosen to unlink them anyway.
@@ -117,23 +74,6 @@ export function CredentialsPage() {
     onSuccess: (result, id) => setTestResults((prev) => ({ ...prev, [id]: result })),
   });
 
-  const canSave =
-    name.trim() !== '' &&
-    selectedType?.fields
-      .filter((field) => field.required)
-      .every((field) => (data[field.name] ?? '').trim() !== '');
-
-  const resetForm = () => {
-    setName('');
-    setData(EMPTY_DATA);
-  };
-  const dirty =
-    name.trim() !== '' || Object.values(data).some((value) => (value ?? '').trim() !== '');
-  const closeDrawer = guardedClose(dirty, () => {
-    setAdding(false);
-    resetForm();
-  });
-
   return (
     <div className={LIST_PAGE_FRAME}>
       <PageHeader
@@ -141,91 +81,15 @@ export function CredentialsPage() {
         title="Credentials"
         lede="The accounts and API keys your agents use, stored encrypted."
         docs="agents"
-        actions={<Button onClick={() => setAdding(true)}>Add credential</Button>}
-      />
-
-      <SlidePanel
-        isOpen={adding}
-        onClose={closeDrawer}
-        title="Add credential"
-        subtitle="Stored encrypted — never shown again after saving."
-        footer={
-          <>
-            <Button variant="ghost" onClick={closeDrawer}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              form="credential-form"
-              disabled={!canSave || create.isPending}
-            >
-              {selectedType?.auth_kind === 'oauth2' ? 'Save & connect' : 'Save credential'}
-            </Button>
-          </>
-        }
-      >
-        {selectedType ? (
-          <form
-            id="credential-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              create.mutate();
-            }}
+        actions={
+          <Button
+            onClick={() => navigate('/credentials/new')}
+            icon={<Plus className="h-4 w-4" aria-hidden />}
           >
-            <div className="grid gap-4">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="cred-name">Name</Label>
-                <Input
-                  id="cred-name"
-                  autoFocus
-                  placeholder="e.g. Acme Slack"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="cred-type">Type</Label>
-                <Select value={type} onValueChange={setType}>
-                  <SelectTrigger id="cred-type">
-                    <SelectValue placeholder="Choose a type" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(types.data?.items ?? []).map((entry) => (
-                      <SelectItem key={entry.type} value={entry.type}>
-                        {entry.display_name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {selectedType.description && (
-                  <p className="text-sm text-ink-3">{selectedType.description}</p>
-                )}
-              </div>
-              {selectedType.fields.map((field) => (
-                <div key={field.name} className="flex flex-col gap-1.5">
-                  <Label htmlFor={`cred-${field.name}`}>{field.label}</Label>
-                  <Input
-                    id={`cred-${field.name}`}
-                    type={field.secret ? 'password' : 'text'}
-                    placeholder={field.placeholder ?? undefined}
-                    value={data[field.name] ?? ''}
-                    onChange={(event) =>
-                      setData((prev) => ({ ...prev, [field.name]: event.target.value }))
-                    }
-                  />
-                </div>
-              ))}
-            </div>
-            {create.isError && (
-              <p className="mt-3 text-sm text-danger-ink">
-                {create.error instanceof Error ? create.error.message : 'Something went wrong.'}
-              </p>
-            )}
-          </form>
-        ) : (
-          <p className="text-sm text-ink-3">Loading…</p>
-        )}
-      </SlidePanel>
+            Add credential
+          </Button>
+        }
+      />
 
       {(credentials.isLoading || types.isLoading) && (
         <TableSkeleton className="mt-6" rows={3} columns={4} />
@@ -236,13 +100,17 @@ export function CredentialsPage() {
         </p>
       )}
 
-      {credentials.data && credentials.data.items.length === 0 && !adding && (
+      {credentials.data && credentials.data.items.length === 0 && (
         <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
           <p className="text-sm text-ink-2">No credentials yet.</p>
           <p className="mt-1 text-xs text-ink-3">
             Add one so your workflows can sign in to the services they work with.
           </p>
-          <Button className="mt-4" variant="secondary" onClick={() => setAdding(true)}>
+          <Button
+            className="mt-4"
+            variant="secondary"
+            onClick={() => navigate('/credentials/new')}
+          >
             Add your first credential
           </Button>
         </div>
@@ -306,15 +174,15 @@ export function CredentialsPage() {
                         >
                           Test
                         </Button>
+                        {/* "Edit" rather than "Rotate key": the page it opens
+                            renames as well as replaces the secret, and a row
+                            action naming only half of that hides the other. */}
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={() => {
-                            setRotating(row);
-                            setRotateData(EMPTY_DATA);
-                          }}
+                          onClick={() => navigate(`/credentials/${row.id}/edit`)}
                         >
-                          Rotate key
+                          Edit
                         </Button>
                         <Button
                           variant="ghost"
@@ -333,81 +201,6 @@ export function CredentialsPage() {
           </Table>
         </TableFrame>
       )}
-
-      <SlidePanel
-        isOpen={rotating !== null}
-        onClose={() => {
-          setRotating(null);
-          setRotateData(EMPTY_DATA);
-        }}
-        title="Rotate key"
-        subtitle={
-          rotating && (
-            <>
-              Replaces the secret for <strong className="font-semibold text-ink-2">{rotating.name}</strong> in
-              place — every server still linked to it keeps working with no relink needed.
-            </>
-          )
-        }
-        footer={
-          <>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                setRotating(null);
-                setRotateData(EMPTY_DATA);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              form="rotate-form"
-              disabled={
-                !rotatingType?.fields
-                  .filter((field) => field.required)
-                  .every((field) => (rotateData[field.name] ?? '').trim() !== '') || rotate.isPending
-              }
-            >
-              {rotate.isPending ? 'Rotating…' : 'Save new key'}
-            </Button>
-          </>
-        }
-      >
-        {rotatingType ? (
-          <form
-            id="rotate-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              rotate.mutate();
-            }}
-          >
-            <div className="grid gap-4">
-              {rotatingType.fields.map((field) => (
-                <div key={field.name} className="flex flex-col gap-1.5">
-                  <Label htmlFor={`rotate-${field.name}`}>{field.label}</Label>
-                  <Input
-                    id={`rotate-${field.name}`}
-                    type={field.secret ? 'password' : 'text'}
-                    placeholder={field.placeholder ?? undefined}
-                    value={rotateData[field.name] ?? ''}
-                    onChange={(event) =>
-                      setRotateData((prev) => ({ ...prev, [field.name]: event.target.value }))
-                    }
-                  />
-                </div>
-              ))}
-            </div>
-            {rotate.isError && (
-              <p className="mt-3 text-sm text-danger-ink">
-                {rotate.error instanceof Error ? rotate.error.message : 'Something went wrong.'}
-              </p>
-            )}
-          </form>
-        ) : (
-          <p className="text-sm text-ink-3">Loading…</p>
-        )}
-      </SlidePanel>
 
       <ConfirmDialog
         isOpen={deleteConflict !== null}

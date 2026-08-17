@@ -528,7 +528,7 @@ describe('ComposerChatPanel', () => {
     stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
     await screen.findByText('Made 1 change to your flow.');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'New chat' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New conversation' }));
 
     expect(screen.queryByText('Made 1 change to your flow.')).toBeNull();
     expect(await screen.findByText('Describe the flow you want.')).toBeInTheDocument();

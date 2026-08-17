@@ -528,9 +528,13 @@ function DockHandle({
         aria-expanded={false}
         title="Show the Composer (⌘\\)"
         onClick={onClick}
+        /* Soft, not solid. The rail is a closed door, not an action — a filled
+           violet tile on a 52px strip reads with the weight of the panel's own
+           Send button while doing nothing but reopening a column. The wash and
+           the ring say "Composer" just as clearly at a tenth the volume. */
         className={cn(
-          'z-30 grid h-8 w-8 place-items-center rounded-lg bg-gradient-to-br from-compose to-compose-hover text-white shadow-sm',
-          'hover:brightness-105 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
+          'z-30 grid h-[34px] w-[34px] place-items-center rounded-xl border border-compose-ring bg-compose-soft text-compose',
+          'hover:bg-compose-soft-2 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
         )}
       >
         <Sparkles className="h-[17px] w-[17px]" strokeWidth={2.25} aria-hidden />

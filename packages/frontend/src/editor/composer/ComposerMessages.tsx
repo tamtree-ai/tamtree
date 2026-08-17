@@ -23,6 +23,7 @@ import {
   Sparkles,
   Undo2,
   Unlink,
+  User,
 } from 'lucide-react';
 import { type ReactNode } from 'react';
 
@@ -74,11 +75,19 @@ const OP_ICON: Record<string, typeof Plus> = {
   settings: Settings,
 };
 
+/** What *kind* of change each row is — add, alter, connect, remove.
+ *
+ *  Deliberately not `compose`. Every row in one of these cards is proposed by
+ *  definition, so spending the violet here would repeat the card's own frame
+ *  and leave the four ops distinguishable only by glyph. `add_node` used to
+ *  carry it and now reads green with the rest of the additive vocabulary; the
+ *  three states keep the meanings they have everywhere else in the editor —
+ *  green appears, amber alters, blue routes, red removes. */
 const OP_TINT: Record<string, string> = {
-  add_node: 'bg-compose-soft text-compose-ink',
-  update_node: 'bg-running-soft text-running-ink',
+  add_node: 'bg-good-soft text-good-ink',
+  update_node: 'bg-warn-soft text-warn-ink',
   remove_node: 'bg-danger-soft text-danger-ink',
-  add_connection: 'bg-good-soft text-good-ink',
+  add_connection: 'bg-running-soft text-running-ink',
   remove_connection: 'bg-danger-soft text-danger-ink',
   set_flow_settings: 'bg-neutral-soft text-neutral-ink',
   settings: 'bg-neutral-soft text-neutral-ink',
@@ -94,6 +103,36 @@ function EditRowIcon({ op }: { op: string }) {
   );
 }
 
+/** The line above a bubble that says who is talking.
+ *
+ *  A transcript of two speakers needs to name them somewhere, and doing it in
+ *  the bubble's own styling alone (dark = you, light = model) asks the reader to
+ *  learn a convention before they can read the first exchange. The label is the
+ *  convention written down; the bubble is the shorthand it teaches. */
+function Speaker({ who, avatar, meta }: { who: string; avatar: ReactNode; meta?: string }) {
+  return (
+    <div
+      className={cn(
+        'flex items-center gap-1.5 text-xs font-extrabold text-ink-3',
+        who === 'You' && 'flex-row-reverse',
+      )}
+    >
+      {avatar}
+      <span>{who}</span>
+      {meta && <span className="font-semibold text-line-strong">· {meta}</span>}
+    </div>
+  );
+}
+
+/** The Composer's mark, at bubble scale. */
+function ComposerAvatar() {
+  return (
+    <span className="grid h-[19px] w-[19px] shrink-0 place-items-center rounded-sm bg-compose">
+      <Sparkles className="h-[11px] w-[11px] text-white" strokeWidth={2.5} aria-hidden />
+    </span>
+  );
+}
+
 /** What *you* said: solid ink, right-aligned, no violet anywhere on it.
  *
  *  It was a violet wash, which broke the one rule this panel's colour buys —
@@ -104,17 +143,35 @@ function EditRowIcon({ op }: { op: string }) {
  *  who cannot tell the two colours apart. */
 export function ComposerUserBubble({ content }: { content: string }) {
   return (
-    <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-br-[4px] bg-ink px-3.5 py-2.5 text-sm font-medium leading-relaxed text-ink-inv">
+    <div className="flex flex-col items-end gap-1.5">
+      <Speaker
+        who="You"
+        avatar={
+          <span
+            aria-hidden
+            className="grid h-[19px] w-[19px] shrink-0 place-items-center rounded-sm bg-line-strong font-extrabold text-white"
+          >
+            <User className="h-[11px] w-[11px]" strokeWidth={2.5} />
+          </span>
+        }
+      />
+      <div className="max-w-[92%] rounded-md rounded-br-sm bg-ink px-3 py-2.5 text-sm font-medium leading-relaxed text-ink-inv">
         {content}
       </div>
     </div>
   );
 }
 
-/** Every turn's prose — the model's streamed commentary and the synthesized
- *  closing summary alike — reads as a labelled line, not a boxed bubble. That
- *  is what lets it sit directly above the build card it is narrating. */
+/** The model's prose — its streamed commentary and the synthesized closing
+ *  summary alike — as a bubble under its own name, mirroring the user's.
+ *
+ *  It used to be an unboxed line beside a small mark, on the argument that prose
+ *  narrating a card should sit flush above it. That reads fine on the summary
+ *  line and badly on everything else: an explanation turn (B4) answers a
+ *  question in three sentences and produces *no* card, and unboxed those
+ *  sentences had no left edge, no surface of their own, and nothing to
+ *  distinguish them from panel chrome. Both speakers get a bubble; the card
+ *  below simply follows it. */
 export function ComposerLine({
   content,
   streaming,
@@ -125,24 +182,44 @@ export function ComposerLine({
   muted?: boolean;
 }) {
   return (
-    <div className="flex items-start gap-2">
-      <span className="mt-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-sm bg-gradient-to-br from-compose to-compose-hover">
-        <Sparkles className="h-[13px] w-[13px] text-white" strokeWidth={2.5} />
-      </span>
-      <p
+    <div className="flex flex-col items-start gap-1.5">
+      <Speaker who="Composer" avatar={<ComposerAvatar />} meta={streaming ? undefined : 'just now'} />
+      <div
         className={cn(
-          'min-w-0 flex-1 whitespace-pre-line pt-0.5 text-sm leading-snug',
-          muted ? 'font-semibold text-ink-2' : 'font-semibold text-ink',
+          'max-w-[92%] rounded-md rounded-bl-sm border border-line bg-nested px-3 py-2.5 text-sm leading-relaxed',
+          muted ? 'text-ink-3' : 'text-ink-2',
         )}
       >
-        {content}
-        {streaming && (
-          <span
-            aria-hidden
-            className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-[2px] animate-pulse bg-compose-ink"
-          />
-        )}
-      </p>
+        <p className="whitespace-pre-line">
+          {content}
+          {streaming && (
+            <span
+              aria-hidden
+              className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-[2px] animate-pulse bg-compose-ink"
+            />
+          )}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** The header every card in the transcript wears: what it is, how much of it
+ *  there is, and what it cost. One component so the streamed build card and the
+ *  derived proposal card cannot drift into two different headers for what is,
+ *  from the reader's side, the same object seen at two moments. */
+function CardHeader({ count, elapsedMs }: { count: number; elapsedMs?: number | null }) {
+  return (
+    <div className="flex items-center gap-2 border-b border-line bg-nested px-3 py-2">
+      <span className="text-xs font-extrabold text-ink">Plan</span>
+      <span className="rounded-full bg-compose-soft px-2 py-px text-xs font-bold text-compose-ink">
+        {count === 1 ? '1 change' : `${count} changes`}
+      </span>
+      {elapsedMs != null && (
+        <span className="ml-auto text-xs font-semibold tabular-nums text-ink-3">
+          {elapsedMs < 950 ? `${Math.round(elapsedMs)} ms` : `${(elapsedMs / 1000).toFixed(1)} s`}
+        </span>
+      )}
     </div>
   );
 }
@@ -172,10 +249,11 @@ export function ComposerBuildCard({
   return (
     <div
       className={cn(
-        'ml-[30px] overflow-hidden rounded-2xl border bg-surface shadow-sm',
+        'overflow-hidden rounded-lg border bg-surface',
         streaming ? 'border-compose-soft-2' : 'border-line',
       )}
     >
+      <CardHeader count={items.length} />
       {items.map((item, index) => {
         const isLastRow = index === items.length - 1;
         const rowStreaming = streaming && isLastRow;
@@ -216,7 +294,7 @@ export function ComposerBuildCard({
             <button
               type="button"
               onClick={onUndo}
-              className="flex h-7 items-center gap-1.5 rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+              className="ml-auto flex h-7 items-center gap-1.5 rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
             >
               <Undo2 className="h-3.5 w-3.5" />
               Undo
@@ -271,11 +349,12 @@ export function ComposerProposalCard({
       data-testid="composer-proposal"
       data-status={status}
       className={cn(
-        'ml-[30px] overflow-hidden rounded-2xl border bg-surface shadow-sm',
+        'overflow-hidden rounded-lg border bg-surface',
         pending ? 'border-compose-soft-2' : 'border-line',
         status === 'discarded' && 'opacity-70',
       )}
     >
+      <CardHeader count={count} elapsedMs={item.elapsedMs} />
       {changes.map((change, index) => (
         <div key={change.id}>
           {index > 0 && <div className="mx-3.5 h-px bg-line" />}
@@ -305,29 +384,34 @@ export function ComposerProposalCard({
         </div>
       ))}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-2 border-t border-line bg-nested px-3 py-2.5">
         {pending ? (
           <>
-            <span className="flex items-center gap-1.5 text-xs font-semibold text-compose-ink">
-              <Sparkles className="h-3.5 w-3.5" strokeWidth={2.5} />
-              {count === 1 ? '1 change proposed' : `${count} changes proposed`} · shown dashed
-            </span>
-            <span className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onDiscard}
-                className="flex h-7 items-center rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
-              >
-                Discard
-              </button>
-              <button
-                type="button"
-                onClick={onApply}
-                className="flex h-7 items-center gap-1.5 rounded-btn bg-compose px-2.5 text-xs font-semibold text-ink-inv hover:bg-compose-hover"
-              >
-                <Check className="h-3.5 w-3.5" strokeWidth={3} />
-                Apply to canvas
-              </button>
+            {/* Apply first and filled, Discard second and outlined. The pair
+                used to run the other way, which put the destructive half of a
+                two-button choice where the eye lands and dressed the one the
+                user came here for as the alternative. */}
+            <button
+              type="button"
+              onClick={onApply}
+              className="flex h-8 items-center gap-1.5 rounded-btn bg-compose px-3 text-xs font-bold text-ink-inv hover:bg-compose-hover"
+            >
+              <Check className="h-3.5 w-3.5" strokeWidth={3} />
+              Apply to canvas
+            </button>
+            <button
+              type="button"
+              onClick={onDiscard}
+              className="flex h-8 items-center rounded-btn border border-line-2 bg-surface px-3 text-xs font-bold text-ink-2 hover:border-line-strong"
+            >
+              Discard
+            </button>
+            {/* The reassurance goes under the buttons, on its own line: it is
+                the answer to "what happens if I get this wrong", and it has to
+                be readable *before* either is pressed rather than tucked
+                alongside them competing for the same row. */}
+            <span className="basis-full text-xs font-medium text-ink-3">
+              Shown dashed on the canvas — nothing is saved until you apply
             </span>
           </>
         ) : status === 'applied' ? (
@@ -344,7 +428,7 @@ export function ComposerProposalCard({
               <button
                 type="button"
                 onClick={onUndo}
-                className="flex h-7 items-center gap-1.5 rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+                className="ml-auto flex h-7 items-center gap-1.5 rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
               >
                 <Undo2 className="h-3.5 w-3.5" />
                 Undo
@@ -362,7 +446,7 @@ export function ComposerProposalCard({
               <button
                 type="button"
                 onClick={onApply}
-                className="flex h-7 items-center rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
+                className="ml-auto flex h-7 items-center rounded-btn border border-line-2 bg-surface px-2.5 text-xs font-semibold text-ink-2 hover:bg-surface-2"
               >
                 Apply after all
               </button>

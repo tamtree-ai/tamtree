@@ -96,6 +96,12 @@ export type ChatItem =
       status: 'pending' | 'applied' | 'discarded';
       /** How many steps it adds — the applied footer's "+N nodes". */
       addedNodes: number;
+      /** How long the turn that produced this took, measured client-side from
+       *  `RunProgress.startedAt`. Recorded once, when the card is built, for the
+       *  same reason a step's `durationMs` is: a number that keeps ticking after
+       *  the thing it measures has finished is not an elapsed time. `null` when
+       *  the turn had no start to measure from. */
+      elapsedMs: number | null;
     });
 
 export interface UsageState {

@@ -1377,8 +1377,11 @@ describe('the Composer on the canvas (§20.3)', () => {
     // which meant the panel that told you what to fix was gone by the time you
     // could fix it.
     await waitFor(() => expect(screen.getByTestId('inspector-panel')).toBeInTheDocument());
-    expect(screen.getByTestId('editor-dock').className).not.toContain('hidden');
-    expect(screen.getByText('Composer')).toBeInTheDocument();
+    const dock = screen.getByTestId('editor-dock');
+    expect(dock.className).not.toContain('hidden');
+    // `getAllBy`: "Composer" is both the panel's name in its header and the
+    // speaker label above every turn it has taken.
+    expect(within(dock).getAllByText('Composer').length).toBeGreaterThan(0);
   });
 
   /* P5.1: the same panel, reached through the crew editor's Build tab. The

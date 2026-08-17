@@ -31,7 +31,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { Route, RotateCcw, Sparkles, WandSparkles } from 'lucide-react';
+import { Plus, Route, Sparkles, WandSparkles } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -413,6 +413,10 @@ export function ComposerChatPanel({
           changes: offered,
           status: 'pending',
           addedNodes: offered.filter((change) => change.kind === 'add_node').length,
+          /* Frozen here rather than derived at render: this is how long the
+             turn took, and a card that recomputed it every paint would show
+             how long ago the turn was instead. */
+          elapsedMs: current.startedAt ? Date.now() - current.startedAt : null,
         });
       }
       if (result.openItems.length > 0) {
@@ -537,6 +541,19 @@ export function ComposerChatPanel({
 
   const busy = turnId !== null;
   const messages = progress?.messages ?? [];
+  /* How many changes the panel is holding a decision on, for the header's
+     status line. Only the *latest* proposal can be acted on (an older one's
+     Apply would silently revert everything decided since — the rule
+     `ComposerProposalCard`'s `isLast` already enforces), so an earlier pending
+     card is not something the user is being asked about. */
+  const pendingChanges = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const item = messages[i]!;
+      if (item.type !== 'proposal') continue;
+      return item.status === 'pending' ? item.changes.length : 0;
+    }
+    return 0;
+  }, [messages]);
   /* B4: read off the graph rather than hard-coded, so the opening screen says
      something about *this* flow. `steps` is the dependency because it changes
      identity on every node and every edge the canvas gains or loses — the two
@@ -567,10 +584,20 @@ export function ComposerChatPanel({
         </span>
         <div className="flex min-w-0 flex-1 flex-col justify-center overflow-hidden leading-tight">
           <span className="truncate text-sm font-extrabold text-ink">Composer</span>
+          {/* The subtitle is the panel's status line, in priority order: a turn
+              in flight, then a decision the panel is holding, then what it is
+              for. The middle one is the reason this is not a static tagline —
+              a proposal waiting behind a collapsed dock or a scrolled-away card
+              is the one state where the panel has something to say and the
+              header is the only part of it guaranteed to be on screen. */}
           {busy ? (
             <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-bold text-compose-ink">
               <span className="h-[5px] w-[5px] shrink-0 animate-pulse rounded-full bg-compose" />
               Working…
+            </span>
+          ) : pendingChanges > 0 ? (
+            <span className="truncate text-xs font-bold text-compose-ink">
+              {pendingChanges === 1 ? '1 change' : `${pendingChanges} changes`} waiting for you
             </span>
           ) : (
             <span className="truncate text-xs font-semibold text-ink-3">
@@ -578,17 +605,17 @@ export function ComposerChatPanel({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           {messages.length > 0 && (
             <button
               type="button"
-              title="New chat"
-              aria-label="New chat"
+              title="New conversation"
+              aria-label="New conversation"
               disabled={busy}
               onClick={resetConversation}
-              className="grid h-[34px] w-[34px] shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-surface-2 hover:text-ink disabled:pointer-events-none disabled:opacity-45"
+              className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-ink/[.07] hover:text-ink disabled:pointer-events-none disabled:opacity-45"
             >
-              <RotateCcw className="h-[17px] w-[17px]" />
+              <Plus className="h-[17px] w-[17px]" strokeWidth={2} />
             </button>
           )}
         </div>

@@ -4,7 +4,11 @@
  * ones; a base's documents and settings live on its own /knowledge/:id page.
  *
  * P11.1: rebuilt onto the shared listing primitives (IA11 — nothing here is
- * hand-rolled), and the create modal replaced by the source-first wizard.
+ * hand-rolled), and the create modal replaced by the source-first wizard. The
+ * wizard is `/knowledge/new` now rather than a box that unfolded above the stat
+ * strip, the toolbar, the tabs and the grid — source tiles sharing a scroll
+ * with the collection they add to, behind a primary that read "Cancel" while it
+ * was open, at no URL anyone could link to.
  *
  * **The stat strip carries current totals rather than windowed measurements,
  * and that is deliberate.** The benchmark asks every tile to name its window,
@@ -17,11 +21,10 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreVertical, Pin, Plus, X } from 'lucide-react';
+import { MoreVertical, Pin, Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { NewKnowledgeBaseWizard } from '../components/knowledge/NewKnowledgeBaseWizard';
 import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
@@ -86,7 +89,6 @@ export function KnowledgePage() {
     refetchInterval: (query) => knowledgeBasesRefetchInterval(query.state.data?.items),
   });
 
-  const [adding, setAdding] = useState(false);
   const [search, setSearch] = useState('');
   const [store, setStore] = useState('');
   const [sync, setSync] = useState('');
@@ -204,21 +206,13 @@ export function KnowledgePage() {
         docs="extend/filling-a-knowledge-base"
         actions={
           <Button
-            onClick={() => setAdding((open) => !open)}
-            icon={
-              adding ? (
-                <X className="h-4 w-4" aria-hidden />
-              ) : (
-                <Plus className="h-4 w-4" aria-hidden />
-              )
-            }
+            icon={<Plus className="h-4 w-4" aria-hidden />}
+            onClick={() => navigate('/knowledge/new')}
           >
-            {adding ? 'Cancel' : 'New knowledge base'}
+            New knowledge base
           </Button>
         }
       />
-
-      {adding && <NewKnowledgeBaseWizard onClose={() => setAdding(false)} />}
 
       <StatStrip className="mt-6">
         <StatTile
@@ -346,7 +340,7 @@ export function KnowledgePage() {
           title="No knowledge bases yet."
           detail="A knowledge base is a set of documents your agents can look things up in — a handbook, a docs site, a spreadsheet of past tickets."
           action={
-            <Button variant="secondary" onClick={() => setAdding(true)}>
+            <Button variant="secondary" onClick={() => navigate('/knowledge/new')}>
               Create your first knowledge base
             </Button>
           }

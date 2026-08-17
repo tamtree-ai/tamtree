@@ -19,6 +19,8 @@ import { RequireSession } from './lib/session';
 import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentNewPage } from './pages/AgentNewPage';
 import { AgentsPage } from './pages/AgentsPage';
+import { AssetDetailPage } from './pages/AssetDetailPage';
+import { AssetNewPage } from './pages/AssetNewPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { BudgetsPage } from './pages/BudgetsPage';
 import { CredentialEditPage } from './pages/CredentialEditPage';
@@ -32,6 +34,7 @@ import { FlowEditorPage } from './pages/FlowEditorPage';
 import { FlowsPage } from './pages/FlowsPage';
 import { LoginPage } from './pages/LoginPage';
 import { KnowledgeDetailPage } from './pages/KnowledgeDetailPage';
+import { KnowledgeNewPage } from './pages/KnowledgeNewPage';
 import { KnowledgePage } from './pages/KnowledgePage';
 import { McpServerDetailPage } from './pages/McpServerDetailPage';
 import { McpServerNewPage } from './pages/McpServerNewPage';
@@ -109,8 +112,13 @@ export function App() {
           <Route path="/guardrails" element={<Navigate to="/trust" replace />} />
           <Route path="/proposals" element={<ProposalsPage />} />
           <Route path="/knowledge" element={<KnowledgePage />} />
+          {/* Before `:id`, or `new` matches the detail route as an id. */}
+          <Route path="/knowledge/new" element={<KnowledgeNewPage />} />
           <Route path="/knowledge/:id" element={<KnowledgeDetailPage />} />
           <Route path="/assets" element={<AssetsPage />} />
+          {/* Before `:id`, or `new` matches the detail route as an id. */}
+          <Route path="/assets/new" element={<AssetNewPage />} />
+          <Route path="/assets/:id" element={<AssetDetailPage />} />
           <Route path="/memories" element={<MemoriesPage />} />
           <Route path="/evals" element={<EvalsPage />} />
           <Route path="/feedback" element={<FeedbackPage />} />

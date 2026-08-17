@@ -138,12 +138,19 @@ const EDITABLE_DETAIL_PAGES = [
      `StickyActionBar` (nothing saved to be dirty against), which `no-save-in-bar`
      reads as conforming, and it carries the `back:` header the same way. */
   'src/pages/AgentNewPage.tsx',
+  'src/pages/AssetDetailPage.tsx',
+  /* `/assets/new` — the upload page. The one create page here that is not
+     one-form-one-record: it makes an asset per file, so it has no
+     `StickyActionBar` either, which `no-save-in-bar` reads as conforming. */
+  'src/pages/AssetNewPage.tsx',
   /* `/credentials/:id/edit` and `/credentials/new` — the two `SlidePanel`s
      `CredentialsPage` used to open over itself, as the pages they should have
      been. The create page has no `StickyActionBar`, same as `/agents/new`. */
   'src/pages/CredentialEditPage.tsx',
   'src/pages/CredentialNewPage.tsx',
   'src/pages/KnowledgeDetailPage.tsx',
+  /* `/knowledge/new` — the create wizard, as the page it should have been. */
+  'src/pages/KnowledgeNewPage.tsx',
   'src/pages/McpServerDetailPage.tsx',
   /* `/tools/servers/new` — the connect form, before the server exists. */
   'src/pages/McpServerNewPage.tsx',
@@ -356,7 +363,6 @@ const ALLOW: Record<string, string[]> = {
   'raw-textarea': [
     'src/components/editor/InstructionsEditor.tsx',
     'src/components/fields/paramFields.tsx',
-    'src/components/knowledge/NewKnowledgeBaseWizard.tsx',
     'src/components/skills/SkillImportDialog.tsx',
     'src/editor/CodeGenSection.tsx',
     'src/editor/MemberInspector.tsx',

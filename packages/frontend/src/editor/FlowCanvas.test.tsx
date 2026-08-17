@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 import type { CanvasNode } from './convert';
-import { EditorSidePanel, FlowCanvas, isEditableTarget } from './FlowCanvas';
+import { EditorChatDock, EditorSidePanel, FlowCanvas, isEditableTarget } from './FlowCanvas';
 import { INSPECTOR_DRAWER_CLASS, INSPECTOR_WIDTH_CLASS } from './inspector-layout';
 import { applyRunEvent, newRunProgress, type RunProgress } from './run';
 import type { FlowDefinition } from './types';
@@ -85,27 +85,65 @@ function agentNode(): CanvasNode {
   };
 }
 
-function renderPanel(props: Partial<Parameters<typeof EditorSidePanel>[0]> = {}) {
+function withProviders(children: React.ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <ToastProvider>
-          <EditorSidePanel
-            showCrewChat={false}
-            flowId="flow-1"
-            selected={null}
-            selectedId={null}
-            upstreamNames={[]}
-            upstreamSteps={[]}
-            pinnedData={{}}
-            onParamChange={vi.fn()}
-            onCredentialChange={vi.fn()}
-            {...props}
-          />
-        </ToastProvider>
+        <ToastProvider>{children}</ToastProvider>
       </MemoryRouter>
     </QueryClientProvider>,
+  );
+}
+
+function renderPanel(props: Partial<Parameters<typeof EditorSidePanel>[0]> = {}) {
+  return withProviders(
+    <EditorSidePanel
+      showCrewChat={false}
+      flowId="flow-1"
+      selected={null}
+      selectedId={null}
+      upstreamNames={[]}
+      upstreamSteps={[]}
+      pinnedData={{}}
+      onParamChange={vi.fn()}
+      onCredentialChange={vi.fn()}
+      {...props}
+    />,
+  );
+}
+
+function renderDock(props: Partial<Parameters<typeof EditorChatDock>[0]> = {}) {
+  return withProviders(
+    <EditorChatDock showCrewChat={false} flowId="flow-1" selectedId={null} {...props} />,
+  );
+}
+
+/** E7: both edges at once, which is the only way to assert the thing the move
+ *  exists for — selecting a step opens the inspector *without* closing the
+ *  Composer you were typing into. */
+function renderBoth(props: Partial<Parameters<typeof EditorSidePanel>[0]> = {}) {
+  return withProviders(
+    <>
+      <EditorChatDock
+        showCrewChat={props.showCrewChat ?? false}
+        showComposer
+        flowId="flow-1"
+        selectedId={props.selectedId ?? null}
+      />
+      <EditorSidePanel
+        showCrewChat={false}
+        flowId="flow-1"
+        selected={null}
+        selectedId={null}
+        upstreamNames={[]}
+        upstreamSteps={[]}
+        pinnedData={{}}
+        onParamChange={vi.fn()}
+        onCredentialChange={vi.fn()}
+        {...props}
+      />
+    </>,
   );
 }
 
@@ -113,17 +151,215 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('EditorChatDock (E7 — the Composer on the left)', () => {
+  it('crew with no selection shows the chat panel', () => {
+    stubChatApi();
+    renderDock({ showCrewChat: true });
+    expect(screen.getByText('Test your crew')).toBeInTheDocument();
+  });
+
+  it('stays open through a selection — the whole point of the move', () => {
+    // Nothing on the right takes this cell any more, so nothing about a
+    // selection can hide it. The prop that used to do the hiding is gone.
+    stubChatApi();
+    renderDock({ showComposer: true, selectedId: 'agent_1' });
+
+    const dock = screen.getByTestId('editor-dock');
+    expect(dock.className).not.toContain('hidden');
+    expect(within(dock).getByText('Composer')).toBeInTheDocument();
+  });
+
+  it('renders nothing when it has no panel to hold', () => {
+    // A caller with neither chat panel gets no track, not an empty one.
+    renderDock({ showCrewChat: false, showComposer: false });
+    expect(screen.queryByTestId('editor-dock')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('editor-dock-rail')).not.toBeInTheDocument();
+  });
+
+  // -- T4.4: the collapsible dock ---------------------------------------------
+
+  it('collapses the dock to a strip without unmounting what is inside it', () => {
+    // The whole reason the collapse is CSS and not a conditional render: an
+    // in-flight composer turn's EventSource and transcript must survive
+    // someone asking for canvas room.
+    stubChatApi();
+    renderDock({ showCrewChat: true, dockOpen: false, onToggleDock: vi.fn() });
+
+    const dock = screen.getByTestId('editor-dock');
+    expect(dock).not.toHaveAttribute('data-open');
+    expect(dock.className).toContain('hidden');
+    // Still in the tree, just not shown.
+    expect(screen.getByText('Test your crew')).toBeInTheDocument();
+  });
+
+  it('offers a way back in from the collapsed strip', () => {
+    stubChatApi();
+    const onToggleDock = vi.fn();
+    renderDock({ showCrewChat: true, dockOpen: false, onToggleDock });
+
+    // Exactly one handle: the open panel's is hidden with the panel, so the
+    // only reachable one is the strip's.
+    const handles = screen
+      .getAllByTestId('dock-handle')
+      .filter((handle) => handle.closest('.hidden') === null);
+    expect(handles).toHaveLength(1);
+    expect(handles[0]).toHaveAttribute('aria-expanded', 'false');
+    // Same top edge as the floating run pill (`FLOAT_TOP_CLASS`).
+    expect(handles[0].parentElement?.className).toContain('pt-3');
+    fireEvent.click(handles[0]);
+    expect(onToggleDock).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the Composer badge on the collapsed strip for a pipeline', () => {
+    stubChatApi();
+    renderDock({ showComposer: true, dockOpen: false, onToggleDock: vi.fn() });
+
+    const handle = screen
+      .getAllByTestId('dock-handle')
+      .find((el) => el.closest('.hidden') === null);
+    expect(handle).toHaveAttribute('data-brand', 'composer');
+    expect(screen.getByText('Show the Composer')).toBeInTheDocument();
+  });
+
+  it('names the collapsed rail, and says nothing about a turn that is not running', () => {
+    // B5: at 40px the badge was anonymous chrome. The dot is `invisible`
+    // rather than absent so the label does not shift down when a turn starts.
+    stubChatApi();
+    renderDock({ showComposer: true, dockOpen: false, onToggleDock: vi.fn() });
+
+    expect(screen.getByTestId('editor-dock-rail')).toHaveTextContent('Composer');
+    expect(screen.getByTestId('rail-turn-dot').className).toContain('invisible');
+  });
+
+  it('pulses on the collapsed rail while a turn is in flight', () => {
+    // The state B5 exists for: you start a turn, collapse the dock for room,
+    // and the only thing left that can tell you it is still working is 52px
+    // wide.
+    stubChatApi();
+    renderDock({
+      showComposer: true,
+      dockOpen: false,
+      onToggleDock: vi.fn(),
+      composerBusy: true,
+    });
+
+    expect(screen.getByTestId('editor-dock-rail')).toHaveTextContent('Working…');
+    const dot = screen.getByTestId('rail-turn-dot');
+    expect(dot.className).toContain('animate-pulse');
+    expect(dot.className).not.toContain('invisible');
+  });
+
+  it('hangs the collapse handle off the dock’s right edge, over the canvas', () => {
+    // E7 flipped the side. On the left dock a handle still translated *left*
+    // would sit outside the window.
+    stubChatApi();
+    renderDock({ showCrewChat: true, dockOpen: true, onToggleDock: vi.fn() });
+
+    const dock = screen.getByTestId('editor-dock');
+    expect(dock).toHaveAttribute('data-open', 'true');
+    expect(dock.className).not.toContain('hidden');
+    const handle = screen.getByTestId('dock-handle');
+    expect(handle).toHaveAttribute('aria-expanded', 'true');
+    expect(handle.className).toContain('top-16');
+    expect(handle.className).toContain('translate-x-full');
+    expect(handle.className).not.toContain('-translate-x-full');
+  });
+
+  it('grows no collapse control for a caller that has no collapse to offer', () => {
+    // Tests and non-canvas callers pass neither prop; a handle that toggles
+    // nothing is worse than no handle.
+    stubChatApi();
+    renderDock({ showCrewChat: true });
+    expect(screen.queryByTestId('dock-handle')).not.toBeInTheDocument();
+  });
+
+  it('crew shows a Build | Test tab strip, Build first (P5.1)', () => {
+    stubChatApi();
+    renderDock({ showCrewChat: true, showComposer: true });
+
+    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'false');
+    // Composing is the default, but the crew chat is mounted behind it.
+    expect(screen.getByText('Composer').closest('div.hidden')).toBeNull();
+    expect(screen.getByText('Test your crew').closest('div.hidden')).not.toBeNull();
+  });
+
+  it('a tab switch hides a panel, never unmounts it (P5.3)', async () => {
+    stubChatApi();
+    renderDock({ showCrewChat: true, showComposer: true });
+
+    // A half-typed message on each side stands in for everything a remount
+    // would cost: the transcript, the draft, an in-flight turn's EventSource.
+    const composerInput = await screen.findByPlaceholderText('Describe a change…');
+    fireEvent.change(composerInput, { target: { value: 'add a researcher' } });
+    const crewInput = screen.getByPlaceholderText('Send a message…');
+    fireEvent.change(crewInput, { target: { value: 'hello crew' } });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Test' }));
+    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Test your crew').closest('div.hidden')).toBeNull();
+    expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Build' }));
+    // The same DOM nodes, still holding their values — neither panel was torn
+    // down and rebuilt.
+    expect(screen.getByPlaceholderText('Describe a change…')).toBe(composerInput);
+    expect(composerInput).toHaveValue('add a researcher');
+    expect(screen.getByPlaceholderText('Send a message…')).toBe(crewInput);
+    expect(crewInput).toHaveValue('hello crew');
+  });
+
+  it('the header "Test chat" control reaches the Test tab, not a hidden input', () => {
+    stubChatApi();
+    const { rerender } = renderDock({
+      showCrewChat: true,
+      showComposer: true,
+      chatFocusSignal: 0,
+    });
+    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
+
+    // The page bumps the counter to focus the crew chat input; focusing one
+    // inside a hidden tab would look like a dead button, so the strip follows.
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorChatDock
+              showCrewChat
+              showComposer
+              flowId="flow-1"
+              chatFocusSignal={1}
+              selectedId={null}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('pipeline has no tab strip — the Composer owns the dock alone', () => {
+    stubChatApi();
+    renderDock({ showCrewChat: false, showComposer: true });
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+    expect(screen.queryByText('Test your crew')).not.toBeInTheDocument();
+  });
+});
+
 describe('EditorSidePanel', () => {
-  it('crew with no selection shows the chat panel, not the inspector', () => {
+  it('crew with no selection shows nothing in the right cell', () => {
+    // E7: the cell is not reserved any more, so with nothing selected the
+    // canvas runs to the right edge of the editor. The chat that used to fill
+    // it is `EditorChatDock`, on the other side.
     stubChatApi();
     renderPanel({ showCrewChat: true, selected: null, selectedId: null });
 
-    expect(screen.getByText('Test your crew')).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Agent' })).not.toBeInTheDocument();
     expect(screen.queryByText(/select a step to configure/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('inspector-panel')).not.toBeInTheDocument();
   });
 
-  it('crew with an Agent node selected shows the inspector and hides the chat', () => {
+  it('crew with an Agent node selected shows the inspector', () => {
     stubChatApi();
     renderPanel({
       showCrewChat: true,
@@ -133,16 +369,26 @@ describe('EditorSidePanel', () => {
 
     // The agent_reference picker (label "Agent") is reachable now.
     expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
-    // The chat stays mounted but hidden so its conversation isn't reset.
-    const chat = screen.getByText('Test your crew').closest('div.hidden');
-    expect(chat).not.toBeNull();
   });
 
-  it('a configFacet takes the cell and hides the chat, not the whole screen (issues-manual #4)', async () => {
+  it('opens the inspector without closing the Composer (E7)', () => {
+    // The defect the move exists for. On the shared right cell, selecting the
+    // step you wanted to describe was what closed the panel you were
+    // describing it in — so "aim a context chip at this step, then read its
+    // fields while you type" was unreachable.
+    stubChatApi();
+    renderBoth({ selected: agentNode(), selectedId: 'agent_1' });
+
+    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
+    const dock = screen.getByTestId('editor-dock');
+    expect(dock.className).not.toContain('hidden');
+    expect(within(dock).getByText('Composer')).toBeInTheDocument();
+  });
+
+  it('a configFacet takes the cell, not the whole screen (issues-manual #4)', async () => {
     // AgentConfigDrawer used to be a `SlidePanel` — a `fixed inset-0` overlay
-    // that covered the crew's test-chat panel entirely. It now shares the
-    // panel cell the same way the node inspector does: mounted-hidden, not
-    // covered.
+    // that covered the crew's test-chat panel entirely. It is a plain occupant
+    // of the right cell now, and the chat it used to cover is on the far side.
     stubChatApi((url) =>
       url.endsWith('/api/agents/agent_1')
         ? Promise.resolve(
@@ -184,169 +430,14 @@ describe('EditorSidePanel', () => {
     });
 
     expect(await screen.findByText('Support Lead')).toBeInTheDocument();
-    // Mounted-hidden, exactly like a selected node hides it — never a fixed
-    // overlay sitting on top of it.
-    expect(screen.getByText('Test your crew').closest('div.hidden')).not.toBeNull();
     expect(container.querySelector('.fixed.inset-0')).toBeNull();
   });
 
-  // -- T4.4: the collapsible dock ---------------------------------------------
-
-  it('collapses the dock to a strip without unmounting what is inside it', () => {
-    // The whole reason the collapse is CSS and not a conditional render: an
-    // in-flight composer turn's EventSource and transcript must survive
-    // someone asking for canvas room, exactly as they survive a node click.
-    stubChatApi();
-    renderPanel({ showCrewChat: true, dockOpen: false, onToggleDock: vi.fn() });
-
-    const dock = screen.getByTestId('editor-dock');
-    expect(dock).not.toHaveAttribute('data-open');
-    expect(dock.className).toContain('hidden');
-    // Still in the tree, just not shown.
-    expect(screen.getByText('Test your crew')).toBeInTheDocument();
-  });
-
-  it('offers a way back in from the collapsed strip', () => {
-    stubChatApi();
-    const onToggleDock = vi.fn();
-    renderPanel({ showCrewChat: true, dockOpen: false, onToggleDock });
-
-    // Exactly one handle: the open panel's is hidden with the panel, so the
-    // only reachable one is the strip's.
-    const handles = screen
-      .getAllByTestId('dock-handle')
-      .filter((handle) => handle.closest('.hidden') === null);
-    expect(handles).toHaveLength(1);
-    expect(handles[0]).toHaveAttribute('aria-expanded', 'false');
-    // Same top edge as the floating run pill (`FLOAT_TOP_CLASS`).
-    expect(handles[0].parentElement?.className).toContain('pt-3');
-    fireEvent.click(handles[0]);
-    expect(onToggleDock).toHaveBeenCalledTimes(1);
-  });
-
-  it('shows the Composer badge on the collapsed strip for a pipeline', () => {
-    stubChatApi();
-    renderPanel({ showComposer: true, dockOpen: false, onToggleDock: vi.fn() });
-
-    const handle = screen
-      .getAllByTestId('dock-handle')
-      .find((el) => el.closest('.hidden') === null);
-    expect(handle).toHaveAttribute('data-brand', 'composer');
-    expect(screen.getByText('Show the Composer')).toBeInTheDocument();
-  });
-
-  it('names the collapsed rail, and says nothing about a turn that is not running', () => {
-    // B5: at 40px the badge was anonymous chrome. The dot is `invisible`
-    // rather than absent so the label does not shift down when a turn starts.
-    stubChatApi();
-    renderPanel({ showComposer: true, dockOpen: false, onToggleDock: vi.fn() });
-
-    expect(screen.getByTestId('editor-dock-rail')).toHaveTextContent('Composer');
-    expect(screen.getByTestId('rail-turn-dot').className).toContain('invisible');
-  });
-
-  it('pulses on the collapsed rail while a turn is in flight', () => {
-    // The state B5 exists for: you start a turn, collapse the dock for room,
-    // and the only thing left that can tell you it is still working is 52px
-    // wide.
-    stubChatApi();
-    renderPanel({
-      showComposer: true,
-      dockOpen: false,
-      onToggleDock: vi.fn(),
-      composerBusy: true,
-    });
-
-    expect(screen.getByTestId('editor-dock-rail')).toHaveTextContent('Working…');
-    const dot = screen.getByTestId('rail-turn-dot');
-    expect(dot.className).toContain('animate-pulse');
-    expect(dot.className).not.toContain('invisible');
-  });
-
-  it('shows the panel and its collapse handle when the dock is open', () => {
-    stubChatApi();
-    renderPanel({ showCrewChat: true, dockOpen: true, onToggleDock: vi.fn() });
-
-    const dock = screen.getByTestId('editor-dock');
-    expect(dock).toHaveAttribute('data-open', 'true');
-    expect(dock.className).not.toContain('hidden');
-    expect(screen.getByTestId('dock-handle')).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('dock-handle').className).toContain('top-16');
-    expect(screen.getByTestId('dock-handle').className).toContain('-translate-x-full');
-  });
-
-  it('grows no collapse control for a caller that has no collapse to offer', () => {
-    // Tests and non-canvas callers pass neither prop; a handle that toggles
-    // nothing is worse than no handle.
-    stubChatApi();
-    renderPanel({ showCrewChat: true });
-    expect(screen.queryByTestId('dock-handle')).not.toBeInTheDocument();
-  });
-
-  it('keeps the strip out of the way of the occupants that need the room', () => {
-    // A member inspector or an agent config facet pre-empts the cell. Showing
-    // the collapsed rail instead would leave the author with no way to edit
-    // either.
-    stubChatApi();
-    renderPanel({
-      showCrewChat: true,
-      dockOpen: false,
-      onToggleDock: vi.fn(),
-      selectedMember: {
-        id: 'member:agent_1:0',
-        type: 'member',
-        position: { x: 0, y: 0 },
-        data: {
-          member: {
-            id: 'member:agent_1:0',
-            agentNodeId: 'agent_1',
-            index: 0,
-            position: { x: 0, y: 0 },
-            name: 'Researcher',
-            description: 'finds sources',
-            toolCount: 0,
-            skillCount: 0,
-            member: { name: 'Researcher', description: 'finds sources' },
-          },
-        },
-      },
-    });
-    // The strip is not rendered at all, and the open panel's own handle rides
-    // its mounted-hidden wrapper — so nothing reachable offers to expand a dock
-    // that is not holding the cell.
-    expect(
-      screen.queryAllByTestId('dock-handle').filter((h) => h.closest('.hidden') === null),
-    ).toHaveLength(0);
-    // ...and the chat cell it would have expanded is the hidden one, so the
-    // member inspector has the column to itself.
-    expect(screen.getByTestId('editor-dock').className).toContain('hidden');
-  });
-
-  it('pipeline without the composer shows the inspector empty state', () => {
+  it('shows no inspector placeholder at all (E7)', () => {
+    // There is no "select a step to configure" any more. It existed to keep a
+    // reserved cell from sitting visibly empty; the cell is not reserved.
     renderPanel({ showCrewChat: false, selected: null, selectedId: null });
-    expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
-    expect(screen.queryByText('Test your crew')).not.toBeInTheDocument();
-  });
-
-  it('pipeline with the composer replaces that placeholder (§20.3)', () => {
-    stubChatApi();
-    renderPanel({ showCrewChat: false, showComposer: true, selected: null, selectedId: null });
-    expect(screen.getByText('Composer')).toBeInTheDocument();
     expect(screen.queryByText(/select a step to configure/i)).not.toBeInTheDocument();
-  });
-
-  it('pipeline keeps the composer mounted-hidden while a node is selected', () => {
-    stubChatApi();
-    renderPanel({
-      showCrewChat: false,
-      showComposer: true,
-      selected: agentNode(),
-      selectedId: 'agent_1',
-    });
-    // The inspector takes the cell, but the composer stays in the tree so an
-    // in-flight turn's EventSource and transcript survive the selection.
-    expect(screen.getByRole('combobox', { name: 'Agent' })).toBeInTheDocument();
-    expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
   });
 
   /* The step panel floats over the canvas at its own width — the canvas runs
@@ -358,7 +449,6 @@ describe('EditorSidePanel', () => {
     stubChatApi();
     renderPanel({
       showCrewChat: false,
-      showComposer: true,
       selected: agentNode(),
       selectedId: 'agent_1',
     });
@@ -378,7 +468,6 @@ describe('EditorSidePanel', () => {
     stubChatApi();
     renderPanel({
       showCrewChat: false,
-      showComposer: true,
       selected: agentNode(),
       selectedId: 'agent_1',
     });
@@ -398,7 +487,6 @@ describe('EditorSidePanel', () => {
     const onPanelOpenChange = vi.fn();
     renderPanel({
       showCrewChat: false,
-      showComposer: true,
       selected: agentNode(),
       selectedId: 'agent_1',
       onPanelOpenChange,
@@ -422,7 +510,6 @@ describe('EditorSidePanel', () => {
     stubChatApi();
     renderPanel({
       showCrewChat: false,
-      showComposer: true,
       selected: agentNode(),
       selectedId: 'agent_1',
     });
@@ -443,7 +530,6 @@ describe('EditorSidePanel', () => {
     stubChatApi();
     renderPanel({
       showCrewChat: false,
-      showComposer: true,
       selected: agentNode(),
       selectedId: 'agent_1',
     });
@@ -488,7 +574,6 @@ describe('EditorSidePanel', () => {
       stubChatApi();
       renderPanel({
         showCrewChat: false,
-        showComposer: true,
         selected: agentNode(),
         selectedId: 'agent_1',
         onInspectorWidthChange,
@@ -567,7 +652,6 @@ describe('EditorSidePanel', () => {
     const node = agentNode();
     const { rerender } = renderPanel({
       showCrewChat: false,
-      showComposer: true,
       selected: node,
       selectedId: 'agent_1',
       reopenSignal: 0,
@@ -583,7 +667,6 @@ describe('EditorSidePanel', () => {
           <ToastProvider>
             <EditorSidePanel
               showCrewChat={false}
-              showComposer
               flowId="flow-1"
               selected={node}
               selectedId="agent_1"
@@ -602,17 +685,10 @@ describe('EditorSidePanel', () => {
     expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
   });
 
-  it('the "select a step" placeholder is the plain inspector, not the step panel', () => {
-    renderPanel({ showCrewChat: false, selected: null, selectedId: null });
-    expect(screen.getByText(/select a step to configure/i)).toBeInTheDocument();
-    expect(screen.queryByTestId('inspector-panel')).not.toBeInTheDocument();
-  });
-
   it('holds param edits while a composer turn is in flight', () => {
     stubChatApi();
     const { container } = renderPanel({
       showCrewChat: false,
-      showComposer: true,
       selected: agentNode(),
       selectedId: 'agent_1',
       composerBusy: true,
@@ -628,7 +704,6 @@ describe('EditorSidePanel', () => {
     stubChatApi();
     renderPanel({
       showCrewChat: true,
-      showComposer: true,
       selected: null,
       selectedId: 'member:agent_1:0',
       selectedMember: {
@@ -658,84 +733,6 @@ describe('EditorSidePanel', () => {
     expect(screen.getByLabelText('Member name').closest('[inert]')).not.toBeNull();
   });
 
-  it('crew shows a Build | Test tab strip, Build first (P5.1)', () => {
-    stubChatApi();
-    renderPanel({ showCrewChat: true, showComposer: true, selected: null, selectedId: null });
-
-    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'false');
-    // Composing is the default, but the crew chat is mounted behind it.
-    expect(screen.getByText('Composer').closest('div.hidden')).toBeNull();
-    expect(screen.getByText('Test your crew').closest('div.hidden')).not.toBeNull();
-  });
-
-  it('a tab switch hides a panel, never unmounts it (P5.3)', async () => {
-    stubChatApi();
-    renderPanel({ showCrewChat: true, showComposer: true, selected: null, selectedId: null });
-
-    // A half-typed message on each side stands in for everything a remount
-    // would cost: the transcript, the draft, an in-flight turn's EventSource.
-    const composerInput = await screen.findByPlaceholderText('Describe a change…');
-    fireEvent.change(composerInput, { target: { value: 'add a researcher' } });
-    const crewInput = screen.getByPlaceholderText('Send a message…');
-    fireEvent.change(crewInput, { target: { value: 'hello crew' } });
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Test' }));
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('Test your crew').closest('div.hidden')).toBeNull();
-    expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull();
-
-    fireEvent.click(screen.getByRole('tab', { name: 'Build' }));
-    // The same DOM nodes, still holding their values — neither panel was torn
-    // down and rebuilt.
-    expect(screen.getByPlaceholderText('Describe a change…')).toBe(composerInput);
-    expect(composerInput).toHaveValue('add a researcher');
-    expect(screen.getByPlaceholderText('Send a message…')).toBe(crewInput);
-    expect(crewInput).toHaveValue('hello crew');
-  });
-
-  it('the header "Test chat" control reaches the Test tab, not a hidden input', () => {
-    stubChatApi();
-    const { rerender } = renderPanel({
-      showCrewChat: true,
-      showComposer: true,
-      chatFocusSignal: 0,
-    });
-    expect(screen.getByRole('tab', { name: 'Build' })).toHaveAttribute('aria-selected', 'true');
-
-    // The page bumps the counter to focus the crew chat input; focusing one
-    // inside a hidden tab would look like a dead button, so the strip follows.
-    rerender(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MemoryRouter>
-          <ToastProvider>
-            <EditorSidePanel
-              showCrewChat
-              showComposer
-              flowId="flow-1"
-              chatFocusSignal={1}
-              selected={null}
-              selectedId={null}
-              upstreamNames={[]}
-              upstreamSteps={[]}
-              pinnedData={{}}
-              onParamChange={vi.fn()}
-              onCredentialChange={vi.fn()}
-            />
-          </ToastProvider>
-        </MemoryRouter>
-      </QueryClientProvider>,
-    );
-    expect(screen.getByRole('tab', { name: 'Test' })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('pipeline has no tab strip — the Composer owns the cell alone', () => {
-    stubChatApi();
-    renderPanel({ showCrewChat: false, showComposer: true, selected: null, selectedId: null });
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
-    expect(screen.queryByText('Test your crew')).not.toBeInTheDocument();
-  });
-
   it('crew selection offers no "run from here" affordance', () => {
     stubChatApi();
     renderPanel({
@@ -747,7 +744,7 @@ describe('EditorSidePanel', () => {
     expect(screen.queryByText(/run from here/i)).not.toBeInTheDocument();
   });
 
-  it('a selected member shows the member inspector and keeps the chat mounted (Task 2.2)', () => {
+  it('a selected member shows the member inspector (Task 2.2)', () => {
     stubChatApi();
     const onMemberInput = vi.fn();
     renderPanel({
@@ -781,10 +778,8 @@ describe('EditorSidePanel', () => {
     fireEvent.change(nameField, { target: { value: 'Analyst' } });
     expect(onMemberInput).toHaveBeenCalledWith({ name: 'Analyst' });
 
-    // Chat is still mounted, just hidden — its conversation isn't reset.
-    expect(screen.getByText('Test your crew').closest('div.hidden')).not.toBeNull();
     // The node inspector is pre-empted by the member inspector.
-    expect(screen.queryByText(/select a step to configure/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('inspector-panel')).not.toBeInTheDocument();
   });
 });
 
@@ -1377,11 +1372,13 @@ describe('the Composer on the canvas (§20.3)', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /set_1 needs a value/ }));
 
-    // Selecting swaps the third column from the Composer to that step's params
-    // — the Composer stays mounted-hidden so an in-flight turn survives.
-    await waitFor(() =>
-      expect(screen.getByText('Composer').closest('div.hidden')).not.toBeNull(),
-    );
+    // E7: the open item lands the user on that step's params *beside* the
+    // Composer that raised it. It used to close the Composer to make room —
+    // which meant the panel that told you what to fix was gone by the time you
+    // could fix it.
+    await waitFor(() => expect(screen.getByTestId('inspector-panel')).toBeInTheDocument());
+    expect(screen.getByTestId('editor-dock').className).not.toContain('hidden');
+    expect(screen.getByText('Composer')).toBeInTheDocument();
   });
 
   /* P5.1: the same panel, reached through the crew editor's Build tab. The

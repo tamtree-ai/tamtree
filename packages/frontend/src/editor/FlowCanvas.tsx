@@ -27,8 +27,8 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
-  PanelRightClose,
-  PanelRightOpen,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Redo2,
   Repeat2,
@@ -158,6 +158,8 @@ import {
   INSPECTOR_DRAWER_CLASS,
   INSPECTOR_WIDTH_CLASS,
   clampInspectorWidth,
+  editorGridColumns,
+  hasRightDock,
   inspectorWidthFromDrag,
   inspectorWidthPx,
   isStepInspector,
@@ -302,6 +304,70 @@ function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
    already imported it from here keep one name for it. */
 export { isEditableTarget };
 
+/**
+ * E7 — the Composer's own dock, down the **left** edge of the editor.
+ *
+ * Split out of `EditorSidePanel` rather than left in it with a different class
+ * name: the two are now on opposite edges of the grid and are simultaneously
+ * visible, so they are two components, and the DOM has to say so. A grid `order`
+ * would have moved the pixels while leaving the Composer *after* the canvas for
+ * tab order and for a screen reader — the left-hand panel read last.
+ */
+export interface EditorChatDockProps {
+  /** Crew editor: the dock carries a **Build | Test** tab strip, Test being the
+   *  crew chat. A pipeline has only the Composer and no strip. */
+  showCrewChat: boolean;
+  /** §20.3: the Composer holds the dock. Off by default so non-canvas callers
+   *  (and the crew-chat-only tests) get the Test panel alone. */
+  showComposer?: boolean;
+  flowType?: FlowDefinition['flow_type'];
+  /** Persisted flow id — crew chat threads are keyed on this. */
+  flowId: string;
+  /** Bumped by the header's "Test chat" control to focus the chat input. */
+  chatFocusSignal?: number;
+  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
+   *  "Draft" — 0 or undefined means never published. */
+  publishedVersion?: number;
+  /** The selected node's id — the Composer's default context chip (B3). */
+  selectedId: string | null;
+  /** B3: every step, named — the Composer's context chips and its picker. */
+  contextSteps?: ContextStep[];
+  /** The live canvas draft, read at send time — see `ComposerChatPanelProps`. */
+  getDraft?: () => FlowDefinition | null;
+  /** Apply a composed definition as one undo step. */
+  onComposerApply?: (definition: FlowDefinition) => void;
+  /** B1: hold a turn's product as a proposal, decide on it, drop it. The
+   *  canvas owns the pending definition (it is what draws the ghosts); the
+   *  panel owns the record of what was decided. */
+  onComposerPropose?: (definition: FlowDefinition) => void;
+  onComposerApplyProposal?: (definition: FlowDefinition) => void;
+  onComposerDiscardProposal?: () => void;
+  /** B2: a change row hovered, and a change row clicked. */
+  onComposerHighlight?: (nodeIds: readonly string[] | null) => void;
+  onComposerGoToChange?: (nodeIds: readonly string[], ghost: boolean) => void;
+  /** A node type's display name, so a change row can say "HTTP Request" rather
+   *  than `tamtree.http_request`. */
+  typeName?: (type: string) => string | undefined;
+  /** Raised while a composer turn is in flight; carries the turn's stop handle
+   *  so the canvas overlay can offer ⏹ Stop as well as the panel footer. */
+  onComposerTurnActive?: (active: boolean, stop?: () => void) => void;
+  /** A turn is in flight — the rail's pulsing dot reads this. */
+  composerBusy?: boolean;
+  /** Select a step from an open item the composer raised about it (§4). */
+  onComposerSelectNode?: (nodeId: string) => void;
+  /** The canvas's own history stack — offered on the Composer's build card so
+   *  "one undo away" is a button, not just ⌘Z. Same guard as the toolbar's
+   *  Undo: a no-op while a turn is in flight or the stack is empty. */
+  onComposerUndo?: () => void;
+  composerCanUndo?: boolean;
+  /** T4.4: whether the dock holds its full column or B5's 52px rail. The panels
+   *  inside stay **mounted either way** — an in-flight composer turn or a crew
+   *  chat SSE stream must survive a collapse. Undefined means always open, for
+   *  the tests and non-canvas callers that have no collapse control. */
+  dockOpen?: boolean;
+  onToggleDock?: () => void;
+}
+
 export interface EditorSidePanelProps {
   /** C3: where a full-editor overlay owned by the inspector mounts. The code
    *  workspace is the first of these — it belongs to `ParamPanel`, which holds
@@ -314,49 +380,17 @@ export interface EditorSidePanelProps {
   /** C6: the selected step's inbound edges, by input port — what a Merge's
    *  Inputs card names. Derived on the canvas because the panel has no edges. */
   inboundSources?: InboundSource[];
-  /** Crew editor: chat panel is the default third column (deselected). */
+  /** Crew editor. Not a cell occupant any more (E7 moved the chat dock to the
+   *  left edge) — it is still what suppresses the inspector's **Run from here**,
+   *  which a crew has no per-step run for. */
   showCrewChat: boolean;
-  /** §20.3: the Composer takes the third column — the cell the pipeline's
-   *  "select a step" placeholder used to fill, and on a crew the **Build** half
-   *  of a Build | Test tab strip over the crew chat. Off by default so
-   *  non-canvas callers keep the old placeholder. */
-  showComposer?: boolean;
-  flowType?: FlowDefinition['flow_type'];
-  /** The live canvas draft, read at send time — see `ComposerChatPanelProps`. */
-  getDraft?: () => FlowDefinition | null;
-  /** Apply a composed definition as one undo step. */
-  onComposerApply?: (definition: FlowDefinition) => void;
-  /** B1: hold a turn's product as a proposal, decide on it, drop it. The
-   *  canvas owns the pending definition (it is what draws the ghosts); the
-   *  panel owns the record of what was decided. */
-  onComposerPropose?: (definition: FlowDefinition) => void;
-  onComposerApplyProposal?: (definition: FlowDefinition) => void;
-  onComposerDiscardProposal?: () => void;
   /** B2: the pending proposal's before/after for the selected step, when it
    *  has one — the inspector prints it above the fields it is about. */
   proposedEdit?: NodeEdit;
-  /** B2: a change row hovered, and a change row clicked. */
-  onComposerHighlight?: (nodeIds: readonly string[] | null) => void;
-  onComposerGoToChange?: (nodeIds: readonly string[], ghost: boolean) => void;
-  /** A node type's display name, so a change row can say "HTTP Request" rather
-   *  than `tamtree.http_request`. */
-  typeName?: (type: string) => string | undefined;
-  /** Raised while a composer turn is in flight; carries the turn's stop handle
-   *  so the canvas overlay can offer ⏹ Stop as well as the panel footer. */
-  onComposerTurnActive?: (active: boolean, stop?: () => void) => void;
   /** Soft freeze: hold the user's param edits while a turn is in flight. */
   composerBusy?: boolean;
-  /** Select a step from an open item the composer raised about it (§4). */
-  onComposerSelectNode?: (nodeId: string) => void;
-  /** The canvas's own history stack — offered on the Composer's build card so
-   *  "one undo away" is a button, not just ⌘Z. Same guard as the toolbar's
-   *  Undo: a no-op while a turn is in flight or the stack is empty. */
-  onComposerUndo?: () => void;
-  composerCanUndo?: boolean;
-  /** Persisted flow id — crew chat threads are keyed on this. */
+  /** Persisted flow id. */
   flowId: string;
-  /** Bumped by the header's "Test chat" control to focus the chat input. */
-  chatFocusSignal?: number;
   /** The selected node, or null when nothing is selected. */
   selected: CanvasNode | null;
   selectedId: string | null;
@@ -395,10 +429,6 @@ export interface EditorSidePanelProps {
   runPending?: boolean;
   /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
   stepOrderIds?: string[];
-  /** B3: the same steps, named — the Composer's context chips and its picker.
-   *  Derived from `stepOrderIds`, so the picker and the inspector's nav cannot
-   *  disagree about what comes after what. */
-  contextSteps?: ContextStep[];
   /** C8: select another step from the inspector's nav. */
   onSelectStep?: (id: string) => void;
   /** C8: the step a run is executing, when it is not the selected one. */
@@ -424,9 +454,6 @@ export interface EditorSidePanelProps {
   onRenameNode?: (nextId: string) => void;
   /** Every id currently in the graph — what a rename is checked against. */
   nodeIds?: string[];
-  /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
-   *  "Draft" — 0 or undefined means never published. */
-  publishedVersion?: number;
   /** T1.1: bumped when a step is clicked on the canvas, including one that is
    *  already selected. Re-opens the step panel after it has been closed
    *  — clicking the lit tile is the way back in, and re-clicking the same step
@@ -447,13 +474,6 @@ export interface EditorSidePanelProps {
    *  Everything visual comes back through that property, so the panel's own box
    *  still measures itself in `INSPECTOR_WIDTH_CLASS` and never in state. */
   onInspectorWidthChange?: (width: number | null) => void;
-  /** T4.4: whether the dock holds its full column or is a 40px strip. The
-   *  panels inside stay **mounted either way** — an in-flight composer turn or
-   *  a crew-chat SSE stream must survive a collapse, which is the same reason
-   *  selecting a node does not unmount them. Undefined means always open, for
-   *  the tests and non-canvas callers that have no collapse control. */
-  dockOpen?: boolean;
-  onToggleDock?: () => void;
 }
 
 /** `--motion-duration-short`, which is what the drawer's keyframe and its
@@ -473,15 +493,17 @@ const DRAWER_PAN = { duration: DRAWER_MS, ease: EASE_STANDARD } as const;
 /**
  * T4.4 — the dock's collapse/expand control, on the panel's own edge.
  *
- * The right column used to be reserved whether or not anything wanted it: 320px
- * of composer (380 on a crew) held open while the author dragged steps around.
+ * The column used to be reserved whether or not anything wanted it: 320px of
+ * composer (380 on a crew) held open while the author dragged steps around.
  * This gives it back on demand, and the *panel stays mounted* behind the
  * collapse — an in-flight composer turn or a crew-chat stream must not be
  * killed by someone asking for room.
  *
  * One control in two positions rather than two controls. Collapsed, the strip
  * badge shares the run pill's top edge (`pt-3`). Open, the handle hangs off the
- * panel's left edge below the floating run rail (`top-16`).
+ * dock's **right** edge below the floating run rail (`top-16`) — E7 put the
+ * dock on the left, and a handle that stayed on the left would be a control for
+ * closing the panel sitting outside the window.
  * Both are ≥44px on a coarse pointer (phase-1's touch baseline) and neither
  * is a hover-only reveal, because a control you cannot find on a tablet is a
  * column you can never get back.
@@ -517,7 +539,7 @@ function DockHandle({
     );
   }
 
-  const Icon = open ? PanelRightClose : PanelRightOpen;
+  const Icon = open ? PanelLeftClose : PanelLeftOpen;
   return (
     <button
       type="button"
@@ -529,11 +551,11 @@ function DockHandle({
         'z-30 flex items-center justify-center rounded-md border border-line-2 bg-surface text-ink-3 shadow-sm',
         'hover:border-brand hover:text-brand-ink pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]',
         open
-          ? // Hangs entirely over the canvas, flush with the panel's left edge.
-            // `-left-3` on a 28px control left 16px sitting on the Composer
-            // lede ("Describe…"). `-translate-x-full` keeps the whole button
+          ? // Hangs entirely over the canvas, flush with the dock's right edge.
+            // `-right-3` on a 28px control left 16px sitting on the Composer
+            // lede ("Describe…"). `translate-x-full` keeps the whole button
             // out of the panel at both the 28px and the 44px coarse sizes.
-            'absolute left-0 top-16 h-7 w-7 -translate-x-full'
+            'absolute right-0 top-16 h-7 w-7 translate-x-full'
           : 'h-8 w-8',
       )}
     >
@@ -643,31 +665,30 @@ function useInspectorWidth(onChange?: (width: number | null) => void) {
 }
 
 /**
- * The editor's third column. Pipelines always show the node inspector
- * (`ParamPanel`). Crews show the inspector while a node is selected and the
- * chat panels otherwise — those stay mounted (hidden via CSS) so selecting a
- * node never resets their conversation/SSE state (see CrewChatPanel). Exactly
- * one child occupies the grid cell at a time. Extracted so the gating is unit
- * testable without mounting React Flow.
+ * E7 — the editor's **first** column: the Composer, and on a crew the
+ * **Build | Test** tab strip that puts the crew chat behind it.
  *
- * On a crew the cell is split by a **Build | Test** tab strip — Build composes
- * the crew, Test exercises it. Both panels stay mounted for the same reason
- * selection does not unmount them: a tab switch mid-turn must not drop an
- * in-flight SSE stream on either side.
+ * It used to be the third column, taking turns with the node inspector for one
+ * cell on the right. Turn-taking was the defect: the Composer's whole job is to
+ * describe a change to the flow you are looking at, and selecting the step you
+ * wanted to describe was what closed it. On the left it simply stays, the
+ * inspector floats on the right, and the canvas keeps what is between them.
  *
- * The node inspector is a column like the rest: with a step selected it takes
- * the cell at `INSPECTOR_WIDTH_CLASS` and the editor beside it gives up the
- * width, rather than being covered by it. Closing collapses the column to zero
- * instead of unmounting the panel, so a half-typed field, an open ƒx toggle and
- * the scroll position all survive a look at the canvas — and the canvas takes
- * the width back on the way out.
+ * Both panels stay mounted (hidden via CSS) across a tab switch *and* across a
+ * collapse to B5's rail: an in-flight composer turn or a crew-chat SSE stream
+ * must not be dropped by someone asking for room. Extracted from
+ * `EditorSidePanel` so the two edges are two components — see
+ * `EditorChatDockProps` for why `order` was not enough.
  */
-export function EditorSidePanel({
-  overlayHost,
-  inboundSources,
+export function EditorChatDock({
   showCrewChat,
   showComposer,
   flowType = 'pipeline',
+  flowId,
+  chatFocusSignal,
+  publishedVersion,
+  selectedId,
+  contextSteps,
   getDraft,
   onComposerApply,
   onComposerPropose,
@@ -675,101 +696,21 @@ export function EditorSidePanel({
   onComposerDiscardProposal,
   onComposerHighlight,
   onComposerGoToChange,
-  proposedEdit,
   typeName,
   onComposerTurnActive,
   composerBusy,
   onComposerSelectNode,
   onComposerUndo,
   composerCanUndo,
-  flowId,
-  chatFocusSignal,
-  selected,
-  selectedId,
-  selectedMember,
-  configFacet,
-  onCloseConfigFacet,
-  upstreamNames,
-  upstreamSteps,
-  runId,
-  pinnedData,
-  onParamChange,
-  onParamInput,
-  onParamCommit,
-  onCredentialChange,
-  onMemberInput,
-  onMemberModelChange,
-  onMemberCommitPatch,
-  onMemberRemove,
-  memberFocus,
-  onRunFrom,
-  runPending,
-  stepOrderIds,
-  contextSteps,
-  onSelectStep,
-  otherRunningStep,
-  onStopAndRun,
-  downstreamCount,
-  onRunScopeHover,
-  onSettingsChange,
-  onNoteInput,
-  onNoteCommit,
-  selectedRunState,
-  onDuplicateNode,
-  onDeleteNode,
-  onRenameNode,
-  nodeIds,
-  publishedVersion,
-  reopenSignal,
   dockOpen = true,
   onToggleDock,
-  onPanelOpenChange,
-  onInspectorWidthChange,
-}: EditorSidePanelProps) {
+}: EditorChatDockProps) {
   const tabbed = showCrewChat && showComposer;
   const [panelTab, setPanelTab] = useState<'build' | 'test'>('build');
   /** The badge on T4.4's collapsed strip — Composer when that is what hides
    *  behind the dock, generic panel chrome otherwise (crew Test chat). */
   const collapsedBrand =
     showComposer && (!tabbed || panelTab === 'build') ? ('composer' as const) : undefined;
-  const occupant = sidePanelOccupant({
-    configFacet: Boolean(configFacet),
-    selectedMember: Boolean(selectedMember),
-    selectedNode: Boolean(selected),
-    showCrewChat,
-    showComposer: Boolean(showComposer),
-  });
-  const stepPanel = isStepInspector(occupant);
-  const inspectorResize = useInspectorWidth(onInspectorWidthChange);
-  // T1.1: closing the panel is not deselecting. The step stays lit on the
-  // canvas — you closed the panel to *look at* the workflow around the step you
-  // are configuring, and losing the selection would take the readthrough strip
-  // and "Move into a loop" with it.
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const lastSelectedId = useRef(selectedId);
-  useEffect(() => {
-    if (selectedId === lastSelectedId.current) return;
-    lastSelectedId.current = selectedId;
-    if (selectedId) setInspectorOpen(true);
-  }, [selectedId]);
-  // Re-clicking the step already selected changes nothing above, so the canvas
-  // says so directly. Without this, a closed panel could only be reopened from
-  // its own pill — and the lit tile, which is what people click, would be dead.
-  const lastReopenSignal = useRef(reopenSignal);
-  useEffect(() => {
-    if (reopenSignal === lastReopenSignal.current) return;
-    lastReopenSignal.current = reopenSignal;
-    setInspectorOpen(true);
-  }, [reopenSignal]);
-
-  // The canvas moves with the drawer, so it has to be told. Reported from an
-  // effect rather than from the close handler because the panel also opens
-  // without anyone pressing anything — a selection, or a re-click on the step
-  // already selected — and a canvas that only moved for one of those two would
-  // be worse than one that never moved.
-  useEffect(() => {
-    onPanelOpenChange?.(stepPanel && inspectorOpen);
-  }, [stepPanel, inspectorOpen, onPanelOpenChange]);
 
   // The header's "Test chat" control names the Test panel, so it has to reach
   // it: focusing an input inside a CSS-hidden tab would otherwise do nothing
@@ -805,9 +746,196 @@ export function EditorSidePanel({
     <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} publishedVersion={publishedVersion} />
   );
 
-  // One inspector, rendered either as the step panel (a step is selected) or as
-  // the placeholder — the props are identical, and building it twice is how the
-  // two drift apart.
+  /* The three chat arrangements are mutually exclusive by construction
+     (`tabbed` is exactly "both"), so they are one cell with one occupant — and
+     one place for T4.4's collapse affordance rather than three. */
+  const chatCell = tabbed ? (
+    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
+      <div
+        role="tablist"
+        aria-label="Crew editor"
+        className="flex items-center gap-1 border-b border-r border-line bg-surface px-2.5 py-1.5"
+      >
+        <PanelTabButton active={panelTab === 'build'} onClick={() => setPanelTab('build')}>
+          Build
+        </PanelTabButton>
+        <PanelTabButton active={panelTab === 'test'} onClick={() => setPanelTab('test')}>
+          Test
+        </PanelTabButton>
+      </div>
+      {/* Both panels keep their row; only `display` moves, so neither
+          unmounts on a tab switch. */}
+      <div className={cn('row-start-2 min-h-0', panelTab !== 'build' && 'hidden')}>{composer}</div>
+      <div className={cn('row-start-2 min-h-0', panelTab !== 'test' && 'hidden')}>{crewChat}</div>
+    </div>
+  ) : showCrewChat ? (
+    crewChat
+  ) : showComposer ? (
+    composer
+  ) : null;
+
+  if (!chatCell) return null;
+
+  return (
+    <>
+      {/* §20.3 + T4.4: mounted-hidden while the dock is collapsed, so an
+          in-flight turn's EventSource and transcript survive the user reaching
+          for more room.
+
+          E7 dropped the other half of that condition. This used to hide
+          whenever a step, a member or a config facet was selected, because the
+          panel behind it was about to take this same cell. Nothing takes this
+          cell any more — it is the Composer's own column on the far side of the
+          editor — and the hide was the mechanism behind the "select the step
+          you were describing and the Composer closes" defect. */}
+      <div
+        data-testid="editor-dock"
+        data-open={dockOpen || undefined}
+        className={cn('relative min-h-0', !dockOpen && 'hidden')}
+      >
+        {chatCell}
+        {onToggleDock && <DockHandle open onClick={onToggleDock} />}
+      </div>
+      {/* The collapsed dock: a 52px rail that is still a grid track, so the
+          canvas does not jump by a hair when it opens. A `display:none` panel is
+          not a grid item, so exactly one of these two ever holds the column.
+
+          B5 folds the Composer's rail into this strip rather than adding a
+          second collapse — two mechanisms for one column is how a panel ends up
+          hidden by one of them and reopened by the other. What it adds is a
+          vertical label (the badge alone was anonymous chrome at 40px) and the
+          in-flight dot: a turn started, then collapsed, is exactly when the
+          panel most needs to say it is still working. */}
+      {!dockOpen && onToggleDock && (
+        <div
+          data-testid="editor-dock-rail"
+          className="relative flex min-h-0 flex-col items-center gap-2.5 border-r border-line bg-surface pt-3"
+        >
+          <DockHandle open={false} onClick={onToggleDock} collapsedBrand={collapsedBrand} />
+          {collapsedBrand === 'composer' && (
+            <>
+              {/* Pulsing only while a turn is in flight, and absent otherwise:
+                  a dot that is always there says nothing when it matters. */}
+              <span
+                data-testid="rail-turn-dot"
+                aria-hidden
+                className={cn(
+                  'h-[6px] w-[6px] rounded-full bg-brand',
+                  composerBusy ? 'animate-pulse' : 'invisible',
+                )}
+              />
+              <span
+                aria-hidden
+                className="text-xs font-extrabold uppercase tracking-wide text-ink-3 [writing-mode:vertical-rl]"
+              >
+                {composerBusy ? 'Working…' : 'Composer'}
+              </span>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/**
+ * The editor's right-hand cell: the crew's member inspector and agent config
+ * facet, which take a real grid track, and the node inspector, which floats
+ * over the canvas at `INSPECTOR_WIDTH_CLASS`. Exactly one of them occupies it
+ * at a time — `sidePanelOccupant` decides, and it is extracted so that gating
+ * is unit testable without mounting React Flow.
+ *
+ * E7 took the chat panels out of this cell entirely; they are `EditorChatDock`
+ * on the opposite edge now. What went with them is the "select a step"
+ * placeholder: the cell is no longer reserved, so with nothing selected there
+ * is nothing here and the canvas runs to the right edge of the editor.
+ *
+ * Closing the step panel collapses it to zero width instead of unmounting it,
+ * so a half-typed field, an open ƒx toggle and the scroll position all survive
+ * a look at the canvas — and the canvas takes the width back on the way out.
+ */
+export function EditorSidePanel({
+  overlayHost,
+  inboundSources,
+  showCrewChat,
+  proposedEdit,
+  composerBusy,
+  flowId,
+  selected,
+  selectedId,
+  selectedMember,
+  configFacet,
+  onCloseConfigFacet,
+  upstreamNames,
+  upstreamSteps,
+  runId,
+  pinnedData,
+  onParamChange,
+  onParamInput,
+  onParamCommit,
+  onCredentialChange,
+  onMemberInput,
+  onMemberModelChange,
+  onMemberCommitPatch,
+  onMemberRemove,
+  memberFocus,
+  onRunFrom,
+  runPending,
+  stepOrderIds,
+  onSelectStep,
+  otherRunningStep,
+  onStopAndRun,
+  downstreamCount,
+  onRunScopeHover,
+  onSettingsChange,
+  onNoteInput,
+  onNoteCommit,
+  selectedRunState,
+  onDuplicateNode,
+  onDeleteNode,
+  onRenameNode,
+  nodeIds,
+  reopenSignal,
+  onPanelOpenChange,
+  onInspectorWidthChange,
+}: EditorSidePanelProps) {
+  const occupant = sidePanelOccupant({
+    configFacet: Boolean(configFacet),
+    selectedMember: Boolean(selectedMember),
+    selectedNode: Boolean(selected),
+  });
+  const stepPanel = isStepInspector(occupant);
+  const inspectorResize = useInspectorWidth(onInspectorWidthChange);
+  // T1.1: closing the panel is not deselecting. The step stays lit on the
+  // canvas — you closed the panel to *look at* the workflow around the step you
+  // are configuring, and losing the selection would take the readthrough strip
+  // and "Move into a loop" with it.
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const lastSelectedId = useRef(selectedId);
+  useEffect(() => {
+    if (selectedId === lastSelectedId.current) return;
+    lastSelectedId.current = selectedId;
+    if (selectedId) setInspectorOpen(true);
+  }, [selectedId]);
+  // Re-clicking the step already selected changes nothing above, so the canvas
+  // says so directly. Without this, a closed panel could only be reopened from
+  // its own pill — and the lit tile, which is what people click, would be dead.
+  const lastReopenSignal = useRef(reopenSignal);
+  useEffect(() => {
+    if (reopenSignal === lastReopenSignal.current) return;
+    lastReopenSignal.current = reopenSignal;
+    setInspectorOpen(true);
+  }, [reopenSignal]);
+
+  // The canvas moves with the drawer, so it has to be told. Reported from an
+  // effect rather than from the close handler because the panel also opens
+  // without anyone pressing anything — a selection, or a re-click on the step
+  // already selected — and a canvas that only moved for one of those two would
+  // be worse than one that never moved.
+  useEffect(() => {
+    onPanelOpenChange?.(stepPanel && inspectorOpen);
+  }, [stepPanel, inspectorOpen, onPanelOpenChange]);
+
   const inspector = (
     <ParamPanel
       readOnly={composerBusy}
@@ -849,102 +977,15 @@ export function EditorSidePanel({
     />
   );
 
-  // A selected member owns the panel cell: its inspector edits the lead's
-  // `params.members`, pre-empting the node inspector. The chat panels stay
-  // mounted (CSS-hidden) either way, so selecting a member never resets their
-  // conversation/SSE state. `configFacet` pre-empts everything the same way —
-  // issues-manual #4: it used to open as a fixed-overlay `SlidePanel` covering
-  // the whole editor (including this cell's own test chat); now it is just
-  // another occupant of this shared cell, so the swap is the same CSS-hidden
-  // trick as every other panel here, and closing it returns you to whatever
-  // this cell was already showing.
-  /* The three chat arrangements are mutually exclusive by construction
-     (`tabbed` is exactly "both"), so they are one cell with one occupant — and
-     one place for T4.4's collapse affordance rather than three. */
-  const chatCell = tabbed ? (
-    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)]">
-      <div
-        role="tablist"
-        aria-label="Crew editor"
-        className="flex items-center gap-1 border-b border-l border-line bg-surface px-2.5 py-1.5"
-      >
-        <PanelTabButton active={panelTab === 'build'} onClick={() => setPanelTab('build')}>
-          Build
-        </PanelTabButton>
-        <PanelTabButton active={panelTab === 'test'} onClick={() => setPanelTab('test')}>
-          Test
-        </PanelTabButton>
-      </div>
-      {/* Both panels keep their row; only `display` moves, so neither
-          unmounts on a tab switch. */}
-      <div className={cn('row-start-2 min-h-0', panelTab !== 'build' && 'hidden')}>{composer}</div>
-      <div className={cn('row-start-2 min-h-0', panelTab !== 'test' && 'hidden')}>{crewChat}</div>
-    </div>
-  ) : showCrewChat ? (
-    crewChat
-  ) : showComposer ? (
-    composer
-  ) : null;
-
+  // A selected member owns this cell: its inspector edits the lead's
+  // `params.members`, pre-empting the node inspector. `configFacet` pre-empts
+  // everything the same way — issues-manual #4: it used to open as a
+  // fixed-overlay `SlidePanel` covering the whole editor; now it is just another
+  // occupant of this cell, and closing it returns you to whatever the cell was
+  // already showing. Neither of them touches the Composer any more: that is a
+  // dock on the far edge of the grid, and it stays put through all of this.
   return (
     <>
-      {/* §20.3 + T4.4: mounted-hidden while a node is selected *and* while the
-          dock is collapsed — an in-flight turn's EventSource and transcript must
-          survive both the user clicking around the canvas and the user reaching
-          for more room. */}
-      {chatCell && (
-        <div
-          data-testid="editor-dock"
-          data-open={dockOpen || undefined}
-          className={cn(
-            'relative min-h-0',
-            (configFacet || selected || selectedMember || !dockOpen) && 'hidden',
-          )}
-        >
-          {chatCell}
-          {onToggleDock && (
-            <DockHandle open onClick={onToggleDock} />
-          )}
-        </div>
-      )}
-      {/* The collapsed dock: a 52px rail that is still a grid track, so the
-          canvas does not jump by a hair when it opens. A `display:none` panel is
-          not a grid item, so exactly one of these two ever holds the column.
-
-          B5 folds the Composer's rail into this strip rather than adding a
-          second collapse — two mechanisms for one column is how a panel ends up
-          hidden by one of them and reopened by the other. What it adds is a
-          vertical label (the badge alone was anonymous chrome at 40px) and the
-          in-flight dot: a turn started, then collapsed, is exactly when the
-          panel most needs to say it is still working. */}
-      {chatCell && !dockOpen && !configFacet && !selected && !selectedMember && onToggleDock && (
-        <div
-          data-testid="editor-dock-rail"
-          className="relative flex min-h-0 flex-col items-center gap-2.5 border-l border-line bg-surface pt-3"
-        >
-          <DockHandle open={false} onClick={onToggleDock} collapsedBrand={collapsedBrand} />
-          {collapsedBrand === 'composer' && (
-            <>
-              {/* Pulsing only while a turn is in flight, and absent otherwise:
-                  a dot that is always there says nothing when it matters. */}
-              <span
-                data-testid="rail-turn-dot"
-                aria-hidden
-                className={cn(
-                  'h-[6px] w-[6px] rounded-full bg-brand',
-                  composerBusy ? 'animate-pulse' : 'invisible',
-                )}
-              />
-              <span
-                aria-hidden
-                className="text-xs font-extrabold uppercase tracking-wide text-ink-3 [writing-mode:vertical-rl]"
-              >
-                {composerBusy ? 'Working…' : 'Composer'}
-              </span>
-            </>
-          )}
-        </div>
-      )}
       {configFacet && (
         <AgentConfigDrawer
           agentId={configFacet.agentId}
@@ -963,16 +1004,6 @@ export function EditorSidePanel({
           focusFacet={memberFocus}
           readOnly={composerBusy}
         />
-      )}
-      {/* With the Composer holding the cell, a pipeline no longer needs the
-          "select a step" placeholder — the inspector appears only on selection,
-          which is now true for both flow types. The placeholder that remains
-          (a caller with neither chat panel) stays a docked column: an empty
-          state has nothing to be roomy about. */}
-      {/* Same card, same inset — the placeholder is the panel with nothing in
-          it, not a different surface. */}
-      {occupant === 'node-empty' && (
-        <div className={cn('min-h-0', FLOAT_INSET_CLASS)}>{inspector}</div>
       )}
       {stepPanel && (
         <>
@@ -3128,15 +3159,11 @@ function FlowCanvasInner({
      section of the app rather than a card on the workflow. Same helper the
      panel itself reads, so the two can never disagree about who holds the
      cell. */
-  const inspectorFloating = isStepInspector(
-    sidePanelOccupant({
-      configFacet: Boolean(configFacet),
-      selectedMember: Boolean(selectedMember),
-      selectedNode: Boolean(selected),
-      showCrewChat,
-      showComposer: true,
-    }),
-  );
+  const rightOccupant = sidePanelOccupant({
+    configFacet: Boolean(configFacet),
+    selectedMember: Boolean(selectedMember),
+    selectedNode: Boolean(selected),
+  });
   /* Clicking a step that is already selected changes no prop the panel could
      notice, and that click has to be able to bring a closed panel back. */
   const [inspectorReopen, setInspectorReopen] = useState(0);
@@ -3826,38 +3853,38 @@ function FlowCanvasInner({
            the node picker, the command palette) are portalled or `fixed`, and
            this box carries no transform, so none of them is caught by it. */
         'relative grid h-full overflow-hidden grid-rows-[minmax(0,1fr)]',
-        /* T4.4: the third track is 320/380px when the chat dock is open, 52px
-           when it is collapsed to B5's rail, and gone when the step panel holds
-           the cell — that one floats. The collapsed dock track is a track, not
-           zero, so opening the dock does not shift the canvas by a hair more
-           than the panel's own width. */
-        showCrewChat
-          ? inspectorFloating
-            ? 'grid-cols-[240px_1fr]'
-            : dockOpen
-              ? 'grid-cols-[240px_1fr_380px]'
-              : 'grid-cols-[240px_1fr_52px]'
-          : /* Pipeline: the 240px palette column is gone — the node library is
-               the rail docked above the canvas instead, inside the canvas
-               column, so its right edge stops exactly at the inspector. Crew
-               keeps its three columns and its (trivial) palette: a crew's
-               palette offers a lead and "Add member", which is a two-item list
-               with nothing to browse. */
-            inspectorFloating
-            ? 'grid-cols-[1fr]'
-            : dockOpen
-              ? 'grid-cols-[1fr_320px]'
-              : 'grid-cols-[1fr_52px]',
+        /* The columns themselves come through `--editor-cols` below — the same
+           device `--inspector-w` and `--run-drawer-h` already use on this
+           element, and the one that keeps the track list out of the class
+           string where Tailwind would have to see all eight arms spelled out. */
+        'grid-cols-[var(--editor-cols)]',
       )}
-      /* A1: how much of the grid's foot the run drawer has taken, published for
-         the one thing that floats over the whole editor and has to stop short
-         of it — the step inspector. A custom property rather than a prop
-         because the inspector is three components away and this is a *layout*
-         fact about the page, the same argument `--inspector-w` already makes in
-         the other axis. Zero when the drawer is an overlay: it is covering the
-         inspector at that point, so there is nothing to make room for. */
       style={
         {
+          /* E7: Composer, (crew palette,) canvas, (crew right dock) — computed
+             rather than laddered through `grid-cols-[…]` classes, because three
+             independent booleans is eight arms and Tailwind cannot compile an
+             arbitrary value it never sees spelled out. `editorGridColumns` owns
+             the arithmetic and `inspector-layout.test.ts` holds it.
+
+             The step panel is deliberately absent from that list: it floats
+             over the canvas, and a reserved band down the right is exactly what
+             made it read as a section of the app rather than a card on the
+             workflow. The collapsed Composer is still a track (52px, not zero),
+             so opening it moves the canvas by the dock's width and no more. */
+          '--editor-cols': editorGridColumns({
+            chatDockOpen: dockOpen,
+            crew: showCrewChat,
+            rightDock: hasRightDock(rightOccupant),
+          }),
+          /* A1: how much of the grid's foot the run drawer has taken, published
+             for the one thing that floats over the whole editor and has to stop
+             short of it — the step inspector. A custom property rather than a
+             prop because the inspector is three components away and this is a
+             *layout* fact about the page, the same argument `--inspector-w`
+             already makes in the other axis. Zero when the drawer is an
+             overlay: it is covering the inspector at that point, so there is
+             nothing to make room for. */
           '--run-drawer-h':
             runDrawerElement && !isOverlayMode(runDrawer.mode)
               ? `${drawerRowHeight(runDrawer.mode, runDrawer.height)}px`
@@ -3877,6 +3904,35 @@ function FlowCanvasInner({
         } as React.CSSProperties
       }
     >
+      {/* E7: first column, first in the DOM. The Composer is the surface you
+          describe a change from, and it now stays put while you select the step
+          you are describing — the canvas and the step panel are both to its
+          right and neither displaces it. */}
+      <EditorChatDock
+        showCrewChat={showCrewChat}
+        showComposer
+        flowType={definition.flow_type}
+        flowId={flowId}
+        chatFocusSignal={chatFocusSignal}
+        publishedVersion={publishedVersion}
+        selectedId={selectedId}
+        contextSteps={contextSteps}
+        getDraft={() => latestDraft.current}
+        onComposerApply={onComposerApply}
+        onComposerPropose={onComposerPropose}
+        onComposerApplyProposal={onComposerApplyProposal}
+        onComposerDiscardProposal={onComposerDiscardProposal}
+        onComposerHighlight={onComposerHighlight}
+        onComposerGoToChange={onComposerGoToChange}
+        typeName={typeName}
+        onComposerTurnActive={onComposerTurnActive}
+        composerBusy={composerBusy}
+        onComposerSelectNode={selectNodeById}
+        onComposerUndo={undo}
+        composerCanUndo={canUndo(history)}
+        dockOpen={dockOpen}
+        onToggleDock={toggleDock}
+      />
       {showCrewChat && (
         <NodePalette
           flowType={definition.flow_type}
@@ -4379,24 +4435,9 @@ function FlowCanvasInner({
         overlayHost={overlayHost}
         inboundSources={inboundSources}
         showCrewChat={showCrewChat}
-        showComposer
-        flowType={definition.flow_type}
-        getDraft={() => latestDraft.current}
-        onComposerApply={onComposerApply}
-        onComposerPropose={onComposerPropose}
-        onComposerApplyProposal={onComposerApplyProposal}
-        onComposerDiscardProposal={onComposerDiscardProposal}
-        onComposerHighlight={onComposerHighlight}
-        onComposerGoToChange={onComposerGoToChange}
         proposedEdit={selectedId ? proposalView?.edits.get(selectedId) : undefined}
-        typeName={typeName}
-        onComposerTurnActive={onComposerTurnActive}
         composerBusy={composerBusy}
-        onComposerSelectNode={selectNodeById}
-        onComposerUndo={undo}
-        composerCanUndo={canUndo(history)}
         flowId={flowId}
-        chatFocusSignal={chatFocusSignal}
         selected={selected}
         selectedId={selectedId}
         selectedMember={selectedMember}
@@ -4418,7 +4459,6 @@ function FlowCanvasInner({
         onRunFrom={onRunFrom}
         runPending={runPending}
         stepOrderIds={stepOrderIds}
-        contextSteps={contextSteps}
         onSelectStep={selectNodeById}
         otherRunningStep={otherRunningStep}
         onStopAndRun={
@@ -4434,10 +4474,7 @@ function FlowCanvasInner({
         onDeleteNode={selectedId ? onDeleteNode : undefined}
         onRenameNode={selectedId ? onRenameNode : undefined}
         nodeIds={nodeIdList}
-        publishedVersion={publishedVersion}
         reopenSignal={inspectorReopen}
-        dockOpen={dockOpen}
-        onToggleDock={toggleDock}
         onPanelOpenChange={setPanelOpen}
         onInspectorWidthChange={setInspectorWidth}
       />

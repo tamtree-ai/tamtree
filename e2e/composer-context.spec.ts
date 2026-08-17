@@ -137,10 +137,14 @@ async function openFlow(page: Page) {
   return flowId;
 }
 
-/** Deselect by clicking the canvas background. This is the move the whole
- *  mirroring rule turns on: selecting a step gives the dock's cell to the step
- *  inspector, so the *only* way to see the Composer again is to stop selecting
- *  — and the chip has to survive that, or it could never be seen at all. */
+/** Deselect by clicking the canvas background.
+ *
+ *  This used to be load-bearing: selecting a step handed the dock's cell to the
+ *  step inspector, so *not selecting* was the only way to see the Composer at
+ *  all. E7 gave the Composer its own column and that is no longer true — the
+ *  call stays because these tests are about what a turn carries and a known
+ *  starting state is worth the two lines, not because the panel needs it.
+ *  `the Composer stays open while a step is configured` pins the new rule. */
 async function deselect(page: Page) {
   await page.locator('.react-flow__pane').click({ position: { x: 30, y: 340 } });
   await expect(page.getByPlaceholder('Describe a change…')).toBeVisible();
@@ -217,6 +221,38 @@ test('the starters are about the flow that is open', async ({ page }) => {
   await expect(
     page.getByRole('button', { name: /Add error handling/ }),
   ).toBeVisible();
+});
+
+test('the Composer stays open while a step is configured, on the left (E7)', async ({ page }) => {
+  await stubComposer(page);
+  const flowId = await openFlow(page);
+  expect(flowId).toBeTruthy();
+
+  const dock = page.getByTestId('editor-dock');
+  await expect(dock).toBeVisible();
+
+  // The move itself: selecting a step used to close this panel, which is what
+  // made "aim a chip at a step, then read that step's fields while you describe
+  // the change" unreachable. Both are on screen now.
+  await tile(page, 'shape').click();
+  const panel = page.getByTestId('inspector-panel');
+  await expect(panel).toHaveAttribute('data-open', 'true');
+  await expect(dock).toBeVisible();
+  await expect(page.getByPlaceholder('Describe a change…')).toBeVisible();
+
+  // ...and the chip still names the step whose fields are open beside it,
+  // which is the pairing B3 could only ever half-deliver before.
+  await expect(chip(page, 'shape')).toHaveText(/shape/);
+
+  // Left of everything, and not overlapping the panel it now coexists with.
+  // Geometry is the whole claim, so it is asserted here and nowhere else —
+  // jsdom computes no layout and would pass on a dock stacked on the canvas.
+  const dockBox = (await dock.boundingBox())!;
+  const canvasBox = (await page.locator('.react-flow__pane').boundingBox())!;
+  const panelBox = (await panel.boundingBox())!;
+  expect(dockBox.x).toBeLessThan(canvasBox.x);
+  expect(dockBox.x + dockBox.width).toBeLessThanOrEqual(Math.round(canvasBox.x) + 1);
+  expect(dockBox.x + dockBox.width).toBeLessThan(panelBox.x);
 });
 
 test('the collapsed rail keeps its column and says a turn is running', async ({ page }) => {

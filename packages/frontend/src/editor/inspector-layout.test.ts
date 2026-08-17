@@ -17,7 +17,14 @@ import {
   INSPECTOR_MIN_PX,
   INSPECTOR_VW,
   INSPECTOR_WIDTH_CLASS,
+  CHAT_DOCK_CREW_PX,
+  CHAT_DOCK_PX,
+  CHAT_RAIL_PX,
+  PALETTE_PX,
+  RIGHT_DOCK_PX,
   clampInspectorWidth,
+  editorGridColumns,
+  hasRightDock,
   inspectorDragMaxPx,
   inspectorWidthFromDrag,
   inspectorWidthPx,
@@ -32,8 +39,6 @@ const base: SidePanelState = {
   configFacet: false,
   selectedMember: false,
   selectedNode: false,
-  showCrewChat: false,
-  showComposer: true,
 };
 
 describe('sidePanelOccupant', () => {
@@ -47,28 +52,78 @@ describe('sidePanelOccupant', () => {
     expect(sidePanelOccupant({ ...base, selectedMember: true, selectedNode: true })).toBe('member');
   });
 
-  it('is the node inspector while a step is selected, on either flow type', () => {
+  it('is the node inspector while a step is selected', () => {
     expect(sidePanelOccupant({ ...base, selectedNode: true })).toBe('node');
-    expect(sidePanelOccupant({ ...base, selectedNode: true, showCrewChat: true })).toBe('node');
   });
 
-  it('falls back to the chat panels when nothing is selected', () => {
-    expect(sidePanelOccupant(base)).toBe('chat');
-    expect(sidePanelOccupant({ ...base, showComposer: false, showCrewChat: true })).toBe('chat');
-  });
-
-  it('is the docked placeholder for a caller with no chat panel and no selection', () => {
-    expect(sidePanelOccupant({ ...base, showComposer: false })).toBe('node-empty');
+  it('is nobody when nothing is selected — E7 took the chat and the placeholder out', () => {
+    // The Composer used to fall into this cell, and the "select a step"
+    // placeholder used to fill it when there was no Composer. Neither is here
+    // now: the right edge is canvas.
+    expect(sidePanelOccupant(base)).toBe('none');
   });
 });
 
 describe('isStepInspector', () => {
-  it('is true only for a selected step — the placeholder is not the step panel', () => {
+  it('is true only for a selected step', () => {
     expect(isStepInspector('node')).toBe(true);
-    expect(isStepInspector('node-empty')).toBe(false);
-    expect(isStepInspector('chat')).toBe(false);
+    expect(isStepInspector('none')).toBe(false);
     expect(isStepInspector('member')).toBe(false);
     expect(isStepInspector('config')).toBe(false);
+  });
+});
+
+describe('hasRightDock', () => {
+  it('is the crew pair, and only the crew pair', () => {
+    // The step panel floats; a reserved band down the right is what made it
+    // read as a section of the app rather than a card on the workflow.
+    expect(hasRightDock('member')).toBe(true);
+    expect(hasRightDock('config')).toBe(true);
+    expect(hasRightDock('node')).toBe(false);
+    expect(hasRightDock('none')).toBe(false);
+  });
+});
+
+describe('editorGridColumns (E7)', () => {
+  const open = { chatDockOpen: true, crew: false, rightDock: false };
+
+  it('puts the Composer first on a pipeline, canvas taking the rest', () => {
+    expect(editorGridColumns(open)).toBe(`${CHAT_DOCK_PX}px minmax(0,1fr)`);
+  });
+
+  it('keeps the crew palette between the Composer and the canvas', () => {
+    // The palette is a thing you drag *onto* the graph; the transcript sitting
+    // between the two would make the shortest gesture in the editor the
+    // longest.
+    expect(editorGridColumns({ ...open, crew: true })).toBe(
+      `${CHAT_DOCK_CREW_PX}px ${PALETTE_PX}px minmax(0,1fr)`,
+    );
+  });
+
+  it('collapses to the rail without giving the width to the canvas twice', () => {
+    // A track, not zero: opening the dock moves the canvas by the dock's width
+    // and not by a hair more.
+    expect(editorGridColumns({ ...open, chatDockOpen: false })).toBe(
+      `${CHAT_RAIL_PX}px minmax(0,1fr)`,
+    );
+  });
+
+  it('adds the right track only for the occupants that take one', () => {
+    expect(editorGridColumns({ chatDockOpen: true, crew: true, rightDock: true })).toBe(
+      `${CHAT_DOCK_CREW_PX}px ${PALETTE_PX}px minmax(0,1fr) ${RIGHT_DOCK_PX}px`,
+    );
+  });
+
+  it('never gives the canvas a bare 1fr', () => {
+    // `min-width:auto` on a grid item is how a wide graph used to push the
+    // docks off the edge instead of scrolling itself.
+    for (const chatDockOpen of [true, false]) {
+      for (const crew of [true, false]) {
+        for (const rightDock of [true, false]) {
+          expect(editorGridColumns({ chatDockOpen, crew, rightDock })).toContain('minmax(0,1fr)');
+        }
+      }
+    }
   });
 });
 

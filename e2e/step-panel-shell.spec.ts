@@ -226,9 +226,17 @@ test('a run puts its banner above the fields, and its result below them', async 
 
   /* And the result landed in the body, with the fields still on screen — the
      Test tab's job, done without a tab. One record per item now, so the field
-     is a row inside the item's block rather than a column head over it. */
+     is a row inside the item's block rather than a column head over it.
+
+     Scoped to the panel, not to the page: the run drawer's detail pane draws
+     the same step's items with the same renderer, so an unscoped `Item 1`
+     matches in both surfaces. That ambiguity is the unification working — but
+     this assertion is about the *panel* carrying the result. */
   await expect(
-    page.getByRole('region', { name: 'Item 1' }).getByText('b', { exact: true }),
+    page
+      .getByTestId('inspector-panel')
+      .getByRole('region', { name: 'Item 1' })
+      .getByText('b', { exact: true }),
   ).toBeVisible({ timeout: 30_000 });
 });
 

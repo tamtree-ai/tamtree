@@ -162,12 +162,12 @@ function matchesSearch(flow: StudioFlow, needle: string): boolean {
 type SortKey = 'name' | 'updated' | 'used' | 'spend';
 
 /** Sort always has a value; `defaultValue` stops the chip reading as active. */
-const DEFAULT_SORT: SortKey = 'name';
+const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'name', label: 'Name' },
   { value: 'updated', label: 'Recently updated' },
+  { value: 'name', label: 'Name' },
   { value: 'used', label: 'Most run' },
   { value: 'spend', label: 'Highest spend' },
 ];

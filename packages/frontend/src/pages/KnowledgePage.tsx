@@ -58,13 +58,13 @@ const TABS: { key: TabKey; label: string }[] = [
 type SortKey = 'name' | 'documents' | 'updated';
 
 /** Sort always has a value; `defaultValue` stops the chip reading as active. */
-const DEFAULT_SORT: SortKey = 'name';
+const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'updated', label: 'Recently updated' },
   { value: 'name', label: 'Name' },
   { value: 'documents', label: 'Most documents' },
-  { value: 'updated', label: 'Recently updated' },
 ];
 
 const nf = new Intl.NumberFormat('en-US');

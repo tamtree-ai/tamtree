@@ -90,14 +90,15 @@ const AUTH_OPTIONS: { value: AuthFilter; label: string }[] = [
   { value: 'oauth2', label: 'OAuth' },
 ];
 
-type SortKey = 'name' | 'synced' | 'used';
+type SortKey = 'updated' | 'name' | 'synced' | 'used';
 
 /** Sort always has a value; `defaultValue` keeps the chip from reading as an
  *  active filter beside chips that genuinely are not. */
-const DEFAULT_SORT: SortKey = 'name';
+const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'updated', label: 'Recently updated' },
   { value: 'name', label: 'Name' },
   { value: 'synced', label: 'Recently synced' },
   { value: 'used', label: 'Most used' },
@@ -153,6 +154,8 @@ function compareServers(
   rollupById: Map<string, McpServerRollupItem>,
 ): number {
   switch (sort) {
+    case 'updated':
+      return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
     case 'name':
       return a.name.localeCompare(b.name);
     case 'synced': {

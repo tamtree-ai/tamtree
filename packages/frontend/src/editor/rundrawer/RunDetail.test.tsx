@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RunDetail, type RunDetailProps } from './RunDetail';
@@ -134,6 +134,33 @@ describe('RunDetail', () => {
       { json: { n: 1 } },
       { json: { n: 2, label: 'even' } },
     ]);
+  });
+
+  it('reads the same items as JSON when asked, on Output and on Input alike', async () => {
+    const { rerender, props } = mount({ node: node({ itemsOut: 2 }) });
+    await screen.findByRole('region', { name: 'Item 1' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    // The `json` payloads — what an expression reads as `$json` — not the item
+    // envelope around them.
+    expect(screen.getByLabelText('format’s output items')).toHaveTextContent('"label": "even"');
+    expect(screen.queryByRole('region', { name: 'Item 1' })).toBeNull();
+
+    /* And the choice is the pane's, not one block's: switching to Input keeps
+       reading JSON. Someone who wants the exact shape wants it of whatever they
+       click next, too. */
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RunDetail {...props} node={node({ itemsIn: 2 })} view="input" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByLabelText('what format received')).toHaveTextContent('"n": 1');
+  });
+
+  it('offers no Items | JSON choice where there are no items to read', () => {
+    // A failure shows its trace, and a trace is not a list with two renderings.
+    mount({ node: node({ status: 'failed', error: { message: 'boom' } }) });
+    expect(screen.queryByRole('group', { name: 'Item view' })).toBeNull();
   });
 
   it('points the run root at the tree rather than inventing a table for it', () => {

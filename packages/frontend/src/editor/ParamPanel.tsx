@@ -69,7 +69,6 @@ import { StepRunBanner } from './steppanel/StepRunBanner';
 import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
-import { NodeOutputPreview } from './NodeOutputPreview';
 import { WebhookCaptureSection } from './WebhookCaptureSection';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
@@ -1207,9 +1206,18 @@ export function ParamPanel({
 
      What replaced each:
      - *Configure* was the body, and now the body is one scroll of cards.
-     - *Test* becomes the "What this step produced" card, in the body (D1). That
-       keeps T1.5's actual argument — output one tap from the fields, never
-       across the screen — while dropping the tab it was implemented as.
+     - *Test* became the "What this step produced" card, in the body (D1) —
+       T1.5's argument (output one tap from the fields, never across the
+       screen) without the tab it had been implemented as. **That card is now
+       gone too**, and the run drawer's detail pane is the one place a step's
+       items are read. It was drawing the same items, with the same renderer,
+       from the same `node-output` query as the pane a keystroke below it, and
+       one answer printed twice on one screen is two answers as soon as either
+       moves. The pane is the better of the two homes: it has the run's input
+       and logs beside the output, its pin, and every row of the run rather
+       than only the selected step's. What the panel keeps of the run is the
+       banner at the top of the body — "what just happened" — and the Input
+       card, which is about the fields you are writing, not about a run.
      - *Advanced* becomes a collapsed disclosure card at the foot (D5).
 
      Gone with it: the per-step tab reset, the swipe gesture, and the
@@ -1678,8 +1686,8 @@ export function ParamPanel({
           )}
           {isCodeNode && <CodeGenSection gen={codeGen} />}
 
-          {/* D1 — what the Test tab was for, as a card in the body. The tab is
-              gone; the answer is not. */}
+          {/* D1 — what the Test tab was for, in the body. The tab is gone; the
+              answer is not, and since the run drawer it now lives in it. */}
           {isWebhookTrigger && flowId && (
             <WebhookCaptureSection
               flowId={flowId}
@@ -1687,12 +1695,6 @@ export function ParamPanel({
               onUseFields={(schema) => onChange('input_schema', schema)}
             />
           )}
-          <NodeOutputPreview
-            nodeId={instance.id}
-            runId={runId}
-            state={runState}
-            pinnedItems={pinnedData?.[instance.id]}
-          />
           {isCodeNode && (
             <CodeRunSection
               {...codeRun}

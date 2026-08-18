@@ -174,24 +174,6 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
           </div>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -488,24 +470,6 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
           </div>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -670,24 +634,6 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
           </div>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -891,24 +837,6 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
           </div>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -1073,24 +1001,6 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
           </div>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -1278,24 +1188,6 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
           </button>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -1471,24 +1363,6 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
           </div>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -1643,24 +1517,6 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
           Read me first.
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -1831,24 +1687,6 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
           </div>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -2036,24 +1874,6 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
           </button>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -2255,24 +2075,6 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
           </div>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>
@@ -2479,24 +2281,6 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
           </p>
         </div>
       </div>
-      <section
-        class="flex flex-col gap-2"
-      >
-        <div
-          class="flex flex-wrap items-center justify-between gap-2"
-        >
-          <h3
-            class="text-sm font-[650] text-ink-2"
-          >
-            What this step produced
-          </h3>
-        </div>
-        <p
-          class="text-sm text-ink-3"
-        >
-          Run this step to see what it produces — the fields it emits are what later steps can use.
-        </p>
-      </section>
     </div>
   </aside>
 </div>

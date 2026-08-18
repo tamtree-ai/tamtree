@@ -37,6 +37,17 @@ export const DETAIL_VIEW_LABEL: Record<DetailView, string> = {
   logs: 'Logs',
 };
 
+/** How the Output and Input views draw the items they are showing: as records
+ *  of their fields, or as the JSON behind them. Two views of one answer — "what
+ *  is in it" and "what exactly is in it" — and never a third name for the data
+ *  itself, which stays *items* in both. */
+export type ItemShape = 'items' | 'json';
+
+export const ITEM_SHAPE_LABEL: Record<ItemShape, string> = {
+  items: 'Items',
+  json: 'JSON',
+};
+
 /**
  * The status as a **word**, for the places that must not rely on colour alone
  * (WCAG 1.4.1 — and, colour aside, "amber" is not a status anyone can name).

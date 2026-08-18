@@ -11,16 +11,18 @@
  * had room to spare — while a run with twenty items needed a column per field
  * and scrolled sideways. Down the page, both cases read.
  *
- * The panel had already arrived here from the other end: `NodeOutputPreview`
+ * The node panel had already arrived here from the other end: its output card
  * drew a field list for a single item and the grid for more than one, so the
  * shape of the answer changed depending on how many answers there were. That
  * split is gone — this is the one renderer, and the field row, the type glyph
- * and the long-text expander all come from the panel's version of it.
+ * and the long-text expander all come from the panel's version of it. (The card
+ * itself is gone too: the run drawer's detail pane absorbed it, Items | JSON
+ * pair included.)
  *
- * **One renderer, four callers**: the run drawer's detail pane (A4), the node
- * panel's output card (T1.5), and the code workspace's input and output tabs.
- * The moment those are separate components they are separate answers to one
- * question, drifting a field apart every time someone improves one of them.
+ * **One renderer, three callers**: the run drawer's detail pane (A4) and the
+ * code workspace's input and output tabs. The moment those are separate
+ * components they are separate answers to one question, drifting a field apart
+ * every time someone improves one of them.
  *
  * Two rules the list owes the reader, both of which look like details and are
  * not:

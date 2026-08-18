@@ -15,16 +15,28 @@
  * up with "the table" and "the JSON" as if they were different answers. Output
  * is always the default and always what a newly-clicked row shows.
  *
- * The items are `ItemRecords`, the same renderer the node panel's output card
- * uses. That is deliberate and load-bearing: the panel and the drawer answer
- * the same question about the same items, and two renderers is two formats of
- * one answer, drifting a field apart per release. It draws each item as a
- * record — field names down the left, values beside them — rather than as a
- * row of a grid: "what is in this item" is the question this pane is asked,
- * and a grid answers "how many, and what fields".
+ * The items are `ItemRecords`, the renderer the node panel's output card used
+ * before that card was removed and this pane became the one place a step's
+ * items are read. It draws each item as a record — field names down the left,
+ * values beside them — rather than as a row of a grid: "what is in this item"
+ * is the question this pane is asked, and a grid answers "how many, and what
+ * fields". Sharing it with the code workspace's input and output tabs is
+ * deliberate and load-bearing: two renderers is two formats of one answer,
+ * drifting a field apart per release.
+ *
+ * This pane inherited the panel's **Items | JSON** pair along with it. Two views of one
+ * answer: *Items*, because the first question about what came out is "what is
+ * in it", and *JSON*, because the second is "what exactly" — the escaping, the
+ * nesting, the thing you paste into an expression. Absorbing the card meant
+ * absorbing both, or the drawer would have been a strictly worse home for the
+ * data than the card it replaced. The choice is one piece of state for the
+ * whole pane rather than one per block: it is how the reader wants to read
+ * items, not a property of any one list of them, and it holds as they click
+ * from row to row.
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 
 import { getNodeOutput } from '../../lib/flows';
 import { parseStepFailure } from '../../lib/run-errors';
@@ -33,6 +45,7 @@ import type { Connection, PinnedItem } from '../types';
 import { ItemRecords } from './ItemRecords';
 import {
   DETAIL_VIEW_LABEL,
+  ITEM_SHAPE_LABEL,
   detailSentence,
   inputSourceLabel,
   inputSources,
@@ -40,6 +53,7 @@ import {
   logLines,
   type DetailContext,
   type DetailView,
+  type ItemShape,
 } from './run-detail';
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../lib/flows';
 import type { RunNode } from './run-tree';
@@ -115,10 +129,46 @@ export function RunDetail({
     ([port, portItems]) => port !== 'main' && (portItems as PinnedItem[]).length > 0,
   );
 
+  const [shape, setShape] = useState<ItemShape>('items');
+  /* Whether this pane is currently drawing items at all. The Items | JSON pair
+     is a choice about how to read a list, so it appears only where there is a
+     list: not over a failure's trace, not over "nothing came down this branch",
+     and not over the sentence a joining step's Input shows instead of items it
+     cannot honestly merge. */
+  const showsItems =
+    !isRoot &&
+    !neverRan &&
+    view !== 'logs' &&
+    !output.isLoading &&
+    !output.isError &&
+    (view === 'input'
+      ? Boolean(node.stepId) && sources.length === 1 && items.length > 0
+      : node.status !== 'failed' &&
+        node.status !== 'skipped' &&
+        node.status !== 'idle' &&
+        (items.length > 0 || otherPorts.length > 0));
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-nested">
       <div className="flex shrink-0 items-center gap-2 overflow-hidden px-3 py-2 text-sm text-ink-2">
         <span className="truncate">{detailSentence(node, context)}</span>
+        {/* Beside the sentence rather than in the cluster on the right: it says
+            how to read the data this sentence is about, where the controls over
+            there say which data to look at and what to keep. Two button groups
+            touching would read as one six-button bar. */}
+        {showsItems && (
+          <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Item view">
+            {(['items', 'json'] as ItemShape[]).map((candidate) => (
+              <PaneTab
+                key={candidate}
+                active={shape === candidate}
+                onClick={() => setShape(candidate)}
+              >
+                {ITEM_SHAPE_LABEL[candidate]}
+              </PaneTab>
+            ))}
+          </div>
+        )}
         <div className="ml-auto flex shrink-0 items-center gap-2">
           {!isRoot && node.stepId && (isPinned?.(node.stepId) || items.length > 0) && (
             <PinControl
@@ -132,20 +182,13 @@ export function RunDetail({
           {!isRoot && !neverRan && (
           <div className="flex shrink-0 items-center gap-1" role="group" aria-label="View">
             {(['output', 'input', 'logs'] as DetailView[]).map((candidate) => (
-              <button
+              <PaneTab
                 key={candidate}
-                type="button"
-                aria-pressed={view === candidate}
+                active={view === candidate}
                 onClick={() => onViewChange(candidate)}
-                className={cn(
-                  'rounded-btn px-2 py-0.5 text-xs font-bold',
-                  view === candidate
-                    ? 'border border-line-2 bg-surface text-ink'
-                    : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
-                )}
               >
                 {DETAIL_VIEW_LABEL[candidate]}
-              </button>
+              </PaneTab>
             ))}
           </div>
           )}
@@ -172,6 +215,7 @@ export function RunDetail({
             node={node}
             sources={sources}
             items={items}
+            shape={shape}
             loading={output.isLoading}
             failed={output.isError}
           />
@@ -180,6 +224,7 @@ export function RunDetail({
             node={node}
             items={items}
             otherPorts={otherPorts as [string, PinnedItem[]][]}
+            shape={shape}
             loading={output.isLoading}
             failed={output.isError}
           />
@@ -195,12 +240,14 @@ function Output({
   node,
   items,
   otherPorts,
+  shape,
   loading,
   failed,
 }: {
   node: RunNode;
   items: PinnedItem[];
   otherPorts: [string, PinnedItem[]][];
+  shape: ItemShape;
   loading: boolean;
   failed: boolean;
 }) {
@@ -259,7 +306,9 @@ function Output({
 
   return (
     <div className="flex flex-col gap-3">
-      {items.length > 0 && <ItemRecords items={items} label={`${node.label}’s output items`} />}
+      {items.length > 0 && (
+        <Items items={items} shape={shape} label={`${node.label}’s output items`} />
+      )}
       {/* A branch's other ports, each named: "2 went true, 3 went false" is the
           question a branch exists to answer, and one merged table cannot. */}
       {otherPorts.map(([port, portItems]) => (
@@ -267,7 +316,7 @@ function Output({
           <p className="text-sm font-semibold text-ink-2">
             {port} → {itemCount(portItems.length)}
           </p>
-          <ItemRecords items={portItems} label={`${node.label}’s ${port} items`} />
+          <Items items={portItems} shape={shape} label={`${node.label}’s ${port} items`} />
         </div>
       ))}
     </div>
@@ -278,12 +327,14 @@ function Input({
   node,
   sources,
   items,
+  shape,
   loading,
   failed,
 }: {
   node: RunNode;
   sources: ReturnType<typeof inputSources>;
   items: PinnedItem[];
+  shape: ItemShape;
   loading: boolean;
   failed: boolean;
 }) {
@@ -327,7 +378,7 @@ function Input({
       ) : items.length === 0 ? (
         <p className="text-sm text-ink-3">Nothing arrived at this step.</p>
       ) : (
-        <ItemRecords items={items} label={`what ${node.label} received`} />
+        <Items items={items} shape={shape} label={`what ${node.label} received`} />
       )}
     </div>
   );
@@ -340,6 +391,72 @@ function Logs({ node, context }: { node: RunNode; context: DetailContext }) {
         .map((line) => `${line.time}  ${line.text}`)
         .join('\n')}
     </pre>
+  );
+}
+
+/**
+ * One list of items, drawn the way the pane is currently set to read them.
+ *
+ * The JSON is the items' `json` payloads — the same thing an expression reads
+ * as `$json`, so what is on screen is what `{{ }}` will see. The item envelope
+ * (its binary refs, its pairing) is not in here: it is machinery of the run,
+ * not the data the step produced, and printing it would put two unrelated
+ * shapes under one word.
+ */
+function Items({
+  items,
+  shape,
+  label,
+}: {
+  items: PinnedItem[];
+  shape: ItemShape;
+  label: string;
+}) {
+  if (shape === 'json') {
+    return (
+      <pre
+        aria-label={label}
+        className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink"
+      >
+        {JSON.stringify(
+          items.map((item) => item.json),
+          null,
+          2,
+        )}
+      </pre>
+    );
+  }
+  /* The 50-item cap is `ItemRecords`', and the footer now has somewhere to
+     point: the JSON above is every item the run wrote, uncapped. */
+  return <ItemRecords items={items} label={label} footerHint="the JSON view has them all" />;
+}
+
+/** A button in one of the header's groups. Both groups are the same control in
+ *  two vocabularies, so they are the same button — a second copy of these
+ *  classes is how the two end up a padding value apart. */
+function PaneTab({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        'rounded-btn px-2 py-0.5 text-xs font-bold',
+        active
+          ? 'border border-line-2 bg-surface text-ink'
+          : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
+      )}
+    >
+      {children}
+    </button>
   );
 }
 

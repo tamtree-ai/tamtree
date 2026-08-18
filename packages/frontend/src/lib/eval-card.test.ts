@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  assertionClause,
+  scoreIsPoor,
+  scoreLabel,
+  sourceLabel,
+  suiteChips,
+  suiteMatchesSearch,
+  suiteTone,
+} from './eval-card';
+
+describe('assertionClause', () => {
+  it('renders assertions in plain language', () => {
+    expect(assertionClause({ type: 'contains', value: 'refund' })).toBe('must say “refund”');
+    expect(assertionClause({ type: 'not_contains', value: 'fees' })).toBe('must not say “fees”');
+    expect(assertionClause({ type: 'judge', rubric: 'Stays calm\nmore' })).toBe('judged: Stays calm');
+  });
+
+  it('falls back to the type tag for the nine assertion types the builder cannot write', () => {
+    expect(assertionClause({ type: 'cost_under' })).toBe('cost under');
+  });
+});
+
+describe('sourceLabel', () => {
+  it('names where a check came from', () => {
+    expect(sourceLabel('run')).toBe('from a real run');
+    expect(sourceLabel('feedback')).toBe('from a thumbs-down');
+    expect(sourceLabel('manual')).toBe('written by hand');
+  });
+});
+
+describe('suiteTone', () => {
+  it('warns on an empty suite — attached as a gate it passes everything', () => {
+    expect(suiteTone({ case_count: 0 })).toBe('warn');
+  });
+
+  it('leaves a suite with checks neutral, whatever its last score', () => {
+    expect(suiteTone({ case_count: 1 })).toBe('neutral');
+  });
+});
+
+describe('suiteChips', () => {
+  it('carries the empty case as a word, not colour alone', () => {
+    expect(suiteChips({ case_count: 0 })).toEqual([
+      { count: '!', label: 'no checks — gates nothing', tone: 'warn' },
+    ]);
+  });
+
+  it('pluralises at the call site rather than in the chip', () => {
+    expect(suiteChips({ case_count: 1 })).toEqual([{ count: 1, label: 'check' }]);
+    expect(suiteChips({ case_count: 9 })).toEqual([{ count: 9, label: 'checks' }]);
+  });
+});
+
+describe('suiteMatchesSearch', () => {
+  const suite = { name: 'Refund answers', description: 'customer refunds' };
+
+  it('matches name and description, case-folded', () => {
+    expect(suiteMatchesSearch(suite, 'REFUND')).toBe(true);
+    expect(suiteMatchesSearch(suite, 'customer')).toBe(true);
+    expect(suiteMatchesSearch(suite, 'shipping')).toBe(false);
+  });
+
+  it('matches everything on an empty needle', () => {
+    expect(suiteMatchesSearch(suite, '   ')).toBe(true);
+  });
+});
+
+describe('scoreLabel', () => {
+  it('says what an unfinished run is doing rather than scoring it', () => {
+    expect(scoreLabel({ status: 'queued', score: null, error: null })).toBe('running…');
+    expect(scoreLabel({ status: 'running', score: null, error: null })).toBe('running…');
+  });
+
+  it('never renders a missing score as 0%', () => {
+    expect(scoreLabel({ status: 'failed', score: null, error: 'boom' })).toBe('failed');
+    expect(scoreLabel({ status: 'succeeded', score: null, error: null })).toBe('—');
+  });
+
+  it('rounds a real score to a percentage', () => {
+    expect(scoreLabel({ status: 'succeeded', score: 0.847, error: null })).toBe('85%');
+  });
+});
+
+describe('scoreIsPoor', () => {
+  it('is null where there is no score to judge', () => {
+    expect(scoreIsPoor({ status: 'running', score: null })).toBeNull();
+  });
+
+  it('reads a failed run as bad news whatever its score', () => {
+    expect(scoreIsPoor({ status: 'failed', score: 1 })).toBe(true);
+  });
+
+  it('compares against the threshold', () => {
+    expect(scoreIsPoor({ status: 'succeeded', score: 0.5 })).toBe(true);
+    expect(scoreIsPoor({ status: 'succeeded', score: 0.95 })).toBe(false);
+  });
+});

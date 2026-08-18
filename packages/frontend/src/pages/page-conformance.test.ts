@@ -148,6 +148,11 @@ const EDITABLE_DETAIL_PAGES = [
      been. The create page has no `StickyActionBar`, same as `/agents/new`. */
   'src/pages/CredentialEditPage.tsx',
   'src/pages/CredentialNewPage.tsx',
+  /* `/evals/:id` — the four panels that used to share `/evals`'s master/detail
+     column. It has no `StickyActionBar`: every control on it commits on change
+     rather than into a draft, so there is nothing to be dirty against, which
+     `no-save-in-bar` reads as conforming. */
+  'src/pages/EvalSuiteDetailPage.tsx',
   'src/pages/KnowledgeDetailPage.tsx',
   /* `/knowledge/new` — the create wizard, as the page it should have been. */
   'src/pages/KnowledgeNewPage.tsx',
@@ -399,7 +404,6 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/AssetsPage.tsx',
     'src/editor/FlowSettingsDialog.tsx',
     'src/editor/VersionHistoryDialog.tsx',
-    'src/pages/EvalsPage.tsx',
     'src/pages/FlowsPage.tsx',
     'src/pages/RunDetailPage.tsx',
     'src/pages/SettingsPage.tsx',

@@ -1,0 +1,100 @@
+/**
+ * Derived facts for an eval suite's card, row and detail page — pure, so the
+ * plain-language clauses, the tone rule and the score wording are testable
+ * without mounting anything (the listing benchmark's `lib/{kind}-card.ts` rule).
+ *
+ * The judgement encoded here is **an empty suite is a warning, not an error**:
+ * a suite with no checks passes every gate it is attached to, silently, which
+ * is the one state that looks like protection and is not. Everything else
+ * about a suite is neutral.
+ */
+
+import type { EvalAssertion, EvalRun, EvalSuite } from './evals';
+
+/** One assertion as a plain-language clause (evals.html "What must be true"). */
+export function assertionClause(assertion: EvalAssertion): string {
+  switch (assertion.type) {
+    case 'contains':
+      return `must say “${assertion.value ?? ''}”`;
+    case 'not_contains':
+      return `must not say “${assertion.value ?? ''}”`;
+    case 'judge':
+      return `judged: ${(assertion.rubric ?? '').split('\n')[0]}`;
+    default:
+      return assertion.type.replaceAll('_', ' ');
+  }
+}
+
+/** Where a check came from. Provenance matters here: a check written from a
+ *  real complaint carries more weight than one somebody imagined. */
+export function sourceLabel(source: string): string {
+  if (source === 'run') return 'from a real run';
+  if (source === 'feedback') return 'from a thumbs-down';
+  return 'written by hand';
+}
+
+export type SuiteTone = 'neutral' | 'warn';
+
+/**
+ * An empty suite earns a warning: attached as a publish gate it passes
+ * everything, so it reads as protection while providing none. A suite with
+ * checks is neutral whatever its last score — that is the run's news, not the
+ * suite's.
+ */
+export function suiteTone(suite: Pick<EvalSuite, 'case_count'>): SuiteTone {
+  return suite.case_count === 0 ? 'warn' : 'neutral';
+}
+
+export interface CountChipSpec {
+  count: number | string;
+  label: string;
+  tone?: 'neutral' | 'warn';
+}
+
+/** The card's chips. The empty case carries the *reason* as a word, because
+ *  tone never travels alone. */
+export function suiteChips(suite: Pick<EvalSuite, 'case_count'>): CountChipSpec[] {
+  if (suite.case_count === 0) {
+    return [{ count: '!', label: 'no checks — gates nothing', tone: 'warn' }];
+  }
+  return [{ count: suite.case_count, label: suite.case_count === 1 ? 'check' : 'checks' }];
+}
+
+/** Name + description, case-folded substring. Never a network round-trip. */
+export function suiteMatchesSearch(
+  suite: Pick<EvalSuite, 'name' | 'description'>,
+  search: string,
+): boolean {
+  const needle = search.trim().toLowerCase();
+  if (!needle) return true;
+  return (
+    suite.name.toLowerCase().includes(needle) ||
+    (suite.description ?? '').toLowerCase().includes(needle)
+  );
+}
+
+/**
+ * A run's score as a word or a percentage.
+ *
+ * A run that has not finished has no score, and a run that failed has no score
+ * either — both render what they are rather than `0%`, which would read as a
+ * measurement of a perfectly bad answer.
+ */
+export function scoreLabel(run: Pick<EvalRun, 'status' | 'score' | 'error'>): string {
+  if (run.status === 'running' || run.status === 'queued') return 'running…';
+  if (run.score == null) return run.error ? 'failed' : '—';
+  return `${Math.round(run.score * 100)}%`;
+}
+
+/** Whether a finished run's score should read as bad news. `null` where there
+ *  is no score to judge, so a caller renders it neutral rather than green. */
+export function scoreIsPoor(
+  run: Pick<EvalRun, 'status' | 'score'>,
+  threshold = 0.9,
+): boolean | null {
+  if (run.status === 'failed') return true;
+  if (run.score == null) return null;
+  return run.score < threshold;
+}
+
+export const TERMINAL_EVAL_RUN = new Set(['succeeded', 'failed']);

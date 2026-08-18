@@ -4,7 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import { newRunProgress, type RunProgress } from './run';
-import { isRunInFlight, useEditorRun } from './use-editor-run';
+import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 
 function wrapper(entries: string[]) {
   return function Wrapper({ children }: { children: ReactNode }) {
@@ -114,5 +114,24 @@ describe('isRunInFlight', () => {
     // A run whose record has not loaded must not leave the graph spinning.
     expect(isRunInFlight(null)).toBe(false);
     expect(isRunInFlight(undefined)).toBe(false);
+  });
+});
+
+describe('shortRunId', () => {
+  /* Two real run ids, minted seconds apart by `tamtree_sdk.ids.uuid7` — the
+     shape this label is actually asked to distinguish, and the one that broke
+     it. UUIDv7 leads with 48 bits of unix-epoch milliseconds, so these two
+     share their first *eleven* hex digits; only the random tail differs. */
+  const first = '01a014cf-dbc1-7233-bded-bf3d458b4072';
+  const second = '01a014cf-fa02-7f51-9c3e-27ab1140e9d5';
+
+  it('tells two runs of the same afternoon apart', () => {
+    expect(shortRunId(first)).not.toBe(shortRunId(second));
+  });
+
+  it('is six characters of the id, with the dashes gone', () => {
+    expect(shortRunId(first)).toHaveLength(6);
+    expect(shortRunId(first)).toMatch(/^[0-9a-f]{6}$/);
+    expect(shortRunId(first)).toBe('8b4072');
   });
 });

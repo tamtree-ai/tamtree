@@ -365,6 +365,29 @@ export function useRunTree({
     expandTo(row.id);
   }, [selectedId, rowForStep, expandTo, parents]);
 
+  /* A new run starts a new view of it: the previous run's collapsed rows and
+     its "show 50 more" belong to rows that no longer exist. The filter and the
+     detail view are the reader's own preference and survive.
+   *
+   * **Declared before the auto-reveal below, and that order is load-bearing.**
+   * Effects run in declaration order within a commit, and both of these can
+   * fire in the same one: re-opening a run whose steps react-query still has
+   * cached renders with a complete tree on the very first frame, so the reveal
+   * has already chosen the failing row by the time this clears the view. With
+   * this second it wiped that choice — the reader came back to a failed run
+   * and got the run root, while a *cold* deep link to the same run worked,
+   * because there the tree arrived a frame later. */
+  const revealedFailure = useRef<string | undefined>(undefined);
+  const lastRunId = useRef(runId);
+  useEffect(() => {
+    if (lastRunId.current === runId) return;
+    lastRunId.current = runId;
+    setOverrides({});
+    setShownChildren({});
+    setFocusPath(null);
+    revealedFailure.current = undefined;
+  }, [runId]);
+
   /* Auto-open on the failure: a failed run opens itself to the step that
      actually threw, because the first thing anyone does with a failed run is
      look for it, and a tree that makes them click three times to find what it
@@ -378,17 +401,27 @@ export function useRunTree({
      the drawer had just scrolled into view for them. Same two lines
      `revealFailure` uses (`setView('output')` because the pane is now
      answering about a different row), and it stays once-per-failure, so it
-     cannot pull the focus back off a row someone chose afterwards. */
+     cannot pull the focus back off a row someone chose afterwards.
+
+     **Once per failure means once per failure of a run**, which is why the
+     run id is in the key. A path alone said "boom" for every run that ever
+     failed at `boom` — and a step that failed once tends to fail again, so
+     the second run of a flow you have not fixed yet is the *common* case, not
+     an edge one. This hook outlives the run it is showing (it is hoisted, so
+     the drawer can be expanded without losing its place), so that ref carried
+     across every run switch and every trip out to the list: the first failed
+     run of a session opened on its failure and every one after it opened on
+     the run root. */
   const failure = useMemo(() => (root ? (deepestFailure(root) ?? null) : null), [root]);
   const failurePath = failure?.id;
-  const revealedFailure = useRef<string | undefined>(undefined);
+  const failureKey = failurePath && runId ? `${runId}:${failurePath}` : undefined;
   useEffect(() => {
-    if (!failurePath || revealedFailure.current === failurePath) return;
-    revealedFailure.current = failurePath;
+    if (!failureKey || !failurePath || revealedFailure.current === failureKey) return;
+    revealedFailure.current = failureKey;
     expandTo(failurePath);
     setFocusPath(failurePath);
     setView('output');
-  }, [failurePath, expandTo]);
+  }, [failureKey, failurePath, expandTo]);
 
   /**
    * E3 — jump to the failure, on demand rather than on arrival.
@@ -417,19 +450,6 @@ export function useRunTree({
     while (node && !node.stepId) node = parents.get(node.id);
     return node?.stepId ?? null;
   }, [failure, expandTo, parents]);
-
-  /* A new run starts a new view of it: the previous run's collapsed rows and
-     its "show 50 more" belong to rows that no longer exist. The filter and the
-     detail view are the reader's own preference and survive. */
-  const lastRunId = useRef(runId);
-  useEffect(() => {
-    if (lastRunId.current === runId) return;
-    lastRunId.current = runId;
-    setOverrides({});
-    setShownChildren({});
-    setFocusPath(null);
-    revealedFailure.current = undefined;
-  }, [runId]);
 
   const rows = useMemo(
     () => (root ? visibleRows(root, { overrides, errorsOnly, shownChildren }) : []),

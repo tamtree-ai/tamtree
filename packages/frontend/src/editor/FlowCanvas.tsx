@@ -3932,6 +3932,10 @@ function FlowCanvasInner({
        the neighbourhood, and asking for it twice would be a second request for
        rows already in hand. */
     enabled: RUN_HISTORY_ENABLED && runDrawer.mode !== 'collapsed',
+    /* On screen only when no run is pinned — with one, the drawer is showing
+       that run and this list is just the neighbourhood Newer/Older steps
+       through. */
+    visible: RUN_HISTORY_ENABLED && runDrawer.mode !== 'collapsed' && !pinnedRunId,
   });
   /* D7 — stepping between runs from the detail view, over the page the list
      already loaded. Deliberately **no "Run 12 of 248"**: there is no honest

@@ -193,7 +193,7 @@ describe('RunChip', () => {
 describe('RunChip naming a pinned run', () => {
   function record(overrides: Partial<StudioRun> = {}): StudioRun {
     return {
-      id: '01a00f00-0000-0000-0000-000000000000',
+      id: '01a00f00-0000-7000-8000-00000041c9d3',
       flow_id: 'flow-1',
       flow_version: 0,
       status: 'failed',
@@ -215,7 +215,7 @@ describe('RunChip naming a pinned run', () => {
   it('names a run this session never started — id, status, trigger and when', () => {
     mount(<RunChip run={record()} />);
     const chip = screen.getByRole('status');
-    expect(chip).toHaveTextContent('#01a00f');
+    expect(chip).toHaveTextContent('#41c9d3');
     // `startedByLabel` reads `flow_version: 0` as a manual test — the same
     // words the runs list uses for the same run.
     expect(chip).toHaveTextContent('Failed · Manual test · 3h ago');

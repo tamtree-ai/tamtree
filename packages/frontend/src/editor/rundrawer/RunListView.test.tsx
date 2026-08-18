@@ -35,7 +35,7 @@ function LocationProbe() {
 
 function run(overrides: Partial<StudioRun> = {}): StudioRun {
   return {
-    id: '01a00f00-0000-0000-0000-000000000000',
+    id: '01a00f00-0000-7000-8000-0000004f21a0',
     flow_id: 'flow-1',
     flow_version: 0,
     status: 'succeeded',
@@ -102,7 +102,7 @@ function Harness({
   onSelect?: (runId: string) => void;
   canTestRun?: boolean;
 }) {
-  const list = useRunList({ flowId: 'flow-1', pageSize, enabled: true });
+  const list = useRunList({ flowId: 'flow-1', pageSize, enabled: true, visible: true });
   return (
     <RunListView
       flowId="flow-1"
@@ -132,9 +132,9 @@ describe('RunListView — rows', () => {
     stubRuns([
       {
         items: [
-          run({ id: 'aaaaaaaa-0000-0000-0000-000000000000', step_count: 4 }),
+          run({ id: '01a00f00-0000-7000-8000-000000aaaaaa', step_count: 4 }),
           run({
-            id: 'bbbbbbbb-0000-0000-0000-000000000000',
+            id: '01a00f00-0000-7000-8000-000000bbbbbb',
             status: 'failed',
             error: {
               code: 'workflow.invalid_expression',
@@ -160,13 +160,13 @@ describe('RunListView — rows', () => {
   });
 
   it('asks the row for the run, by click and by keyboard', async () => {
-    stubRuns([{ items: [run({ id: 'aaaaaaaa-0000-0000-0000-000000000000' })], next_cursor: null }]);
+    stubRuns([{ items: [run({ id: '01a00f00-0000-7000-8000-000000aaaaaa' })], next_cursor: null }]);
     const onSelect = vi.fn();
     mount(<Harness onSelect={onSelect} />);
 
     const row = (await screen.findByText('#aaaaaa')).closest('tr') as HTMLElement;
     fireEvent.click(row);
-    expect(onSelect).toHaveBeenCalledWith('aaaaaaaa-0000-0000-0000-000000000000');
+    expect(onSelect).toHaveBeenCalledWith('01a00f00-0000-7000-8000-000000aaaaaa');
 
     fireEvent.keyDown(row, { key: 'Enter' });
     expect(onSelect).toHaveBeenCalledTimes(2);
@@ -176,13 +176,13 @@ describe('RunListView — rows', () => {
     stubRuns([
       {
         items: [
-          run({ id: 'aaaaaaaa-0000-0000-0000-000000000000' }),
-          run({ id: 'bbbbbbbb-0000-0000-0000-000000000000' }),
+          run({ id: '01a00f00-0000-7000-8000-000000aaaaaa' }),
+          run({ id: '01a00f00-0000-7000-8000-000000bbbbbb' }),
         ],
         next_cursor: null,
       },
     ]);
-    mount(<Harness pinnedRunId="bbbbbbbb-0000-0000-0000-000000000000" />);
+    mount(<Harness pinnedRunId="01a00f00-0000-7000-8000-000000bbbbbb" />);
 
     const row = (await screen.findByText('#bbbbbb')).closest('tr') as HTMLElement;
     expect(row.getAttribute('aria-current')).toBe('true');
@@ -206,8 +206,8 @@ describe('RunListView — rows', () => {
 describe('RunListView — paging', () => {
   it('walks pages with Prev/Next, and never offers a page number', async () => {
     const calls = stubRuns([
-      { items: [run({ id: 'aaaaaaaa-0000-0000-0000-000000000000' })], next_cursor: 'cursor-1' },
-      { items: [run({ id: 'bbbbbbbb-0000-0000-0000-000000000000' })], next_cursor: null },
+      { items: [run({ id: '01a00f00-0000-7000-8000-000000aaaaaa' })], next_cursor: 'cursor-1' },
+      { items: [run({ id: '01a00f00-0000-7000-8000-000000bbbbbb' })], next_cursor: null },
     ]);
     mount(<Harness pageSize={1} />);
 
@@ -230,7 +230,7 @@ describe('RunListView — paging', () => {
   it('asks for as many runs as the drawer has room for', async () => {
     const calls = stubRuns([{ items: [run()], next_cursor: null }]);
     mount(<Harness pageSize={7} />);
-    await screen.findByText('#01a00f');
+    await screen.findByText('#4f21a0');
     expect(calls.some((url) => url.includes('limit=7'))).toBe(true);
   });
 });
@@ -271,7 +271,7 @@ describe('RunListView — states', () => {
 
   it('keeps the rows it has when a later page fails', async () => {
     stubRuns([
-      { items: [run({ id: 'aaaaaaaa-0000-0000-0000-000000000000' })], next_cursor: 'cursor-1' },
+      { items: [run({ id: '01a00f00-0000-7000-8000-000000aaaaaa' })], next_cursor: 'cursor-1' },
     ]);
     mount(<Harness pageSize={1} />);
     await screen.findByText('#aaaaaa');
@@ -290,7 +290,7 @@ describe('RunListView — states', () => {
     const { container } = mount(<Harness />);
     expect(screen.queryByText(/^Loading/)).toBeNull();
     expect(container.querySelector('[aria-hidden]')).not.toBeNull();
-    await screen.findByText('#01a00f');
+    await screen.findByText('#4f21a0');
   });
 });
 
@@ -301,7 +301,7 @@ describe('RunListView — what it deliberately does not do', () => {
   it('offers no column sorting', async () => {
     stubRuns([{ items: [run()], next_cursor: null }]);
     mount(<Harness />);
-    await screen.findByText('#01a00f');
+    await screen.findByText('#4f21a0');
     const head = screen.getByText('Started').closest('thead') as HTMLElement;
     expect(within(head).queryByRole('button')).toBeNull();
   });
@@ -309,7 +309,7 @@ describe('RunListView — what it deliberately does not do', () => {
   it('names no total it cannot count', async () => {
     stubRuns([{ items: [run()], next_cursor: 'cursor-1' }]);
     mount(<Harness />);
-    await screen.findByText('#01a00f');
+    await screen.findByText('#4f21a0');
     expect(screen.queryByText(/of \d+/)).toBeNull();
   });
 });
@@ -326,7 +326,7 @@ describe('RunListView — filters', () => {
         <LocationProbe />
       </>,
     );
-    await screen.findByText('#01a00f');
+    await screen.findByText('#4f21a0');
 
     pickFilter(/Any status/, 'Failed');
 
@@ -337,7 +337,7 @@ describe('RunListView — filters', () => {
   it('reads the 30-day window by default, and says so only when moved', async () => {
     const calls = stubRuns([{ items: [run()], next_cursor: null }]);
     mount(<Harness />);
-    await screen.findByText('#01a00f');
+    await screen.findByText('#4f21a0');
     expect(calls.some((url) => url.includes('since=30'))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
@@ -349,7 +349,7 @@ describe('RunListView — filters', () => {
   it('sends no window at all for "any time"', async () => {
     const calls = stubRuns([{ items: [run()], next_cursor: null }]);
     mount(<Harness />, '/flows/flow-1/edit?runSince=');
-    await screen.findByText('#01a00f');
+    await screen.findByText('#4f21a0');
     expect(calls.some((url) => url.includes('since='))).toBe(false);
   });
 
@@ -362,7 +362,7 @@ describe('RunListView — filters', () => {
       </>,
       '/flows/flow-1/edit?node=enrich',
     );
-    await screen.findByText('#01a00f');
+    await screen.findByText('#4f21a0');
 
     pickFilter(/Any status/, 'Failed');
 
@@ -381,7 +381,7 @@ describe('RunListView — a run that arrives while you are reading', () => {
   it('holds it back and offers it, rather than shoving the page down', async () => {
     stubRuns([
       {
-        items: [run({ id: 'aaaaaaaa-0000-0000-0000-000000000000', status: 'running' })],
+        items: [run({ id: '01a00f00-0000-7000-8000-000000aaaaaa', status: 'running' })],
         next_cursor: null,
       },
     ]);
@@ -392,8 +392,8 @@ describe('RunListView — a run that arrives while you are reading', () => {
     stubRuns([
       {
         items: [
-          run({ id: 'cccccccc-0000-0000-0000-000000000000' }),
-          run({ id: 'aaaaaaaa-0000-0000-0000-000000000000', status: 'running' }),
+          run({ id: '01a00f00-0000-7000-8000-000000cccccc' }),
+          run({ id: '01a00f00-0000-7000-8000-000000aaaaaa', status: 'running' }),
         ],
         next_cursor: null,
       },

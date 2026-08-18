@@ -402,12 +402,12 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
   it('steps to the newer and older run, and stops at the ends', async () => {
     stubApi(flow('pipeline'), undefined, undefined, [], {
       runs: [
-        listedRun('cccccccc-0000-0000-0000-000000000000', '2026-08-17T11:00:00Z'),
-        listedRun('bbbbbbbb-0000-0000-0000-000000000000', '2026-08-17T10:00:00Z'),
-        listedRun('aaaaaaaa-0000-0000-0000-000000000000', '2026-08-17T09:00:00Z'),
+        listedRun('01a00f00-0000-7000-8000-000000cccccc', '2026-08-17T11:00:00Z'),
+        listedRun('01a00f00-0000-7000-8000-000000bbbbbb', '2026-08-17T10:00:00Z'),
+        listedRun('01a00f00-0000-7000-8000-000000aaaaaa', '2026-08-17T09:00:00Z'),
       ],
     });
-    renderAt('/flows/flow-1/edit?run=bbbbbbbb-0000-0000-0000-000000000000');
+    renderAt('/flows/flow-1/edit?run=01a00f00-0000-7000-8000-000000bbbbbb');
 
     const newer = await screen.findByRole('button', { name: 'Newer' });
     const older = screen.getByRole('button', { name: 'Older' });
@@ -417,7 +417,7 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
     expect(screen.queryByText(/of \d+/)).toBeNull();
 
     fireEvent.click(newer);
-    await waitFor(() => expect(search()).toBe('?run=cccccccc-0000-0000-0000-000000000000'));
+    await waitFor(() => expect(search()).toBe('?run=01a00f00-0000-7000-8000-000000cccccc'));
     // The newest run has nothing newer, and the button says so rather than
     // disappearing — a control that comes and goes is harder to trust.
     await waitFor(() => expect(screen.getByRole('button', { name: 'Newer' })).toBeDisabled());
@@ -425,9 +425,9 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
 
   it('Escape with a run open goes back to the list', async () => {
     stubApi(flow('pipeline'), undefined, undefined, [], {
-      runs: [listedRun('aaaaaaaa-0000-0000-0000-000000000000', '2026-08-17T09:00:00Z')],
+      runs: [listedRun('01a00f00-0000-7000-8000-000000aaaaaa', '2026-08-17T09:00:00Z')],
     });
-    renderAt('/flows/flow-1/edit?run=aaaaaaaa-0000-0000-0000-000000000000');
+    renderAt('/flows/flow-1/edit?run=01a00f00-0000-7000-8000-000000aaaaaa');
     await screen.findByRole('region', { name: 'Run' });
 
     fireEvent.keyDown(document, { key: 'Escape' });
@@ -439,7 +439,7 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
     stubApi(flow('pipeline'), undefined, undefined, [], {
       runs: [
         {
-          id: 'aaaaaaaa-0000-0000-0000-000000000000',
+          id: '01a00f00-0000-7000-8000-000000aaaaaa',
           flow_id: 'flow-1',
           flow_version: 0,
           status: 'succeeded',
@@ -460,7 +460,7 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
     renderAt('/flows/flow-1/edit');
 
     fireEvent.click((await screen.findByText('#aaaaaa')).closest('tr') as HTMLElement);
-    await waitFor(() => expect(search()).toBe('?run=aaaaaaaa-0000-0000-0000-000000000000'));
+    await waitFor(() => expect(search()).toBe('?run=01a00f00-0000-7000-8000-000000aaaaaa'));
     expect(await screen.findByRole('region', { name: 'Run' })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Runs' }));

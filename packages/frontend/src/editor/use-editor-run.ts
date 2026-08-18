@@ -61,12 +61,20 @@ export interface EditorRunController {
 }
 
 /** A run's id, shortened to something a person can read back over a desk. Runs
- *  have no sequence number — the id is all there is — and the first six
- *  characters of a uuid are enough to tell two of today's runs apart, which is
- *  the only comparison anyone makes here. The full id is a copy away on the run
- *  detail page. */
+ *  have no sequence number — the id is all there is — and six characters are
+ *  enough to tell two of today's runs apart, which is the only comparison
+ *  anyone makes here. The full id is a copy away on the run detail page.
+ *
+ *  **From the tail, not the head.** Run ids are UUIDv7 (`tamtree_sdk.ids`), so
+ *  the leading hex digits are big-endian unix-epoch milliseconds — the first
+ *  six are the top 24 bits of a 48-bit timestamp, which tick over once every
+ *  2^24 ms, about every 4.7 hours. Taking them gave *every* run of an
+ *  afternoon the same label: a run list where each row reads `#01a014`, and a
+ *  chip that could not distinguish the run you just started from the one you
+ *  were reading. The trailing digits are `rand_b`, 62 cryptographically random
+ *  bits, so six of them are six that actually differ. */
 export function shortRunId(runId: string): string {
-  return runId.replace(/-/g, '').slice(0, 6);
+  return runId.replace(/-/g, '').slice(-6);
 }
 
 /** §6.2: `queued → running → (awaiting_human ↔ running) → succeeded | failed |

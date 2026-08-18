@@ -44,6 +44,21 @@ export const SINCE_PARAM = 'runSince';
  *  not poll a hidden tab unless asked to, which is the other half of B6. */
 const LIVE_POLL_MS = 2000;
 
+/** The cadence while the list is on screen with nothing moving on it.
+ *
+ *  There has to be one. Polling only while a *visible* row is unfinished reads
+ *  as thrift — "a page of finished runs is finished" — but it is circular: the
+ *  runs B6 exists to notice are precisely the ones not on the page yet. A
+ *  settled list stopped asking, so nothing ever arrived, so it stayed settled.
+ *  The e2e journey walked into the sharpest form of it: a new flow's list
+ *  loaded empty, polling never started (an empty page has nothing moving on
+ *  it), and no invalidation reaches this key from anywhere — so pressing Run
+ *  and coming back to the list showed `No runs yet.` over a flow with runs.
+ *
+ *  Slower than `LIVE_POLL_MS` because the question is different: not "how far
+ *  along is this run" but "has anything happened since I looked". */
+const IDLE_POLL_MS = 10_000;
+
 export interface RunListFilterState {
   status: string;
   trust: string;
@@ -66,6 +81,10 @@ export interface UseRunListArgs {
   /** Off while the drawer is collapsed: a surface nobody can see must not
    *  fetch, and must not poll. */
   enabled: boolean;
+  /** Whether the list is the surface on screen, as opposed to loaded only to
+   *  back Newer/Older behind a run (D7). Being looked at is what earns the
+   *  idle poll and the refetch on arrival. */
+  visible: boolean;
 }
 
 export interface RunListController {
@@ -92,7 +111,12 @@ export interface RunListController {
   showNewer: () => void;
 }
 
-export function useRunList({ flowId, pageSize, enabled }: UseRunListArgs): RunListController {
+export function useRunList({
+  flowId,
+  pageSize,
+  enabled,
+  visible,
+}: UseRunListArgs): RunListController {
   const { params, setParams } = useEditorParams();
   const pager = useCursorPager();
 
@@ -130,13 +154,16 @@ export function useRunList({ flowId, pageSize, enabled }: UseRunListArgs): RunLi
     /* Keeps the previous page's rows on screen while the next one loads, so
        Next does not blink the table out and back. */
     placeholderData: (previous) => previous,
-    /* B6: poll only while something in view is still moving. A page of
-       finished runs is finished — re-reading it every two seconds would be a
-       request per reader per two seconds to learn nothing. */
-    refetchInterval: (query) =>
-      (query.state.data?.items ?? []).some((run) => MOVING_STATUSES.has(run.status))
-        ? LIVE_POLL_MS
-        : false,
+    /* B6: quickly while something in view is still moving, gently while the
+       reader is looking at a settled list, not at all while the list is only
+       backing Newer/Older behind a run. */
+    refetchInterval: (query) => {
+      const moving = (query.state.data?.items ?? []).some((run) =>
+        MOVING_STATUSES.has(run.status),
+      );
+      if (moving) return LIVE_POLL_MS;
+      return visible ? IDLE_POLL_MS : false;
+    },
   });
 
   /* The last page that actually loaded. `placeholderData` covers a page still
@@ -147,6 +174,17 @@ export function useRunList({ flowId, pageSize, enabled }: UseRunListArgs): RunLi
   const lastGood = useRef<StudioRun[]>([]);
   if (runs.data) lastGood.current = runs.data.items;
   const fetched = runs.data?.items ?? (runs.isError ? lastGood.current : []);
+
+  /* Coming back to the list — from a run, or from a drawer that was folded
+     away — is the reader asking for it *now*, so it is answered now rather
+     than on the next tick. Without this, the first thing someone sees after
+     their first run finishes is the list as it was before they pressed Run:
+     the empty state, over a flow that has just run. */
+  const refetchRef = useRef(runs.refetch);
+  refetchRef.current = runs.refetch;
+  useEffect(() => {
+    if (visible) void refetchRef.current();
+  }, [visible]);
 
   /* B6 — the anchor. The newest run this reader has agreed to see. Anything
      above it in a fresh first page is held back and offered, so a schedule

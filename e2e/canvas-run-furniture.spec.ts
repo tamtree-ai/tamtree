@@ -90,24 +90,26 @@ test('the run cluster arrives with the run, and points at what failed', async ({
   await expect(tile(page, 'boom')).toBeVisible();
 
   const follow = page.getByRole('button', { name: 'Follow run' });
-  const legend = page.getByLabel('Run state legend');
   const jump = page.getByRole('button', { name: 'Jump to failure' });
 
   // -- 1. none of it exists before there is a run to talk about ---------------
   await expect(follow).toBeHidden();
-  await expect(legend).toBeHidden();
   await expect(jump).toBeHidden();
+  /* E3's run-state legend used to arrive with this cluster. It is gone — five
+     swatches naming colours the tiles already label in words, holding the top
+     of the busiest corner on the canvas. Asserted here as well as in the unit
+     test because "removed" is a claim about the running app. */
+  await expect(page.getByLabel('Run state legend')).toHaveCount(0);
 
   // -- 2. run it -------------------------------------------------------------
   await page.getByRole('button', { name: /^Run$/ }).click();
 
-  /* The cluster and the legend arrive together, while the run is still in
-     flight — a legend that turned up after the run was over would explain
-     colours nobody could still see change. */
+  /* The cluster arrives while the run is still in flight — controls that
+     turned up after the run was over would be about something nobody could
+     still see change. */
   await expect(follow).toBeVisible({ timeout: 30_000 });
   await expect(follow).toHaveAttribute('aria-pressed', 'true');
-  await expect(legend).toContainText('Running');
-  await expect(legend).toContainText('Skipped');
+  await expect(page.getByLabel('Run state legend')).toHaveCount(0);
   // ⚑ stays away until there is a failure to jump to.
   await expect(jump).toBeHidden();
 
@@ -155,6 +157,6 @@ test('the run cluster arrives with the run, and points at what failed', async ({
 
   // -- 6. it survives a reload, off the run's own rows ------------------------
   await page.reload();
-  await expect(page.getByLabel('Run state legend')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Follow run' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Jump to failure' })).toBeVisible();
 });

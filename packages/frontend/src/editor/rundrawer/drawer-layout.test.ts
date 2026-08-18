@@ -6,11 +6,13 @@ import {
   DRAWER_MIN_PX,
   clampDrawerHeight,
   drawerMaxPx,
+  drawerRightInset,
   drawerRowHeight,
   heightFromDrag,
   isOverlayMode,
   toggleExpanded,
 } from './drawer-layout';
+import { FLOAT_INSET_PX } from '../inspector-layout';
 
 describe('clampDrawerHeight', () => {
   it('pulls a height from a taller window down to what fits this one', () => {
@@ -50,6 +52,35 @@ describe('drawerRowHeight', () => {
     // Expanded is mounted over the editor, not in the column — the stub is what
     // stops the canvas reflowing on the way in and back again on the way out.
     expect(drawerRowHeight('expanded', 300)).toBe(DRAWER_COLLAPSED_PX);
+  });
+});
+
+describe('drawerRightInset', () => {
+  /* Two full-bleed surfaces want the editor's bottom-right corner. The drawer
+     yields the width so the step panel can run to the floor — the panel is the
+     column you configure a step in, and the drawer's eight columns already fit
+     in what is left. */
+  it('gives the corner to an open step panel, measured to the card', () => {
+    // The gutter is subtracted, not left: `--inspector-w` is the panel's box
+    // and the card floats inside it, so stopping at the box would leave a 12px
+    // stripe of canvas between two surfaces that are meant to meet.
+    const inset = `calc(var(--inspector-w) - ${FLOAT_INSET_PX}px)`;
+    expect(drawerRightInset('docked', true)).toBe(inset);
+    // A collapsed drawer is still a bar across that corner, and the panel is
+    // still running past it.
+    expect(drawerRightInset('collapsed', true)).toBe(inset);
+  });
+
+  it('takes the width back when no step is open', () => {
+    expect(drawerRightInset('docked', false)).toBe('0px');
+    expect(drawerRightInset('collapsed', false)).toBe('0px');
+  });
+
+  it('insets nothing in expanded, which is covering the panel anyway', () => {
+    // A stripe of canvas down the side of a surface that is meant to be the
+    // whole window.
+    expect(drawerRightInset('expanded', true)).toBe('0px');
+    expect(drawerRightInset('expanded', false)).toBe('0px');
   });
 });
 

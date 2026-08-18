@@ -990,7 +990,7 @@ describe('the one-scroll body (C8/D1/D5)', () => {
     expect(screen.getByText('What this step produced')).toBeInTheDocument();
   });
 
-  it('shows what a run produced, as a table of the fields it emitted', () => {
+  it('shows what a run produced, as a record of the fields it emitted', () => {
     panel([FIELDS.string], {}, [], {
       props: {
         runId: 'run-1',
@@ -1005,10 +1005,10 @@ describe('the one-scroll body (C8/D1/D5)', () => {
         },
       },
     });
-    expect(screen.getByRole('columnheader', { name: 'sku' })).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Item 1' })).getByText('sku')).toBeInTheDocument();
     // The second item has no `qty`: an em dash, because "absent" and "empty"
     // are different answers and the difference is usually the bug.
-    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Item 2' })).getByText('—')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
     expect(screen.getByText(/"sku": "A-1"/)).toBeInTheDocument();
   });

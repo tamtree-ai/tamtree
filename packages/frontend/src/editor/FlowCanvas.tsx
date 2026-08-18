@@ -181,7 +181,7 @@ import { RunBody } from './rundrawer/RunBody';
 import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
 import { RunListView } from './rundrawer/RunListView';
-import { drawerRowHeight, isOverlayMode } from './rundrawer/drawer-layout';
+import { drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
 import { RUN_HISTORY_ENABLED, runListPageSize } from './rundrawer/run-list';
 import { useRunDrawer } from './rundrawer/useRunDrawer';
 import { useRunList } from './rundrawer/useRunList';
@@ -465,11 +465,11 @@ export interface EditorSidePanelProps {
    *  cannot be derived from `selected`). */
   onPanelOpenChange?: (open: boolean) => void;
   /** C7: told the width the panel has been dragged to, and `null` when it has
-   *  been reset to "never dragged". Reported *up* rather than applied here for
-   *  the same reason `--run-drawer-h` is published down: `--inspector-w` is
-   *  read by the canvas furniture, the read-through strip and the drawer
-   *  keyframe as well as by this panel, and the one element that is an ancestor
-   *  of all of them is the editor grid — which this component is inside.
+   *  been reset to "never dragged". Reported *up* rather than applied here
+   *  because `--inspector-w` is read by the canvas furniture, the read-through
+   *  strip, the run drawer's right inset and the drawer keyframe as well as by
+   *  this panel, and the one element that is an ancestor of all of them is the
+   *  editor grid — which this component is inside.
    *  Everything visual comes back through that property, so the panel's own box
    *  still measures itself in `INSPECTOR_WIDTH_CLASS` and never in state. */
   onInspectorWidthChange?: (width: number | null) => void;
@@ -1079,7 +1079,15 @@ export function EditorSidePanel({
             data-testid="inspector-panel"
             data-open={inspectorOpen || undefined}
             className={cn(
-              'pointer-events-none absolute right-0 top-0 z-30 flex min-h-0 overflow-hidden',
+              /* Top to floor. It used to stop where the run drawer started —
+                 the drawer held the corner and the panel was cut off at it,
+                 which cost the form the room it needs while giving the run
+                 list width it had no use for. The drawer yields the width
+                 now (`drawerRightInset`), so a plain `bottom-0` is safe: the
+                 drawer's controls end at this box's left edge rather than
+                 under it, which was the browser-found bug that put
+                 `--run-drawer-h` here in the first place. */
+              'pointer-events-none absolute inset-y-0 right-0 z-30 flex min-h-0 overflow-hidden',
               /* C7: not while the grip is held. A 200ms ease on the width is
                  right for an open and a close, which are one movement to a
                  known end; under a drag it is 200ms of the panel arriving
@@ -1089,15 +1097,6 @@ export function EditorSidePanel({
               INSPECTOR_DRAWER_CLASS,
               inspectorOpen ? INSPECTOR_WIDTH_CLASS : 'w-0',
             )}
-            /* A1: the panel stops where the run drawer starts. It is positioned
-               against the *editor grid*, not the canvas column, so a plain
-               `bottom-0` runs it down past the drawer and lays the card over
-               the drawer's header — its controls become unclickable the moment
-               a step is selected, which is most of the time. `0px` when there
-               is no drawer, so nothing moves on a flow that has never run.
-               Found in the browser; a unit test would never have caught it,
-               because both elements are correct on their own. */
-            style={{ bottom: 'var(--run-drawer-h, 0px)' }}
           >
             {/* C7: the grip, over the card's own left edge rather than at the
                 box's — the card is the object being resized, and a handle
@@ -3963,6 +3962,7 @@ function FlowCanvasInner({
       onToggleExpand={runDrawer.toggleExpand}
       onStartResize={runDrawer.startResize}
       onResetLayout={runDrawer.resetLayout}
+      rightInset={drawerRightInset(runDrawer.mode, panelOpen)}
       title={pinnedRunId ? 'Run' : 'Runs'}
       ariaLabel={pinnedRunId ? 'Run' : 'Runs'}
       subtitle={
@@ -4076,9 +4076,9 @@ function FlowCanvasInner({
            this box carries no transform, so none of them is caught by it. */
         'relative grid h-full overflow-hidden grid-rows-[minmax(0,1fr)]',
         /* The columns themselves come through `--editor-cols` below — the same
-           device `--inspector-w` and `--run-drawer-h` already use on this
-           element, and the one that keeps the track list out of the class
-           string where Tailwind would have to see all eight arms spelled out. */
+           device `--inspector-w` already uses on this element, and the one
+           that keeps the track list out of the class string where Tailwind
+           would have to see all eight arms spelled out. */
         'grid-cols-[var(--editor-cols)]',
       )}
       style={
@@ -4099,18 +4099,6 @@ function FlowCanvasInner({
             crew: showCrewChat,
             rightDock: hasRightDock(rightOccupant),
           }),
-          /* A1: how much of the grid's foot the run drawer has taken, published
-             for the one thing that floats over the whole editor and has to stop
-             short of it — the step inspector. A custom property rather than a
-             prop because the inspector is three components away and this is a
-             *layout* fact about the page, the same argument `--inspector-w`
-             already makes in the other axis. Zero when the drawer is an
-             overlay: it is covering the inspector at that point, so there is
-             nothing to make room for. */
-          '--run-drawer-h':
-            runDrawerElement && !isOverlayMode(runDrawer.mode)
-              ? `${drawerRowHeight(runDrawer.mode, runDrawer.height)}px`
-              : '0px',
           /* C7: the width the reader dragged the inspector to, overriding the
              `:root` clamp for this editor and everything inside it — the panel
              box, the card, the drawer keyframe, the furniture row and the
@@ -4589,7 +4577,9 @@ function FlowCanvasInner({
         )}
         </div>
         {/* Docked or collapsed: a real row of the canvas column, so the graph
-            shrinks to make room rather than hiding under a sheet. */}
+            shrinks to make room rather than hiding under a sheet — and one
+            panel-width short of the column's right edge whenever a step is
+            open, so the step panel can run to the floor beside it. */}
         {!isOverlayMode(runDrawer.mode) && runDrawerElement}
       </div>
       {/* Expanded: mounted against the editor grid instead, which is what lets

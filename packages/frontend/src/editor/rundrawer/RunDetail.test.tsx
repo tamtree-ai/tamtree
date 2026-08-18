@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RunDetail, type RunDetailProps } from './RunDetail';
@@ -58,9 +58,14 @@ describe('RunDetail', () => {
   it('opens with the sentence, then the items', async () => {
     mount({ node: node({ itemsOut: 2, durationMs: 7 }) });
     expect(screen.getByText('format produced 2 items in 7ms')).toBeInTheDocument();
-    // Columns are the union of the items' keys — the field item 1 lacks is
-    // exactly the case worth seeing.
-    expect(await screen.findByRole('columnheader', { name: 'label' })).toBeInTheDocument();
+    // One record per item, fields down the left — not a row of a grid.
+    const first = await screen.findByRole('region', { name: 'Item 1' });
+    expect(screen.getByRole('region', { name: 'Item 2' })).toBeInTheDocument();
+    // Fields are the union of the items' keys, so `label` — which only item 2
+    // carries — appears on both, and reads `—` on the one that lacks it. That
+    // is exactly the case worth seeing.
+    expect(within(first).getByText('label')).toBeInTheDocument();
+    expect(within(first).getByText('—')).toBeInTheDocument();
   });
 
   it('asks the wire for the row’s qualified path, not its bare name', async () => {

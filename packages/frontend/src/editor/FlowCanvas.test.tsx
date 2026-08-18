@@ -483,6 +483,23 @@ describe('EditorSidePanel', () => {
     expect(panel.className).toContain('pointer-events-none');
   });
 
+  it('runs from the top of the editor to its floor', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+
+    const panel = screen.getByTestId('inspector-panel');
+    // It used to stop where the run drawer started, via a `--run-drawer-h` the
+    // grid published for it. The drawer yields the *width* now
+    // (`drawerRightInset`), which is the surface that had width to spare — so
+    // this is a plain top-to-floor column and the property is gone.
+    expect(panel.className).toContain('inset-y-0');
+    expect(panel.style.bottom).toBe('');
+  });
+
   it('opens as a drawer — a keyframe on arrival, a transition thereafter', () => {
     stubChatApi();
     renderPanel({

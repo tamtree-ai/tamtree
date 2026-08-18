@@ -116,12 +116,12 @@ type SortKey = 'name' | 'updated' | 'attached';
 
 /** Sort always has a value; `defaultValue` is what stops the chip sitting
  *  permanently brand-lit beside filters you genuinely have not touched. */
-const DEFAULT_SORT: SortKey = 'name';
+const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'name', label: 'Name' },
   { value: 'updated', label: 'Recently updated' },
+  { value: 'name', label: 'Name' },
   { value: 'attached', label: 'Most attached' },
 ];
 

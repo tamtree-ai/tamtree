@@ -115,12 +115,12 @@ type SortKey = 'name' | 'updated' | 'used' | 'spend';
 /** `FilterChip`'s `defaultValue`: sort always *has* a value, so without this it
  *  sits permanently brand-lit beside genuinely inactive filters — the one
  *  control you have not touched, styled as the one you have. */
-const DEFAULT_SORT: SortKey = 'name';
+const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'name', label: 'Name' },
   { value: 'updated', label: 'Recently updated' },
+  { value: 'name', label: 'Name' },
   { value: 'used', label: 'Most used' },
   { value: 'spend', label: 'Highest spend' },
 ];

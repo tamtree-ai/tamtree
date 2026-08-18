@@ -10,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass } from '../components/ui';
+import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   clearCodeEgressPolicy,
@@ -36,10 +36,12 @@ import {
   KeyRound,
   List,
   Lock,
+  LogOut,
   Palette,
   ScrollText,
   ShieldCheck,
   SquarePen,
+  UserMinus,
   Users,
   Wallet,
   type LucideIcon,
@@ -479,29 +481,29 @@ function MembersList({ members, isOwner }: { members: Member[]; isOwner: boolean
                   )}
                 </Td>
                 <Td>{relativeTime(member.created_at)}</Td>
-                <Td numeric>
+                <RowActions>
                   {member.user_id === me?.id ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
+                    <RowActionButton
+                      danger
+                      label="Leave workspace"
+                      icon={<LogOut size={15} aria-hidden />}
+                      loading={leave.isPending}
                       disabled={leave.isPending}
                       onClick={() => leave.mutate()}
-                    >
-                      {leave.isPending ? 'Leaving…' : 'Leave workspace'}
-                    </Button>
+                    />
                   ) : (
                     canManage && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
+                      <RowActionButton
+                        danger
+                        label={`Remove ${member.email} from the workspace`}
+                        icon={<UserMinus size={15} aria-hidden />}
+                        loading={remove.isPending && remove.variables === member.user_id}
                         disabled={remove.isPending}
                         onClick={() => remove.mutate(member.user_id)}
-                      >
-                        Remove
-                      </Button>
+                      />
                     )
                   )}
-                </Td>
+                </RowActions>
               </Tr>
             );
           })}

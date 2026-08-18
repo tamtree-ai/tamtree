@@ -78,10 +78,11 @@ test('shows the onboarding empty state for a fresh workspace, All tools still re
   await page.getByRole('tab', { name: /All tools/ }).click();
   await expect(page.getByText('No MCP servers yet.')).not.toBeVisible();
 
-  // The connect drawer opens from the header action; not submitted (see
-  // file docstring — no reachable MCP endpoint in this environment).
+  // The header action routes to the connect page; not submitted (see file
+  // docstring — no reachable MCP endpoint in this environment).
   await page.getByRole('button', { name: 'Connect MCP server' }).click();
-  await expect(page.getByText('Connect an MCP server')).toBeVisible();
+  await page.waitForURL('**/tools/servers/new');
+  await expect(page.getByRole('heading', { name: 'Connect an MCP server' })).toBeVisible();
   await expect(page.getByLabel('Name')).toBeVisible();
   await expect(page.getByLabel('Server URL')).toBeVisible();
 });

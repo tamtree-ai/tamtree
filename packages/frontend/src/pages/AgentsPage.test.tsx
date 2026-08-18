@@ -443,11 +443,11 @@ describe('AgentsPage', () => {
     expect(screen.getByRole('button', { name: /Filters/ }).textContent).toBe('Filters1');
   });
 
-  it('sorts by name, then by most used', async () => {
+  it('sorts by recently updated, then by name, then by most used', async () => {
     stubApi({
       items: [
-        agent({ id: '1', name: 'Zeta' }),
-        agent({ id: '2', name: 'Alpha' }),
+        agent({ id: '1', name: 'Zeta', updated_at: '2026-07-08T10:00:00' }),
+        agent({ id: '2', name: 'Alpha', updated_at: '2026-07-01T10:00:00' }),
       ],
       rollup7: rollup([
         rollupEntry({ agent_id: '1', runs: 9 }), // Zeta
@@ -463,7 +463,12 @@ describe('AgentsPage', () => {
     const recordLinks = () =>
       screen.getAllByRole('link').filter((el) => el.getAttribute('href')?.startsWith('/'));
     const namesInOrder = () => recordLinks().map((el) => el.textContent).filter(Boolean);
-    expect(namesInOrder()).toEqual(['Alpha', 'Zeta']); // default sort: Name
+    // Default sort: Recently updated — Zeta was touched a week after Alpha.
+    expect(namesInOrder()).toEqual(['Zeta', 'Alpha']);
+
+    openMenu(screen.getByRole('button', { name: /^Sort/ }));
+    fireEvent.click(await screen.findByText('Name'));
+    expect(namesInOrder()).toEqual(['Alpha', 'Zeta']);
 
     openMenu(screen.getByRole('button', { name: /^Sort/ }));
     fireEvent.click(await screen.findByText('Most used'));
@@ -592,8 +597,8 @@ describe('AgentsPage', () => {
     it('sorts a pinned agent above everything else, under every sort mode', async () => {
       stubApi({
         items: [
-          agent({ id: '1', name: 'Zeta' }),
-          agent({ id: '2', name: 'Alpha' }),
+          agent({ id: '1', name: 'Zeta', updated_at: '2026-07-01T10:00:00' }),
+          agent({ id: '2', name: 'Alpha', updated_at: '2026-07-08T10:00:00' }),
         ],
         rollup7: rollup([
           rollupEntry({ agent_id: '1', runs: 9 }), // Zeta
@@ -609,7 +614,7 @@ describe('AgentsPage', () => {
       const recordLinks = () =>
         screen.getAllByRole('link').filter((el) => el.getAttribute('href')?.startsWith('/'));
       const namesInOrder = () => recordLinks().map((el) => el.textContent).filter(Boolean);
-      expect(namesInOrder()).toEqual(['Alpha', 'Zeta']); // default sort: Name
+      expect(namesInOrder()).toEqual(['Alpha', 'Zeta']); // default sort: Recently updated
 
       fireEvent.click(screen.getByRole('button', { name: 'Pin Zeta' }));
       await vi.waitFor(() => expect(namesInOrder()).toEqual(['Zeta', 'Alpha']));

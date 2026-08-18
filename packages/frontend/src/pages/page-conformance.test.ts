@@ -138,12 +138,35 @@ const EDITABLE_DETAIL_PAGES = [
      `StickyActionBar` (nothing saved to be dirty against), which `no-save-in-bar`
      reads as conforming, and it carries the `back:` header the same way. */
   'src/pages/AgentNewPage.tsx',
+  'src/pages/AssetDetailPage.tsx',
+  /* `/assets/new` — the upload page. The one create page here that is not
+     one-form-one-record: it makes an asset per file, so it has no
+     `StickyActionBar` either, which `no-save-in-bar` reads as conforming. */
+  'src/pages/AssetNewPage.tsx',
+  /* `/credentials/:id/edit` and `/credentials/new` — the two `SlidePanel`s
+     `CredentialsPage` used to open over itself, as the pages they should have
+     been. The create page has no `StickyActionBar`, same as `/agents/new`. */
+  'src/pages/CredentialEditPage.tsx',
+  'src/pages/CredentialNewPage.tsx',
   'src/pages/KnowledgeDetailPage.tsx',
+  /* `/knowledge/new` — the create wizard, as the page it should have been. */
+  'src/pages/KnowledgeNewPage.tsx',
   'src/pages/McpServerDetailPage.tsx',
+  /* `/tools/servers/new` — the connect form, before the server exists. */
+  'src/pages/McpServerNewPage.tsx',
+  'src/pages/ModelDetailPage.tsx',
+  /* `/models/new` — the same form before the profile exists. */
+  'src/pages/ModelNewPage.tsx',
+  'src/pages/PersonaDetailPage.tsx',
+  /* `/personas/new` — the same form before the persona exists. */
+  'src/pages/PersonaNewPage.tsx',
   'src/pages/PolicyDetailPage.tsx',
   'src/pages/SkillDetailPage.tsx',
   /* `/skills/new` — the same form before the record exists. */
   'src/pages/SkillNewPage.tsx',
+  'src/pages/WidgetDetailPage.tsx',
+  /* `/widgets/new` — the same form before the record exists. */
+  'src/pages/WidgetNewPage.tsx',
 ];
 
 /**
@@ -338,10 +361,8 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/ToolDetailDrawer.tsx',
   ],
   'raw-textarea': [
-    'src/components/create/PersonaFields.tsx',
     'src/components/editor/InstructionsEditor.tsx',
     'src/components/fields/paramFields.tsx',
-    'src/components/knowledge/NewKnowledgeBaseWizard.tsx',
     'src/components/skills/SkillImportDialog.tsx',
     'src/editor/CodeGenSection.tsx',
     'src/editor/MemberInspector.tsx',
@@ -350,7 +371,6 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/KnowledgeDetailPage.tsx',
     'src/pages/MemoriesPage.tsx',
     'src/pages/ToolDetailDrawer.tsx',
-    'src/pages/WidgetsPage.tsx',
   ],
   'raw-input': [
     'src/components/attachments/AttachmentPicker.tsx',
@@ -374,7 +394,6 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/McpServerDetailPage.tsx',
     'src/pages/TemplatesPage.tsx',
     'src/pages/ToolDetailDrawer.tsx',
-    'src/pages/WidgetsPage.tsx',
   ],
   'field-class': [
     'src/pages/AssetsPage.tsx',
@@ -393,9 +412,11 @@ const ALLOW: Record<string, string[]> = {
      colour.
        - `AppShell` and `AuthLayout` — `fill`/`stroke="#fff"` inside the brand
          mark. White on the logo, which does not follow the theme.
-       - `WidgetsPage` — `DEFAULT_ACCENT`, the starting value of a colour the
-         *customer* picks for their embedded widget. It is data with a hex
-         shape, not a token, and it ships to someone else's website.
+       - the widget builder's `DEFAULT_ACCENT` used to be here, for the same
+         reason — a colour the *customer* picks, data with a hex shape rather
+         than a token, shipped into someone else's stylesheet. It now lives in
+         `src/lib/widgets.ts` beside the rest of the widget domain, which this
+         glob does not scan, so the entry is gone rather than moved.
        - `editor/brand-marks/*` (W2.6) — the same reasoning as `AppShell`'s
          logo, at canvas scale: eight vendored, official multicolour SVGs
          (Slack, Gmail, GitHub, Telegram, Notion, Google Sheets, PostgreSQL,
@@ -405,7 +426,6 @@ const ALLOW: Record<string, string[]> = {
   'raw-hex': [
     'src/components/auth/AuthLayout.tsx',
     'src/layouts/AppShell.tsx',
-    'src/pages/WidgetsPage.tsx',
     'src/editor/brand-marks/aws.tsx',
     'src/editor/brand-marks/github.tsx',
     'src/editor/brand-marks/gmail.tsx',
@@ -438,7 +458,6 @@ const ALLOW: Record<string, string[]> = {
     'src/components/runs/AgentTracePanel.tsx',
     'src/editor/AgentConfigDrawer.tsx',
     'src/editor/VersionHistoryDialog.tsx',
-    'src/pages/CredentialsPage.tsx',
     'src/pages/DashboardPage.tsx',
     'src/pages/FlowEditorPage.tsx',
     'src/pages/SettingsPage.tsx',

@@ -1,0 +1,236 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+import { ToastProvider } from '../components/ui';
+import { HeaderHarness } from '../test/header-harness';
+import { ModelNewPage } from './ModelNewPage';
+
+function body(payload: unknown, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function stubApi() {
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST' && String(input) === '/api/models') {
+      return Promise.resolve(body({ id: 'm-new', name: 'Fast drafts' }, 201));
+    }
+    return Promise.resolve(body({ items: [] }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function LocationProbe() {
+  return <span data-testid="location">{useLocation().pathname}</span>;
+}
+
+function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/models/new']}>
+          <HeaderHarness>
+            <LocationProbe />
+            <Routes>
+              <Route path="/models/new" element={<ModelNewPage />} />
+              <Route path="/models/:id" element={<p>Detail page</p>} />
+            </Routes>
+          </HeaderHarness>
+        </MemoryRouter>
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+}
+
+const addButton = () => screen.getByRole('button', { name: /Add model|Adding/ });
+
+async function postBody(fetchMock: ReturnType<typeof stubApi>) {
+  const call = await vi.waitFor(() => {
+    const found = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  return JSON.parse(String((call[1] as RequestInit).body));
+}
+
+beforeAll(() => {
+  // Radix Select drives itself with pointer capture + scrollIntoView, neither
+  // of which jsdom implements — stub them so the dropdown can open.
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.releasePointerCapture = () => {};
+  Element.prototype.scrollIntoView = () => {};
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('ModelNewPage', () => {
+  it('renders exactly one <h1>', () => {
+    stubApi();
+    mount();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+  it('disables the primary until there is a name and a model id', () => {
+    stubApi();
+    mount();
+    expect((addButton() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Fast drafts' } });
+    expect((addButton() as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'claude-haiku-4-5' } });
+    expect((addButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('posts a keyed profile and lands on its detail page', async () => {
+    const fetchMock = stubApi();
+    mount();
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Fast drafts' } });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'claude-haiku-4-5' } });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-ant-secret' } });
+    fireEvent.click(addButton());
+
+    expect(await postBody(fetchMock)).toEqual({
+      name: 'Fast drafts',
+      provider: 'anthropic',
+      modality: 'chat',
+      model: 'claude-haiku-4-5',
+      params: {},
+      api_key: 'sk-ant-secret',
+    });
+    expect(await screen.findByText('Detail page')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toBe('/models/m-new');
+  });
+
+  it('creates a Bedrock profile with a region and no API key', async () => {
+    const fetchMock = stubApi();
+    mount();
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Bedrock (AWS)' }));
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bedrock Claude' } });
+    fireEvent.change(screen.getByLabelText('Model'), {
+      target: { value: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0' },
+    });
+    fireEvent.change(screen.getByLabelText('AWS region (optional)'), {
+      target: { value: 'us-east-1' },
+    });
+    fireEvent.click(addButton());
+
+    expect(await postBody(fetchMock)).toEqual({
+      name: 'Bedrock Claude',
+      provider: 'bedrock',
+      modality: 'chat',
+      model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+      params: { aws_region_name: 'us-east-1' },
+    });
+  });
+
+  it('sends per-workspace AWS keys as aws_credential, params region-only', async () => {
+    const fetchMock = stubApi();
+    mount();
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Bedrock (AWS)' }));
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bedrock BYO' } });
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'anthropic.claude' } });
+    fireEvent.change(screen.getByLabelText('AWS access key ID (optional)'), {
+      target: { value: 'AKIATEST' },
+    });
+    fireEvent.change(screen.getByLabelText('AWS secret access key'), {
+      target: { value: 'shhh-secret' },
+    });
+    fireEvent.change(screen.getByLabelText('AWS region (optional)'), {
+      target: { value: 'us-east-1' },
+    });
+    fireEvent.click(addButton());
+
+    const posted = await postBody(fetchMock);
+    expect(posted).toEqual({
+      name: 'Bedrock BYO',
+      provider: 'bedrock',
+      modality: 'chat',
+      model: 'anthropic.claude',
+      params: { aws_region_name: 'us-east-1' },
+      aws_credential: {
+        aws_access_key_id: 'AKIATEST',
+        aws_secret_access_key: 'shhh-secret',
+        aws_region_name: 'us-east-1',
+      },
+    });
+    expect(posted.api_key).toBeUndefined();
+  });
+
+  it('creates an OpenRouter profile with a key and a vendor/model id', async () => {
+    const fetchMock = stubApi();
+    mount();
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'OpenRouter' }));
+
+    // A keyed gateway: API key, and no Server address to fill in (LiteLLM knows
+    // OpenRouter's endpoint).
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+    expect(screen.queryByLabelText('Server address (optional)')).toBeNull();
+    expect((screen.getByLabelText('Model') as HTMLInputElement).placeholder).toContain(
+      'anthropic/claude-sonnet-4.5',
+    );
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Router' } });
+    fireEvent.change(screen.getByLabelText('Model'), {
+      target: { value: 'anthropic/claude-sonnet-4.5' },
+    });
+    fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-or-secret' } });
+    fireEvent.click(addButton());
+
+    const posted = await postBody(fetchMock);
+    expect(posted).toEqual({
+      name: 'Router',
+      provider: 'openrouter',
+      // P5.1 (migration 0076): every profile says what it is *for*.
+      modality: 'chat',
+      model: 'anthropic/claude-sonnet-4.5',
+      params: {},
+      api_key: 'sk-or-secret',
+    });
+    // No baked-in endpoint: LiteLLM's default `https://openrouter.ai/api/v1`.
+    expect(posted.params.base_url).toBeUndefined();
+  });
+
+  it('offers a server address only where the provider has no key of its own', async () => {
+    // ⚠️ Merge decision (2026-08-03): P5.1 had rendered this for keyed providers
+    // too, so a hosted OpenAI-compatible *embedding* endpoint could take a key
+    // and an address together. Main kept them exclusive (CHG-G1) and main wins,
+    // so that combination is no longer reachable from this form — it is still
+    // reachable through the API, which sets no allowlist on `provider`.
+    stubApi();
+    mount();
+
+    // Default provider is keyed: key, no address.
+    expect(screen.getByLabelText('API key')).toBeTruthy();
+    expect(screen.queryByLabelText('Server address (optional)')).toBeNull();
+
+    fireEvent.pointerDown(screen.getByLabelText('Provider'), { button: 0, pointerType: 'mouse' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Ollama (local)' }));
+    expect(screen.getByLabelText('Server address (optional)')).toBeTruthy();
+    expect(screen.queryByLabelText('API key')).toBeNull();
+  });
+
+  /* IA10: nothing measured yet, so nothing is reported as a figure. What the
+     form has already been told — the modality — is shown for real. */
+  it('renders the detail rail in its empty state', () => {
+    stubApi();
+    mount();
+    expect(screen.getByText('Testable once the profile is saved')).toBeTruthy();
+    expect(screen.getByText('Attach it to an agent once it exists')).toBeTruthy();
+    // The modality is already knowable, so the rail reports it for real — the
+    // form's Select says it too, hence `getAllByText`.
+    expect(screen.getAllByText('Chat').length).toBeGreaterThan(0);
+  });
+});

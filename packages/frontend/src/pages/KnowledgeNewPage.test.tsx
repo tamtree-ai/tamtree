@@ -1,10 +1,20 @@
+/**
+ * Ported from `NewKnowledgeBaseWizard.test.tsx` when the wizard became a page.
+ * Every assertion about *what it does* is unchanged — the source tiles still
+ * come from the inventory, the name is still suggested from the corpus, the
+ * settings step is still out of the way until asked for. What changed is the
+ * frame: Create is in the hero, and there is no Cancel because leaving is what
+ * the back control is.
+ */
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ToastProvider } from '../ui';
-import { NewKnowledgeBaseWizard, suggestName } from './NewKnowledgeBaseWizard';
+import { ToastProvider } from '../components/ui';
+import { HeaderHarness } from '../test/header-harness';
+import { KnowledgeNewPage, suggestName } from './KnowledgeNewPage';
 
 /** Deliberately fictional. The tiles must come from the inventory, so a test
  *  naming a real connector would pass for the wrong reason. */
@@ -78,18 +88,30 @@ function stubApi(sources: unknown[] = SOURCES) {
   return fetchMock;
 }
 
-function mount(onClose = vi.fn()) {
+function LocationProbe() {
+  return <span data-testid="location">{useLocation().pathname}</span>;
+}
+
+function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <MemoryRouter initialEntries={['/knowledge']}>
-          <NewKnowledgeBaseWizard onClose={onClose} />
+        <MemoryRouter initialEntries={['/knowledge/new']}>
+          <HeaderHarness>
+            <LocationProbe />
+            <Routes>
+              <Route path="/knowledge/new" element={<KnowledgeNewPage />} />
+              <Route path="/knowledge/:id" element={<p>Detail page</p>} />
+            </Routes>
+          </HeaderHarness>
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
 }
+
+const createButton = () => screen.getByRole('button', { name: /Create knowledge base|Creating/ });
 
 async function postBody(fetchMock: ReturnType<typeof stubApi>, suffix: string) {
   return await vi.waitFor(() => {
@@ -122,7 +144,15 @@ describe('suggestName', () => {
   });
 });
 
-describe('NewKnowledgeBaseWizard', () => {
+describe('KnowledgeNewPage', () => {
+  /* The page's own name is the only <h1>; the shell bar is a breadcrumb because
+     `back` is set. */
+  it('renders exactly one <h1>', () => {
+    stubApi();
+    mount();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
   it('asks what is going in before anything else', async () => {
     stubApi();
     mount();
@@ -140,6 +170,42 @@ describe('NewKnowledgeBaseWizard', () => {
     expect(screen.getByText('A web page')).toBeInTheDocument();
     expect(screen.getByText('Upload files')).toBeInTheDocument();
     expect(screen.getByText('Paste text')).toBeInTheDocument();
+  });
+
+  /* `upload` is a registered knowledge source as well as an intrinsic tile — it
+     is what the ingest resolves a document's `content_ref` through — and it
+     manifests as "File upload". Rendering the inventory verbatim put that tile
+     beside the intrinsic "Upload files": two tiles for one thing, sharing a
+     React key, of which only the intrinsic one opens the dropzone. */
+  it('does not repeat an intrinsic tile that the inventory also declares', async () => {
+    stubApi([
+      ...SOURCES,
+      {
+        ...SOURCES[0],
+        name: 'upload',
+        manifest: {
+          ...SOURCES[0].manifest,
+          name: 'upload',
+          display_name: 'File upload',
+          description: 'Documents uploaded through the studio or the API.',
+        },
+      },
+    ]);
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mount();
+    // Wait on an inventory-only tile: the intrinsic two render before the
+    // query settles, so finding them proves nothing about what came back.
+    expect(await screen.findByText('Acme Tickets')).toBeInTheDocument();
+    expect(screen.queryByText('File upload')).toBeNull();
+
+    // The duplicate key is why picking and coming back is the reproduction:
+    // React drops one of a pair on first render and duplicates it on the next
+    // reconciliation, so the tile appears twice on the way back.
+    fireEvent.click(screen.getByText('A web page'));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose something else' }));
+    expect(screen.getAllByText('Upload files')).toHaveLength(1);
+    expect(warn.mock.calls.map(String).join(' ')).not.toMatch(/same key/);
+    warn.mockRestore();
   });
 
   it('never advertises a source that is not installed', async () => {
@@ -178,18 +244,21 @@ describe('NewKnowledgeBaseWizard', () => {
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('My docs');
   });
 
-  it('creates the base and enqueues the page in one go', async () => {
+  it('creates the base, enqueues the page, and lands on the detail page', async () => {
     const fetchMock = stubApi();
     mount();
     fireEvent.click(await screen.findByText('A web page'));
     fireEvent.change(screen.getByLabelText('Address'), {
       target: { value: 'https://docs.example.com/' },
     });
-    fireEvent.click(screen.getByText('Create knowledge base'));
+    fireEvent.click(createButton());
 
     expect((await postBody(fetchMock, '/knowledge-bases')).name).toBe('docs.example.com');
     const document = await postBody(fetchMock, '/documents');
     expect(document).toMatchObject({ source_kind: 'url', url: 'https://docs.example.com/' });
+
+    expect(await screen.findByText('Detail page')).toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toBe('/knowledge/kb-created');
   });
 
   it('creates a base with no documents when there is nothing to enqueue yet', async () => {
@@ -199,13 +268,12 @@ describe('NewKnowledgeBaseWizard', () => {
     fireEvent.click(await screen.findByText('Acme Tickets'));
     expect(screen.getByText(/set this source up on the knowledge base’s own page/)).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Tickets' } });
-    fireEvent.click(screen.getByText('Create knowledge base'));
+    fireEvent.click(createButton());
 
     await postBody(fetchMock, '/knowledge-bases');
     expect(
       fetchMock.mock.calls.some(
-        ([u, init]) =>
-          String(u).includes('/documents') && (init as RequestInit)?.method === 'POST',
+        ([u, init]) => String(u).includes('/documents') && (init as RequestInit)?.method === 'POST',
       ),
     ).toBe(false);
   });
@@ -214,9 +282,11 @@ describe('NewKnowledgeBaseWizard', () => {
     const fetchMock = stubApi();
     mount();
     fireEvent.click(await screen.findByText('Paste text'));
-    fireEvent.change(screen.getByLabelText('Content'), { target: { value: 'Refunds take 30 days.' } });
+    fireEvent.change(screen.getByLabelText('Content'), {
+      target: { value: 'Refunds take 30 days.' },
+    });
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Refund policy' } });
-    fireEvent.click(screen.getByText('Create knowledge base'));
+    fireEvent.click(createButton());
 
     expect(await postBody(fetchMock, '/documents')).toMatchObject({
       source_kind: 'upload',
@@ -224,13 +294,16 @@ describe('NewKnowledgeBaseWizard', () => {
     });
   });
 
+  /* Advanced last and collapsed — a native <details>, so it is closed on
+     arrival and its contents are still in the DOM for find-in-page. */
   it('keeps the settings step out of the way until it is asked for', async () => {
     stubApi();
     mount();
     fireEvent.click(await screen.findByText('Paste text'));
-    expect(screen.queryByLabelText('Embedding model')).toBeNull();
+    expect(screen.getByText('How should it work?').closest('details')?.open).toBe(false);
 
     fireEvent.click(screen.getByText('How should it work?'));
+    expect(screen.getByText('How should it work?').closest('details')?.open).toBe(true);
     expect(await screen.findByLabelText('Embedding model')).toBeInTheDocument();
   });
 
@@ -238,7 +311,7 @@ describe('NewKnowledgeBaseWizard', () => {
     stubApi();
     mount();
     fireEvent.click(await screen.findByText('Paste text'));
-    expect(screen.getByText('Create knowledge base').closest('button')).toBeDisabled();
+    expect(createButton()).toBeDisabled();
   });
 
   it('lets you go back and pick something else', async () => {
@@ -246,7 +319,8 @@ describe('NewKnowledgeBaseWizard', () => {
     mount();
     fireEvent.click(await screen.findByText('Paste text'));
     fireEvent.click(screen.getByText('Choose something else'));
-    expect(await screen.findByText('What’s going in?')).toBeInTheDocument();
+    expect(await screen.findByText('Upload files')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Name')).toBeNull();
   });
 
   it('says who can see the content', async () => {
@@ -270,11 +344,27 @@ describe('NewKnowledgeBaseWizard', () => {
     expect(screen.getByText(/PDF, Markdown, text, HTML, JSON or CSV/)).toBeInTheDocument();
   });
 
-  it('closes when it is cancelled', async () => {
-    const onClose = vi.fn();
+  /* Leaving is the back control's job now — there is no Cancel, because the
+     page is not a box that closes. */
+  it('offers the hero back control instead of a Cancel', async () => {
     stubApi();
-    mount(onClose);
-    fireEvent.click(await screen.findByText('Cancel'));
-    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    mount();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'Back to Knowledge' }).getAttribute('href'),
+    ).toBe('/knowledge');
+  });
+
+  /* IA10: what the form has already chosen is reported for real; what has not
+     been measured is an empty state, not a zero. */
+  it('renders the detail rail in its empty state', async () => {
+    stubApi();
+    mount();
+    expect(
+      await screen.findByText('Nothing indexed until the first document lands'),
+    ).toBeInTheDocument();
+    // The chosen model is already knowable, so it is reported for real — the
+    // Advanced disclosure's Select names it too, hence `getAllByText`.
+    expect(screen.getAllByText('Workspace default').length).toBeGreaterThan(0);
   });
 });

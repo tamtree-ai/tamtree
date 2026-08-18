@@ -57,7 +57,8 @@ import {
   type CredentialTypeSpec,
   type TestConnectionResult,
 } from '../lib/credentials';
-import { CredentialRail, CredentialSecretFields, oauthStatusLabel } from './CredentialFields';
+import { oauthStatusLabel } from '../lib/credential-card';
+import { CredentialRail, CredentialSecretFields } from './CredentialFields';
 
 const EMPTY_DATA: Record<string, string> = {};
 

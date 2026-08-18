@@ -77,6 +77,13 @@ function stubApi(items: Credential[]) {
   return fetchMock;
 }
 
+/** Radix Tabs switches on mousedown, not click. */
+function selectTab(name: RegExp) {
+  const tab = screen.getByRole('tab', { name });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
+
 /** Prints the current path, so a test can assert where a button navigated to
  *  without mounting the destination page and its whole query surface. */
 function LocationProbe() {
@@ -99,6 +106,10 @@ function mount(initialEntries: string[] = ['/credentials']) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  // The view toggle persists to `localStorage`, which jsdom shares across every
+  // test in this file — one test switching to cards otherwise decides what the
+  // next one renders.
+  localStorage.clear();
 });
 
 describe('CredentialsPage', () => {
@@ -232,6 +243,9 @@ describe('CredentialsPage', () => {
     vi.stubGlobal('fetch', fetchMock);
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Stripe' }));
+    // Removing destroys an unrecoverable secret, so it confirms first — the
+    // 409's dependent-server list is the *second* dialog, not the first.
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
 
     expect(await screen.findByText(conflictMessage)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete anyway' }));
@@ -255,6 +269,101 @@ describe('CredentialsPage', () => {
     expect(
       fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'PUT'),
     ).toBe(false);
+  });
+
+  /* The listing zones the page grew in the conformance pass. Each of these was
+     absent when it was a bare table: there was no way to find one credential
+     among forty, no first-run state that wasn't hand-rolled, and Remove
+     destroyed an unrecoverable secret on a single click. */
+
+  it('searches over name and type', async () => {
+    stubApi([credential({}), credential({ id: 'cred-2', name: 'Notion', type: 'oauth2' })]);
+    mount();
+    await screen.findByText('Stripe');
+
+    fireEvent.change(screen.getByLabelText('Search credentials'), {
+      target: { value: 'notion' },
+    });
+
+    await waitFor(() => expect(screen.queryByText('Stripe')).not.toBeInTheDocument());
+    expect(screen.getByText('Notion')).toBeInTheDocument();
+  });
+
+  it('narrows to a tab, and counts it off the unfiltered set', async () => {
+    stubApi([
+      credential({}),
+      credential({ id: 'cred-2', name: 'Notion', type: 'oauth2', auth_kind: 'oauth2', oauth_status: 'pending' }),
+    ]);
+    mount();
+    await screen.findByText('Stripe');
+
+    selectTab(/Needs attention/);
+
+    await waitFor(() => expect(screen.queryByText('Stripe')).not.toBeInTheDocument());
+    expect(screen.getByText('Notion')).toBeInTheDocument();
+  });
+
+  it('shows a distinct empty state for a filter that matches nothing, and clears it', async () => {
+    stubApi([credential({})]);
+    mount();
+    await screen.findByText('Stripe');
+
+    fireEvent.change(screen.getByLabelText('Search credentials'), {
+      target: { value: 'nothing-matches-this' },
+    });
+
+    // Distinct copy from the empty workspace, which offers to create the first
+    // credential — wrong advice when you already have one.
+    expect(await screen.findByText(/No credentials match/)).toBeInTheDocument();
+    expect(screen.queryByText('No credentials yet.')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('Stripe')).toBeInTheDocument();
+  });
+
+  it('confirms before removing, and does not delete when the confirm is dismissed', async () => {
+    const fetchMock = stubApi([credential({})]);
+    mount();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Stripe' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'DELETE'),
+      ).toBe(false),
+    );
+  });
+
+  it('renders the same credentials in the card view', async () => {
+    stubApi([credential({}), credential({ id: 'cred-2', name: 'Notion' })]);
+    mount();
+    await screen.findByText('Stripe');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
+
+    expect(await screen.findByText('Notion')).toBeInTheDocument();
+    expect(screen.getByText('Stripe')).toBeInTheDocument();
+    // The row's icon buttons are a table affordance; a card carries the same
+    // actions in a menu, from the same definition.
+    expect(screen.getByRole('button', { name: 'Actions for Stripe' })).toBeInTheDocument();
+  });
+
+  it('remembers the view you chose, and shrugs off a corrupt stored value', async () => {
+    stubApi([credential({})]);
+    const first = mount();
+    await screen.findByText('Stripe');
+    fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
+    await screen.findByRole('button', { name: 'Actions for Stripe' });
+    first.unmount();
+
+    mount();
+    expect(await screen.findByRole('button', { name: 'Actions for Stripe' })).toBeInTheDocument();
+
+    localStorage.setItem('tamtree.credentials.view', '{{{not json');
+    mount();
+    // Garbage falls back to this page's default rather than throwing.
+    expect(await screen.findByRole('button', { name: 'Edit Stripe' })).toBeInTheDocument();
   });
 
   it('scrolls to and highlights the credential named by ?id=', async () => {

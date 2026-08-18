@@ -12,6 +12,7 @@
 import { KeyRound, Lock, ShieldCheck } from 'lucide-react';
 
 import { Field, Input, RailEmpty, RailStat, RailWidget } from '../components/ui';
+import { oauthStatusLabel } from '../lib/credential-card';
 import type {
   Credential,
   CredentialFieldSpec,
@@ -19,16 +20,6 @@ import type {
   TestConnectionResult,
 } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
-
-/** Human wording for the OAuth handshake's state — `null` when the type has no
- *  handshake to be in. Keyed on the spec's `auth_kind`, never on
- *  `type === 'oauth2'`: `google_api` and friends are OAuth under their own name. */
-export function oauthStatusLabel(status: string | null | undefined): string {
-  if (status === 'connected') return 'Connected';
-  if (status === 'pending') return 'Not connected';
-  if (status === 'expired') return 'Reconnect required';
-  return '—';
-}
 
 /**
  * A credential's secret is stored and validated as **one payload**: `PUT

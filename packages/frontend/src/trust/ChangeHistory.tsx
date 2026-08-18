@@ -23,6 +23,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -92,7 +93,7 @@ export function ChangeHistory() {
   if (!canGovern) {
     return (
       <Card as="section" className="p-4">
-        <h2 className="text-lg font-semibold text-ink">Change history</h2>
+        <h2 className="text-base font-semibold text-ink">Change history</h2>
         <p className="mt-1 text-sm text-ink-3">Only workspace admins can see this.</p>
       </Card>
     );
@@ -102,14 +103,23 @@ export function ChangeHistory() {
   const hasNext = Boolean(audit.data?.next_before) && pageCount * PAGE_SIZE < MAX_PREVIEW_ENTRIES;
 
   return (
+    /* Not the `Disclosure` primitive, and this is the reason: `Disclosure` is
+       native `<details>`, which never tells React whether it is open — and the
+       whole point of collapsing this one is that `audit` stays unfetched until
+       it is (`enabled: open`). What it does borrow is the heading treatment, so
+       this reads at `Disclosure`'s size rather than at a fourth one of its own. */
     <Card as="section">
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((was) => !was)}
-        className="w-full p-4 text-left text-lg font-semibold text-ink"
+        className="flex w-full items-center gap-3 p-4 text-left text-base font-semibold text-ink hover:bg-hover"
       >
-        Change history
+        <span className="flex-1">Change history</span>
+        <ChevronDown
+          aria-hidden
+          className={cn('size-4 shrink-0 text-ink-3 transition-transform', open && 'rotate-180')}
+        />
       </button>
       {open && (
         <div className="border-t border-line p-4">

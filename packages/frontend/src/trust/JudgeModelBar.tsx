@@ -31,7 +31,7 @@ export function JudgeModelBar() {
   });
 
   if (judge.isLoading || models.isLoading) {
-    return <div className="mt-6 h-[13px] w-52 animate-pulse rounded bg-line" aria-hidden="true" />;
+    return <div className="h-[13px] w-52 animate-pulse rounded bg-line" aria-hidden="true" />;
   }
 
   // Same U4 lesson as SetupBanner: a failed fetch is not "no judge configured"
@@ -43,7 +43,7 @@ export function JudgeModelBar() {
   const matched = profileName ? (models.data?.items.find((item) => item.name === profileName) ?? null) : null;
 
   return (
-    <div className="mt-6 flex items-center gap-1.5 text-sm text-ink-2">
+    <div className="flex items-center gap-1.5 text-sm text-ink-2">
       {editing ? (
         <>
           <Select onValueChange={(name) => save.mutate(name)} disabled={save.isPending}>

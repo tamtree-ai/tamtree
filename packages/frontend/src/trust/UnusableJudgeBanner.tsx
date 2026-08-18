@@ -32,7 +32,7 @@ export function UnusableJudgeBanner() {
   const matched = profiles.find((profile) => profile.name === profileName);
 
   return (
-    <div className="mt-6 flex items-start gap-3 rounded bg-danger-soft px-4 py-3.5">
+    <div className="flex items-start gap-3 rounded bg-danger-soft px-4 py-3.5">
       <span aria-hidden className="mt-0.5 text-lg text-danger-ink">
         ▲
       </span>

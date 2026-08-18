@@ -465,7 +465,6 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/DashboardPage.tsx',
     'src/pages/FlowEditorPage.tsx',
     'src/pages/SettingsPage.tsx',
-    'src/trust/RuleGroups.tsx',
     'src/trust/wizard/PickChecksStep.tsx',
   ],};
 

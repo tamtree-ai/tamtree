@@ -11,8 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { TrustTimeline } from './TrustTimeline';
-import { Card, StatTile } from '../components/ui';
-import { cn } from '../lib/utils';
+import { Card, FilterChipGroup, Section, StatStrip, StatTile } from '../components/ui';
 import { RANGES, type RangeKey } from '../lib/trust';
 import {
   actionBreakdown,
@@ -70,38 +69,31 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
   };
 
   return (
-    <section>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-ink">Recent activity</h2>
-        <div
-          className="flex overflow-hidden rounded-md border border-line-2"
-          role="group"
+    /* `frame={false}`: the tiles below carry their own borders, so the
+       section's container would be a second one around a first. The heading is
+       the shared `Section` treatment either way — this panel used to hand-roll
+       a fourth one. */
+    <Section
+      density="page"
+      frame={false}
+      title="Recent activity"
+      description="What the checks actually did in this window. The range you pick here drives your rules' counts and the activity log below, so nothing on the page can disagree about the period."
+      actions={
+        <FilterChipGroup
           aria-label="Time range"
-        >
-          {RANGES.map((r) => (
-            <button
-              key={r.key}
-              type="button"
-              aria-pressed={range === r.key}
-              onClick={() => setRange(r.key)}
-              className={cn(
-                'px-3 py-1.5 text-sm font-medium',
-                range === r.key ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-hover',
-              )}
-            >
-              {r.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
+          items={RANGES.map((r) => ({ value: r.key, label: r.label }))}
+          value={range}
+          onChange={setRange}
+        />
+      }
+    >
       {stats.isError && (
-        <p className="mt-4 text-sm text-danger-ink">
+        <p className="mb-4 text-sm text-danger-ink">
           Couldn’t load guardrail activity — refresh to try again.
         </p>
       )}
 
-      <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+      <StatStrip>
         <StatTile
           label="Stepped in"
           value={data ? data.actions_taken : '—'}
@@ -137,11 +129,11 @@ export function RecentActivity({ range: controlledRange, onRangeChange, onSelect
                 : 'All checks healthy'
           }
         />
-      </div>
+      </StatStrip>
 
       <Card className="mt-4 p-4">
         <TrustTimeline points={points} bucket={active.bucket} onSelectBucket={selectBucket} />
       </Card>
-    </section>
+    </Section>
   );
 }

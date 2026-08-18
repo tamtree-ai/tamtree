@@ -35,7 +35,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Card, EmptyState, IconChip, Pager, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton } from '../components/ui';
+import { Card, EmptyState, IconChip, Pager, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton } from '../components/ui';
 import { relativeTime } from '../lib/format';
 import { detectorIcon } from '../lib/icons';
 import {
@@ -74,7 +74,7 @@ export interface ActivityFeedProps {
 }
 
 export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClearWindow }: ActivityFeedProps) {
-  const { ref, inView } = useInView<HTMLElement>(LAZY_ROOT_MARGIN);
+  const { ref, inView } = useInView<HTMLDivElement>(LAZY_ROOT_MARGIN);
   const [detector, setDetector] = useState('all');
   const [action, setAction] = useState('all');
   const [showErrors, setShowErrors] = useState(false);
@@ -123,23 +123,30 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
   const showSkeleton = !inView || events.isPending;
 
   return (
-    <section ref={ref}>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-ink">Activity log</h2>
-          <p className="mt-0.5 text-sm text-ink-3">
-            A record of what actually happened: one line each time a check acted on a real reply, newest
-            first. The rules above decide what runs — this is what they did. Nothing here can be edited.
-          </p>
+    /* `frame={false}`: the log below is a `Card` already, so the section's
+       container would be a second border around a first. `ref` rides a wrapper
+       because the in-view check needs an element this component owns. */
+    <div ref={ref}>
+    <Section
+      density="page"
+      frame={false}
+      title="Activity log"
+      description={
+        <>
+          A record of what actually happened: one line each time a check acted on a real reply,
+          newest first. The rules above decide what runs — this is what they did. Nothing here can
+          be edited.
           {activeWindow && (
-            <p className="mt-1 text-sm text-ink-3">
+            <span className="mt-1 block">
               Narrowed to the period you selected on the chart above.{' '}
               <button type="button" className="text-brand hover:underline" onClick={onClearWindow}>
                 Clear
               </button>
-            </p>
+            </span>
           )}
-        </div>
+        </>
+      }
+      actions={
         <div className="flex gap-2">
           <Select value={detector} onValueChange={setDetector}>
             <SelectTrigger aria-label="Filter by check" className="h-8 w-[150px]">
@@ -170,8 +177,8 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
             </SelectContent>
           </Select>
         </div>
-      </div>
-
+      }
+    >
       {showSkeleton && <LogSkeleton />}
       {inView && events.isError && (
         <p className="mt-4 text-sm text-danger-ink">
@@ -219,7 +226,8 @@ export function ActivityFeed({ days = DEFAULT_WINDOW_DAYS, activeWindow, onClear
             : `… ${errorCount} ${errorCount === 1 ? 'check' : 'checks'} couldn’t run — show them`}
         </button>
       )}
-    </section>
+    </Section>
+    </div>
   );
 }
 
@@ -304,7 +312,7 @@ function GroupedFeedRow({ events }: { events: GuardrailEvent[] }) {
         </span>
       </div>
       {expanded && (
-        <div className="border-t border-line bg-neutral-soft/40 pl-[52px]">
+        <div className="border-t border-line bg-neutral-soft pl-[52px]">
           {events.map((event) => (
             <div key={event.id} className="border-b border-line py-2.5 pr-3.5 last:border-b-0">
               {event.detector_error ? (

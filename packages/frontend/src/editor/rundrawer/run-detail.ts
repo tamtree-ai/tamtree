@@ -162,6 +162,20 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
   }
 
   const name = node.label;
+  /* B8's fourth case. `run-detail` used to assume a row had output, input or
+     logs — one that never ran has none of the three, and the sentence is the
+     whole answer. The reason comes from the same graph walk the canvas paints
+     from, so the tree and the tiles cannot disagree about why. */
+  if (node.kind === 'never-ran') {
+    const because = node.skippedBecause ?? [];
+    if (because.length === 0) return `${name} never ran — no branch reached it`;
+    const upstream =
+      because.length === 1
+        ? because[0]
+        : `${because.slice(0, -1).join(', ')} and ${because[because.length - 1]}`;
+    return `${name} never ran — ${upstream} sent nothing this way`;
+  }
+
   switch (node.status) {
     case 'succeeded':
       return node.itemsOut === undefined

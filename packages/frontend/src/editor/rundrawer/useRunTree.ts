@@ -27,15 +27,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getRunSteps } from '../../lib/flows';
+import { getRunSteps, RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../lib/flows';
 import type { RunProgress } from '../run';
-import type { NodeRunFact } from '../run-graph';
+import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
 import type { DetailContext, DetailView } from './run-detail';
 import {
   ancestorIds,
   buildRunTree,
   deepestFailure,
   settleRunningRows,
+  withSkippedSteps,
   type RunNode,
 } from './run-tree';
 import {
@@ -61,6 +62,10 @@ const LIVE_POLL_MS = 1500;
  *  belongs. Same value, same behaviour, reviewable. */
 const ID_SEP = '\0';
 
+/** Stable identity for "this canvas has no edges", so the graph memo does not
+ *  rebuild on every render of a flow that is one node long. */
+const EMPTY_EDGES: readonly RunGraphEdge[] = [];
+
 export interface UseRunTreeArgs {
   /** The run the drawer is showing: the live one, or the flow's last one. */
   runId: string | null;
@@ -84,6 +89,30 @@ export interface UseRunTreeArgs {
    * it is stuck. See `settleRunningRows`.
    */
   finished?: boolean;
+  /**
+   * E1/E2 + B8: the canvas's own edges, so this hook can derive the run's whole
+   * effect on the graph in one pass — the tile states, the edge states *and*
+   * the steps a branch decision went around.
+   *
+   * The derivation moved in here when B8 needed it, because the alternative was
+   * a cycle: the tree's facts feed the graph, and the graph's verdict feeds the
+   * tree's synthesised rows. Deriving both in one place makes that an ordering,
+   * not a loop — and it is the same argument `run-graph.ts` makes for owning
+   * tiles and edges together, one level up.
+   */
+  edges?: readonly RunGraphEdge[];
+  /** The *pinned* run is still going — what separates `queued` (it is coming)
+   *  from `idle` (nothing is coming). */
+  inFlight?: boolean;
+  /**
+   * B8's version guard, from the caller: the pinned run executed the version
+   * the canvas is showing. A synthesised row describes the graph **on the
+   * canvas**, but the run executed `flow_version = N` — where those differ, a
+   * "skipped" row is a claim about a workflow that never ran. The rows are then
+   * omitted entirely and A7's header chip explains why, because omitting is
+   * honest and inventing is not.
+   */
+  versionMatches?: boolean;
 }
 
 export interface RunTreeController {
@@ -92,6 +121,9 @@ export interface RunTreeController {
   /** E1/E2: what this run did to each step of *this* canvas, keyed by canvas
    *  node id — the input `run-graph.ts` turns into tile and edge state. */
   canvasFacts: ReadonlyMap<string, NodeRunFact>;
+  /** E1/E2: that input, turned. Every tile's state and every edge's state for
+   *  the pinned run — the canvas renders this rather than deriving its own. */
+  graph: RunGraph;
   loading: boolean;
   failed: boolean;
   /** The row the detail pane is answering about. */
@@ -129,6 +161,9 @@ export function useRunTree({
   onSelectStep,
   runLabel,
   finished,
+  edges,
+  inFlight = false,
+  versionMatches = false,
 }: UseRunTreeArgs): RunTreeController {
   const queryClient = useQueryClient();
   const running = live?.status === 'running';
@@ -158,7 +193,13 @@ export function useRunTree({
   }, [running, runId, queryClient]);
 
   const nodeIdsKey = canvasNodeIds.join(ID_SEP);
-  const root = useMemo(() => {
+
+  /* The run as its rows describe it. This is the tree before B8 folds in the
+     steps that have no rows at all, and the order matters: these rows are the
+     *facts*, the facts decide the graph, and the graph decides what to
+     synthesise. Deriving them in that order is what keeps it an ordering
+     rather than a loop. */
+  const measured = useMemo(() => {
     const items = steps.data?.items;
     if (!items) return null;
     const nodes = nodeIdsKey ? nodeIdsKey.split(ID_SEP).map((id) => ({ id })) : [];
@@ -166,6 +207,90 @@ export function useRunTree({
     // reads, and a string means editing a param does not rebuild the tree.
     return settleRunningRows(buildRunTree(items, { nodes }, { runLabel }), Boolean(finished));
   }, [steps.data, nodeIdsKey, runLabel, finished]);
+
+  /* E1/E2: the same rows, read as facts about the canvas. Built from
+     `run_steps` rather than from the SSE stream, which is what makes a tile
+     still know it succeeded after a reload — the stream only exists for a run
+     this session started, and before this the canvas went blank-idle the
+     moment you refreshed on a finished run.
+
+     The live stream still wins on `status` where it has one: it is ahead of
+     the 1.5s poll, and a step going `running` is the transition people watch
+     for. It has nothing to say about `ports` (those arrive with the row), so
+     the two sources never contradict each other on the same field. */
+  const canvasFacts = useMemo(() => {
+    const out = new Map<string, NodeRunFact>();
+    const walk = (node: RunNode): void => {
+      if (node.stepId) out.set(node.stepId, { status: node.status, ports: node.ports });
+      (node.children ?? []).forEach(walk);
+    };
+    /* `measured`, never `root`: a fact is something the run *recorded*, and
+       B8's synthesised rows are not facts. Reading them back here would feed
+       the graph its own verdict as evidence — the node would then look
+       measured, `skippedStepRows` would drop it, and the row would appear and
+       disappear on alternate renders. */
+    if (measured) walk(measured);
+    for (const [id, state] of Object.entries(live?.nodes ?? {})) {
+      /* A7, the same rule `settleRunningRows` applies to the tree: once the run
+         has ended, the stream's last word about a step may not be `running`. A
+         run killed mid-step never gets a `step_complete` for it, so the stream's
+         final state for that node is `running` forever — which is how a tile
+         went on pulsing under a chip reading "Run failed". Every *other* live
+         verdict still wins, including the failure `run_failed` pins to the node
+         it blamed, which is the one thing the rows do not carry. */
+      if (finished && state.status === 'running') continue;
+      const known = out.get(id);
+      if (known) out.set(id, { ...known, status: state.status });
+      else out.set(id, { status: state.status });
+    }
+    return out;
+  }, [measured, live?.nodes, finished]);
+
+  /* E1/E2: the facts, turned into what the graph draws — every tile's state and
+     every edge's state, in one pass (`run-graph.ts` owns the rules). It lives
+     here rather than in `FlowCanvas` because B8 needs the same verdict the
+     canvas paints from, and one derivation two consumers read is the only
+     arrangement in which they cannot disagree. That disagreement is not
+     hypothetical: it is the bug E1/E2 were written to fix, one level down. */
+  const edgeList = edges ?? EMPTY_EDGES;
+  const graph = useMemo(
+    () =>
+      runGraph({
+        nodeIds: nodeIdsKey ? nodeIdsKey.split(ID_SEP) : [],
+        edges: [...edgeList],
+        facts: canvasFacts,
+        inFlight,
+      }),
+    [nodeIdsKey, edgeList, canvasFacts, inFlight],
+  );
+
+  /**
+   * B8 — the tree as drawn: the rows the run recorded, plus the steps a branch
+   * decision went around, which `run_steps` records nothing at all for.
+   *
+   * **The guard, and why it decides the scope.** A synthesised row describes
+   * the graph *on the canvas*, but the run executed some `flow_version`. Where
+   * those differ, a "skipped" row is a claim about a workflow that never ran.
+   * So it takes both halves: the caller says the version matches (A7's chip is
+   * not showing), and every top-level step the run recorded must exist on this
+   * canvas — a run containing a step this canvas has never heard of is a run of
+   * a different graph, whatever its version number says. Fail either and the
+   * rows are omitted entirely and the header chip explains why. Omitting is
+   * honest; inventing is not.
+   */
+  const root = useMemo(() => {
+    if (!measured) return null;
+    if (!versionMatches) return measured;
+    const canvas = new Set(nodeIdsKey ? nodeIdsKey.split(ID_SEP) : []);
+    const ranOnThisGraph = (steps.data?.items ?? []).every(
+      (step) =>
+        step.node_id === null ||
+        step.node_id.includes(RUN_STEP_PATH_SEP) ||
+        canvas.has(step.node_id.split(RUN_STEP_PASS_SEP)[0]),
+    );
+    if (!ranOnThisGraph) return measured;
+    return withSkippedSteps(measured, skippedStepRows(graph, edgeList, canvasFacts));
+  }, [measured, versionMatches, nodeIdsKey, steps.data, graph, edgeList, canvasFacts]);
 
   const byPath = useMemo(() => {
     const index = new Map<string, RunNode>();
@@ -192,39 +317,6 @@ export function useRunTree({
     if (root) walk(root);
     return index;
   }, [root]);
-
-  /* E1/E2: the same rows, read as facts about the canvas. Built from
-     `run_steps` rather than from the SSE stream, which is what makes a tile
-     still know it succeeded after a reload — the stream only exists for a run
-     this session started, and before this the canvas went blank-idle the
-     moment you refreshed on a finished run.
-
-     The live stream still wins on `status` where it has one: it is ahead of
-     the 1.5s poll, and a step going `running` is the transition people watch
-     for. It has nothing to say about `ports` (those arrive with the row), so
-     the two sources never contradict each other on the same field. */
-  const canvasFacts = useMemo(() => {
-    const out = new Map<string, NodeRunFact>();
-    const walk = (node: RunNode): void => {
-      if (node.stepId) out.set(node.stepId, { status: node.status, ports: node.ports });
-      (node.children ?? []).forEach(walk);
-    };
-    if (root) walk(root);
-    for (const [id, state] of Object.entries(live?.nodes ?? {})) {
-      /* A7, the same rule `settleRunningRows` applies to the tree: once the run
-         has ended, the stream's last word about a step may not be `running`. A
-         run killed mid-step never gets a `step_complete` for it, so the stream's
-         final state for that node is `running` forever — which is how a tile
-         went on pulsing under a chip reading "Run failed". Every *other* live
-         verdict still wins, including the failure `run_failed` pins to the node
-         it blamed, which is the one thing the rows do not carry. */
-      if (finished && state.status === 'running') continue;
-      const known = out.get(id);
-      if (known) out.set(id, { ...known, status: state.status });
-      else out.set(id, { status: state.status });
-    }
-    return out;
-  }, [root, live?.nodes, finished]);
 
   /** The row for a canvas node, if this run has one. Only a top-level row can
    *  answer: `stepId` is set exactly where a row is a step of *this* flow. */
@@ -273,19 +365,63 @@ export function useRunTree({
     expandTo(row.id);
   }, [selectedId, rowForStep, expandTo, parents]);
 
-  /* Auto-expand to failure: a failed run opens itself to the step that actually
-     threw, because the first thing anyone does with a failed run is look for
-     it, and a tree that makes them click three times to find what it already
-     knows is a tree that has answered nothing. Keyed on the failure's path, so
-     it fires once per failure rather than fighting a reader who collapses it. */
+  /* A new run starts a new view of it: the previous run's collapsed rows and
+     its "show 50 more" belong to rows that no longer exist. The filter and the
+     detail view are the reader's own preference and survive.
+   *
+   * **Declared before the auto-reveal below, and that order is load-bearing.**
+   * Effects run in declaration order within a commit, and both of these can
+   * fire in the same one: re-opening a run whose steps react-query still has
+   * cached renders with a complete tree on the very first frame, so the reveal
+   * has already chosen the failing row by the time this clears the view. With
+   * this second it wiped that choice — the reader came back to a failed run
+   * and got the run root, while a *cold* deep link to the same run worked,
+   * because there the tree arrived a frame later. */
+  const revealedFailure = useRef<string | undefined>(undefined);
+  const lastRunId = useRef(runId);
+  useEffect(() => {
+    if (lastRunId.current === runId) return;
+    lastRunId.current = runId;
+    setOverrides({});
+    setShownChildren({});
+    setFocusPath(null);
+    revealedFailure.current = undefined;
+  }, [runId]);
+
+  /* Auto-open on the failure: a failed run opens itself to the step that
+     actually threw, because the first thing anyone does with a failed run is
+     look for it, and a tree that makes them click three times to find what it
+     already knows is a tree that has answered nothing. Keyed on the failure's
+     path, so it fires once per failure rather than fighting a reader who
+     collapses it.
+
+     A9: it *focuses* the row too. Expanding alone only made the failure
+     visible — the detail pane went on answering about the run root, so a
+     reader who followed "open the step that failed" still had to click the row
+     the drawer had just scrolled into view for them. Same two lines
+     `revealFailure` uses (`setView('output')` because the pane is now
+     answering about a different row), and it stays once-per-failure, so it
+     cannot pull the focus back off a row someone chose afterwards.
+
+     **Once per failure means once per failure of a run**, which is why the
+     run id is in the key. A path alone said "boom" for every run that ever
+     failed at `boom` — and a step that failed once tends to fail again, so
+     the second run of a flow you have not fixed yet is the *common* case, not
+     an edge one. This hook outlives the run it is showing (it is hoisted, so
+     the drawer can be expanded without losing its place), so that ref carried
+     across every run switch and every trip out to the list: the first failed
+     run of a session opened on its failure and every one after it opened on
+     the run root. */
   const failure = useMemo(() => (root ? (deepestFailure(root) ?? null) : null), [root]);
   const failurePath = failure?.id;
-  const revealedFailure = useRef<string | undefined>(undefined);
+  const failureKey = failurePath && runId ? `${runId}:${failurePath}` : undefined;
   useEffect(() => {
-    if (!failurePath || revealedFailure.current === failurePath) return;
-    revealedFailure.current = failurePath;
+    if (!failureKey || !failurePath || revealedFailure.current === failureKey) return;
+    revealedFailure.current = failureKey;
     expandTo(failurePath);
-  }, [failurePath, expandTo]);
+    setFocusPath(failurePath);
+    setView('output');
+  }, [failureKey, failurePath, expandTo]);
 
   /**
    * E3 — jump to the failure, on demand rather than on arrival.
@@ -314,19 +450,6 @@ export function useRunTree({
     while (node && !node.stepId) node = parents.get(node.id);
     return node?.stepId ?? null;
   }, [failure, expandTo, parents]);
-
-  /* A new run starts a new view of it: the previous run's collapsed rows and
-     its "show 50 more" belong to rows that no longer exist. The filter and the
-     detail view are the reader's own preference and survive. */
-  const lastRunId = useRef(runId);
-  useEffect(() => {
-    if (lastRunId.current === runId) return;
-    lastRunId.current = runId;
-    setOverrides({});
-    setShownChildren({});
-    setFocusPath(null);
-    revealedFailure.current = undefined;
-  }, [runId]);
 
   const rows = useMemo(
     () => (root ? visibleRows(root, { overrides, errorsOnly, shownChildren }) : []),
@@ -397,6 +520,7 @@ export function useRunTree({
     root,
     rows,
     canvasFacts,
+    graph,
     loading: steps.isLoading,
     failed: steps.isError,
     focused,

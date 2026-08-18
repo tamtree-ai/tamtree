@@ -1,8 +1,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import type { StudioRun } from '../lib/flows';
 import { newRunProgress, type RunProgress } from './run';
 import { RunChip } from './RunChip';
 
@@ -105,7 +106,9 @@ describe('RunChip', () => {
   it('says the connection dropped rather than spinning over a frozen count', () => {
     mount(<RunChip progress={progress({ connection: 'lost' })} />);
     const chip = screen.getByRole('status');
-    expect(chip).toHaveTextContent(/^Reconnecting · /);
+    // A4 put the run's id in front of every state the chip can be in, so the
+    // "Reconnecting" reading starts one segment along.
+    expect(chip).toHaveTextContent(/^#run1 · Reconnecting · /);
     // The last progress we had is still shown — it is still the best answer.
     expect(chip).toHaveTextContent(/of 2 steps/);
     expect(chip.querySelector('.animate-spin')).toBeNull();
@@ -180,5 +183,73 @@ describe('RunChip', () => {
       />,
     );
     expect(screen.getByRole('status')).toHaveTextContent('Failed at "even"');
+  });
+});
+
+/* A4 — the chip is the editor's attribution for whichever run is *pinned*, not
+   only for one this session started. The drawer that would otherwise name the
+   run can be collapsed while the canvas stays painted, so this is the one
+   thing on screen that always answers "which execution am I looking at". */
+describe('RunChip naming a pinned run', () => {
+  function record(overrides: Partial<StudioRun> = {}): StudioRun {
+    return {
+      id: '01a00f00-0000-7000-8000-00000041c9d3',
+      flow_id: 'flow-1',
+      flow_version: 0,
+      status: 'failed',
+      error: null,
+      created_at: new Date(Date.now() - 3 * 60 * 60_000).toISOString(),
+      started_at: null,
+      completed_at: null,
+      flow_name: 'Nightly sync',
+      trigger_type: 'manual',
+      step_count: 2,
+      tokens_in: 0,
+      tokens_out: 0,
+      total_cost_usd: 0,
+      trust_status: 'clean',
+      ...overrides,
+    } as StudioRun;
+  }
+
+  it('names a run this session never started — id, status, trigger and when', () => {
+    mount(<RunChip run={record()} />);
+    const chip = screen.getByRole('status');
+    expect(chip).toHaveTextContent('#41c9d3');
+    // `startedByLabel` reads `flow_version: 0` as a manual test — the same
+    // words the runs list uses for the same run.
+    expect(chip).toHaveTextContent('Failed · Manual test · 3h ago');
+  });
+
+  it('says when the pinned run is the flow\u2019s newest, and stays quiet when it is not', () => {
+    const { unmount } = mount(<RunChip run={record()} isLatest />);
+    expect(screen.getByRole('status')).toHaveTextContent('Latest');
+    unmount();
+
+    mount(<RunChip run={record()} />);
+    expect(screen.getByRole('status')).not.toHaveTextContent('Latest');
+  });
+
+  it('speaks the whole \u00a76.2 vocabulary, not just the stream\u2019s four', () => {
+    mount(<RunChip run={record({ status: 'awaiting_human' })} />);
+    // Plain language, and `RunStatusBadge`'s words — never the enum.
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for you');
+  });
+
+  it('offers the run page and the way back to build mode', () => {
+    const onClear = vi.fn();
+    mount(<RunChip run={record()} onClear={onClear} />);
+    openDetails();
+    expect(screen.getByRole('menuitem', { name: 'View details' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Stop showing this run' }));
+    expect(onClear).toHaveBeenCalled();
+  });
+
+  it('has nothing to clear when nothing is pinned', () => {
+    mount(<RunChip triggerError="Monthly budget reached" />);
+    openDetails();
+    expect(
+      screen.queryByRole('menuitem', { name: 'Stop showing this run' }),
+    ).not.toBeInTheDocument();
   });
 });

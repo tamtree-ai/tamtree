@@ -665,8 +665,20 @@ describe('RunDetailPage', () => {
     expect(banner.getAttribute('data-category')).toBe('workflow');
     // Their fault, their words: the worker's own sentence is domain language.
     expect(within(banner).getByTestId('run-failure-message').textContent).toContain('"greet"');
+    /* A5, the other half: the header's own way into the editor carries the run
+       too. It used to link to `/flows/:id/edit` bare, so a reader who pressed
+       "Open workflow" from *this* run arrived on a canvas painted from another
+       one, with nothing on screen saying so. */
+    expect(screen.getByRole('link', { name: 'Open workflow' }).getAttribute('href')).toBe(
+      `/flows/flow-1/edit?run=${RUN_ID}`,
+    );
     const link = screen.getByRole('link', { name: 'Open the step that failed' });
-    expect(link.getAttribute('href')).toBe('/flows/flow-1/edit?node=greet');
+    /* A5: with the run on it. Without `?run=`, this link named the right step
+       on a canvas painted from whatever had run most recently — so the step
+       that failed *here* could be shown with a green ring from another run,
+       inspector open on it. The one screen the link exists to produce was the
+       one it could get wrong. */
+    expect(link.getAttribute('href')).toBe(`/flows/flow-1/edit?node=greet&run=${RUN_ID}`);
   });
 
   // --- the loop ramp: what a many-item failure cost, and what to do about it ----

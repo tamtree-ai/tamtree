@@ -208,11 +208,13 @@ test('⌘E opens the workspace over the editor, from inside the code', async ({ 
     'aria-selected',
     'true',
   );
-  /* A column named after the field the code produced — the item is rendered as
-     a table, not as the JSON dump the panel's strip prints. `columnheader`
-     rather than text: `total` is also in the code on the left of this same
-     surface, which is rather the point of it. */
-  await expect(workspace.getByRole('columnheader', { name: 'total' })).toBeVisible();
+  /* A field row named after what the code produced — the item is rendered as a
+     record, not as the JSON dump the panel's strip prints. Scoped to the item's
+     own block rather than matched as bare text: `total` is also in the code on
+     the left of this same surface, which is rather the point of it. */
+  await expect(
+    workspace.getByRole('region', { name: 'Item 1' }).getByText('total', { exact: true }),
+  ).toBeVisible();
 
   // -- Esc leaves the workspace, and leaves the step selected ---------------
   await page.keyboard.press('Escape');

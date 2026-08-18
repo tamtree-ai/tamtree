@@ -15,10 +15,13 @@
  * up with "the table" and "the JSON" as if they were different answers. Output
  * is always the default and always what a newly-clicked row shows.
  *
- * The items table is `ItemTable`, the same renderer the node panel's output
- * card uses. That is deliberate and load-bearing: the panel and the drawer
- * answer the same question about the same items, and two renderers is two
- * formats of one answer, drifting a column apart per release.
+ * The items are `ItemRecords`, the same renderer the node panel's output card
+ * uses. That is deliberate and load-bearing: the panel and the drawer answer
+ * the same question about the same items, and two renderers is two formats of
+ * one answer, drifting a field apart per release. It draws each item as a
+ * record — field names down the left, values beside them — rather than as a
+ * row of a grid: "what is in this item" is the question this pane is asked,
+ * and a grid answers "how many, and what fields".
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -27,7 +30,7 @@ import { getNodeOutput } from '../../lib/flows';
 import { parseStepFailure } from '../../lib/run-errors';
 import { cn } from '../../lib/utils';
 import type { Connection, PinnedItem } from '../types';
-import { ItemTable } from './ItemTable';
+import { ItemRecords } from './ItemRecords';
 import {
   DETAIL_VIEW_LABEL,
   detailSentence,
@@ -78,6 +81,10 @@ export function RunDetail({
   onUnpin,
 }: RunDetailProps) {
   const isRoot = node.kind === 'run';
+  /* B8: a row with no `run_steps` behind it has nothing to fetch and nothing
+     to switch views over — Output, Input and Logs are all questions about an
+     execution, and there was not one. The sentence above is the whole answer. */
+  const neverRan = node.kind === 'never-ran';
   const sources = inputSources(node, connections);
   /* Which step's items the body is showing: its own on Output, its single
      upstream's on Input. Two upstreams have two orders and two shapes, and
@@ -92,6 +99,7 @@ export function RunDetail({
       Boolean(runId) &&
       Boolean(outputPath) &&
       !isRoot &&
+      !neverRan &&
       view !== 'logs' &&
       // Nothing was written for a step that never produced anything, and asking
       // yields a 404 that reads to the user as a failure of the drawer.
@@ -121,7 +129,7 @@ export function RunDetail({
               onUnpin={onUnpin}
             />
           )}
-          {!isRoot && (
+          {!isRoot && !neverRan && (
           <div className="flex shrink-0 items-center gap-1" role="group" aria-label="View">
             {(['output', 'input', 'logs'] as DetailView[]).map((candidate) => (
               <button
@@ -151,6 +159,11 @@ export function RunDetail({
           <p className="text-sm text-ink-3">
             Pick any row in the tree — including steps inside sub-flows and loop iterations — to
             see what it received and produced.
+          </p>
+        ) : neverRan ? (
+          <p className="text-sm text-ink-3">
+            This step never ran, so there is nothing it received or produced. Its tile on the
+            canvas says the same thing.
           </p>
         ) : view === 'logs' ? (
           <Logs node={node} context={context} />
@@ -246,7 +259,7 @@ function Output({
 
   return (
     <div className="flex flex-col gap-3">
-      {items.length > 0 && <ItemTable items={items} label={`${node.label}’s output items`} />}
+      {items.length > 0 && <ItemRecords items={items} label={`${node.label}’s output items`} />}
       {/* A branch's other ports, each named: "2 went true, 3 went false" is the
           question a branch exists to answer, and one merged table cannot. */}
       {otherPorts.map(([port, portItems]) => (
@@ -254,7 +267,7 @@ function Output({
           <p className="text-sm font-semibold text-ink-2">
             {port} → {itemCount(portItems.length)}
           </p>
-          <ItemTable items={portItems} label={`${node.label}’s ${port} items`} />
+          <ItemRecords items={portItems} label={`${node.label}’s ${port} items`} />
         </div>
       ))}
     </div>
@@ -314,7 +327,7 @@ function Input({
       ) : items.length === 0 ? (
         <p className="text-sm text-ink-3">Nothing arrived at this step.</p>
       ) : (
-        <ItemTable items={items} label={`what ${node.label} received`} />
+        <ItemRecords items={items} label={`what ${node.label} received`} />
       )}
     </div>
   );

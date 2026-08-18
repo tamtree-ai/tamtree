@@ -10,9 +10,16 @@
  * decision), so the output belongs on the Test tab — one tap from the fields,
  * and never covering them.
  *
- * Two views of one answer, as everywhere else in this editor: a **table**,
- * because the first question about a list of items is "how many, and what
- * fields", and **JSON**, because the second is "what exactly". Pinned data
+ * Two views of one answer, as everywhere else in this editor: **Items**,
+ * because the first question about what came out is "what is in it", and
+ * **JSON**, because the second is "what exactly". Items used to be a grid —
+ * one column per key anyone emitted, under the tab name *Table* — with a field
+ * list standing in whenever there happened to be exactly one item.
+ * `ItemRecords` is that field list for every item, so the answer no longer
+ * changes shape with the number of answers; see that file for the argument.
+ * The tab is named for the data rather than for its shape, which also keeps it
+ * out of the way of the *Fields | JSON* toggle the Set-Fields editor puts a few
+ * hundred pixels above it in the same panel. Pinned data
  * (P3.4) wins over a run: it is what later runs will actually use, and showing
  * the run's items while a pin overrides them would be a lie about what the
  * next run sees.
@@ -23,9 +30,7 @@ import { useState } from 'react';
 
 import { getNodeOutput } from '../lib/flows';
 import { cn } from '../lib/utils';
-import { ItemTable, unionColumns } from './rundrawer/ItemTable';
-import type { RowType } from './schema-rows';
-import { TYPE_META, TypeGlyph } from './schema-types';
+import { ItemRecords } from './rundrawer/ItemRecords';
 import type { NodeRunState } from './run';
 import type { PinnedItem } from './types';
 
@@ -43,7 +48,7 @@ export interface NodeOutputPreviewProps {
 }
 
 export function NodeOutputPreview({ nodeId, runId, state, pinnedItems }: NodeOutputPreviewProps) {
-  const [view, setView] = useState<'table' | 'json'>('table');
+  const [view, setView] = useState<'items' | 'json'>('items');
   const status = state?.status ?? 'idle';
   const pinned = (pinnedItems?.length ?? 0) > 0;
 
@@ -71,8 +76,8 @@ export function NodeOutputPreview({ nodeId, runId, state, pinnedItems }: NodeOut
         </h3>
         {items.length > 0 && (
           <div className="flex items-center gap-1" role="group" aria-label="Output view">
-            <ViewTab active={view === 'table'} onClick={() => setView('table')}>
-              Table
+            <ViewTab active={view === 'items'} onClick={() => setView('items')}>
+              Items
             </ViewTab>
             <ViewTab active={view === 'json'} onClick={() => setView('json')}>
               JSON
@@ -99,16 +104,13 @@ export function NodeOutputPreview({ nodeId, runId, state, pinnedItems }: NodeOut
       )}
 
       {items.length > 0 &&
-        (view === 'table' ? (
-          // A single record reads as a list of its fields — the "how many,
-          // what fields" question a table answers has only one answer to
-          // give. A table earns its keep once there is more than one row to
-          // compare.
-          items.length === 1 ? (
-            <OutputFieldList item={items[0]} />
-          ) : (
-            <OutputTable items={items} />
-          )
+        (view === 'items' ? (
+          <ItemRecords
+            items={items}
+            max={MAX_ROWS}
+            label="This step’s output items"
+            footerHint="the JSON view has them all"
+          />
         ) : (
           <pre className="max-h-[420px] overflow-auto rounded-btn bg-surface-2 p-2 font-mono text-xs leading-relaxed text-ink">
             {JSON.stringify(
@@ -119,165 +121,10 @@ export function NodeOutputPreview({ nodeId, runId, state, pinnedItems }: NodeOut
           </pre>
         ))}
 
-      {/* The "showing 25 of N" line moved into `ItemTable` with the table
-          itself — one renderer owns both the rows it drew and the count it
+      {/* The "showing 25 of N" line lives in `ItemRecords` with the records
+          themselves — one renderer owns both what it drew and the count it
           stopped at. */}
     </section>
-  );
-}
-
-/**
- * The items as a grid — **`ItemTable`, the run drawer's renderer** (A4).
- *
- * It used to be its own table here. The drawer's detail pane answers the same
- * question about the same items, and two renderers of one answer drift a column
- * apart per release: the panel gained the index column and the "showing N of M"
- * footer by the extraction, and neither surface can now change the format
- * without the other following.
- */
-function OutputTable({ items }: { items: PinnedItem[] }) {
-  if (unionColumns(items.slice(0, MAX_ROWS)).length === 0) {
-    return <p className="text-sm text-ink-3">The items have no fields on them.</p>;
-  }
-  return (
-    <ItemTable
-      items={items}
-      max={MAX_ROWS}
-      label="This step’s output items"
-      footerHint="the JSON view has them all"
-    />
-  );
-}
-
-/** A single record as a readable field list — glyph, name, value — in the
- *  same compact shape as the schema builder's field rows. */
-function OutputFieldList({ item }: { item: PinnedItem }) {
-  const fields = Object.entries(item.json ?? {});
-  if (fields.length === 0) {
-    return <p className="text-sm text-ink-3">This item has no fields on it.</p>;
-  }
-  return (
-    <ul className="divide-y divide-line overflow-hidden rounded-btn border border-line">
-      {fields.map(([key, value]) => (
-        <OutputFieldRow key={key} name={key} value={value} />
-      ))}
-    </ul>
-  );
-}
-
-function OutputFieldRow({ name, value }: { name: string; value: unknown }) {
-  const type = valueRowType(value);
-  const typeLabel = valueTypeLabel(value, type);
-  const inline = isInlineValue(value);
-
-  return (
-    <li
-      className={cn(
-        'flex min-w-0 gap-1.5 px-3 py-1.5',
-        inline ? 'items-center' : 'items-start',
-      )}
-    >
-      <span title={typeLabel} className={cn('shrink-0', !inline && 'mt-0.5')}>
-        <TypeGlyph type={type} compact accent />
-      </span>
-      {inline ? (
-        <>
-          <code className="shrink-0 font-mono text-sm text-ink">{name}</code>
-          <div className="min-w-0 flex-1">
-            <FieldValue value={value} inline />
-          </div>
-        </>
-      ) : (
-        <div className="min-w-0 flex-1 flex flex-col gap-0.5">
-          <code className="font-mono text-sm text-ink">{name}</code>
-          <FieldValue value={value} />
-        </div>
-      )}
-    </li>
-  );
-}
-
-/** Map a runtime JSON value to the schema builder's type vocabulary. */
-function valueRowType(value: unknown): RowType {
-  if (value === null) return 'any';
-  if (Array.isArray(value)) return 'array';
-  if (typeof value === 'object') return 'object';
-  if (typeof value === 'boolean') return 'boolean';
-  if (typeof value === 'number') return Number.isInteger(value) ? 'integer' : 'number';
-  if (typeof value === 'string') return 'string';
-  return 'any';
-}
-
-function valueTypeLabel(value: unknown, type: RowType): string {
-  if (value === null) return 'null';
-  if (value === undefined) return 'empty';
-  return TYPE_META[type].label;
-}
-
-function isInlineValue(value: unknown): boolean {
-  if (value === null || value === undefined) return true;
-  if (typeof value === 'boolean' || typeof value === 'number') return true;
-  if (typeof value === 'string') return value.length <= LONG_TEXT_THRESHOLD;
-  return false;
-}
-
-/** Long text past this length collapses behind "Expand" — a system prompt or
- *  a document body is a paragraph, not a value to scan inline. */
-const LONG_TEXT_THRESHOLD = 240;
-
-function FieldValue({ value, inline = false }: { value: unknown; inline?: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-
-  if (value === undefined) {
-    return <span className="text-sm text-ink-3 italic">empty</span>;
-  }
-  if (value === null) {
-    return <span className="font-mono text-sm text-brand">null</span>;
-  }
-  if (typeof value === 'boolean') {
-    return (
-      <span className={cn('font-mono text-sm font-semibold', value ? 'text-good-ink' : 'text-ink-3')}>
-        {String(value)}
-      </span>
-    );
-  }
-  if (typeof value === 'number') {
-    return <span className="font-mono text-sm text-brand-ink">{value}</span>;
-  }
-  if (typeof value === 'string') {
-    const long = value.length > LONG_TEXT_THRESHOLD;
-    if (inline && !long) {
-      return <span className="truncate font-mono text-sm text-ink">{value || 'empty'}</span>;
-    }
-    return (
-      <div className="flex flex-col items-start gap-1">
-        <span
-          className={cn(
-            'font-mono text-sm break-all text-ink',
-            long && !expanded && 'line-clamp-2',
-          )}
-        >
-          {value}
-        </span>
-        {long && (
-          <button
-            type="button"
-            className="text-xs font-semibold text-brand-ink hover:underline"
-            onClick={() => setExpanded((e) => !e)}
-          >
-            {expanded ? 'Collapse' : 'Expand'}
-          </button>
-        )}
-      </div>
-    );
-  }
-  // Object or array: nested JSON, not a nested list — a second field-list
-  // recursion for the rare deeply-nested output isn't worth the depth it adds
-  // to a preview whose job is "what shape came out", not "browse it here".
-  return (
-    <pre className="max-h-[160px] w-full overflow-auto rounded-sm bg-surface-2 px-2 py-1.5 font-mono text-xs leading-relaxed text-ink">
-      {JSON.stringify(value, null, 2)}
-    </pre>
   );
 }
 

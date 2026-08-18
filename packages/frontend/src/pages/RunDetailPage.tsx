@@ -837,8 +837,12 @@ export function RunDetailPage() {
                 Open in {link.name}
               </a>
             ))}
+            {/* A5: with the run, not just the workflow. This link used to drop
+                it, so the editor fell through to "the flow's latest run" — and
+                a reader who arrived from *this* run was shown another one,
+                with nothing saying so. */}
             <Link
-              to={`/flows/${run.flow_id}/edit`}
+              to={`/flows/${run.flow_id}/edit?run=${run.id}`}
               className={buttonClass({ variant: 'secondary' })}
             >
               <GitBranch className="h-4 w-4" aria-hidden />
@@ -882,6 +886,7 @@ export function RunDetailPage() {
         <RunFailureBanner
           failure={failure}
           flowId={run.flow_id}
+          runId={run.id}
           // D-E8: only ever populated by a deployment that set
           // `TAMTREE_SHOW_ERROR_DETAILS`; elsewhere the API does not send it.
           details={run.error_details}

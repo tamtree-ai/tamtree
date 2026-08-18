@@ -84,6 +84,39 @@ describe('useRunTree — jump to failure', () => {
     expect(result.current.revealFailure()).toBeNull();
   });
 
+  /* A9: opening a failed run lands *on* the failure, without a click.
+     `revealFailure` (below) is the way back after scrolling off; this is
+     arrival. Before it, a failed run auto-*expanded* to the row that threw and
+     then left the detail pane answering about the run root — so "open the step
+     that failed" delivered the reader to a tree scrolled to their answer, with
+     the pane showing something else. */
+  it('opens on the failure without being asked', async () => {
+    const { result } = mount([
+      step('fetch'),
+      step('enrich', { status: 'failed', error: { message: 'boom' } }),
+    ]);
+    await waitFor(() => expect(result.current.focused?.id).toBe('enrich'));
+    expect(result.current.view).toBe('output');
+  });
+
+  it('leaves a row the reader chose afterwards alone', async () => {
+    const { result } = mount([
+      step('fetch'),
+      step('enrich', { status: 'failed', error: { message: 'boom' } }),
+    ]);
+    await waitFor(() => expect(result.current.focused?.id).toBe('enrich'));
+
+    // Once per failure, not once per render: reading a different row must not
+    // be undone by the next poll of the same failed run.
+    const fetchRow = result.current.rows.find(
+      (row) => row.kind === 'node' && row.node.id === 'fetch',
+    );
+    act(() => result.current.select((fetchRow as { node: typeof result.current.root }).node!));
+    expect(result.current.focused?.id).toBe('fetch');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(result.current.focused?.id).toBe('fetch');
+  });
+
   it('focuses the step that actually threw and pans to its own tile', async () => {
     const { result } = mount([
       step('fetch'),
@@ -145,5 +178,141 @@ describe('useRunTree — jump to failure', () => {
     // "never follow the canvas".
     rerender({ selectedId: 'fetch' });
     expect(result.current.focused?.id).toBe('fetch');
+  });
+});
+
+/* B8 — the steps a branch decision went around, which `run_steps` records
+   nothing at all for.
+
+   Before this the tree simply omitted them and silently disagreed with the
+   canvas, which *does* paint them. The verdict is not recomputed here: it is
+   `run-graph`'s, the same one the tiles render, so the two surfaces cannot
+   reach different conclusions about one run. */
+describe('useRunTree — steps that never ran (B8)', () => {
+  /** A parity branch: `check` sends everything down `true`, so `send_b` — wired
+   *  to `false` — never runs and has no row. */
+  const BRANCH_CANVAS = ['check', 'send_a', 'send_b', 'report'];
+  const BRANCH_EDGES = [
+    { id: 'e1', source: 'check', target: 'send_a', sourceHandle: 'out-true' },
+    { id: 'e2', source: 'check', target: 'send_b', sourceHandle: 'out-false' },
+    { id: 'e3', source: 'send_b', target: 'report' },
+  ];
+
+  function mountGraph(
+    items: StepOut[],
+    options: {
+      canvasNodeIds?: string[];
+      edges?: typeof BRANCH_EDGES;
+      versionMatches?: boolean;
+    } = {},
+  ) {
+    getRunSteps.mockResolvedValue({ items });
+    return renderHook(
+      () =>
+        useRunTree({
+          runId: 'run-1',
+          live: null,
+          canvasNodeIds: options.canvasNodeIds ?? BRANCH_CANVAS,
+          selectedId: null,
+          onSelectStep: vi.fn(),
+          finished: true,
+          edges: options.edges ?? BRANCH_EDGES,
+          inFlight: false,
+          versionMatches: options.versionMatches ?? true,
+        }),
+      { wrapper },
+    );
+  }
+
+  /** The step rows a decided branch leaves behind: `check` succeeded and
+   *  measured 2 items down `true`, 0 down `false`; `send_a` ran. */
+  const DECIDED = [
+    step('check', { step_index: 0, ports: { true: 2, false: 0 } }),
+    step('send_a', { step_index: 1 }),
+  ];
+
+  function topLevel(result: { current: { root: unknown } }) {
+    return ((result.current.root as { children?: { id: string }[] }).children ?? []).map(
+      (child) => child.id,
+    );
+  }
+
+  it('draws the step the branch went around, right after the step that decided', async () => {
+    const { result } = mountGraph(DECIDED);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+
+    /* Placement is deterministic and it has to be: a synthesised row has no
+       `step_index`, so it cannot be left to a sort over a key it lacks. Both
+       dead rows hang off `check` — it is the nearest step that actually ran
+       above either of them — and they keep the canvas's own order between
+       themselves. */
+    expect(topLevel(result)).toEqual(['check', 'send_b', 'report', 'send_a']);
+  });
+
+  it('says which step decided against it, from the same walk the canvas paints', async () => {
+    const { result } = mountGraph(DECIDED);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    const row = result.current.rows.find((visible) => visible.id === 'send_b');
+    const node = (row as { node: { kind: string; skippedBecause?: string[] } }).node;
+    // A separate kind, not a `step` with empty fields — nothing downstream can
+    // mistake it for something that executed.
+    expect(node.kind).toBe('never-ran');
+    expect(node.skippedBecause).toEqual(['check']);
+  });
+
+  it('carries the verdict down a chain, so the whole dead branch is drawn', async () => {
+    const { result } = mountGraph(DECIDED);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    // `report` is fed only by `send_b`, which the flow decided against.
+    expect(topLevel(result)).toContain('report');
+  });
+
+  it('leaves a step stranded by a failure alone', async () => {
+    /* The distinction `run-graph`'s header is about: a branch decision is the
+       flow choosing, a failure downstream is a casualty. Calling the casualty
+       "skipped" says the flow chose to go around it, which is the misreading
+       the whole module exists to prevent. */
+    const { result } = mountGraph([
+      step('check', { step_index: 0, status: 'failed', error: { message: 'boom' } }),
+    ]);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    expect(topLevel(result)).toEqual(['check']);
+  });
+
+  it('says nothing about a step added to the draft since the run', async () => {
+    // It was not skipped — it did not exist. Nothing decided against it, so
+    // `run-graph` calls it idle and no row is drawn.
+    const { result } = mountGraph(DECIDED, {
+      canvasNodeIds: [...BRANCH_CANVAS, 'added_later'],
+    });
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    expect(topLevel(result)).not.toContain('added_later');
+  });
+
+  it('draws nothing when the run went through a different version', async () => {
+    // A synthesised row describes the graph *on the canvas*; this run executed
+    // something else. Omitting is honest — A7's header chip explains why.
+    const { result } = mountGraph(DECIDED, { versionMatches: false });
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    expect(topLevel(result)).toEqual(['check', 'send_a']);
+  });
+
+  it('draws nothing when the run contains a step this canvas has never heard of', async () => {
+    // Same graph version by the numbers, a different graph in fact.
+    const { result } = mountGraph([...DECIDED, step('gone', { step_index: 2 })]);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    expect(topLevel(result)).toEqual(['check', 'send_a', 'gone']);
+  });
+
+  it('does not feed its own synthesised rows back as facts', async () => {
+    /* The loop this would otherwise be: a synthesised row looks like a measured
+       one, the graph drops it from the skipped set, the row vanishes, the graph
+       puts it back. `canvasFacts` reads the measured tree only. */
+    const { result } = mountGraph(DECIDED);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    expect(result.current.canvasFacts.has('send_b')).toBe(false);
+    expect(result.current.graph.nodes.send_b).toBe('skipped');
+    // Stable across a re-render rather than oscillating.
+    expect(topLevel(result)).toEqual(['check', 'send_b', 'report', 'send_a']);
   });
 });

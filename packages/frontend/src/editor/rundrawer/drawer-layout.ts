@@ -23,6 +23,8 @@
  * anything and the component below is left with only rendering to get wrong.
  */
 
+import { FLOAT_INSET_PX } from '../inspector-layout';
+
 export type RunDrawerMode = 'collapsed' | 'docked' | 'expanded';
 
 /** The header alone, with the body clipped to nothing. Tall enough for a 24px
@@ -71,6 +73,38 @@ export function clampDrawerHeight(height: number, viewportHeight: number): numbe
  */
 export function drawerRowHeight(mode: RunDrawerMode, height: number): number {
   return mode === 'docked' ? height : DRAWER_COLLAPSED_PX;
+}
+
+/**
+ * How much of its right edge the drawer gives up to the open step panel.
+ *
+ * Two full-bleed surfaces want the editor's bottom-right corner, and one of
+ * them has to yield. A1 gave it to the drawer and published `--run-drawer-h` so
+ * the panel could stop above it — which is the wrong way round. The panel is
+ * the column you *configure a step in*: a form of labelled fields, code
+ * editors and schema rows, cut off at a drawer that is 270px of a 900px window.
+ * The drawer wanted the width far less — its eight columns already fit in what
+ * is left, and its tree is a fixed 366px. So the panel runs to the floor and
+ * the drawer stops at its edge, which is also what every mockup in the design
+ * set has drawn.
+ *
+ * `var(--inspector-w)` is the panel's positioning *box*; the card floats a
+ * `FLOAT_INSET_PX` gutter inside it. So the gutter is **subtracted** — the
+ * drawer runs up to the card's own left edge, not to the box's. Stopping at
+ * the box leaves a 12px stripe of canvas between two surfaces that are meant to
+ * meet, which is the one thing anyone notices about this corner. It is the same
+ * subtraction the canvas furniture row makes for the same reason, and the rule
+ * `inspector-layout.ts` states in `FLOAT_INSET_PX`'s own note: callers that
+ * clear the panel measure to the card, because the card is the object and the
+ * box is a device.
+ *
+ * Nothing in overlay mode: expanded covers the panel, so there is no panel to
+ * make room for — and an inset there would be a stripe of canvas down the side
+ * of a surface that is meant to be the whole window.
+ */
+export function drawerRightInset(mode: RunDrawerMode, panelOpen: boolean): string {
+  if (!panelOpen || isOverlayMode(mode)) return '0px';
+  return `calc(var(--inspector-w) - ${FLOAT_INSET_PX}px)`;
 }
 
 /** Whether the drawer is mounted over the editor rather than inside the canvas

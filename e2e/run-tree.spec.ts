@@ -4,9 +4,14 @@
  * What only a browser can answer here: whether the tree the unit tests build
  * from fixtures is the tree a *real* run produces (the wire's `node_id` is the
  * path the parser depends on), whether clicking a row really moves the canvas's
- * selection, and whether the drawer still has a run to show after a reload —
- * which is the whole reason it now falls back to the flow's last run rather
- * than only this session's.
+ * selection, and whether the drawer still has a run to show after a reload.
+
+ * That last one used to be phrased as a *fallback* — the drawer adopting the
+ * flow's last run when this session had none. A1 deleted the fallback: a run
+ * is shown because `?run=` names it, never because it was the most recent
+ * thing to happen. So the reload below is of the URL the run wrote, and it is
+ * still testing the thing that mattered — a run painted from `run_steps` with
+ * no SSE session behind it.
  */
 
 import { expect, test } from '@playwright/test';
@@ -27,7 +32,6 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
   await page.getByRole('button', { name: 'New workflow' }).click();
   await page.getByRole('button', { name: 'Create & open canvas' }).click();
   await page.waitForURL('**/flows/*/edit');
-  const flowUrl = page.url();
   const trigger = page.locator('.react-flow__node', { hasText: 'manual_trigger_1' });
   await expect(trigger).toBeVisible();
 
@@ -36,7 +40,7 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
   await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
 
   // -- 1. the tree is the run, from the wire's own rows -----------------------
-  const drawer = page.getByRole('region', { name: 'Run' });
+  const drawer = page.getByRole('region', { name: 'Run', exact: true });
   await expect(drawer).toBeVisible();
   const tree = drawer.getByRole('tree', { name: 'Execution tree' });
   await expect(tree).toBeVisible();
@@ -74,11 +78,14 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
   await expect(drawer.getByText(/starts the flow|received/)).toBeVisible();
 
   // -- 5. the run survives a reload ------------------------------------------
-  // The SSE session is gone after this, so the drawer is showing the flow's
-  // last run from `run_steps` — the case that used to leave a canvas full of
-  // "ran 2m ago" pills with no run anywhere to open.
-  await page.goto(flowUrl);
-  await expect(page.getByRole('region', { name: 'Run' })).toBeVisible();
+  /* The SSE session is gone after this, so the drawer is showing the run from
+     `run_steps` — the case that used to leave a canvas full of "ran 2m ago"
+     pills with no run anywhere to open. The URL is the one the run wrote, and
+     reloading it is what a link to this run does for anyone else. */
+  const runUrl = page.url();
+  expect(new URL(runUrl).searchParams.get('run')).toBeTruthy();
+  await page.goto(runUrl);
+  await expect(page.getByRole('region', { name: 'Run', exact: true })).toBeVisible();
   await expect(
     page.getByRole('tree', { name: 'Execution tree' }).getByRole('treeitem', {
       name: /manual_trigger_1/,

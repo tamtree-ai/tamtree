@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from 'react';
 
 import { cn } from '../../lib/utils';
@@ -111,8 +111,42 @@ function ScrollFade({ side }: { side: 'start' | 'end' }) {
   );
 }
 
-export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>) {
-  return <table className={cn('w-full border-collapse text-left text-sm', className)} {...props} />;
+/**
+ * Density, as one decision the table makes for every cell in it.
+ *
+ * A table is not always on a page. The editor's run drawer is 300px of vertical
+ * room shared with a canvas, and it already has a scale of its own — the
+ * execution tree beside it runs 12px type on 26px rows. A page-scale table
+ * dropped into that surface is not merely tall; it is a second type scale in a
+ * panel you can see both halves of at once, which is what "the list and the run
+ * look like different products" actually is.
+ *
+ * A context rather than a prop on each part, because `Th` and `Td` are written
+ * by the call site and threading `dense` through forty cells is forty chances
+ * to miss one — and one page-scale cell in a dense row is worse than no dense
+ * mode at all. `<Table dense>` is the only place it is set.
+ */
+const TableDensity = createContext(false);
+
+/** For the parts of a listing that sit outside `<Table>` — a toolbar, a pager —
+ *  and want to match whatever density the table beside them is running. */
+export function useTableDense() {
+  return useContext(TableDensity);
+}
+
+export function Table({
+  className,
+  dense,
+  ...props
+}: HTMLAttributes<HTMLTableElement> & { dense?: boolean }) {
+  return (
+    <TableDensity.Provider value={Boolean(dense)}>
+      <table
+        className={cn('w-full border-collapse text-left', dense ? 'text-xs' : 'text-sm', className)}
+        {...props}
+      />
+    </TableDensity.Provider>
+  );
 }
 
 /** Header cell — the micro-label, same as every other label in the system. */
@@ -123,11 +157,16 @@ export function Th({
   numeric,
   ...props
 }: ThHTMLAttributes<HTMLTableCellElement> & { numeric?: boolean }) {
+  const dense = useContext(TableDensity);
   return (
     <th
       className={cn(
-        'border-b border-line bg-nested px-4 py-2.5 text-xs font-semibold tracking-[0.06em]',
-        'whitespace-nowrap text-ink-3 uppercase',
+        'border-b border-line bg-nested text-xs whitespace-nowrap text-ink-3 uppercase',
+        // Dense borrows the run tree's own column head — 26px, 12px, bold at
+        // 0.05em — so a table under that tree reads as the same surface.
+        dense
+          ? 'h-[26px] px-3 py-0 font-bold tracking-[0.05em]'
+          : 'px-4 py-2.5 font-semibold tracking-[0.06em]',
         numeric ? 'text-right' : 'text-left',
         className,
       )}
@@ -159,13 +198,23 @@ export function Td({
   tone,
   ...props
 }: TdHTMLAttributes<HTMLTableCellElement> & { numeric?: boolean; tone?: EdgeTone }) {
+  const dense = useContext(TableDensity);
   return (
     <td
       className={cn(
-        'border-b border-line py-3 align-middle',
+        'border-b border-line align-middle',
+        // Dense lands a badge-bearing row at ~30px — the height the run tree
+        // gives its own rows in expanded mode, so the drawer keeps one rhythm
+        // whichever of its two views is up.
+        dense ? 'py-1' : 'py-3',
         // `tone` also buys the 3px the edge occupies, so the text still starts
-        // 16px from the cell's inside face and stays on the header's grid.
-        tone ? cn('pr-4 pl-[19px]', statusEdge(tone)) : 'px-4',
+        // a full gutter from the cell's inside face and stays on the header's
+        // grid — 16px at page scale, 12px dense.
+        tone
+          ? cn(dense ? 'pr-3 pl-[15px]' : 'pr-4 pl-[19px]', statusEdge(tone))
+          : dense
+            ? 'px-3'
+            : 'px-4',
         numeric && 'text-right tabular-nums',
         className,
       )}
@@ -256,10 +305,14 @@ export function RowActionButton({
 export function TableSkeleton({
   rows = 5,
   columns = 4,
+  dense,
   className,
 }: {
   rows?: number;
   columns?: number;
+  /** Match a `<Table dense>` — otherwise the placeholder is a taller table than
+   *  the one that replaces it, and the surface jumps when the data lands. */
+  dense?: boolean;
   className?: string;
 }) {
   return (
@@ -267,13 +320,24 @@ export function TableSkeleton({
       aria-hidden
       className={cn('overflow-hidden rounded border border-line bg-surface', className)}
     >
-      <div className="flex gap-4 border-b border-line px-4 py-2.5">
+      <div
+        className={cn(
+          'flex border-b border-line',
+          dense ? 'gap-3 px-3 py-1.5' : 'gap-4 px-4 py-2.5',
+        )}
+      >
         {Array.from({ length: columns }, (_, column) => (
           <div key={column} className="h-3 flex-1 animate-pulse rounded-sm bg-surface-2" />
         ))}
       </div>
       {Array.from({ length: rows }, (_, row) => (
-        <div key={row} className="flex gap-4 border-b border-line px-4 py-3.5 last:border-b-0">
+        <div
+          key={row}
+          className={cn(
+            'flex border-b border-line last:border-b-0',
+            dense ? 'gap-3 px-3 py-2' : 'gap-4 px-4 py-3.5',
+          )}
+        >
           {Array.from({ length: columns }, (_, column) => (
             <div
               key={column}

@@ -14,8 +14,9 @@
  *    only when a node with output happened to be selected. This one is the
  *    run's own surface, and the selection moves *within* it.
  *
- * Where it mounts and how tall it is are `drawer-layout.ts`'s answers, and its
- * state is `useRunDrawer`'s — see that file for why the state is not in here.
+ * Where it mounts, how tall it is, and how much of its right edge the step
+ * panel has taken are `drawer-layout.ts`'s answers, and its state is
+ * `useRunDrawer`'s — see that file for why the state is not in here.
  */
 
 import { ChevronDown, ChevronUp, Maximize2, Minimize2 } from 'lucide-react';
@@ -48,8 +49,17 @@ export interface RunDrawerProps {
   onStartResize: (event: React.PointerEvent) => void;
   /** E6: double-clicking the grip puts this dock back to its default height. */
   onResetLayout: () => void;
+  /** The width the open step panel has taken off this drawer's right edge —
+   *  `drawerRightInset`'s answer, and the reason the panel can run to the
+   *  floor. A CSS length, so it tracks a dragged `--inspector-w` without this
+   *  component re-rendering. */
+  rightInset?: string;
   /** What the header says this drawer is showing — a run's name or status. */
   title: string;
+  /** B1: the drawer has two views now, and a region called "Run" while it is
+   *  showing a list of them is the wrong landmark to land on. Defaults to the
+   *  name it has always had. */
+  ariaLabel?: string;
   /** A3: the run's one-line summary, beside the title rather than inside it —
    *  "Run" names the surface and stays one short, stable word, while these five
    *  facts change on every run. They share the header's left half and truncate
@@ -71,7 +81,9 @@ export function RunDrawer({
   onToggleExpand,
   onStartResize,
   onResetLayout,
+  rightInset = '0px',
   title,
+  ariaLabel = 'Run',
   subtitle,
   headerAccessory,
   children,
@@ -81,7 +93,7 @@ export function RunDrawer({
 
   return (
     <section
-      aria-label="Run"
+      aria-label={ariaLabel}
       className={cn(
         'flex min-h-0 shrink-0 flex-col border-t border-line bg-surface',
         // Expanded leaves the column and covers the editor — side panel
@@ -95,9 +107,16 @@ export function RunDrawer({
         // The drawer settles into a new height like the inspector does, but
         // *not* while a drag is in flight: a transition during a pointer-move
         // makes the edge lag the cursor, which reads as a broken grab.
-        !resizing && !overlay && 'transition-[height] duration-short ease-standard',
+        //
+        // `margin-right` rides the same transition so the drawer's edge and the
+        // panel's arrive together — the panel animates its width over the same
+        // token, and two surfaces sharing one corner have to move as one thing
+        // or the corner flashes empty on the way.
+        !resizing && !overlay && 'transition-[height,margin-right] duration-short ease-standard',
       )}
-      style={overlay ? undefined : { height: drawerRowHeight(mode, height) }}
+      style={
+        overlay ? undefined : { height: drawerRowHeight(mode, height), marginRight: rightInset }
+      }
     >
       {/* The grab edge. Its own element rather than a border on the section so
           it can be 5px of hit area over a 1px line — a 1px drag target is a

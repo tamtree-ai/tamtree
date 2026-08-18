@@ -42,8 +42,15 @@ import type { RunStatus } from '../types';
  * passes and `iteration` is one pass. `loop` and `subrun` are separate kinds
  * rather than one "group" because they answer different questions — a sub-flow
  * asks *what did that other flow do*, a loop asks *which pass went wrong*.
+ *
+ * `never-ran` is the one kind with **no row behind it** (B8): a step a branch
+ * decision went around, which `run_steps` records nothing at all for. It is a
+ * separate kind rather than a `step` with empty fields precisely so nothing
+ * downstream can mistake it for something that executed — it carries no
+ * duration, no counts, no ports, no output ref and no error, and every reader
+ * that asks "what did this produce" has a kind to check first.
  */
-export type RunNodeKind = 'run' | 'step' | 'subrun' | 'loop' | 'iteration';
+export type RunNodeKind = 'run' | 'step' | 'subrun' | 'loop' | 'iteration' | 'never-ran';
 
 export interface RunNode {
   /** Unique within the tree, and stable across refetches — the row's path, or
@@ -81,6 +88,10 @@ export interface RunNode {
   error?: Record<string, unknown>;
   /** The step's output document ref, for the detail pane's lazy fetch. */
   outputRef?: string;
+  /** B8: on a `never-ran` row, the upstream steps that *did* run and whose
+   *  branch went elsewhere. The answer to "skipped by what?", taken from
+   *  `run-graph`'s verdict rather than inferred a second time here. */
+  skippedBecause?: string[];
   /** The row's window, as ISO strings, straight off the wire. The detail
    *  pane's **Logs** view is a transcript of when things happened, and a
    *  transcript derived from `durationMs` alone can only say how long — which
@@ -343,6 +354,9 @@ const KIND_RANK: Record<RunNodeKind, number> = {
   iteration: 3,
   subrun: 2,
   step: 1,
+  // Never reached: `never-ran` rows are folded in after the build, by
+  // `withSkippedSteps`, precisely because no row ever promotes into one.
+  'never-ran': 0,
 };
 
 function ensureChild(
@@ -459,4 +473,79 @@ export function ancestorIds(path: string): string[] {
     }
   });
   return ids;
+}
+
+/**
+ * B8 — fold in the steps that never ran.
+ *
+ * The rows come from `run-graph`'s `skippedStepRows`, which is the same walk
+ * the canvas already paints from: the tree does not re-decide what was
+ * skipped, it renders a verdict that has already been reached. Anything else
+ * is two implementations of one rule, which is exactly how the tiles and the
+ * edges came to disagree about a run before E1/E2.
+ *
+ * **Placement is deterministic, and it has to be**: a synthesised row has no
+ * `step_index`, so it cannot be left to a sort over a key it does not have.
+ * Each one goes immediately after the *last* row belonging to the step that
+ * decided against it — which is where the reader's eye already is when they ask
+ * why the flow stopped there. A row whose `because` names nothing on this level
+ * goes last, in a stable order, rather than being dropped: it is still true.
+ *
+ * Top level only. A skipped step inside a sub-flow would need that child flow's
+ * definition at the version it ran, which the editor does not hold — see the
+ * caller's version guard for the same reasoning one level up.
+ */
+export function withSkippedSteps(
+  root: RunNode,
+  rows: readonly { nodeId: string; because: readonly string[] }[],
+): RunNode {
+  if (rows.length === 0) return root;
+  const children = root.children ?? [];
+  // A node that already has a row is not missing — the caller filters on the
+  // run's facts, but the tree is the authority on what it drew.
+  const drawn = new Set(children.map((child) => child.stepId ?? child.path));
+  const missing = rows.filter((row) => !drawn.has(row.nodeId));
+  if (missing.length === 0) return root;
+
+  const made = new Map<string, RunNode>(
+    missing.map((row) => [
+      row.nodeId,
+      {
+        id: row.nodeId,
+        kind: 'never-ran' as const,
+        label: row.nodeId,
+        path: row.nodeId,
+        stepId: row.nodeId,
+        status: 'skipped' as const,
+        skippedBecause: [...row.because],
+      },
+    ]),
+  );
+
+  /* Which anchor each row follows: the last of its `because` steps to appear
+     in the tree, because that is the row after which the branch was decided. */
+  const anchoredAt = new Map<number, string[]>();
+  const orphans: string[] = [];
+  for (const row of missing) {
+    let at = -1;
+    for (const source of row.because) {
+      const index = children.findIndex((child) => child.stepId === source);
+      if (index > at) at = index;
+    }
+    if (at < 0) orphans.push(row.nodeId);
+    else anchoredAt.set(at, [...(anchoredAt.get(at) ?? []), row.nodeId]);
+  }
+
+  const next: RunNode[] = [];
+  children.forEach((child, index) => {
+    next.push(child);
+    for (const id of anchoredAt.get(index) ?? []) next.push(made.get(id) as RunNode);
+  });
+  for (const id of orphans) next.push(made.get(id) as RunNode);
+
+  /* The root's own status is deliberately **not** re-rolled. `skipped` ranks
+     below `failed` and above `succeeded`, so folding these in would turn a run
+     that succeeded down one branch into a run reported as skipped — a branch
+     not taken is how a conditional works, not an outcome. */
+  return { ...root, children: next };
 }

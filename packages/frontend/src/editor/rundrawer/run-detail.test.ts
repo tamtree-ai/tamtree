@@ -74,6 +74,31 @@ describe('detailSentence', () => {
   });
 });
 
+/* B8's fourth case. `run-detail` used to assume a row had output, input or
+   logs; a row for a step that never ran has none of the three, so the sentence
+   is the whole answer — and "skipped by what?" is the question it has to
+   answer, because it is the one a reader asks the instant they see the word. */
+describe('detailSentence — a step that never ran', () => {
+  const neverRan = (because: string[]) =>
+    node({ kind: 'never-ran', label: 'send_b', status: 'skipped', skippedBecause: because });
+
+  it('names the step whose branch went the other way', () => {
+    expect(detailSentence(neverRan(['check']), FINISHED)).toBe(
+      'send_b never ran — check sent nothing this way',
+    );
+  });
+
+  it('names several, readably, when more than one route in was decided against', () => {
+    expect(detailSentence(neverRan(['check', 'gate', 'filter']), FINISHED)).toBe(
+      'send_b never ran — check, gate and filter sent nothing this way',
+    );
+  });
+
+  it('still says the true thing when it cannot name a reason', () => {
+    expect(detailSentence(neverRan([]), FINISHED)).toBe('send_b never ran — no branch reached it');
+  });
+});
+
 describe('the row’s own labels', () => {
   it('prints an item count only on success', () => {
     expect(rowItemLabel(node({ itemsOut: 5 }))).toBe('5 items');

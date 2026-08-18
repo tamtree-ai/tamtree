@@ -93,7 +93,6 @@ import {
   type EdgeInsertTarget,
 } from './edge-insert';
 import { edgePortLabel } from './edge-run-state';
-import { runGraph } from './run-graph';
 import {
   clearInspectorWidth,
   readInspectorWidth,
@@ -2030,6 +2029,19 @@ function FlowCanvasInner({
      canvas's own (A5). Owned here for the same reason `useRunDrawer` is — the
      drawer unmounts when it moves between its two mount points. */
   const canvasNodeIds = useMemo(() => definition.nodes.map((node) => node.id), [definition.nodes]);
+  /* The canvas's own ids and edges, not the definition's: these are the ids
+     `displayEdges` and the tiles are keyed by, and a graph keyed differently
+     from what reads it is a lookup that silently returns nothing. */
+  const runGraphEdges = useMemo(
+    () =>
+      edges.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: edge.sourceHandle,
+      })),
+    [edges],
+  );
   const runTree = useRunTree({
     runId: pinnedRunId,
     live,
@@ -2042,6 +2054,14 @@ function FlowCanvasInner({
        forever, so asking the rows would be asking the stuck row whether it is
        stuck — see `settleRunningRows`. */
     finished: !pinnedInFlight,
+    edges: runGraphEdges,
+    inFlight: pinnedInFlight,
+    /* B8: synthesise "never ran" rows only when the run executed the graph the
+       canvas is showing. `ranOnVersion` is A7's mismatch chip — set exactly
+       when the run went through a *published* version and the canvas is the
+       draft, which is the case where a synthesised row would describe a
+       workflow that never ran. */
+    versionMatches: Boolean(pinnedRunId) && ranOnVersion === undefined,
   });
 
   /* E1/E2: one derivation, one pass, feeding both the tiles and the edges
@@ -2061,26 +2081,14 @@ function FlowCanvasInner({
      A3: both inputs now describe the *pinned* run and only it. In build mode
      the facts are empty and nothing is in flight, so every tile comes back
      `idle` and every edge neutral — paint is a claim about one execution, and
-     an unattributed claim is exactly the doubt this is here to remove (D4). */
-  const runGraphState = useMemo(
-    () =>
-      runGraph({
-        // The canvas's own ids and edges, not the definition's: these are the
-        // ids `displayEdges` and the tiles are keyed by, and a graph keyed
-        // differently from what reads it is a lookup that silently returns
-        // nothing.
-        nodeIds: canvasNodeIds,
-        edges: edges.map((edge) => ({
-          id: edge.id,
-          source: edge.source,
-          target: edge.target,
-          sourceHandle: edge.sourceHandle,
-        })),
-        facts: runTree.canvasFacts,
-        inFlight: pinnedInFlight,
-      }),
-    [canvasNodeIds, edges, runTree.canvasFacts, pinnedInFlight],
-  );
+     an unattributed claim is exactly the doubt this is here to remove (D4).
+
+     B8 moved the call itself into `useRunTree`, which is the one place that can
+     order it correctly: the run's rows are the facts, the facts decide the
+     graph, and the graph decides which steps to draw as never having run. Two
+     call sites would be two derivations of one rule — which is the disagreement
+     E1/E2 exist to prevent, so it is not repeated here. */
+  const runGraphState = runTree.graph;
 
   /* The graph's verdict → the tile's border and badge. Its own effect rather
      than folded into the live-status one above, because the two have different

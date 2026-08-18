@@ -269,3 +269,82 @@ function edgeRun(
   if (count !== undefined) return { state: 'taken', count };
   return facts.has(edge.target) ? { state: 'done' } : { state: 'idle' };
 }
+
+/**
+ * B8 — the steps a branch decision went around, which have **no row at all**.
+ *
+ * `run_steps` holds nothing for a step that never ran, so the tree simply
+ * omitted them and silently disagreed with the canvas, which *does* paint them:
+ * this module already decides `skipped` vs `blocked` over the whole graph, and
+ * has done since E1/E2. So the tree reuses that verdict rather than inferring
+ * its own — one rule, one place, and no way for the two surfaces to reach
+ * different conclusions about the same run.
+ *
+ * `because` names the steps that **ran** and whose decision pruned this one,
+ * found by walking upstream through pruned edges until a measured step is
+ * reached. That is what turns "skipped" into an answer: *parity ran and sent
+ * nothing this way*. The tree uses it for placement too — a synthesised row
+ * belongs immediately after the last row of the step that decided against it.
+ *
+ * Only `skipped` nodes qualify, never `idle` ones: a step stranded by a failure
+ * upstream was not decided against, and saying it "never ran" as though the
+ * flow had chosen that is the misreading this module's header exists to
+ * prevent. Top level only — a step inside a sub-flow would need that child
+ * flow's definition at the version it ran, which the editor does not hold.
+ */
+export interface SkippedStepRow {
+  /** The canvas node that never ran. */
+  nodeId: string;
+  /** The upstream steps that ran and whose branch went elsewhere, nearest
+   *  first. Empty only if the graph is malformed — a pruned node always has a
+   *  measured step behind it somewhere. */
+  because: string[];
+}
+
+export function skippedStepRows(
+  graph: RunGraph,
+  edges: readonly RunGraphEdge[],
+  facts: ReadonlyMap<string, NodeRunFact>,
+): SkippedStepRow[] {
+  const incoming = new Map<string, RunGraphEdge[]>();
+  for (const edge of edges) {
+    const list = incoming.get(edge.target);
+    if (list) list.push(edge);
+    else incoming.set(edge.target, [edge]);
+  }
+
+  const rows: SkippedStepRow[] = [];
+  for (const [nodeId, state] of Object.entries(graph.nodes)) {
+    if (state !== 'skipped' || facts.has(nodeId)) continue;
+    rows.push({ nodeId, because: ranAncestors(nodeId, incoming, facts) });
+  }
+  return rows;
+}
+
+/**
+ * The nearest upstream steps that actually ran, breadth-first.
+ *
+ * Breadth-first because "nearest" is the useful answer — a chain of three
+ * skipped steps should all blame the branch that pruned them, not the trigger
+ * at the top of the flow. `seen` also makes a cycle terminate, which a canvas
+ * can contain (a loop wired back on itself).
+ */
+function ranAncestors(
+  start: string,
+  incoming: ReadonlyMap<string, RunGraphEdge[]>,
+  facts: ReadonlyMap<string, NodeRunFact>,
+): string[] {
+  const seen = new Set<string>([start]);
+  const queue = [start];
+  const found: string[] = [];
+  while (queue.length > 0) {
+    const current = queue.shift() as string;
+    for (const edge of incoming.get(current) ?? []) {
+      if (seen.has(edge.source)) continue;
+      seen.add(edge.source);
+      if (facts.has(edge.source)) found.push(edge.source);
+      else queue.push(edge.source);
+    }
+  }
+  return found;
+}

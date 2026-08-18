@@ -78,6 +78,10 @@ export function RunDetail({
   onUnpin,
 }: RunDetailProps) {
   const isRoot = node.kind === 'run';
+  /* B8: a row with no `run_steps` behind it has nothing to fetch and nothing
+     to switch views over — Output, Input and Logs are all questions about an
+     execution, and there was not one. The sentence above is the whole answer. */
+  const neverRan = node.kind === 'never-ran';
   const sources = inputSources(node, connections);
   /* Which step's items the body is showing: its own on Output, its single
      upstream's on Input. Two upstreams have two orders and two shapes, and
@@ -92,6 +96,7 @@ export function RunDetail({
       Boolean(runId) &&
       Boolean(outputPath) &&
       !isRoot &&
+      !neverRan &&
       view !== 'logs' &&
       // Nothing was written for a step that never produced anything, and asking
       // yields a 404 that reads to the user as a failure of the drawer.
@@ -121,7 +126,7 @@ export function RunDetail({
               onUnpin={onUnpin}
             />
           )}
-          {!isRoot && (
+          {!isRoot && !neverRan && (
           <div className="flex shrink-0 items-center gap-1" role="group" aria-label="View">
             {(['output', 'input', 'logs'] as DetailView[]).map((candidate) => (
               <button
@@ -151,6 +156,11 @@ export function RunDetail({
           <p className="text-sm text-ink-3">
             Pick any row in the tree — including steps inside sub-flows and loop iterations — to
             see what it received and produced.
+          </p>
+        ) : neverRan ? (
+          <p className="text-sm text-ink-3">
+            This step never ran, so there is nothing it received or produced. Its tile on the
+            canvas says the same thing.
           </p>
         ) : view === 'logs' ? (
           <Logs node={node} context={context} />

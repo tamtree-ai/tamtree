@@ -108,6 +108,10 @@ export function isEditableTarget(target: EventTarget | null): boolean {
  * - **`expanded-drawer`** — the run drawer over the whole editor, back to
  *   docked. Never further: collapsing a drawer you opened to read is not what
  *   the key was pressed for.
+ * - **`run-detail`** — B1: the drawer showing one run, back to the flow's run
+ *   list. Below `expanded-drawer` because an expanded drawer is the louder
+ *   thing on screen, and above `selection` because a reader who pressed Escape
+ *   with a run open meant the run, not the step they clicked inside it.
  * - **`selection`** — deselect the step, which closes the inspector with it.
  * - **`proposal`** — B1's proposed diff, discarded. Deliberately **last**: it
  *   is the only layer whose dismissal destroys work, so Escape reaches it only
@@ -117,6 +121,7 @@ export const ESCAPE_ORDER = [
   'menu',
   'code-workspace',
   'expanded-drawer',
+  'run-detail',
   'selection',
   'proposal',
 ] as const;

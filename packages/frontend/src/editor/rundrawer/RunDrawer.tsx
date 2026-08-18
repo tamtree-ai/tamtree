@@ -50,6 +50,10 @@ export interface RunDrawerProps {
   onResetLayout: () => void;
   /** What the header says this drawer is showing — a run's name or status. */
   title: string;
+  /** B1: the drawer has two views now, and a region called "Run" while it is
+   *  showing a list of them is the wrong landmark to land on. Defaults to the
+   *  name it has always had. */
+  ariaLabel?: string;
   /** A3: the run's one-line summary, beside the title rather than inside it —
    *  "Run" names the surface and stays one short, stable word, while these five
    *  facts change on every run. They share the header's left half and truncate
@@ -72,6 +76,7 @@ export function RunDrawer({
   onStartResize,
   onResetLayout,
   title,
+  ariaLabel = 'Run',
   subtitle,
   headerAccessory,
   children,
@@ -81,7 +86,7 @@ export function RunDrawer({
 
   return (
     <section
-      aria-label="Run"
+      aria-label={ariaLabel}
       className={cn(
         'flex min-h-0 shrink-0 flex-col border-t border-line bg-surface',
         // Expanded leaves the column and covers the editor — side panel

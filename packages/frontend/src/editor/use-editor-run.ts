@@ -79,26 +79,54 @@ export function isRunInFlight(status: string | null | undefined): boolean {
   return status === 'queued' || status === 'running' || status === 'awaiting_human';
 }
 
-export function useEditorRun(session?: RunProgress | null): EditorRunController {
+/**
+ * Writing one search param of the editor's URL without disturbing the rest.
+ *
+ * Shared because the editor now has several: `?run=` (which run), `?node=`
+ * (which step), and the drawer's run filters. Every one of them has to leave
+ * the others exactly as it found them — `?run=X&node=Y` is precisely what
+ * "open the step that failed" needs — and every one has to carry the router
+ * state along, because the drill-in trail (T2.6) describes how this tab got
+ * here and changing a filter is not leaving.
+ *
+ * `null` drops a param; `''` writes an empty one. The difference matters: for
+ * `?runSince=` an empty value *is* a choice ("any time"), distinct from the
+ * param being absent (the resting 30-day window) — the same convention
+ * `RunsPage` already reads.
+ */
+export function useEditorParams() {
   const navigate = useNavigate();
-  const location = useLocation();
-  const { pathname, search, state } = location;
+  const { pathname, search, state } = useLocation();
+  const params = useMemo(() => new URLSearchParams(search), [search]);
 
-  const runId = useMemo(() => new URLSearchParams(search).get(RUN_PARAM) || null, [search]);
-
-  /* Every other param is left exactly as it was — `?node=` in particular, so
-     "open the step that failed" can carry both. Router state rides along too:
-     the drill-in trail (T2.6) describes how this tab got here, and pinning a
-     run is not leaving. */
-  const write = useCallback(
-    (next: string | null, replace: boolean) => {
-      const params = new URLSearchParams(search);
-      if (next) params.set(RUN_PARAM, next);
-      else params.delete(RUN_PARAM);
-      const query = params.toString();
-      navigate({ pathname, search: query ? `?${query}` : '' }, { replace, state });
+  const setParams = useCallback(
+    (patch: Record<string, string | null>, options?: { replace?: boolean }) => {
+      const next = new URLSearchParams(search);
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null) next.delete(key);
+        else next.set(key, value);
+      }
+      const query = next.toString();
+      if (query === search.replace(/^\?/, '')) return;
+      navigate(
+        { pathname, search: query ? `?${query}` : '' },
+        { replace: options?.replace ?? false, state },
+      );
     },
     [navigate, pathname, search, state],
+  );
+
+  return { params, setParams };
+}
+
+export function useEditorRun(session?: RunProgress | null): EditorRunController {
+  const { params, setParams } = useEditorParams();
+
+  const runId = params.get(RUN_PARAM) || null;
+
+  const write = useCallback(
+    (next: string | null, replace: boolean) => setParams({ [RUN_PARAM]: next }, { replace }),
+    [setParams],
   );
 
   const pin = useCallback(

@@ -120,6 +120,8 @@ function stubApi(
   /** Other flows the same session can navigate to (editor→editor keeps this
    *  page mounted, so a test can move between them). */
   others: StudioFlow[] = [],
+  /** B1: the runs the drawer's list view shows. */
+  runs?: { runs?: unknown[] },
 ) {
   vi.stubGlobal(
     'fetch',
@@ -133,6 +135,8 @@ function stubApi(
           }),
         );
       if (url.endsWith('/api/node-types')) return json({ items: MANIFESTS });
+      if (url.includes('/api/runs?'))
+        return json({ items: runs?.runs ?? [], next_cursor: null });
       const other = others.find((candidate) => url.endsWith(`/api/flows/${candidate.id}`));
       if (other) return json(other);
       if (refusal && url.endsWith('/api/flows/flow-1') && init?.method === 'PUT')
@@ -367,6 +371,101 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
     // adopted, so there is nothing here claiming to be what you are looking at.
     expect(search()).toBe('');
     expect(screen.queryByRole('region', { name: 'Run' })).toBeNull();
+    // B1: what build mode has instead is the list — somewhere to *choose* a
+    // run, which is the honest replacement for one being chosen for you.
+    expect(await screen.findByRole('region', { name: 'Runs' })).toBeInTheDocument();
+  });
+
+  function listedRun(id: string, created: string) {
+    return {
+      id,
+      flow_id: 'flow-1',
+      flow_version: 0,
+      status: 'succeeded',
+      error: null,
+      created_at: created,
+      started_at: created,
+      completed_at: created,
+      flow_name: 'Nightly sync',
+      trigger_type: 'manual',
+      step_count: 2,
+      tokens_in: 0,
+      tokens_out: 0,
+      total_cost_usd: 0,
+      trust_status: 'clean',
+    };
+  }
+
+  /* D7 — stepping between runs, over the page the list already loaded, and
+     deliberately with no "Run 12 of 248": there is no honest denominator under
+     a keyset list, and an invented one is worse than none. */
+  it('steps to the newer and older run, and stops at the ends', async () => {
+    stubApi(flow('pipeline'), undefined, undefined, [], {
+      runs: [
+        listedRun('cccccccc-0000-0000-0000-000000000000', '2026-08-17T11:00:00Z'),
+        listedRun('bbbbbbbb-0000-0000-0000-000000000000', '2026-08-17T10:00:00Z'),
+        listedRun('aaaaaaaa-0000-0000-0000-000000000000', '2026-08-17T09:00:00Z'),
+      ],
+    });
+    renderAt('/flows/flow-1/edit?run=bbbbbbbb-0000-0000-0000-000000000000');
+
+    const newer = await screen.findByRole('button', { name: 'Newer' });
+    const older = screen.getByRole('button', { name: 'Older' });
+    expect(newer).toBeEnabled();
+    expect(older).toBeEnabled();
+    // No denominator anywhere: the list is keyset and has no total to count to.
+    expect(screen.queryByText(/of \d+/)).toBeNull();
+
+    fireEvent.click(newer);
+    await waitFor(() => expect(search()).toBe('?run=cccccccc-0000-0000-0000-000000000000'));
+    // The newest run has nothing newer, and the button says so rather than
+    // disappearing — a control that comes and goes is harder to trust.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Newer' })).toBeDisabled());
+  });
+
+  it('Escape with a run open goes back to the list', async () => {
+    stubApi(flow('pipeline'), undefined, undefined, [], {
+      runs: [listedRun('aaaaaaaa-0000-0000-0000-000000000000', '2026-08-17T09:00:00Z')],
+    });
+    renderAt('/flows/flow-1/edit?run=aaaaaaaa-0000-0000-0000-000000000000');
+    await screen.findByRole('region', { name: 'Run' });
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(search()).toBe(''));
+  });
+
+  /* B1 — the drawer's two views, and the one piece of state behind them. */
+  it('walks list → run → list, and the URL says where you are the whole way', async () => {
+    stubApi(flow('pipeline'), undefined, undefined, [], {
+      runs: [
+        {
+          id: 'aaaaaaaa-0000-0000-0000-000000000000',
+          flow_id: 'flow-1',
+          flow_version: 0,
+          status: 'succeeded',
+          error: null,
+          created_at: '2026-08-17T09:00:00Z',
+          started_at: '2026-08-17T09:00:00Z',
+          completed_at: '2026-08-17T09:00:02Z',
+          flow_name: 'Nightly sync',
+          trigger_type: 'manual',
+          step_count: 2,
+          tokens_in: 0,
+          tokens_out: 0,
+          total_cost_usd: 0,
+          trust_status: 'clean',
+        },
+      ],
+    });
+    renderAt('/flows/flow-1/edit');
+
+    fireEvent.click((await screen.findByText('#aaaaaa')).closest('tr') as HTMLElement);
+    await waitFor(() => expect(search()).toBe('?run=aaaaaaaa-0000-0000-0000-000000000000'));
+    expect(await screen.findByRole('region', { name: 'Run' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Runs' }));
+    await waitFor(() => expect(search()).toBe(''));
+    expect(await screen.findByRole('region', { name: 'Runs' })).toBeInTheDocument();
   });
 
   it('pressing Run names the run it started, and keeps the params already there', async () => {

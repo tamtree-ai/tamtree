@@ -17,18 +17,19 @@ import type { EdgeTone } from '../../components/ui/status-edge';
 import { DRAWER_COLLAPSED_PX } from './drawer-layout';
 
 /**
- * Phase B behind one switch.
+ * Phase B behind one switch — **lifted**.
  *
- * B1 changes the drawer's **default state** — build mode gains a drawer where
- * it had none — which is the loudest thing in this whole change and the one
- * worth being able to turn off in a hurry. Batches 1 and 2 need no flag: they
- * only make behaviour that already existed honest. This lifts once the list is
- * filtered, live and linked out (batch 4).
+ * It was down for one batch, because B1 changes the drawer's default state
+ * (build mode gains a drawer where it had none) and that is the loudest thing
+ * in this change. It comes up now that the list is what it was meant to be:
+ * filtered, live, paged, and linked out to `/runs`.
  *
- * A const rather than an env var: it is a release seam, not a deployment knob,
- * and `AUTOSAVE_ENABLED` already set that precedent one directory up.
+ * Kept rather than deleted, and kept as a const rather than an env var: it is
+ * the seam to reach for if the drawer's new resting state turns out to be
+ * wrong for someone, and one line is cheaper than reconstructing where all the
+ * branches were. `AUTOSAVE_ENABLED` set the same precedent one directory up.
  */
-export const RUN_HISTORY_ENABLED = false;
+export const RUN_HISTORY_ENABLED = true;
 
 /** One row of the table, as rendered — header row and pager are `CHROME_PX`. */
 const ROW_PX = 41;

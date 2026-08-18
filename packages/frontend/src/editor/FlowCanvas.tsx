@@ -1777,6 +1777,16 @@ function FlowCanvasInner({
       return true;
     },
     'expanded-drawer': runDrawer.collapseOverlay,
+    /* B1: with a run open, Escape goes back to the list — the same thing
+       `← Runs` does, and for the same reason it clears `?run=` rather than
+       navigating. Its own liveness test, like every layer here: a collapsed
+       drawer is showing no run detail, so the press falls through to the
+       selection instead of silently unpinning a run nobody can see. */
+    'run-detail': () => {
+      if (!RUN_HISTORY_ENABLED || !pinnedRunId || runDrawer.mode === 'collapsed') return false;
+      editorRun.clear();
+      return true;
+    },
     selection: clearSelection,
   });
 
@@ -3908,10 +3918,29 @@ function FlowCanvasInner({
   const runList = useRunList({
     flowId,
     pageSize: runListPageSize(runDrawer.height),
-    // A surface nobody can see must not fetch: the list only exists in build
-    // mode, and `RunDrawer` unmounts its body while collapsed.
-    enabled: RUN_HISTORY_ENABLED && !pinnedRunId && runDrawer.mode !== 'collapsed',
+    /* A surface nobody can see must not fetch, and must not poll — `RunDrawer`
+       unmounts its body while collapsed. It stays on in *detail* view though,
+       because that is what Newer/Older step through (D7): the loaded page is
+       the neighbourhood, and asking for it twice would be a second request for
+       rows already in hand. */
+    enabled: RUN_HISTORY_ENABLED && runDrawer.mode !== 'collapsed',
   });
+  /* D7 — stepping between runs from the detail view, over the page the list
+     already loaded. Deliberately **no "Run 12 of 248"**: there is no honest
+     denominator under D1, and a counter that invents one is worse than no
+     counter. A run reached by a deep link may not be on the loaded page at all,
+     in which case there is nothing to step to and the buttons say so. */
+  const runNeighbours = useMemo(() => {
+    if (!pinnedRunId) return { newer: null, older: null };
+    const at = runList.items.findIndex((item) => item.id === pinnedRunId);
+    if (at < 0) return { newer: null, older: null };
+    // Newest-first, so "newer" is up the list.
+    return {
+      newer: at > 0 ? runList.items[at - 1].id : null,
+      older: at < runList.items.length - 1 ? runList.items[at + 1].id : null,
+    };
+  }, [pinnedRunId, runList.items]);
+
   const runDrawerElement =
     pinnedRunId || RUN_HISTORY_ENABLED ? (
     <RunDrawer
@@ -3923,6 +3952,7 @@ function FlowCanvasInner({
       onStartResize={runDrawer.startResize}
       onResetLayout={runDrawer.resetLayout}
       title={pinnedRunId ? 'Run' : 'Runs'}
+      ariaLabel={pinnedRunId ? 'Run' : 'Runs'}
       subtitle={
         pinnedRunId ? (
           <RunHeadline
@@ -3956,6 +3986,28 @@ function FlowCanvasInner({
                 Runs
               </button>
             )}
+            {RUN_HISTORY_ENABLED && (runNeighbours.newer || runNeighbours.older) && (
+              <span className="flex items-center">
+                <button
+                  type="button"
+                  disabled={!runNeighbours.newer}
+                  onClick={() => runNeighbours.newer && editorRun.pin(runNeighbours.newer)}
+                  title="The next run after this one"
+                  className="rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2 disabled:opacity-40 disabled:hover:bg-transparent"
+                >
+                  Newer
+                </button>
+                <button
+                  type="button"
+                  disabled={!runNeighbours.older}
+                  onClick={() => runNeighbours.older && editorRun.pin(runNeighbours.older)}
+                  title="The run before this one"
+                  className="rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2 disabled:opacity-40 disabled:hover:bg-transparent"
+                >
+                  Older
+                </button>
+              </span>
+            )}
             {onTestRun && !runPending ? (
               <button
                 type="button"
@@ -3987,6 +4039,7 @@ function FlowCanvasInner({
           flowId={flowId}
           list={runList}
           pinnedRunId={pinnedRunId}
+          canTestRun={Boolean(onTestRun)}
           onSelect={(runId) => editorRun.pin(runId)}
         />
       )}

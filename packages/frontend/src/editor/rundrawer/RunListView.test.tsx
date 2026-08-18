@@ -9,12 +9,29 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StudioRun } from '../../lib/flows';
 import { RunListView } from './RunListView';
 import { useRunList } from './useRunList';
+
+/** The filters are `FilterChip`s behind the Filters disclosure — press
+ *  Filters, open the chip's menu (Radix opens on pointerdown), pick the item.
+ *  The same gesture `RunsPage.test.tsx` makes against the same components. */
+function pickFilter(chip: RegExp, option: string | RegExp) {
+  fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+  fireEvent.pointerDown(screen.getByRole('button', { name: chip }), {
+    button: 0,
+    pointerType: 'mouse',
+  });
+  fireEvent.click(screen.getByRole('menuitem', { name: option }));
+}
+
+/** The URL the harness is on, so a filter's effect on it can be asserted. */
+function LocationProbe() {
+  return <span data-testid="search">{useLocation().search}</span>;
+}
 
 function run(overrides: Partial<StudioRun> = {}): StudioRun {
   return {
@@ -78,12 +95,12 @@ function Harness({
   pageSize = 10,
   pinnedRunId = null,
   onSelect = () => {},
-  filtered = false,
+  canTestRun = false,
 }: {
   pageSize?: number;
   pinnedRunId?: string | null;
   onSelect?: (runId: string) => void;
-  filtered?: boolean;
+  canTestRun?: boolean;
 }) {
   const list = useRunList({ flowId: 'flow-1', pageSize, enabled: true });
   return (
@@ -92,16 +109,16 @@ function Harness({
       list={list}
       pinnedRunId={pinnedRunId}
       onSelect={onSelect}
-      filtered={filtered}
+      canTestRun={canTestRun}
     />
   );
 }
 
-function mount(ui: ReactNode) {
+function mount(ui: ReactNode, entry = '/flows/flow-1/edit') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>{ui}</MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -221,18 +238,27 @@ describe('RunListView — paging', () => {
 describe('RunListView — states', () => {
   it('says what to do when the flow has never run', async () => {
     stubRuns([{ items: [], next_cursor: null }]);
-    mount(<Harness />);
+    mount(<Harness canTestRun />);
     expect(await screen.findByText('No runs yet.')).toBeInTheDocument();
     expect(
       screen.getByText('Press Run — every execution of this workflow lands here.'),
     ).toBeInTheDocument();
   });
 
+  it('does not tell a crew’s author to press a button it does not have', async () => {
+    // A crew has no test run — the backend 409s one — so its runs arrive from
+    // chat and triggers. They land here just the same.
+    stubRuns([{ items: [], next_cursor: null }]);
+    mount(<Harness />);
+    expect(await screen.findByText('No runs yet.')).toBeInTheDocument();
+    expect(screen.getByText('Every execution of this workflow lands here.')).toBeInTheDocument();
+  });
+
   it('says something different when it is the filters that emptied it', async () => {
     // "Nothing matched" is a different problem from "nothing exists", and
     // telling someone to press Run would be wrong advice.
     stubRuns([{ items: [], next_cursor: null }]);
-    mount(<Harness filtered />);
+    mount(<Harness />, '/flows/flow-1/edit?runStatus=failed');
     expect(await screen.findByText('No runs match these filters.')).toBeInTheDocument();
   });
 
@@ -285,5 +311,100 @@ describe('RunListView — what it deliberately does not do', () => {
     mount(<Harness />);
     await screen.findByText('#01a00f');
     expect(screen.queryByText(/of \d+/)).toBeNull();
+  });
+});
+
+/* B3 — the filters are URL params, prefixed so a filtered drawer is still a
+   link and so none of them can collide with `?run=` or `?node=`. Same
+   components, same vocabulary and same endpoint as `/runs`. */
+describe('RunListView — filters', () => {
+  it('asks the server for what the chips say, and writes it to the URL', async () => {
+    const calls = stubRuns([{ items: [run()], next_cursor: null }]);
+    mount(
+      <>
+        <Harness />
+        <LocationProbe />
+      </>,
+    );
+    await screen.findByText('#01a00f');
+
+    pickFilter(/Any status/, 'Failed');
+
+    await waitFor(() => expect(calls.some((url) => url.includes('status=failed'))).toBe(true));
+    expect(screen.getByTestId('search').textContent).toBe('?runStatus=failed');
+  });
+
+  it('reads the 30-day window by default, and says so only when moved', async () => {
+    const calls = stubRuns([{ items: [run()], next_cursor: null }]);
+    mount(<Harness />);
+    await screen.findByText('#01a00f');
+    expect(calls.some((url) => url.includes('since=30'))).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    // The resting window carries no count; the button only lights when a
+    // filter actually narrows the list.
+    expect(screen.getByRole('button', { name: 'Filters' })).toBeInTheDocument();
+  });
+
+  it('sends no window at all for "any time"', async () => {
+    const calls = stubRuns([{ items: [run()], next_cursor: null }]);
+    mount(<Harness />, '/flows/flow-1/edit?runSince=');
+    await screen.findByText('#01a00f');
+    expect(calls.some((url) => url.includes('since='))).toBe(false);
+  });
+
+  it('leaves the editor’s own params alone', async () => {
+    stubRuns([{ items: [run()], next_cursor: null }]);
+    mount(
+      <>
+        <Harness />
+        <LocationProbe />
+      </>,
+      '/flows/flow-1/edit?node=enrich',
+    );
+    await screen.findByText('#01a00f');
+
+    pickFilter(/Any status/, 'Failed');
+
+    await waitFor(() =>
+      expect(screen.getByTestId('search').textContent).toBe('?node=enrich&runStatus=failed'),
+    );
+  });
+});
+
+/* B6 — the list never moves under the cursor.
+
+   A schedule firing while you are reading used to be exactly the problem: the
+   editor swapped what it was showing, silently. Here the new run is *offered*,
+   which is the honest version of that substitution. */
+describe('RunListView — a run that arrives while you are reading', () => {
+  it('holds it back and offers it, rather than shoving the page down', async () => {
+    stubRuns([
+      {
+        items: [run({ id: 'aaaaaaaa-0000-0000-0000-000000000000', status: 'running' })],
+        next_cursor: null,
+      },
+    ]);
+    mount(<Harness />);
+    await screen.findByText('#aaaaaa');
+
+    // A schedule fires. The poll picks it up…
+    stubRuns([
+      {
+        items: [
+          run({ id: 'cccccccc-0000-0000-0000-000000000000' }),
+          run({ id: 'aaaaaaaa-0000-0000-0000-000000000000', status: 'running' }),
+        ],
+        next_cursor: null,
+      },
+    ]);
+
+    // …and it is announced rather than inserted.
+    const offer = await screen.findByRole('status', {}, { timeout: 4000 });
+    expect(offer).toHaveTextContent('1 new run · #cccccc');
+    expect(screen.queryByText('#cccccc')).toBeNull();
+
+    fireEvent.click(offer);
+    expect(await screen.findByText('#cccccc')).toBeInTheDocument();
   });
 });

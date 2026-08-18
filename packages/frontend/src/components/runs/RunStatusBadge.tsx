@@ -21,7 +21,7 @@ const BADGE: Record<string, { label: string; className: string; dot: boolean }> 
   },
 };
 
-export function RunStatusBadge({ status }: { status: string }) {
+export function RunStatusBadge({ status, dense }: { status: string; dense?: boolean }) {
   const spec = BADGE[status] ?? {
     label: status,
     className: 'bg-neutral-soft text-ink-2',
@@ -30,7 +30,11 @@ export function RunStatusBadge({ status }: { status: string }) {
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-sm font-semibold',
+        'inline-flex items-center whitespace-nowrap rounded-full py-0.5 font-semibold',
+        // `dense` is the run drawer's scale (see `Table`'s density note): the
+        // badge sits in a 12px row beside a 12px tree, and a 14px pill in it is
+        // the loudest thing on a surface where status is not the headline.
+        dense ? 'gap-1 px-1.5 text-xs' : 'gap-1.5 px-2 text-sm',
         spec.className,
       )}
     >

@@ -37,6 +37,9 @@ export interface FilterButtonProps {
   /** The `id` of the `FilterRow` this reveals. Must match that row's `id`. */
   controls: string;
   label?: string;
+  /** The run drawer's scale — see `Table`'s density note. A 28px toolbar button
+   *  over a 26px table row is the tell that the toolbar came from a page. */
+  dense?: boolean;
   className?: string;
 }
 
@@ -46,21 +49,29 @@ export function FilterButton({
   count,
   controls,
   label = 'Filters',
+  dense,
   className,
 }: FilterButtonProps) {
   return (
     <Button
       variant="secondary"
       size="sm"
-      icon={<SlidersHorizontal className="h-4 w-4" aria-hidden />}
+      icon={
+        <SlidersHorizontal className={dense ? 'h-3.5 w-3.5' : 'h-4 w-4'} aria-hidden />
+      }
       aria-expanded={open}
       aria-controls={controls}
       onClick={onToggle}
-      className={className}
+      className={cn(dense && 'h-[22px] gap-1 px-2 text-xs font-bold', className)}
     >
       {label}
       {count > 0 && (
-        <span className="ml-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand-soft px-1 text-xs font-semibold text-brand-ink tabular-nums">
+        <span
+          className={cn(
+            'ml-0.5 grid place-items-center rounded-full bg-brand-soft font-semibold text-brand-ink tabular-nums',
+            dense ? 'h-4 min-w-4 px-1 text-[10px]' : 'h-[18px] min-w-[18px] px-1 text-xs',
+          )}
+        >
           {count}
         </span>
       )}
@@ -77,23 +88,38 @@ export interface FilterRowProps {
   /** The `FilterChip`s. At most two dimensions — a third means the tabs are
    *  doing the wrong job. */
   children: ReactNode;
+  /** Match the `FilterButton` that reveals this row. */
+  dense?: boolean;
   className?: string;
 }
 
-export function FilterRow({ id, open, onClear, children, className }: FilterRowProps) {
+export function FilterRow({ id, open, onClear, children, dense, className }: FilterRowProps) {
   if (!open) return null;
   return (
     <div
       id={id}
       className={cn(
-        'mt-3 flex flex-wrap items-center gap-2 rounded border border-line bg-nested px-3 py-2.5',
+        'mt-3 flex flex-wrap items-center rounded border border-line bg-nested',
+        dense ? 'gap-1.5 px-2.5 py-1.5' : 'gap-2 px-3 py-2.5',
         className,
       )}
     >
-      <span className="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">Filter by</span>
+      <span
+        className={cn(
+          'text-xs text-ink-3 uppercase',
+          dense ? 'font-bold tracking-[0.05em]' : 'font-semibold tracking-[0.06em]',
+        )}
+      >
+        Filter by
+      </span>
       {children}
       {onClear && (
-        <Button size="sm" variant="ghost" className="ml-auto" onClick={onClear}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className={cn('ml-auto', dense && 'h-[22px] px-2 text-xs font-bold')}
+          onClick={onClear}
+        >
           Clear filters
         </Button>
       )}

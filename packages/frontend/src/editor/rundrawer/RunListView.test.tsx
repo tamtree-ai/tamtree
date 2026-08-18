@@ -314,6 +314,39 @@ describe('RunListView — what it deliberately does not do', () => {
   });
 });
 
+/* The drawer has one type scale, and this list is the half that had to come
+   down to it. D8's reuse is of `/runs`'s components, not of the page's size:
+   this table shares 300px with an execution tree written at 12px on 26px rows,
+   and the two halves reading as different products is what a user reported. */
+describe('RunListView — the drawer\u2019s scale', () => {
+  it('asks every shared part for the drawer\u2019s density, not the page\u2019s', async () => {
+    stubRuns([{ items: [run()], next_cursor: null }]);
+    const { container } = mount(<Harness />);
+    await screen.findByText('#4f21a0');
+
+    // The table sets it once, for every cell in it.
+    expect(container.querySelector('table')?.className).toContain('text-xs');
+    // …so no cell restates a size of its own. A `text-sm` here is the drift.
+    for (const cell of container.querySelectorAll('tbody td')) {
+      expect(cell.className).not.toContain('text-sm');
+    }
+    // The status badge carries its own, so the row asks for it by hand.
+    expect(screen.getByText('Succeeded').className).toContain('text-xs');
+    // And the furniture around the table matches the tree's toolbar buttons.
+    expect(screen.getByRole('button', { name: /Filters/ }).className).toContain('text-xs');
+    expect(screen.getByRole('link', { name: /See all in Runs/ }).className).toContain('text-xs');
+  });
+
+  it('draws a skeleton the size of the table it stands in for', async () => {
+    stubRuns([{ items: [run()], next_cursor: null }]);
+    const { container } = mount(<Harness />);
+    // Dense padding on the placeholder strips, so the surface does not jump a
+    // row's worth of height when the data lands.
+    expect(container.querySelector('[aria-hidden] div.flex')?.className).toContain('px-3');
+    await screen.findByText('#4f21a0');
+  });
+});
+
 /* B3 — the filters are URL params, prefixed so a filtered drawer is still a
    link and so none of them can collide with `?run=` or `?node=`. Same
    components, same vocabulary and same endpoint as `/runs`. */

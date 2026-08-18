@@ -6,6 +6,10 @@
  * What survives is what answers "which of these do I open" — and the **Detail**
  * column, which is the one thing this list has that a bare status column does
  * not.
+ *
+ * Sized at the drawer's scale, not the page's: `Table dense` sets the type for
+ * every cell, so nothing here restates a size, and the two chips are asked for
+ * dense by hand because they are the only parts that carry their own.
  */
 
 import { ChevronRight } from 'lucide-react';
@@ -49,13 +53,13 @@ export function RunRow({ run, pinned, onSelect }: RunRowProps) {
     >
       <Td tone={runRowTone(run.status)}>
         <span className="flex flex-wrap items-center gap-1.5">
-          <RunStatusBadge status={run.status} />
+          <RunStatusBadge dense status={run.status} />
           {/* One word of blame beside "Failed" — the same chip `/runs` uses,
               from the same taxonomy. */}
-          {failure && <RunFailureChip failure={failure} />}
+          {failure && <RunFailureChip dense failure={failure} />}
         </span>
       </Td>
-      <Td className="font-mono text-sm text-ink-2">#{shortRunId(run.id)}</Td>
+      <Td className="font-mono text-ink-2">#{shortRunId(run.id)}</Td>
       <Td className="whitespace-nowrap text-ink-3">{formatTimestamp(run.created_at)}</Td>
       <Td numeric className="text-ink-3">
         {formatDuration(runDurationMs(run))}
@@ -71,7 +75,7 @@ export function RunRow({ run, pinned, onSelect }: RunRowProps) {
         <span
           title={detail.step ? `${detail.step} — ${detail.text}` : detail.text}
           className={cn(
-            'block truncate text-sm',
+            'block truncate',
             detail.tone === 'danger' ? 'text-danger-ink' : 'text-ink-3',
           )}
         >
@@ -79,8 +83,8 @@ export function RunRow({ run, pinned, onSelect }: RunRowProps) {
           {detail.text}
         </span>
       </Td>
-      <Td numeric className="w-8 text-ink-3">
-        <ChevronRight className="ml-auto h-4 w-4" aria-hidden />
+      <Td numeric className="w-6 text-ink-3">
+        <ChevronRight className="ml-auto h-3.5 w-3.5" aria-hidden />
       </Td>
     </Tr>
   );

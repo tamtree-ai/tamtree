@@ -191,14 +191,16 @@ function TechnicalDetails({ details }: { details: RunErrorDetails }) {
  * history separates "my config is broken" from "the platform had a bad day"
  * without opening anything.
  */
-export function RunFailureChip({ failure }: { failure: RunFailure }) {
+export function RunFailureChip({ failure, dense }: { failure: RunFailure; dense?: boolean }) {
   const copy = failureCopy(failure);
   return (
     <span
       title={failure.code}
       data-testid="run-failure-chip"
       className={cn(
-        'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-sm font-semibold',
+        'inline-flex items-center whitespace-nowrap rounded-full py-0.5 font-semibold',
+        // Sized with the badge it rides beside — see `RunStatusBadge`.
+        dense ? 'px-1.5 text-xs' : 'px-2 text-sm',
         copy.tone === 'warn' ? 'bg-warn-soft text-warn-ink' : 'bg-neutral-soft text-ink-2',
       )}
     >

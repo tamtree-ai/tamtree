@@ -93,6 +93,8 @@ const INTRINSIC_TILES: Tile[] = [
   },
 ];
 
+const INTRINSIC_KINDS = new Set(INTRINSIC_TILES.map((tile) => tile.kind));
+
 /** A name suggested from what the user is indexing, so the field is rarely
  *  empty by the time they reach it. A URL's host is the best guess available;
  *  a file's name minus its extension is the next best. */
@@ -135,6 +137,14 @@ export function KnowledgeNewPage() {
   const tiles: Tile[] = useMemo(() => {
     const installed = (sources.data?.items ?? [])
       .filter((extension) => extension.enabled)
+      /* The intrinsic tiles win over an inventory entry of the same kind. The
+         `upload` source is registered as a knowledge source too (it is what the
+         ingest resolves a document's `content_ref` through), and it manifests
+         as "File upload" — so the picker showed that beside the intrinsic
+         "Upload files", two tiles for one thing sharing a React key, of which
+         only the intrinsic one opens the dropzone. The other sent you to the
+         base's own page to configure a source that takes no configuration. */
+      .filter((extension) => !INTRINSIC_KINDS.has(extension.name))
       .map((extension) => ({
         kind: extension.name,
         title: extension.manifest.display_name || extension.name,

@@ -163,7 +163,7 @@ describe('ModelsPage', () => {
   it('opens a profile from the row Edit action', async () => {
     stubApi([profile({})]);
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit FakeModel (dev)' }));
     expect(await screen.findByText('Detail page')).toBeTruthy();
   });
 
@@ -183,7 +183,7 @@ describe('ModelsPage', () => {
   it('removes only behind a confirm', async () => {
     const fetchMock = stubApi([profile({})]);
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove FakeModel (dev)' }));
     expect(
       fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE'),
     ).toBe(false);

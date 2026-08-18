@@ -10,12 +10,12 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { Plug, Plus, SquarePen, Trash2, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, ConfirmDialog, LIST_PAGE_FRAME, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, LIST_PAGE_FRAME, PageHeader, RowActionButton, RowActions, Table, TableFrame, TableSkeleton, Td, Th, Tr, useToast } from '../components/ui';
 import {
   deleteCredential,
   listCredentialTypes,
@@ -155,45 +155,43 @@ export function CredentialsPage() {
                     <Td className="text-ink-2">
                       {probe ? (probe.ok ? 'Working' : probe.message) : '—'}
                     </Td>
-                    <Td numeric>
-                      <div className="flex justify-end gap-2">
-                        {needsOAuth && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => window.location.assign(oauthAuthorizeUrl(row.id))}
-                          >
-                            {row.oauth_status === 'expired' ? 'Reconnect' : 'Connect'}
-                          </Button>
-                        )}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => test.mutate(row.id)}
-                          disabled={test.isPending || needsOAuth}
-                        >
-                          Test
-                        </Button>
-                        {/* "Edit" rather than "Rotate key": the page it opens
-                            renames as well as replaces the secret, and a row
-                            action naming only half of that hides the other. */}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => navigate(`/credentials/${row.id}/edit`)}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => remove.mutate({ id: row.id })}
-                          disabled={remove.isPending}
-                        >
-                          Remove
-                        </Button>
-                      </div>
-                    </Td>
+                    {/* Four actions is the widest cell in the app, and the
+                        reason the labels had to go: as text they made the
+                        column wider than Type, Secret, Status and Health
+                        combined. Each label survives as the button's
+                        accessible name and its tooltip. */}
+                    <RowActions>
+                      {needsOAuth && (
+                        <RowActionButton
+                          label={row.oauth_status === 'expired' ? `Reconnect ${row.name}` : `Connect ${row.name}`}
+                          icon={<Plug size={15} aria-hidden />}
+                          onClick={() => window.location.assign(oauthAuthorizeUrl(row.id))}
+                        />
+                      )}
+                      <RowActionButton
+                        label={`Test ${row.name}`}
+                        icon={<Zap size={15} aria-hidden />}
+                        onClick={() => test.mutate(row.id)}
+                        loading={test.isPending && test.variables === row.id}
+                        disabled={test.isPending || needsOAuth}
+                      />
+                      {/* "Edit" rather than "Rotate key": the page it opens
+                          renames as well as replaces the secret, and a row
+                          action naming only half of that hides the other. */}
+                      <RowActionButton
+                        label={`Edit ${row.name}`}
+                        icon={<SquarePen size={15} aria-hidden />}
+                        onClick={() => navigate(`/credentials/${row.id}/edit`)}
+                      />
+                      <RowActionButton
+                        danger
+                        label={`Remove ${row.name}`}
+                        icon={<Trash2 size={15} aria-hidden />}
+                        onClick={() => remove.mutate({ id: row.id })}
+                        loading={remove.isPending && remove.variables?.id === row.id}
+                        disabled={remove.isPending}
+                      />
+                    </RowActions>
                   </Tr>
                 );
               })}

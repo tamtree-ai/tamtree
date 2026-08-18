@@ -119,10 +119,17 @@ export function PersonaDetailPage() {
     onError: () => toast('Could not delete this persona.', 'error'),
   });
 
+  /* Both sides are trimmed. The form's values are trimmed on save, so a stored
+     record whose markdown ends in a newline — which every YAML-imported persona
+     does, `content_md: |` keeps one — was "different from the form" the instant
+     the page loaded, and leaving asked to discard changes nobody had made.
+     Dirty means "saving would change something the user typed", not "the stored
+     bytes and the textarea differ by whitespace". */
   const dirty =
     persona !== null &&
     form !== null &&
-    (form.name.trim() !== persona.name || form.contentMd.trim() !== persona.content_md);
+    (form.name.trim() !== persona.name.trim() ||
+      form.contentMd.trim() !== persona.content_md.trim());
 
   useEffect(() => {
     if (!dirty) return;

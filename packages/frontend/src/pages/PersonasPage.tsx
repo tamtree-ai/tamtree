@@ -12,7 +12,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { Plus, SquarePen, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
@@ -22,6 +22,8 @@ import {
   EmptyState,
   LIST_PAGE_FRAME,
   PageHeader,
+  RowActionButton,
+  RowActions,
   Table,
   TableFrame,
   TableSkeleton,
@@ -112,20 +114,19 @@ export function PersonasPage() {
                   </TdTitle>
                   <Td className="text-ink-2">v{persona.version}</Td>
                   <Td className="text-ink-2">{formatTimestamp(persona.updated_at)}</Td>
-                  <Td numeric>
-                    <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => navigate(`/personas/${persona.id}`)}
-                      >
-                        Edit
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setDeleting(persona)}>
-                        Remove
-                      </Button>
-                    </div>
-                  </Td>
+                  <RowActions>
+                    <RowActionButton
+                      label={`Edit ${persona.name}`}
+                      icon={<SquarePen size={15} aria-hidden />}
+                      onClick={() => navigate(`/personas/${persona.id}`)}
+                    />
+                    <RowActionButton
+                      danger
+                      label={`Remove ${persona.name}`}
+                      icon={<Trash2 size={15} aria-hidden />}
+                      onClick={() => setDeleting(persona)}
+                    />
+                  </RowActions>
                 </Tr>
               ))}
             </tbody>

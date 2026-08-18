@@ -11,7 +11,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { MessageCircle } from 'lucide-react';
+import { MessageCircle, SquarePen } from 'lucide-react';
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 
@@ -21,6 +21,7 @@ import {
   EmptyState,
   LIST_PAGE_FRAME,
   PageHeader,
+  RowActionButton,
   RowActions,
   Table,
   TableFrame,
@@ -131,13 +132,11 @@ function WidgetTable({ widgets }: { widgets: Widget[] }) {
               </Td>
               <Td className="text-ink-2">{relativeTime(widget.updated_at)}</Td>
               <RowActions>
-                <Button
-                  variant="ghost"
-                  size="sm"
+                <RowActionButton
+                  label={`Edit & embed ${widget.name}`}
+                  icon={<SquarePen size={15} aria-hidden />}
                   onClick={() => navigate(`/widgets/${widget.id}`)}
-                >
-                  Edit &amp; embed
-                </Button>
+                />
               </RowActions>
             </Tr>
           ))}

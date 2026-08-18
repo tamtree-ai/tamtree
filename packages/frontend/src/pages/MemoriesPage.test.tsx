@@ -96,7 +96,7 @@ describe('MemoriesPage', () => {
   it('edits a fact through the inline editor', async () => {
     const fetchMock = stubApi([memory({})]);
     mount();
-    fireEvent.click(await screen.findByText('Edit'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit this memory' }));
     fireEvent.change(screen.getByLabelText('Edit fact'), {
       target: { value: 'Prefers phone.' },
     });
@@ -116,7 +116,7 @@ describe('MemoriesPage', () => {
   it('removes a memory', async () => {
     const fetchMock = stubApi([memory({})]);
     mount();
-    fireEvent.click(await screen.findByText('Remove'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove this memory' }));
     await waitFor(() => {
       const del = fetchMock.mock.calls.find(
         ([, init]) => (init as RequestInit)?.method === 'DELETE',

@@ -124,7 +124,7 @@ describe('PersonasPage', () => {
   it('deletes only behind a confirm', async () => {
     const fetchMock = stubApi([persona({})]);
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Support voice' }));
     expect(
       fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE'),
     ).toBe(false);

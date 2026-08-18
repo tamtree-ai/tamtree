@@ -85,7 +85,7 @@ describe('WidgetsPage', () => {
   it('opens a row on its own page', async () => {
     stubApi({ widgets: [widget()] });
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit & embed' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit & embed Support chat' }));
     expect(at()).toBe('/widgets/0198-widget');
   });
 

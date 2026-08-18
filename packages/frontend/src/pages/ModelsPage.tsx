@@ -15,7 +15,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from 'lucide-react';
+import { Plus, SquarePen, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
@@ -26,6 +26,8 @@ import {
   EmptyState,
   LIST_PAGE_FRAME,
   PageHeader,
+  RowActionButton,
+  RowActions,
   Switch,
   Table,
   TableFrame,
@@ -154,20 +156,19 @@ export function ModelsPage() {
                       }
                     />
                   </Td>
-                  <Td numeric>
-                    <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => navigate(`/models/${profile.id}`)}
-                      >
-                        Edit
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => setDeleting(profile)}>
-                        Remove
-                      </Button>
-                    </div>
-                  </Td>
+                  <RowActions>
+                    <RowActionButton
+                      label={`Edit ${profile.name}`}
+                      icon={<SquarePen size={15} aria-hidden />}
+                      onClick={() => navigate(`/models/${profile.id}`)}
+                    />
+                    <RowActionButton
+                      danger
+                      label={`Remove ${profile.name}`}
+                      icon={<Trash2 size={15} aria-hidden />}
+                      onClick={() => setDeleting(profile)}
+                    />
+                  </RowActions>
                 </Tr>
               ))}
             </tbody>

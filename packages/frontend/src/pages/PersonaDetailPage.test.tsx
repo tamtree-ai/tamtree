@@ -130,6 +130,18 @@ describe('PersonaDetailPage', () => {
     expect(screen.queryByText(/You have unsaved changes/)).toBeNull();
   });
 
+  /* Every YAML-imported persona stores its markdown with a trailing newline —
+     `content_md: |` keeps one — and the form trims on save. Comparing the
+     trimmed form against the untrimmed record made the page dirty on arrival,
+     so leaving it always asked to discard changes nobody had made. */
+  it('is not dirty on arrival when the stored record carries stray whitespace', async () => {
+    stubApi([persona({ name: 'Support voice ', content_md: 'Be warm and concise.\n' })]);
+    mount();
+    await screen.findByLabelText('Name');
+    expect(screen.queryByText(/You have unsaved changes/)).toBeNull();
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('names the agents speaking in this voice', async () => {
     stubApi(
       [persona()],

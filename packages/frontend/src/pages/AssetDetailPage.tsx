@@ -139,8 +139,10 @@ export function AssetDetailPage() {
   };
 
   const record = asset.data ?? null;
+  /* Trimmed on both sides: the rename trims on save, so a stored name carrying
+     stray whitespace must not read as an unsaved edit on arrival. */
   const dirty =
-    record !== null && canWrite && (name.trim() !== record.name || tags !== tagsOf(record));
+    record !== null && canWrite && (name.trim() !== record.name.trim() || tags !== tagsOf(record));
 
   usePageHeader({ title: 'Asset', icon: Images, back: '/assets' });
   const guardLeave = dirty

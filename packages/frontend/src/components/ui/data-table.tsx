@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from 'react';
 
 import { cn } from '../../lib/utils';
+import { Button, type ButtonProps } from './button';
 import { statusEdge, type EdgeTone } from './status-edge';
 
 /* Meridian's `.table` as composable parts.
@@ -193,8 +194,50 @@ export function TdTitle({
 export function RowActions({ children }: { children: ReactNode }) {
   return (
     <Td numeric onClick={(event) => event.stopPropagation()}>
-      {children}
+      <div className="flex items-center justify-end gap-0.5">{children}</div>
     </Td>
+  );
+}
+
+/**
+ * One action inside a `RowActions` cell, drawn as an icon.
+ *
+ * Row actions were written as ghost buttons carrying their label in text —
+ * "Edit", "Remove", "Test", "Edit & embed" — so the last column was as wide as
+ * its longest word, four of them in a row read as a sentence, and Remove sat
+ * at the same weight as Edit with nothing but the word to tell them apart. The
+ * icon says it in a fixed 28px square, which is also what lets the same cell
+ * hold one action or four without the column moving.
+ *
+ * **`label` is required.** An icon with no accessible name is a button a
+ * screen reader announces as "button", and a pointer user has to click to
+ * identify. It becomes both the accessible name and the native tooltip, so the
+ * word is still there for anyone who wants it — it just isn't taking up a
+ * column any more.
+ */
+export function RowActionButton({
+  label,
+  icon,
+  danger,
+  className,
+  ...props
+}: Omit<ButtonProps, 'variant' | 'size' | 'children' | 'aria-label' | 'title'> & {
+  label: string;
+  icon: ReactNode;
+  /** Destructive tint. The icon alone shouldn't be the only signal — these all
+   *  open a `ConfirmDialog` that names what is about to go. */
+  danger?: boolean;
+}) {
+  return (
+    <Button
+      variant="icon"
+      size="sm"
+      aria-label={label}
+      title={label}
+      icon={icon}
+      className={cn(danger && 'text-danger-ink hover:bg-danger-soft hover:text-danger-ink', className)}
+      {...props}
+    />
   );
 }
 

@@ -141,20 +141,22 @@ export function ModelDetailPage() {
   });
 
   /* A blank credential field means "keep the stored key", so it is never a
-     change. Everything else compares against what the profile says. */
+     change. Everything else compares against what the profile says — trimmed on
+     both sides, because the form trims on save and a stored value with stray
+     whitespace would otherwise read as dirty before anything was typed. */
   const dirty =
     profile !== null &&
     form !== null &&
-    (form.name.trim() !== profile.name ||
+    (form.name.trim() !== profile.name.trim() ||
       form.provider !== profile.provider ||
       form.modality !== (profile.modality || 'chat') ||
-      form.model.trim() !== profile.model ||
+      form.model.trim() !== profile.model.trim() ||
       form.apiKey.trim() !== '' ||
       form.awsAccessKeyId.trim() !== '' ||
       form.awsSecretAccessKey.trim() !== '' ||
       form.awsSessionToken.trim() !== '' ||
-      form.baseUrl.trim() !== modelProfileFormFromProfile(profile).baseUrl ||
-      form.region.trim() !== modelProfileFormFromProfile(profile).region);
+      form.baseUrl.trim() !== modelProfileFormFromProfile(profile).baseUrl.trim() ||
+      form.region.trim() !== modelProfileFormFromProfile(profile).region.trim());
 
   useEffect(() => {
     if (!dirty) return;

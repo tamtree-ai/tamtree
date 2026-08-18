@@ -172,6 +172,42 @@ describe('KnowledgeNewPage', () => {
     expect(screen.getByText('Paste text')).toBeInTheDocument();
   });
 
+  /* `upload` is a registered knowledge source as well as an intrinsic tile — it
+     is what the ingest resolves a document's `content_ref` through — and it
+     manifests as "File upload". Rendering the inventory verbatim put that tile
+     beside the intrinsic "Upload files": two tiles for one thing, sharing a
+     React key, of which only the intrinsic one opens the dropzone. */
+  it('does not repeat an intrinsic tile that the inventory also declares', async () => {
+    stubApi([
+      ...SOURCES,
+      {
+        ...SOURCES[0],
+        name: 'upload',
+        manifest: {
+          ...SOURCES[0].manifest,
+          name: 'upload',
+          display_name: 'File upload',
+          description: 'Documents uploaded through the studio or the API.',
+        },
+      },
+    ]);
+    const warn = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mount();
+    // Wait on an inventory-only tile: the intrinsic two render before the
+    // query settles, so finding them proves nothing about what came back.
+    expect(await screen.findByText('Acme Tickets')).toBeInTheDocument();
+    expect(screen.queryByText('File upload')).toBeNull();
+
+    // The duplicate key is why picking and coming back is the reproduction:
+    // React drops one of a pair on first render and duplicates it on the next
+    // reconciliation, so the tile appears twice on the way back.
+    fireEvent.click(screen.getByText('A web page'));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose something else' }));
+    expect(screen.getAllByText('Upload files')).toHaveLength(1);
+    expect(warn.mock.calls.map(String).join(' ')).not.toMatch(/same key/);
+    warn.mockRestore();
+  });
+
   it('never advertises a source that is not installed', async () => {
     // The whole reason the hardcoded tile list was a correctness bug: on a
     // default install it offered connectors nothing could serve.

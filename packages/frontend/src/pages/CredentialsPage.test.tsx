@@ -149,7 +149,7 @@ describe('CredentialsPage', () => {
     ]);
     mount();
     expect(await screen.findByText('Not connected')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect Stripe' })).toBeInTheDocument();
   });
 
   it('shows reconnect for expired OAuth credentials', async () => {
@@ -162,7 +162,7 @@ describe('CredentialsPage', () => {
     ]);
     mount();
     expect(await screen.findByText('Reconnect required')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Reconnect' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reconnect Stripe' })).toBeInTheDocument();
   });
 
   it('shows connect for a named OAuth type, not just type "oauth2"', async () => {
@@ -178,15 +178,15 @@ describe('CredentialsPage', () => {
     ]);
     mount();
     expect(await screen.findByText('Not connected')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect Stripe' })).toBeInTheDocument();
   });
 
   it('shows no OAuth affordances for a non-OAuth credential', async () => {
     stubApi([credential({ type: 'api_key', auth_kind: 'api_key' })]);
     mount();
     expect(await screen.findByText('Stripe')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Connect' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Reconnect' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Connect Stripe' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reconnect Stripe' })).not.toBeInTheDocument();
   });
 
   it('routes to /credentials/new from the empty state', async () => {
@@ -231,7 +231,7 @@ describe('CredentialsPage', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Stripe' }));
 
     expect(await screen.findByText(conflictMessage)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete anyway' }));
@@ -247,7 +247,7 @@ describe('CredentialsPage', () => {
     const fetchMock = stubApi([credential({})]);
     mount();
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Stripe' }));
 
     expect(await screen.findByTestId('location')).toHaveTextContent(
       `/credentials/${credential({}).id}/edit`,

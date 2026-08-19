@@ -357,6 +357,12 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("DELETE", "/api/memories/{memory_id}"): _EDITOR,
     ("GET", "/api/memories/{memory_id}"): _VIEWER,
     ("PATCH", "/api/memories/{memory_id}"): _EDITOR,
+    # -- model collections (WS3 §5) — workspace config ------------------------
+    ("GET", "/api/model-collections"): _VIEWER,
+    ("POST", "/api/model-collections"): _ADMIN,
+    ("DELETE", "/api/model-collections/{collection_id}"): _ADMIN,
+    ("PATCH", "/api/model-collections/{collection_id}"): _ADMIN,
+    ("PUT", "/api/model-collections/{collection_id}/members"): _ADMIN,
     # -- model profiles + pricing (P4.1) — workspace config --------------------
     ("GET", "/api/models"): _VIEWER,
     ("POST", "/api/models"): _ADMIN,

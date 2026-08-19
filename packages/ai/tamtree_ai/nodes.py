@@ -68,22 +68,26 @@ _PROFILE_PARAM: dict[str, Any] = {
     "description": "Model profile name; blank uses the workspace default.",
 }
 
-# P6.6: a tier routes this node through the workspace routing rule (cascade).
-# A set `model_profile` pins one profile and wins over the tier.
+# A model-collection slug routes this node through that collection, cascading
+# down its ordered members. A set `model_profile` pins one profile and wins.
+#
+# `type: "string"` rather than `"options"`: the choices are now whatever
+# collections the *workspace* has, and a manifest is static and
+# workspace-agnostic — a dynamic options list would be a structural change to
+# the node contract. The frontend has special-cased `model_tier` since P6.6
+# (`ParamPanel.tsx`) and builds the picker from the live collection list, so
+# the enumerated options were already dead weight here.
+#
+# The param keeps its `model_tier` name (D3): the flow format is frozen, and
+# every published flow already carries this key.
 _TIER_PARAM: dict[str, Any] = {
     "name": "model_tier",
-    "label": "Model tier",
-    "type": "options",
-    "options": [
-        {"label": "Default", "value": ""},
-        {"label": "Fast", "value": "fast"},
-        {"label": "Balanced", "value": "balanced"},
-        {"label": "Deep", "value": "deep"},
-    ],
+    "label": "Model collection",
+    "type": "string",
     "default": "",
     "description": (
-        "Route this step through the workspace routing rule for the tier, "
-        "cascading across its models. Ignored when a specific model is set above."
+        "Route this step through a model collection, cascading across its "
+        "models in order. Ignored when a specific model is set above."
     ),
 }
 

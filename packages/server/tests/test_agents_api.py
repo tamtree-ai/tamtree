@@ -56,6 +56,34 @@ async def api(ws_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
     await client.aclose()
 
 
+async def _seed_collection(
+    client: httpx.AsyncClient, admin_engine: AsyncEngine, workspace_id: str, name: str, model: str
+) -> str:
+    """A model collection holding one profile, returning its slug — the shape
+    `model_tier` accepts (D8: a collection with no members is refused)."""
+    async with admin_engine.begin() as conn:
+        profile_id = str(
+            (
+                await conn.execute(
+                    text(
+                        "INSERT INTO model_profiles (workspace_id, name, provider, model)"
+                        " VALUES (:ws, :name, 'fake', 'fakemodel') RETURNING id"
+                    ),
+                    {"ws": workspace_id, "name": model},
+                )
+            ).scalar_one()
+        )
+    created = await client.post("/api/model-collections", json={"name": name}, headers=CSRF)
+    assert created.status_code == 201, created.text
+    members = await client.put(
+        f"/api/model-collections/{created.json()['id']}/members",
+        json={"profile_ids": [profile_id]},
+        headers=CSRF,
+    )
+    assert members.status_code == 200, members.text
+    return str(created.json()["slug"])
+
+
 async def _seed_skill(
     admin_engine: AsyncEngine,
     workspace_id: str,
@@ -229,29 +257,37 @@ async def test_memory_mode_defaults_sets_and_validates(
 
 
 async def test_model_tier_defaults_sets_clears_and_validates(
-    api: tuple[httpx.AsyncClient, str],
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
 ) -> None:
-    client, _ = api
+    """`model_tier` names a **model collection** now, not one of three fixed
+    tiers — the field name is frozen (D3) but the values widened. A named
+    collection must exist and hold at least one model (D8), because an empty
+    one resolves to nothing and the agent would silently run on the workspace
+    default while claiming to route."""
+    client, workspace_id = api
     # Default is no routing (NULL) — pre-P6.6 behaviour (pinned / workspace default).
     default = await client.post("/api/agents", json={"name": "NoRoute"}, headers=CSRF)
     assert default.status_code == 201, default.text
     assert default.json()["model_tier"] is None
 
+    deep = await _seed_collection(client, admin_engine, workspace_id, "Deep", "smart")
+    fast = await _seed_collection(client, admin_engine, workspace_id, "Fast", "cheap")
+
     explicit = await client.post(
         "/api/agents",
-        json={"name": "Deep Thinker", "model_tier": "deep"},
+        json={"name": "Deep Thinker", "model_tier": deep},
         headers=CSRF,
     )
     assert explicit.status_code == 201, explicit.text
     agent = explicit.json()
-    assert agent["model_tier"] == "deep"
+    assert agent["model_tier"] == deep
 
-    # PATCH to a different tier bumps a version.
+    # PATCH to a different collection bumps a version.
     patched = await client.patch(
-        f"/api/agents/{agent['id']}", json={"model_tier": "fast"}, headers=CSRF
+        f"/api/agents/{agent['id']}", json={"model_tier": fast}, headers=CSRF
     )
     assert patched.status_code == 200, patched.text
-    assert patched.json()["model_tier"] == "fast"
+    assert patched.json()["model_tier"] == fast
     assert patched.json()["version"] == 2
 
     # Explicit null clears routing back to no-routing.
@@ -262,11 +298,18 @@ async def test_model_tier_defaults_sets_clears_and_validates(
     assert cleared.json()["model_tier"] is None
     assert cleared.json()["version"] == 3
 
-    # An out-of-enum tier is a clean 422, never a DB CHECK crash.
-    bad = await client.post(
+    # A slug no collection holds is a clean 404, never a silent no-op route.
+    unknown = await client.post(
         "/api/agents", json={"name": "BadTier", "model_tier": "turbo"}, headers=CSRF
     )
-    assert bad.status_code == 422, bad.text
+    assert unknown.status_code == 404, unknown.text
+    assert unknown.json()["error"]["code"] == "unknown_collection"
+
+    # A malformed slug never reaches the lookup — the Field pattern rejects it.
+    malformed = await client.post(
+        "/api/agents", json={"name": "BadSlug", "model_tier": "Not A Slug"}, headers=CSRF
+    )
+    assert malformed.status_code == 422, malformed.text
 
 
 async def test_duplicate_name_conflicts(api: tuple[httpx.AsyncClient, str]) -> None:

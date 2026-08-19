@@ -305,4 +305,12 @@ from typing import Final
 # URLs exactly or found out at connect time. Create-only and never overwriting a
 # supplied value, so it cannot silently change a stored credential. `^1.x` pins
 # load unchanged.
-CONTRACTS_VERSION: Final = "1.28.0"
+# 1.29.0 (model-collections, phase C): the `model_tier` node param changes type
+# from `options` to `string` — its value is now any model-collection slug the
+# workspace has, and a static workspace-agnostic manifest cannot enumerate those.
+# Minor rather than major because it is additive for readers: the value was
+# always a string on the wire, every previously valid value (`""`, `fast`,
+# `balanced`, `deep`) is still valid, and the frontend has rendered this param
+# from its own picker since P6.6 rather than from the manifest's options array —
+# so the removed list had no reader. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.29.0"

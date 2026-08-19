@@ -331,14 +331,16 @@ async def test_pipeline_node_param_fix(
     assert chat["params"]["system_prompt"] == "Be brief and never speculate."
     assert chat["params"]["prompt"] == "Summarize: {{ $json['text'] }}"
 
-    # A non-string / undeclared param is not an instruction surface.
+    # A param the node does not declare is not an editable surface. (The rule
+    # is "declared *and* string", not "instruction text" — `model_profile` and
+    # `model_tier` are both declared strings and both proposable.)
     bad = await client.post(
         "/api/change-proposals",
         json={
             "run_id": run_id,
             "node_id": "chat",
-            "param": "model_tier",
-            "proposed_value": "deep",
+            "param": "temperature",
+            "proposed_value": "0.2",
         },
         headers=CSRF,
     )

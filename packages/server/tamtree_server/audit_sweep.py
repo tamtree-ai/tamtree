@@ -116,6 +116,14 @@ ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/api/runs/{run_id}/human"): ("run.approval", "run"),
     ("POST", "/api/workspaces/invites"): ("invite.create", "invite"),
     ("POST", "/api/workspaces/members"): ("member.add", "member"),
+    # Ordering *is* the configuration change here — position 0 is the
+    # collection's default model. It is a change to the collection, not to
+    # a `model_collection_member` resource with a life of its own, which is
+    # what the generic derivation would name it.
+    ("PUT", "/api/model-collections/{collection_id}/members"): (
+        "model_collection.set_members",
+        "model_collection",
+    ),
 }
 
 

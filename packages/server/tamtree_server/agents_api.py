@@ -28,6 +28,7 @@ from tamtree_sdk.ids import uuid7
 
 from tamtree_server.attach_checks import (
     check_knowledge_base_ids,
+    check_model_collection_slug,
     check_model_profile_id,
     check_persona_id,
     check_policy_ids,
@@ -49,9 +50,19 @@ _DEFAULT_INSTRUCTIONS = "You are the lead agent of this crew."
 _MemoryMode = Literal["none", "conversation", "summary", "long_term"]
 _DEFAULT_MEMORY_MODE: _MemoryMode = "long_term"
 
-# P6.6 routing tier (agent_versions.model_tier); NULL = no routing (use the
-# pinned model / workspace default). Values match the `routing_rules` tier enum.
-_ModelTier = Literal["fast", "balanced", "deep"]
+# The model collection this agent routes through (`agent_versions.model_tier`);
+# NULL = no routing (use the pinned model / workspace default).
+#
+# The value is a **model-collection slug**, not the old three-tier enum — any
+# collection the workspace has, including ones the user created. The field name
+# stays `model_tier` deliberately (D3): `architecture.md:1879` makes it a
+# normative key of the persisted crew definition, and the flow-param names are
+# frozen by the `model-data-ux` I1 invariant, so only the values widened.
+#
+# The pattern is the `model_collections.slug` CHECK, so a malformed value is a
+# 422 before it reaches the existence check; whether the named collection is
+# real and non-empty is `check_model_collection_slug`'s job (D8).
+_MODEL_TIER_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$"
 
 # Fields that live on `agent_versions`; touching any of them bumps a version.
 _VERSION_FIELDS = frozenset(
@@ -100,7 +111,7 @@ class AgentCreate(BaseModel):
     policy_ids: list[str] = Field(default_factory=list)
     allow_general_subagents: bool = False
     memory_mode: _MemoryMode = _DEFAULT_MEMORY_MODE
-    model_tier: _ModelTier | None = None
+    model_tier: str | None = Field(default=None, pattern=_MODEL_TIER_PATTERN)
     skill_version_ids: list[str] = Field(default_factory=list)
     tool_ids: list[str] = Field(default_factory=list)
     # Keyed by tool id, a parallel field to `tool_ids` -- kept separate (rather
@@ -120,7 +131,7 @@ class AgentUpdate(BaseModel):
     policy_ids: list[str] | None = None
     allow_general_subagents: bool | None = None
     memory_mode: _MemoryMode | None = None
-    model_tier: _ModelTier | None = None
+    model_tier: str | None = Field(default=None, pattern=_MODEL_TIER_PATTERN)
     skill_version_ids: list[str] | None = None
     tool_ids: list[str] | None = None
     # Omitted (not in `model_fields_set`): each continuing tool's flag copies
@@ -873,6 +884,7 @@ def _insights_avg_tokens(value: float | None) -> int | None:
 
 async def _validate_attachments(conn: AsyncConnection, fields: _VersionFields) -> None:
     await check_model_profile_id(conn, fields.model_profile_id)
+    await check_model_collection_slug(conn, fields.model_tier)
     await check_persona_id(conn, fields.persona_id)
     await check_policy_ids(conn, fields.policy_ids)
     await check_skill_versions(conn, fields.skill_version_ids)

@@ -2,7 +2,6 @@
 
 from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
-from .agent_create_model_tier_type_0 import AgentCreateModelTierType0
 from .agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
 from .agent_insights import AgentInsights
 from .agent_knowledge_summary import AgentKnowledgeSummary
@@ -16,7 +15,6 @@ from .agent_skill_summary import AgentSkillSummary
 from .agent_tool_summary import AgentToolSummary
 from .agent_update import AgentUpdate
 from .agent_update_memory_mode_type_0 import AgentUpdateMemoryModeType0
-from .agent_update_model_tier_type_0 import AgentUpdateModelTierType0
 from .agent_update_tool_options_type_0 import AgentUpdateToolOptionsType0
 from .agent_usage_flow import AgentUsageFlow
 from .agent_usage_page import AgentUsagePage
@@ -274,6 +272,12 @@ from .message_in_decision_type_0 import MessageInDecisionType0
 from .message_in_edited_args_type_0 import MessageInEditedArgsType0
 from .metadata_key_out import MetadataKeyOut
 from .metadata_keys_out import MetadataKeysOut
+from .model_collection_create import ModelCollectionCreate
+from .model_collection_member_out import ModelCollectionMemberOut
+from .model_collection_members_in import ModelCollectionMembersIn
+from .model_collection_out import ModelCollectionOut
+from .model_collection_page import ModelCollectionPage
+from .model_collection_update import ModelCollectionUpdate
 from .model_pricing_out import ModelPricingOut
 from .model_pricing_page import ModelPricingPage
 from .model_pricing_update import ModelPricingUpdate
@@ -510,7 +514,6 @@ from .workspace_patch import WorkspacePatch
 __all__ = (
     "AgentCreate",
     "AgentCreateMemoryMode",
-    "AgentCreateModelTierType0",
     "AgentCreateToolOptionsType0",
     "AgentInsights",
     "AgentKnowledgeSummary",
@@ -524,7 +527,6 @@ __all__ = (
     "AgentToolSummary",
     "AgentUpdate",
     "AgentUpdateMemoryModeType0",
-    "AgentUpdateModelTierType0",
     "AgentUpdateToolOptionsType0",
     "AgentUsageFlow",
     "AgentUsagePage",
@@ -782,6 +784,12 @@ __all__ = (
     "MessageInEditedArgsType0",
     "MetadataKeyOut",
     "MetadataKeysOut",
+    "ModelCollectionCreate",
+    "ModelCollectionMemberOut",
+    "ModelCollectionMembersIn",
+    "ModelCollectionOut",
+    "ModelCollectionPage",
+    "ModelCollectionUpdate",
     "ModelPricingOut",
     "ModelPricingPage",
     "ModelPricingUpdate",

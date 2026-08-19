@@ -669,7 +669,7 @@ export interface components {
             /** Model Profile Id */
             model_profile_id?: string | null;
             /** Model Tier */
-            model_tier?: ("fast" | "balanced" | "deep") | null;
+            model_tier?: string | null;
             /** Name */
             name: string;
             /** Persona Id */
@@ -878,7 +878,7 @@ export interface components {
             /** Model Profile Id */
             model_profile_id?: string | null;
             /** Model Tier */
-            model_tier?: ("fast" | "balanced" | "deep") | null;
+            model_tier?: string | null;
             /** Name */
             name?: string | null;
             /** Persona Id */
@@ -4007,6 +4007,96 @@ export interface components {
         MetadataKeysOut: {
             /** Keys */
             keys: components["schemas"]["MetadataKeyOut"][];
+        };
+        /**
+         * ModelCollectionCreate
+         * @description No `slug`: it is derived from `name` and then frozen (D6).
+         */
+        ModelCollectionCreate: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Modality
+             * @default chat
+             */
+            modality: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * ModelCollectionMemberOut
+         * @description A member, flattened with the profile fields the picker rows show.
+         *     `position` 0 is the collection's default.
+         */
+        ModelCollectionMemberOut: {
+            /** Modality */
+            modality: string;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Position */
+            position: number;
+            /** Profile Id */
+            profile_id: string;
+            /** Provider */
+            provider: string;
+        };
+        /**
+         * ModelCollectionMembersIn
+         * @description The whole ordered list, not a delta — index *is* `position`.
+         */
+        ModelCollectionMembersIn: {
+            /** Profile Ids */
+            profile_ids: string[];
+        };
+        /** ModelCollectionOut */
+        ModelCollectionOut: {
+            /** Builtin */
+            builtin: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Members */
+            members: components["schemas"]["ModelCollectionMemberOut"][];
+            /** Modality */
+            modality: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Used By Agents */
+            used_by_agents: number;
+        };
+        /** ModelCollectionPage */
+        ModelCollectionPage: {
+            /** Items */
+            items: components["schemas"]["ModelCollectionOut"][];
+        };
+        /**
+         * ModelCollectionUpdate
+         * @description `slug` and `modality` are absent by design (D6): stored references key
+         *     off the slug, and a modality flip would strand every existing member.
+         */
+        ModelCollectionUpdate: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
         };
         /** ModelPricingOut */
         ModelPricingOut: {

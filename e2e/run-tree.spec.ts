@@ -52,7 +52,7 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
   await expect(stepRow).toHaveAttribute('aria-level', '2');
 
   // The header answers "what happened" without opening anything.
-  await expect(drawer.getByText('Succeeded', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('Done', { exact: true })).toBeVisible();
 
   // -- 2. the detail pane opens on the run, then on the row you click --------
   await expect(drawer.getByText(/^This run finished succeeded/)).toBeVisible();

@@ -3,30 +3,44 @@
  * reserved for state; copy in plain language — "Waiting for you", never
  * `awaiting_human`). Shared by the runs list, the run detail, and any
  * future screen that shows a run.
+ *
+ * **D-V1 (phase 2): the words are the plain ones, and there is one set of
+ * them.** `Succeeded` became **Done** and `Cancelled` became **Stopped** — the
+ * first because "succeeded" is a word about a process rather than about a
+ * person's work, the second because *Stopped* is what the button that did it
+ * says and the reader should recognise their own action. The map is exported
+ * because it was being re-typed: `RunChip` kept a second copy, `statusWord`
+ * a third, and a run described as *Succeeded* on the canvas chip and *Done*
+ * on the page beside it is worse than either word alone.
  */
 
 import { cn } from '../../lib/utils';
 
-const BADGE: Record<string, { label: string; className: string; dot: boolean }> = {
-  queued: { label: 'Queued', className: 'bg-neutral-soft text-ink-2', dot: false },
-  running: { label: 'Running', className: 'bg-running-soft text-running-ink', dot: true },
-  succeeded: { label: 'Succeeded', className: 'bg-good-soft text-good-ink', dot: true },
-  failed: { label: 'Failed', className: 'bg-danger-soft text-danger-ink', dot: true },
-  cancelled: { label: 'Cancelled', className: 'bg-neutral-soft text-ink-2', dot: false },
-  skipped: { label: 'Skipped', className: 'bg-neutral-soft text-ink-2', dot: false },
-  awaiting_human: {
-    label: 'Waiting for you',
-    className: 'bg-warn-soft text-warn-ink',
-    dot: true,
-  },
+/** The one set of words for a run's state, for every surface that names one.
+ *  Import this rather than re-typing a case — see the note above. */
+export const RUN_STATUS_WORD: Record<string, string> = {
+  queued: 'Queued',
+  running: 'Running',
+  succeeded: 'Done',
+  failed: 'Failed',
+  cancelled: 'Stopped',
+  skipped: 'Skipped',
+  awaiting_human: 'Waiting for you',
+};
+
+const BADGE: Record<string, { className: string; dot: boolean }> = {
+  queued: { className: 'bg-neutral-soft text-ink-2', dot: false },
+  running: { className: 'bg-running-soft text-running-ink', dot: true },
+  succeeded: { className: 'bg-good-soft text-good-ink', dot: true },
+  failed: { className: 'bg-danger-soft text-danger-ink', dot: true },
+  cancelled: { className: 'bg-neutral-soft text-ink-2', dot: false },
+  skipped: { className: 'bg-neutral-soft text-ink-2', dot: false },
+  awaiting_human: { className: 'bg-warn-soft text-warn-ink', dot: true },
 };
 
 export function RunStatusBadge({ status, dense }: { status: string; dense?: boolean }) {
-  const spec = BADGE[status] ?? {
-    label: status,
-    className: 'bg-neutral-soft text-ink-2',
-    dot: false,
-  };
+  const spec = BADGE[status] ?? { className: 'bg-neutral-soft text-ink-2', dot: false };
+  const label = RUN_STATUS_WORD[status] ?? status;
   return (
     <span
       className={cn(
@@ -39,7 +53,7 @@ export function RunStatusBadge({ status, dense }: { status: string; dense?: bool
       )}
     >
       {spec.dot && <span className="size-1.5 rounded-full bg-current" aria-hidden />}
-      {spec.label}
+      {label}
     </span>
   );
 }

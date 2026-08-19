@@ -1226,7 +1226,7 @@ describe('the header action bar', () => {
         },
       },
     });
-    expect(screen.getByText(/Succeeded · 4s/)).toBeInTheDocument();
+    expect(screen.getByText(/Done · 4s/)).toBeInTheDocument();
     expect(screen.queryByText(/\$/)).toBeNull();
   });
 

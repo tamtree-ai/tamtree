@@ -203,7 +203,7 @@ test('the editor shows the run you asked for, and every run of this flow is one 
   await expect(rows.nth(1)).toContainText(`#${short(runA!)}`);
   // The two runs of one graph, ending differently — which is what `on_error`
   // bought, and what makes the status filter below a real question.
-  await expect(rows.nth(0)).toContainText('Succeeded');
+  await expect(rows.nth(0)).toContainText('Done');
   await expect(rows.nth(1)).toContainText('Failed');
 
   // -- 5. B6: a run that starts while you are reading is offered, not inserted

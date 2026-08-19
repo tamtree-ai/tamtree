@@ -72,7 +72,7 @@ describe('detailSentence', () => {
 
   it('gives the run root a sentence about the run, not about a step', () => {
     const root = node({ id: '', kind: 'run', label: 'Run', path: '' });
-    expect(detailSentence(root, FINISHED)).toBe('This run finished succeeded in 0.9 s');
+    expect(detailSentence(root, FINISHED)).toBe('This run finished in 0.9 s');
     expect(detailSentence(root, LIVE)).toBe('This run is still going');
     expect(
       detailSentence(root, { runFinished: false, runStatus: 'awaiting_human' }),

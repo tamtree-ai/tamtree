@@ -92,7 +92,7 @@ test('a parked run shows an expression-resolved banner, and approving runs the p
 
   // the gate releases, the run finishes down the `approved` port
   await expect(page.getByRole('heading', { name: /^Refund 240/ })).toBeHidden({ timeout: 30_000 });
-  await expect(page.getByText(/Succeeded|succeeded/).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/Done|succeeded/).first()).toBeVisible({ timeout: 30_000 });
 
   // `_approval.decided_by` reached the downstream node: set from the
   // authenticated caller, never the request body. Its form is the opaque

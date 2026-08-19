@@ -168,7 +168,7 @@ describe('RunDetail', () => {
       node: { id: '', kind: 'run', label: 'Run', path: '', status: 'succeeded', itemsOut: 5 },
       context: { runFinished: true, runStatus: 'succeeded', runDurationMs: 900 },
     });
-    expect(screen.getByText('This run finished succeeded in 0.9 s')).toBeInTheDocument();
+    expect(screen.getByText('This run finished in 0.9 s')).toBeInTheDocument();
     expect(screen.getByText(/Pick any row in the tree/)).toBeInTheDocument();
     // No Output/Input/Logs for a row that is not a step.
     expect(screen.queryByRole('group', { name: 'View' })).toBeNull();

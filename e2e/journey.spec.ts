@@ -78,7 +78,7 @@ test('builds, runs, and inspects a flow in the browser', async ({ page }) => {
 
   // -- and the executions list carries the run --------------------------------
   await page.goto('/runs');
-  await expect(page.getByText('Succeeded').first()).toBeVisible();
+  await expect(page.getByText('Done').first()).toBeVisible();
   await expect(page.getByText('Manual test').first()).toBeVisible();
   await expect(page.getByText('Untitled workflow').first()).toBeVisible();
 });

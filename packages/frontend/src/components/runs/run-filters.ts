@@ -23,15 +23,17 @@ export const RUN_WINDOWS: Array<{ label: string; days: number | null }> = [
 export const RUN_WINDOW_DEFAULT_DAYS = 30;
 
 /** The statuses worth filtering to, in the order a person thinks of them.
- *  `awaiting_human` is named as what it is to the reader — someone has to do
- *  something — never as the enum. */
+ *  The labels are `RUN_STATUS_WORD`'s (D-V1) and the values stay the wire's
+ *  enum: a chip reading *Done* that filters to `succeeded` is one vocabulary
+ *  for the reader and another for the server, which is the correct split. A
+ *  chip reading *Succeeded* beside rows badged *Done* is not. */
 export const RUN_STATUS_CHOICES: Array<{ label: string; value: string }> = [
   { label: 'Any status', value: '' },
-  { label: 'Succeeded', value: 'succeeded' },
+  { label: 'Done', value: 'succeeded' },
   { label: 'Failed', value: 'failed' },
   { label: 'Running', value: 'running,queued' },
-  { label: 'Waiting for a person', value: 'awaiting_human' },
-  { label: 'Cancelled', value: 'cancelled' },
+  { label: 'Waiting for you', value: 'awaiting_human' },
+  { label: 'Stopped', value: 'cancelled' },
 ];
 
 /**

@@ -20,6 +20,7 @@
  */
 
 import { formatDuration } from '../../../lib/format';
+import { RUN_STATUS_WORD } from '../RunStatusBadge';
 import { formatStepDuration } from '../../../editor/last-run';
 import type { RunStatus } from '../../../editor/types';
 import type { RunNode } from './run-tree';
@@ -56,33 +57,22 @@ export const ITEM_SHAPE_LABEL: Record<ItemShape, string> = {
  * The status as a **word**, for the places that must not rely on colour alone
  * (WCAG 1.4.1 — and, colour aside, "amber" is not a status anyone can name).
  *
- * `idle` is the one that needs context: a step with no row yet is *queued* while
- * the run is in flight, and *didn't run* once the run is over — the same
- * absence, but the first is a promise and the second is a fact.
+ * The words come from `RUN_STATUS_WORD`, so this surface cannot drift from the
+ * badge sitting a few pixels above it (D-V1). Two statuses are not in that map
+ * and are not run states at all:
+ *
+ * - `stale` — a row whose last known state the run has since moved past. No
+ *   run is ever `stale`, so it has no badge word to borrow.
+ * - `idle` — the one that needs context, which a status-to-word map cannot
+ *   carry: a step with no row yet is *queued* while the run is in flight, and
+ *   *didn't run* once the run is over. The same absence, but the first is a
+ *   promise and the second is a fact, and §4.3's single "Not started" would
+ *   flatten them into the vaguer of the two.
  */
 export function statusWord(status: RunOverallStatus, runFinished: boolean): string {
-  switch (status) {
-    case 'cancelled':
-      // "Cancelled" is the wire's word for it; "Stopped" is what the button
-      // that did it says, and the reader should recognise their own action.
-      return 'Stopped';
-    case 'succeeded':
-      return 'Succeeded';
-    case 'failed':
-      return 'Failed';
-    case 'running':
-      return 'Running';
-    case 'awaiting_human':
-      // `RunStatusBadge`'s word, so the drawer, the chip and `/runs` call one
-      // state one thing.
-      return 'Waiting for you';
-    case 'skipped':
-      return 'Skipped';
-    case 'stale':
-      return 'Stale';
-    default:
-      return runFinished ? 'Didn’t run' : 'Queued';
-  }
+  if (status === 'stale') return 'Stale';
+  if (status === 'idle') return runFinished ? 'Didn’t run' : 'Queued';
+  return RUN_STATUS_WORD[status] ?? status;
 }
 
 /**
@@ -192,7 +182,15 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
     const total = millis !== undefined ? ` in ${runDurationLabel(millis)}` : '';
     if (context.runStatus === 'cancelled') return `This run was stopped${total}`;
     if (context.runStatus === 'idle') return 'This run has not started';
-    return `This run finished ${statusWord(context.runStatus, true).toLowerCase()}${total}`;
+    /* A verb, not the badge's word with a lower-case first letter. That
+       shortcut read as "This run finished succeeded" while the word was
+       `Succeeded`, and D-V1's rename would have made it "finished done" —
+       which is how a vocabulary change turns a merely awkward sentence into a
+       broken one. The pane's whole argument is that the sentence is the
+       design, so each outcome gets a sentence. */
+    if (context.runStatus === 'failed') return `This run failed${total}`;
+    if (context.runStatus === 'succeeded') return `This run finished${total}`;
+    return `This run ended ${statusWord(context.runStatus, true).toLowerCase()}${total}`;
   }
 
   const name = node.label;

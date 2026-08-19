@@ -33,6 +33,7 @@ import { useState } from 'react';
 import { Button } from '../../ui';
 import type { Connection } from '../../../editor/types';
 import type { RunTreeController } from '../../../editor/rundrawer/useRunTree';
+import type { RunNode } from './run-tree';
 import { RunDetail } from './RunDetail';
 import type { ManifestLookup } from './RunNodeTile';
 import { RunTree } from './RunTree';
@@ -59,6 +60,8 @@ export interface RunWorkspaceProps {
   /** §4.7: how to tint a step's tile — the page's `/api/node-types` map, as a
    *  lookup. Absent, the header's tile keeps the glyph and drops the colour. */
   manifestOf?: ManifestLookup;
+  /** §5: the footer's **See this step in the workflow**. */
+  onReveal?: (node: RunNode) => void;
 }
 
 export function RunWorkspace({
@@ -67,6 +70,7 @@ export function RunWorkspace({
   connections = [],
   detailSlot,
   manifestOf,
+  onReveal,
 }: RunWorkspaceProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -157,6 +161,7 @@ export function RunWorkspace({
           root={tree.root}
           onSelect={tree.select}
           manifestOf={manifestOf}
+          onReveal={onReveal}
           slot={detailSlot}
         />
       </div>

@@ -23,7 +23,7 @@ import { formatDuration } from '../../../lib/format';
 import { RUN_STATUS_WORD } from '../RunStatusBadge';
 import { formatStepDuration } from '../../../editor/last-run';
 import type { RunStatus } from '../../../editor/types';
-import { nodeName, type RunNode } from './run-tree';
+import { nodeName, type RunNode, type Siblings } from './run-tree';
 
 /** Which of the detail pane's three views is showing. `output` is always the
  *  default: the first question about a step that ran is what came out of it. */
@@ -239,6 +239,96 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
       return `${name} ran before this step was edited`;
     default:
       return context.runFinished ? `${name} never ran` : `${name} hasn’t run yet`;
+  }
+}
+
+/**
+ * §5 — **what this row's outcome did to the rest of the run**, in one line
+ * under the footer's buttons.
+ *
+ * The design frees this space by removing the actions that started new work
+ * ("Run it again", "Run again from here"): a page that is a record of one
+ * execution has no business launching another, and what belongs in the room
+ * that frees is the thing a reader is actually holding in their head — *and
+ * then what happened?* The sentence at the top of the pane says what this step
+ * did. This says what followed from it.
+ *
+ * Every case is a fact the model already holds, and the ones it does not hold
+ * are not guessed: without a walk (`nav`) there is no "after it", so a row says
+ * only what is true of itself. Consequences are also **sibling-scoped**, for the
+ * same reason the walk is — the steps after Pass 2 are Pass 3 and nothing else,
+ * and telling a reader that four steps never ran because a loop pass failed
+ * would be an accusation the tree cannot support.
+ */
+export function consequenceCaption(
+  node: RunNode,
+  context: DetailContext,
+  nav: Siblings | null,
+): string {
+  if (node.kind === 'run') {
+    if (context.runStatus === 'awaiting_human') {
+      return 'This run is paused at the question above. It carries on once you answer.';
+    }
+    if (!context.runFinished) {
+      return 'Stopping it leaves the steps that already finished exactly as they are.';
+    }
+    if (context.runStatus === 'cancelled') {
+      return 'It was stopped part way. What finished before that is kept, and nothing after it ran.';
+    }
+    // Both outcomes, deliberately: the reader of a failed run is the one most
+    // likely to be looking for the button that re-runs it, and the honest
+    // answer is that this page does not have one because this run is over.
+    return 'A finished run is a permanent record — it never changes.';
+  }
+
+  const after = nav && nav.index >= 0 ? nav.list.length - nav.index - 1 : 0;
+  const next = nav && nav.index >= 0 ? nav.list[nav.index + 1] : undefined;
+  /* The loop or sub-flow this row ran inside, if it ran inside one. `run` is
+     the top level and is not a place. */
+  const inside = nav?.parent && nav.parent.kind !== 'run' ? nav.parent : null;
+  const steps = (count: number) => `${count} step${count === 1 ? '' : 's'}`;
+
+  if (node.kind === 'never-ran') {
+    return 'It never ran, so it has no input or output of its own.';
+  }
+  if (node.stepId && node.stepId === context.waitingStepId) {
+    const held = node.itemsIn === undefined ? '' : ` releases ${itemCount(node.itemsIn)} and`;
+    return after > 0
+      ? `Answering${held} lets the ${steps(after)} after it run.`
+      : `Answering${held} lets this run finish.`;
+  }
+
+  switch (node.status) {
+    case 'running':
+      return 'Still working — its output is not final yet.';
+    case 'failed':
+      return after > 0
+        ? `Because this step failed, the ${steps(after)} after it never ran.`
+        : inside
+          ? `It failed on the last step inside \u201c${nodeName(inside)}\u201d.`
+          : 'This was the last step, so nothing after it was affected.';
+    case 'idle':
+      return context.runFinished
+        ? 'It never ran, so it has no input or output of its own.'
+        : 'Waiting its turn — the steps before it have not finished.';
+    case 'skipped':
+      return 'Nothing came down this branch, so it had nothing to do and passed nothing on.';
+    case 'stale':
+      return 'The run ended before this step reported back, so what it did is not recorded.';
+    default:
+      /* A pass hands nothing to the pass after it — the loop does, with the
+         next batch of items. Saying "its output went on to Pass 2" would
+         describe a wiring that does not exist. */
+      if (node.kind === 'iteration' && next) {
+        return `The loop carried on to ${nodeName(next)}.`;
+      }
+      if (next) return `Its output went on to \u201c${nodeName(next)}\u201d.`;
+      if (inside) {
+        return inside.kind === 'loop'
+          ? `This was the last pass inside \u201c${nodeName(inside)}\u201d.`
+          : `This was the last step inside \u201c${nodeName(inside)}\u201d.`;
+      }
+      return 'This was the last step in the run.';
   }
 }
 

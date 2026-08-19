@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  consequenceCaption,
   detailSentence,
   durationLabel,
   inputSourceLabel,
@@ -12,7 +13,7 @@ import {
   statusWord,
   type DetailContext,
 } from './run-detail';
-import type { RunNode } from './run-tree';
+import type { RunNode, Siblings } from './run-tree';
 
 function node(overrides: Partial<RunNode> = {}): RunNode {
   return {
@@ -216,5 +217,86 @@ describe('logLines', () => {
     expect(lines).toEqual([
       { time: '--:--:--', text: 'skipped — nothing came down this branch' },
     ]);
+  });
+});
+
+describe('consequenceCaption — \u00a75', () => {
+  const fetch = node({ id: 'fetch', label: 'fetch', displayName: 'Fetch orders' });
+  const score = node({ id: 'score', label: 'score', displayName: 'Score risk' });
+  const run: RunNode = { id: '', kind: 'run', label: 'run_1a2b', path: '', status: 'succeeded' };
+  /** `fetch`, this row, `score` \u2014 at the top level unless told otherwise. */
+  const walk = (self: RunNode, parent: RunNode = run): Siblings => ({
+    list: [fetch, self, score],
+    index: 1,
+    parent,
+  });
+
+  it('tells a finished run it is a record, not a thing to press buttons on', () => {
+    // The reader of a finished run is the one most likely to be looking for
+    // "run it again", which \u00a75 removes on purpose.
+    expect(consequenceCaption(run, FINISHED, { list: [], index: -1, parent: null })).toBe(
+      'A finished run is a permanent record \u2014 it never changes.',
+    );
+  });
+
+  it('says what stopping a live run costs, and what answering a parked one buys', () => {
+    expect(consequenceCaption(run, LIVE, null)).toMatch(/^Stopping it leaves/);
+    expect(
+      consequenceCaption(run, { runFinished: false, runStatus: 'awaiting_human' }, null),
+    ).toMatch(/carries on once you answer/);
+  });
+
+  it('names the step a success handed on to', () => {
+    expect(consequenceCaption(node(), FINISHED, walk(node()))).toBe(
+      'Its output went on to \u201cScore risk\u201d.',
+    );
+  });
+
+  it('counts the blast radius of a failure, and only among its siblings', () => {
+    const failed = node({ status: 'failed' });
+    expect(consequenceCaption(failed, FINISHED, walk(failed))).toBe(
+      'Because this step failed, the 1 step after it never ran.',
+    );
+    // A pass that failed did not stop the steps after the loop \u2014 the tree
+    // cannot support that accusation, so the caption does not make it.
+    const pass = node({ kind: 'iteration', label: 'Pass 2', status: 'failed' });
+    const loop: RunNode = { id: 'batch', kind: 'loop', label: 'batch', path: 'batch', status: 'failed' };
+    expect(
+      consequenceCaption(pass, FINISHED, { list: [fetch, pass], index: 1, parent: loop }),
+    ).toBe('It failed on the last step inside \u201cbatch\u201d.');
+  });
+
+  it('reads the same absence two ways, as the rest of the pane does', () => {
+    const idle = node({ status: 'idle' });
+    expect(consequenceCaption(idle, LIVE, null)).toMatch(/^Waiting its turn/);
+    expect(consequenceCaption(idle, FINISHED, null)).toMatch(/^It never ran/);
+  });
+
+  it('says what answering a gate releases, in the run\u2019s own numbers', () => {
+    const gate = node({ status: 'running', itemsIn: 3 });
+    const nav = walk(gate);
+    const parked: DetailContext = {
+      runFinished: false,
+      runStatus: 'awaiting_human',
+      waitingStepId: 'format',
+    };
+    expect(consequenceCaption(gate, parked, nav)).toBe(
+      'Answering releases 3 items and lets the 1 step after it run.',
+    );
+    // Without the gate, the same row is simply still working.
+    expect(consequenceCaption(gate, LIVE, nav)).toBe('Still working \u2014 its output is not final yet.');
+  });
+
+  it('does not tell a pass its output went to the next pass', () => {
+    // A loop hands the next batch to the next pass; the pass does not.
+    const pass = node({ kind: 'iteration', label: 'Pass 1' });
+    const two = node({ id: 'p2', kind: 'iteration', label: 'Pass 2' });
+    const loop: RunNode = { id: 'batch', kind: 'loop', label: 'batch', path: 'batch', status: 'succeeded' };
+    expect(consequenceCaption(pass, FINISHED, { list: [pass, two], index: 0, parent: loop })).toBe(
+      'The loop carried on to Pass 2.',
+    );
+    expect(consequenceCaption(two, FINISHED, { list: [pass, two], index: 1, parent: loop })).toBe(
+      'This was the last pass inside \u201cbatch\u201d.',
+    );
   });
 });

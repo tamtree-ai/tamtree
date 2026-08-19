@@ -261,4 +261,58 @@ describe('RunDetail — §4.7 the inspector header', () => {
     // …and the sentence keeps the mono id it carries when nothing else does.
     expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
   });
+
+  it('spells out the consequence, and offers nothing that starts new work', async () => {
+    const onReveal = vi.fn();
+    mount({ node: format, root, onReveal });
+    expect(
+      await screen.findByText('Its output went on to \u201cEnrich with AI\u201d.'),
+    ).toBeInTheDocument();
+    // \u00a75: no re-run, anywhere, in any state.
+    expect(screen.queryByRole('button', { name: /run (it )?again/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /See this step in the workflow/ }));
+    expect(onReveal).toHaveBeenCalledWith(format);
+  });
+
+  it('offers a download only for output it already holds', async () => {
+    // The items are in memory because the pane fetched them to draw them; a
+    // download that re-requests them can fail at the click.
+    mount({ node: format, root });
+    expect(
+      await screen.findByRole('button', { name: /Download this step\u2019s output/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('leaves a step with no output nothing to save', async () => {
+    vi.mocked(getNodeOutput).mockResolvedValue({
+      node_id: 'format',
+      output_ref: 'ref',
+      ports: { main: [] },
+    });
+    mount({ node: format, root });
+    await screen.findByText('This step produced no items.');
+    expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
+  });
+
+  it('gives a failed step its error to copy, and says what it cost the run', () => {
+    const failed = { ...format, status: 'failed' as const, error: { message: 'boom' } };
+    const tree = { ...root, children: [root.children![0], failed, root.children![2]] };
+    mount({ node: failed, root: tree });
+    expect(screen.getByRole('button', { name: /Copy the error/ })).toBeInTheDocument();
+    expect(
+      screen.getByText('Because this step failed, the 1 step after it never ran.'),
+    ).toBeInTheDocument();
+  });
+
+  it('gives the run root its id to copy and nothing to download', () => {
+    mount({
+      node: root,
+      root,
+      context: { runFinished: true, runStatus: 'succeeded', runDurationMs: 900 },
+    });
+    expect(screen.getByRole('button', { name: /Copy run ID/ })).toBeInTheDocument();
+    // The hero's primary is the run's own download (\u00a75); a second copy of
+    // it down here would be two buttons doing one thing on one page.
+    expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
+  });
 });

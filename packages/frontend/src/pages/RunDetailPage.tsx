@@ -15,7 +15,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleStop, ExternalLink, Gauge, GitBranch } from 'lucide-react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
@@ -406,6 +406,7 @@ function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
 
 export function RunDetailPage() {
   const { id = '' } = useParams();
+  const navigate = useNavigate();
   // Flips on any stream error, and never back: once we have fallen back to
   // polling, staying there is cheaper than flapping between the two.
   const [streamFailed, setStreamFailed] = useState(false);
@@ -930,6 +931,12 @@ export function RunDetailPage() {
         /* §4.7's tile, from the same `/api/node-types` the names come from —
            one fetch, both halves of what a type knows. */
         manifestOf={(nodeType) => manifests.get(nodeType)}
+        /* §5's one navigating action. `?node=` is how a failed run's banner
+           already says "the problem is here" (T3.2), and `?run=` keeps the
+           editor pinned to *this* run rather than the flow's latest (A5). */
+        onReveal={(step) =>
+          void navigate(`/flows/${run.flow_id}/edit?run=${run.id}&node=${step.stepId}`)
+        }
         detailSlot={
           /* The three things this page has and the drawer does not. They ride a
              slot on the shared pane rather than a second detail component —

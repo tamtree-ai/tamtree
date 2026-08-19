@@ -45,9 +45,11 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, Download, GitBranch } from 'lucide-react';
 import { useState } from 'react';
 
+import { Button } from '../../ui';
+import { downloadJson, fileSlug } from '../../../lib/download';
 import { getNodeOutput } from '../../../lib/flows';
 import { parseStepFailure } from '../../../lib/run-errors';
 import { cn } from '../../../lib/utils';
@@ -61,6 +63,7 @@ import {
   detailSentence,
   inputSourceLabel,
   inputSources,
+  consequenceCaption,
   itemCount,
   logLines,
   statusWord,
@@ -100,6 +103,10 @@ export interface RunDetailProps {
   /** How this surface turns a node type into its tile (see `RunNodeTile`).
    *  Absent, the tile keeps the type's glyph and drops the tint. */
   manifestOf?: ManifestLookup;
+  /** §5: **See this step in the workflow** — the one footer action the pane
+   *  cannot perform itself, because where the workflow is depends on who is
+   *  showing the run. Absent, the button is not drawn; nothing is faked. */
+  onReveal?: (node: RunNode) => void;
   /** Open the sub-flow a nested row ran inside, at that row's step. Absent when
    *  the editor cannot navigate (a crew, or a step whose child flow is unset). */
   onOpenSubflow?: (stepId: string, childNodeId: string) => void;
@@ -136,6 +143,7 @@ export function RunDetail({
   root,
   onSelect,
   manifestOf,
+  onReveal,
   onOpenSubflow,
   isPinned,
   onPin,
@@ -143,6 +151,9 @@ export function RunDetail({
   slot,
 }: RunDetailProps) {
   const isRoot = node.kind === 'run';
+  /* §4.7's walk, and §5's blast radius, are the same question asked twice —
+     where does this row sit among its siblings — so it is answered once. */
+  const nav = root ? siblingsOf(root, node) : null;
   /* B8: a row with no `run_steps` behind it has nothing to fetch and nothing
      to switch views over — Output, Input and Logs are all questions about an
      execution, and there was not one. The sentence above is the whole answer. */
@@ -201,7 +212,7 @@ export function RunDetail({
       {root && (
         <DetailHeader
           node={node}
-          root={root}
+          nav={nav}
           context={context}
           manifestOf={manifestOf}
           onSelect={onSelect}
@@ -298,6 +309,17 @@ export function RunDetail({
 
         {slot}
       </div>
+
+      {root && (
+        <DetailFooter
+          runId={runId}
+          node={node}
+          context={context}
+          nav={nav}
+          ports={output.data?.ports as Record<string, PinnedItem[]> | undefined}
+          onReveal={onReveal}
+        />
+      )}
     </div>
   );
 }
@@ -315,13 +337,13 @@ export function RunDetail({
  */
 function DetailHeader({
   node,
-  root,
+  nav,
   context,
   manifestOf,
   onSelect,
 }: {
   node: RunNode;
-  root: RunNode;
+  nav: Siblings | null;
   context: DetailContext;
   manifestOf?: ManifestLookup;
   onSelect?: (node: RunNode) => void;
@@ -332,7 +354,6 @@ function DetailHeader({
      stopped, and no row is ever `awaiting_human`. The context carries the run's
      own state for exactly this. */
   const status = isRoot ? context.runStatus : node.status;
-  const nav = siblingsOf(root, node);
 
   return (
     <div className="shrink-0 border-b border-line px-3 py-2.5">
@@ -428,6 +449,124 @@ function WalkButton({
       <span className="truncate">{label}</span>
       {!back && <Chevron className="size-3.5 shrink-0" aria-hidden />}
     </button>
+  );
+}
+
+/**
+ * §5 — the footer: **what you can still do to this row, and what it meant.**
+ *
+ * The action model is the contentious half of the design, so it is stated
+ * plainly here: *nothing in this footer starts work.* No "Run it again", no "Run
+ * again from here", no re-run stub on a skipped step. A run is a record of one
+ * execution; a button that launches a second one is a button that answers a
+ * different question than the page was opened with, and the two get pressed by
+ * mistake. What is left either **moves this execution along** (stop it, answer
+ * its gate — both of which live where they can be seen from anywhere on the
+ * page, not down here) or **takes a copy of what it produced** (download it,
+ * copy the error, copy the id) or **navigates** (see this step in the workflow).
+ *
+ * The room that frees is spent on the caption, which is the question the buttons
+ * were never answering: *and then what happened?* `consequenceCaption` owns the
+ * wording and its cases; this owns the buttons.
+ */
+function DetailFooter({
+  runId,
+  node,
+  context,
+  nav,
+  ports,
+  onReveal,
+}: {
+  runId: string | null;
+  node: RunNode;
+  context: DetailContext;
+  nav: Siblings | null;
+  ports?: Record<string, PinnedItem[]>;
+  onReveal?: (node: RunNode) => void;
+}) {
+  const isRoot = node.kind === 'run';
+  const failure = node.status === 'failed' ? parseStepFailure(node.error ?? null) : null;
+  /* What the pane already has in memory, which is the only thing it will offer
+     to save: a download that re-requests the data can fail at the click, and a
+     button that sometimes fails is a button people stop trusting. */
+  const saveable = ports && Object.values(ports).some((items) => items.length > 0);
+
+  return (
+    <div className="shrink-0 border-t border-line bg-nested px-3 py-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {isRoot && runId && (
+          <CopyButton label="Copy run ID" value={runId} />
+        )}
+        {failure && (
+          <CopyButton
+            label="Copy the error"
+            /* The trace as the pane draws it, not the raw bag: what a person
+               pastes into a ticket should be what they were reading. */
+            value={[failure.message, `    at step "${node.label}"`, failure.hint]
+              .filter(Boolean)
+              .join('\n')}
+          />
+        )}
+        {!isRoot && saveable && (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<Download className="h-4 w-4" aria-hidden />}
+            onClick={() =>
+              downloadJson(
+                `${fileSlug(nodeName(node))}-${(runId ?? 'run').slice(0, 8)}.json`,
+                Object.fromEntries(
+                  Object.entries(ports ?? {}).map(([port, items]) => [
+                    port,
+                    items.map((item) => item.json),
+                  ]),
+                ),
+              )
+            }
+          >
+            Download this step’s output
+          </Button>
+        )}
+        {!isRoot && onReveal && node.stepId && (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<GitBranch className="h-4 w-4" aria-hidden />}
+            onClick={() => onReveal(node)}
+          >
+            See this step in the workflow
+          </Button>
+        )}
+      </div>
+      <p className="mt-1.5 text-xs text-ink-3">{consequenceCaption(node, context, nav)}</p>
+    </div>
+  );
+}
+
+/** Copy, and say so. The confirmation is the label itself for a moment — a
+ *  toast for two words of clipboard text is a notification about nothing. */
+function CopyButton({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      icon={<Copy className="h-4 w-4" aria-hidden />}
+      onClick={() => {
+        void navigator.clipboard?.writeText(value).then(
+          () => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          },
+          () => {
+            // Clipboard denied or unavailable: the button stays as it was
+            // rather than claiming a copy that did not happen.
+          },
+        );
+      }}
+    >
+      {copied ? 'Copied' : label}
+    </Button>
   );
 }
 

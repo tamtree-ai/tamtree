@@ -338,23 +338,34 @@ describe('run detail usage and timeline', () => {
     );
     mount();
 
-    expect(await screen.findByText('Blocked')).toBeTruthy();
-    // Scoped to the header: "Done" is also every step's badge below.
+    // Scoped to the header: "Done" is also every step's badge below, and
+    // §4.8's fold now says "Blocked" a second time, with what it means.
     // `closest('header')` rather than the nearest div — the hero's title now
     // sits in a row of its own alongside the back control, and the nearest div
     // is that row rather than the column holding the eyebrow.
-    const header = screen.getByRole('heading', { name: 'Support Assistant' }).closest('header');
+    const header = (await screen.findByRole('heading', { name: 'Support Assistant' })).closest(
+      'header',
+    );
     expect(header?.textContent).toContain('Done');
     expect(header?.textContent).toContain('Blocked');
+    // §4.8 / §2.6: the verdict now has somewhere to say what it *did*, which
+    // a badge in an eyebrow never could.
+    expect(screen.getByText('A guardrail blocked content on this run.')).toBeTruthy();
   });
 
   it('says nothing about checks on a clean run (OB2-T8)', async () => {
     stubApi(baseRoutes());
     mount();
 
-    await screen.findByRole('heading', { name: 'Support Assistant' });
-    expect(screen.queryByText('Clean')).toBeNull();
+    const header = (await screen.findByRole('heading', { name: 'Support Assistant' })).closest(
+      'header',
+    );
+    // Nothing in the hero: most runs are clean, and a badge on every one of
+    // them spends the reader's attention on the runs that need none.
+    expect(header?.textContent).not.toContain('Clean');
     expect(screen.queryByText('Blocked')).toBeNull();
+    // The fold still answers the question, because that is what a fold is for.
+    expect(screen.getByText('Nothing was flagged on this run.')).toBeTruthy();
   });
 
   it('draws no timeline at all when the run recorded no steps', async () => {
@@ -935,7 +946,10 @@ describe('RunDetailPage', () => {
     );
     mount();
 
-    const link = await screen.findByRole('link', { name: 'Open in Our Langfuse' });
+    /* §4.8 moved these out of the hero cluster and into the fold's Related,
+       where a link to somebody else's product reads as somewhere to go next
+       rather than as one of the run's own actions. */
+    const link = await screen.findByRole('link', { name: /Detailed trace in Our Langfuse/ });
     expect(link.getAttribute('href')).toBe('https://lf.example.com/project/p1/traces/abc123');
     // A third-party tab, and never a referrer carrying our URL.
     expect(link.getAttribute('target')).toBe('_blank');
@@ -949,7 +963,8 @@ describe('RunDetailPage', () => {
     mount();
 
     expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
-    expect(screen.queryByRole('link', { name: /Open in/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Detailed trace/ })).toBeNull();
+    expect(screen.getByText('No trace platform is connected to this workspace.')).toBeTruthy();
     expect(screen.queryByText(/no stub for|not_found/)).toBeNull();
   });
 });

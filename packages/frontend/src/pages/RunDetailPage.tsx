@@ -14,12 +14,13 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CircleStop, Download, ExternalLink, Gauge, GitBranch, Pause } from 'lucide-react';
+import { AlertTriangle, CircleStop, Download, Gauge, GitBranch, Pause } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
+import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
@@ -859,22 +860,11 @@ export function RunDetailPage() {
                 Stop run
               </Button>
             )}
-            {/* OB2-T14: only the platforms this workspace actually exports to,
-                and only where the vendor's trace page can be addressed — the
-                server answers with an empty list otherwise, and nothing
-                renders. */}
-            {traceLinks.map((link) => (
-              <a
-                key={link.connector_id}
-                href={link.url}
-                target="_blank"
-                rel="noreferrer noopener"
-                className={buttonClass({ variant: 'ghost' })}
-              >
-                <ExternalLink className="h-4 w-4" aria-hidden />
-                Open in {link.name}
-              </a>
-            ))}
+            {/* OB2-T14's deep links used to sit here, one ghost button per
+                platform. §4.8 moved them into the fold's **Related**: they are
+                a place to go *after* reading the run, and a hero that grows a
+                button per connector is a hero whose one primary is one of five
+                things (§5). */}
             {/* A5: with the run, not just the workflow. This link used to drop
                 it, so the editor fell through to "the flow's latest run" — and
                 a reader who arrived from *this* run was shown another one,
@@ -919,11 +909,10 @@ export function RunDetailPage() {
              `$0.00` in full ink reads as a measurement rather than an absence. */
           tone={usage.tokens === 0 && usage.cost === 0 ? 'muted' : undefined}
         />
-        <StatTile
-          label="Version"
-          value={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`}
-          detail="what this run executed"
-        />
+        {/* §4.8: **Version left this strip** for the fold below, where it can
+            say what a draft run or a published one actually means. A tile can
+            print `v3`; the question a reader has is whether the workflow has
+            changed since, and that needs a sentence. */}
       </StatStrip>
 
       {pending && (
@@ -1083,6 +1072,18 @@ export function RunDetailPage() {
       />
       </div>
       )}
+
+      {/* §4.8, last on the page: the run's own record, folded. Everything in it
+          was already here — in the stat strip, in the hero's eyebrow, in a
+          cluster of ghost buttons — competing with the answer for the reader's
+          attention. */}
+      <RunDetailsFold
+        className="mt-6"
+        run={run}
+        steps={steps}
+        usage={usage}
+        traceLinks={traceLinks}
+      />
       </div>
     </div>
   );

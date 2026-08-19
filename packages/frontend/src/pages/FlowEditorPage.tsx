@@ -311,7 +311,15 @@ export function FlowEditorPage() {
     staleTime: 5 * 60_000,
   });
   const latestRunId = latestRun.data?.items[0]?.id ?? null;
-  const [historyOpen, setHistoryOpen] = useState(false);
+  /* `?history=1` opens the version history on arrival — the run detail page's
+     "Which version ran" tile links here, and the dialog has no other address.
+     A search param rather than router state, for the same reason `?node=` is
+     one: the link has to survive being sent to whoever owns the workflow.
+     Initial state only; closing it does not rewrite the URL, and a reload is
+     an honest re-open of what the link asked for. */
+  const [historyOpen, setHistoryOpen] = useState(
+    () => new URLSearchParams(location.search).get('history') === '1',
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
   /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */

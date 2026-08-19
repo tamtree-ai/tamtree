@@ -23,6 +23,7 @@ class ModelProfileCreate:
         provider (str):
         api_key (Union[None, Unset, str]):
         aws_credential (Union['ModelProfileCreateAwsCredentialType0', None, Unset]):
+        collection_ids (Union[Unset, list[str]]):
         is_default (Union[Unset, bool]):  Default: False.
         modality (Union[Unset, str]):  Default: 'chat'.
         params (Union[Unset, ModelProfileCreateParams]):
@@ -33,6 +34,7 @@ class ModelProfileCreate:
     provider: str
     api_key: Union[None, Unset, str] = UNSET
     aws_credential: Union["ModelProfileCreateAwsCredentialType0", None, Unset] = UNSET
+    collection_ids: Union[Unset, list[str]] = UNSET
     is_default: Union[Unset, bool] = False
     modality: Union[Unset, str] = "chat"
     params: Union[Unset, "ModelProfileCreateParams"] = UNSET
@@ -61,6 +63,10 @@ class ModelProfileCreate:
         else:
             aws_credential = self.aws_credential
 
+        collection_ids: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.collection_ids, Unset):
+            collection_ids = self.collection_ids
+
         is_default = self.is_default
 
         modality = self.modality
@@ -82,6 +88,8 @@ class ModelProfileCreate:
             field_dict["api_key"] = api_key
         if aws_credential is not UNSET:
             field_dict["aws_credential"] = aws_credential
+        if collection_ids is not UNSET:
+            field_dict["collection_ids"] = collection_ids
         if is_default is not UNSET:
             field_dict["is_default"] = is_default
         if modality is not UNSET:
@@ -129,6 +137,8 @@ class ModelProfileCreate:
 
         aws_credential = _parse_aws_credential(d.pop("aws_credential", UNSET))
 
+        collection_ids = cast(list[str], d.pop("collection_ids", UNSET))
+
         is_default = d.pop("is_default", UNSET)
 
         modality = d.pop("modality", UNSET)
@@ -146,6 +156,7 @@ class ModelProfileCreate:
             provider=provider,
             api_key=api_key,
             aws_credential=aws_credential,
+            collection_ids=collection_ids,
             is_default=is_default,
             modality=modality,
             params=params,

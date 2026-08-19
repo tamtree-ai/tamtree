@@ -47,6 +47,9 @@ class FakeModels:
     ) -> dict[str, Any] | None:
         return _FAKE_PROFILE
 
+    async def resolve_builtin(self, workspace_id: str, builtin: str) -> dict[str, Any] | None:
+        return await self.resolve_profile(workspace_id, None)
+
     async def resolve_route(
         self, workspace_id: str, *, tier: str | None = None, profile_name: str | None = None
     ) -> list[dict[str, Any]]:

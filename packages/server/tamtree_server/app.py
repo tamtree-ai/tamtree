@@ -59,6 +59,7 @@ from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
 from tamtree_server.knowledge_api import knowledge_router
 from tamtree_server.memories_api import memories_router
+from tamtree_server.model_collections_api import model_collections_router
 from tamtree_server.oauth_api import oauth_router
 from tamtree_server.observability_api import observability_router
 from tamtree_server.observability_connectors_api import observability_connectors_router
@@ -70,7 +71,6 @@ from tamtree_server.plugin_set_api import plugin_set_router
 from tamtree_server.plugins_api import plugins_router
 from tamtree_server.policies_api import policies_router
 from tamtree_server.privacy_api import privacy_router
-from tamtree_server.routing_rules_api import routing_rules_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
@@ -467,7 +467,7 @@ def create_app(
         keys_router,  # /v1 API-key mint/list/revoke (P9.3, SEC-A5)
         workspace_router,  # workspace settings, members, invites, audit (P9.3)
         organization_router,  # projects/folders/tags CRUD (P9.3)
-        routing_rules_router,  # model routing rules (P6.6)
+        model_collections_router,  # ordered model-profile collections (WS3 §5)
         guardrails_router,  # guardrail rule overrides + judge profile (P7.1)
         guardrail_events_router,  # guardrail decision log feed (P7.1)
         insights_router,  # spend/quality/activity dashboard rollup (P9.5)

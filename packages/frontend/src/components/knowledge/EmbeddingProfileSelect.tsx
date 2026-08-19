@@ -16,6 +16,18 @@
  *   for what a LiteLLM route cannot express: an in-process model with no HTTP
  *   endpoint (P11.3's bundled fastembed is the reference one).
  *
+ * **Not converted to `components/models/ProfileSelect`, deliberately.** That
+ * component owns the shared vocabulary for a single name-keyed profile, and
+ * this picker is not one: its list is a *union* of model profiles and
+ * registered code-tier providers, grouped by manifest, and collapsing it would
+ * throw away the grouping that makes the two tiers legible. The one shared rule
+ * that could apply — D8's "disable Workspace default when nothing is flagged" —
+ * would be wrong here: since phase B, a blank `embed_profile` resolves through
+ * `resolve_builtin('embedding')` to the Embedding collection's head, so the row
+ * is a working answer even with no default profile set. Collections are not
+ * offered (D10), which is the same conclusion `ProfileSelect` reaches by a
+ * different route.
+ *
  * **No vendor name appears in this file** (BC5). Headings come from
  * `ExtensionManifest.group_label`, never from sniffing a provider or an
  * `api_base` — an earlier draft grouped a "Local" section by inspecting those,

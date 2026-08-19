@@ -11,12 +11,34 @@
  * detail page reads back identically.
  */
 
-import { Bot, KeyRound, PlugZap } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Bot, KeyRound, Layers, PlugZap } from 'lucide-react';
 import { Link } from 'react-router';
 
-import { RailEmpty, RailStat, RailWidget } from '../components/ui';
+import { Badge, RailEmpty, RailStat, RailWidget } from '../components/ui';
 import type { Agent } from '../lib/agents';
+import { listModelCollections, type ModelCollection } from '../lib/model-collections';
 import { modalityLabel, type ModelProfile, type TestConnectionResult } from '../lib/models';
+
+/**
+ * Where this profile sits in each collection it belongs to.
+ *
+ * Read from the collections list rather than the profile's own
+ * `collection_ids`, because that field is a flat set by design — it cannot say
+ * *position*, and position is the only thing that makes "Default" true. The
+ * list response inlines members, so this costs no extra request.
+ */
+export function collectionStandings(
+  collections: ModelCollection[] | undefined,
+  profileId: string,
+): { collection: ModelCollection; position: number }[] {
+  return (collections ?? [])
+    .map((collection) => ({
+      collection,
+      position: collection.members.findIndex((member) => member.profile_id === profileId),
+    }))
+    .filter((entry) => entry.position >= 0);
+}
 
 /** Every agent thinking with this profile. Derived from the agents already in
  *  cache — `/api/models` reports no usage, and a figure that needed a new route
@@ -42,6 +64,11 @@ export function ModelRail({
   agentsLoaded: boolean;
 }) {
   const users = agentsUsingProfile(agents, profile.id);
+  const collections = useQuery({
+    queryKey: ['model-collections'],
+    queryFn: listModelCollections,
+  });
+  const standings = collectionStandings(collections.data?.items, profile.id);
 
   return (
     <div className="flex flex-col gap-4">
@@ -88,6 +115,43 @@ export function ModelRail({
         <RailStat label="Workspace default" value={profile.is_default ? 'Yes' : 'No'} />
       </RailWidget>
 
+      {/* Read-only: which collections hold this model, and whether it is the one
+          any of them reaches for first. Editing membership is the form's job
+          and editing *order* is the collection page's — this is the answer to
+          "what does saving here affect", which neither of those shows. */}
+      <RailWidget icon={Layers} label="In collections">
+        {!collections.data ? (
+          <RailEmpty>Checking collections…</RailEmpty>
+        ) : standings.length === 0 ? (
+          <RailEmpty>Not in any collection</RailEmpty>
+        ) : (
+          standings.map(({ collection, position }) => (
+            <RailStat
+              key={collection.id}
+              label={
+                <Link
+                  to={`/model-collections/${collection.id}`}
+                  className="truncate text-brand hover:underline"
+                >
+                  {collection.name}
+                </Link>
+              }
+              value={
+                position === 0 ? (
+                  <Badge tone="brand">Default</Badge>
+                ) : (
+                  /* 1-based: "2nd of 3" is what someone reading a failover
+                     order expects, and position 0 is already named "Default". */
+                  <span className="tabular-nums text-ink-3">
+                    #{position + 1} of {collection.members.length}
+                  </span>
+                )
+              }
+            />
+          ))
+        )}
+      </RailWidget>
+
       <RailWidget icon={Bot} label="Thinking with it" right="Agents">
         {!agentsLoaded ? (
           <RailEmpty>Checking which agents use this…</RailEmpty>
@@ -123,6 +187,10 @@ export function ModelRailEmpty({ modality }: { modality: string }) {
             the record is. */}
         <RailStat label="Used for" value={modalityLabel(modality)} />
         <RailEmpty>Nothing stored until you save</RailEmpty>
+      </RailWidget>
+
+      <RailWidget icon={Layers} label="In collections">
+        <RailEmpty>Pick its collections below, then save</RailEmpty>
       </RailWidget>
 
       <RailWidget icon={Bot} label="Thinking with it" right="Agents">

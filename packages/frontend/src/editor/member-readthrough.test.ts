@@ -102,9 +102,12 @@ describe('memberReadthrough — a self-contained member', () => {
     expect(tile({ policy_ids: ['a'] }, 'guardrails').detail).toBe("1 guardrail · plus the crew's");
   });
 
-  it('reads the model the member pinned, or its tier', () => {
+  it('reads the model the member pinned, or the collection it routes through', () => {
     expect(tile({ model_profile: 'Haiku' }, 'model').detail).toBe('Haiku');
-    expect(tile({ model_tier: 'fast' }, 'model').detail).toBe('Fast tier');
+    // Any slug the workspace has is a real collection now, so there is no
+    // fixed table to check against — an unrecognised one shows as itself
+    // rather than falling through to "Default model", which it is not.
+    expect(tile({ model_tier: 'fast' }, 'model').detail).toBe('fast');
   });
 });
 

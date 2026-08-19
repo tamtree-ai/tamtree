@@ -13,7 +13,6 @@ import type {
   ToolAttachOption,
 } from '../../lib/agents';
 import type { MemoryMode } from '../../lib/memories';
-import type { ModelTier } from '../../lib/routing';
 
 /** Radix Select has no empty-string value, so the UI needs an "unset" sentinel. */
 export const NONE = '__none__';
@@ -33,7 +32,9 @@ export interface AgentFormState {
   knowledge_base_ids: string[];
   allow_general_subagents: boolean;
   memory_mode: MemoryMode;
-  model_tier: ModelTier | typeof NONE;
+  /** A model-collection slug, or `NONE` for "don't route". Any slug the
+   *  workspace has, not a fixed set — the picker reads the live list. */
+  model_tier: string;
   /**
    * Per-tool HIL-gate opt-out (hil-gate-triage phase 3). Holds **only the
    * `true` entries**, keyed by tool id — a tool absent from this map is

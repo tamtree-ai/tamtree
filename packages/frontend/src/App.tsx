@@ -55,7 +55,9 @@ import { PolicyDetailPage } from './pages/PolicyDetailPage';
 import { PolicyDetailRedirect } from './pages/PolicyDetailRedirect';
 import { ProposalsPage } from './pages/ProposalsPage';
 import { RegisterPage } from './pages/RegisterPage';
-import { RoutingPage } from './pages/RoutingPage';
+import { ModelCollectionDetailPage } from './pages/ModelCollectionDetailPage';
+import { ModelCollectionNewPage } from './pages/ModelCollectionNewPage';
+import { ModelCollectionsPage } from './pages/ModelCollectionsPage';
 import { RunDetailPage } from './pages/RunDetailPage';
 import { RunsPage } from './pages/RunsPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -99,7 +101,14 @@ export function App() {
           <Route path="/models" element={<ModelsPage />} />
           <Route path="/models/new" element={<ModelNewPage />} />
           <Route path="/models/:id" element={<ModelDetailPage />} />
-          <Route path="/routing" element={<RoutingPage />} />
+          <Route path="/model-collections" element={<ModelCollectionsPage />} />
+          {/* Before `:id`, or `new` matches the detail route as an id. */}
+          <Route path="/model-collections/new" element={<ModelCollectionNewPage />} />
+          <Route path="/model-collections/:id" element={<ModelCollectionDetailPage />} />
+          {/* The three fixed tiers became ordinary collections; the page that
+              edited them is gone. Bookmarked and linked from docs, so it
+              redirects rather than 404s (same shape as /plugins -> /extensions). */}
+          <Route path="/routing" element={<Navigate to="/model-collections" replace />} />
           <Route path="/skills" element={<SkillsPage />} />
           <Route path="/skills/new" element={<SkillNewPage />} />
           <Route path="/skills/:id" element={<SkillDetailPage />} />

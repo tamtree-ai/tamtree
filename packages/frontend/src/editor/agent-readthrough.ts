@@ -16,7 +16,7 @@
 
 import type { Agent } from '../lib/agents';
 import type { MemoryMode } from '../lib/memories';
-import { MODEL_TIER_LABEL } from '../lib/routing';
+import { collectionLabel } from '../lib/model-collections';
 import { AGENT_SECTION_ANCHORS } from '../components/attachments/agent-anchors';
 import {
   agentFacetHref,
@@ -80,7 +80,10 @@ function facet(
       // A model always resolves (workspace default if unset), so never muted.
       if (agent.model_profile_name) return { detail: agent.model_profile_name, empty: false };
       if (agent.model_tier)
-        return { detail: `${MODEL_TIER_LABEL[agent.model_tier]} tier`, empty: false };
+        return {
+          detail: collectionLabel(agent.model_tier, catalogs.collections),
+          empty: false,
+        };
       return { detail: 'Default model', empty: false };
     case 'tools':
       return toolsDetail(agent.tool_ids, catalogs);

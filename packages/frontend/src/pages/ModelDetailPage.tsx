@@ -104,7 +104,7 @@ export function ModelDetailPage() {
   const save = useMutation({
     mutationFn: () => {
       if (!form) throw new Error('Nothing to save.');
-      return updateModelProfile(id, composeModelProfileBody(form));
+      return updateModelProfile(id, composeModelProfileBody(form, { collections: true }));
     },
     onSuccess: (updated) => {
       setForm(modelProfileFormFromProfile(updated));
@@ -156,7 +156,13 @@ export function ModelDetailPage() {
       form.awsSecretAccessKey.trim() !== '' ||
       form.awsSessionToken.trim() !== '' ||
       form.baseUrl.trim() !== modelProfileFormFromProfile(profile).baseUrl.trim() ||
-      form.region.trim() !== modelProfileFormFromProfile(profile).region.trim());
+      form.region.trim() !== modelProfileFormFromProfile(profile).region.trim() ||
+      /* As a set: which collections, not what order they came back in. The
+         server returns them ordered by collection name and the chips append in
+         click order, so comparing sequences would call an untouched form dirty
+         the moment someone toggled a chip off and back on. */
+      [...form.collectionIds].sort().join(' ') !==
+        [...profile.collection_ids].sort().join(' '));
 
   useEffect(() => {
     if (!dirty) return;
@@ -278,6 +284,7 @@ export function ModelDetailPage() {
                   form={form}
                   onChange={setForm}
                   onSubmit={() => save.mutate()}
+                  showCollections
                   editingName={profile.name}
                   error={
                     save.isError

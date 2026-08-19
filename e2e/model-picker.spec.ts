@@ -37,9 +37,11 @@ test('model picker selection persists across save and reload', async ({ page }) 
   await expect(picker).toContainText('Workspace default');
   await expect(page.getByText('Model tier')).toHaveCount(0);
 
-  // pick the Fast tier from the Smart-routing group
+  // pick the Fast collection from the Collections group. `Fast` is a real
+  // model collection now, seeded by the tier backfill — not an enum value — so
+  // this asserts the picker is reading `/api/model-collections` for real.
   await picker.click();
-  await expect(page.getByText('Smart routing')).toBeVisible();
+  await expect(page.getByText('Collections')).toBeVisible();
   await page.getByRole('option', { name: /^Fast/ }).click();
   await expect(picker).toContainText('Fast');
 

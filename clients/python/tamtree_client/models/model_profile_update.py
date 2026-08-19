@@ -25,6 +25,7 @@ class ModelProfileUpdate:
         Attributes:
             api_key (Union[None, Unset, str]):
             aws_credential (Union['ModelProfileUpdateAwsCredentialType0', None, Unset]):
+            collection_ids (Union[None, Unset, list[str]]):
             is_default (Union[None, Unset, bool]):
             modality (Union[None, Unset, str]):
             model (Union[None, Unset, str]):
@@ -35,6 +36,7 @@ class ModelProfileUpdate:
 
     api_key: Union[None, Unset, str] = UNSET
     aws_credential: Union["ModelProfileUpdateAwsCredentialType0", None, Unset] = UNSET
+    collection_ids: Union[None, Unset, list[str]] = UNSET
     is_default: Union[None, Unset, bool] = UNSET
     modality: Union[None, Unset, str] = UNSET
     model: Union[None, Unset, str] = UNSET
@@ -60,6 +62,15 @@ class ModelProfileUpdate:
             aws_credential = self.aws_credential.to_dict()
         else:
             aws_credential = self.aws_credential
+
+        collection_ids: Union[None, Unset, list[str]]
+        if isinstance(self.collection_ids, Unset):
+            collection_ids = UNSET
+        elif isinstance(self.collection_ids, list):
+            collection_ids = self.collection_ids
+
+        else:
+            collection_ids = self.collection_ids
 
         is_default: Union[None, Unset, bool]
         if isinstance(self.is_default, Unset):
@@ -106,6 +117,8 @@ class ModelProfileUpdate:
             field_dict["api_key"] = api_key
         if aws_credential is not UNSET:
             field_dict["aws_credential"] = aws_credential
+        if collection_ids is not UNSET:
+            field_dict["collection_ids"] = collection_ids
         if is_default is not UNSET:
             field_dict["is_default"] = is_default
         if modality is not UNSET:
@@ -153,6 +166,23 @@ class ModelProfileUpdate:
             return cast(Union["ModelProfileUpdateAwsCredentialType0", None, Unset], data)
 
         aws_credential = _parse_aws_credential(d.pop("aws_credential", UNSET))
+
+        def _parse_collection_ids(data: object) -> Union[None, Unset, list[str]]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                collection_ids_type_0 = cast(list[str], data)
+
+                return collection_ids_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, list[str]], data)
+
+        collection_ids = _parse_collection_ids(d.pop("collection_ids", UNSET))
 
         def _parse_is_default(data: object) -> Union[None, Unset, bool]:
             if data is None:
@@ -219,6 +249,7 @@ class ModelProfileUpdate:
         model_profile_update = cls(
             api_key=api_key,
             aws_credential=aws_credential,
+            collection_ids=collection_ids,
             is_default=is_default,
             modality=modality,
             model=model,

@@ -14,6 +14,7 @@ import { Brain, Cpu, GraduationCap, ShieldCheck, UserRound, Wrench, BookOpen } f
 import type { LucideIcon } from 'lucide-react';
 
 import type { AgentFacet } from '../components/attachments/agent-anchors';
+import type { ModelCollection } from '../lib/model-collections';
 import type { Tool } from '../lib/tools';
 
 /** The seven read-through facets — the keys of the agent-config anchor table, so
@@ -52,6 +53,11 @@ export interface ReadthroughCatalogs {
   /** Tool risk lookup — lets the tools tile surface the side-effecting (approval)
    *  count, the one enrichment the demo calls out (`refunds✋`). */
   tools?: readonly Pick<Tool, 'id' | 'side_effecting'>[];
+  /** Model collections, so the model tile can name the one an agent routes
+   *  through. Stored data holds a **slug**, and the collection behind it may
+   *  have been renamed or deleted — absent (still loading, or gone) degrades to
+   *  the slug itself rather than to a wrong name. */
+  collections?: readonly Pick<ModelCollection, 'slug' | 'name'>[];
 }
 
 /** What one facet says, before it becomes a tile. */

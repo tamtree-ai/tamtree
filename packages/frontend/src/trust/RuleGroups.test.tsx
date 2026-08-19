@@ -57,7 +57,9 @@ interface Stub {
   stats?: GuardrailStats;
   policies?: Policy[];
   judge?: string | null;
-  models?: { id: string; name: string }[];
+  /** Modality is required of the real API and the reviewer picker is chat-only,
+   *  so a fixture that omits it is a profile no picker will offer. */
+  models?: { id: string; name: string; modality: string }[];
 }
 
 function json(body: unknown, status = 200) {
@@ -555,7 +557,7 @@ describe('RuleGroups', () => {
 
       view.unmount();
       vi.unstubAllGlobals();
-      stubApi({ judge: 'careful-model', models: [{ id: 'm1', name: 'careful-model' }] });
+      stubApi({ judge: 'careful-model', models: [{ id: 'm1', name: 'careful-model', modality: 'chat' }] });
       mount();
       await switchTab(/Quality & accuracy/);
       await waitFor(() =>
@@ -566,7 +568,7 @@ describe('RuleGroups', () => {
     });
 
     it('flags a reviewer that has been deleted out from under the setting', async () => {
-      stubApi({ judge: 'deleted-model', models: [{ id: 'm1', name: 'careful-model' }] });
+      stubApi({ judge: 'deleted-model', models: [{ id: 'm1', name: 'careful-model', modality: 'chat' }] });
       mount();
       await switchTab(/Quality & accuracy/);
 
@@ -585,8 +587,8 @@ describe('RuleGroups', () => {
       const fetchMock = stubApi({
         judge: 'judge-model',
         models: [
-          { id: 'm1', name: 'judge-model' },
-          { id: 'm2', name: 'careful-model' },
+          { id: 'm1', name: 'judge-model', modality: 'chat' },
+          { id: 'm2', name: 'careful-model', modality: 'chat' },
         ],
       });
       mount();
@@ -609,7 +611,7 @@ describe('RuleGroups', () => {
     });
 
     it('does not offer a reviewer-change control to a non-admin', async () => {
-      stubApi({ role: 'viewer', judge: 'careful-model', models: [{ id: 'm1', name: 'careful-model' }] });
+      stubApi({ role: 'viewer', judge: 'careful-model', models: [{ id: 'm1', name: 'careful-model', modality: 'chat' }] });
       mount();
       await switchTab(/Quality & accuracy/);
 

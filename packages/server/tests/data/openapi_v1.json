@@ -57,11 +57,7 @@
           "model_tier": {
             "anyOf": [
               {
-                "enum": [
-                  "fast",
-                  "balanced",
-                  "deep"
-                ],
+                "pattern": "^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$",
                 "type": "string"
               },
               {
@@ -779,11 +775,7 @@
           "model_tier": {
             "anyOf": [
               {
-                "enum": [
-                  "fast",
-                  "balanced",
-                  "deep"
-                ],
+                "pattern": "^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$",
                 "type": "string"
               },
               {
@@ -9015,6 +9007,208 @@
         "title": "MetadataKeysOut",
         "type": "object"
       },
+      "ModelCollectionCreate": {
+        "description": "No `slug`: it is derived from `name` and then frozen (D6).",
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
+          "modality": {
+            "default": "chat",
+            "pattern": "^(chat|embedding|rerank)$",
+            "title": "Modality",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ModelCollectionCreate",
+        "type": "object"
+      },
+      "ModelCollectionMemberOut": {
+        "description": "A member, flattened with the profile fields the picker rows show.\n`position` 0 is the collection's default.",
+        "properties": {
+          "modality": {
+            "title": "Modality",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "profile_id": {
+            "title": "Profile Id",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile_id",
+          "name",
+          "provider",
+          "model",
+          "modality",
+          "position"
+        ],
+        "title": "ModelCollectionMemberOut",
+        "type": "object"
+      },
+      "ModelCollectionMembersIn": {
+        "description": "The whole ordered list, not a delta \u2014 index *is* `position`.",
+        "properties": {
+          "profile_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Profile Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "profile_ids"
+        ],
+        "title": "ModelCollectionMembersIn",
+        "type": "object"
+      },
+      "ModelCollectionOut": {
+        "properties": {
+          "builtin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Builtin"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/ModelCollectionMemberOut"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "modality": {
+            "title": "Modality",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "used_by_agents": {
+            "title": "Used By Agents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "description",
+          "builtin",
+          "modality",
+          "members",
+          "used_by_agents",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ModelCollectionOut",
+        "type": "object"
+      },
+      "ModelCollectionPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelCollectionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ModelCollectionPage",
+        "type": "object"
+      },
+      "ModelCollectionUpdate": {
+        "description": "`slug` and `modality` are absent by design (D6): stored references key\noff the slug, and a modality flip would strand every existing member.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "ModelCollectionUpdate",
+        "type": "object"
+      },
       "ModelPricingOut": {
         "properties": {
           "id": {
@@ -9137,6 +9331,13 @@
             ],
             "title": "Aws Credential"
           },
+          "collection_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collection Ids",
+            "type": "array"
+          },
           "is_default": {
             "default": false,
             "title": "Is Default",
@@ -9183,6 +9384,13 @@
       "ModelProfileOut": {
         "description": "A profile as the models page sees it: the key is redacted to a bool.",
         "properties": {
+          "collection_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collection Ids",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -9236,6 +9444,7 @@
           "is_default",
           "has_credential",
           "modality",
+          "collection_ids",
           "created_at",
           "updated_at"
         ],
@@ -9285,6 +9494,20 @@
               }
             ],
             "title": "Aws Credential"
+          },
+          "collection_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Ids"
           },
           "is_default": {
             "anyOf": [
@@ -11169,65 +11392,6 @@
           "converged"
         ],
         "title": "RolloutOut",
-        "type": "object"
-      },
-      "RoutingRuleOut": {
-        "properties": {
-          "profile_names": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Profile Names",
-            "type": "array"
-          },
-          "tier": {
-            "title": "Tier",
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tier",
-          "profile_names",
-          "updated_at"
-        ],
-        "title": "RoutingRuleOut",
-        "type": "object"
-      },
-      "RoutingRulePage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/RoutingRuleOut"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "RoutingRulePage",
-        "type": "object"
-      },
-      "RoutingRuleUpsert": {
-        "properties": {
-          "profile_names": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Profile Names",
-            "type": "array"
-          }
-        },
-        "required": [
-          "profile_names"
-        ],
-        "title": "RoutingRuleUpsert",
         "type": "object"
       },
       "RunDecisionIn": {

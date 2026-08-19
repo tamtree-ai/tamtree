@@ -43,6 +43,7 @@ import {
   type ComposerChatTurn,
 } from '../lib/composer';
 import { listModelProfiles } from '../lib/models';
+import { builtinHead, listModelCollections } from '../lib/model-collections';
 import { cn } from '../lib/utils';
 import { changesBetween } from './composer/proposal';
 import { ComposerInputBar } from './composer/ComposerInputBar';
@@ -294,11 +295,21 @@ export function ComposerChatPanel({
 
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
   const items = useMemo(() => profiles.data?.items ?? [], [profiles.data]);
-  const defaultProfileId = useMemo(
-    () => items.find((item) => item.is_default)?.id ?? items[0]?.id ?? null,
-    [items],
-  );
-  const activeProfileId = profileId ?? defaultProfileId;
+  const collections = useQuery({
+    queryKey: ['model-collections'],
+    queryFn: listModelCollections,
+  });
+  /* What the server will pick when this panel sends no id — the Composer
+     collection's head, which is the workspace's stated answer to "which model
+     composes". Named in the picker rather than left implicit, because until now
+     the panel always sent a concrete id and that collection was unreachable
+     from here: it existed, the user could order it, and nothing on this screen
+     ever consulted it. */
+  const composerHead = builtinHead(collections.data?.items, 'composer');
+  /* `null` is the default *and* a choice a user can return to — it is what
+     makes `_resolve_profile_name` consult the Composer collection. It is no
+     longer quietly replaced by the first profile in the list. */
+  const activeProfileId = profileId;
   const hasProfiles = items.length > 0;
 
   const streamUrl = useMemo(
@@ -762,8 +773,11 @@ export function ComposerChatPanel({
                   aria-label="Model"
                   value={activeProfileId ?? ''}
                   disabled={busy}
-                  onChange={(event) => setProfileId(event.target.value)}
+                  onChange={(event) => setProfileId(event.target.value || null)}
                 >
+                  <option value="">
+                    {composerHead ? `Composer collection · ${composerHead.name}` : 'Composer collection'}
+                  </option>
                   {items.map((item) => (
                     <option key={item.id} value={item.id}>
                       {item.name}

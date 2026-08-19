@@ -305,4 +305,22 @@ from typing import Final
 # URLs exactly or found out at connect time. Create-only and never overwriting a
 # supplied value, so it cannot silently change a stored credential. `^1.x` pins
 # load unchanged.
-CONTRACTS_VERSION: Final = "1.28.0"
+# 1.29.0 (model-collections, phase C): the `model_tier` node param changes type
+# from `options` to `string` — its value is now any model-collection slug the
+# workspace has, and a static workspace-agnostic manifest cannot enumerate those.
+# Minor rather than major because it is additive for readers: the value was
+# always a string on the wire, every previously valid value (`""`, `fast`,
+# `balanced`, `deep`) is still valid, and the frontend has rendered this param
+# from its own picker since P6.6 rather than from the manifest's options array —
+# so the removed list had no reader. `^1.x` pins load unchanged.
+# 1.30.0 (model-collections, phase E): additive — `ModelProfileOut.collection_ids`,
+# with the matching optional field on create and update. A profile can say which
+# model collections it belongs to, so "add this model to Fast" is answerable from
+# the model form instead of only from the collection's page. Additive for
+# readers (a new list field, always present) and optional for writers: absent on
+# update means "leave membership alone", never "clear it", so a client written
+# against 1.29.0 that PUTs a rename does not empty the profile's collections.
+# Membership only — *order*, and therefore which model a collection tries first,
+# stays writable exclusively through `PUT /api/model-collections/{id}/members`.
+# `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.30.0"

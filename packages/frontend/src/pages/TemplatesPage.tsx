@@ -15,6 +15,7 @@ import { Button, Checkbox, Field, Input, LIST_PAGE_FRAME, Modal, PageHeader, Tab
 import { ApiError } from '../lib/api';
 import { listCredentials } from '../lib/credentials';
 import { relativeTime } from '../lib/format';
+import { buildModelChoices } from '../lib/model-choices';
 import { listModelProfiles } from '../lib/models';
 import {
   fileToBase64,
@@ -140,6 +141,14 @@ function ImportWizard({
   });
   const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
+  const modelOptions = buildModelChoices({
+    profiles: profiles.data?.items,
+    collections: undefined,
+    modality: 'chat',
+    allowCollections: false,
+    allowExpression: false,
+    allowDefault: false,
+  });
   const queryClient = useQueryClient();
 
   const install = useMutation({
@@ -355,10 +364,19 @@ function ImportWizard({
                           }))
                         }
                       >
+                        {/* Chat only. Every slot's capability is `chat` or
+                            `chat+tools` (`template_io._model_slot`), and this
+                            list was every modality — so an import could be
+                            wired to an embedding profile and would fail on its
+                            first run with a provider error nobody could trace
+                            back to this dropdown. Kept a native `<select>` and
+                            keyed by id, which is what `importTemplate` sends;
+                            `buildModelChoices` is here for the filter and the
+                            ordering, not the rendering. */}
                         <option value="">Choose a model profile…</option>
-                        {(profiles.data?.items ?? []).map((profile) => (
-                          <option key={profile.id} value={profile.id}>
-                            {profile.name}
+                        {modelOptions.map((option) => (
+                          <option key={option.value} value={option.profileId}>
+                            {option.label}
                           </option>
                         ))}
                       </select>

@@ -44,7 +44,7 @@
  */
 
 import type { Agent } from '../lib/agents';
-import { MODEL_TIER_LABEL, type ModelTier } from '../lib/routing';
+import { collectionLabel } from '../lib/model-collections';
 import {
   memberPersonaId,
   memberPolicyIds,
@@ -109,20 +109,25 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/** The member's own model, phrased like the agent's. */
-function ownModel(member: MemberRecord): FacetDetail {
+/** The member's own model, phrased like the agent's.
+ *
+ *  The tier used to be checked against a fixed three-entry label table, and a
+ *  value outside it fell through to "Default model" — which was right then and
+ *  is wrong now: any slug the workspace has is a real collection, and one it no
+ *  longer has still routes (to the workspace default) rather than being unset.
+ *  `collectionLabel` names what it can and shows the slug for the rest. */
+function ownModel(member: MemberRecord, catalogs: MemberReadthroughCatalogs): FacetDetail {
   const profile = text(member.model_profile);
   if (profile) return { detail: profile, empty: false };
   const tier = text(member.model_tier);
-  if (tier && tier in MODEL_TIER_LABEL)
-    return { detail: `${MODEL_TIER_LABEL[tier as ModelTier]} tier`, empty: false };
+  if (tier) return { detail: collectionLabel(tier, catalogs.collections), empty: false };
   return { detail: 'Default model', empty: false };
 }
 
-function agentModel(agent: MemberBaseAgent): FacetDetail {
+function agentModel(agent: MemberBaseAgent, catalogs: MemberReadthroughCatalogs): FacetDetail {
   if (agent.model_profile_name) return { detail: agent.model_profile_name, empty: false };
   if (agent.model_tier)
-    return { detail: `${MODEL_TIER_LABEL[agent.model_tier]} tier`, empty: false };
+    return { detail: collectionLabel(agent.model_tier, catalogs.collections), empty: false };
   return { detail: 'Default model', empty: false };
 }
 
@@ -164,8 +169,9 @@ function facet(
 
   switch (kind) {
     case 'model':
-      if (agent && !authored(member, 'model_profile', 'model_tier')) return inherit(agentModel(agent));
-      return own(ownModel(member));
+      if (agent && !authored(member, 'model_profile', 'model_tier'))
+        return inherit(agentModel(agent, catalogs));
+      return own(ownModel(member, catalogs));
     case 'tools': {
       /* A NON-EMPTY `tool_ids` wins outright — `_resolve_member_tool_ids` runs
          after the agent baseline and replaces whatever it inherited. An EMPTY

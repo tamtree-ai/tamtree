@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +17,7 @@ const profile = (overrides: Partial<ModelProfile> = {}): ModelProfile => ({
   is_default: false,
   has_credential: true,
   modality: 'chat',
+  collection_ids: [],
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,
@@ -29,9 +30,46 @@ function body(payload: unknown, status = 200) {
   });
 }
 
+/** A collection with `p1` at `position`, and a filler ahead of it when that
+ *  position is not the head — the rail's badge is about *order*, so a fixture
+ *  that only ever holds one member could not tell the two states apart. */
+const collection = (name: string, position = 0) => ({
+  id: `c-${name}`,
+  slug: name.toLowerCase(),
+  name,
+  description: '',
+  builtin: null,
+  modality: 'chat',
+  members: [
+    ...Array.from({ length: position }, (_, index) => ({
+      profile_id: `other-${index}`,
+      name: `other-${index}`,
+      provider: 'openai',
+      model: 'gpt-test',
+      modality: 'chat',
+      position: index,
+    })),
+    {
+      profile_id: 'p1',
+      name: 'Bedrock Haiku',
+      provider: 'bedrock',
+      model: 'us.anthropic.claude-haiku-4-5',
+      modality: 'chat',
+      position,
+    },
+  ],
+  used_by_agents: 0,
+  created_at: '',
+  updated_at: '',
+});
+
 function stubApi(
   items: ModelProfile[] = [profile()],
-  { probeDim = null, agents = [] }: { probeDim?: number | null; agents?: unknown[] } = {},
+  {
+    probeDim = null,
+    agents = [],
+    collections = [],
+  }: { probeDim?: number | null; agents?: unknown[]; collections?: unknown[] } = {},
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -43,6 +81,12 @@ function stubApi(
     if (init?.method === 'PUT') return Promise.resolve(body(items[0] ?? profile()));
     if (init?.method === 'DELETE') return Promise.resolve(new Response(null, { status: 204 }));
     if (url.startsWith('/api/agents')) return Promise.resolve(body({ items: agents }));
+    /* Explicit, because the catch-all below answers with model *profiles* — and
+       a collection whose `members` came back undefined is not a shape the API
+       can produce. */
+    if (url.startsWith('/api/model-collections')) {
+      return Promise.resolve(body({ items: collections }));
+    }
     return Promise.resolve(body({ items }));
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -123,6 +167,7 @@ describe('ModelDetailPage', () => {
       name: 'Bedrock Haiku',
       provider: 'bedrock',
       modality: 'chat',
+      collection_ids: [],
       model: 'us.anthropic.claude-haiku-4-5-20251001-v1:0',
       params: { aws_region_name: 'us-east-1' },
     });
@@ -154,6 +199,7 @@ describe('ModelDetailPage', () => {
       name: 'Router',
       provider: 'openrouter',
       modality: 'chat',
+      collection_ids: [],
       model: 'openai/gpt-5',
       params: {},
     });
@@ -218,5 +264,59 @@ describe('ModelDetailPage', () => {
     expect(
       fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE'),
     ).toBe(true);
+  });
+
+  /* Phase E: membership is editable from the model form, order is not — two
+     homes for membership, one home for the default (D2). */
+  describe('collections', () => {
+    it('names the collection and marks the one this model leads', async () => {
+      stubApi([profile()], { collections: [collection('Fast'), collection('Deep', 2)] });
+      mount();
+      await screen.findByRole('heading', { name: 'Bedrock Haiku' });
+
+      // By link, not by text: "Fast" is also a membership chip in the form.
+      const link = await screen.findByRole('link', { name: 'Fast' });
+      expect(link).toHaveAttribute('href', '/model-collections/c-Fast');
+      expect(await screen.findByText('Default')).toBeInTheDocument();
+      // Third of three, 1-based — "Default" already names position 0.
+      expect(await screen.findByText('#3 of 3')).toBeInTheDocument();
+    });
+
+    it('says so when the model is in none', async () => {
+      stubApi([profile()], { collections: [] });
+      mount();
+      await screen.findByRole('heading', { name: 'Bedrock Haiku' });
+      expect(await screen.findByText('Not in any collection')).toBeInTheDocument();
+    });
+
+    it('offers only collections that take this model’s kind', async () => {
+      stubApi([profile()], {
+        collections: [collection('Fast'), { ...collection('Vectors'), modality: 'embedding' }],
+      });
+      mount();
+      await screen.findByRole('heading', { name: 'Bedrock Haiku' });
+
+      const chips = within(await screen.findByRole('group', { name: 'Collections' }));
+      expect(chips.getByRole('button', { name: 'Fast' })).toBeInTheDocument();
+      expect(chips.queryByRole('button', { name: 'Vectors' })).toBeNull();
+    });
+
+    it('sends the set it was given, and never the order', async () => {
+      const fetchMock = stubApi([profile({ collection_ids: ['c-Fast'] })], {
+        collections: [collection('Fast'), collection('Deep', 2)],
+      });
+      mount();
+      await screen.findByRole('heading', { name: 'Bedrock Haiku' });
+
+      const chips = within(await screen.findByRole('group', { name: 'Collections' }));
+      expect(chips.getByRole('button', { name: 'Fast' })).toHaveAttribute('aria-pressed', 'true');
+      fireEvent.click(chips.getByRole('button', { name: 'Deep' }));
+      fireEvent.click(saveButton());
+
+      const { body: sent } = await putBody(fetchMock);
+      expect(sent.collection_ids).toEqual(['c-Fast', 'c-Deep']);
+      // Membership only — position is the collection page's to write.
+      expect(sent).not.toHaveProperty('members');
+    });
   });
 });

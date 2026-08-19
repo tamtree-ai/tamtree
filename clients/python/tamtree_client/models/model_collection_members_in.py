@@ -1,37 +1,31 @@
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-if TYPE_CHECKING:
-    from ..models.routing_rule_out import RoutingRuleOut
-
-
-T = TypeVar("T", bound="RoutingRulePage")
+T = TypeVar("T", bound="ModelCollectionMembersIn")
 
 
 @_attrs_define
-class RoutingRulePage:
-    """
+class ModelCollectionMembersIn:
+    """The whole ordered list, not a delta — index *is* `position`.
+
     Attributes:
-        items (list['RoutingRuleOut']):
+        profile_ids (list[str]):
     """
 
-    items: list["RoutingRuleOut"]
+    profile_ids: list[str]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        items = []
-        for items_item_data in self.items:
-            items_item = items_item_data.to_dict()
-            items.append(items_item)
+        profile_ids = self.profile_ids
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "items": items,
+                "profile_ids": profile_ids,
             }
         )
 
@@ -39,22 +33,15 @@ class RoutingRulePage:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.routing_rule_out import RoutingRuleOut
-
         d = dict(src_dict)
-        items = []
-        _items = d.pop("items")
-        for items_item_data in _items:
-            items_item = RoutingRuleOut.from_dict(items_item_data)
+        profile_ids = cast(list[str], d.pop("profile_ids"))
 
-            items.append(items_item)
-
-        routing_rule_page = cls(
-            items=items,
+        model_collection_members_in = cls(
+            profile_ids=profile_ids,
         )
 
-        routing_rule_page.additional_properties = d
-        return routing_rule_page
+        model_collection_members_in.additional_properties = d
+        return model_collection_members_in
 
     @property
     def additional_keys(self) -> list[str]:

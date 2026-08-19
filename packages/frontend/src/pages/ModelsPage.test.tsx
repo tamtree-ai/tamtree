@@ -25,6 +25,7 @@ const profile = (overrides: Partial<ModelProfile>): ModelProfile => ({
   is_default: true,
   has_credential: false,
   modality: 'chat',
+  collection_ids: [],
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,

@@ -5,7 +5,6 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.agent_update_memory_mode_type_0 import AgentUpdateMemoryModeType0
-from ..models.agent_update_model_tier_type_0 import AgentUpdateModelTierType0
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -25,7 +24,7 @@ class AgentUpdate:
         knowledge_base_ids (Union[None, Unset, list[str]]):
         memory_mode (Union[AgentUpdateMemoryModeType0, None, Unset]):
         model_profile_id (Union[None, Unset, str]):
-        model_tier (Union[AgentUpdateModelTierType0, None, Unset]):
+        model_tier (Union[None, Unset, str]):
         name (Union[None, Unset, str]):
         persona_id (Union[None, Unset, str]):
         policy_ids (Union[None, Unset, list[str]]):
@@ -40,7 +39,7 @@ class AgentUpdate:
     knowledge_base_ids: Union[None, Unset, list[str]] = UNSET
     memory_mode: Union[AgentUpdateMemoryModeType0, None, Unset] = UNSET
     model_profile_id: Union[None, Unset, str] = UNSET
-    model_tier: Union[AgentUpdateModelTierType0, None, Unset] = UNSET
+    model_tier: Union[None, Unset, str] = UNSET
     name: Union[None, Unset, str] = UNSET
     persona_id: Union[None, Unset, str] = UNSET
     policy_ids: Union[None, Unset, list[str]] = UNSET
@@ -96,8 +95,6 @@ class AgentUpdate:
         model_tier: Union[None, Unset, str]
         if isinstance(self.model_tier, Unset):
             model_tier = UNSET
-        elif isinstance(self.model_tier, AgentUpdateModelTierType0):
-            model_tier = self.model_tier.value
         else:
             model_tier = self.model_tier
 
@@ -256,20 +253,12 @@ class AgentUpdate:
 
         model_profile_id = _parse_model_profile_id(d.pop("model_profile_id", UNSET))
 
-        def _parse_model_tier(data: object) -> Union[AgentUpdateModelTierType0, None, Unset]:
+        def _parse_model_tier(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
             if isinstance(data, Unset):
                 return data
-            try:
-                if not isinstance(data, str):
-                    raise TypeError()
-                model_tier_type_0 = AgentUpdateModelTierType0(data)
-
-                return model_tier_type_0
-            except:  # noqa: E722
-                pass
-            return cast(Union[AgentUpdateModelTierType0, None, Unset], data)
+            return cast(Union[None, Unset, str], data)
 
         model_tier = _parse_model_tier(d.pop("model_tier", UNSET))
 

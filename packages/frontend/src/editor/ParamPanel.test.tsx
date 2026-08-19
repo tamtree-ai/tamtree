@@ -311,7 +311,7 @@ describe('unified model picker (P10.18)', () => {
       { name: 'text', label: 'Text', type: 'string', required: true },
     ]);
     expect(await screen.findByRole('combobox', { name: 'Model' })).toBeInTheDocument();
-    expect(screen.queryByText('Smart routing')).not.toBeInTheDocument();
+    expect(screen.queryByText('Collections')).not.toBeInTheDocument();
   });
 
   it('leaves a lone model_tier param in the compact settings card', () => {

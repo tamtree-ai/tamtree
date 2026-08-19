@@ -108,6 +108,9 @@ class PricedResolver:
     ) -> dict[str, Any] | None:
         return None
 
+    async def resolve_builtin(self, workspace_id: str, builtin: str) -> dict[str, Any] | None:
+        return await self.resolve_profile(workspace_id, None)
+
     async def resolve_route(
         self,
         workspace_id: str,

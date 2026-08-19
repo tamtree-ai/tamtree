@@ -323,7 +323,7 @@ def _route_ctx(params: dict[str, Any]) -> FakeExecutionContext:
     return FakeExecutionContext(
         params={**params, "model_tier": "balanced"},
         model_profiles=profiles,
-        routing_rules={"balanced": ["cheap", "smart"]},
+        model_collections={"balanced": ["cheap", "smart"]},
     )
 
 
@@ -423,14 +423,14 @@ def _agent_ctx(
     inputs: dict[str, list[Item]] | None = None,
     skills: dict[str, dict[str, Any]] | None = None,
     profiles: dict[str, dict[str, Any]] | None = None,
-    routing_rules: dict[str, list[str]] | None = None,
+    model_collections: dict[str, list[str]] | None = None,
 ) -> FakeExecutionContext:
     profile = _fake_profile()
     return FakeExecutionContext(
         params={"agent_id": "a1", "prompt": "", "model_tier": "", **(params or {})},
         inputs=inputs,
         model_profiles=profiles or {profile["name"]: profile},
-        routing_rules=routing_rules or {},
+        model_collections=model_collections or {},
         agents={"a1": agent if agent is not None else _agent()},
         skills=skills or {},
     )
@@ -671,7 +671,7 @@ async def test_agent_step_step_tier_overrides_the_agents(monkeypatch: pytest.Mon
     rules = {"fast": ["cheap"], "deep": ["smart"]}
 
     # The agent's own tier routes the step when the param is blank...
-    ctx = _agent_ctx(agent=_agent(model_tier="fast"), profiles=profiles, routing_rules=rules)
+    ctx = _agent_ctx(agent=_agent(model_tier="fast"), profiles=profiles, model_collections=rules)
     outputs = await AgentStepNode().execute(ctx)
     assert outputs["main"][0].json_["model_profile"] == "cheap"
 
@@ -680,7 +680,7 @@ async def test_agent_step_step_tier_overrides_the_agents(monkeypatch: pytest.Mon
         {"model_tier": "deep"},
         agent=_agent(model_tier="fast"),
         profiles=profiles,
-        routing_rules=rules,
+        model_collections=rules,
     )
     outputs = await AgentStepNode().execute(ctx)
     assert outputs["main"][0].json_["model_profile"] == "smart"
@@ -700,7 +700,7 @@ async def test_agent_step_agent_profile_pin_beats_both_tiers(
             "cheap": _fake_profile("cheap", is_default=False),
             "smart": _fake_profile("smart", is_default=False),
         },
-        routing_rules={"fast": ["cheap"]},
+        model_collections={"fast": ["cheap"]},
     )
     outputs = await AgentStepNode().execute(ctx)
     assert outputs["main"][0].json_["model_profile"] == "smart"

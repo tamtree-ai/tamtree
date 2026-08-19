@@ -82,6 +82,11 @@ class ModelProfileCreate(BaseModel):
     aws_credential: dict[str, str] | None = None
     is_default: bool = False
     modality: str = Field(default="chat", pattern=_MODALITY_PATTERN)
+    #: Collections to join, appended to each one's tail. A new profile is never
+    #: made a collection's default by joining it — position 0 is a deliberate
+    #: choice made on the collection's own page, not a side effect of the order
+    #: profiles happened to be created in.
+    collection_ids: list[str] = Field(default_factory=list)
 
 
 class ModelProfileUpdate(BaseModel):
@@ -99,6 +104,11 @@ class ModelProfileUpdate(BaseModel):
     aws_credential: dict[str, str] | None = None
     is_default: bool | None = None
     modality: str | None = Field(default=None, pattern=_MODALITY_PATTERN)
+    #: Absent = leave membership alone. Present = the complete set: collections
+    #: not listed are left, listed ones joined at the tail. Position within a
+    #: collection the profile already belongs to is never disturbed — a save on
+    #: this form must not silently re-point a collection's default.
+    collection_ids: list[str] | None = None
 
 
 class ModelProfileOut(BaseModel):
@@ -113,6 +123,11 @@ class ModelProfileOut(BaseModel):
     has_credential: bool
     #: P5.1: what the profile is for — `chat` | `embedding` | `rerank`.
     modality: str
+    #: The model collections this profile belongs to. A flat set: which
+    #: collections, not where in them. Order — and therefore which model a
+    #: collection tries first (D2) — is writable only through
+    #: `PUT /api/model-collections/{id}/members`.
+    collection_ids: list[str]
     created_at: datetime
     updated_at: datetime
 
@@ -147,7 +162,7 @@ _PROFILE_SELECT = (
 )
 
 
-def _profile_out(row: Any) -> ModelProfileOut:
+def _profile_out(row: Any, collection_ids: list[str] | None = None) -> ModelProfileOut:
     return ModelProfileOut(
         id=str(row.id),
         name=row.name,
@@ -157,9 +172,145 @@ def _profile_out(row: Any) -> ModelProfileOut:
         is_default=row.is_default,
         has_credential=row.has_credential,
         modality=str(row.modality or "chat"),
+        collection_ids=collection_ids or [],
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
+
+
+async def _memberships(
+    conn: AsyncConnection, workspace_id: str, profile_ids: list[str]
+) -> dict[str, list[str]]:
+    """Which collections each profile belongs to, in one round trip.
+
+    Ordered by collection name so the chips render stably; the *position*
+    inside each collection is deliberately not returned, because this API
+    cannot set it (see `ModelProfileUpdate.collection_ids`).
+    """
+    if not profile_ids:
+        return {}
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT m.profile_id, m.collection_id FROM model_collection_members m"
+                " JOIN model_collections c ON c.id = m.collection_id"
+                " WHERE m.workspace_id = :ws"
+                " AND m.profile_id = ANY(CAST(:ids AS uuid[]))"
+                " ORDER BY c.name"
+            ),
+            {"ws": workspace_id, "ids": profile_ids},
+        )
+    ).all()
+    out: dict[str, list[str]] = {}
+    for row in rows:
+        out.setdefault(str(row.profile_id), []).append(str(row.collection_id))
+    return out
+
+
+async def _apply_memberships(
+    conn: AsyncConnection,
+    workspace_id: str,
+    profile_id: str,
+    modality: str,
+    collection_ids: list[str],
+) -> None:
+    """Make this profile's membership exactly `collection_ids`.
+
+    **Joins append to the tail; leaves renumber what remains.** A join must
+    never land at position 0 — that is the collection's default (D2) and a
+    decision made on the collection's own page, not a side effect of saving a
+    model. A leave must never leave a hole, least of all at the head: every
+    "the collection's default" lookup keys off position 0, so a gap there is a
+    collection that resolves to nothing while still listing members.
+
+    Collections the profile already belongs to are left completely alone,
+    position included, so a save on the model form cannot re-point a
+    collection's default.
+    """
+    for collection_id in collection_ids:
+        _check_uuid(collection_id, "collection id")
+    wanted = list(dict.fromkeys(collection_ids))
+
+    if wanted:
+        found = {
+            str(row.id): (str(row.modality or "chat"), row.name)
+            for row in (
+                await conn.execute(
+                    text(
+                        "SELECT id, modality, name FROM model_collections"
+                        " WHERE workspace_id = :ws AND id = ANY(CAST(:ids AS uuid[]))"
+                    ),
+                    {"ws": workspace_id, "ids": wanted},
+                )
+            ).all()
+        }
+        missing = [cid for cid in wanted if cid not in found]
+        if missing:
+            raise ApiError(404, "not_found", f"no such model collection(s): {', '.join(missing)}")
+        # Same rule `model_collections_api.set_members` enforces from the other
+        # side: a chat profile in the Embedding collection reproduces the exact
+        # bug model collections exist to fix.
+        mismatched = [name for cid, (kind, name) in found.items() if kind != modality]
+        if mismatched:
+            raise ApiError(
+                422,
+                "modality_mismatch",
+                f"this is a {modality} model — {', '.join(sorted(mismatched))}"
+                f" hold{'s' if len(mismatched) == 1 else ''} models of another kind.",
+            )
+
+    current = {
+        str(row.collection_id)
+        for row in (
+            await conn.execute(
+                text(
+                    "SELECT collection_id FROM model_collection_members"
+                    " WHERE workspace_id = :ws AND profile_id = :pid"
+                ),
+                {"ws": workspace_id, "pid": profile_id},
+            )
+        ).all()
+    }
+    for collection_id in [cid for cid in wanted if cid not in current]:
+        await conn.execute(
+            text(
+                "INSERT INTO model_collection_members"
+                " (collection_id, profile_id, workspace_id, position)"
+                " SELECT :cid, :pid, :ws,"
+                " COALESCE(MAX(position) + 1, 0) FROM model_collection_members"
+                " WHERE collection_id = :cid"
+            ),
+            {"cid": collection_id, "pid": profile_id, "ws": workspace_id},
+        )
+    for collection_id in sorted(current - set(wanted)):
+        await conn.execute(
+            text(
+                "DELETE FROM model_collection_members"
+                " WHERE collection_id = :cid AND profile_id = :pid AND workspace_id = :ws"
+            ),
+            {"cid": collection_id, "pid": profile_id, "ws": workspace_id},
+        )
+        # Close the gap the delete left. Dense by construction is what every
+        # "position 0 is the default" reader depends on.
+        await conn.execute(
+            text(
+                "UPDATE model_collection_members m SET position = ranked.rn - 1"
+                " FROM (SELECT profile_id,"
+                " row_number() OVER (ORDER BY position) AS rn"
+                " FROM model_collection_members WHERE collection_id = :cid) ranked"
+                " WHERE m.collection_id = :cid AND m.profile_id = ranked.profile_id"
+                " AND m.position <> ranked.rn - 1"
+            ),
+            {"cid": collection_id},
+        )
+    if wanted or current:
+        await conn.execute(
+            text(
+                "UPDATE model_collections SET updated_at = now()"
+                " WHERE workspace_id = :ws AND id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"ws": workspace_id, "ids": sorted(set(wanted) | current)},
+        )
 
 
 async def _fetch_profile(conn: AsyncConnection, workspace_id: str, profile_id: str) -> Any:
@@ -320,6 +471,24 @@ async def _drop_credential(
         )
 
 
+def _guard_chat_only_default(is_default: bool, modality: str) -> None:
+    """Only a chat model may be the workspace default.
+
+    The default is what every caller falls back to when it names no profile, and
+    it carries no modality of its own — so an embedding profile sitting there
+    means an embedding model answering chat calls, and (before the Embedding
+    collection existed) a chat model answering embedding ones. Callers that want
+    a non-chat model reach for a collection now; this keeps the one shared
+    fallback in the one shape it can safely be."""
+    if is_default and modality != "chat":
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only a chat model can be the workspace default."
+            " Put embedding and rerank models in a model collection instead.",
+        )
+
+
 async def _clear_default(conn: AsyncConnection, workspace_id: str) -> None:
     await conn.execute(
         text(
@@ -395,7 +564,8 @@ async def list_profiles(
         rows = (
             await conn.execute(text(f"{_PROFILE_SELECT} WHERE {where} ORDER BY p.name"), params)
         ).all()
-    return ModelProfilePage(items=[_profile_out(row) for row in rows])
+        memberships = await _memberships(conn, ctx.workspace_id, [str(row.id) for row in rows])
+    return ModelProfilePage(items=[_profile_out(row, memberships.get(str(row.id))) for row in rows])
 
 
 @models_router.post("", status_code=201)
@@ -408,6 +578,7 @@ async def create_profile(
         )
     _reject_aws_params(body.params)
     _validate_base_url(body.params)
+    _guard_chat_only_default(body.is_default, body.modality)
     profile_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _check_name_free(conn, ctx.workspace_id, body.name)
@@ -443,8 +614,12 @@ async def create_profile(
                 "modality": body.modality,
             },
         )
+        await _apply_memberships(
+            conn, ctx.workspace_id, profile_id, body.modality, body.collection_ids
+        )
         row = await _fetch_profile(conn, ctx.workspace_id, profile_id)
-    return _profile_out(row)
+        memberships = await _memberships(conn, ctx.workspace_id, [profile_id])
+    return _profile_out(row, memberships.get(profile_id))
 
 
 @models_router.put("/{profile_id}")
@@ -459,6 +634,13 @@ async def update_profile(
     _validate_base_url(body.params)
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_profile(conn, ctx.workspace_id, profile_id)
+        # Effective, not submitted: a body that flips only `is_default` still has
+        # to be judged against the modality already stored, and one that flips
+        # only `modality` against the default flag already stored.
+        _guard_chat_only_default(
+            current.is_default if body.is_default is None else body.is_default,
+            str(current.modality) if body.modality is None else body.modality,
+        )
         name = body.name if body.name is not None else current.name
         if body.name is not None:
             await _check_name_free(conn, ctx.workspace_id, body.name, exclude_id=profile_id)
@@ -504,8 +686,28 @@ async def update_profile(
                 "ws": ctx.workspace_id,
             },
         )
+        # Against the *effective* modality, not the submitted one — a request
+        # that flips only `modality` still has to be judged against the
+        # membership already stored, or a profile could be turned into an
+        # embedding model while sitting in a chat collection.
+        effective_modality = str(current.modality) if body.modality is None else body.modality
+        if body.collection_ids is not None:
+            await _apply_memberships(
+                conn, ctx.workspace_id, profile_id, effective_modality, body.collection_ids
+            )
+        elif body.modality is not None and body.modality != str(current.modality):
+            stale = await _memberships(conn, ctx.workspace_id, [profile_id])
+            if stale.get(profile_id):
+                raise ApiError(
+                    422,
+                    "modality_mismatch",
+                    "this model is in a collection of its current kind — remove it from"
+                    " its collections, or send the collections it should be in, before"
+                    " changing what the model is for.",
+                )
         row = await _fetch_profile(conn, ctx.workspace_id, profile_id)
-    return _profile_out(row)
+        memberships = await _memberships(conn, ctx.workspace_id, [profile_id])
+    return _profile_out(row, memberships.get(profile_id))
 
 
 @models_router.delete("/{profile_id}", status_code=204)

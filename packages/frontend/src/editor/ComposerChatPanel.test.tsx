@@ -32,7 +32,7 @@ function composed(): FlowDefinition {
 /** `/api/models` answers with `profiles`; the composer POST answers 202 unless
  *  `messageStatus` says otherwise (the panel's error paths are code-driven). */
 function stubApi(
-  profiles: unknown[] = [{ id: 'p1', name: 'Sonnet', is_default: true }],
+  profiles: unknown[] = [{ id: 'p1', name: 'Sonnet', is_default: true, modality: 'chat' }],
   messageStatus: { status: number; code?: string } = { status: 202 },
 ) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
@@ -59,6 +59,43 @@ function stubApi(
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
+      );
+    }
+    /* The Composer collection, headed by the first profile — the panel names
+       what it resolves to, so the picker's blank option is not a mystery. */
+    if (url.endsWith('/api/model-collections')) {
+      const head = profiles[0] as { id: string; name: string } | undefined;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: 'c-composer',
+                slug: 'composer',
+                name: 'Composer',
+                description: '',
+                builtin: 'composer',
+                modality: 'chat',
+                members: head
+                  ? [
+                      {
+                        profile_id: head.id,
+                        name: head.name,
+                        provider: 'anthropic',
+                        model: 'claude-sonnet-5',
+                        modality: 'chat',
+                        position: 0,
+                      },
+                    ]
+                  : [],
+                used_by_agents: 0,
+                created_at: '',
+                updated_at: '',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
       );
     }
     return Promise.resolve(new Response('{}', { status: 200 }));
@@ -430,7 +467,7 @@ describe('B3 — context chips', () => {
 });
 
 describe('ComposerChatPanel', () => {
-  it('posts the draft, the context and the default profile, then tails the turn', async () => {
+  it('posts the draft, the context and no pinned profile, then tails the turn', async () => {
     const fetchMock = stubApi();
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
@@ -446,7 +483,12 @@ describe('ComposerChatPanel', () => {
       // B3: the selection reaches the worker as a context chip, which is the
       // one the user can see and take off.
       context_node_ids: ['set_1'],
-      model_profile_id: 'p1',
+      /* Null, not the first profile in the list. That is what makes the server
+         consult the Composer collection (`_resolve_profile_name`) — the
+         workspace's stated answer to "which model composes". The panel used to
+         pin `items[0]` before a turn had run, so that collection could be
+         ordered on its own page and never once be reached from here. */
+      model_profile_id: null,
       messages: [],
     });
     expect(body.definition).toEqual(draft());
@@ -646,16 +688,17 @@ describe('ComposerChatPanel', () => {
     ).toBeDisabled();
   });
 
-  it('preselects the default profile and sends the one the user picks instead', async () => {
+  it('starts on the Composer collection and sends the profile the user picks instead', async () => {
     const fetchMock = stubApi([
-      { id: 'p1', name: 'Sonnet', is_default: true },
-      { id: 'p2', name: 'Haiku', is_default: false },
+      { id: 'p1', name: 'Sonnet', is_default: true, modality: 'chat' },
+      { id: 'p2', name: 'Haiku', is_default: false, modality: 'chat' },
     ]);
     vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
 
     mount();
     const select = (await screen.findByLabelText('Model')) as HTMLSelectElement;
-    expect(select.value).toBe('p1');
+    // Empty = "no pinned profile", which is the collection's turn to answer.
+    expect(select.value).toBe('');
 
     fireEvent.change(select, { target: { value: 'p2' } });
     await send();
@@ -665,8 +708,20 @@ describe('ComposerChatPanel', () => {
     expect(body.model_profile_id).toBe('p2');
   });
 
+  /* The collection is named on the control, with the model it currently
+     resolves to, so "which model composes" is answerable without leaving the
+     panel — and visibly changes when someone reorders that collection. */
+  it('names the model the Composer collection currently resolves to', async () => {
+    stubApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+
+    mount();
+    await screen.findByLabelText('Model');
+    expect(await screen.findByText('Composer collection · Sonnet')).toBeInTheDocument();
+  });
+
   it('names the budget gate rather than failing generically (402)', async () => {
-    stubApi([{ id: 'p1', name: 'Sonnet', is_default: true }], {
+    stubApi([{ id: 'p1', name: 'Sonnet', is_default: true, modality: 'chat' }], {
       status: 402,
       code: 'budget_exceeded',
     });

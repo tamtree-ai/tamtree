@@ -196,7 +196,9 @@ async def _reembed(deps: V1Deps, workspace_id: str, value: str) -> tuple[str | N
         from tamtree_server.modelresolver import PostgresModelResolver
 
         resolver = PostgresModelResolver(deps.db, deps.crypto)
-        profile = await resolver.resolve_profile(workspace_id, None)
+        # The Embedding collection's head, not the workspace default — the
+        # default is chat-only, and a chat model cannot serve `aembedding`.
+        profile = await resolver.resolve_builtin(workspace_id, "embedding")
         if profile is None:
             return None, ""
         vectors = (await embed_texts(profile, [value])).vectors

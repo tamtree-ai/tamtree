@@ -114,11 +114,11 @@ const LISTING_PAGES = [
   'src/pages/FlowsPage.tsx',
   'src/pages/KnowledgePage.tsx',
   'src/pages/MemoriesPage.tsx',
+  'src/pages/ModelCollectionsPage.tsx',
   'src/pages/ModelsPage.tsx',
   'src/pages/ObservabilityPage.tsx',
   'src/pages/PersonasPage.tsx',
   'src/pages/ProposalsPage.tsx',
-  'src/pages/RoutingPage.tsx',
   'src/pages/RunsPage.tsx',
   'src/pages/SkillsPage.tsx',
   'src/pages/TemplatesPage.tsx',
@@ -159,6 +159,11 @@ const EDITABLE_DETAIL_PAGES = [
   'src/pages/McpServerDetailPage.tsx',
   /* `/tools/servers/new` — the connect form, before the server exists. */
   'src/pages/McpServerNewPage.tsx',
+  'src/pages/ModelCollectionDetailPage.tsx',
+  /* `/model-collections/new` — the same form before the collection exists.
+     No `StickyActionBar` (nothing saved to be dirty against), same as
+     `/agents/new`. */
+  'src/pages/ModelCollectionNewPage.tsx',
   'src/pages/ModelDetailPage.tsx',
   /* `/models/new` — the same form before the profile exists. */
   'src/pages/ModelNewPage.tsx',

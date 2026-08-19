@@ -12,6 +12,7 @@
  */
 
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import { createModelProfile, type ModelProfile } from '../../lib/models';
@@ -81,6 +82,21 @@ export function NewModelProfileDrawer({
             : null
         }
       />
+      {/* No collections picker here on purpose: this drawer is the shortest
+          path to a working model, opened from the middle of configuring
+          something else, and "which collections should this be in" is a
+          question you have no context for yet.
+
+          Said before Create rather than in a toast after it, because the
+          consequence is easier to act on while you are still here — and
+          because the toast would have to be plumbed through three callers who
+          each own their own aftermath. */}
+      <p className="mt-4 text-sm text-ink-3">
+        Models made here join no collection.{' '}
+        <Link to="/model-collections" className="font-semibold text-brand hover:underline">
+          Add it to one later →
+        </Link>
+      </p>
     </SlidePanel>
   );
 }

@@ -39,7 +39,7 @@ describe('deriveChangeSummary', () => {
       deriveChangeSummary(makeSummary({ version: 2, memory_mode: 'summary' }), previous),
     ).toBe('memory changed');
     expect(deriveChangeSummary(makeSummary({ version: 2, model_tier: 'fast' }), previous)).toBe(
-      'routing tier changed',
+      'model collection changed',
     );
     expect(deriveChangeSummary(makeSummary({ version: 2, tool_count: 1 }), previous)).toBe(
       'tools changed',

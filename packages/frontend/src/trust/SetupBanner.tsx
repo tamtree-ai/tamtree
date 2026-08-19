@@ -10,7 +10,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
+import { Button } from '../components/ui';
+import { ProfileSelect } from '../components/models/ProfileSelect';
 import { getJudgeProfile, putJudgeProfile } from '../lib/guardrails';
 import { listModelProfiles } from '../lib/models';
 
@@ -68,18 +69,16 @@ export function SetupBanner() {
             Add a model profile →
           </Link>
         ) : choosing ? (
-          <Select onValueChange={(name) => save.mutate(name)} disabled={save.isPending}>
-            <SelectTrigger aria-label="Choose a judge model" className="w-[200px]">
-              <SelectValue placeholder="Choose a model" />
-            </SelectTrigger>
-            <SelectContent>
-              {profiles.map((profile) => (
-                <SelectItem key={profile.id} value={profile.name}>
-                  {profile.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ProfileSelect
+            value=""
+            onChange={(name) => save.mutate(name)}
+            profiles={models.data?.items}
+            modality="chat"
+            ariaLabel="Choose a judge model"
+            placeholder="Choose a model"
+            className="w-[200px]"
+            disabled={save.isPending}
+          />
         ) : (
           <>
             {defaultProfile && (

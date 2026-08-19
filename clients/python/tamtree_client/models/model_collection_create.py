@@ -1,64 +1,67 @@
-import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar, Union
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
-from dateutil.parser import isoparse
 
-T = TypeVar("T", bound="RoutingRuleOut")
+from ..types import UNSET, Unset
+
+T = TypeVar("T", bound="ModelCollectionCreate")
 
 
 @_attrs_define
-class RoutingRuleOut:
-    """
+class ModelCollectionCreate:
+    """No `slug`: it is derived from `name` and then frozen (D6).
+
     Attributes:
-        profile_names (list[str]):
-        tier (str):
-        updated_at (datetime.datetime):
+        name (str):
+        description (Union[Unset, str]):  Default: ''.
+        modality (Union[Unset, str]):  Default: 'chat'.
     """
 
-    profile_names: list[str]
-    tier: str
-    updated_at: datetime.datetime
+    name: str
+    description: Union[Unset, str] = ""
+    modality: Union[Unset, str] = "chat"
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        profile_names = self.profile_names
+        name = self.name
 
-        tier = self.tier
+        description = self.description
 
-        updated_at = self.updated_at.isoformat()
+        modality = self.modality
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "profile_names": profile_names,
-                "tier": tier,
-                "updated_at": updated_at,
+                "name": name,
             }
         )
+        if description is not UNSET:
+            field_dict["description"] = description
+        if modality is not UNSET:
+            field_dict["modality"] = modality
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
-        profile_names = cast(list[str], d.pop("profile_names"))
+        name = d.pop("name")
 
-        tier = d.pop("tier")
+        description = d.pop("description", UNSET)
 
-        updated_at = isoparse(d.pop("updated_at"))
+        modality = d.pop("modality", UNSET)
 
-        routing_rule_out = cls(
-            profile_names=profile_names,
-            tier=tier,
-            updated_at=updated_at,
+        model_collection_create = cls(
+            name=name,
+            description=description,
+            modality=modality,
         )
 
-        routing_rule_out.additional_properties = d
-        return routing_rule_out
+        model_collection_create.additional_properties = d
+        return model_collection_create
 
     @property
     def additional_keys(self) -> list[str]:

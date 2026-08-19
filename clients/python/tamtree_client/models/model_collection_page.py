@@ -1,30 +1,37 @@
 from collections.abc import Mapping
-from typing import Any, TypeVar, cast
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
-T = TypeVar("T", bound="RoutingRuleUpsert")
+if TYPE_CHECKING:
+    from ..models.model_collection_out import ModelCollectionOut
+
+
+T = TypeVar("T", bound="ModelCollectionPage")
 
 
 @_attrs_define
-class RoutingRuleUpsert:
+class ModelCollectionPage:
     """
     Attributes:
-        profile_names (list[str]):
+        items (list['ModelCollectionOut']):
     """
 
-    profile_names: list[str]
+    items: list["ModelCollectionOut"]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        profile_names = self.profile_names
+        items = []
+        for items_item_data in self.items:
+            items_item = items_item_data.to_dict()
+            items.append(items_item)
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "profile_names": profile_names,
+                "items": items,
             }
         )
 
@@ -32,15 +39,22 @@ class RoutingRuleUpsert:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        d = dict(src_dict)
-        profile_names = cast(list[str], d.pop("profile_names"))
+        from ..models.model_collection_out import ModelCollectionOut
 
-        routing_rule_upsert = cls(
-            profile_names=profile_names,
+        d = dict(src_dict)
+        items = []
+        _items = d.pop("items")
+        for items_item_data in _items:
+            items_item = ModelCollectionOut.from_dict(items_item_data)
+
+            items.append(items_item)
+
+        model_collection_page = cls(
+            items=items,
         )
 
-        routing_rule_upsert.additional_properties = d
-        return routing_rule_upsert
+        model_collection_page.additional_properties = d
+        return model_collection_page
 
     @property
     def additional_keys(self) -> list[str]:

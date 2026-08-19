@@ -1,47 +1,68 @@
 /**
- * ModelPickerControl — P10.18: one grouped picker for the AI steps'
- * `model_profile` + `model_tier` param pair, replacing the free-text profile
- * box and the separate tier dropdown (plan:
- * ../multiagent/changes/model-data-ux/01-phase1-unified-model-picker.md).
+ * ModelPickerControl — the AI steps' `model_profile` + `model_tier` param pair
+ * (P10.18), as one grouped picker rather than a free-text profile box beside a
+ * separate tier dropdown.
  *
  * Contract (mirrors `_resolve_route`, packages/ai/tamtree_ai/nodes.py): a
  * selection writes exactly one of the two params and clears the other —
- * a profile pins, a tier routes, both blank is the workspace default. A tier
- * with no routing rule stays selectable because the server falls back to the
- * workspace default (`modelresolver.resolve_route`); the item says so. An
+ * a profile pins, a collection routes, both blank is the workspace default. An
  * `{{ }}` value renders as a raw expression input (the ƒx escape), never lost.
+ *
+ * **This file is now an adapter, not a picker.** The list, the disable rules
+ * and the group order live in `lib/model-choices.ts`; the rendering lives in
+ * `components/models/ModelChoiceSelect`, shared with the agent form. What is
+ * left here is the part that is genuinely about *flow node params*: the
+ * name-keyed encoding, the two-call write, and the plain-text fallback for a
+ * failed profile fetch.
  */
 
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { ModelChip, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '../components/ui';
+import { ModelChoiceSelect } from '../components/models/ModelChoiceSelect';
 import { cn } from '../lib/utils';
-import { listModelProfiles } from '../lib/models';
-import { listRoutingRules, MODEL_TIER_HINT, MODEL_TIER_LABEL, MODEL_TIERS } from '../lib/routing';
+import { listModelProfiles, type Modality } from '../lib/models';
+import {
+  FX_VALUE,
+  choiceToNodeParams,
+  decodeChoice,
+  nodeParamsToChoice,
+} from '../lib/model-choices';
 import { CONTROL_CLASS } from './controls';
 
 export interface ModelPickerControlProps {
   profileValue: unknown;
   tierValue: unknown;
   /** The manifest also declares `model_tier` (LLM Chat/Classify/Extract);
-   *  Embed has only `model_profile` and gets no Smart-routing group. */
+   *  Embed has only `model_profile` and gets no Collections group. */
   hasTier: boolean;
   onChange: (name: 'model_profile' | 'model_tier', value: string) => void;
+  /** Defaults to `hasTier`: a step that cannot store a collection slug must not
+   *  be offered one. */
+  allowCollections?: boolean;
+  allowExpression?: boolean;
+  /** Filters the profile list. Left open by default — a step's list has never
+   *  been modality-filtered and narrowing it would drop a profile a live step
+   *  is pinned to. */
+  modality?: Modality;
 }
-
-const DEFAULT_VALUE = 'default';
-const FX_VALUE = 'fx';
 
 function asText(value: unknown): string {
   if (value == null) return '';
   return typeof value === 'string' ? value : String(value);
 }
 
-/** The write contract (invariant I4): every selection writes exactly one of
- *  the pair and clears the other; `model_tier` is only ever touched when the
- *  manifest declares it. Returns true when the ƒx escape was chosen. */
+/**
+ * The write contract (invariant I4): every selection writes exactly one of the
+ * pair and clears the other; `model_tier` is only ever touched when the
+ * manifest declares it. Returns true when the ƒx escape was chosen.
+ *
+ * **ƒx is the one asymmetric case and always was:** picking it clears the tier
+ * and *keeps* whatever `model_profile` held, because the expression input is
+ * about to be seeded with it. Clearing it here would blank the box the user
+ * opened it to edit.
+ */
 export function applySelection(
   value: string,
   hasTier: boolean,
@@ -51,18 +72,9 @@ export function applySelection(
     if (hasTier) onChange('model_tier', '');
     return true;
   }
-  if (value.startsWith('profile:')) {
-    onChange('model_profile', value.slice('profile:'.length));
-    if (hasTier) onChange('model_tier', '');
-    return false;
-  }
-  if (value.startsWith('tier:')) {
-    onChange('model_tier', value.slice('tier:'.length));
-    onChange('model_profile', '');
-    return false;
-  }
-  onChange('model_profile', '');
-  if (hasTier) onChange('model_tier', '');
+  const params = choiceToNodeParams(decodeChoice(value));
+  onChange('model_profile', params.model_profile);
+  if (hasTier) onChange('model_tier', params.model_tier);
   return false;
 }
 
@@ -71,24 +83,43 @@ export function ModelPickerControl({
   tierValue,
   hasTier,
   onChange,
+  allowCollections = hasTier,
+  allowExpression = true,
+  modality,
 }: ModelPickerControlProps) {
+  /* The same query `ModelChoiceSelect` runs — react-query dedupes it to one
+     request. Read here because two of this component's states are decided
+     before the shared control renders at all. */
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
-  const rules = useQuery({
-    queryKey: ['routing-rules'],
-    queryFn: listRoutingRules,
-    enabled: hasTier,
-  });
   const [fxMode, setFxMode] = useState(false);
 
   const profileText = asText(profileValue);
   const tierText = asText(tierValue);
-  const items = profiles.data?.items ?? [];
-  const configuredTiers = new Set((rules.data?.items ?? []).map((rule) => rule.tier));
-  const defaultProfile = items.find((profile) => profile.is_default);
+  const choice = nodeParamsToChoice({
+    model_profile: profileText,
+    model_tier: hasTier ? tierText : '',
+  });
 
-  /* The ƒx escape: an expression is edited raw. Derived, so an expression
-     arriving from outside (undo, another session) always lands here. */
-  if (fxMode || profileText.includes('{{')) {
+  /* A profile fetch failure must not block editing: fall back to the plain text
+     input the field had before P10.18. Only these params can do this — the box
+     writes a raw string, which is exactly what a node param stores and exactly
+     what an id-keyed form could not. */
+  if (profiles.isError) {
+    return (
+      <input
+        className={cn(CONTROL_CLASS, 'font-mono text-sm')}
+        aria-label="Model"
+        spellCheck={false}
+        value={profileText}
+        onChange={(event) => onChange('model_profile', event.target.value)}
+      />
+    );
+  }
+
+  /* Expression mode is entered here rather than left to the shared control, so
+     the two `onChange` calls it implies go through `applySelection` — the one
+     function the write contract is asserted against. */
+  if (fxMode || choice.kind === 'expression') {
     return (
       <div className="flex flex-col gap-1.5">
         <input
@@ -114,102 +145,38 @@ export function ModelPickerControl({
     );
   }
 
-  /* A profile fetch failure must not block editing: fall back to the plain
-     text input the field had before P10.18. */
-  if (profiles.isError) {
-    return (
-      <input
-        className={cn(CONTROL_CLASS, 'font-mono text-sm')}
-        aria-label="Model"
-        spellCheck={false}
-        value={profileText}
-        onChange={(event) => onChange('model_profile', event.target.value)}
-      />
-    );
-  }
-
-  const knownProfile = items.some((profile) => profile.name === profileText);
-  const unknownProfile = profileText !== '' && !knownProfile;
-  const selected = profileText
-    ? `profile:${profileText}`
-    : hasTier && tierText
-      ? `tier:${tierText}`
-      : DEFAULT_VALUE;
-
-  function onValueChange(value: string) {
-    if (applySelection(value, hasTier, onChange)) setFxMode(true);
-  }
-
   return (
-    <div className="flex flex-col gap-1.5">
-      <Select value={selected} onValueChange={onValueChange} disabled={profiles.isLoading}>
-        <SelectTrigger
-          aria-label="Model"
-          className={cn(unknownProfile && 'text-danger-ink')}
-        >
-          <SelectValue placeholder={profiles.isLoading ? 'Loading models…' : 'Choose a model'} />
-        </SelectTrigger>
-        <SelectContent>
-          {hasTier && (
-            <>
-              <SelectGroup>
-                <SelectLabel>Smart routing</SelectLabel>
-                {MODEL_TIERS.map((tier) => (
-                  <SelectItem
-                    key={tier}
-                    value={`tier:${tier}`}
-                    hint={
-                      configuredTiers.has(tier)
-                        ? MODEL_TIER_HINT[tier]
-                        : 'no rule — uses the workspace default'
-                    }
-                  >
-                    {MODEL_TIER_LABEL[tier]}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-              <SelectSeparator />
-            </>
-          )}
-          <SelectGroup>
-            <SelectLabel>Your models</SelectLabel>
-            <SelectItem
-              value={DEFAULT_VALUE}
-              hint={defaultProfile ? defaultProfile.model : 'none set'}
-            >
-              Workspace default
-            </SelectItem>
-            {items.map((profile) => (
-              <SelectItem key={profile.id} value={`profile:${profile.name}`}>
-                <ModelChip provider={profile.provider} model={profile.name} />
-              </SelectItem>
-            ))}
-            {unknownProfile && (
-              <SelectItem
-                value={`profile:${profileText}`}
-                className="text-danger-ink"
-                hint="unknown — pick another"
-              >
-                {profileText}
-              </SelectItem>
-            )}
-          </SelectGroup>
-          <SelectSeparator />
-          <SelectItem value={FX_VALUE} className="font-mono text-sm text-ink-2">
-            ƒx Choose model from step data…
-          </SelectItem>
-        </SelectContent>
-      </Select>
-      {unknownProfile && (
-        <p className="text-sm text-danger-ink">Unknown model profile — pick another.</p>
-      )}
-      {!profiles.isLoading && items.length === 0 && (
-        <p className="text-sm text-ink-3">
-          <Link to="/models" className="font-semibold text-brand hover:underline">
-            Add a model profile →
-          </Link>
-        </p>
-      )}
-    </div>
+    <ModelChoiceSelect
+      value={choice}
+      onChange={(next) => {
+        if (applySelection(encodeForWrite(next), hasTier, onChange)) setFxMode(true);
+      }}
+      allowCollections={allowCollections}
+      allowExpression={allowExpression}
+      modality={modality}
+      ariaLabel="Model"
+      placeholder="Choose a model"
+      footer={
+        /* The one state the picker cannot help with: the answer is on another
+           page. */
+        !profiles.isLoading && (profiles.data?.items.length ?? 0) === 0 ? (
+          <p className="text-sm text-ink-3">
+            <Link to="/models" className="font-semibold text-brand hover:underline">
+              Add a model profile →
+            </Link>
+          </p>
+        ) : null
+      }
+    />
   );
+}
+
+/** Back to the value string `applySelection` takes, so every write in this file
+ *  goes through the one function invariant I4 is asserted against. */
+function encodeForWrite(choice: ReturnType<typeof nodeParamsToChoice>): string {
+  if (choice.kind === 'expression') return FX_VALUE;
+  const params = choiceToNodeParams(choice);
+  if (params.model_profile) return `profile:${params.model_profile}`;
+  if (params.model_tier) return `collection:${params.model_tier}`;
+  return 'default';
 }

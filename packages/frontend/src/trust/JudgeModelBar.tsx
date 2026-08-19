@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Pencil } from 'lucide-react';
 
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
+import { ProfileSelect } from '../components/models/ProfileSelect';
 import { getJudgeProfile, putJudgeProfile } from '../lib/guardrails';
 import { providerLabel } from '../lib/model-providers';
 import { listModelProfiles } from '../lib/models';
@@ -46,18 +46,21 @@ export function JudgeModelBar() {
     <div className="flex items-center gap-1.5 text-sm text-ink-2">
       {editing ? (
         <>
-          <Select onValueChange={(name) => save.mutate(name)} disabled={save.isPending}>
-            <SelectTrigger aria-label="Choose a reviewer model" className="w-[220px]">
-              <SelectValue placeholder={profileName ?? 'Choose a model'} />
-            </SelectTrigger>
-            <SelectContent>
-              {(models.data?.items ?? []).map((item) => (
-                <SelectItem key={item.id} value={item.name}>
-                  {item.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          {/* Chat only. This list was every modality, so an embedding profile
+              was offered as a model to review replies with — it cannot do that,
+              and the failure lands at the provider as an error nobody can act
+              on. No collections: `putJudgeProfile` stores a name that resolves
+              through `resolve_profile`, which cannot hold a slug. */}
+          <ProfileSelect
+            value={profileName ?? ''}
+            onChange={(name) => save.mutate(name)}
+            profiles={models.data?.items}
+            modality="chat"
+            ariaLabel="Choose a reviewer model"
+            placeholder={profileName ?? 'Choose a model'}
+            className="w-[220px]"
+            disabled={save.isPending}
+          />
           <button
             type="button"
             className="text-sm text-ink-3 hover:text-ink"

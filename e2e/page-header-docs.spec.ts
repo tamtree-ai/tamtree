@@ -22,7 +22,7 @@ const PAGES = [
   { path: '/tools', title: 'Tools & MCP', slug: 'extend/mcp' },
   { path: '/extensions', title: 'Extensions', slug: 'package' },
   { path: '/models', title: 'Models', slug: 'self-hosting' },
-  { path: '/routing', title: 'Routing', slug: 'self-hosting' },
+  { path: '/model-collections', title: 'Model collections', slug: 'self-hosting' },
   { path: '/skills', title: 'Skills', slug: 'skills' },
   { path: '/personas', title: 'Personas', slug: 'agents' },
   { path: '/trust', title: 'Trust', slug: 'two-loops' },

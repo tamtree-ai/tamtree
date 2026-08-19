@@ -46,6 +46,7 @@ import {
 } from '../lib/evals';
 import { listFlows, listGates, removeGate, upsertGate, type StudioFlow } from '../lib/flows';
 import { formatTimestamp } from '../lib/format';
+import { ProfileSelect } from '../components/models/ProfileSelect';
 import { listModelProfiles } from '../lib/models';
 import { NewCaseDialog } from './NewCaseDialog';
 
@@ -644,8 +645,6 @@ function GradingSection({ suite }: { suite: EvalSuite }) {
     onError: () => toast('Couldn’t change the grading model.', 'error'),
   });
 
-  const WORKSPACE_DEFAULT = '__default__';
-
   return (
     <Section
       density="page"
@@ -660,24 +659,17 @@ function GradingSection({ suite }: { suite: EvalSuite }) {
           hint="Only “judged” rules use it — “must say” and “must not say” are plain text matches."
         >
           {(field) => (
-            <Select
-              value={suite.judge_profile_name ?? WORKSPACE_DEFAULT}
-              onValueChange={(value) =>
-                patch.mutate(value === WORKSPACE_DEFAULT ? null : value)
-              }
-            >
-              <SelectTrigger id={field.id}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={WORKSPACE_DEFAULT}>Workspace default</SelectItem>
-                {(profiles.data?.items ?? []).map((profile) => (
-                  <SelectItem key={profile.name} value={profile.name}>
-                    {profile.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            /* Chat only, and no collections: `judge_profile_name` is checked
+               against `model_profiles` on save (`_require_profile`), so a slug
+               here would be an option that answers 422. */
+            <ProfileSelect
+              id={field.id}
+              value={suite.judge_profile_name ?? ''}
+              onChange={(value) => patch.mutate(value === '' ? null : value)}
+              profiles={profiles.data?.items}
+              modality="chat"
+              empty={{ label: 'Workspace default', isWorkspaceDefault: true }}
+            />
           )}
         </Field>
         {suite.case_count > 0 && (

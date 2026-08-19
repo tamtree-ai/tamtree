@@ -48,7 +48,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Copy, Download, GitBranch } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button } from '../../ui';
+import { Button, Tooltip } from '../../ui';
 import { downloadJson, fileSlug } from '../../../lib/download';
 import { getNodeOutput } from '../../../lib/flows';
 import { parseStepFailure } from '../../../lib/run-errors';
@@ -396,18 +396,25 @@ function DetailHeader({
         {onBack && (
           /* First in the row, where a back arrow is on every phone screen
              anyone has used — and before the tile, so it is not read as
-             something to do with the step's type. */
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Back to all steps"
-            className={cn(
-              'grid h-7 w-7 shrink-0 place-items-center rounded-btn text-ink-2 hover:bg-surface-2 hover:text-ink',
-              backClassName,
-            )}
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden />
-          </button>
+             something to do with the step's type.
+
+             Icon-only, so it wears a tooltip like every other icon-only action
+             (`ui/tooltip.tsx`). The `aria-label` stays: the tooltip is the
+             sighted reader's label and the two are the same words, which is the
+             convention's shape everywhere else it is applied. */
+          <Tooltip content="Back to all steps">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back to all steps"
+              className={cn(
+                'grid h-7 w-7 shrink-0 place-items-center rounded-btn text-ink-2 hover:bg-surface-2 hover:text-ink',
+                backClassName,
+              )}
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden />
+            </button>
+          </Tooltip>
         )}
         <RunNodeTile node={node} manifestOf={manifestOf} />
         <div className="min-w-0 flex-1">

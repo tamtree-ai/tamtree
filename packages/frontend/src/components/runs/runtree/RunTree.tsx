@@ -315,7 +315,17 @@ export function RunTree({
         aria-label="Execution tree"
         className="min-h-0 flex-1 overflow-auto py-1"
       >
-        {rows.length === 0 && (
+        {/*
+          * **One row is the empty state here, not zero rows.** `visibleRows`
+          * always draws the run root — a filter that can blank the tree
+          * entirely reads as a broken tree — so `rows.length === 0` happens
+          * only where there is no tree at all. Testing for it was the whole
+          * condition until a browser showed what that means: turn on
+          * *Problems only* over a run that failed nowhere and the five steps
+          * vanish under a root row, with nothing on screen saying why. Both
+          * sentences below were unreachable code.
+          */}
+        {rows.length <= 1 && (
           <p className="px-3 py-2 text-sm text-ink-3">
             {query.trim()
               ? `No step matches “${query.trim()}”.`

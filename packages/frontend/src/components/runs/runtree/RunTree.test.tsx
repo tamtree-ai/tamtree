@@ -276,10 +276,26 @@ describe('RunTree — finding things in a long run (§4.9)', () => {
     expect(onQueryChange).toHaveBeenCalledWith('enr');
   });
 
-  it('says what found nothing, rather than that the run has no steps', () => {
-    mount({ searchable: true, query: 'nothing', rows: [] });
+  it('says what found nothing — under the root row, which never goes away', () => {
+    /* The browser's finding: `visibleRows` always draws the run root, so a
+       filter matching nothing leaves **one** row, never zero. Keyed on zero,
+       both of these sentences were unreachable — *Problems only* over a run
+       that failed nowhere emptied the tree in silence. Built from the real
+       walk rather than a hand-made `rows: []`, so the test cannot pass over a
+       state the app never reaches. */
+    mount({
+      searchable: true,
+      query: 'nothing',
+      rows: visibleRows(TREE, { overrides: {}, query: 'nothing' }),
+    });
     expect(screen.getByText('No step matches “nothing”.')).toBeInTheDocument();
-    mount({ errorsOnly: true, rows: [] });
+
+    const noFailures: RunNode = node('', {
+      kind: 'run',
+      label: 'Run #a1',
+      children: [node('fetch')],
+    });
+    mount({ errorsOnly: true, rows: visibleRows(noFailures, { overrides: {}, errorsOnly: true }) });
     expect(screen.getByText('Nothing failed in this run.')).toBeInTheDocument();
   });
 

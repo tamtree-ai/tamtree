@@ -721,12 +721,18 @@ class LoopNode:
                 "default": "fail",
                 "options": [
                     {"value": "fail", "label": "Fail the run"},
-                    {"value": "continue", "label": "Carry on with the last output"},
+                    {"value": "continue", "label": "Carry on with what fits"},
                 ],
-                "display_options": {"show": {"mode": ["while"]}},
+                # Shown for both modes. It used to be gated on `while`, which
+                # left `for_each` with no policy at all — so a list longer than
+                # the cap was silently cut short and the run went green. Both
+                # modes now answer the same question; only the reason differs.
                 "description": (
-                    "Fail says the condition never came true and that is a defect; "
-                    'carry on is the deliberate "at most N rounds" pattern.'
+                    "Once per batch: fail if the list needs more passes than the cap allows — "
+                    "checked before the first pass, so nothing is half-processed; carry on is "
+                    'the deliberate "just the first N" pattern. While a condition holds: fail '
+                    "says the condition never came true and that is a defect; carry on is the "
+                    'deliberate "at most N rounds" pattern.'
                 ),
             },
             {

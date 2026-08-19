@@ -1141,10 +1141,44 @@ class PipelineWorkflow:
             except ActivityError as error:
                 return RunOutput(run_id=inp.run_id, status="failed", error=_error_message(error))
             if stage.error is not None:
+                if (
+                    stage.contract_violation
+                    and node.loop_mode == "for_each"
+                    and node.loop_on_item_error == "skip"
+                ):
+                    # Bad data, not a broken flow: an author who asked for
+                    # failing items to be skipped meant this too. Before, one
+                    # row that missed the body's input schema ended the whole
+                    # run — the `skip` they chose never got a say.
+                    failures.append(LoopFailure(iteration=iteration, error=stage.error))
+                    iteration += 1
+                    continue
                 return RunOutput(run_id=inp.run_id, status="failed", error=stage.error)
             if stage.exhausted:  # for_each: the input items ran out — a clean stop
                 capped = False
                 break
+            if iteration == 0 and stage.total_items is not None:
+                # D2: refuse a list this loop cannot finish, before it starts.
+                # `for_each` used to stop at `max_iterations` and report success,
+                # so a 240-item list quietly became a 25-item one. Counting up
+                # front costs nothing (the staging activity had already loaded
+                # the list to slice it) and turns silent truncation into a
+                # refusal with nothing half-run.
+                passes_needed = -(-stage.total_items // max(1, node.loop_batch_size))
+                if (
+                    passes_needed > node.loop_max_iterations
+                    and node.loop_on_max_iterations == "fail"
+                ):
+                    return RunOutput(
+                        run_id=inp.run_id,
+                        status="failed",
+                        error=(
+                            f"loop node {node.id!r} was given {stage.total_items} items, which"
+                            f" needs {passes_needed} passes, but only {node.loop_max_iterations}"
+                            " are allowed — raise Maximum passes, increase Items per pass, or set"
+                            ' "When the cap is reached" to carry on with what fits'
+                        ),
+                    )
             prefix = f"{inp.step_prefix}{node.id}:{iteration}."
             try:
                 child = await workflow.execute_child_workflow(
@@ -1176,6 +1210,22 @@ class PipelineWorkflow:
                     )
                     iteration += 1
                     continue
+                # Finalize before failing: the passes that already succeeded
+                # are real work, and returning here used to throw their output
+                # away so that "item 50 of 100 failed" left no trace of the 49.
+                # The run still fails — the operator can now see how far it got.
+                await workflow.execute_activity_method(
+                    PipelineActivities.finalize_loop_output,
+                    FinalizeLoopOutputInput(
+                        run=inp,
+                        node_id=node.id,
+                        mode=node.loop_mode,
+                        iterations=iteration,
+                        failures=failures,
+                    ),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
                 return RunOutput(
                     run_id=inp.run_id, status="failed", error=child.error or "loop pass failed"
                 )

@@ -440,6 +440,129 @@ async def test_a_failed_pass_stops_the_run_by_default(client: Client) -> None:
     assert "p" not in ProbeNode.received
 
 
+async def test_for_each_refuses_a_list_it_cannot_finish_before_any_pass_runs(
+    client: Client,
+) -> None:
+    """The data-loss edge: a list longer than the cap used to be cut short silently.
+
+    Ten items at one per pass needs ten passes; three are allowed. Before, the
+    loop ran three, dropped the other seven and reported **succeeded** — a green
+    run over a third of the work. The count is known before pass 0 (the staging
+    activity loads the list to slice it), so this is a refusal with nothing
+    half-run, not a failure discovered a third of the way in.
+    """
+    SourceNode.count = 10
+    runs = RecordingRunStore()
+    with pytest.raises(WorkflowFailureError) as excinfo:
+        await _run(
+            client,
+            {
+                ("flow-parent", 1): _parent_flow(params={"max_iterations": 3}),
+                ("flow-body", 1): _body_flow(),
+            },
+            run_id="run-fecap",
+            runs=runs,
+        )
+    message = str(excinfo.value.cause)
+    assert "'lp'" in message
+    assert "10 items" in message and "10 passes" in message and "only 3" in message
+    # The whole point: it refused *before* doing a third of the work.
+    assert not any(record.node_id.startswith("lp:") for record in runs.steps)
+
+
+async def test_for_each_can_deliberately_process_just_the_first_passes(client: Client) -> None:
+    """`continue` keeps the old truncating behaviour — now as an opt-in.
+
+    Same ten-item list and three-pass cap as above. Saying so explicitly is a
+    legitimate "just the first few" pattern; the defect was only ever that it
+    was the unannounced default.
+    """
+    SourceNode.count = 10
+    output, runs, _ = await _run(
+        client,
+        {
+            ("flow-parent", 1): _parent_flow(
+                params={"max_iterations": 3, "on_max_iterations": "continue"}
+            ),
+            ("flow-body", 1): _body_flow(),
+        },
+        run_id="run-fecont",
+    )
+    assert output.status == "succeeded"
+    assert _passes(runs) == ["lp:0", "lp:1", "lp:2"]
+    assert [item.json_["n"] for item in ProbeNode.received["p"]] == [0, 2, 4]
+
+
+async def test_a_contract_violation_can_be_skipped_like_any_other_bad_item(
+    client: Client,
+) -> None:
+    """A malformed item is bad data, and `skip` is what an author says about it.
+
+    The batch never matches the body's `input_schema`, so no child starts — but
+    under `skip` that now bounces to the `failed` port per pass instead of
+    ending the run, which is what one bad row in a thousand deserves. The
+    default (`stop`) still fails, pinned by
+    `test_a_contract_violation_fails_without_starting_a_child` above.
+    """
+    schema = {
+        "type": "object",
+        "required": ["missing"],
+        "properties": {"missing": {"type": "string"}},
+    }
+    runs = RecordingRunStore()
+    output, _, store = await _run(
+        client,
+        {
+            ("flow-parent", 1): _parent_flow(params={"on_item_error": "skip"}, failed_probe=True),
+            ("flow-body", 1): _body_flow(schema=schema),
+        },
+        run_id="run-lpvs",
+        runs=runs,
+    )
+    assert output.status == "succeeded"
+    # Every pass was refused, so nothing reached "main" and no child ever ran.
+    assert "p" not in ProbeNode.received
+    assert not any(record.node_id.startswith("lp:") for record in runs.steps)
+    # All five land on `failed`, each naming its pass and its offending items.
+    failed = ProbeNode.received["f"]
+    assert [item.json_["iteration"] for item in failed] == [0, 1, 2, 3, 4]
+    assert all("expected input" in item.json_["error"] for item in failed)
+    doc = await store.get_json(step_output_key("ws-1", "run-lpvs", "lp"))
+    assert doc is not None and len(doc["failed"]) == 5
+
+
+async def test_a_stopped_loop_keeps_the_passes_that_already_succeeded(client: Client) -> None:
+    """Item 3 of 5 fails under `stop`: the run fails, the first two survive.
+
+    Returning straight out used to skip `finalize_loop_output` entirely, so the
+    work that *had* completed left no output doc at all — "it failed" with no
+    answer to "how far did it get?". The run still fails; the difference is that
+    the operator can now see two passes finished and which one broke.
+    """
+    ExplodeNode.fail_on = {2}
+    runs = RecordingRunStore()
+    store = InMemoryObjectStore()
+    with pytest.raises(WorkflowFailureError) as excinfo:
+        await _run(
+            client,
+            {
+                ("flow-parent", 1): _parent_flow(),
+                ("flow-body", 1): _body_flow(worker="test.explode"),
+            },
+            run_id="run-fepartial",
+            runs=runs,
+            store=store,
+        )
+    assert "poison" in str(excinfo.value.cause)
+    assert runs.transitions[-1] == "failed"
+    # Downstream still never runs — a failed step does not emit.
+    assert "p" not in ProbeNode.received
+    # But the two completed passes are on the loop's output doc.
+    doc = await store.get_json(step_output_key("ws-1", "run-fepartial", "lp"))
+    assert doc is not None
+    assert [raw["json"]["n"] for raw in doc["main"]] == [0, 1]
+
+
 async def test_a_failed_pass_routes_on_error_continue(client: Client) -> None:
     ExplodeNode.fail_on = {0}
     output, _, _ = await _run(

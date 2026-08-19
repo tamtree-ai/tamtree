@@ -1819,7 +1819,13 @@ class PipelineActivities:
 
         Either way the batch is checked against the body trigger's
         `input_schema` before the child starts, so a contract violation fails
-        the node through its on_error matrix with nothing half-run."""
+        the node through its on_error matrix with nothing half-run.
+
+        Pass 0 of a `for_each` also reports `total_items` — the length of the
+        node's whole input, which this activity has already loaded to slice it.
+        The count rides back on the existing return rather than a preflight
+        activity of its own: an extra workflow command would break Temporal
+        replay for every loop already in flight."""
         child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
         if child.flow_type != "pipeline":
             return LoopStage(error=f"flow {inp.flow_id!r} is a crew — a loop body must be a flow")
@@ -1833,6 +1839,10 @@ class PipelineActivities:
                     " run as a loop body"
                 )
             )
+        # None on every path but pass 0 of a `for_each` — a `while` has no list
+        # to count, and later `for_each` passes would only re-report what pass 0
+        # already settled.
+        total_items: int | None = None
         if inp.mode == "while" and inp.iteration > 0:
             items = await self._loop_pass_items(inp.run, inp.node_id, inp.iteration - 1)
         else:
@@ -1842,19 +1852,21 @@ class PipelineActivities:
                 "main", []
             )
             if inp.mode == "for_each":
+                if inp.iteration == 0:
+                    total_items = len(items)
                 start = inp.iteration * inp.batch_size
                 items = items[start : start + inp.batch_size]
                 if not items:
-                    return LoopStage(exhausted=True)
+                    return LoopStage(exhausted=True, total_items=total_items)
         error = _check_input_contract(trigger.params.get("input_schema"), items)
         if error is not None:
-            return LoopStage(error=error)
+            return LoopStage(error=error, contract_violation=True, total_items=total_items)
         prefix = f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, inp.iteration)}."
         await self._store().put_json(
             nested_trigger_input_key(inp.run.workspace_id, inp.run.run_id, prefix),
             {"main": [item.model_dump(mode="json", by_alias=True) for item in items]},
         )
-        return LoopStage()
+        return LoopStage(total_items=total_items)
 
     @activity.defn
     @run_error_boundary

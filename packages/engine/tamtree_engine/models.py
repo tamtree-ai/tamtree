@@ -507,13 +507,28 @@ class StageLoopIterationInput(BaseModel):
 
 
 class LoopStage(BaseModel):
-    """`stage_loop_iteration` outcome. `error` names a contract violation, so
-    the node fails through its on_error matrix without starting the child;
-    `exhausted` means `for_each` ran out of input items — the loop stops
-    cleanly, which is not a failure."""
+    """`stage_loop_iteration` outcome. `error` names a refusal, so the node
+    fails through its on_error matrix without starting the child; `exhausted`
+    means `for_each` ran out of input items — the loop stops cleanly, which is
+    not a failure.
+
+    `contract_violation` separates the two kinds of `error`. A batch that does
+    not match the body trigger's `input_schema` is *bad data*, and an author who
+    chose `on_item_error: skip` asked for bad data to bounce to the `failed`
+    port rather than end the run — one malformed row must not cost the other
+    nine hundred and ninety-nine. Everything else (no Sub-workflow Trigger, the
+    body is a crew) is an authoring defect that no per-item policy should
+    swallow, so it stays fatal.
+
+    `total_items` is reported on pass 0 of a `for_each` only, and is what makes
+    the truncation refusal possible: the count is known before any pass runs,
+    so a list too long for `max_iterations` fails with nothing half-done
+    instead of processing a prefix of itself and reporting success."""
 
     error: str | None = None
     exhausted: bool = False
+    contract_violation: bool = False
+    total_items: int | None = None
 
 
 class CollectLoopIterationInput(BaseModel):

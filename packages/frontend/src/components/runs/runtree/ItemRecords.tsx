@@ -82,7 +82,12 @@ export function ItemRecords({
   }
 
   return (
-    <div className="flex flex-col gap-1.5">
+    /* §4.10: the field rows below stack when the pane gets narrow, and what
+       decides is the width of *this list*, not the window's — the same records
+       are drawn in a 270px dock, in 62% of a page column, and full-width in the
+       narrow drill-down, at three different viewports each. So the list names
+       itself as the container and the rows query it. */
+    <div className="@container/record flex flex-col gap-1.5">
       <div aria-label={label} className="flex flex-col gap-2">
         {shown.map((item, index) => (
           <ItemRecord key={index} item={item} fields={fields} number={startIndex + index} />
@@ -154,6 +159,14 @@ function ItemRecord({
  * drops below the name and takes the row's whole width instead. A 128px gutter
  * is right for `240`, and a waste in front of a JSON block.
  *
+ * **Below 320px of the list's own width every value drops below its name**
+ * (§4.10). The three tracks need 128px for the name, ~16px for the glyph, 16px
+ * of gaps and 24px of padding before a value gets its first pixel, so at 300px
+ * a number has ~116px and a short string is already truncating — the column
+ * that was put there to line the values up is what stops them being readable.
+ * Stacked, the name is a label over its value, which is what a field looks like
+ * on every phone form.
+ *
  * The track list is spelled out in the class rather than computed into an
  * inline grid style: `page-conformance` bans that inline form outright and
  * keeps its allowlist empty, and Tailwind can only compile an arbitrary value
@@ -179,8 +192,8 @@ function FieldRow({ name, value, present }: { name: string; value: unknown; pres
   }
 
   return (
-    <li className="grid min-w-0 grid-cols-[auto_minmax(0,8rem)_minmax(0,1fr)] items-center gap-x-2 px-3 py-1.5">
-      <span title={typeLabel} className="shrink-0">
+    <li className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 px-3 py-1.5 @[320px]/record:grid-cols-[auto_minmax(0,8rem)_minmax(0,1fr)]">
+      <span title={typeLabel} className="row-span-2 shrink-0 @[320px]/record:row-span-1">
         <TypeGlyph type={type} compact accent={present} />
       </span>
       <code

@@ -176,8 +176,15 @@ export interface RunTreeController {
   toggle: (node: RunNode) => void;
   setExpanded: (node: RunNode, expanded: boolean) => void;
   showMore: (node: RunNode) => void;
+  /** The **Problems only** filter. Named for what it filters on rather than for
+   *  the word on the button — the label is §4.3's plain vocabulary, this is the
+   *  `failed` status it tests. */
   errorsOnly: boolean;
   setErrorsOnly: (value: boolean) => void;
+  /** §4.9 — what the reader has typed into the tree's search box. Raw; the
+   *  walk in `tree-state.ts` normalises it. */
+  query: string;
+  setQuery: (value: string) => void;
   /** One control, because "collapse all" and "expand all" are the same button
    *  in every tree anyone has used. */
   toggleAll: () => void;
@@ -377,6 +384,7 @@ export function useRunTree({
   const [overrides, setOverrides] = useState<ExpandOverrides>({});
   const [shownChildren, setShownChildren] = useState<Record<string, number>>({});
   const [errorsOnly, setErrorsOnly] = useState(false);
+  const [query, setQuery] = useState('');
   const [view, setView] = useState<DetailView>('output');
   const [focusPath, setFocusPath] = useState<string | null>(null);
 
@@ -412,8 +420,10 @@ export function useRunTree({
   }, [selectedId, rowForStep, expandTo, parents]);
 
   /* A new run starts a new view of it: the previous run's collapsed rows and
-     its "show 50 more" belong to rows that no longer exist. The filter and the
-     detail view are the reader's own preference and survive.
+     its "show 50 more" belong to rows that no longer exist. The filter, the
+     search box and the detail view are the reader's own preference and survive
+     — someone stepping through three runs of one flow looking for the same step
+     is the case that makes a self-clearing search box infuriating.
    *
    * **Declared before the auto-reveal below, and that order is load-bearing.**
    * Effects run in declaration order within a commit, and both of these can
@@ -498,8 +508,8 @@ export function useRunTree({
   }, [failure, expandTo, parents]);
 
   const rows = useMemo(
-    () => (root ? visibleRows(root, { overrides, errorsOnly, shownChildren }) : []),
-    [root, overrides, errorsOnly, shownChildren],
+    () => (root ? visibleRows(root, { overrides, errorsOnly, query, shownChildren }) : []),
+    [root, overrides, errorsOnly, query, shownChildren],
   );
 
   const focused = useMemo(() => {
@@ -586,6 +596,8 @@ export function useRunTree({
     showMore,
     errorsOnly,
     setErrorsOnly,
+    query,
+    setQuery,
     toggleAll,
     allCollapsed,
     view,

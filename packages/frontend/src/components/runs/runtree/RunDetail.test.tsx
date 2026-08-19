@@ -328,3 +328,29 @@ describe('RunDetail — §4.7 the inspector header', () => {
     expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
   });
 });
+
+describe('RunDetail — the way back, on a narrow pane (§4.10)', () => {
+  const ROOT: RunNode = {
+    id: '',
+    kind: 'run',
+    label: 'Run #a1',
+    path: '',
+    status: 'succeeded',
+    children: [node()],
+  };
+
+  it('draws no back arrow for a caller whose list never left', () => {
+    // The drawer shows both panes at once and passes no `onBack`.
+    mount({ root: ROOT });
+    expect(screen.queryByRole('button', { name: 'Back to all steps' })).toBeNull();
+  });
+
+  it('returns to the list, and wears the caller’s hide-me class', () => {
+    const onBack = vi.fn();
+    mount({ root: ROOT, onBack, backClassName: 'hide-above-640' });
+    const back = screen.getByRole('button', { name: 'Back to all steps' });
+    expect(back).toHaveClass('hide-above-640');
+    fireEvent.click(back);
+    expect(onBack).toHaveBeenCalled();
+  });
+})

@@ -12,6 +12,7 @@ import {
   addEdge,
   Background,
   BackgroundVariant,
+  ConnectionLineType,
   getNodesBounds,
   getViewportForBounds,
   ReactFlow,
@@ -70,6 +71,8 @@ import {
   type TriggerHealth,
 } from '../lib/flows';
 import { pendingApproval } from '../lib/run-approval';
+import { convergeLanes } from './edge-lanes';
+import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
 import { CommandPalette, type Command } from './CommandPalette';
@@ -1567,6 +1570,9 @@ function FlowCanvasInner({
         ...edge,
         selectable: false,
         deletable: false,
+        // A ghost is a proposal, not a connection. It becomes editable by being
+        // applied.
+        reconnectable: false,
         data: { ...edge.data, proposed: 'added' as const },
       })),
     };
@@ -2474,6 +2480,34 @@ function FlowCanvasInner({
     [setEdges, composerBusy],
   );
 
+  /**
+   * Re-aiming a connection you already drew.
+   *
+   * Until now an edge was final once released: `onConnect` existed and nothing
+   * answered for either of its ends, so React Flow drew no reconnect anchors at
+   * all and grabbing an arrow did nothing. Rewiring a step meant deleting the
+   * connection and drawing it again — two gestures and a moment where the graph
+   * says something nobody meant, on what is the single most common structural
+   * edit anyone makes to a workflow.
+   *
+   * Both ends move: drag the head onto another step's input, or the tail onto
+   * another output port. `isValidConnection` gates it exactly as it gates a
+   * fresh connection, so a reconnect cannot make a link the port types refuse.
+   * Dropped on empty canvas the edge snaps back — a connection is not deleted
+   * by letting go in the wrong place.
+   *
+   * The rule itself is in `edge-reconnect.ts` — pure over the edge array, so
+   * what the graph becomes can be tested without a canvas to drag on.
+   */
+  const onReconnect = useCallback(
+    (oldEdge: Edge, connection: RFConnection) => {
+      if (composerBusy) return; // soft freeze (§20.3)
+      setEdges((current) => reconnectEdges(current, oldEdge.id, connection));
+      pendingCommit.current = true;
+    },
+    [setEdges, composerBusy],
+  );
+
   const addNode = useCallback(
     (manifest: NodeManifest, position: { x: number; y: number }) => {
       if (composerBusy) return; // soft freeze (§20.3)
@@ -3273,9 +3307,14 @@ function FlowCanvasInner({
         .get(id)
         ?.[side].find((port) => port.name === handleName(handle, side === 'inputs' ? 'in-' : 'out-'))
         ?.type;
+    /* Which connections land on the same input as another. An edge cannot see
+       its siblings, and where it bends and where its chip sits both depend on
+       them — see `edge-lanes.ts`. */
+    const lanes = convergeLanes(edges);
     const decorated = edges.map((edge) => {
       const { state: runState, count } = runGraphState.edges[edge.id] ?? { state: 'idle' as const };
       const portLabel = edgePortLabel(edge.sourceHandle);
+      const lane = lanes.get(edge.id);
       /* Whether a step can be spliced in here. Decided from the *port types*
          at both ends, so an Agent's `ai_model` attachment never offers one —
          there is no "between" in a 1:1 reference. Frozen with the rest of the
@@ -3294,6 +3333,7 @@ function FlowCanvasInner({
             insertable?: boolean;
             count?: number;
             proposed?: string;
+            lane?: { index: number; count: number };
           }
         | undefined;
       /* B1: what a pending proposal would do to this connection, marked on the
@@ -3305,13 +3345,15 @@ function FlowCanvasInner({
         data?.portLabel === portLabel &&
         data?.insertable === insertable &&
         data?.count === count &&
-        data?.proposed === proposed
+        data?.proposed === proposed &&
+        data?.lane?.index === lane?.index &&
+        data?.lane?.count === lane?.count
       ) {
         return edge;
       }
       return {
         ...edge,
-        data: { ...edge.data, runState, portLabel, insertable, count, proposed },
+        data: { ...edge.data, runState, portLabel, insertable, count, proposed, lane },
       };
     });
     return [...decorated, ...ghostGraph.edges, ...memberGraph.edges, ...subflowGraph.edges];
@@ -4489,6 +4531,13 @@ function FlowCanvasInner({
           onNodesChange={handleNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onReconnect={onReconnect}
+          /* The grab area at each end of an edge. React Flow's default 10px is
+             tuned for a canvas of bare dots; these tiles carry their own ports
+             within a few pixels of the anchor, so a little more room is the
+             difference between grabbing the arrow and grabbing the handle
+             beside it. */
+          reconnectRadius={18}
           onNodeDragStop={onNodeDragStop}
           onNodesDelete={onDeleteCommit}
           onEdgesDelete={onDeleteCommit}
@@ -4533,6 +4582,14 @@ function FlowCanvasInner({
              colour, and once tiles carry borders of their own an edge drawn in
              the same value stops reading as a connection. */
           defaultEdgeOptions={{ style: { stroke: 'var(--edge)', strokeWidth: 2 } }}
+          /* The line you drag while making — or re-aiming — a connection. It was
+             React Flow's default bezier, on a canvas where every settled edge
+             turns at right angles over a 12px corner (`DataEdge`): the drawing
+             gesture looked nothing like its own result, and the moment of
+             release was a visible snap. Same routing and same weight, so the
+             line you are dragging is already the edge you are about to get. */
+          connectionLineType={ConnectionLineType.SmoothStep}
+          connectionLineStyle={{ stroke: 'var(--edge)', strokeWidth: 2 }}
           /* Pan/zoom conventions, matching Figma / Miro / tldraw / n8n and
              React Flow's own defaults. The pointer is the resting tool: a plain
              click on blank canvas *deselects* (which the inspector's empty

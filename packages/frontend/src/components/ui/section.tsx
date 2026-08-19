@@ -41,6 +41,17 @@ export interface SectionProps {
   density?: 'page' | 'compact';
   /** Small print under the container. */
   footnote?: ReactNode;
+  /**
+   * Draws the bordered container around `children`. Page density only.
+   *
+   * `false` is for a section whose content is *already* framed — a `StatStrip`
+   * of individually-bordered tiles, a grid of cards — where the container would
+   * be a second border around a first. Trust's "Recent activity" is the case
+   * this exists for: without it that panel kept its own
+   * `<h2 className="text-lg font-semibold">`, which is a fourth heading
+   * treatment in a product that has one.
+   */
+  frame?: boolean;
   className?: string;
   children: ReactNode;
 }
@@ -54,6 +65,7 @@ export function Section({
   anchorId,
   density = 'page',
   footnote,
+  frame = true,
   className,
   children,
 }: SectionProps) {
@@ -103,7 +115,11 @@ export function Section({
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </div>
-      <div className="rounded border border-line bg-surface">{children}</div>
+      {frame ? (
+        <div className="rounded border border-line bg-surface">{children}</div>
+      ) : (
+        children
+      )}
       {footnote && <p className="mt-2 text-xs text-ink-3">{footnote}</p>}
     </section>
   );

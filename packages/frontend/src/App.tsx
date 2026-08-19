@@ -27,6 +27,7 @@ import { CredentialEditPage } from './pages/CredentialEditPage';
 import { CredentialNewPage } from './pages/CredentialNewPage';
 import { CredentialsPage } from './pages/CredentialsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { EvalSuiteDetailPage } from './pages/EvalSuiteDetailPage';
 import { EvalsPage } from './pages/EvalsPage';
 import { ExtensionsPage } from './pages/ExtensionsPage';
 import { FeedbackPage } from './pages/FeedbackPage';
@@ -121,6 +122,7 @@ export function App() {
           <Route path="/assets/:id" element={<AssetDetailPage />} />
           <Route path="/memories" element={<MemoriesPage />} />
           <Route path="/evals" element={<EvalsPage />} />
+          <Route path="/evals/:id" element={<EvalSuiteDetailPage />} />
           <Route path="/feedback" element={<FeedbackPage />} />
           <Route path="/budgets" element={<BudgetsPage />} />
           <Route path="/credentials" element={<CredentialsPage />} />

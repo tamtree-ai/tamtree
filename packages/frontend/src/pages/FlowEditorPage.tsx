@@ -349,6 +349,21 @@ export function FlowEditorPage() {
         if (!current || current.runId !== activeRunIdRef.current) return current;
         return applyRunEvent(current, data);
       });
+      /* A2 — a gate parked, or was answered. The drawer's approval banner is
+         built from the persisted trace rather than from this frame (D1), so
+         what the stream owes it is an invalidation and nothing more: the run
+         row's status moved, and so did the frame the banner reads. Both keys
+         are the ones `/runs/:id` uses, so a reader with both surfaces open
+         sees one answer. */
+      const name =
+        typeof data === 'object' && data !== null && 'event' in data
+          ? (data as { event?: unknown }).event
+          : undefined;
+      const runId = activeRunIdRef.current;
+      if (runId && (name === 'awaiting_human' || name === 'human_message')) {
+        void queryClient.invalidateQueries({ queryKey: ['run', runId] });
+        void queryClient.invalidateQueries({ queryKey: ['run-events', runId] });
+      }
     },
     onTerminal: () => setActiveRunId(null),
     /* A7. The editor followed the stream without ever asking whether it was

@@ -2343,7 +2343,19 @@ function FlowCanvasInner({
      flow being edited (self-recursion dies at the depth guard on level 3).
      Warnings both — `validate_flow` owns the unambiguous defects, and a loop
      pointed at a body still being written is a reasonable half-finished state. */
-  const loopIssues = useMemo(() => loopLint(lintNodes, flowId), [lintNodes, flowId]);
+  const loopWatchedPorts = useMemo(
+    () =>
+      new Set(
+        definition.connections
+          .filter((c) => c.from_port === 'failed' || c.from_port === 'status')
+          .map((c) => c.from_node),
+      ),
+    [definition.connections],
+  );
+  const loopIssues = useMemo(
+    () => loopLint(lintNodes, flowId, undefined, loopWatchedPorts),
+    [lintNodes, flowId, loopWatchedPorts],
+  );
 
   /* Phase 5 task 5.3: a Respond to Webhook step nothing will ever read — no
      Webhook Trigger in the flow, or one that answers its caller right away.

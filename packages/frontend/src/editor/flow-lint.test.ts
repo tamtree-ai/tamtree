@@ -598,6 +598,23 @@ describe('loopLint (§WS2 Loop)', () => {
     expect(loopLint([n('a', 'tamtree.set', 'action')], 'flow-1')).toEqual([]);
   });
 
+  it('warns when skipped failures have nowhere to be reported', () => {
+    const issues = loopLint(
+      [loop('lp', { mode: 'for_each', on_item_error: 'skip' })],
+      'flow-1',
+    );
+    expect(issues.map((i) => i.message)).toEqual([LOOP_LINT_COPY.unwatchedFailures]);
+  });
+
+  it('stays quiet when either failed or status is wired somewhere', () => {
+    const node = loop('lp', { mode: 'for_each', on_item_error: 'skip' });
+    expect(loopLint([node], 'flow-1', undefined, new Set(['lp']))).toEqual([]);
+  });
+
+  it('says nothing about skipping when the loop stops on a failure instead', () => {
+    expect(loopLint([loop('lp', { mode: 'for_each' })], 'flow-1')).toEqual([]);
+  });
+
   it('accepts a while-condition that reads the pass or the run', () => {
     expect(
       loopLint([loop('lp', { mode: 'while', condition: "{{ $json['done'] != 'YES' }}" })], 'flow-1'),

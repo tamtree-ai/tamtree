@@ -127,3 +127,5 @@ thing that makes each half trustworthy.
 - **Loop node** — repetition on a condition, no judgment needed.
 - **Run Sub-workflow + Sub-workflow Trigger** — a typed, enforced call between
   two flows, with **Error Trigger** as the failure path.
+- **Return** — how the called flow says what it produced and how it went,
+  instead of the caller reading back whichever step happened to sort last.

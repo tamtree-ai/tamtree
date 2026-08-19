@@ -1,0 +1,40 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: minio-docs-to-knowledge
+  version: 1.0.0
+  description: >-
+    List every document in a MinIO (or S3-compatible) prefix, hand each one to a
+    sub-workflow that reads, summarises, splits and indexes it, and finish with a
+    single line saying how many succeeded, how many were skipped and how many
+    failed. The worked example of processing a list one item at a time: the Loop
+    node runs the body once per document, and its `status` output carries one
+    record per pass so the run can be reported on rather than merely watched.
+  license: Apache-2.0
+  publisher: tamtree-examples
+spec:
+  requires:
+    # Bound at install to whatever MinIO credential the importer already has.
+    # Nothing here names an endpoint or a key — that would fail the package
+    # secret scan, and the slot is what makes the package portable.
+    credentials:
+      - type: minio
+        slot: minio
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+      # The MinIO nodes. `minio.read_object` emits extracted `text` as well as
+      # the raw bytes, which is what lets the body feed Split text directly —
+      # the built-in `tamtree.s3_get_object` emits only a binary ref, so the
+      # same flow built on it needs a Code step in the middle to decode.
+      - name: tamtree-connector-minio
+        contracts:
+          plugin: "^0.1"
+  resources:
+    # Order matters: the knowledge base is named by the body's index step, and
+    # the body is named by the parent's Loop step, so each must exist before the
+    # thing that points at it is installed.
+    - knowledge/minio-docs.yaml
+    - flows/index-one-document.yaml
+    - flows/minio-docs-to-knowledge.yaml

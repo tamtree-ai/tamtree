@@ -634,6 +634,9 @@ export const LOOP_LINT_COPY = {
     ' pass or run until the maximum',
   selfReference:
     'this loop runs the flow it is in — nesting stops at three levels, so it will fail part way',
+  unwatchedFailures:
+    "this loop skips items that fail but nothing reads its 'failed' or 'status' output —" +
+    ' connect one, or a skipped item leaves no trace',
 } as const;
 
 /**
@@ -654,6 +657,11 @@ export function loopLint(
   nodes: LintNode[],
   currentFlowId: string | null | undefined,
   loopTypes: ReadonlySet<string> = LOOP_TYPES,
+  /** Ids of loop nodes with a `failed` or `status` edge already wired out of
+   *  them. Empty by default, so a caller that has not been updated simply does
+   *  not raise the `unwatchedFailures` warning rather than raising it wrongly
+   *  on every loop. */
+  watchedPorts: ReadonlySet<string> = new Set(),
 ): FlowLintIssue[] {
   const issues: FlowLintIssue[] = [];
   for (const node of nodes) {
@@ -680,6 +688,16 @@ export function loopLint(
       // Self-recursion dies at the depth guard on pass 1 of nesting level 3.
       // Telling the author now beats telling them at 3am.
       warn(LOOP_LINT_COPY.selfReference);
+    }
+    // `skip` routes a failed pass to `failed`/`status`. With neither wired, the
+    // run goes green and the only record of the loss is the step list — exactly
+    // the trap the MinIO verification hit, where five upserts failed underneath
+    // a succeeded run. Deliberately NOT paired with a warning about the default
+    // 25-pass cap: that would chip every freshly dropped Loop, and the engine
+    // already refuses an over-long list before pass 0 with a message naming the
+    // real numbers, which a static guess cannot match.
+    if (params.mode !== 'while' && params.on_item_error === 'skip' && !watchedPorts.has(node.id)) {
+      warn(LOOP_LINT_COPY.unwatchedFailures);
     }
   }
   return issues;

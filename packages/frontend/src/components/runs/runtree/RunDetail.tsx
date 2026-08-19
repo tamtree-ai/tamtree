@@ -297,7 +297,7 @@ export function RunDetail({
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
-        <InsideStrip node={node} onOpenSubflow={onOpenSubflow} />
+        <InsideStrip node={node} onOpenSubflow={onOpenSubflow} onReveal={onReveal} />
 
         {isRoot ? (
           <p className="text-sm text-ink-3">
@@ -903,13 +903,27 @@ function PinControl({
 
 /** The tinted strip on a row with no canvas counterpart. It answers the
  *  question such a row always raises — *where is this on my canvas?* — with the
- *  truthful "it isn't; it ran in here", and offers the way there. */
+ *  truthful "it isn't; it ran in here", and offers the way there.
+ *
+ *  §8.6: **two ways there, because the two surfaces can reach different
+ *  places.** The editor can project the child flow onto its own canvas, which
+ *  is `onOpenSubflow` and the better answer where it exists. `/runs/:id` cannot
+ *  — resolving a step's child flow means fetching the executed definition, F2's
+ *  job in the phase that draws the run map — but the step that *ran* the
+ *  sub-flow or the loop is a node of this workflow, and it is one the page can
+ *  already navigate to. So a nested row on the page offers the way out rather
+ *  than the way further in, instead of the dead end it was: this strip only
+ *  ever draws for a row two or more segments deep, and such a row has no
+ *  canvas node of its own, so the footer's **See this step in the workflow**
+ *  is absent and there is nothing here to duplicate. */
 function InsideStrip({
   node,
   onOpenSubflow,
+  onReveal,
 }: {
   node: RunNode;
   onOpenSubflow?: (stepId: string, childNodeId: string) => void;
+  onReveal?: (nodeId: string) => void;
 }) {
   if (node.stepId || node.kind === 'run') return null;
   const segments = node.path.split(RUN_STEP_PATH_SEP);
@@ -923,7 +937,7 @@ function InsideStrip({
       <span className="truncate">
         ↳ Ran inside {isLoopPass ? 'the loop' : 'sub-flow'} <b className="font-semibold">{owner}</b>
       </span>
-      {!isLoopPass && onOpenSubflow && (
+      {!isLoopPass && onOpenSubflow ? (
         <button
           type="button"
           onClick={() => onOpenSubflow(owner, childNodeId)}
@@ -931,7 +945,20 @@ function InsideStrip({
         >
           Open sub-flow
         </button>
-      )}
+      ) : onReveal ? (
+        /* Named after what it lands on, not after where it came from: the
+           reader is looking at a step that has no place on the workflow, and
+           the honest offer is the step that does. Drawn for a loop pass's
+           children too — `revisions:0.revise` has no canvas node either, and
+           its loop does. */
+        <button
+          type="button"
+          onClick={() => onReveal(owner)}
+          className="ml-auto shrink-0 rounded-btn px-2 py-0.5 text-xs font-semibold text-brand-ink hover:bg-surface"
+        >
+          See the step that ran it
+        </button>
+      ) : null}
     </div>
   );
 }

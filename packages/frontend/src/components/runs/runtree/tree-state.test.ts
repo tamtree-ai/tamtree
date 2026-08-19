@@ -91,6 +91,20 @@ describe('visibleRows', () => {
     expect(more).toHaveLength(2 + CHILD_PAGE * 2 + 1);
   });
 
+  it('pages the run’s own steps too — §8.5’s case is a flat run, not a loop', () => {
+    // §8.5 asks for windowing "at hundreds of steps", and the answer is that
+    // there is nothing special about the root: `visibleRows` caps every sibling
+    // list it walks, so a 500-step flat run draws one page and a count. This is
+    // the claim that made virtualisation unnecessary, and it was only ever
+    // tested one level down.
+    const steps = Array.from({ length: 500 }, (_, index) => node(`step-${index}`));
+    const root = node('', { kind: 'run', label: 'Run', children: steps });
+    const rows = visibleRows(root, { overrides: {} });
+    expect(rows).toHaveLength(1 + CHILD_PAGE + 1);
+    const last = rows[rows.length - 1];
+    expect(last.kind === 'more' && last.total).toBe(500);
+  });
+
   it('reports the level each row is drawn at, for aria-level and the indent', () => {
     const rows = visibleRows(tree(), { overrides: {} });
     expect(rows.map((row) => row.level)).toEqual([0, 1, 1, 2, 1]);

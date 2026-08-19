@@ -4882,6 +4882,13 @@
               }
             ],
             "title": "Error Flow Id"
+          },
+          "test_data_sources": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TestDataSource"
+            },
+            "title": "Test Data Sources",
+            "type": "object"
           }
         },
         "title": "FlowSettings",
@@ -13666,6 +13673,49 @@
           "sent"
         ],
         "title": "TestConnectorResult",
+        "type": "object"
+      },
+      "TestDataSource": {
+        "additionalProperties": false,
+        "description": "Where a trigger's test fixture came from, so the editor can say so.\n\nThe fixture itself is `pinned_data[triggerId]` \u2014 items and nothing else, by\nthe \u00a717.1 item contract. Provenance is *about* the fixture rather than part\nof it, so it is recorded beside it here rather than by widening the item\nshape, which the engine, the API and every pinned step would then carry.\n\nDraft-only, exactly like the fixture: both are emptied at publish and at\ngit-sync, and the two must be emptied together or a published definition\nwould claim a source for a fixture that is no longer there.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "kind": {
+            "enum": [
+              "manual",
+              "previous_run",
+              "captured",
+              "last_delivery"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "TestDataSource",
         "type": "object"
       },
       "TestTraceResult": {

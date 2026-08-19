@@ -1,13 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import {
-  createMemoryRouter,
-  MemoryRouter,
-  Route,
-  RouterProvider,
-  Routes,
-  useLocation,
-} from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
@@ -580,7 +573,20 @@ describe('FlowEditorPage stopping a pinned run', () => {
   });
 });
 
-describe('FlowEditorPage test input', () => {
+describe('FlowEditorPage test data', () => {
+  /** A flow whose trigger carries a fixture — the one place a payload is
+   *  stored now that the run control keeps no copy of its own. */
+  function withFixture(json: Record<string, unknown>): StudioFlow {
+    const base = flow('pipeline');
+    return {
+      ...base,
+      definition: {
+        ...base.definition,
+        pinned_data: { root_1: [{ json }] },
+      } as unknown as FlowDefinition,
+    };
+  }
+
   /** The body of the POST …/test-run the page fired, if any. */
   function testRunBody(): unknown {
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
@@ -593,7 +599,7 @@ describe('FlowEditorPage test input', () => {
     return typeof body === 'string' ? JSON.parse(body) : undefined;
   }
 
-  /** T4.2: the test payload is a menu item on the run control's split button,
+  /** T4.2: the test payload is reached from the run control's split button,
    *  not a slot of its own. Radix opens on pointerdown, not click. */
   async function openRunMenu() {
     fireEvent.pointerDown(await screen.findByRole('button', { name: 'Run options' }), {
@@ -602,42 +608,16 @@ describe('FlowEditorPage test input', () => {
     });
   }
 
-  /** Whether the run control says a payload is waiting — the dot beside "Set
-   *  test input…", which is what replaced the old "Test input •" label. Leaves
-   *  the menu closed so it can be called twice in a row. */
-  async function payloadIsSet(): Promise<boolean> {
-    await openRunMenu();
-    const item = await screen.findByRole('menuitem', { name: /Set test input/ });
-    const set = within(item).queryByRole('img', { name: 'set' }) !== null;
-    fireEvent.keyDown(item, { key: 'Escape' });
-    // Wait for it to actually go: a pointerdown that lands while the menu is
-    // still open *toggles it shut*, so a caller asking twice would find nothing.
-    await waitFor(() =>
-      expect(screen.queryByRole('menuitem', { name: /Set test input/ })).not.toBeInTheDocument(),
-    );
-    return set;
-  }
-
-  async function setPayload(text: string) {
-    await openRunMenu();
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Set test input/ }));
-    // Scoped to the dialog: the editor header has a Save button of its own.
-    const dialog = within(screen.getByRole('dialog'));
-    fireEvent.change(dialog.getByLabelText('Test input payload'), { target: { value: text } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
-  }
-
-  it('sends the saved payload with the next test run', async () => {
-    stubApi(flow('pipeline'));
+  it('sends the trigger’s fixture with the next test run', async () => {
+    stubApi(withFixture({ topic: 'the water cycle' }));
     renderEditor();
 
-    await setPayload('{"topic": "the water cycle"}');
-    fireEvent.click(screen.getByRole('button', { name: /^Run$/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
 
     await waitFor(() => expect(testRunBody()).toEqual({ input: { topic: 'the water cycle' } }));
   });
 
-  it('sends no payload when the box was never filled in', async () => {
+  it('sends no payload when the trigger has no test data', async () => {
     stubApi(flow('pipeline'));
     renderEditor();
 
@@ -651,42 +631,27 @@ describe('FlowEditorPage test input', () => {
     expect(testRunBody()).toBeUndefined();
   });
 
-  it('drops the payload when the editor moves to another workflow', async () => {
-    // Composing navigates editor→editor on the same route, which keeps this
-    // page mounted — so flow-2 must not inherit what was typed for flow-1.
-    const second: StudioFlow = { ...flow('pipeline'), id: 'flow-2', name: 'Another' };
-    stubApi(flow('pipeline'), undefined, undefined, [second]);
-    const router = createMemoryRouter(
-      [{ path: '/flows/:id/edit', element: <FlowEditorPage /> }],
-      { initialEntries: ['/flows/flow-1/edit'] },
-    );
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={client}>
-        <ToastProvider>
-          <RouterProvider router={router} />
-        </ToastProvider>
-      </QueryClientProvider>,
-    );
+  it('names the fixture on the run control, rather than marking it with a dot', async () => {
+    stubApi(withFixture({ topic: 'erosion' }));
+    renderEditor();
 
-    await setPayload('{"topic": "the water cycle"}');
-    expect(await payloadIsSet()).toBe(true);
-
-    await router.navigate('/flows/flow-2/edit');
-    // The page does not remount, so wait for the *second* flow to be on screen
-    // before asking its run control anything.
-    await screen.findByText('Another');
-
-    expect(await payloadIsSet()).toBe(false);
+    expect(await screen.findByRole('button', { name: /Test data/ })).toBeInTheDocument();
   });
 
-  it('marks the control once a payload is set, and never offers it on a crew', async () => {
+  it('says nothing on the run control when no fixture is set', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+
+    await screen.findByRole('button', { name: /^Run$/ });
+    expect(screen.queryByRole('button', { name: /Test data/ })).not.toBeInTheDocument();
+  });
+
+  it('the menu item is a shortcut to the trigger, and a crew has neither', async () => {
     stubApi(flow('pipeline'));
     const { unmount } = renderEditor();
 
-    expect(await payloadIsSet()).toBe(false);
-    await setPayload('{"topic": "erosion"}');
-    expect(await payloadIsSet()).toBe(true);
+    await openRunMenu();
+    expect(await screen.findByRole('menuitem', { name: /Test data/ })).toBeInTheDocument();
     unmount();
 
     stubApi(flow('crew'));
@@ -694,7 +659,7 @@ describe('FlowEditorPage test input', () => {
     await screen.findByRole('button', { name: /test chat/i });
     // A crew has no test run, so it has no split half to hang a payload on.
     expect(screen.queryByRole('button', { name: 'Run options' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /Set test input/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Test data/ })).not.toBeInTheDocument();
   });
 });
 

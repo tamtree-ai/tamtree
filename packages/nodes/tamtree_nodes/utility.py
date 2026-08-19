@@ -78,12 +78,18 @@ def _item(json: dict[str, Any], source: Item | None = None) -> Item:
 def _payload_schema_param(shape_note: str = "") -> dict[str, Any]:
     return {
         "name": "input_schema",
-        "label": "Fields this trigger sends",
+        "label": "Fields it sends to later steps",
         "type": "json",
         "description": (
-            "Optional JSON Schema describing the data this trigger produces, so "
-            "later steps can offer its fields before it has ever run. Nothing is "
-            "rejected for not matching." + shape_note
+            # The sentence leads with what this is *not*, because that is the
+            # mistake authors actually make: a shape one line under a box that
+            # wants JSON reads as the place to put the payload, and a flow
+            # described but never supplied runs with `{}`. Said at the source,
+            # so every surface that renders the manifest says it too.
+            "This does not change what a test run starts with — set that under "
+            "Test data. Optional JSON Schema describing the data this trigger "
+            "produces, so later steps can offer its fields before it has ever "
+            "run. Nothing is rejected for not matching." + shape_note
         ),
     }
 
@@ -118,7 +124,10 @@ class ManualTriggerNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.manual_trigger",
         display_name="Manual Trigger",
-        description="Starts the flow when you run it from the editor or CLI.",
+        description=(
+            "Starts the flow when you run it from the editor or CLI. "
+            "Runs it with the test data you set on this step."
+        ),
         category="Triggers",
         kind="trigger",
         inputs=[],

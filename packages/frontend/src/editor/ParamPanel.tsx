@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { Settings2, SlidersHorizontal } from 'lucide-react';
+import { Braces, Settings2, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -59,6 +59,7 @@ import { CodePane } from './steppanel/CodePane';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
+import { TestDataCard } from './steppanel/TestDataCard';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CompactEmpty, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
@@ -69,7 +70,6 @@ import { StepRunBanner } from './steppanel/StepRunBanner';
 import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
-import { WebhookCaptureSection } from './WebhookCaptureSection';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
@@ -84,10 +84,46 @@ import type {
   NodeSettings,
   ParamField,
   PinnedData,
+  PinnedItem,
+  TestDataSource,
 } from './types';
 
 
 export { isFieldVisible, parseJsonParam };
+
+/** A param value read as a JSON Schema object, or undefined when it is blank,
+ *  a string that never parsed, or anything else. The trigger's `input_schema`
+ *  is what turns hand entry into a form, and a half-typed one has to yield the
+ *  JSON box rather than a broken form. */
+/** The card's summary line: how many fields are described, and where they came
+ *  from. "2 fields · derived from your test data" is a different claim from "2
+ *  fields", and it is the one that stops the section reading as a second place
+ *  to type values. */
+function schemaSummary(
+  schema: Record<string, unknown> | undefined,
+  items: PinnedItem[] | undefined,
+): string {
+  const properties = schema?.['properties'];
+  const declared =
+    properties && typeof properties === 'object' && !Array.isArray(properties)
+      ? Object.keys(properties as Record<string, unknown>)
+      : [];
+  if (declared.length === 0) {
+    return 'Nothing described yet — later steps can still read whatever arrives.';
+  }
+  const fixture = items?.[0]?.json ?? {};
+  const covered = declared.filter((name) => name in fixture).length;
+  const count = `${declared.length} field${declared.length === 1 ? '' : 's'}`;
+  if (covered === 0) return `${count} · what later steps can offer before this runs`;
+  if (covered === declared.length) return `${count} · every one is in your test data`;
+  return `${count} · ${covered} of them in your test data`;
+}
+
+function schemaParam(value: unknown): Record<string, unknown> | undefined {
+  const parsed = typeof value === 'string' ? parseJsonParam(value) : value;
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  return parsed as Record<string, unknown>;
+}
 
 interface FieldControlProps {
   field: ParamField;
@@ -1049,6 +1085,12 @@ export interface ParamPanelProps {
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
   pinnedData?: PinnedData;
+  /** Writes this node's pinned items, `null` to clear, with where they came
+   *  from — what the trigger's Test data card saves. Omitted by callers that
+   *  cannot persist an edit, and then the card is a read-only display. */
+  onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
+  /** This node's fixture provenance, when one was recorded. */
+  testDataSource?: TestDataSource;
   onChange: (name: string, value: unknown) => void;
   /** P10.22: live (per-keystroke) update for text/expression params — no undo
    *  entry. Defaults to `onChange` when omitted (non-canvas callers / tests). */
@@ -1137,6 +1179,8 @@ export function ParamPanel({
   upstreamSteps = [],
   runId,
   pinnedData,
+  onPinnedChange,
+  testDataSource,
   onChange,
   onInput,
   onCommit,
@@ -1322,11 +1366,16 @@ export function ParamPanel({
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
-  // T3.7: only a webhook trigger can catch a test delivery — it is the one
-  // step whose output nothing else in the system can know (no manifest can
-  // declare it, no inference can guess it, and there is no run until the flow
-  // is published and something fires it).
-  const isWebhookTrigger = manifest.name === 'tamtree.webhook_trigger';
+  /* A trigger opens with its Test data instead of an Input card. The Input card
+     told a trigger "this step starts the flow — it has no input", which is
+     false the moment a test run carries a payload, and it took the slot the one
+     honest answer belongs in. */
+  const isTrigger = manifest.kind === 'trigger';
+  /* Pulled out of the field list above and rendered as its own card below Test
+     data — undefined for a trigger kind that declares no shape param at all. */
+  const triggerSchemaField = isTrigger
+    ? manifest.params.find((field) => field.name === 'input_schema')
+    : undefined;
   // P2.2: the RAG node's `alpha` renders as the shared Keywords ↔ Meaning
   // slider. Keyed on the node as well as the field name because `alpha` is a
   // common enough parameter name that a future node could mean something else
@@ -1340,9 +1389,15 @@ export function ParamPanel({
   // a name test here, so a step cannot be KB-bound on the canvas and not in the
   // inspector.
   const isKnowledgeBoundNode = isKnowledgeBound(manifest.name);
+  /* C1 — on a trigger, the declaration is not one of the fields you scroll
+     past on the way to the payload. It is pulled out here and rendered as its
+     own collapsed card *below* Test data, so the order on screen is data, then
+     the shape derived from it. Everywhere else (a Code node's `output_schema`)
+     it renders exactly as it did. */
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
-    .filter((field) => !(hasModelTier && field.name === 'model_tier'));
+    .filter((field) => !(hasModelTier && field.name === 'model_tier'))
+    .filter((field) => !(isTrigger && field.name === 'input_schema'));
   // Conditional visibility runs first and is untouched (`isFieldVisible`); the
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
@@ -1583,12 +1638,53 @@ export function ParamPanel({
           {/* C1 — what this step is about to receive, above the fields that read
               it. First in the body after the banner, because the input is the
               thing you are writing *against*. */}
-          <InputCard
-            upstreamSteps={upstreamSteps}
-            runId={runId}
-            pinnedData={pinnedData}
-            isFirstStep={upstreamSteps.length === 0}
-          />
+          {isTrigger ? (
+            <TestDataCard
+              items={pinnedData?.[instance.id]}
+              schema={schemaParam(values['input_schema'])}
+              onChange={onPinnedChange}
+              source={testDataSource}
+              flowId={flowId}
+              nodeId={instance.id}
+              nodeType={manifest.name}
+              onUseFields={(next) => onChange('input_schema', next)}
+              runId={runId}
+              runState={runState}
+            />
+          ) : (
+            <InputCard
+              upstreamSteps={upstreamSteps}
+              runId={runId}
+              pinnedData={pinnedData}
+              isFirstStep={upstreamSteps.length === 0}
+            />
+          )}
+
+          {/* C1 — the declaration, below the data it describes and closed until
+              asked for. It used to sit in the body one line under where a
+              payload would go, which is how authors came to describe a payload
+              instead of supplying one. The summary line names its derivation so
+              the card says what it is worth before it is opened. */}
+          {isTrigger && triggerSchemaField && (
+            <StepCard
+              title="Fields it sends to later steps"
+              icon={Braces}
+              collapsible
+              description={schemaSummary(
+                schemaParam(values['input_schema']),
+                pinnedData?.[instance.id],
+              )}
+            >
+              <SchemaBuilder
+                label={triggerSchemaField.label}
+                description={triggerSchemaField.description}
+                required={triggerSchemaField.required}
+                value={values['input_schema'] ?? triggerSchemaField.default ?? null}
+                onChange={(next) => onChange('input_schema', next)}
+                fixtureValues={pinnedData?.[instance.id]?.[0]?.json}
+              />
+            </StepCard>
+          )}
 
           {slots.map((requirement) => (
             <CredentialSlotRow
@@ -1686,15 +1782,15 @@ export function ParamPanel({
           )}
           {isCodeNode && <CodeGenSection gen={codeGen} />}
 
-          {/* D1 — what the Test tab was for, in the body. The tab is gone; the
-              answer is not, and since the run drawer it now lives in it. */}
-          {isWebhookTrigger && flowId && (
-            <WebhookCaptureSection
-              flowId={flowId}
-              nodeId={instance.id}
-              onUseFields={(schema) => onChange('input_schema', schema)}
-            />
-          )}
+          {/* D1's two cards used to sit here, at the foot: the webhook capture
+              section and "What this step produced". Both are gone now, to two
+              different homes. Capture lives inside the Test data card as one
+              of that card's four sources, so arm-and-catch and fixture are one
+              place. The output preview's home is the run drawer's detail
+              pane — it was drawing the same items, with the same renderer,
+              from the same query as the pane a keystroke below it, and one
+              answer printed twice on one screen is two answers as soon as
+              either moves. */}
           {isCodeNode && (
             <CodeRunSection
               {...codeRun}

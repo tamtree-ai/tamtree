@@ -915,6 +915,23 @@ class PipelineActivities:
             included = included | boundary
 
         def _is_pinned(node: NodeInstance) -> bool:
+            # A trigger's pin is the run's *input*, not a faked output. The
+            # editor sends the same bytes as the request's `input`, which is the
+            # path the API, the CLI, the webhook ingress and the poller already
+            # use — so precompleting it as well would produce identical data by
+            # a second route, with `duration_ms=0` and no `items_in`, and leave
+            # two answers to "how did the payload get in". Running the trigger
+            # leaves exactly one, and loses nothing: a trigger's `execute` is a
+            # pass-through for every kind, and a webhook's `filter` is evaluated
+            # at ingress, before a run exists.
+            #
+            # Only for a whole-flow run. A partial run ("run from here") has no
+            # ingress and injects nothing — its upstream pins *are* the data,
+            # which is the contract `studio.py` checks before it will start one,
+            # so a trigger on that boundary must still be precompleted or the
+            # `$node('trigger')` references below it resolve to nothing.
+            if start_node_id is None and manifests[node.type].kind == "trigger":
+                return False
             return node.id != start_node_id and bool(definition.pinned_data.get(node.id))
 
         # Precomplete every pinned node (not only the partial-run boundary).

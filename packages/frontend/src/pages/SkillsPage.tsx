@@ -26,14 +26,14 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, MoreVertical, Pin, Plus, ShieldCheck } from 'lucide-react';
+import { Download, ExternalLink, MoreVertical, Pin, PinOff, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { SkillImportDialog } from '../components/skills/SkillImportDialog';
 import { SkillStatusBadge, UpdateAvailableChip } from '../components/skills/SkillStatusBadge';
 import { useUpstreamSweep } from '../components/skills/useUpstreamSweep';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Notice, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { ApiError } from '../lib/api';
@@ -145,23 +145,29 @@ function SkillActionsMenu({
 }) {
   return (
     <Menu>
-      <MenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Actions for ${skill.name}`}
-          className={
-            triggerClassName ??
-            'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
-          }
-        >
-          <MoreVertical size={15} aria-hidden />
-        </button>
-      </MenuTrigger>
+      <Tooltip content={`Actions for ${skill.name}`}>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Actions for ${skill.name}`}
+            className={
+              triggerClassName ??
+              'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
+            }
+          >
+            <MoreVertical size={15} aria-hidden />
+          </button>
+        </MenuTrigger>
+      </Tooltip>
       <MenuContent align="end">
-        <MenuItem onSelect={onOpen}>Open</MenuItem>
-        <MenuItem onSelect={onTogglePin}>{pinned ? 'Unpin' : 'Pin'}</MenuItem>
+        <MenuItem icon={<ExternalLink className="h-4 w-4" aria-hidden />} onSelect={onOpen}>
+          Open
+        </MenuItem>
+        <MenuItem icon={pinned ? <PinOff className="h-4 w-4" aria-hidden /> : <Pin className="h-4 w-4" aria-hidden />} onSelect={onTogglePin}>
+          {pinned ? 'Unpin' : 'Pin'}
+        </MenuItem>
         <MenuSeparator />
-        <MenuItem danger disabled={removing} onSelect={onRemove}>
+        <MenuItem danger icon={<Trash2 className="h-4 w-4" aria-hidden />} disabled={removing} onSelect={onRemove}>
           Remove
         </MenuItem>
       </MenuContent>
@@ -179,24 +185,26 @@ function PinToggle({
   onToggle: () => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-pressed={pinned}
-      aria-label={pinned ? `Unpin ${skill.name}` : `Pin ${skill.name}`}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onToggle();
-      }}
-      className={cn(
-        'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
-        pinned
-          ? 'text-brand opacity-100'
-          : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
-      )}
-    >
-      <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
-    </button>
+    <Tooltip content={pinned ? `Unpin ${skill.name}` : `Pin ${skill.name}`}>
+      <button
+        type="button"
+        aria-pressed={pinned}
+        aria-label={pinned ? `Unpin ${skill.name}` : `Pin ${skill.name}`}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle();
+        }}
+        className={cn(
+          'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
+          pinned
+            ? 'text-brand opacity-100'
+            : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
+        )}
+      >
+        <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
+      </button>
+    </Tooltip>
   );
 }
 

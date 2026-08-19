@@ -24,7 +24,7 @@
  * Conversion lives in `schema-rows.ts` and is pure; this file is the surface.
  */
 
-import { ChevronRight, MoreHorizontal } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronRight, Copy, CornerDownRight, MoreHorizontal, Text, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -53,6 +53,7 @@ import {
   MenuSeparator,
   MenuTrigger,
   Textarea,
+  Tooltip,
 } from '../components/ui';
 import { cn } from '../lib/utils';
 
@@ -443,16 +444,17 @@ function TypePicker({
 }) {
   return (
     <Menu>
-      <MenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Type of ${label}`}
-          title={TYPE_META[type].label}
-          className="touch-target shrink-0 rounded-md hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
-        >
-          <TypeGlyph type={type} compact picker />
-        </button>
-      </MenuTrigger>
+      <Tooltip content={TYPE_META[type].label}>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Type of ${label}`}
+            className="touch-target shrink-0 rounded-md hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-brand"
+          >
+            <TypeGlyph type={type} compact picker />
+          </button>
+        </MenuTrigger>
+      </Tooltip>
       <MenuContent align="end">
         {ROW_TYPES.map((candidate) => (
           <MenuItem
@@ -503,15 +505,17 @@ function RowMenu({
   const hasDescription = row.description.trim() !== '' || row.descriptionOpen;
   return (
     <Menu>
-      <MenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`More actions for ${label}`}
-          className="touch-target shrink-0 rounded-sm p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink"
-        >
-          <MoreHorizontal size={16} aria-hidden />
-        </button>
-      </MenuTrigger>
+      <Tooltip content={`More actions for ${label}`}>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`More actions for ${label}`}
+            className="touch-target shrink-0 rounded-sm p-1.5 text-ink-3 hover:bg-surface-2 hover:text-ink"
+          >
+            <MoreHorizontal size={16} aria-hidden />
+          </button>
+        </MenuTrigger>
+      </Tooltip>
       <MenuContent align="end">
         <MenuCheckboxItem
           className="touch-row"
@@ -521,25 +525,25 @@ function RowMenu({
           Always sent
         </MenuCheckboxItem>
         {nests && (
-          <MenuItem className="touch-row" onSelect={onAddNested}>
+          <MenuItem className="touch-row" icon={<CornerDownRight className="h-4 w-4" aria-hidden />} onSelect={onAddNested}>
             Add nested field
           </MenuItem>
         )}
-        <MenuItem className="touch-row" onSelect={onToggleDescription}>
+        <MenuItem className="touch-row" icon={<Text className="h-4 w-4" aria-hidden />} onSelect={onToggleDescription}>
           {hasDescription ? 'Remove description' : 'Add description'}
         </MenuItem>
         <MenuSeparator />
-        <MenuItem className="touch-row" disabled={isFirst} onSelect={() => onMove('up')}>
+        <MenuItem className="touch-row" icon={<ArrowUp className="h-4 w-4" aria-hidden />} disabled={isFirst} onSelect={() => onMove('up')}>
           Move up
         </MenuItem>
-        <MenuItem className="touch-row" disabled={isLast} onSelect={() => onMove('down')}>
+        <MenuItem className="touch-row" icon={<ArrowDown className="h-4 w-4" aria-hidden />} disabled={isLast} onSelect={() => onMove('down')}>
           Move down
         </MenuItem>
-        <MenuItem className="touch-row" onSelect={onDuplicate}>
+        <MenuItem className="touch-row" icon={<Copy className="h-4 w-4" aria-hidden />} onSelect={onDuplicate}>
           Duplicate
         </MenuItem>
         <MenuSeparator />
-        <MenuItem className="touch-row" danger onSelect={onRemove}>
+        <MenuItem className="touch-row" danger icon={<Trash2 className="h-4 w-4" aria-hidden />} onSelect={onRemove}>
           Remove
         </MenuItem>
       </MenuContent>

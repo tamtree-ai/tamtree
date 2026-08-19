@@ -4,6 +4,7 @@ import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } fr
 import { cn } from '../../lib/utils';
 import { Button, type ButtonProps } from './button';
 import { statusEdge, type EdgeTone } from './status-edge';
+import { Tooltip } from './tooltip';
 
 /* Meridian's `.table` as composable parts.
  *
@@ -260,9 +261,14 @@ export function RowActions({ children }: { children: ReactNode }) {
  *
  * **`label` is required.** An icon with no accessible name is a button a
  * screen reader announces as "button", and a pointer user has to click to
- * identify. It becomes both the accessible name and the native tooltip, so the
+ * identify. It becomes the accessible name *and* the `Tooltip` text, so the
  * word is still there for anyone who wants it — it just isn't taking up a
  * column any more.
+ *
+ * The tooltip is the real `Tooltip`, not the native `title` this shipped with:
+ * `title` waits about a second, renders in the OS chrome rather than the
+ * product's, and cannot be styled or read by a design review. It is portalled,
+ * which is what lets it escape `TableFrame`'s `overflow-x: auto`.
  */
 export function RowActionButton({
   label,
@@ -278,15 +284,19 @@ export function RowActionButton({
   danger?: boolean;
 }) {
   return (
-    <Button
-      variant="icon"
-      size="sm"
-      aria-label={label}
-      title={label}
-      icon={icon}
-      className={cn(danger && 'text-danger-ink hover:bg-danger-soft hover:text-danger-ink', className)}
-      {...props}
-    />
+    <Tooltip content={label}>
+      <Button
+        variant="icon"
+        size="sm"
+        aria-label={label}
+        icon={icon}
+        className={cn(
+          danger && 'text-danger-ink hover:bg-danger-soft hover:text-danger-ink',
+          className,
+        )}
+        {...props}
+      />
+    </Tooltip>
   );
 }
 

@@ -43,6 +43,7 @@ import {
   Section,
   Skeleton,
   StickyActionBar,
+  Tooltip,
   SwitchRow,
   useToast,
 } from '../components/ui';
@@ -243,13 +244,15 @@ export function ModelDetailPage() {
                 {test.isPending ? 'Testing…' : 'Test connection'}
               </Button>
               <Menu>
-                <MenuTrigger asChild>
-                  <Button
-                    variant="icon"
-                    aria-label={`More actions for ${profile.name}`}
-                    icon={<MoreHorizontal size={15} aria-hidden />}
-                  />
-                </MenuTrigger>
+                <Tooltip content={`More actions for ${profile.name}`}>
+                  <MenuTrigger asChild>
+                    <Button
+                      variant="icon"
+                      aria-label={`More actions for ${profile.name}`}
+                      icon={<MoreHorizontal size={15} aria-hidden />}
+                    />
+                  </MenuTrigger>
+                </Tooltip>
                 <MenuContent align="end">
                   <MenuItem
                     danger

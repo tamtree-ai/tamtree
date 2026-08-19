@@ -19,19 +19,11 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  AlertTriangle,
-  Clock,
-  MoreVertical,
-  Pin,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-} from 'lucide-react';
+import { AlertTriangle, Check, Clock, ExternalLink, MoreVertical, Pin, PinOff, Plus, RefreshCw, ShieldAlert, Unplug } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { relativeTime } from '../lib/format';
@@ -228,31 +220,37 @@ function ServerActionsMenu({
 }) {
   return (
     <Menu>
-      <MenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Actions for ${server.name}`}
-          className={
-            triggerClassName ??
-            'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
-          }
-        >
-          <MoreVertical size={15} aria-hidden />
-        </button>
-      </MenuTrigger>
+      <Tooltip content={`Actions for ${server.name}`}>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Actions for ${server.name}`}
+            className={
+              triggerClassName ??
+              'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
+            }
+          >
+            <MoreVertical size={15} aria-hidden />
+          </button>
+        </MenuTrigger>
+      </Tooltip>
       <MenuContent align="end">
-        <MenuItem onSelect={onOpen}>Open</MenuItem>
-        <MenuItem disabled={syncing} onSelect={onSync}>
+        <MenuItem icon={<ExternalLink className="h-4 w-4" aria-hidden />} onSelect={onOpen}>
+          Open
+        </MenuItem>
+        <MenuItem icon={<RefreshCw className="h-4 w-4" aria-hidden />} disabled={syncing} onSelect={onSync}>
           Sync
         </MenuItem>
         {server.status === 'pending_review' && (
-          <MenuItem disabled={approving} onSelect={onApprove}>
+          <MenuItem icon={<Check className="h-4 w-4" aria-hidden />} disabled={approving} onSelect={onApprove}>
             Approve changes
           </MenuItem>
         )}
-        <MenuItem onSelect={onTogglePin}>{pinned ? 'Unpin' : 'Pin'}</MenuItem>
+        <MenuItem icon={pinned ? <PinOff className="h-4 w-4" aria-hidden /> : <Pin className="h-4 w-4" aria-hidden />} onSelect={onTogglePin}>
+          {pinned ? 'Unpin' : 'Pin'}
+        </MenuItem>
         <MenuSeparator />
-        <MenuItem danger onSelect={onDisconnect}>
+        <MenuItem danger icon={<Unplug className="h-4 w-4" aria-hidden />} onSelect={onDisconnect}>
           Disconnect
         </MenuItem>
       </MenuContent>
@@ -270,24 +268,26 @@ function ServerPinToggle({
   onToggle: () => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-pressed={pinned}
-      aria-label={pinned ? `Unpin ${server.name}` : `Pin ${server.name}`}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onToggle();
-      }}
-      className={cn(
-        'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
-        pinned
-          ? 'text-brand opacity-100'
-          : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
-      )}
-    >
-      <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
-    </button>
+    <Tooltip content={pinned ? `Unpin ${server.name}` : `Pin ${server.name}`}>
+      <button
+        type="button"
+        aria-pressed={pinned}
+        aria-label={pinned ? `Unpin ${server.name}` : `Pin ${server.name}`}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle();
+        }}
+        className={cn(
+          'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
+          pinned
+            ? 'text-brand opacity-100'
+            : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
+        )}
+      >
+        <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
+      </button>
+    </Tooltip>
   );
 }
 

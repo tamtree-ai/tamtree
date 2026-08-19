@@ -28,10 +28,10 @@
  * right for it.
  */
 
-import { MoreHorizontal } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, MoreHorizontal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { CountChip, Input, Label, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Textarea } from '../components/ui';
+import { CountChip, Input, Label, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Textarea, Tooltip } from '../components/ui';
 import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { ExpressionModeField } from './ExpressionModeField';
@@ -300,15 +300,17 @@ function PairRow({
           onChange={(event) => onPatch({ name: event.target.value })}
         />
         <Menu>
-          <MenuTrigger asChild>
-            <button
-              type="button"
-              aria-label={`More actions for ${noun} ${index + 1}`}
-              className="touch-target flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
-            >
-              <MoreHorizontal className="size-4" aria-hidden />
-            </button>
-          </MenuTrigger>
+          <Tooltip content={`More actions for ${noun} ${index + 1}`}>
+            <MenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={`More actions for ${noun} ${index + 1}`}
+                className="touch-target flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink"
+              >
+                <MoreHorizontal className="size-4" aria-hidden />
+              </button>
+            </MenuTrigger>
+          </Tooltip>
           <MenuContent>
             <MenuCheckboxItem
               className="touch-row"
@@ -318,17 +320,17 @@ function PairRow({
               Value is JSON
             </MenuCheckboxItem>
             <MenuSeparator />
-            <MenuItem className="touch-row" disabled={isFirst} onSelect={() => onMove('up')}>
+            <MenuItem className="touch-row" icon={<ArrowUp className="h-4 w-4" aria-hidden />} disabled={isFirst} onSelect={() => onMove('up')}>
               Move up
             </MenuItem>
-            <MenuItem className="touch-row" disabled={isLast} onSelect={() => onMove('down')}>
+            <MenuItem className="touch-row" icon={<ArrowDown className="h-4 w-4" aria-hidden />} disabled={isLast} onSelect={() => onMove('down')}>
               Move down
             </MenuItem>
-            <MenuItem className="touch-row" onSelect={onDuplicate}>
+            <MenuItem className="touch-row" icon={<Copy className="h-4 w-4" aria-hidden />} onSelect={onDuplicate}>
               Duplicate
             </MenuItem>
             <MenuSeparator />
-            <MenuItem className="touch-row" danger onSelect={onRemove}>
+            <MenuItem className="touch-row" danger icon={<Trash2 className="h-4 w-4" aria-hidden />} onSelect={onRemove}>
               Remove
             </MenuItem>
           </MenuContent>

@@ -40,6 +40,7 @@ import {
   PopoverContent,
   PopoverTrigger,
   useToast,
+  Tooltip,
 } from '../components/ui';
 import { useShellMode } from '../layouts/AppShell';
 import { useTheme } from '../lib/theme';
@@ -837,20 +838,22 @@ export function FlowEditorPage() {
           </Button>
           {affordance.kind === 'test_run' && (
             <Menu>
-              <MenuTrigger asChild>
-                <Button
-                  size="sm"
-                  /* Deliberately not "Run options" containing the primary
-                     name: the primary half is named "Run", and two buttons
-                     whose accessible names both contain it is one ambiguous
-                     match for every caller that asks for the run control
-                     by name. */
-                  aria-label="Run options"
-                  className="-ml-px rounded-l-none px-1.5"
-                >
-                  <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-                </Button>
-              </MenuTrigger>
+              <Tooltip content={'Run options'}>
+                <MenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    /* Deliberately not "Run options" containing the primary
+                       name: the primary half is named "Run", and two buttons
+                       whose accessible names both contain it is one ambiguous
+                       match for every caller that asks for the run control
+                       by name. */
+                    aria-label="Run options"
+                    className="-ml-px rounded-l-none px-1.5"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+                  </Button>
+                </MenuTrigger>
+              </Tooltip>
               <MenuContent className="min-w-[260px]">
                 <MenuItem
                   icon={<Braces className="h-4 w-4" />}
@@ -873,11 +876,13 @@ export function FlowEditorPage() {
             more than a few times a session, and between them they were four
             permanent slots in an eleven-slot bar. */}
         <Menu>
-          <MenuTrigger asChild>
-            <Button variant="ghost" size="sm" aria-label="More actions" className="px-1.5">
-              <MoreHorizontal className="h-4 w-4" aria-hidden />
-            </Button>
-          </MenuTrigger>
+          <Tooltip content={'More actions'}>
+            <MenuTrigger asChild>
+              <Button variant="ghost" size="sm" aria-label="More actions" className="px-1.5">
+                <MoreHorizontal className="h-4 w-4" aria-hidden />
+              </Button>
+            </MenuTrigger>
+          </Tooltip>
           <MenuContent>
             <MenuItem
               icon={<History className="h-4 w-4" />}

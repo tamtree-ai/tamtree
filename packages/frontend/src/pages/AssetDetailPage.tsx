@@ -44,6 +44,7 @@ import {
   Section,
   Skeleton,
   StickyActionBar,
+  Tooltip,
   TagList,
   buttonClass,
   useToast,
@@ -211,13 +212,15 @@ export function AssetDetailPage() {
               {canWrite && (
                 <>
                   <Menu>
-                    <MenuTrigger asChild>
-                      <Button
-                        variant="icon"
-                        aria-label={`More actions for ${record.name}`}
-                        icon={<MoreHorizontal size={15} aria-hidden />}
-                      />
-                    </MenuTrigger>
+                    <Tooltip content={`More actions for ${record.name}`}>
+                      <MenuTrigger asChild>
+                        <Button
+                          variant="icon"
+                          aria-label={`More actions for ${record.name}`}
+                          icon={<MoreHorizontal size={15} aria-hidden />}
+                        />
+                      </MenuTrigger>
+                    </Tooltip>
                     <MenuContent align="end">
                       <MenuItem
                         danger

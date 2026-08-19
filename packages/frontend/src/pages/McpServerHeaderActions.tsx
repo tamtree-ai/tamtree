@@ -10,11 +10,11 @@
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { MoreHorizontal, RefreshCw, ShieldCheck } from 'lucide-react';
+import { MoreHorizontal, RefreshCw, ShieldCheck, Unplug } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button, ConfirmDialog, Menu, MenuContent, MenuItem, MenuTrigger, useToast } from '../components/ui';
+import { Button, ConfirmDialog, Menu, MenuContent, MenuItem, MenuTrigger, Tooltip, useToast } from '../components/ui';
 import {
   approveMcpServer,
   deleteMcpServer,
@@ -104,17 +104,19 @@ export function McpServerHeaderActions({
         </Button>
       )}
       <Menu>
-        <MenuTrigger asChild>
-          <button
-            type="button"
-            aria-label={`More actions for ${server.name}`}
-            className="rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
-          >
-            <MoreHorizontal size={15} aria-hidden />
-          </button>
-        </MenuTrigger>
+        <Tooltip content={`More actions for ${server.name}`}>
+          <MenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={`More actions for ${server.name}`}
+              className="rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+            >
+              <MoreHorizontal size={15} aria-hidden />
+            </button>
+          </MenuTrigger>
+        </Tooltip>
         <MenuContent align="end">
-          <MenuItem danger onSelect={() => setDisconnecting(true)}>
+          <MenuItem danger icon={<Unplug className="h-4 w-4" aria-hidden />} onSelect={() => setDisconnecting(true)}>
             Disconnect
           </MenuItem>
         </MenuContent>

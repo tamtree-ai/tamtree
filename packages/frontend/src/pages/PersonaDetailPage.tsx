@@ -40,6 +40,7 @@ import {
   Section,
   Skeleton,
   StickyActionBar,
+  Tooltip,
   useToast,
 } from '../components/ui';
 import {
@@ -197,13 +198,15 @@ export function PersonaDetailPage() {
           actions={
             <>
               <Menu>
-                <MenuTrigger asChild>
-                  <Button
-                    variant="icon"
-                    aria-label={`More actions for ${persona.name}`}
-                    icon={<MoreHorizontal size={15} aria-hidden />}
-                  />
-                </MenuTrigger>
+                <Tooltip content={`More actions for ${persona.name}`}>
+                  <MenuTrigger asChild>
+                    <Button
+                      variant="icon"
+                      aria-label={`More actions for ${persona.name}`}
+                      icon={<MoreHorizontal size={15} aria-hidden />}
+                    />
+                  </MenuTrigger>
+                </Tooltip>
                 <MenuContent align="end">
                   <MenuItem
                     danger

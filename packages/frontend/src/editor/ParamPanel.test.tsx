@@ -1371,7 +1371,11 @@ describe('the trigger payload schema (T3.4)', () => {
       input_schema: { type: 'object', properties: { topic: { type: 'string' } } },
     });
     expect(screen.getByLabelText('Field name topic')).toHaveValue('topic');
-    expect(screen.getByRole('button', { name: 'Type of topic' })).toHaveAttribute('title', 'Text');
+    /* The type is named by a `Tooltip`, not a native `title` — same reason
+       this file already gives for the run affordance: a `title=` does not
+       exist on a tablet, and cannot be styled or reviewed. */
+    fireEvent.focus(screen.getByRole('button', { name: 'Type of topic' }));
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Text');
     // The raw schema is still reachable — as the second view, not the only one.
     expect(screen.getByRole('button', { name: 'JSON' })).toBeInTheDocument();
   });

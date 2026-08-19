@@ -42,6 +42,7 @@ import {
   StatusDot,
   StickyActionBar,
   useToast,
+  Tooltip,
 } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listFlows } from '../lib/flows';
@@ -79,9 +80,11 @@ function WidgetHeaderActions({
   return (
     <>
       <Menu>
-        <MenuTrigger aria-label={`More actions for ${name || 'this widget'}`}>
-          <MoreHorizontal size={15} aria-hidden />
-        </MenuTrigger>
+        <Tooltip content={`More actions for ${name || 'this widget'}`}>
+          <MenuTrigger aria-label={`More actions for ${name || 'this widget'}`}>
+            <MoreHorizontal size={15} aria-hidden />
+          </MenuTrigger>
+        </Tooltip>
         <MenuContent>
           <MenuItem
             danger

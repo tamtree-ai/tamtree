@@ -14,12 +14,12 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Copy, MoreHorizontal } from 'lucide-react';
+import { Copy, MoreHorizontal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 
 import { formToCreate, type AgentFormState } from '../components/attachments/agent-form';
-import { Button, ConfirmDialog, Menu, MenuContent, MenuItem, MenuTrigger, useToast } from '../components/ui';
+import { Button, ConfirmDialog, Menu, MenuContent, MenuItem, MenuTrigger, Tooltip, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { createAgent, deleteAgent, getAgentUsage } from '../lib/agents';
 
@@ -90,17 +90,19 @@ export function AgentHeaderActions({ agentId, form }: AgentHeaderActionsProps) {
         {duplicate.isPending ? 'Duplicating…' : 'Duplicate'}
       </Button>
       <Menu>
-        <MenuTrigger asChild>
-          <button
-            type="button"
-            aria-label={`More actions for ${form.name || 'this agent'}`}
-            className="rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
-          >
-            <MoreHorizontal size={15} aria-hidden />
-          </button>
-        </MenuTrigger>
+        <Tooltip content={`More actions for ${form.name || 'this agent'}`}>
+          <MenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={`More actions for ${form.name || 'this agent'}`}
+              className="rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+            >
+              <MoreHorizontal size={15} aria-hidden />
+            </button>
+          </MenuTrigger>
+        </Tooltip>
         <MenuContent align="end">
-          <MenuItem danger onSelect={() => setDeleting(true)}>
+          <MenuItem danger icon={<Trash2 className="h-4 w-4" aria-hidden />} onSelect={() => setDeleting(true)}>
             Delete
           </MenuItem>
         </MenuContent>

@@ -30,7 +30,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { useNavigate, useSearchParams } from 'react-router';
 
 import { ApiError } from '../lib/api';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, RowActionButton, RowActions, SortableTh, TabCount, Table, TableFrame, TableSkeleton, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import {
   credentialChips,
   credentialMatchesSearch,
@@ -675,9 +675,11 @@ function CredentialActionsMenu({ row, actions }: { row: Credential; actions: Cre
   const destructive = actions.filter((action) => action.danger);
   return (
     <Menu>
-      <MenuTrigger aria-label={`Actions for ${row.name}`}>
-        <MoreVertical size={15} aria-hidden />
-      </MenuTrigger>
+      <Tooltip content={`Actions for ${row.name}`}>
+        <MenuTrigger aria-label={`Actions for ${row.name}`}>
+          <MoreVertical size={15} aria-hidden />
+        </MenuTrigger>
+      </Tooltip>
       <MenuContent>
         {safe.map((action) => (
           <MenuItem

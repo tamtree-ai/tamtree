@@ -28,6 +28,7 @@ import {
   CirclePause,
   CircleStop,
   CircleX,
+  ExternalLink,
   LoaderCircle,
   X,
 } from 'lucide-react';
@@ -35,7 +36,7 @@ import { useEffect, useState, type ComponentType } from 'react';
 import { useNavigate } from 'react-router';
 
 import { RUN_STATUS_WORD, startedByLabel } from '../components/runs/RunStatusBadge';
-import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui';
+import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from '../components/ui';
 import type { StudioRun } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { formatRelativeTime } from './last-run';
@@ -234,16 +235,18 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
         )}
       </span>
       <Menu>
-        <MenuTrigger asChild>
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label="Run details"
-            className={cn('-ml-px rounded-l-none px-1.5', tone)}
-          >
-            <ChevronDown className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        </MenuTrigger>
+        <Tooltip content={'Run details'}>
+          <MenuTrigger asChild>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label="Run details"
+              className={cn('-ml-px rounded-l-none px-1.5', tone)}
+            >
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+            </Button>
+          </MenuTrigger>
+        </Tooltip>
         <MenuContent className="min-w-[240px]" align="end">
           <div className="px-4 py-2">
             <div className={cn('text-sm font-semibold', HEADLINE_INK[status])}>{headline}</div>
@@ -266,7 +269,14 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
             )}
           </div>
           {(detailsTo || onClear) && <MenuSeparator />}
-          {detailsTo && <MenuItem onSelect={() => navigate(detailsTo)}>View details</MenuItem>}
+          {detailsTo && (
+            <MenuItem
+              icon={<ExternalLink className="h-4 w-4" aria-hidden />}
+              onSelect={() => navigate(detailsTo)}
+            >
+              View details
+            </MenuItem>
+          )}
           {/* A4: the way back to build mode. It belongs beside "View details"
               because the two are the only things you can do *about* a run you
               are looking at — keep reading it elsewhere, or stop. */}

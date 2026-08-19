@@ -21,11 +21,11 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreVertical, Pin, Plus } from 'lucide-react';
+import { ExternalLink, MoreVertical, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { formatTimestamp } from '../lib/format';
@@ -571,19 +571,25 @@ function KbActionsMenu({
 }) {
   return (
     <Menu>
-      <MenuTrigger
-        aria-label={`Actions for ${kb.name}`}
-        className={
-          dense ? 'rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink' : undefined
-        }
-      >
-        <MoreVertical size={15} aria-hidden />
-      </MenuTrigger>
+      <Tooltip content={`Actions for ${kb.name}`}>
+        <MenuTrigger
+          aria-label={`Actions for ${kb.name}`}
+          className={
+            dense ? 'rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink' : undefined
+          }
+        >
+          <MoreVertical size={15} aria-hidden />
+        </MenuTrigger>
+      </Tooltip>
       <MenuContent>
-        <MenuItem onSelect={onOpen}>Open</MenuItem>
-        <MenuItem onSelect={onPin}>{pinned ? 'Unpin' : 'Pin'}</MenuItem>
+        <MenuItem icon={<ExternalLink className="h-4 w-4" aria-hidden />} onSelect={onOpen}>
+          Open
+        </MenuItem>
+        <MenuItem icon={pinned ? <PinOff className="h-4 w-4" aria-hidden /> : <Pin className="h-4 w-4" aria-hidden />} onSelect={onPin}>
+          {pinned ? 'Unpin' : 'Pin'}
+        </MenuItem>
         <MenuSeparator />
-        <MenuItem danger disabled={busy} onSelect={onDelete}>
+        <MenuItem danger icon={<Trash2 className="h-4 w-4" aria-hidden />} disabled={busy} onSelect={onDelete}>
           Delete
         </MenuItem>
       </MenuContent>

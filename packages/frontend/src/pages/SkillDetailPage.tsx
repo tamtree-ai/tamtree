@@ -27,15 +27,7 @@
  */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  FileText,
-  GitBranch,
-  MoreHorizontal,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  Users,
-} from 'lucide-react';
+import { FileText, GitBranch, MoreHorizontal, RefreshCw, ShieldCheck, Sparkles, Trash2, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -46,7 +38,7 @@ import { SkillUpdateReview } from '../components/skills/SkillUpdateReview';
 import { SkillVersionHistoryWidget } from '../components/skills/SkillVersionHistory';
 import { useSkillEditor } from '../components/skills/useSkillEditor';
 import { InstructionsEditor } from '../components/editor/InstructionsEditor';
-import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Skeleton, StatusDot, StickyActionBar, Tooltip, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { ApiError } from '../lib/api';
 import { formatTimestamp } from '../lib/format';
@@ -205,23 +197,27 @@ export function SkillDetailPage() {
                field is a button you cannot find before you touch one. */
             <>
               <Menu>
-                <MenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={`More actions for ${skill.name}`}
-                    className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
-                  >
-                    <MoreHorizontal size={15} aria-hidden />
-                  </button>
-                </MenuTrigger>
+                <Tooltip content={`More actions for ${skill.name}`}>
+                  <MenuTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={`More actions for ${skill.name}`}
+                      className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                    >
+                      <MoreHorizontal size={15} aria-hidden />
+                    </button>
+                  </MenuTrigger>
+                </Tooltip>
                 <MenuContent align="end">
-                  <MenuItem onSelect={() => setRefining(true)}>Refine with AI</MenuItem>
+                  <MenuItem icon={<Sparkles className="h-4 w-4" aria-hidden />} onSelect={() => setRefining(true)}>
+                    Refine with AI
+                  </MenuItem>
                   {skill.source?.kind === 'git' && (
-                    <MenuItem disabled={recheck.isPending} onSelect={() => recheck.mutate()}>
+                    <MenuItem icon={<RefreshCw className="h-4 w-4" aria-hidden />} disabled={recheck.isPending} onSelect={() => recheck.mutate()}>
                       Check for updates
                     </MenuItem>
                   )}
-                  <MenuItem danger onSelect={() => setConfirmingDelete(true)}>
+                  <MenuItem danger icon={<Trash2 className="h-4 w-4" aria-hidden />} onSelect={() => setConfirmingDelete(true)}>
                     Delete skill
                   </MenuItem>
                 </MenuContent>

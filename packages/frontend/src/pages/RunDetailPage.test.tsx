@@ -1257,3 +1257,83 @@ describe('the hero\u2019s one primary \u2014 \u00a75', () => {
     expect(screen.queryByRole('button', { name: /run (it )?again/i })).toBeNull();
   });
 });
+
+// --- Phase 7 §8.3: what the run says out loud --------------------------------
+
+describe('the live region', () => {
+  const announcer = () => screen.getByTestId('run-announcer');
+
+  it('says nothing about the run the reader arrived at', async () => {
+    // Opening a finished run must not announce that it finished. The hero, the
+    // badge and the stat strip all say so already, and reading it aloud on load
+    // reports as news something that happened before anyone was here.
+    stubApi(baseRoutes());
+    mount();
+
+    expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
+    expect(announcer()).toHaveAttribute('aria-live', 'polite');
+    expect(announcer()).toHaveTextContent('');
+  });
+
+  it('announces the decision when a run parks while it is being read', async () => {
+    // The case the region exists for: nothing on this page moves again until
+    // someone answers, and a reader who cannot see the banner appear has no
+    // other way to learn that.
+    const routes = baseRoutes({
+      [`/api/runs/${RUN_ID}`]: {
+        ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+        status: 'running',
+      },
+      [`/api/runs/${RUN_ID}/steps`]: {
+        items: [step({}), step({ step_index: 1, node_id: 'gate', node_type: 'tamtree.approval', status: 'running' })],
+      },
+    });
+    stubApi(routes);
+    mount();
+
+    await screen.findByRole('tree', { name: 'Execution tree' });
+    expect(announcer()).toHaveTextContent('');
+
+    Object.assign(routes, {
+      [`/api/runs/${RUN_ID}`]: {
+        ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+        status: 'awaiting_human',
+      },
+      [`/api/runs/${RUN_ID}/events`]: { items: [APPROVAL_EVENT], next_after_seq: null },
+    });
+    FakeEventSource.last?.emit('awaiting_human', { event: 'awaiting_human', run_id: RUN_ID });
+
+    // The gate's own prompt, which is the question — not the step's name, which
+    // would only say where the run stopped.
+    await vi.waitFor(() =>
+      expect(announcer()).toHaveTextContent('Waiting for you. Refund 40? needs a decision.'),
+    );
+  });
+
+  it('announces a run that finishes under the reader', async () => {
+    const routes = baseRoutes({
+      [`/api/runs/${RUN_ID}`]: {
+        ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+        status: 'running',
+      },
+      [`/api/runs/${RUN_ID}/steps`]: {
+        items: [step({}), step({ step_index: 1, node_id: 'greet', node_type: 'tamtree.set', status: 'running' })],
+      },
+    });
+    stubApi(routes);
+    mount();
+
+    await screen.findByRole('tree', { name: 'Execution tree' });
+    expect(announcer()).toHaveTextContent('');
+
+    Object.assign(routes, {
+      [`/api/runs/${RUN_ID}`]: baseRoutes()[`/api/runs/${RUN_ID}`],
+      [`/api/runs/${RUN_ID}/steps`]: {
+        items: [step({}), step({ step_index: 1, node_id: 'greet', node_type: 'tamtree.set' })],
+      },
+    });
+    FakeEventSource.last?.emit('run_complete', { event: 'run_complete', run_id: RUN_ID });
+
+    await vi.waitFor(() => expect(announcer()).toHaveTextContent('Done. 2 steps finished.'));
+  });
+});

@@ -19,6 +19,8 @@ import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
+import { RunAnnouncer } from '../components/runs/RunAnnouncer';
+import { runAnnouncement } from '../components/runs/run-announcement';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
@@ -808,6 +810,24 @@ export function RunDetailPage() {
   return (
     <div className={DETAIL_PAGE_FRAME}>
       <div className={DETAIL_PAGE_WRAPPER}>
+      {/* §8.3: the one thing on this page that a reader who cannot see it
+          change would otherwise miss — that the run parked, failed or
+          finished while they were reading it. First in the wrapper because a
+          live region's position in the DOM is the one thing about it a reader
+          never perceives, and the top is where it is easiest not to move. */}
+      <RunAnnouncer
+        sentence={runAnnouncement({
+          status: run.status,
+          steps: steps.map((step) => ({ label: stepLabel(step), status: step.status })),
+          waitingFor: pending?.title ?? null,
+        })}
+        /* The two queries the sentence reads besides the run row itself. The
+           page renders as soon as the run arrives, so without this the region
+           announced the steps landing and the gate's prompt resolving as though
+           they were things the run had just done — which is what the browser
+           showed on a run that had been finished for days. */
+        ready={!stepsQuery.isPending && !traceQuery.isPending}
+      />
       {/* C1. `sticky` is the whole of it: on a 40-step run **Stop run** and
           **Open workflow** used to scroll off and never come back, and Stop is
           time-sensitive in a way even Save is not.

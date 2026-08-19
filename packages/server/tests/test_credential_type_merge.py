@@ -73,3 +73,22 @@ def test_a_clean_registry_passes_the_boot_check() -> None:
 
 def test_an_empty_registry_passes_the_boot_check() -> None:
     refuse_credential_type_clashes(PluginRegistry())
+
+
+def test_aws_s3_declares_the_endpoint_its_own_nodes_read() -> None:
+    """The S3 nodes read `endpoint_url` off the decrypted payload; the form
+    renders from the *declaration*. While the two disagreed, a custom endpoint
+    was supported in code and unenterable in the UI — so MinIO, R2, Ceph and
+    every other S3-compatible store were unreachable through the product.
+
+    Optional and non-secret, both deliberately: blank means AWS proper, and an
+    endpoint is a location rather than a credential — marking it secret would
+    hide it from the very form that has to show which store you are pointed at.
+    """
+    fields = {field.name: field for field in CREDENTIAL_TYPES["aws_s3"].fields}
+
+    assert "endpoint_url" in fields
+    assert fields["endpoint_url"].required is False
+    assert fields["endpoint_url"].secret is False
+    # The one field that must never be readable back out.
+    assert fields["secret_access_key"].secret is True

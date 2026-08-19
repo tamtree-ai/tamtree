@@ -35,3 +35,21 @@ def test_testing_all_mirrors_sdk_testing() -> None:
     assert sorted(tamtree_plugin_sdk.testing.__all__) == sorted(tamtree_sdk.testing.__all__)
     for name in tamtree_plugin_sdk.testing.__all__:
         assert getattr(tamtree_plugin_sdk.testing, name) is getattr(tamtree_sdk.testing, name), name
+
+
+def test_node_configuration_error_is_reachable_from_the_facade() -> None:
+    """The one error a node author must be able to raise, from the surface they
+    are told to import from.
+
+    `test_all_names_resolve` proves every *listed* name is faithful; it cannot
+    prove a name is listed, so dropping this one would pass it silently. And
+    dropping it matters: `NodeConfigurationError` is how a node says "this
+    failure is my configuration, not bad luck", which the engine reads as
+    `non_retryable=True`. Without it on the facade an author either imports from
+    `tamtree_sdk` — against the SDK's own guidance — or raises `ValueError` and
+    watches a misconfiguration retry three times and surface as
+    `RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED` with the real message buried.
+    """
+    assert tamtree_plugin_sdk.NodeConfigurationError is tamtree_sdk.NodeConfigurationError
+    assert "NodeConfigurationError" in tamtree_plugin_sdk.__all__
+    assert issubclass(tamtree_plugin_sdk.NodeConfigurationError, ValueError)

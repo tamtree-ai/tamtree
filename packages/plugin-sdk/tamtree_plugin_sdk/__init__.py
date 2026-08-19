@@ -58,6 +58,7 @@ from tamtree_sdk import KnowledgeSource as KnowledgeSource
 from tamtree_sdk import MemoryRecord as MemoryRecord
 from tamtree_sdk import MemoryStore as MemoryStore
 from tamtree_sdk import Node as Node
+from tamtree_sdk import NodeConfigurationError as NodeConfigurationError
 from tamtree_sdk import NodeManifest as NodeManifest
 from tamtree_sdk import ParamField as ParamField
 from tamtree_sdk import ParamOption as ParamOption
@@ -131,6 +132,7 @@ __all__ = [
     "MemoryRecord",
     "MemoryStore",
     "Node",
+    "NodeConfigurationError",
     "NodeManifest",
     "ParamField",
     "ParamOption",

@@ -4,10 +4,12 @@ import base64
 import datetime
 import io
 import json
+from collections.abc import Iterator
 
 import httpx
 import pytest
 from tamtree_nodes.connectors.launch import (
+    MAX_LIST_OBJECTS,
     GitHubCreateIssueNode,
     GmailSendNode,
     GoogleSheetsAppendNode,
@@ -297,13 +299,34 @@ async def test_s3_get_object_defaults_octet_stream(monkeypatch: pytest.MonkeyPat
 
 
 class _FakeS3Lister:
-    def __init__(self, contents: list[dict[str, object]]) -> None:
-        self.contents = contents
-        self.list_calls: list[dict[str, object]] = []
+    """A lister that pages, because the node under test follows continuation tokens.
 
-    def list_objects_v2(self, **kwargs: object) -> dict[str, object]:
-        self.list_calls.append(kwargs)
-        return {"Contents": self.contents}
+    `page_size` splits `contents` the way `list_objects_v2` splits a real bucket
+    at 1000 keys, so a test can put the boundary anywhere it likes.
+    """
+
+    def __init__(self, contents: list[dict[str, object]], *, page_size: int = 1000) -> None:
+        self.contents = contents
+        self.page_size = page_size
+        self.list_calls: list[dict[str, object]] = []
+        self.pages_served = 0
+
+    def get_paginator(self, operation: str) -> "_FakeS3Paginator":
+        assert operation == "list_objects_v2"
+        return _FakeS3Paginator(self)
+
+
+class _FakeS3Paginator:
+    def __init__(self, lister: _FakeS3Lister) -> None:
+        self._lister = lister
+
+    def paginate(self, **kwargs: object) -> Iterator[dict[str, object]]:
+        self._lister.list_calls.append(kwargs)
+        contents = self._lister.contents
+        size = self._lister.page_size
+        for start in range(0, max(len(contents), 1), size):
+            self._lister.pages_served += 1
+            yield {"Contents": contents[start : start + size]}
 
 
 async def test_s3_list_objects_emits_one_item_per_object(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -324,7 +347,9 @@ async def test_s3_list_objects_emits_one_item_per_object(monkeypatch: pytest.Mon
     )
     outputs = await kit.run()
 
-    assert fake.list_calls == [{"Bucket": "b", "Prefix": "p/", "MaxKeys": 10}]
+    assert fake.list_calls == [
+        {"Bucket": "b", "Prefix": "p/", "PaginationConfig": {"PageSize": 1000}}
+    ]
     items = outputs["main"]
     assert [i.json_["key"] for i in items] == ["p/a.txt", "p/b.txt"]
     assert items[0].json_ == {
@@ -337,8 +362,63 @@ async def test_s3_list_objects_emits_one_item_per_object(monkeypatch: pytest.Mon
     assert_matches_declaration(S3ListObjectsNode, outputs)
 
 
-async def test_s3_list_objects_clamps_max_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake = _FakeS3Lister([])
+def _objects(count: int) -> list[dict[str, object]]:
+    modified = datetime.datetime(2026, 7, 19, 12, 0, tzinfo=datetime.UTC)
+    return [
+        {"Key": f"p/{i:05}.txt", "Size": 1, "ETag": f'"e{i}"', "LastModified": modified}
+        for i in range(count)
+    ]
+
+
+async def test_s3_list_objects_pages_past_the_single_page_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The defect this node shipped with: one `list_objects_v2`, 1000 keys, no word.
+
+    A bucket of 1205 objects listed 1000 of them and reported success, which is
+    indistinguishable from a bucket that holds 1000. The count is the assertion —
+    that it *ran* proves nothing.
+    """
+    fake = _FakeS3Lister(_objects(1205), page_size=1000)
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
+    )
+    kit = (
+        NodeTestKit(S3ListObjectsNode())
+        .params(bucket="b", prefix="p/", max_keys=5000)
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    outputs = await kit.run()
+
+    assert len(outputs["main"]) == 1205
+    assert fake.pages_served == 2
+
+
+async def test_s3_list_objects_stops_at_max_keys_mid_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`max_keys` is a total across pages now, not a page size — and it stops the
+    walk rather than merely trimming the result, so a mistyped prefix over a data
+    lake costs one page, not the lake."""
+    fake = _FakeS3Lister(_objects(1000), page_size=10)
+    monkeypatch.setattr(
+        "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
+    )
+    kit = (
+        NodeTestKit(S3ListObjectsNode())
+        .params(bucket="b", max_keys=25)
+        .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
+    )
+    outputs = await kit.run()
+
+    assert len(outputs["main"]) == 25
+    assert fake.pages_served == 3  # stopped inside the third page, not after the hundredth
+
+
+async def test_s3_list_objects_clamps_max_keys_to_the_hard_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeS3Lister(_objects(20_000), page_size=1000)
     monkeypatch.setattr(
         "tamtree_nodes.connectors.launch.boto3.client", lambda service, **kwargs: fake
     )
@@ -347,8 +427,8 @@ async def test_s3_list_objects_clamps_max_keys(monkeypatch: pytest.MonkeyPatch) 
         .params(bucket="b", max_keys=10_000_000)
         .credentials({"aws_s3": {"access_key_id": "AK", "secret_access_key": "SK"}})
     )
-    await kit.run()
-    assert fake.list_calls[0]["MaxKeys"] == 1000  # AWS single-page ceiling
+    outputs = await kit.run()
+    assert len(outputs["main"]) == MAX_LIST_OBJECTS
 
 
 async def test_s3_get_object_rejects_internal_endpoint() -> None:

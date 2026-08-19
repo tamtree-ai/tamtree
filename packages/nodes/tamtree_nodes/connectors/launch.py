@@ -269,6 +269,16 @@ async def _s3_endpoint(ctx: ExecutionContext, cred: Any) -> str | None:
     return endpoint_url
 
 
+#: A `list_objects_v2` page is 1000 keys; the paginator walks pages, so this is
+#: only the per-request size.
+_S3_PAGE_SIZE = 1000
+
+#: Total objects one List-objects step may emit. High enough that no ordinary
+#: bucket meets it, low enough that a mistyped prefix cannot produce a
+#: million-item step output.
+MAX_LIST_OBJECTS = 10_000
+
+
 def _s3_client(cred: Any, endpoint_url: str | None) -> Any:
     """Build a boto3 S3 client from an `aws_s3` credential. Constructed inside
     the worker thread by every S3 node (boto3 is sync) so the three nodes share
@@ -456,7 +466,16 @@ class S3ListObjectsNode(ProgrammaticNode):
         params=[
             {"name": "bucket", "label": "Bucket", "type": "string", "required": True},
             {"name": "prefix", "label": "Key prefix", "type": "string", "default": ""},
-            {"name": "max_keys", "label": "Max objects", "type": "number", "default": 1000},
+            {
+                "name": "max_keys",
+                "label": "Max objects",
+                "type": "number",
+                "default": 1000,
+                "description": (
+                    f"Stop after this many objects (hard cap {MAX_LIST_OBJECTS:,}). "
+                    "Pages are followed automatically, so this is a total, not a page size."
+                ),
+            },
         ],
     )
 
@@ -467,18 +486,29 @@ class S3ListObjectsNode(ProgrammaticNode):
         for item in ctx.input_items() or [Item()]:
             bucket = ctx.param("bucket", item=item)
             prefix = str(ctx.param("prefix", item=item) or "")
-            # `list_objects_v2` returns at most one page (AWS caps MaxKeys at
-            # 1000); clamp so a huge value can't imply pagination we don't do.
-            max_keys = max(1, min(int(ctx.param("max_keys", item=item) or 1000), 1000))
+            # A total across pages, not a page size. `list_objects_v2` returns at
+            # most 1000 keys per call, and this node used to clamp to that and
+            # stop — so a bucket of 1001 documents listed 1000 of them and
+            # reported success. The paginator below follows continuation tokens;
+            # the cap is what stops a mistyped prefix walking a data lake.
+            max_keys = max(1, min(int(ctx.param("max_keys", item=item) or 1000), MAX_LIST_OBJECTS))
 
             def _list(
                 bucket_name: str = bucket, key_prefix: str = prefix, limit: int = max_keys
             ) -> list[dict[str, Any]]:
                 client = _s3_client(cred, endpoint_url)
-                response = client.list_objects_v2(
-                    Bucket=bucket_name, Prefix=key_prefix, MaxKeys=limit
-                )
-                return list(response.get("Contents", []))
+                paginator = client.get_paginator("list_objects_v2")
+                found: list[dict[str, Any]] = []
+                for page in paginator.paginate(
+                    Bucket=bucket_name,
+                    Prefix=key_prefix,
+                    PaginationConfig={"PageSize": _S3_PAGE_SIZE},
+                ):
+                    for obj in page.get("Contents", []):
+                        found.append(obj)
+                        if len(found) >= limit:
+                            return found
+                return found
 
             for obj in await asyncio.to_thread(_list):
                 last_modified = obj.get("LastModified")

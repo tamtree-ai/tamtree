@@ -18,7 +18,7 @@
  * `revealAgentAnchor` in `agent-anchors.ts`.
  */
 
-import { BookOpen, Database, FileText, Mic2, ScrollText, Settings2, Wrench } from 'lucide-react';
+import { BookOpen, Cpu, Database, FileText, Mic2, ScrollText, Settings2, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
@@ -55,7 +55,8 @@ import {
   MEMORY_MODE_LABEL,
   type MemoryMode,
 } from '../../lib/memories';
-import { EMPTY_COLLECTION_REASON } from '../../lib/model-collections';
+import { ModelChoiceSelect } from '../models/ModelChoiceSelect';
+import { agentFormToChoice, choiceToAgentForm } from '../../lib/model-choices';
 import { hasUpdateAvailable } from '../../lib/skill-card';
 
 /** Which picker is open, if any — one at a time, by the field it fills. */
@@ -124,20 +125,13 @@ export function AgentConfigSections({
   // padding); density="compact" already carries `p-5` on the box itself. Plain
   // form content (not a RowList) has to add that padding back for `page`.
   const formPad = density === 'page' ? 'p-5' : '';
-  /* `chat` only: an agent routes a chat call, so an embedding collection here
-     would be a choice that cannot work. */
-  const routableCollections = (modelCollections.data?.items ?? []).filter(
-    (collection) => collection.modality === 'chat',
-  );
-  const selectedCollection = routableCollections.find(
+  /* The form's id-keyed pair as one decoded answer. `agentFormToChoice` reads a
+     pinned profile ahead of a collection, matching `resolve_route` — the form
+     can hold both and the runtime only honours the profile. */
+  const modelChoice = agentFormToChoice(form, models.data?.items);
+  const selectedCollection = (modelCollections.data?.items ?? []).find(
     (collection) => collection.slug === form.model_tier,
   );
-  /* Only once the list has loaded — before that, "not in the list" is "we
-     don't know yet", and flagging it would flash a red row on every open. */
-  const unknownCollection =
-    form.model_tier !== NONE &&
-    modelCollections.data !== undefined &&
-    selectedCollection === undefined;
   const allPolicies = policies.data?.items ?? [];
   const mandatoryPolicies = allPolicies.filter((p) => p.enforcement === 'mandatory');
   const advisoryPolicies = allPolicies.filter((p) => p.enforcement !== 'mandatory');
@@ -241,6 +235,60 @@ export function AgentConfigSections({
           }
         />
       )}
+      {/* First, above Instructions. Which model an agent thinks with is the
+          decision that changes everything downstream — what it can afford, how
+          well it follows a long brief — and it had been buried in a collapsed
+          "Advanced settings" `<details>` two screens below the fold, where the
+          workspace default was the answer by default because nobody found it.
+
+          One control, not the two it replaced. A collection *is* the answer
+          when one is chosen — the runtime pins a profile ahead of any slug, so
+          the old pair could express "route through Fast" and "pin gpt-4o"
+          simultaneously and only one of them ever happened. */}
+      <Section
+        title="Model"
+        icon={Cpu}
+        description="Which model this agent thinks with. Pick one to pin it, or a collection to try several in order."
+        anchorId={AGENT_SECTION_ANCHORS.model}
+        density={density}
+      >
+        <div className={`flex flex-col gap-1.5 ${formPad}`}>
+          <ModelChoiceSelect
+            id="agent-model"
+            value={modelChoice}
+            onChange={(choice) => {
+              const next = choiceToAgentForm(choice);
+              set('model_profile_id', next.model_profile_id);
+              set('model_tier', next.model_tier);
+            }}
+            allowCollections
+            /* No ƒx: an agent runs on its own schedule with no step data to
+               read a model name out of. */
+            allowExpression={false}
+            modality="chat"
+            ariaLabel="Model"
+            placeholder="Workspace default"
+            actions={[
+              {
+                value: NEW_MODEL_PROFILE,
+                label: '＋ New model profile…',
+                onSelect: () => setModelDrawerOpen(true),
+              },
+            ]}
+            footer={
+              <p className="text-xs text-ink-3">
+                {modelChoice.kind === 'collection'
+                  ? selectedCollection?.description ||
+                    'Tries the collection’s models in order, starting with its default.'
+                  : modelChoice.kind === 'profile'
+                    ? 'Pinned — this agent always uses this model.'
+                    : 'Uses the workspace default.'}
+              </p>
+            }
+          />
+        </div>
+      </Section>
+
       <Section
         title="Instructions (System Prompt)"
         icon={FileText}
@@ -436,87 +484,6 @@ export function AgentConfigSections({
         description="You usually don't need to touch these."
       >
         <div className="flex flex-col gap-4">
-          <div id={AGENT_SECTION_ANCHORS.model} className="flex scroll-mt-20 flex-col gap-1.5">
-            <Label htmlFor="model-profile">Which model it thinks with</Label>
-            <Select
-              value={form.model_profile_id}
-              onValueChange={(v) => {
-                if (v === NEW_MODEL_PROFILE) {
-                  setModelDrawerOpen(true);
-                  return;
-                }
-                set('model_profile_id', v);
-              }}
-            >
-              <SelectTrigger id="model-profile" aria-label="Model">
-                <SelectValue placeholder="Workspace default" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>Workspace default</SelectItem>
-                {(models.data?.items ?? []).map((profile) => (
-                  <SelectItem key={profile.id} value={profile.id}>
-                    {profile.name}
-                  </SelectItem>
-                ))}
-                <SelectItem value={NEW_MODEL_PROFILE}>＋ New model profile…</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* The workspace's own collections, read live — this used to be the
-              three fixed tiers from an enum, which could not name a collection
-              the user made and could not tell an empty one from a usable one.
-
-              An empty collection is offered and disabled with its reason (D8):
-              the server refuses the save, and hiding it would leave the user
-              looking for a collection they can see on the collections page. */}
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="model-tier">Which model collection this agent routes through</Label>
-            <Select
-              value={form.model_tier}
-              onValueChange={(v) => set('model_tier', v as AgentFormState['model_tier'])}
-            >
-              <SelectTrigger id="model-tier" aria-label="Model collection">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>Use the model above</SelectItem>
-                {routableCollections.map((collection) => (
-                  <SelectItem
-                    key={collection.id}
-                    value={collection.slug}
-                    disabled={collection.members.length === 0}
-                    hint={
-                      collection.members.length === 0
-                        ? EMPTY_COLLECTION_REASON
-                        : collection.description || undefined
-                    }
-                  >
-                    {collection.name}
-                  </SelectItem>
-                ))}
-                {/* A slug the workspace no longer holds still routes — to the
-                    workspace default — so it stays selected and says so rather
-                    than leaving the trigger blank. */}
-                {unknownCollection && (
-                  <SelectItem
-                    value={form.model_tier}
-                    className="text-danger-ink"
-                    hint="no longer exists — uses the workspace default"
-                  >
-                    {form.model_tier}
-                  </SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-ink-3">
-              {form.model_tier === NONE
-                ? 'Routing off — uses the pinned model, or the workspace default.'
-                : selectedCollection?.description ||
-                  'Tries the collection’s models in order, starting with its default.'}
-            </p>
-          </div>
-
           <div id={AGENT_SECTION_ANCHORS.memory} className="flex scroll-mt-20 flex-col gap-1.5">
             <Label htmlFor="memory-mode">How much this agent remembers</Label>
             <Select

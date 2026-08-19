@@ -150,9 +150,29 @@ describe('AgentConfigDrawer', () => {
   });
 
   it('opens the Advanced-settings disclosure before scrolling to a facet inside it', async () => {
-    // Task 5.6 moved `model`/`memory` under a collapsed `<details>`; a closed
-    // `<details>` hides its content from layout, so scrolling to the anchor
-    // is a no-op unless the drawer opens it first (`revealAgentAnchor`).
+    // A closed `<details>` hides its content from layout, so scrolling to an
+    // anchor inside one is a no-op unless the drawer opens it first
+    // (`revealAgentAnchor`). `memory` is the example because phase E moved
+    // `model` out to a top-level section — see the case below, which is the
+    // other half of the same guarantee.
+    stubApi();
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const { container } = mount(
+      <AgentConfigDrawer agentId="agent_1" facet="memory" onClose={vi.fn()} />,
+    );
+
+    await screen.findByRole('textbox', { name: 'Instructions' });
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    const anchor = container.ownerDocument.getElementById('agent-memory');
+    expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+    expect(anchor?.closest('details')).toHaveAttribute('open');
+  });
+
+  /* The deep link the plan called the highest-risk silent breakage in phase E:
+     `model` is no longer inside a disclosure, so nothing has to be opened —
+     but it still has to be found and scrolled to. */
+  it('scrolls to the model facet now that it is a top-level section', async () => {
     stubApi();
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
@@ -164,7 +184,7 @@ describe('AgentConfigDrawer', () => {
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     const anchor = container.ownerDocument.getElementById('agent-model');
     expect(scrollIntoView.mock.instances[0]).toBe(anchor);
-    expect(anchor?.closest('details')).toHaveAttribute('open');
+    expect(anchor?.closest('details')).toBeNull();
   });
 
   it('saves the edited form as a PATCH', async () => {

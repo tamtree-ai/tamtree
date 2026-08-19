@@ -226,15 +226,56 @@ describe('AgentDetailPage', () => {
   });
 
   it('resolves every AGENT_SECTION_ANCHORS id in the page variant (task 5.8)', async () => {
-    // model/memory sit inside the collapsed Advanced-settings `<details>` since
-    // 5.6 — closed details still keep their content in the DOM, so a plain
-    // `getElementById` finds them without needing `revealAgentAnchor`.
+    // `memory` sits inside the collapsed Advanced-settings `<details>` — closed
+    // details still keep their content in the DOM, so a plain `getElementById`
+    // finds it without needing `revealAgentAnchor`.
     stubApi();
     const { container } = mount();
     await screen.findByRole('heading', { name: 'Support Lead' });
     for (const id of Object.values(AGENT_SECTION_ANCHORS)) {
       expect(container.ownerDocument.getElementById(id)).not.toBeNull();
     }
+  });
+
+  /* Phase E, the ask: "if the user selects a collection then no need to ask for
+     model selection". One control, and it is the first thing on the page —
+     which model an agent thinks with decides what it can afford and how well it
+     follows a long brief, and it had been buried in a collapsed disclosure
+     below the fold. */
+  describe('the Model section', () => {
+    it('leads the configuration, above Instructions', async () => {
+      stubApi();
+      mount();
+      await screen.findByRole('heading', { name: 'Support Lead' });
+      const headings = screen
+        .getAllByRole('heading', { level: 2 })
+        .map((heading) => heading.textContent);
+      expect(headings[0]).toBe('Model');
+      expect(headings.indexOf('Model')).toBeLessThan(
+        headings.indexOf('Instructions (System Prompt)'),
+      );
+    });
+
+    it('is one control, not a profile select beside a collection select', async () => {
+      stubApi();
+      mount();
+      await screen.findByRole('heading', { name: 'Support Lead' });
+      expect(screen.queryByRole('combobox', { name: 'Model collection' })).toBeNull();
+      expect(screen.getAllByRole('combobox', { name: 'Model' })).toHaveLength(1);
+    });
+
+    /* An agent runs on its own schedule — there is no step data to read a model
+       name out of, so the expression escape must not be offered. */
+    it('offers no ƒx escape', async () => {
+      stubApi();
+      mount();
+      await screen.findByRole('heading', { name: 'Support Lead' });
+      const trigger = await screen.findByRole('combobox', { name: 'Model' });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+      expect(await screen.findByText('Your models')).toBeInTheDocument();
+      expect(screen.queryByText(/Choose model from step data/)).toBeNull();
+    });
   });
 
   it('renders what is attached as rows, from the payload’s own summaries (AD2)', async () => {
@@ -570,8 +611,17 @@ describe('AgentDetailPage', () => {
       Element.prototype.scrollIntoView = vi.fn();
     });
 
-    const openSelect = (label: string) =>
-      fireEvent.pointerDown(screen.getByLabelText(label), { button: 0, pointerType: 'mouse' });
+    /* By role, not by label: phase E gave the Model *section* an
+       `aria-labelledby` heading of the same name as its combobox, so a
+       label-only lookup now matches two elements. */
+    /* Waits for enabled first: the shared model picker disables its trigger
+       while the profile list is in flight, so opening it the instant the
+       heading renders is a race. */
+    const openSelect = async (label: string) => {
+      const trigger = await screen.findByRole('combobox', { name: label });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
+    };
 
     /** Every catalog is mutable and reread on GET, so a create's cache
      *  invalidation (`onCreated`'s `invalidateQueries`) has something new to
@@ -740,7 +790,7 @@ describe('AgentDetailPage', () => {
       mount();
       await screen.findByRole('heading', { name: 'Support Lead' });
 
-      openSelect('Persona');
+      await openSelect('Persona');
       fireEvent.click(await screen.findByRole('option', { name: '＋ New persona…' }));
 
       const drawer = within(await screen.findByRole('dialog', { name: 'New persona' }));
@@ -754,12 +804,12 @@ describe('AgentDetailPage', () => {
       expect(screen.getByLabelText('Persona')).toHaveTextContent('Warm & concise');
     });
 
-    it('creates a model profile from Advanced settings’ "＋ New model profile…" item, selects it, and fixes the query-key mismatch', async () => {
+    it('creates a model profile from the Model section’s "＋ New model profile…" item, selects it, and fixes the query-key mismatch', async () => {
       const fetchMock = stubCreateInPlaceApi();
       mount();
       await screen.findByRole('heading', { name: 'Support Lead' });
 
-      openSelect('Model');
+      await openSelect('Model');
       fireEvent.click(await screen.findByRole('option', { name: '＋ New model profile…' }));
 
       const drawer = within(await screen.findByRole('dialog', { name: 'New model profile' }));
@@ -773,7 +823,7 @@ describe('AgentDetailPage', () => {
       // Selected in the Select the agent page actually reads (['models']),
       // not just created — proves the drawer's dual-invalidation actually
       // reaches this consumer, not only `ModelsPage`'s own key.
-      expect(screen.getByLabelText('Model')).toHaveTextContent('Fast drafts');
+      expect(screen.getByRole('combobox', { name: 'Model' })).toHaveTextContent('Fast drafts');
 
       const post = fetchMock.mock.calls.find(
         ([reqUrl, init]) => String(reqUrl) === '/api/models' && (init as RequestInit)?.method === 'POST',

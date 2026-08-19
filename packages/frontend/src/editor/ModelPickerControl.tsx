@@ -1,42 +1,33 @@
 /**
- * ModelPickerControl — P10.18: one grouped picker for the AI steps'
- * `model_profile` + `model_tier` param pair, replacing the free-text profile
- * box and the separate tier dropdown (plan:
- * ../multiagent/changes/model-data-ux/01-phase1-unified-model-picker.md).
+ * ModelPickerControl — the AI steps' `model_profile` + `model_tier` param pair
+ * (P10.18), as one grouped picker rather than a free-text profile box beside a
+ * separate tier dropdown.
  *
  * Contract (mirrors `_resolve_route`, packages/ai/tamtree_ai/nodes.py): a
  * selection writes exactly one of the two params and clears the other —
  * a profile pins, a collection routes, both blank is the workspace default. An
  * `{{ }}` value renders as a raw expression input (the ƒx escape), never lost.
  *
- * **The vocabulary is no longer this file's.** What the list contains, which
- * entries are unusable and why, and how a choice encodes into a value string
- * all live in `lib/model-choices.ts`, because ~20 surfaces ask the same
- * question and each one that answered it locally answered it slightly
- * differently. This component owns the *rendering* — the two-call write, the ƒx
- * input, the fetch-failure fallback — and nothing about the vocabulary.
- *
- * The routing group used to be the three fixed tiers from an enum. It is the
- * workspace's own model collections now, read live — so the list grows with
- * what the user makes, and a collection they deleted is no longer offered.
+ * **This file is now an adapter, not a picker.** The list, the disable rules
+ * and the group order live in `lib/model-choices.ts`; the rendering lives in
+ * `components/models/ModelChoiceSelect`, shared with the agent form. What is
+ * left here is the part that is genuinely about *flow node params*: the
+ * name-keyed encoding, the two-call write, and the plain-text fallback for a
+ * failed profile fetch.
  */
 
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { ModelChip, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '../components/ui';
+import { ModelChoiceSelect } from '../components/models/ModelChoiceSelect';
 import { cn } from '../lib/utils';
 import { listModelProfiles, type Modality } from '../lib/models';
-import { listModelCollections } from '../lib/model-collections';
 import {
   FX_VALUE,
-  buildModelChoices,
   choiceToNodeParams,
   decodeChoice,
-  encodeChoice,
   nodeParamsToChoice,
-  type ModelChoiceOption,
 } from '../lib/model-choices';
 import { CONTROL_CLASS } from './controls';
 
@@ -48,16 +39,12 @@ export interface ModelPickerControlProps {
   hasTier: boolean;
   onChange: (name: 'model_profile' | 'model_tier', value: string) => void;
   /** Defaults to `hasTier`: a step that cannot store a collection slug must not
-   *  be offered one. Separable so a caller can suppress the group for its own
-   *  reasons without lying about the manifest. */
+   *  be offered one. */
   allowCollections?: boolean;
-  /** The ƒx escape. On everywhere a step's params are edited — there is item
-   *  data to read a model name out of — and off where the value is a stored
-   *  setting rather than a per-item decision. */
   allowExpression?: boolean;
-  /** Filters both lists. Left open by default, because a step's profile list
-   *  has never been modality-filtered and narrowing it here would silently drop
-   *  a profile someone is already using. */
+  /** Filters the profile list. Left open by default — a step's list has never
+   *  been modality-filtered and narrowing it would drop a profile a live step
+   *  is pinned to. */
   modality?: Modality;
 }
 
@@ -70,10 +57,6 @@ function asText(value: unknown): string {
  * The write contract (invariant I4): every selection writes exactly one of the
  * pair and clears the other; `model_tier` is only ever touched when the
  * manifest declares it. Returns true when the ƒx escape was chosen.
- *
- * It is `choiceToNodeParams(decodeChoice(value))` put through the same two
- * `onChange` calls it always made — the pair is computed centrally now, but
- * which calls reach the flow, and when, is unchanged.
  *
  * **ƒx is the one asymmetric case and always was:** picking it clears the tier
  * and *keeps* whatever `model_profile` held, because the expression input is
@@ -95,26 +78,6 @@ export function applySelection(
   return false;
 }
 
-/** One rendered option. Kept local because the shape a `SelectItem` wants —
- *  a chip for a profile, plain text for everything else — is this component's
- *  business, not the vocabulary's. */
-function ChoiceItem({ option }: { option: ModelChoiceOption }) {
-  return (
-    <SelectItem
-      value={option.value}
-      disabled={option.disabled}
-      className={option.invalid ? 'text-danger-ink' : undefined}
-      hint={option.disabledReason ?? option.hint}
-    >
-      {option.provider ? (
-        <ModelChip provider={option.provider} model={option.label} />
-      ) : (
-        option.label
-      )}
-    </SelectItem>
-  );
-}
-
 export function ModelPickerControl({
   profileValue,
   tierValue,
@@ -124,25 +87,39 @@ export function ModelPickerControl({
   allowExpression = true,
   modality,
 }: ModelPickerControlProps) {
+  /* The same query `ModelChoiceSelect` runs — react-query dedupes it to one
+     request. Read here because two of this component's states are decided
+     before the shared control renders at all. */
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
-  /* The collections the workspace actually has, not a fixed three-tier enum. */
-  const collections = useQuery({
-    queryKey: ['model-collections'],
-    queryFn: listModelCollections,
-    enabled: allowCollections,
-  });
   const [fxMode, setFxMode] = useState(false);
 
   const profileText = asText(profileValue);
   const tierText = asText(tierValue);
-  const selected = nodeParamsToChoice({
+  const choice = nodeParamsToChoice({
     model_profile: profileText,
     model_tier: hasTier ? tierText : '',
   });
 
-  /* The ƒx escape: an expression is edited raw. Derived, so an expression
-     arriving from outside (undo, another session) always lands here. */
-  if (fxMode || selected.kind === 'expression') {
+  /* A profile fetch failure must not block editing: fall back to the plain text
+     input the field had before P10.18. Only these params can do this — the box
+     writes a raw string, which is exactly what a node param stores and exactly
+     what an id-keyed form could not. */
+  if (profiles.isError) {
+    return (
+      <input
+        className={cn(CONTROL_CLASS, 'font-mono text-sm')}
+        aria-label="Model"
+        spellCheck={false}
+        value={profileText}
+        onChange={(event) => onChange('model_profile', event.target.value)}
+      />
+    );
+  }
+
+  /* Expression mode is entered here rather than left to the shared control, so
+     the two `onChange` calls it implies go through `applySelection` — the one
+     function the write contract is asserted against. */
+  if (fxMode || choice.kind === 'expression') {
     return (
       <div className="flex flex-col gap-1.5">
         <input
@@ -168,97 +145,38 @@ export function ModelPickerControl({
     );
   }
 
-  /* A profile fetch failure must not block editing: fall back to the plain
-     text input the field had before P10.18. */
-  if (profiles.isError) {
-    return (
-      <input
-        className={cn(CONTROL_CLASS, 'font-mono text-sm')}
-        aria-label="Model"
-        spellCheck={false}
-        value={profileText}
-        onChange={(event) => onChange('model_profile', event.target.value)}
-      />
-    );
-  }
-
-  const options = buildModelChoices({
-    profiles: profiles.data?.items,
-    collections: collections.data?.items,
-    modality,
-    allowCollections,
-    allowExpression,
-    selected,
-    collectionsLoaded: collections.data !== undefined,
-  });
-  const collectionOptions = options.filter((option) => option.group === 'collections');
-  const modelOptions = options.filter((option) => option.group === 'models');
-  const items = profiles.data?.items ?? [];
-  const invalidProfile = options.some(
-    (option) => option.invalid && option.group === 'models',
-  );
-
-  function onValueChange(value: string) {
-    if (applySelection(value, hasTier, onChange)) setFxMode(true);
-  }
-
   return (
-    <div className="flex flex-col gap-1.5">
-      <Select
-        value={encodeChoice(selected)}
-        onValueChange={onValueChange}
-        disabled={profiles.isLoading}
-      >
-        <SelectTrigger aria-label="Model" className={cn(invalidProfile && 'text-danger-ink')}>
-          <SelectValue placeholder={profiles.isLoading ? 'Loading models…' : 'Choose a model'} />
-        </SelectTrigger>
-        <SelectContent>
-          {allowCollections && (
-            <>
-              <SelectGroup>
-                <SelectLabel>Collections</SelectLabel>
-                {collectionOptions.map((option) => (
-                  <ChoiceItem key={option.value} option={option} />
-                ))}
-                {collectionOptions.length === 0 && (
-                  <SelectItem
-                    value="collection:__none__"
-                    disabled
-                    hint="create one on Model collections"
-                  >
-                    No collections yet
-                  </SelectItem>
-                )}
-              </SelectGroup>
-              <SelectSeparator />
-            </>
-          )}
-          <SelectGroup>
-            <SelectLabel>Your models</SelectLabel>
-            {modelOptions.map((option) => (
-              <ChoiceItem key={option.value} option={option} />
-            ))}
-          </SelectGroup>
-          {allowExpression && (
-            <>
-              <SelectSeparator />
-              <SelectItem value={FX_VALUE} className="font-mono text-sm text-ink-2">
-                ƒx Choose model from step data…
-              </SelectItem>
-            </>
-          )}
-        </SelectContent>
-      </Select>
-      {invalidProfile && (
-        <p className="text-sm text-danger-ink">Unknown model profile — pick another.</p>
-      )}
-      {!profiles.isLoading && items.length === 0 && (
-        <p className="text-sm text-ink-3">
-          <Link to="/models" className="font-semibold text-brand hover:underline">
-            Add a model profile →
-          </Link>
-        </p>
-      )}
-    </div>
+    <ModelChoiceSelect
+      value={choice}
+      onChange={(next) => {
+        if (applySelection(encodeForWrite(next), hasTier, onChange)) setFxMode(true);
+      }}
+      allowCollections={allowCollections}
+      allowExpression={allowExpression}
+      modality={modality}
+      ariaLabel="Model"
+      placeholder="Choose a model"
+      footer={
+        /* The one state the picker cannot help with: the answer is on another
+           page. */
+        !profiles.isLoading && (profiles.data?.items.length ?? 0) === 0 ? (
+          <p className="text-sm text-ink-3">
+            <Link to="/models" className="font-semibold text-brand hover:underline">
+              Add a model profile →
+            </Link>
+          </p>
+        ) : null
+      }
+    />
   );
+}
+
+/** Back to the value string `applySelection` takes, so every write in this file
+ *  goes through the one function invariant I4 is asserted against. */
+function encodeForWrite(choice: ReturnType<typeof nodeParamsToChoice>): string {
+  if (choice.kind === 'expression') return FX_VALUE;
+  const params = choiceToNodeParams(choice);
+  if (params.model_profile) return `profile:${params.model_profile}`;
+  if (params.model_tier) return `collection:${params.model_tier}`;
+  return 'default';
 }

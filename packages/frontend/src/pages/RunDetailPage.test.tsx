@@ -4,13 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepOut } from '../lib/flows';
-import {
-  autoPickStep,
-  pendingApproval,
-  proposalTarget,
-  RunDetailPage,
-  runUsage,
-} from './RunDetailPage';
+import { autoPickStep, proposalTarget, RunDetailPage, runUsage } from './RunDetailPage';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -996,52 +990,16 @@ function stubApiWithDecision(routes: Record<string, unknown>, decisionStatus = 2
   return fetchMock;
 }
 
-describe('pendingApproval', () => {
-  const run = (status: string) => ({ status });
-
-  it('is nothing at all unless the run is actually parked', () => {
-    expect(pendingApproval(run('running'), [APPROVAL_EVENT])).toBeNull();
-    expect(pendingApproval(run('succeeded'), [APPROVAL_EVENT])).toBeNull();
-  });
-
-  it('reads the gate off the last approval frame', () => {
-    const second = {
-      ...APPROVAL_EVENT,
-      seq: 9,
-      payload: {
-        ...APPROVAL_EVENT.payload,
-        prompt: 'And the second one?',
-        payload: { node_id: 'gate2', message: '' },
-      },
-    };
-    // A flow with two gates parks on each in turn — the latest is the open one.
-    expect(pendingApproval(run('awaiting_human'), [APPROVAL_EVENT, second])).toEqual({
-      nodeId: 'gate2',
-      title: 'And the second one?',
-      message: '',
-    });
-  });
-
-  it('ignores a crew’s gate, which is answered through its conversation', () => {
-    const crewFrame = {
-      ...APPROVAL_EVENT,
-      payload: { ...APPROVAL_EVENT.payload, payload: { tool: 'deploy' } },
-    };
-    expect(pendingApproval(run('awaiting_human'), [crewFrame])).toBeNull();
-  });
-});
-
 describe('the approval banner', () => {
-  it('shows what is being asked and sends the decision', async () => {
+  it('mounts the shared banner on a parked run, and sends its decision', async () => {
+    // The banner's own cases live in `components/runs/ApprovalBanner.test.tsx`;
+    // what this asserts is the page's wiring — the right run, the right gate.
     const fetchMock = stubApiWithDecision(parkedRoutes());
     mount();
 
     expect(await screen.findByText('Refund 40?')).toBeTruthy();
-    expect(screen.getByText('Refunds go out tonight.')).toBeTruthy();
+    expect(screen.getByText(/Refunds go out tonight\./)).toBeTruthy();
 
-    fireEvent.change(screen.getByPlaceholderText(/Add a note/), {
-      target: { value: 'checked with finance' },
-    });
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
 
     await vi.waitFor(() => {
@@ -1054,17 +1012,9 @@ describe('the approval banner', () => {
       expect(JSON.parse(String(posted![1]!.body))).toEqual({
         node_id: 'gate',
         decision: 'approve',
-        message: 'checked with finance',
+        message: '',
       });
     });
-  });
-
-  it('says so when someone already answered', async () => {
-    stubApiWithDecision(parkedRoutes(), 409);
-    mount();
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Reject' }));
-    expect(await screen.findByText('Someone already answered this — refreshing.')).toBeTruthy();
   });
 
   it('is absent on a run nobody is waiting on', async () => {

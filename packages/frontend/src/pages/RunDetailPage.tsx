@@ -18,6 +18,7 @@ import { CircleStop, ExternalLink, Gauge, GitBranch } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
+import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
@@ -28,7 +29,6 @@ import {
   DETAIL_PAGE_FRAME,
   DETAIL_PAGE_WRAPPER,
   Field,
-  Input,
   Label,
   LogBlock,
   MetaBar,
@@ -45,9 +45,10 @@ import { usePageHeader } from '../layouts/AppShell';
 import { KIND_TILE, tileFor, tileStyle } from '../editor/tiles';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
-import { ApiError, api } from '../lib/api';
+import { api } from '../lib/api';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
 import { listRunTraceLinks } from '../lib/observability';
+import { pendingApproval } from '../lib/run-approval';
 import {
   cancelRun,
   getNodeOutput,
@@ -55,7 +56,6 @@ import {
   getRunEvents,
   getRunOutput,
   getRunSteps,
-  postRunDecision,
   type RunEventOut,
   type StepOut,
   type StudioRun,
@@ -320,109 +320,6 @@ function SuggestFixDialog({
         )}
       </div>
     </Modal>
-  );
-}
-
-/** What a parked run is asking, read off the §17.4 `awaiting_human` frame. */
-export interface PendingApproval {
-  nodeId: string;
-  title: string;
-  message: string;
-}
-
-/**
- * The gate a run is currently parked on, or null.
- *
- * Read from the persisted trace rather than held in component state, so the
- * banner survives a reload — a run can sit here for a day, and whoever
- * eventually opens the page was almost certainly not watching the stream when
- * it parked. The last frame wins: a flow with two gates parks on each in turn.
- */
-export function pendingApproval(
-  run: Pick<StudioRun, 'status'>,
-  events: RunEventOut[],
-): PendingApproval | null {
-  if (run.status !== 'awaiting_human') return null;
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const { event, payload } = events[i];
-    if (event !== 'awaiting_human' || payload.kind !== 'approval') continue;
-    const detail = (payload.payload ?? {}) as Record<string, unknown>;
-    const nodeId = typeof detail.node_id === 'string' ? detail.node_id : '';
-    if (!nodeId) continue; // a crew's gate — answered through its conversation
-    return {
-      nodeId,
-      title: typeof payload.prompt === 'string' ? payload.prompt : 'Approval needed',
-      message: typeof detail.message === 'string' ? detail.message : '',
-    };
-  }
-  return null;
-}
-
-/**
- * The parked-run banner: what is being asked, and the two buttons that answer
- * it. A 409 is the expected case, not an edge case — two reviewers open the
- * same run — so it reads as "someone already answered" and refetches rather
- * than offering a retry of a decision that no longer applies.
- */
-function ApprovalBanner({
-  runId,
-  pending,
-  onAnswered,
-}: {
-  runId: string;
-  pending: PendingApproval;
-  onAnswered: () => void;
-}) {
-  const [note, setNote] = useState('');
-  const decide = useMutation({
-    mutationFn: (decision: 'approve' | 'reject') =>
-      postRunDecision(runId, { node_id: pending.nodeId, decision, message: note }),
-    onSettled: onAnswered,
-  });
-  const raced = decide.error instanceof ApiError && decide.error.status === 409;
-
-  return (
-    <div className="mt-6 rounded border border-warn-ink/25 bg-warn-soft p-4.5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-base font-[650] text-warn-ink">{pending.title}</h2>
-          <p className="mt-1 text-sm text-ink-2">
-            {pending.message || 'This run is waiting for you before it goes any further.'}
-          </p>
-          <p className="mt-1 font-mono text-xs text-ink-3">{pending.nodeId}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={decide.isPending}
-            onClick={() => decide.mutate('reject')}
-          >
-            Reject
-          </Button>
-          <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate('approve')}>
-            {decide.isPending ? 'Sending…' : 'Approve'}
-          </Button>
-        </div>
-      </div>
-      <Input
-        className="mt-3"
-        aria-label="Note on this decision"
-        placeholder="Add a note (optional) — it travels with the decision"
-        value={note}
-        disabled={decide.isPending}
-        onChange={(event) => setNote(event.target.value)}
-      />
-      {decide.isError && (
-        <p className="mt-2 text-sm text-danger-ink">
-          {raced
-            ? 'Someone already answered this — refreshing.'
-            : decide.error instanceof Error
-              ? decide.error.message
-              : 'Couldn’t send that decision.'}
-        </p>
-      )}
-    </div>
   );
 }
 
@@ -869,6 +766,7 @@ export function RunDetailPage() {
 
       {pending && (
         <ApprovalBanner
+          className="mt-6"
           runId={run.id}
           pending={pending}
           onAnswered={() => {

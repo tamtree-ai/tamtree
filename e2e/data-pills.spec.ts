@@ -97,7 +97,7 @@ test('inserts, persists, and round-trips data pills on a string param', async ({
   // -- run once so Set Fields' output is available to Insert data -------------
   await page.getByRole('button', { name: 'Save' }).click();
   await page.getByRole('button', { name: /^Run$/ }).click();
-  await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // -- insert: clear the condition, drop Set Fields' greeting in as a pill ----
   await page.locator('.react-flow__node', { hasText: 'If' }).click();
@@ -156,5 +156,5 @@ test('inserts, persists, and round-trips data pills on a string param', async ({
   // -- and the ƒx-authored expression still executes end-to-end ----------------
   await page.getByRole('button', { name: 'Save' }).click();
   await page.getByRole('button', { name: /^Run$/ }).click();
-  await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 });

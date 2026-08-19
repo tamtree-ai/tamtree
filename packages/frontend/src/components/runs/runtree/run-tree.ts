@@ -231,16 +231,19 @@ function makeBuilding(node: RunNode, order?: number): Building {
 /**
  * §4.3: how a caller turns a row into words a person reads.
  *
- * A function rather than a map because the two callers hold different things:
- * the page has `/api/node-types` keyed by `node_type`, and a future caller may
- * have the executed definition's own per-node names, which beat the manifest's
- * where an author renamed a step. The builder stays ignorant of both — it is
- * pure over `StepOut[]` and must remain so, which is the property V1 moved it
- * here to keep.
+ * A function rather than a map because the callers hold different things: the
+ * page has `/api/node-types` keyed by node type, and it is the page that
+ * decides how a bare id becomes a name. The builder stays ignorant of both — it
+ * is pure over `StepOut[]` and must remain so, which is the property V1 moved
+ * it here to keep.
  */
-export type DescribeStep = (
-  step: Pick<StepOut, 'node_id' | 'node_type'>,
-) => { name?: string; description?: string } | undefined;
+export type DescribeStep = (node: {
+  /** The node's **own** id — the last segment of the step's path, so a step
+   *  inside a sub-flow is asked about as `inner`, not `outer.inner`. */
+  nodeId: string;
+  /** The node type behind it, for looking up what this kind of step does. */
+  nodeType: string;
+}) => { name?: string; description?: string } | undefined;
 
 /**
  * The row's **human** name, falling back to its technical one.
@@ -253,6 +256,27 @@ export type DescribeStep = (
  */
 export function nodeName(node: Pick<RunNode, 'label' | 'displayName'>): string {
   return node.displayName || node.label;
+}
+
+/**
+ * A node id as a person would write it: `fetch_orders` → **Fetch orders**.
+ *
+ * Sentence case, not Title Case. `Send Notifications To Slack` is a heading;
+ * `Send notifications to slack` is a step, and a tree of forty Title Cased rows
+ * reads as forty headings. The prototype's names are sentence case for the same
+ * reason.
+ *
+ * Deliberately conservative. It splits on the separators an id can actually
+ * contain and does nothing else — no dictionary, no camelCase guessing, no
+ * stripping of trailing digits. An id nobody made readable (`n1`, `node_3`)
+ * comes back barely changed, which is honest: the name a person sees is the
+ * name a person gave, and inventing a better one would make the tree disagree
+ * with the canvas pill that prints the raw id beside it.
+ */
+export function humaniseNodeId(nodeId: string): string {
+  const words = nodeId.replace(/[_-]+/g, ' ').trim();
+  if (!words) return nodeId;
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export function buildRunTree(
@@ -437,7 +461,7 @@ function fillFromStep(node: RunNode, step: StepOut, describe?: DescribeStep): vo
      group reached solely as somebody's ancestor stays technically named until
      its own row lands — it has nothing to look itself up with, and printing a
      child's name on a parent would be worse than printing the id. */
-  const said = describe?.(step);
+  const said = describe?.({ nodeId: node.label, nodeType: step.node_type });
   if (said?.name) node.displayName = said.name;
   if (said?.description) node.description = said.description;
   if (step.duration_ms !== null) node.durationMs = step.duration_ms;

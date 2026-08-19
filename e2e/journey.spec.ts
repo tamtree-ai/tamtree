@@ -63,7 +63,7 @@ test('builds, runs, and inspects a flow in the browser', async ({ page }) => {
   // -- run: save the draft, test-run it, watch the SSE-driven chip ------------
   await page.getByRole('button', { name: 'Save' }).click();
   await page.getByRole('button', { name: /^Run$/ }).click();
-  await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // -- inspect: the run detail tells the story step by step -------------------
   await page.getByRole('button', { name: 'Run details' }).click();

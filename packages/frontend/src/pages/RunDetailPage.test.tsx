@@ -550,22 +550,29 @@ describe('RunDetailPage', () => {
     await vi.waitFor(() => expect(runCalls()).toBeGreaterThan(before));
   });
 
-  it('renders the timeline with manifest names and per-step durations', async () => {
+  it('names each step after the step, and says what kind of step it is', async () => {
     stubApi(baseRoutes());
     mount();
 
     expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
-    /* V2: the flat list's `1 · Manual trigger` rows are a tree now, and V3
-       moved the naming into the model — the page hands `useRunTree` a
-       `describe` over `/api/node-types` and every reader of a row, the tree and
-       the pane's sentence alike, gets the same word. */
+    /* V2 made the flat list's `1 · Manual trigger` rows a tree, and V4 moved
+       naming into the model — one `describe` on the page, and the tree and the
+       pane's sentence read it alike.
+
+       The name is the **step's**, humanised from its id, not its type's. A
+       browser check of the first cut showed why: a flow with two Set Fields
+       steps drew two identical rows, because a manifest name belongs to a node
+       type. The flat list hid it behind its `1 ·` / `2 ·` numbering. */
     const tree = await screen.findByRole('tree', { name: 'Execution tree' });
-    expect(within(tree).getByText('Manual trigger')).toBeTruthy();
-    expect(within(tree).getByText('Set Fields')).toBeTruthy();
-    // §4.3: the sentence speaks the workflow's words too, and the technical id
-    // stays beside it as mono reference text rather than being replaced by them.
-    expect(await screen.findByText(/^Set Fields /)).toBeTruthy();
-    expect(within(tree).getByText('Manual trigger').closest('[role="treeitem"]')?.getAttribute('title'))
+    expect(within(tree).getByText('Start')).toBeTruthy();
+    expect(within(tree).getByText('Greet')).toBeTruthy();
+    // The type has not been lost — it moved to the line under the name, which
+    // is the half a *type* genuinely knows.
+    expect(within(tree).getAllByText(/trigger|fields/i).length).toBeGreaterThan(0);
+    // §4.3: the sentence speaks the same words, and the raw id survives in the
+    // row's title rather than being replaced by them.
+    expect(await screen.findByText(/^Greet /)).toBeTruthy();
+    expect(within(tree).getByText('Start').closest('[role="treeitem"]')?.getAttribute('title'))
       .toContain('(start)');
     /* The last step is auto-selected and its persisted output is shown — as a
        record, field name beside value, rather than the `JSON.stringify` dump

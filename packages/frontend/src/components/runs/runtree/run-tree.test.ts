@@ -6,6 +6,7 @@ import {
   buildRunTree,
   deepestFailure,
   parseSegment,
+  humaniseNodeId,
   nodeName,
   settleRunningRows,
   worstStatus,
@@ -333,7 +334,7 @@ describe('describe — §4.3 plain language', () => {
   const NAMES: Record<string, { name: string; description: string }> = {
     'tamtree.http': { name: 'Fetch orders', description: 'Reads new orders from the store' },
   };
-  const describeStep = (step: { node_type: string }) => NAMES[step.node_type];
+  const describeStep = ({ nodeType }: { nodeId: string; nodeType: string }) => NAMES[nodeType];
 
   it('names a step in the workflow\u2019s words and keeps its id', () => {
     const root = buildRunTree(
@@ -371,9 +372,25 @@ describe('describe — §4.3 plain language', () => {
       { describe: describeStep },
     );
     const sub = root.children?.[0] as RunNode;
-    // The sub-flow row itself was only ever reached as an ancestor \u2014 no row,
+    // The sub-flow row itself was only ever reached as an ancestor — no row,
     // no `node_type`, nothing to look up \u2014 so it stays technically named.
     expect(sub.displayName).toBeUndefined();
     expect(nodeName(sub.children?.[0] as RunNode)).toBe('Fetch orders');
+  });
+});
+
+describe('humaniseNodeId', () => {
+  it('turns an id into the name a person would have written', () => {
+    expect(humaniseNodeId('fetch_orders')).toBe('Fetch orders');
+    expect(humaniseNodeId('flag-high-value')).toBe('Flag high value');
+    expect(humaniseNodeId('refund')).toBe('Refund');
+  });
+
+  it('leaves an id nobody made readable barely touched, rather than inventing one', () => {
+    // The canvas pill beside this tree prints the raw id. A tree that renamed
+    // `n1` to something friendlier would be disagreeing with it about which
+    // step this is, which costs more than the nicer word buys.
+    expect(humaniseNodeId('n1')).toBe('N1');
+    expect(humaniseNodeId('')).toBe('');
   });
 });

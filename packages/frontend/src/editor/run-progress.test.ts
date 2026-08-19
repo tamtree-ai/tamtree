@@ -68,7 +68,7 @@ describe('runSummary', () => {
       { status: 'succeeded', endedAt: T0 + 8_000 },
     );
     const summary = runSummary(done, 2, T0, T0 + 999_999);
-    expect(summary.headline).toBe('Run succeeded');
+    expect(summary.headline).toBe('Run finished');
     expect(summary.detail).toBe('8s · 2 of 2 steps');
     expect(summary.label).toBe('Ran in 8s · 2 of 2 steps');
   });

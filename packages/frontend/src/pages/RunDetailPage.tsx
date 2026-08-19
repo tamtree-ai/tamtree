@@ -45,6 +45,7 @@ import {
 import { usePageHeader } from '../layouts/AppShell';
 import { useRunTree } from '../editor/rundrawer/useRunTree';
 import { isRunInFlight } from '../editor/use-editor-run';
+import { humaniseNodeId, parsePath } from '../components/runs/runtree/run-tree';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
@@ -518,16 +519,35 @@ export function RunDetailPage() {
     () => new Map((manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest])),
     [manifestsQuery.data],
   );
-  /* §4.3: the page's half of the plain-language layer. The tree is pure over
-     `StepOut[]` and stays that way — it asks this, and this is the only thing
-     on the page that knows what `/api/node-types` is. A manifest that has not
-     arrived yet (or a node type the workspace no longer has installed) simply
-     says nothing, and every row falls back to its own id. */
+  /**
+   * §4.3: the page's half of the plain-language layer, and it names a step
+   * after **the step**, not after its type.
+   *
+   * `03`'s §11.1 (F1) said the manifest already had the names, and a browser
+   * check of the first version built on it showed why that is only half true: a
+   * manifest name belongs to a node *type*, and a workflow with two Set Fields
+   * steps drew two rows reading `Set Fields` over the same one-line description
+   * — identical rows for different steps, in the change meant to make them
+   * legible. The flat list this replaced never hit it because it numbered its
+   * rows (`1 ·`, `2 ·`); a tree has nesting where that index went.
+   *
+   * The node's id **is** its per-step name — `refund`, `pay`, `fetch_orders`,
+   * unique by construction and chosen by whoever drew the canvas — and it is
+   * what the prototype keys its names off. So the id becomes the name and the
+   * manifest describes what kind of step it is, which is the half a type
+   * genuinely knows. `NodeInstance` carries no display name of its own; if one
+   * is ever added, it belongs here, ahead of the id.
+   */
   const describe = useCallback(
-    (step: { node_type: string }) => {
-      const manifest = manifests.get(step.node_type);
-      if (!manifest) return undefined;
-      return { name: manifest.display_name, description: manifest.description };
+    ({ nodeId, nodeType }: { nodeId: string; nodeType: string }) => {
+      const manifest = manifests.get(nodeType);
+      return {
+        name: humaniseNodeId(nodeId),
+        // The type's name where it has no sentence, so a row never loses what
+        // kind of step it is: `Set Fields` under `Refund` still says more than
+        // a blank line.
+        description: manifest?.description || manifest?.display_name,
+      };
     },
     [manifests],
   );
@@ -625,8 +645,22 @@ export function RunDetailPage() {
   const traceEvents = traceQuery.data?.items ?? [];
   const traceLinks = Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : [];
   const pending = pendingApproval(run, traceEvents);
-  const stepLabel = (step: StepOut) =>
-    manifests.get(step.node_type)?.display_name ?? step.node_type;
+  /* The timeline's bar labels, from the same `describe` the tree reads — it sits
+     directly above the tree and drew `Set Fields` twice for two different steps
+     while the tree beside it had already stopped doing that. A run has one set
+     of names or it has none. */
+  const stepLabel = (step: StepOut) => {
+    // `node_id` is nullable on the wire, and a step without one has no name to
+    // give: the type is the only true thing left to say about that bar.
+    const path = step.node_id;
+    if (!path) return step.node_type;
+    // The step's own id, not its path: a bar for a step inside a sub-flow is
+    // labelled `Inner`, the same word its row in the tree carries.
+    return describe({
+      nodeId: parsePath(path).at(-1)?.nodeId ?? path,
+      nodeType: step.node_type,
+    }).name ?? path;
+  };
   /* The focused row's `StepOut`, when the row is a real step of this run — the
      tree also focuses the run root, loop groups and never-ran rows, none of
      which have one. `path` is the qualified node id, which for a top-level step

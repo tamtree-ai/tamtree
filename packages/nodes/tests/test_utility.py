@@ -156,6 +156,7 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.loop",
         "tamtree.subworkflow",
         "tamtree.subworkflow_trigger",
+        "tamtree.return",
         "tamtree.error_trigger",
         "tamtree.code",
         "tamtree.http_request",

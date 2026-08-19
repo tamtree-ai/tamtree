@@ -546,10 +546,17 @@ class CollectLoopIterationInput(BaseModel):
 
 
 class LoopCollected(BaseModel):
-    """What a collected pass produced, for the workflow's history."""
+    """What a collected pass produced, for the workflow's history.
+
+    `status`/`message` are the body's own account of itself, read off a
+    `tamtree.return` step's `_return` envelope when the body ran one. Absent
+    means the body never said, and the pass is `succeeded` because it did not
+    crash — the only thing the engine can honestly infer on its own."""
 
     items_count: int = 0
     output_ref: str = ""
+    status: str | None = None
+    message: str | None = None
 
 
 class EvaluateLoopConditionInput(BaseModel):
@@ -572,6 +579,27 @@ class LoopFailure(BaseModel):
     error: str
 
 
+class LoopPassRecord(BaseModel):
+    """One pass of a loop, whatever became of it — the `status` port's source.
+
+    Every pass produces exactly one of these, which is the whole point: `main`
+    concatenates the passes' *items*, so a pass that emitted none disappears
+    from it entirely, and `failed` only ever holds the ones that broke. Neither
+    port can answer "what happened to item 37", and a downstream `Merge` cannot
+    zip them back together because it only appends.
+
+    `status` is `succeeded` or `failed` by default; a body that ran a
+    `tamtree.return` step may name its own outcome (`skipped`, or anything an
+    author finds useful), which is what lets "correctly did nothing" read
+    differently from "did the work"."""
+
+    iteration: int
+    status: str
+    error: str | None = None
+    message: str | None = None
+    duration_ms: int = 0
+
+
 class FinalizeLoopOutputInput(BaseModel):
     """§WS2 Loop: assemble the loop node's own output doc from the passes that
     ran and record its single step. `for_each` concatenates every pass's items
@@ -583,6 +611,10 @@ class FinalizeLoopOutputInput(BaseModel):
     mode: str
     iterations: int
     failures: list[LoopFailure] = Field(default_factory=list)
+    # Additive with a default, and `failures` stays: an activity input that
+    # gains an optional field still replays against histories written before it
+    # existed, whereas removing or renaming one does not.
+    passes: list[LoopPassRecord] = Field(default_factory=list)
 
 
 class ParkForApprovalInput(BaseModel):

@@ -32,7 +32,7 @@ from tamtree_engine import (
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus, validate_transition
 from tamtree_engine.temporal import create_worker
-from tamtree_nodes.utility import LoopNode, SubworkflowTriggerNode
+from tamtree_nodes.utility import LoopNode, ReturnNode, SubworkflowTriggerNode
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
@@ -167,6 +167,24 @@ class ExplodeNode:
         return {"main": items}
 
 
+class SilentNode:
+    """Body-side worker that emits nothing for the batches named in `silent_on`.
+
+    A pass that legitimately produces no items is ordinary — a filter matched
+    nothing, the record was already up to date — and it is precisely the case
+    `main` cannot represent, because concatenating nothing leaves no trace.
+    """
+
+    silent_on: ClassVar[set[int]] = set()
+    manifest: ClassVar[NodeManifest] = _manifest("test.silent")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        items = ctx.input_items()
+        if items and items[0].json_.get("n") in SilentNode.silent_on:
+            return {"main": []}
+        return {"main": items}
+
+
 class ProbeNode:
     received: ClassVar[dict[str, list[Item]]] = {}
     manifest: ClassVar[NodeManifest] = _manifest("test.probe")
@@ -182,6 +200,7 @@ def _parent_flow(
     on_error: str = "stop",
     variables: list[dict[str, Any]] | None = None,
     failed_probe: bool = False,
+    status_probe: bool = False,
 ) -> FlowDefinition:
     nodes: list[dict[str, Any]] = [
         {"id": "src", "type": "test.source", "position": (0.0, 0.0)},
@@ -205,6 +224,12 @@ def _parent_flow(
             {"from_node": "lp", "from_port": "failed", "to_node": "f", "to_port": "main"}
         )
         order.append("f")
+    if status_probe:
+        nodes.append({"id": "s", "type": "test.probe", "position": (2.0, 2.0)})
+        connections.append(
+            {"from_node": "lp", "from_port": "status", "to_node": "s", "to_port": "main"}
+        )
+        order.append("s")
     return FlowDefinition.model_validate(
         {
             "flow_type": "pipeline",
@@ -233,6 +258,36 @@ def _body_flow(*, worker: str = "test.bump", schema: Any = None) -> FlowDefiniti
                 {"from_node": "t", "from_port": "main", "to_node": "w", "to_port": "main"}
             ],
             "nodes_in_order": ["t", "w"],
+        }
+    )
+
+
+def _return_body_flow(
+    *,
+    status: str = "succeeded",
+    message: str = "",
+    source: str = "items",
+    worker: str = "test.bump",
+) -> FlowDefinition:
+    """A body that ends in a Return step — trigger -> worker -> return."""
+    return FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [
+                {"id": "t", "type": "tamtree.subworkflow_trigger", "position": (0.0, 0.0)},
+                {"id": "w", "type": worker, "position": (1.0, 0.0)},
+                {
+                    "id": "r",
+                    "type": "tamtree.return",
+                    "position": (2.0, 0.0),
+                    "params": {"status": status, "message": message, "source": source},
+                },
+            ],
+            "connections": [
+                {"from_node": "t", "from_port": "main", "to_node": "w", "to_port": "main"},
+                {"from_node": "w", "from_port": "main", "to_node": "r", "to_port": "main"},
+            ],
+            "nodes_in_order": ["t", "w", "r"],
         }
     )
 
@@ -267,9 +322,11 @@ def _registry() -> PluginRegistry:
         SourceNode(),
         BumpNode(),
         ExplodeNode(),
+        SilentNode(),
         ProbeNode(),
         LoopNode(),
         SubworkflowTriggerNode(),
+        ReturnNode(),
     )
     for impl in impls:
         registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
@@ -310,6 +367,7 @@ def client(env: WorkflowEnvironment) -> Client:
 def _reset() -> Iterator[None]:
     ProbeNode.received.clear()
     ExplodeNode.fail_on = set()
+    SilentNode.silent_on = set()
     SourceNode.count = 5
     yield
 
@@ -578,6 +636,246 @@ async def test_a_failed_pass_routes_on_error_continue(client: Client) -> None:
     assert item.json_["error"]["code"] == "LOOP_ERROR"
 
 
+# -- the status port --------------------------------------------------------
+
+
+async def test_the_status_port_emits_one_item_per_pass(client: Client) -> None:
+    """The question `main` and `failed` cannot answer: what happened to item 37.
+
+    Five items, five passes, five status items — each naming its iteration, the
+    input it was handed and the output it produced. `main` carries the same work
+    but flattened, with nothing tying an output back to the item that caused it.
+    """
+    output, _, store = await _run(
+        client,
+        {
+            ("flow-parent", 1): _parent_flow(status_probe=True),
+            ("flow-body", 1): _body_flow(),
+        },
+        run_id="run-st1",
+    )
+    assert output.status == "succeeded"
+    status = ProbeNode.received["s"]
+    assert [item.json_["iteration"] for item in status] == [0, 1, 2, 3, 4]
+    assert all(item.json_["status"] == "succeeded" for item in status)
+    # Input and output sit side by side on the same item — the correlation.
+    assert [item.json_["input"] for item in status] == [[{"n": k}] for k in range(5)]
+    assert [item.json_["output"][0]["n"] for item in status] == [0, 2, 4, 6, 8]
+    assert all(item.json_["items_out"] == 1 for item in status)
+    assert all(item.json_["error"] is None for item in status)
+    doc = await store.get_json(step_output_key("ws-1", "run-st1", "lp"))
+    assert doc is not None and len(doc["status"]) == 5
+
+
+async def test_the_status_port_records_the_failures_beside_the_successes(
+    client: Client,
+) -> None:
+    """One stream carrying both outcomes, which is what makes a rollup possible.
+
+    Pass 2 explodes under `skip`. `main` holds four items and `failed` one, and
+    nothing joins them; `status` holds all five in order, so "48 ok, 2 failed"
+    is one `Aggregate` away instead of a manual reconciliation of two ports.
+    """
+    ExplodeNode.fail_on = {2}
+    output, _, _ = await _run(
+        client,
+        {
+            ("flow-parent", 1): _parent_flow(
+                params={"on_item_error": "skip"}, failed_probe=True, status_probe=True
+            ),
+            ("flow-body", 1): _body_flow(worker="test.explode"),
+        },
+        run_id="run-st2",
+    )
+    assert output.status == "succeeded"
+    status = ProbeNode.received["s"]
+    assert [item.json_["status"] for item in status] == [
+        "succeeded",
+        "succeeded",
+        "failed",
+        "succeeded",
+        "succeeded",
+    ]
+    (bad,) = [item for item in status if item.json_["status"] == "failed"]
+    assert bad.json_["iteration"] == 2
+    assert "poison" in bad.json_["error"]
+    # The failing pass still names the item that caused it — the whole point.
+    assert bad.json_["input"] == [{"n": 2}]
+    assert bad.json_["output"] == []
+
+
+async def test_a_pass_that_emits_nothing_returns_nothing(client: Client) -> None:
+    """G7's worst shape, found by writing a test that expected the opposite.
+
+    A body whose worker legitimately emits nothing — a filter matched nothing,
+    the record was already current — used to come back as the pass's own
+    *input*: the output walk ran backwards through `nodes_in_order` looking for
+    a non-empty `main` and reached the Sub-workflow Trigger, so five passes
+    produced five items, two of them fabricated, and `main` gave no hint.
+
+    A Return step cannot fix this on its own, which is the part worth knowing:
+    an empty output prunes everything downstream of it, the Return included, so
+    the body has no way to speak after the point it went quiet. The fix is that
+    the trigger is not a candidate for the fallback at all.
+    """
+    SilentNode.silent_on = {1, 3}
+    output, _, _ = await _run(
+        client,
+        {
+            ("flow-parent", 1): _parent_flow(status_probe=True),
+            ("flow-body", 1): _body_flow(worker="test.silent"),
+        },
+        run_id="run-st3",
+    )
+    assert output.status == "succeeded"
+    # The two silent passes contribute nothing instead of echoing themselves.
+    assert [item.json_["n"] for item in ProbeNode.received["p"]] == [0, 2, 4]
+    # And `status` still accounts for all five, saying which produced nothing.
+    status = ProbeNode.received["s"]
+    assert [item.json_["iteration"] for item in status] == [0, 1, 2, 3, 4]
+    assert [item.json_["items_out"] for item in status] == [1, 0, 1, 0, 1]
+    assert all(item.json_["status"] == "succeeded" for item in status)
+
+
+# -- Return -----------------------------------------------------------------
+
+
+async def test_a_body_can_declare_its_own_outcome(client: Client) -> None:
+    """ "Skipped — already indexed" is not something an engine can infer.
+
+    A body that correctly did nothing and one that did the work both exit zero,
+    so without the body saying so they are the same event. The declared status
+    and note ride out on the caller's `status` port.
+    """
+    output, _, _ = await _run(
+        client,
+        {
+            ("flow-parent", 1): _parent_flow(status_probe=True),
+            ("flow-body", 1): _return_body_flow(status="skipped", message="already indexed"),
+        },
+        run_id="run-rt1",
+    )
+    assert output.status == "succeeded"
+    status = ProbeNode.received["s"]
+    assert [item.json_["status"] for item in status] == ["skipped"] * 5
+    assert all(item.json_["message"] == "already indexed" for item in status)
+
+
+async def test_a_return_after_a_silent_step_never_runs(client: Client) -> None:
+    """The limit of the Return node, stated rather than discovered later.
+
+    A step with no input items does not run, so a Return placed downstream of
+    one that emitted nothing is pruned with everything else — the body cannot
+    report "skipped" from a point it has already gone quiet. The pass is still
+    correct (nothing in, nothing out, `status: succeeded`), but the *declared*
+    outcome is unavailable, and an author who wants one must branch before the
+    silence rather than after it.
+    """
+    SilentNode.silent_on = {1, 3}
+    output, _, _ = await _run(
+        client,
+        {
+            ("flow-parent", 1): _parent_flow(status_probe=True),
+            ("flow-body", 1): _return_body_flow(
+                source="none", status="skipped", message="nothing to do", worker="test.silent"
+            ),
+        },
+        run_id="run-rt2",
+    )
+    assert output.status == "succeeded"
+    status = ProbeNode.received["s"]
+    # The passes that reached the Return declared themselves; the silent two
+    # could not, and fall back to the engine's own reading.
+    assert [item.json_["status"] for item in status] == [
+        "skipped",
+        "succeeded",
+        "skipped",
+        "succeeded",
+        "skipped",
+    ]
+    # Crucially, neither silent pass echoes its input back.
+    assert [item.json_["items_out"] for item in status] == [1, 0, 1, 0, 1]
+
+
+async def test_a_returned_failure_fails_the_pass(client: Client) -> None:
+    """D5: a body's own verdict routes exactly as a crash does.
+
+    `Return(status="failed")` under `skip` sends the pass to the `failed` port
+    and carries on, which is what makes a business-level failure ("the invoice
+    did not balance") as skippable as a technical one.
+    """
+    output, _, store = await _run(
+        client,
+        {
+            ("flow-parent", 1): _parent_flow(
+                params={"on_item_error": "skip"}, failed_probe=True, status_probe=True
+            ),
+            ("flow-body", 1): _return_body_flow(status="failed", message="did not balance"),
+        },
+        run_id="run-rt3",
+    )
+    assert output.status == "succeeded"  # skip means the run survives
+    assert [item.json_["status"] for item in ProbeNode.received["s"]] == ["failed"] * 5
+    failed = ProbeNode.received["f"]
+    assert [item.json_["iteration"] for item in failed] == [0, 1, 2, 3, 4]
+    assert all("did not balance" in item.json_["error"] for item in failed)
+    doc = await store.get_json(step_output_key("ws-1", "run-rt3", "lp"))
+    assert doc is not None and doc["main"] == []
+
+
+async def test_a_returned_failure_stops_the_run_by_default(client: Client) -> None:
+    """The same verdict under the default `stop`: the run fails, naming the note."""
+    with pytest.raises(WorkflowFailureError) as excinfo:
+        await _run(
+            client,
+            {
+                ("flow-parent", 1): _parent_flow(),
+                ("flow-body", 1): _return_body_flow(status="failed", message="did not balance"),
+            },
+            run_id="run-rt4",
+        )
+    assert "did not balance" in str(excinfo.value.cause)
+
+
+async def test_return_wins_over_a_later_step_in_the_body(client: Client) -> None:
+    """A body ending in a side effect returned the side effect's reply.
+
+    Here the Return sits *before* a final probe step, so the old last-node rule
+    would hand back the probe's output. The envelope wins wherever it sits,
+    which is what makes the rule "what the body said" rather than "what sorted
+    last".
+    """
+    body = FlowDefinition.model_validate(
+        {
+            "flow_type": "pipeline",
+            "nodes": [
+                {"id": "t", "type": "tamtree.subworkflow_trigger", "position": (0.0, 0.0)},
+                {
+                    "id": "r",
+                    "type": "tamtree.return",
+                    "position": (1.0, 0.0),
+                    "params": {"status": "succeeded", "source": "items"},
+                },
+                {"id": "tail", "type": "test.bump", "position": (2.0, 0.0)},
+            ],
+            "connections": [
+                {"from_node": "t", "from_port": "main", "to_node": "r", "to_port": "main"},
+                {"from_node": "r", "from_port": "main", "to_node": "tail", "to_port": "main"},
+            ],
+            "nodes_in_order": ["t", "r", "tail"],
+        }
+    )
+    output, _, _ = await _run(
+        client,
+        {("flow-parent", 1): _parent_flow(status_probe=True), ("flow-body", 1): body},
+        run_id="run-rt5",
+    )
+    assert output.status == "succeeded"
+    # `test.bump` doubles `n`; the Return sits before it and still wins, so the
+    # values are the untouched inputs rather than the tail's doubled ones.
+    assert [item.json_["output"][0]["n"] for item in ProbeNode.received["s"]] == [0, 1, 2, 3, 4]
+
+
 # -- while ------------------------------------------------------------------
 
 
@@ -776,3 +1074,14 @@ async def test_the_depth_guard_refuses_a_loop_too_deep(client: Client) -> None:
     assert doc is not None
     (raw,) = doc["main"]
     assert "max nesting depth" in raw["json"]["error"]["message"]
+
+
+def test_the_return_key_matches_between_the_engine_and_the_node() -> None:
+    """Two spellings of one envelope key, in packages that may not import each
+    other (lint-imports rule 7). The node stamps it, the engine reads it back;
+    if they drift, every Return silently stops being honoured and the caller
+    quietly falls back to guessing. Nothing else would fail."""
+    from tamtree_engine.activities.pipeline import RETURN_KEY as engine_key
+    from tamtree_nodes.utility import RETURN_KEY as node_key
+
+    assert engine_key == node_key

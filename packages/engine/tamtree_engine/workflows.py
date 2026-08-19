@@ -85,6 +85,7 @@ with workflow.unsafe.imports_passed_through():
         KbSyncSweepInput,
         KbSyncSweepResult,
         LoopFailure,
+        LoopPassRecord,
         NodeStepInput,
         OnlineEvalTickInput,
         OnlineEvalTickResult,
@@ -427,6 +428,15 @@ def _is_tenant_fault(error: RunError) -> bool:
     workflow-failure metrics — otherwise you cannot alert on either.
     """
     return error.category in (ErrorCategory.WORKFLOW, ErrorCategory.RESOURCE)
+
+
+def _elapsed_ms(started_at: datetime) -> int:
+    """How long a loop pass took, in milliseconds.
+
+    Both ends come from `workflow.now()`, which is deterministic under replay —
+    the wall clock is not, and a duration that changed on every replay would
+    make the `status` port's own output non-deterministic."""
+    return max(0, int((workflow.now() - started_at).total_seconds() * 1000))
 
 
 def _child_error_message(error: BaseException) -> str:
@@ -1120,6 +1130,8 @@ class PipelineWorkflow:
                 error=f"max nesting depth {MAX_NESTING_DEPTH} exceeded at loop node {node.id!r}",
             )
         failures: list[LoopFailure] = []
+        # One per pass, whatever became of it — the `status` port's source.
+        passes: list[LoopPassRecord] = []
         iteration = 0
         capped = True  # cleared by every exit that is not "ran out of passes"
         while iteration < node.loop_max_iterations:
@@ -1151,6 +1163,9 @@ class PipelineWorkflow:
                     # row that missed the body's input schema ended the whole
                     # run — the `skip` they chose never got a say.
                     failures.append(LoopFailure(iteration=iteration, error=stage.error))
+                    passes.append(
+                        LoopPassRecord(iteration=iteration, status="failed", error=stage.error)
+                    )
                     iteration += 1
                     continue
                 return RunOutput(run_id=inp.run_id, status="failed", error=stage.error)
@@ -1180,6 +1195,9 @@ class PipelineWorkflow:
                         ),
                     )
             prefix = f"{inp.step_prefix}{node.id}:{iteration}."
+            # `workflow.now()` rather than the wall clock: it is the replay-safe
+            # one, so a re-run reports the same duration it did the first time.
+            started_at = workflow.now()
             try:
                 child = await workflow.execute_child_workflow(
                     PipelineWorkflow.run,
@@ -1208,12 +1226,28 @@ class PipelineWorkflow:
                     failures.append(
                         LoopFailure(iteration=iteration, error=child.error or "loop pass failed")
                     )
+                    passes.append(
+                        LoopPassRecord(
+                            iteration=iteration,
+                            status="failed",
+                            error=child.error or "loop pass failed",
+                            duration_ms=_elapsed_ms(started_at),
+                        )
+                    )
                     iteration += 1
                     continue
                 # Finalize before failing: the passes that already succeeded
                 # are real work, and returning here used to throw their output
                 # away so that "item 50 of 100 failed" left no trace of the 49.
                 # The run still fails — the operator can now see how far it got.
+                passes.append(
+                    LoopPassRecord(
+                        iteration=iteration,
+                        status="failed",
+                        error=child.error or "loop pass failed",
+                        duration_ms=_elapsed_ms(started_at),
+                    )
+                )
                 await workflow.execute_activity_method(
                     PipelineActivities.finalize_loop_output,
                     FinalizeLoopOutputInput(
@@ -1222,6 +1256,7 @@ class PipelineWorkflow:
                         mode=node.loop_mode,
                         iterations=iteration,
                         failures=failures,
+                        passes=passes,
                     ),
                     start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
                     retry_policy=_HOUSEKEEPING_RETRY,
@@ -1230,7 +1265,7 @@ class PipelineWorkflow:
                     run_id=inp.run_id, status="failed", error=child.error or "loop pass failed"
                 )
             try:
-                await workflow.execute_activity_method(
+                collected = await workflow.execute_activity_method(
                     PipelineActivities.collect_loop_iteration,
                     CollectLoopIterationInput(
                         run=inp,
@@ -1244,6 +1279,48 @@ class PipelineWorkflow:
                 )
             except ActivityError as error:
                 return RunOutput(run_id=inp.run_id, status="failed", error=_error_message(error))
+            if collected.status == "failed":
+                # D5: a body that judged its own work a failure fails its pass,
+                # routed exactly as a crash is. The alternative — a green pass
+                # carrying a sad message — would make `on_item_error` mean
+                # "crashed" rather than "did not work", and an author who wrote
+                # Return(status="failed") plainly meant the latter.
+                reason = collected.message or "the sub-workflow returned a failed status"
+                passes.append(
+                    LoopPassRecord(
+                        iteration=iteration,
+                        status="failed",
+                        error=reason,
+                        message=collected.message,
+                        duration_ms=_elapsed_ms(started_at),
+                    )
+                )
+                if node.loop_mode == "for_each" and node.loop_on_item_error == "skip":
+                    failures.append(LoopFailure(iteration=iteration, error=reason))
+                    iteration += 1
+                    continue
+                await workflow.execute_activity_method(
+                    PipelineActivities.finalize_loop_output,
+                    FinalizeLoopOutputInput(
+                        run=inp,
+                        node_id=node.id,
+                        mode=node.loop_mode,
+                        iterations=iteration,
+                        failures=failures,
+                        passes=passes,
+                    ),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
+                return RunOutput(run_id=inp.run_id, status="failed", error=reason)
+            passes.append(
+                LoopPassRecord(
+                    iteration=iteration,
+                    status=collected.status or "succeeded",
+                    message=collected.message,
+                    duration_ms=_elapsed_ms(started_at),
+                )
+            )
             iteration += 1
             if node.loop_mode == "while":
                 try:
@@ -1293,6 +1370,7 @@ class PipelineWorkflow:
                 mode=node.loop_mode,
                 iterations=iteration,
                 failures=failures,
+                passes=passes,
             ),
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,

@@ -198,7 +198,7 @@ test('7: a slug whose collection is deleted survives on the agent, labelled gone
 
   /* The plan's step 7 is "a flow published before the change with
      `model_tier: \"fast\"` runs identically". This workspace has no `fast`
-     collection — `routing_rules` is empty here, so the phase-A backfill had no
+     collection — the retired routing-rules table is empty here, so phase A's backfill had no
      tiers to migrate, which is correct rather than a gap. The guarantee behind
      step 7 is reproduced directly instead: point an agent at a real collection,
      delete the collection, and the stored slug must still be readable.

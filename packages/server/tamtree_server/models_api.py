@@ -246,9 +246,7 @@ async def _apply_memberships(
         }
         missing = [cid for cid in wanted if cid not in found]
         if missing:
-            raise ApiError(
-                404, "not_found", f"no such model collection(s): {', '.join(missing)}"
-            )
+            raise ApiError(404, "not_found", f"no such model collection(s): {', '.join(missing)}")
         # Same rule `model_collections_api.set_members` enforces from the other
         # side: a chat profile in the Embedding collection reproduces the exact
         # bug model collections exist to fix.
@@ -567,9 +565,7 @@ async def list_profiles(
             await conn.execute(text(f"{_PROFILE_SELECT} WHERE {where} ORDER BY p.name"), params)
         ).all()
         memberships = await _memberships(conn, ctx.workspace_id, [str(row.id) for row in rows])
-    return ModelProfilePage(
-        items=[_profile_out(row, memberships.get(str(row.id))) for row in rows]
-    )
+    return ModelProfilePage(items=[_profile_out(row, memberships.get(str(row.id))) for row in rows])
 
 
 @models_router.post("", status_code=201)
@@ -694,9 +690,7 @@ async def update_profile(
         # that flips only `modality` still has to be judged against the
         # membership already stored, or a profile could be turned into an
         # embedding model while sitting in a chat collection.
-        effective_modality = (
-            str(current.modality) if body.modality is None else body.modality
-        )
+        effective_modality = str(current.modality) if body.modality is None else body.modality
         if body.collection_ids is not None:
             await _apply_memberships(
                 conn, ctx.workspace_id, profile_id, effective_modality, body.collection_ids

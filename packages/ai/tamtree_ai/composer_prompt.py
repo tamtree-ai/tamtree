@@ -9,7 +9,8 @@ The size rule the layout follows: the **catalog is summarized, one line per
 node type**, and the model pulls full schemas on demand with
 `get_node_details`. Types already on the canvas are inlined in full — and
 exactly once, which is why the context section (B3) does not repeat them —
-because those are the ones an edit turn almost always touches — paying for them up front beats a round trip. Everything user-supplied
+because those are the ones an edit turn almost always touches — paying for
+them up front beats a round trip. Everything user-supplied
 that could be unbounded (params, code, pinned samples, transcript) is capped
 here, not trusted to be small.
 """

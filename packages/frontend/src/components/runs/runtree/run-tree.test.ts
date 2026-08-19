@@ -6,6 +6,7 @@ import {
   buildRunTree,
   deepestFailure,
   parseSegment,
+  nodeName,
   settleRunningRows,
   worstStatus,
   type RunNode,
@@ -325,5 +326,54 @@ describe('settleRunningRows', () => {
   it('touches nothing that already reached a terminal state', () => {
     const settled = settleRunningRows(tree(), true);
     expect(settled.children![0].status).toBe('succeeded');
+  });
+});
+
+describe('describe — §4.3 plain language', () => {
+  const NAMES: Record<string, { name: string; description: string }> = {
+    'tamtree.http': { name: 'Fetch orders', description: 'Reads new orders from the store' },
+  };
+  const describeStep = (step: { node_type: string }) => NAMES[step.node_type];
+
+  it('names a step in the workflow\u2019s words and keeps its id', () => {
+    const root = buildRunTree(
+      [step('fetch', { node_type: 'tamtree.http' })],
+      FLOW,
+      { describe: describeStep },
+    );
+    const fetch = root.children?.[0] as RunNode;
+    expect(fetch.label).toBe('fetch');
+    expect(fetch.displayName).toBe('Fetch orders');
+    expect(fetch.description).toBe('Reads new orders from the store');
+    expect(nodeName(fetch)).toBe('Fetch orders');
+  });
+
+  it('says nothing where the caller cannot, rather than guessing', () => {
+    // No `describe` at all is the drawer; an unknown node type is a manifest
+    // that has not loaded or a plugin the workspace no longer has. Both leave
+    // the row technically named, which is the honest fallback.
+    const bare = buildRunTree([step('enrich', { node_type: 'tamtree.http' })], FLOW);
+    expect(bare.children?.[0].displayName).toBeUndefined();
+    expect(nodeName(bare.children?.[0] as RunNode)).toBe('enrich');
+
+    const unknown = buildRunTree(
+      [step('enrich', { node_type: 'acme.mystery' })],
+      FLOW,
+      { describe: describeStep },
+    );
+    expect(unknown.children?.[0].displayName).toBeUndefined();
+  });
+
+  it('names a step inside a sub-flow, which has a row and so has a type', () => {
+    const root = buildRunTree(
+      [step('sub.inner', { node_type: 'tamtree.http' })],
+      FLOW,
+      { describe: describeStep },
+    );
+    const sub = root.children?.[0] as RunNode;
+    // The sub-flow row itself was only ever reached as an ancestor \u2014 no row,
+    // no `node_type`, nothing to look up \u2014 so it stays technically named.
+    expect(sub.displayName).toBeUndefined();
+    expect(nodeName(sub.children?.[0] as RunNode)).toBe('Fetch orders');
   });
 });

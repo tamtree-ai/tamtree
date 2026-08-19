@@ -9,8 +9,13 @@
  * follows from making indentation readable at 366px.
  *
  * Row anatomy, left to right:
- * `[twisty] [status] [label] [SUB-FLOW|LOOP] [n items] … [duration]`
+ * `[twisty] [status] [name / description] [SUB-FLOW|LOOP] [n items] … [duration]`
  *
+ * - **The name is the workflow's word for the step, not its id** (§4.3), and
+ *   only where a caller could say so — see `nodeName` and `describe`. The id is
+ *   not thrown away; it moves to the row's `title`.
+ * - **The description is a second line, and opt-in** (`subtitles`): see the
+ *   prop's own note for why the drawer does not take it.
  * - **The twisty is hidden, not absent, on a leaf.** Labels that shift left by
  *   14px depending on whether a step happened to have children make the tree
  *   impossible to scan down.
@@ -36,7 +41,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { cn } from '../../../lib/utils';
 import type { RunStatus } from '../../../editor/types';
 import { clockTime, durationLabel, itemFlow, rowItemLabel, statusWord } from './run-detail';
-import type { RunNode } from './run-tree';
+import { nodeName, type RunNode } from './run-tree';
 import type { VisibleRow } from './tree-state';
 
 /** One nesting level, in px. Small on purpose: at 15px a four-deep loop still
@@ -69,18 +74,16 @@ export interface RunTreeProps {
    *  Docked shows only what fits. */
   wide?: boolean;
   /**
-   * What a row is called, when the caller knows better than the tree does.
+   * §4.3: give every row a second line — its one-line description, or its
+   * status where it has none.
    *
-   * `node.label` is derived from the run's own rows, so a step's is its bare
-   * `node_id` — which is all the drawer has beside a canvas that is already
-   * showing every node's human name. A page has no canvas, and the flat list
-   * this tree replaced on `/runs/:id` printed the manifest's `display_name`;
-   * rendering `set_fields` where that said `Set Fields` would make the page
-   * worse in the one change meant to improve it. The full plain-language layer
-   * — descriptions, renamed statuses, rewritten sentences (§4.3) — is phase 2.
-   * This is only the part that would otherwise be a regression.
+   * A prop rather than "print it whenever there is one", for two reasons. Rows
+   * that mix one-line and two-line heights inside one tree read as a list that
+   * has lost its rhythm, and only the caller knows whether the width is there:
+   * the drawer's tree is 366px beside a canvas already naming every node, and
+   * `/runs/:id` gives it 38% of a page column and has no canvas at all.
    */
-  labelFor?: (node: RunNode) => string;
+  subtitles?: boolean;
 }
 
 /**
@@ -113,7 +116,7 @@ export function RunTree({
   runFinished,
   waitingStepId = null,
   wide = false,
-  labelFor,
+  subtitles = false,
 }: RunTreeProps) {
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -263,7 +266,7 @@ export function RunTree({
               runFinished={runFinished}
               waitingStepId={waitingStepId}
               wide={wide}
-              labelFor={labelFor}
+              subtitles={subtitles}
               onSelect={onSelect}
               onToggle={onToggle}
               onKeyDown={onKeyDown}
@@ -282,7 +285,7 @@ interface TreeRowProps {
   runFinished: boolean;
   waitingStepId: string | null;
   wide: boolean;
-  labelFor?: (node: RunNode) => string;
+  subtitles: boolean;
   onSelect: (node: RunNode) => void;
   onToggle: (node: RunNode) => void;
   onKeyDown: (event: React.KeyboardEvent, row: VisibleRow, index: number) => void;
@@ -295,13 +298,13 @@ function TreeRow({
   runFinished,
   waitingStepId,
   wide,
-  labelFor,
+  subtitles,
   onSelect,
   onToggle,
   onKeyDown,
 }: TreeRowProps) {
   const { node, level, expandable, expanded } = row;
-  const name = labelFor?.(node) ?? node.label;
+  const name = nodeName(node);
   const items = rowItemLabel(node);
   const waiting = Boolean(
     waitingStepId && (node.stepId === waitingStepId || node.path === waitingStepId),
@@ -320,7 +323,10 @@ function TreeRow({
          inside it. A tree where every row is a tab stop is a tree nobody tabs
          past. */
       tabIndex={focused ? 0 : -1}
-      title={`${name} — ${status}`}
+      /* The technical id rides along rather than being replaced by the human
+         name (§4.3): it is what a person greps a log for, and once the row
+         prints `Fetch orders` the tree is the only place it was. */
+      title={name === node.label ? `${name} — ${status}` : `${name} (${node.label}) — ${status}`}
       /* Focusing a row is the browser's job on click, and the browser does it by
          scrolling every ancestor until the row is in view — including the page,
          on `/runs/:id`. Taking the focus ourselves is the only way to ask for it
@@ -337,7 +343,7 @@ function TreeRow({
       style={{ paddingLeft: GUTTER_PX + level * INDENT_PX }}
       className={cn(
         'relative flex cursor-pointer items-center gap-[7px] pr-3 text-xs',
-        wide ? 'h-[30px] text-sm' : 'h-[26px]',
+        wide ? 'h-[30px] text-sm' : subtitles ? 'h-[38px]' : 'h-[26px]',
         'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
         // The selected row is a tinted band with a bar down its inside edge —
         // not brand orange, which in this editor means *running* on a tile and
@@ -374,15 +380,25 @@ function TreeRow({
 
       <StatusDot status={node.status} />
 
-      <span
-        className={cn(
-          'truncate',
-          node.kind === 'run' ? 'font-extrabold text-ink' : 'font-bold text-ink-2',
-          (node.status === 'idle' || node.status === 'skipped') && 'font-semibold text-ink-3',
-          wide && 'flex-1',
+      <span className={cn('flex min-w-0 flex-col justify-center', wide && 'flex-1')}>
+        <span
+          className={cn(
+            'truncate',
+            node.kind === 'run' ? 'font-extrabold text-ink' : 'font-bold text-ink-2',
+            (node.status === 'idle' || node.status === 'skipped') && 'font-semibold text-ink-3',
+          )}
+        >
+          {name}
+        </span>
+        {/* The status where there is no description, which is not a filler: a
+            row whose second line is blank on some steps and prose on others is
+            a ragged tree, and *what this row is doing* is the one thing always
+            worth saying in that space. The prototype does the same. */}
+        {subtitles && (
+          <span className="truncate text-xs leading-tight text-ink-3">
+            {node.description || status}
+          </span>
         )}
-      >
-        {name}
       </span>
 
       {node.kind === 'subrun' && <KindBadge tone="subrun">SUB-FLOW</KindBadge>}

@@ -33,7 +33,6 @@ import { useState } from 'react';
 import { Button } from '../../ui';
 import type { Connection } from '../../../editor/types';
 import type { RunTreeController } from '../../../editor/rundrawer/useRunTree';
-import type { RunNode } from './run-tree';
 import { RunDetail } from './RunDetail';
 import { RunTree } from './RunTree';
 
@@ -56,8 +55,6 @@ export interface RunWorkspaceProps {
   connections?: readonly Connection[];
   /** Page-only content for the bottom of the detail pane — see `RunDetail.slot`. */
   detailSlot?: React.ReactNode;
-  /** What a step row is called — see `RunTree.labelFor`. */
-  labelFor?: (node: RunNode) => string;
 }
 
 export function RunWorkspace({
@@ -65,7 +62,6 @@ export function RunWorkspace({
   tree,
   connections = [],
   detailSlot,
-  labelFor,
 }: RunWorkspaceProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -137,7 +133,9 @@ export function RunWorkspace({
           allCollapsed={tree.allCollapsed}
           runFinished={tree.context.runFinished}
           waitingStepId={tree.context.waitingStepId}
-          labelFor={labelFor}
+          /* §4.3: the page has the width for a second line and no canvas
+             printing the names anywhere else. The drawer has neither. */
+          subtitles
         />
       </div>
       <div className="min-h-0 min-w-0 flex-1">

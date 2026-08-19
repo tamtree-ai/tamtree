@@ -13,7 +13,7 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CircleStop, ExternalLink, Gauge, GitBranch } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 
@@ -511,8 +511,25 @@ export function RunDetailPage() {
     queryFn: () => api<{ items: NodeManifest[] }>('/api/node-types'),
     staleTime: 5 * 60_000,
   });
-  const manifests = new Map(
-    (manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest]),
+  /* Memoised, and it has to be: `describe` below is a dependency of the run
+     tree's memo, so a Map rebuilt each render would rebuild the whole tree each
+     render — and the tree owns the reader's expand state and selection. */
+  const manifests = useMemo(
+    () => new Map((manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest])),
+    [manifestsQuery.data],
+  );
+  /* §4.3: the page's half of the plain-language layer. The tree is pure over
+     `StepOut[]` and stays that way — it asks this, and this is the only thing
+     on the page that knows what `/api/node-types` is. A manifest that has not
+     arrived yet (or a node type the workspace no longer has installed) simply
+     says nothing, and every row falls back to its own id. */
+  const describe = useCallback(
+    (step: { node_type: string }) => {
+      const manifest = manifests.get(step.node_type);
+      if (!manifest) return undefined;
+      return { name: manifest.display_name, description: manifest.description };
+    },
+    [manifests],
   );
 
   /* V2 — the workspace's model, from the same hook the editor's drawer uses.
@@ -539,6 +556,7 @@ export function RunDetailPage() {
     selectedId: null,
     onSelectStep: noopSelect,
     runLabel: runRecord ? `run_${runRecord.id.slice(0, 8)}` : undefined,
+    describe,
     finished: terminal,
     inFlight: isRunInFlight(runRecord?.status),
     waitingStepId: pendingGate?.nodeId ?? null,
@@ -875,13 +893,6 @@ export function RunDetailPage() {
       <RunWorkspace
         runId={run.id}
         tree={tree}
-        /* The manifest's human name where there is one, so the tree reads at
-           least as well as the flat list it replaces. §4.3's full plain-language
-           layer is phase 2. */
-        labelFor={(node) => {
-          const match = steps.find((step) => step.node_id === node.path);
-          return (match && manifests.get(match.node_type)?.display_name) || node.label;
-        }}
         detailSlot={
           /* The three things this page has and the drawer does not. They ride a
              slot on the shared pane rather than a second detail component —

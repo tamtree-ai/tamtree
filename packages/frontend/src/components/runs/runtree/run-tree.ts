@@ -58,9 +58,24 @@ export interface RunNode {
    *  expand-state key, which is why it may not be an array index. */
   id: string;
   kind: RunNodeKind;
-  /** What the row prints. The bare node id for a step, the loop's id for a
-   *  loop, `Pass N` for an iteration. */
+  /** The row's **technical** name: the bare node id for a step, the loop's id
+   *  for a loop, `Pass N` for an iteration. Kept whatever else is known about
+   *  the row — it is the id a person pastes into an expression, matches against
+   *  a log line, or types into the API, and a plain-language layer that
+   *  *replaced* it would take that away rather than add to it. */
   label: string;
+  /**
+   * §4.3: what the step is called in the workflow — `Fetch orders`, not
+   * `fetch_orders`. Set only where a caller could say (see `describe`), so a
+   * reader downstream can tell "nobody told us" from "it is called that": the
+   * drawer sits beside a canvas already printing every node's name and passes
+   * nothing, and a `never-ran` row has no `run_steps` row to read a type off.
+   */
+  displayName?: string;
+  /** §4.3: the manifest's one-liner — *"Reads new orders from the store"*. The
+   *  half of plain language a rename cannot buy: a name says which step this
+   *  is, a description says what it was for. */
+  description?: string;
   /** The qualified `node_id` this node covers — a real row's path for a step,
    *  the common prefix for a group. */
   path: string;
@@ -213,13 +228,40 @@ function makeBuilding(node: RunNode, order?: number): Building {
  * is in this flow — so the tree of a sub-flow's run, viewed from the parent,
  * never claims a canvas node it does not have.
  */
+/**
+ * §4.3: how a caller turns a row into words a person reads.
+ *
+ * A function rather than a map because the two callers hold different things:
+ * the page has `/api/node-types` keyed by `node_type`, and a future caller may
+ * have the executed definition's own per-node names, which beat the manifest's
+ * where an author renamed a step. The builder stays ignorant of both — it is
+ * pure over `StepOut[]` and must remain so, which is the property V1 moved it
+ * here to keep.
+ */
+export type DescribeStep = (
+  step: Pick<StepOut, 'node_id' | 'node_type'>,
+) => { name?: string; description?: string } | undefined;
+
+/**
+ * The row's **human** name, falling back to its technical one.
+ *
+ * Every reader of a row's name goes through here rather than reaching for
+ * `label` — the tree, the pane's sentence, the row title — so that naming is
+ * one decision made once, and not a `labelFor` prop threaded to whichever
+ * components remembered to take it. (That prop is what V2 shipped as the
+ * anti-regression slice; this replaces it.)
+ */
+export function nodeName(node: Pick<RunNode, 'label' | 'displayName'>): string {
+  return node.displayName || node.label;
+}
+
 export function buildRunTree(
   steps: readonly StepOut[],
   /** Only the ids are read, so this takes the narrowest shape that carries
    *  them — a `FlowDefinition` satisfies it, and so does the id list the editor
    *  already keeps for the tree's sake. */
   flow: { nodes: readonly { id: string }[] },
-  options: { runLabel?: string } = {},
+  options: { runLabel?: string; describe?: DescribeStep } = {},
 ): RunNode {
   const canvasNodes = new Set(flow.nodes.map((node) => node.id));
   const root = makeBuilding({
@@ -232,7 +274,7 @@ export function buildRunTree(
 
   for (const step of steps) {
     if (step.node_id === null) continue; // a row with no coordinates cannot be placed
-    placeStep(root, step, canvasNodes);
+    placeStep(root, step, canvasNodes, options.describe);
   }
 
   return finalize(root).node;
@@ -281,7 +323,12 @@ export function settleRunningRows(root: RunNode, runFinished: boolean): RunNode 
  * when its own row finally lands is how a sub-flow would lose its children's
  * badge halfway through a run.
  */
-function placeStep(root: Building, step: StepOut, canvasNodes: ReadonlySet<string>): void {
+function placeStep(
+  root: Building,
+  step: StepOut,
+  canvasNodes: ReadonlySet<string>,
+  describe?: DescribeStep,
+): void {
   const segments = parsePath(step.node_id as string);
   let parent = root;
   let prefix = '';
@@ -341,7 +388,7 @@ function placeStep(root: Building, step: StepOut, canvasNodes: ReadonlySet<strin
       prefix = `${selfKey}${RUN_STEP_PATH_SEP}`;
     }
 
-    if (last) fillFromStep(parent.node, step);
+    if (last) fillFromStep(parent.node, step, describe);
   });
 }
 
@@ -383,8 +430,16 @@ function ensureChild(
 /** Copy a row's own measurements onto its node. Only the fields the row
  *  actually carries — an absent count stays absent, so the rollup below can
  *  still tell "unmeasured" from "zero". */
-function fillFromStep(node: RunNode, step: StepOut): void {
+function fillFromStep(node: RunNode, step: StepOut, describe?: DescribeStep): void {
   node.status = toRunStatus(step.status);
+  /* Named from the row that ran, not from the path: only a row carries a
+     `node_type`, which is the key the manifest is found by. That is also why a
+     group reached solely as somebody's ancestor stays technically named until
+     its own row lands — it has nothing to look itself up with, and printing a
+     child's name on a parent would be worse than printing the id. */
+  const said = describe?.(step);
+  if (said?.name) node.displayName = said.name;
+  if (said?.description) node.description = said.description;
   if (step.duration_ms !== null) node.durationMs = step.duration_ms;
   if (step.items_in !== null) node.itemsIn = step.items_in;
   if (step.items_out !== null) node.itemsOut = step.items_out;

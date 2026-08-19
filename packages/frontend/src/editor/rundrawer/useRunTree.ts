@@ -35,6 +35,7 @@ import type { DetailContext, DetailView } from '../../components/runs/runtree/ru
 import {
   ancestorIds,
   buildRunTree,
+  type DescribeStep,
   deepestFailure,
   settleRunningRows,
   withSkippedSteps,
@@ -82,6 +83,16 @@ export interface UseRunTreeArgs {
   onSelectStep: (stepId: string) => void;
   /** What the run's root row is called — `#a1b2c3`, the run's short id. */
   runLabel?: string;
+  /**
+   * §4.3: how a row is turned into words a person reads. Optional, and the
+   * drawer passes nothing on purpose — it sits beside a canvas already printing
+   * every node's name, where a second copy in a 366px tree costs the width that
+   * makes the tree readable. `/runs/:id` has no canvas and passes one.
+   *
+   * **Must be stable** (`useMemo`/`useCallback`): it is a dependency of the
+   * tree memo, and a fresh closure each render rebuilds the tree each render.
+   */
+  describe?: DescribeStep;
   /**
    * A7: this run has reached a terminal state, as the *run record* says — not
    * as its rows imply. The two disagree exactly when the bug this exists for
@@ -168,6 +179,7 @@ export function useRunTree({
   selectedId,
   onSelectStep,
   runLabel,
+  describe,
   finished,
   edges,
   inFlight = false,
@@ -219,8 +231,11 @@ export function useRunTree({
     const nodes = nodeIdsKey ? nodeIdsKey.split(ID_SEP).map((id) => ({ id })) : [];
     // `nodeIdsKey` rather than the array itself: the ids are all the builder
     // reads, and a string means editing a param does not rebuild the tree.
-    return settleRunningRows(buildRunTree(items, { nodes }, { runLabel }), Boolean(finished));
-  }, [steps.data, nodeIdsKey, runLabel, finished]);
+    return settleRunningRows(
+      buildRunTree(items, { nodes }, { runLabel, describe }),
+      Boolean(finished),
+    );
+  }, [steps.data, nodeIdsKey, runLabel, describe, finished]);
 
   /* E1/E2: the same rows, read as facts about the canvas. Built from
      `run_steps` rather than from the SSE stream, which is what makes a tile

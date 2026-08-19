@@ -23,7 +23,7 @@ import { formatDuration } from '../../../lib/format';
 import { RUN_STATUS_WORD } from '../RunStatusBadge';
 import { formatStepDuration } from '../../../editor/last-run';
 import type { RunStatus } from '../../../editor/types';
-import type { RunNode } from './run-tree';
+import { nodeName, type RunNode } from './run-tree';
 
 /** Which of the detail pane's three views is showing. `output` is always the
  *  default: the first question about a step that ran is what came out of it. */
@@ -193,7 +193,11 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
     return `This run ended ${statusWord(context.runStatus, true).toLowerCase()}${total}`;
   }
 
-  const name = node.label;
+  /* §4.3: the sentence is the one place the pane speaks, so it speaks the
+     workflow's own words — "Fetch orders produced 128 items", not
+     "fetch_orders produced 128 items". `nodeName` falls back to the id where
+     nobody could say, which is every row in the drawer. */
+  const name = nodeName(node);
   /* B8's fourth case. `run-detail` used to assume a row had output, input or
      logs — one that never ran has none of the three, and the sentence is the
      whole answer. The reason comes from the same graph walk the canvas paints

@@ -555,12 +555,18 @@ describe('RunDetailPage', () => {
     mount();
 
     expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
-    /* V2: the flat list's `1 · Manual trigger` rows are a tree now. The
-       manifest's human name survived the swap — `labelFor` is what keeps the
-       rows from reading `start` / `greet`. */
+    /* V2: the flat list's `1 · Manual trigger` rows are a tree now, and V3
+       moved the naming into the model — the page hands `useRunTree` a
+       `describe` over `/api/node-types` and every reader of a row, the tree and
+       the pane's sentence alike, gets the same word. */
     const tree = await screen.findByRole('tree', { name: 'Execution tree' });
     expect(within(tree).getByText('Manual trigger')).toBeTruthy();
     expect(within(tree).getByText('Set Fields')).toBeTruthy();
+    // §4.3: the sentence speaks the workflow's words too, and the technical id
+    // stays beside it as mono reference text rather than being replaced by them.
+    expect(await screen.findByText(/^Set Fields /)).toBeTruthy();
+    expect(within(tree).getByText('Manual trigger').closest('[role="treeitem"]')?.getAttribute('title'))
+      .toContain('(start)');
     /* The last step is auto-selected and its persisted output is shown — as a
        record, field name beside value, rather than the `JSON.stringify` dump
        this page used to print (`03-run-detail-uplift.md` §2b). The literal

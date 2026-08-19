@@ -164,6 +164,14 @@ export function RunDetail({
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-nested">
       <div className="flex shrink-0 items-center gap-2 overflow-hidden px-3 py-2 text-sm text-ink-2">
         <span className="truncate">{detailSentence(node, context)}</span>
+        {/* §4.3: the sentence above now says *Fetch orders*, so this is the one
+            place left on the page that says `fetch_orders` — and it is the name
+            an expression, a log line and the API all use. Mono and ink-3: it is
+            a reference, not part of the sentence. Only where the two differ,
+            since printing the id twice is noise. */}
+        {node.displayName && node.displayName !== node.label && (
+          <span className="shrink-0 font-mono text-xs text-ink-3">{node.label}</span>
+        )}
         {/* Beside the sentence rather than in the cluster on the right: it says
             how to read the data this sentence is about, where the controls over
             there say which data to look at and what to keep. Two button groups

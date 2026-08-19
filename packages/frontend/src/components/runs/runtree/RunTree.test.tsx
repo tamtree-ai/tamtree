@@ -157,6 +157,48 @@ describe('RunTree', () => {
   /* A6: expanded mode buys width, and spends it on the four things a docked
      tree has to leave out. Docked shows only what fits, which is why none of
      these column headers exist there. */
+  describe('plain language (§4.3)', () => {
+    const NAMED: RunNode = {
+      ...TREE,
+      children: [
+        node('fetch', {
+          stepId: 'fetch',
+          displayName: 'Fetch orders',
+          description: 'Reads new orders from the store',
+        }),
+        node('enrich', { stepId: 'enrich', displayName: 'Enrich with AI' }),
+      ],
+    };
+
+    it('prints the workflow’s word for a step, and keeps the id in the title', () => {
+      mount({ rows: visibleRows(NAMED, { overrides: {} }) });
+
+      const row = screen.getByText('Fetch orders').closest('[role="treeitem"]');
+      expect(row).toBeTruthy();
+      // The id is not thrown away by the rename — it is what a person greps a
+      // log for, and the row is the only place it was left.
+      expect(row?.getAttribute('title')).toContain('(fetch)');
+      // A row whose name *is* its id says it once, not twice.
+      const run = screen.getByText('Run #a1').closest('[role="treeitem"]');
+      expect(run?.getAttribute('title')).not.toContain('(');
+    });
+
+    it('gives each row a second line only when asked, and never leaves it blank', () => {
+      const { unmount } = mount({ rows: visibleRows(NAMED, { overrides: {} }) });
+      // The drawer takes no subtitles: 366px beside a canvas that already names
+      // every node.
+      expect(screen.queryByText('Reads new orders from the store')).toBeNull();
+      unmount();
+
+      mount({ rows: visibleRows(NAMED, { overrides: {} }), subtitles: true });
+      expect(screen.getByText('Reads new orders from the store')).toBeTruthy();
+      // No description: the status, rather than an empty line that would make
+      // the tree ragged.
+      const enrich = screen.getByText('Enrich with AI').closest('[role="treeitem"]');
+      expect(within(enrich as HTMLElement).getByText('Done')).toBeTruthy();
+    });
+  });
+
   describe('expanded columns', () => {
     it('prints all four headers, and only when there is room for them', () => {
       const narrow = mount();

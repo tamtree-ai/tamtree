@@ -20,8 +20,6 @@ from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 
 __all__ = ["PostgresModelResolver"]
 
-_TIERS = ("fast", "balanced", "deep")
-
 
 class PostgresModelResolver:
     def __init__(self, db: AsyncEngine, crypto: EnvelopeCrypto) -> None:
@@ -144,22 +142,38 @@ class PostgresModelResolver:
         tier: str | None = None,
         profile_name: str | None = None,
     ) -> list[dict[str, Any]]:
-        """P6.6: the ordered model-profile candidates for one model call.
+        """The ordered model-profile candidates for one model call.
 
-        Precedence: an explicit `profile_name` pins a single profile (a
-        cascade of length one — an explicit override never routes); otherwise
-        a `tier` resolves to its routing rule's ordered profile list (names
-        that no longer resolve are skipped); if neither yields a candidate,
-        the workspace default is the sole candidate. Each dict is a resolved
-        profile (credential decrypted) — the shape `resolve_profile` returns.
-        The list is empty only when an explicit pin does not resolve (the
-        caller turns that into an error, as it does for `resolve_profile`)."""
+        Precedence, unchanged from P6.6 apart from where step 2 reads:
+
+        1. an explicit `profile_name` pins a single profile — a cascade of
+           length one; an explicit override never routes and never falls back;
+        2. otherwise `tier` — a **model-collection slug** — resolves to that
+           collection's members in `position` order. A slug naming no
+           collection (deleted, renamed away, stale flow JSON) falls through,
+           as does a collection with no members;
+        3. failing both, the workspace default is the sole candidate.
+
+        A **non-chat collection yields its head only.** Failing over between
+        embedding models produces vectors in an unrelated space at possibly
+        identical width; index-side `guard_embedding_drift` catches that
+        loudly, but the query side has no such guard, so a silent failover
+        there returns plausible nonsense. The head is the collection default
+        (position 0), so this is "use the default, do not cascade".
+
+        Each dict is a resolved profile (credential decrypted) — the shape
+        `resolve_profile` returns. The list is empty only when an explicit pin
+        does not resolve (the caller turns that into an error, as it does for
+        `resolve_profile`)."""
         if profile_name:
             profile = await self.resolve_profile(workspace_id, profile_name)
             return [profile] if profile is not None else []
-        if tier in _TIERS:
+        if tier:
+            names, modality = await self._collection_members(workspace_id, tier)
+            if names and modality != "chat":
+                names = names[:1]
             resolved: list[dict[str, Any]] = []
-            for name in await self._route_profile_names(workspace_id, tier):
+            for name in names:
                 profile = await self.resolve_profile(workspace_id, name)
                 if profile is not None:
                     resolved.append(profile)
@@ -168,23 +182,51 @@ class PostgresModelResolver:
         default = await self.resolve_profile(workspace_id, None)
         return [default] if default is not None else []
 
-    async def _route_profile_names(self, workspace_id: str, tier: str) -> list[str]:
+    async def resolve_builtin(self, workspace_id: str, builtin: str) -> dict[str, Any] | None:
+        """The head of a predefined collection (`composer` | `embedding`),
+        falling back to the workspace default.
+
+        This is the seam that stops non-chat work resolving a chat model. The
+        workspace default carries no modality of its own, so every caller that
+        fell back to it for an embedding call could get a chat profile — the
+        error migration 0076's docstring names. Such a caller asks for the
+        `embedding` collection's head instead, and only reaches the default if
+        the workspace never populated one."""
+        names, _modality = await self._collection_members(workspace_id, builtin)
+        if names:
+            profile = await self.resolve_profile(workspace_id, names[0])
+            if profile is not None:
+                return profile
+        return await self.resolve_profile(workspace_id, None)
+
+    async def _collection_members(self, workspace_id: str, slug: str) -> tuple[list[str], str]:
+        """A collection's member profile *names* in `position` order, plus the
+        collection's modality. Names (not ids) because `resolve_profile` is the
+        single place a credential is decrypted, and it keys by name.
+
+        Returns `([], "chat")` for an unknown slug, which the caller cannot
+        distinguish from an empty collection — deliberately, since both fall
+        through to the workspace default."""
         async with self._db.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
             )
-            row = (
+            rows = (
                 await conn.execute(
                     text(
-                        "SELECT profile_names FROM routing_rules"
-                        " WHERE workspace_id = :ws AND tier = :tier"
+                        "SELECT c.modality, p.name"
+                        " FROM model_collections c"
+                        " LEFT JOIN model_collection_members m ON m.collection_id = c.id"
+                        " LEFT JOIN model_profiles p ON p.id = m.profile_id"
+                        " WHERE c.workspace_id = :ws AND c.slug = :slug"
+                        " ORDER BY m.position"
                     ),
-                    {"ws": workspace_id, "tier": tier},
+                    {"ws": workspace_id, "slug": slug},
                 )
-            ).first()
-        if row is None or not row.profile_names:
-            return []
-        return [str(name) for name in row.profile_names]
+            ).all()
+        if not rows:
+            return [], "chat"
+        return [str(row.name) for row in rows if row.name is not None], str(rows[0].modality)
 
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         """P4.9: the global price book (§10.2 — `model_pricing` has no

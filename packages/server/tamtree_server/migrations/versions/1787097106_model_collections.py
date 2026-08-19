@@ -138,7 +138,9 @@ def upgrade() -> None:
     # D3: the values widen to an arbitrary collection slug. Nothing replaces the
     # CHECK — an unknown slug is a runtime fallback, not a write error, and the
     # API validates against live collections where it can (task C2).
-    op.execute("ALTER TABLE agent_versions DROP CONSTRAINT IF EXISTS agent_versions_model_tier_check")
+    op.execute(
+        "ALTER TABLE agent_versions DROP CONSTRAINT IF EXISTS agent_versions_model_tier_check"
+    )
 
 
 def _backfill_tiers() -> None:

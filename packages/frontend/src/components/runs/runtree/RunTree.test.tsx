@@ -238,3 +238,23 @@ describe('RunTree', () => {
     });
   });
 });
+
+describe('RunTree — the run root says what the run did', () => {
+  it('takes the run\u2019s own status, not the worst of its rows', () => {
+    /* A parked run's rows are `running` at the gate and `succeeded` behind it,
+       so the rollup says *Running* \u2014 which is what the browser showed two
+       inches under a pane header reading "Waiting for you". No row is ever
+       `awaiting_human`, and none is ever `cancelled`. */
+    mount({ runFinished: false, runStatus: 'awaiting_human' });
+    const root = screen.getAllByRole('treeitem')[0];
+    expect(root).toHaveAttribute('data-status', 'awaiting_human');
+    expect(root).toHaveAttribute('title', expect.stringContaining('Waiting for you'));
+  });
+
+  it('leaves every other row its own status', () => {
+    mount({ runFinished: false, runStatus: 'awaiting_human' });
+    const rows = screen.getAllByRole('treeitem');
+    expect(rows[1]).toHaveAttribute('data-status', 'succeeded');
+    expect(rows[2]).toHaveAttribute('data-status', 'failed');
+  });
+});

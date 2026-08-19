@@ -316,3 +316,45 @@ describe('useRunTree — steps that never ran (B8)', () => {
     expect(topLevel(result)).toEqual(['check', 'send_b', 'report', 'send_a']);
   });
 });
+
+describe('useRunTree — the run\u2019s own state, on a surface with no stream', () => {
+  /** `/runs/:id` renders the tree with `live: null` and the record's own truth. */
+  function mountRecord(status: string, finished: boolean) {
+    getRunSteps.mockResolvedValue({
+      items: [step('fetch'), step('gate', { status: 'running' })],
+    });
+    return renderHook(
+      () =>
+        useRunTree({
+          runId: 'run-1',
+          live: null,
+          canvasNodeIds: [],
+          selectedId: null,
+          onSelectStep: vi.fn(),
+          finished,
+          status: status as never,
+          waitingStepId: 'gate',
+        }),
+      { wrapper },
+    );
+  }
+
+  it('does not call a parked run finished just because nothing is streaming', async () => {
+    /* Found in a browser: the page opens no stream, so the context fell to its
+       `live ? … : true` branch and told a run waiting at a gate that it was a
+       permanent record. "No live stream" is not "the run is over". */
+    const { result } = mountRecord('awaiting_human', false);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    expect(result.current.context.runFinished).toBe(false);
+    // And the run's own word, not the tree's rollup \u2014 no row is ever
+    // `awaiting_human`, so the rollup of this run says `running`.
+    expect(result.current.context.runStatus).toBe('awaiting_human');
+  });
+
+  it('still reads a finished run as finished', async () => {
+    const { result } = mountRecord('succeeded', true);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+    expect(result.current.context.runFinished).toBe(true);
+    expect(result.current.context.runStatus).toBe('succeeded');
+  });
+});

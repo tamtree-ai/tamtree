@@ -33,7 +33,6 @@ import { useState } from 'react';
 import { Button } from '../../ui';
 import type { Connection } from '../../../editor/types';
 import type { RunTreeController } from '../../../editor/rundrawer/useRunTree';
-import type { RunNode } from './run-tree';
 import { RunDetail } from './RunDetail';
 import type { ManifestLookup } from './RunNodeTile';
 import { RunTree } from './RunTree';
@@ -60,8 +59,9 @@ export interface RunWorkspaceProps {
   /** §4.7: how to tint a step's tile — the page's `/api/node-types` map, as a
    *  lookup. Absent, the header's tile keeps the glyph and drops the colour. */
   manifestOf?: ManifestLookup;
-  /** §5: the footer's **See this step in the workflow**. */
-  onReveal?: (node: RunNode) => void;
+  /** §5: the footer's **See this step in the workflow**, given the workflow
+   *  node the selected row ran. */
+  onReveal?: (nodeId: string) => void;
 }
 
 export function RunWorkspace({
@@ -142,6 +142,7 @@ export function RunWorkspace({
           allCollapsed={tree.allCollapsed}
           runFinished={tree.context.runFinished}
           waitingStepId={tree.context.waitingStepId}
+          runStatus={tree.context.runStatus}
           /* §4.3: the page has the width for a second line and no canvas
              printing the names anywhere else. The drawer has neither. */
           subtitles

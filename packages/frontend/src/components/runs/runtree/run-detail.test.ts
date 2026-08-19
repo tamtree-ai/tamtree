@@ -220,6 +220,22 @@ describe('logLines', () => {
   });
 });
 
+describe('detailSentence — the row a parked run is waiting on', () => {
+  it('says it is waiting, not that it is running', () => {
+    // The engine leaves a gate's row `running` for the whole wait. The tree row
+    // has said "waiting for you" since Bucket 1; the pane beside it said "is
+    // running" until a browser showed the two together.
+    const gate = node({ status: 'running' });
+    expect(
+      detailSentence(gate, {
+        runFinished: false,
+        runStatus: 'awaiting_human',
+        waitingStepId: 'format',
+      }),
+    ).toBe('format is waiting for you');
+  });
+});
+
 describe('consequenceCaption — \u00a75', () => {
   const fetch = node({ id: 'fetch', label: 'fetch', displayName: 'Fetch orders' });
   const score = node({ id: 'score', label: 'score', displayName: 'Score risk' });
@@ -283,6 +299,11 @@ describe('consequenceCaption — \u00a75', () => {
     expect(consequenceCaption(gate, parked, nav)).toBe(
       'Answering releases 3 items and lets the 1 step after it run.',
     );
+    /* The same row as `/runs/:id` has it: **no `stepId`**, because that is set
+       only where a canvas holds the node. Comparing on it alone told a parked
+       run's gate it was still working \u2014 the browser's finding. */
+    const pageRow = { ...gate, stepId: undefined };
+    expect(consequenceCaption(pageRow, parked, nav)).toMatch(/^Answering releases 3 items/);
     // Without the gate, the same row is simply still working.
     expect(consequenceCaption(gate, LIVE, nav)).toBe('Still working \u2014 its output is not final yet.');
   });

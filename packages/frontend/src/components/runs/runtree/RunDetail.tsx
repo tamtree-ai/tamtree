@@ -64,15 +64,17 @@ import {
   inputSourceLabel,
   inputSources,
   consequenceCaption,
+  isWaitingRow,
   itemCount,
   logLines,
   statusWord,
   type DetailContext,
   type DetailView,
   type ItemShape,
+  type RunOverallStatus,
 } from './run-detail';
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../../lib/flows';
-import { nodeName, siblingsOf, type RunNode, type Siblings } from './run-tree';
+import { nodeName, parsePath, siblingsOf, type RunNode, type Siblings } from './run-tree';
 
 export interface RunDetailProps {
   runId: string | null;
@@ -103,10 +105,18 @@ export interface RunDetailProps {
   /** How this surface turns a node type into its tile (see `RunNodeTile`).
    *  Absent, the tile keeps the type's glyph and drops the tint. */
   manifestOf?: ManifestLookup;
-  /** §5: **See this step in the workflow** — the one footer action the pane
-   *  cannot perform itself, because where the workflow is depends on who is
-   *  showing the run. Absent, the button is not drawn; nothing is faked. */
-  onReveal?: (node: RunNode) => void;
+  /**
+   * §5: **See this step in the workflow** — the one footer action the pane
+   * cannot perform itself, because where the workflow is depends on who is
+   * showing the run. Absent, the button is not drawn; nothing is faked.
+   *
+   * It is handed the **canvas node id**, not the row: `stepId` is set only for
+   * a row the *editor's* canvas holds, and `/runs/:id` has no canvas, so every
+   * row on the page had an empty one and the button never drew at all — which
+   * is what the browser showed and no unit test could. The id comes from the
+   * row's path instead, which is where it always was.
+   */
+  onReveal?: (nodeId: string) => void;
   /** Open the sub-flow a nested row ran inside, at that row's step. Absent when
    *  the editor cannot navigate (a crew, or a step whose child flow is unset). */
   onOpenSubflow?: (stepId: string, childNodeId: string) => void;
@@ -353,7 +363,14 @@ function DetailHeader({
      the run's outcome: a cancelled run's rows are whatever they were when it
      stopped, and no row is ever `awaiting_human`. The context carries the run's
      own state for exactly this. */
-  const status = isRoot ? context.runStatus : node.status;
+  /* The run's own state for the root (its rows never carry it), and the gate's
+     for the row a parked run is waiting on — whose `run_steps` row says
+     `running` throughout the wait. */
+  const status: RunOverallStatus = isRoot
+    ? context.runStatus
+    : isWaitingRow(node, context.waitingStepId)
+      ? 'awaiting_human'
+      : node.status;
 
   return (
     <div className="shrink-0 border-b border-line px-3 py-2.5">
@@ -482,10 +499,16 @@ function DetailFooter({
   context: DetailContext;
   nav: Siblings | null;
   ports?: Record<string, PinnedItem[]>;
-  onReveal?: (node: RunNode) => void;
+  onReveal?: (nodeId: string) => void;
 }) {
   const isRoot = node.kind === 'run';
   const failure = node.status === 'failed' ? parseStepFailure(node.error ?? null) : null;
+  /* The workflow node this row is an execution of — the first segment of its
+     path, pass index stripped, so a loop pass points at its loop. A row nested
+     inside a sub-flow has no node on *this* workflow and offers nothing: the
+     strip at the top of the pane is where that row goes home. */
+  const segments = isRoot ? [] : parsePath(node.path);
+  const canvasNodeId = segments.length === 1 ? segments[0].nodeId : null;
   /* What the pane already has in memory, which is the only thing it will offer
      to save: a download that re-requests the data can fail at the click, and a
      button that sometimes fails is a button people stop trusting. */
@@ -527,12 +550,12 @@ function DetailFooter({
             Download this step’s output
           </Button>
         )}
-        {!isRoot && onReveal && node.stepId && (
+        {onReveal && canvasNodeId && (
           <Button
             variant="ghost"
             size="sm"
             icon={<GitBranch className="h-4 w-4" aria-hidden />}
-            onClick={() => onReveal(node)}
+            onClick={() => onReveal(canvasNodeId)}
           >
             See this step in the workflow
           </Button>

@@ -31,7 +31,11 @@ import { getRunSteps, RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../lib/flo
 import type { RunProgress } from '../run';
 import { isRunInFlight } from '../use-editor-run';
 import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
-import type { DetailContext, DetailView } from '../../components/runs/runtree/run-detail';
+import type {
+  DetailContext,
+  DetailView,
+  RunOverallStatus,
+} from '../../components/runs/runtree/run-detail';
 import {
   ancestorIds,
   buildRunTree,
@@ -101,6 +105,17 @@ export interface UseRunTreeArgs {
    * it is stuck. See `settleRunningRows`.
    */
   finished?: boolean;
+  /**
+   * The run's own status, as its **record** says.
+   *
+   * Without it the context falls back to the tree's rolled-up root, which is a
+   * different question: the rollup is the worst of the rows, and a run parked
+   * at a gate rolls up to `running` while no row is `awaiting_human` and no row
+   * is ever `cancelled`. The drawer normally has `live` and does not need this;
+   * `/runs/:id` has no stream at all, so the fallback was the only thing the
+   * page's pane ever read — and it told a parked run it had finished.
+   */
+  status?: RunOverallStatus;
   /**
    * E1/E2 + B8: the canvas's own edges, so this hook can derive the run's whole
    * effect on the graph in one pass — the tile states, the edge states *and*
@@ -181,6 +196,7 @@ export function useRunTree({
   runLabel,
   describe,
   finished,
+  status,
   edges,
   inFlight = false,
   versionMatches = false,
@@ -539,16 +555,20 @@ export function useRunTree({
     return {
       // The live run's own status when there is one; otherwise the tree's
       // rolled-up root, which is the only evidence a re-opened editor has.
-      runStatus: live?.status ?? root?.status ?? 'idle',
+      runStatus: live?.status ?? status ?? root?.status ?? 'idle',
       waitingStepId,
       /* A parked run is not a finished one. Reading `!== 'running'` counted
          `awaiting_human` as terminal, which told every unreached row it
-         "didn't run" — a fact about a run that is still going to run them. */
-      runFinished: live ? !isRunInFlight(live.status) : true,
+         "didn't run" — a fact about a run that is still going to run them.
+
+         `finished` is the caller's record, and it is consulted before the
+         `true` that used to be the whole of the no-stream branch: "no live
+         stream" is not "the run is over" on a surface that never opens one. */
+      runFinished: live ? !isRunInFlight(live.status) : (finished ?? true),
       runDurationMs:
         live && live.endedAt !== null ? live.endedAt - live.startedAt : root?.durationMs,
     };
-  }, [live, root, waitingStepId]);
+  }, [live, root, status, finished, waitingStepId]);
 
   return {
     root,

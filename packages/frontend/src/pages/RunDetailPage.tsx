@@ -46,6 +46,7 @@ import { usePageHeader } from '../layouts/AppShell';
 import { useRunTree } from '../editor/rundrawer/useRunTree';
 import { isRunInFlight } from '../editor/use-editor-run';
 import { humaniseNodeId, parsePath } from '../components/runs/runtree/run-tree';
+import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
@@ -594,6 +595,10 @@ export function RunDetailPage() {
     runLabel: runRecord ? `run_${runRecord.id.slice(0, 8)}` : undefined,
     describe,
     finished: terminal,
+    /* The run's own status, not the tree's rollup of its rows. This page opens
+       no live stream, so without it the pane read a parked run's `running`
+       rollup and called the run finished — the browser's finding. */
+    status: runRecord?.status as RunOverallStatus | undefined,
     inFlight: isRunInFlight(runRecord?.status),
     waitingStepId: pendingGate?.nodeId ?? null,
   });
@@ -728,7 +733,14 @@ export function RunDetailPage() {
         icon={<Pause className="h-4 w-4" aria-hidden />}
         onClick={() => bannerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })}
       >
-        {pending?.itemsCount ? `Review the ${pending.itemsCount} items` : 'Review the decision'}
+        {/* "Review the 1 items" is what the browser showed. A gate over one
+            item and a gate over four hundred are different decisions, which is
+            why the count is here at all — so it has to be able to say one. */}
+        {!pending?.itemsCount
+          ? 'Review the decision'
+          : pending.itemsCount === 1
+            ? 'Review the item'
+            : `Review the ${pending.itemsCount} items`}
       </Button>
     ) : (
       /* P0, and now also §5's primary for a running run: it is the only control
@@ -1037,8 +1049,8 @@ export function RunDetailPage() {
         /* §5's one navigating action. `?node=` is how a failed run's banner
            already says "the problem is here" (T3.2), and `?run=` keeps the
            editor pinned to *this* run rather than the flow's latest (A5). */
-        onReveal={(step) =>
-          void navigate(`/flows/${run.flow_id}/edit?run=${run.id}&node=${step.stepId}`)
+        onReveal={(nodeId) =>
+          void navigate(`/flows/${run.flow_id}/edit?run=${run.id}&node=${nodeId}`)
         }
         detailSlot={
           /* The three things this page has and the drawer does not. They ride a

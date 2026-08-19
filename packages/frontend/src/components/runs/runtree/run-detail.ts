@@ -139,6 +139,21 @@ export function itemFlow(node: RunNode): string {
 /** What the row prints where its duration goes. A row with no duration says
  *  what it is doing instead, because a bare `—` in that column reads as a
  *  measurement that failed rather than a step that has not run. */
+/**
+ * Is this the row a parked run is waiting on?
+ *
+ * **Both identities**, and that is the whole of it: `stepId` is set only on a
+ * surface with a canvas holding the node, and `path` is what a row is called
+ * everywhere else. Comparing one of them worked in the drawer and silently did
+ * nothing on `/runs/:id`, where no row has a `stepId` at all — found in a
+ * browser, on a run parked at a gate whose footer said it was "still working".
+ * Three readers asked this question and two of them agreed; now there is one.
+ */
+export function isWaitingRow(node: RunNode, waitingStepId?: string | null): boolean {
+  if (!waitingStepId) return false;
+  return node.stepId === waitingStepId || node.path === waitingStepId;
+}
+
 export function durationLabel(node: RunNode, runFinished: boolean, waitingStepId?: string | null): string {
   if (node.durationMs !== undefined) return formatStepDuration(node.durationMs);
   /* D4: the gate. `park_for_approval` writes a `running` step row and leaves it
@@ -146,7 +161,7 @@ export function durationLabel(node: RunNode, runFinished: boolean, waitingStepId
      word: nothing is executing. The run's own record knows which node it is
      parked on, so the row that is waiting says so and every other running row
      is genuinely running. */
-  if (waitingStepId && (node.stepId === waitingStepId || node.path === waitingStepId)) {
+  if (isWaitingRow(node, waitingStepId)) {
     return 'waiting for you';
   }
   if (node.status === 'running') return 'running…';
@@ -216,6 +231,13 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
         : `${because.slice(0, -1).join(', ')} and ${because[because.length - 1]}`;
     return `${name} never ran — ${upstream} sent nothing this way`;
   }
+
+  /* D4: the engine records a gate's step as `running` for as long as it waits,
+     which is right as persistence and wrong as a sentence — nothing is
+     executing. The tree row beside this pane has said "waiting for you" since
+     Bucket 1; the pane said "is running" until a browser put the two side by
+     side. */
+  if (isWaitingRow(node, context.waitingStepId)) return `${name} is waiting for you`;
 
   switch (node.status) {
     case 'succeeded':
@@ -291,7 +313,7 @@ export function consequenceCaption(
   if (node.kind === 'never-ran') {
     return 'It never ran, so it has no input or output of its own.';
   }
-  if (node.stepId && node.stepId === context.waitingStepId) {
+  if (isWaitingRow(node, context.waitingStepId)) {
     const held = node.itemsIn === undefined ? '' : ` releases ${itemCount(node.itemsIn)} and`;
     return after > 0
       ? `Answering${held} lets the ${steps(after)} after it run.`

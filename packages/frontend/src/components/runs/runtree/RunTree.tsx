@@ -40,8 +40,15 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import { cn } from '../../../lib/utils';
 import { RUN_STATUS_ICON } from '../RunStatusBadge';
-import type { RunStatus } from '../../../editor/types';
-import { clockTime, durationLabel, itemFlow, rowItemLabel, statusWord } from './run-detail';
+import {
+  clockTime,
+  durationLabel,
+  isWaitingRow,
+  itemFlow,
+  rowItemLabel,
+  statusWord,
+  type RunOverallStatus,
+} from './run-detail';
 import { nodeName, type RunNode } from './run-tree';
 import type { VisibleRow } from './tree-state';
 
@@ -71,6 +78,15 @@ export interface RunTreeProps {
   /** D4: the step an approval gate has this run parked on. Its row says it is
    *  waiting rather than running, which is what the engine's own row cannot. */
   waitingStepId?: string | null;
+  /**
+   * The run's own status, for the **root row only**. The tree rolls a group's
+   * status up from its children, which is the right answer for a sub-flow and
+   * the wrong one for the run: no row is ever `awaiting_human` and none is ever
+   * `cancelled`, so a rollup calls a parked run *running* and a stopped one
+   * *done*. Seen in a browser with the pane's header saying "Waiting for you"
+   * two inches from a root row saying "Running".
+   */
+  runStatus?: RunOverallStatus;
   /** Expanded mode prints the status, counts and start time as columns (A6).
    *  Docked shows only what fits. */
   wide?: boolean;
@@ -116,6 +132,7 @@ export function RunTree({
   allCollapsed,
   runFinished,
   waitingStepId = null,
+  runStatus,
   wide = false,
   subtitles = false,
 }: RunTreeProps) {
@@ -266,6 +283,7 @@ export function RunTree({
               focused={row.node.id === focusedId}
               runFinished={runFinished}
               waitingStepId={waitingStepId}
+              runStatus={runStatus}
               wide={wide}
               subtitles={subtitles}
               onSelect={onSelect}
@@ -285,6 +303,7 @@ interface TreeRowProps {
   focused: boolean;
   runFinished: boolean;
   waitingStepId: string | null;
+  runStatus?: RunOverallStatus;
   wide: boolean;
   subtitles: boolean;
   onSelect: (node: RunNode) => void;
@@ -298,6 +317,7 @@ function TreeRow({
   focused,
   runFinished,
   waitingStepId,
+  runStatus,
   wide,
   subtitles,
   onSelect,
@@ -308,14 +328,17 @@ function TreeRow({
   const name = nodeName(node);
   const items = rowItemLabel(node);
   const waiting = Boolean(
-    waitingStepId && (node.stepId === waitingStepId || node.path === waitingStepId),
+    isWaitingRow(node, waitingStepId),
   );
-  const status = waiting ? statusWord('awaiting_human', runFinished) : statusWord(node.status, runFinished);
+  /* What this row's state *is*, before it is put into words: its own, except
+     for the run root, which takes the run's — see `runStatus`. */
+  const state: RunOverallStatus = node.kind === 'run' && runStatus ? runStatus : node.status;
+  const status = waiting ? statusWord('awaiting_human', runFinished) : statusWord(state, runFinished);
 
   return (
     <div
       data-row-id={node.id}
-      data-status={node.status}
+      data-status={state}
       role="treeitem"
       aria-level={level + 1}
       aria-expanded={expandable ? expanded : undefined}
@@ -379,7 +402,7 @@ function TreeRow({
         />
       </span>
 
-      <StatusDot status={node.status} />
+      <StatusDot status={waiting ? 'awaiting_human' : state} />
 
       <span className={cn('flex min-w-0 flex-col justify-center', wide && 'flex-1')}>
         <span
@@ -412,7 +435,7 @@ function TreeRow({
           <span
             className={cn(
               'w-[88px] shrink-0 text-xs font-bold',
-              STATUS_TEXT[node.status] ?? 'text-ink-3',
+              STATUS_TEXT[state] ?? 'text-ink-3',
             )}
           >
             {status}
@@ -446,10 +469,11 @@ function TreeRow({
   );
 }
 
-const STATUS_TEXT: Partial<Record<RunStatus, string>> = {
+const STATUS_TEXT: Partial<Record<RunOverallStatus, string>> = {
   succeeded: 'text-good-ink',
   failed: 'text-danger-ink',
   running: 'text-running-ink',
+  awaiting_human: 'text-warn-ink',
 };
 
 /**
@@ -463,7 +487,7 @@ const STATUS_TEXT: Partial<Record<RunStatus, string>> = {
  * than glyphs, and that is not a fork: a pulsing ring and a dashed outline say
  * "in progress" and "nothing here yet" at 14px in a way no 10px icon does.
  */
-function StatusDot({ status }: { status: RunStatus }) {
+function StatusDot({ status }: { status: RunOverallStatus }) {
   if (status === 'running') {
     return (
       <span
@@ -485,7 +509,11 @@ function StatusDot({ status }: { status: RunStatus }) {
       ? 'bg-good text-white'
       : status === 'failed'
         ? 'bg-danger text-white'
-        : 'bg-line-2 text-white';
+        : // A gate is the one non-terminal state a reader is meant to act on,
+          // and grey is what every other "nothing to do here" state is.
+          status === 'awaiting_human'
+          ? 'bg-warn text-white'
+          : 'bg-line-2 text-white';
   const Glyph = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.skipped;
   return (
     <span aria-hidden className={cn('grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full', tone)}>

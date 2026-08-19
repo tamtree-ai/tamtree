@@ -101,6 +101,7 @@ export function RunBody({
           allCollapsed={tree.allCollapsed}
           runFinished={tree.context.runFinished}
           waitingStepId={tree.context.waitingStepId}
+          runStatus={tree.context.runStatus}
           wide={expanded}
         />
       </div>

@@ -1190,6 +1190,50 @@ describe('the hero\u2019s one primary \u2014 \u00a75', () => {
     expect(screen.getByRole('button', { name: 'Stop run' })).toBeTruthy();
   });
 
+  it('counts what the gate is holding, and can count to one', async () => {
+    // "Review the 1 items" is what the browser showed. A gate over one item and
+    // a gate over four hundred are different decisions, which is the whole
+    // reason the count is in the label.
+    const withCount = (items: number) => ({
+      ...APPROVAL_EVENT,
+      payload: {
+        ...APPROVAL_EVENT.payload,
+        payload: { ...APPROVAL_EVENT.payload.payload, items_count: items },
+      },
+    });
+    stubApi(
+      parkedRoutes({
+        [`/api/runs/${RUN_ID}/events`]: { items: [withCount(1)], next_after_seq: null },
+      }),
+    );
+    const view = mount();
+    expect(await screen.findByRole('button', { name: 'Review the item' })).toBeTruthy();
+    view.unmount();
+
+    stubApi(
+      parkedRoutes({
+        [`/api/runs/${RUN_ID}/events`]: { items: [withCount(3)], next_after_seq: null },
+      }),
+    );
+    mount();
+    expect(await screen.findByRole('button', { name: 'Review the 3 items' })).toBeTruthy();
+  });
+
+  it('does not tell a parked run it is a permanent record', async () => {
+    /* The page opens no live stream, so the tree's context fell back to "no
+       stream, therefore finished" and the pane's footer called a run that is
+       waiting for you an unchangeable record. */
+    stubApi(parkedRoutes());
+    mount();
+
+    // Explicitly on the run root, rather than whatever the page landed on:
+    // this is a claim about the run, and the run is a row you can click.
+    const tree = await screen.findByRole('tree', { name: 'Execution tree' });
+    fireEvent.click(within(tree).getAllByRole('treeitem')[0]);
+    expect(await screen.findByText(/carries on once you answer/)).toBeTruthy();
+    expect(screen.queryByText(/permanent record/)).toBeNull();
+  });
+
   it('never offers to run anything again \u2014 \u00a75\u2019s whole point', async () => {
     stubApi(baseRoutes());
     mount();

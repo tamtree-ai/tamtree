@@ -270,8 +270,20 @@ describe('RunDetail — §4.7 the inspector header', () => {
     ).toBeInTheDocument();
     // \u00a75: no re-run, anywhere, in any state.
     expect(screen.queryByRole('button', { name: /run (it )?again/i })).toBeNull();
+    /* The **canvas node id**, from the row's path — not `stepId`, which only a
+       surface with a canvas ever sets. The page has none, so gating on it drew
+       the button nowhere at all: the browser's finding, and the test that would
+       have caught it. */
     fireEvent.click(screen.getByRole('button', { name: /See this step in the workflow/ }));
-    expect(onReveal).toHaveBeenCalledWith(format);
+    expect(onReveal).toHaveBeenCalledWith('format');
+  });
+
+  it('offers no workflow link for a row that is not on this workflow', () => {
+    // A step inside a sub-flow has no node here; the strip at the top of the
+    // pane is how that row goes home.
+    const inner = node({ id: 'sub.inner', label: 'inner', path: 'sub.inner', stepId: undefined });
+    mount({ node: inner, root: { ...root, children: [inner] }, onReveal: vi.fn() });
+    expect(screen.queryByRole('button', { name: /See this step in the workflow/ })).toBeNull();
   });
 
   it('offers a download only for output it already holds', async () => {

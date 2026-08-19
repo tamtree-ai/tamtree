@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepOut } from '../lib/flows';
-import { autoPickStep, proposalTarget, RunDetailPage, runUsage } from './RunDetailPage';
+import { proposalTarget, RunDetailPage, runUsage } from './RunDetailPage';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -159,17 +159,6 @@ function mount() {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe('autoPickStep', () => {
-  it('opens the failure when there is one, else the last step', () => {
-    const ok = step({});
-    const failed = step({ step_index: 1, node_id: 'x', status: 'failed' });
-    const last = step({ step_index: 2, node_id: 'y' });
-    expect(autoPickStep([ok, failed, last])).toBe(failed);
-    expect(autoPickStep([ok, last])).toBe(last);
-    expect(autoPickStep([])).toBeNull();
-  });
-});
-
 describe('proposalTarget', () => {
   it('maps step types to their instruction surface', () => {
     expect(
@@ -249,23 +238,24 @@ describe('run detail usage and timeline', () => {
     );
     mount();
 
-    // Scoped to the step list: the header stat legitimately shows the same
-    // totals for a one-step run, and this is about the per-step chips.
-    const list = await screen.findByTestId('step-list');
-    expect(within(list).getByText('gpt-4o')).toBeTruthy();
-    expect(within(list).getByText(/1\.5k/)).toBeTruthy();
-    expect(within(list).getByText('$0.0031')).toBeTruthy();
+    /* V2: the per-step chips moved from the flat list's rows to the detail
+       pane's slot, where they describe the *focused* step. Still scoped, and
+       for the same reason — the header stat legitimately shows the same totals
+       for a one-step run, and this is about the per-step figures. */
+    const extras = await screen.findByTestId('step-extras');
+    expect(within(extras).getByText('gpt-4o')).toBeTruthy();
+    expect(within(extras).getByText(/1\.5k/)).toBeTruthy();
+    expect(within(extras).getByText('$0.0031')).toBeTruthy();
   });
 
   it('says nothing about usage for a step that never called a model', async () => {
     stubApi(baseRoutes());
     mount();
 
-    await screen.findByText('Set Fields');
-    const list = screen.getByTestId('step-list');
-    expect(within(list).queryByText(/tokens/)).toBeNull();
-    expect(within(list).queryByText('free')).toBeNull();
-    expect(within(list).queryByText('$0.00')).toBeNull();
+    const extras = await screen.findByTestId('step-extras');
+    expect(within(extras).queryByText(/tokens/)).toBeNull();
+    expect(within(extras).queryByText('free')).toBeNull();
+    expect(within(extras).queryByText('$0.00')).toBeNull();
   });
 
   it('orders and scales the timeline bars by when each step ran', async () => {
@@ -309,7 +299,9 @@ describe('run detail usage and timeline', () => {
       }),
     );
     mount();
-    await screen.findByText('Set Fields');
+    // Both the tree and the timeline name the step now; the tree is the one
+    // whose arrival means the rows have been read.
+    within(await screen.findByRole('tree', { name: 'Execution tree' })).getByText('Set Fields');
     const before = fetchMock.mock.calls.filter(([url]) =>
       String(url).includes(`/api/runs/${RUN_ID}/steps`),
     ).length;
@@ -327,7 +319,7 @@ describe('run detail usage and timeline', () => {
   it('opens no stream for a run that has already finished', async () => {
     stubApi(baseRoutes()); // the base run is `succeeded`
     mount();
-    await screen.findByText('Set Fields');
+    within(await screen.findByRole('tree', { name: 'Execution tree' })).getByText('Set Fields');
 
     // It may have opened one before the run query resolved; it must not stay.
     expect(FakeEventSource.last === null || FakeEventSource.last.closed).toBe(true);
@@ -414,9 +406,12 @@ describe('run detail usage and timeline', () => {
     expect(await screen.findByTestId('agent-trace')).toBeTruthy();
     expect(screen.getByText('send_refund')).toBeTruthy();
     expect(screen.getByText('Refund sent.')).toBeTruthy();
-    // ...and the step list explains itself rather than reading as a failure.
+    // ...and the step section explains itself rather than reading as a
+    // failure. V2 draws no workspace at all for a stepless run — an empty
+    // split panel saying "no steps" would be the page failing, not the run.
     expect(screen.getByText(/worked as a single agent/)).toBeTruthy();
     expect(screen.queryByText('No steps were recorded for this run.')).toBeNull();
+    expect(screen.queryByRole('tree', { name: 'Execution tree' })).toBeNull();
   });
 });
 
@@ -491,6 +486,51 @@ describe('trace-to-fix actions', () => {
 });
 
 describe('RunDetailPage', () => {
+  /**
+   * V2's acceptance criterion, and the reason the workspace has a fixed height.
+   *
+   * The layout this replaced put a detail card beside the step list in a page
+   * grid, so the card grew or shrank with whatever the step had produced and the
+   * whole page re-laid out under the reader — picking step 4 to read it could
+   * push step 4 off screen. `04rundetailuxuplift.md` §4.1 asks for `423 → 423`;
+   * this is that assertion.
+   *
+   * jsdom does not lay out, so the height cannot be measured here — what *is*
+   * testable is the mechanism that moved the page: `scrollIntoView` and
+   * `focus()` both walk every scrollable ancestor, and on a page the outermost
+   * one is the document. `RunTree` now scrolls its own scroller and focuses with
+   * `preventScroll`, so neither reaches the window.
+   */
+  it('does not move the page when a step is selected', async () => {
+    const scrolled: unknown[] = [];
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    vi.spyOn(window, 'scrollTo').mockImplementation((...args: unknown[]) => {
+      scrolled.push(args);
+    });
+
+    stubApi(baseRoutes());
+    mount();
+
+    const tree = await screen.findByRole('tree', { name: 'Execution tree' });
+    const rows = within(tree).getAllByRole('treeitem');
+    expect(rows.length).toBeGreaterThan(1);
+
+    const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus');
+    fireEvent.click(rows[rows.length - 1]);
+    fireEvent.keyDown(rows[rows.length - 1], { key: 'ArrowUp' });
+
+    // Nothing asked the document to scroll, and nothing asked the browser to
+    // scroll an element into view by walking its ancestors.
+    expect(scrolled).toEqual([]);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    // Keyboard navigation focuses the next row, and does it without scrolling.
+    expect(focusSpy).toHaveBeenCalled();
+    for (const call of focusSpy.mock.calls) {
+      expect(call[0]).toEqual({ preventScroll: true });
+    }
+  });
+
   /* V0/C7. The error state used to be a bare sentence in a `p-8` div, so a
      transient fetch failure was indistinguishable from a permanent one and the
      only way out was the browser's back button. */
@@ -515,12 +555,18 @@ describe('RunDetailPage', () => {
     mount();
 
     expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
-    expect(await screen.findByText('1 · Manual trigger')).toBeTruthy();
-    expect(screen.getByText('2 · Set Fields')).toBeTruthy();
-    expect(screen.getAllByText('0.0 s').length).toBeGreaterThanOrEqual(2); // 12 ms + 34 ms rows
-    // The last step is auto-selected and its persisted output is shown.
-    expect(await screen.findByText('Step 2 · Set Fields')).toBeTruthy();
-    expect(await screen.findByText(/"greeting": "hello"/)).toBeTruthy();
+    /* V2: the flat list's `1 · Manual trigger` rows are a tree now. The
+       manifest's human name survived the swap — `labelFor` is what keeps the
+       rows from reading `start` / `greet`. */
+    const tree = await screen.findByRole('tree', { name: 'Execution tree' });
+    expect(within(tree).getByText('Manual trigger')).toBeTruthy();
+    expect(within(tree).getByText('Set Fields')).toBeTruthy();
+    /* The last step is auto-selected and its persisted output is shown — as a
+       record, field name beside value, rather than the `JSON.stringify` dump
+       this page used to print (`03-run-detail-uplift.md` §2b). The literal
+       `"greeting": "hello"` now lives behind the JSON tab. */
+    expect(await screen.findByText('greeting')).toBeTruthy();
+    expect(screen.getByText('hello')).toBeTruthy();
   });
 
   it('shows the run-level Output section for a succeeded run with an assembled output', async () => {
@@ -574,8 +620,13 @@ describe('RunDetailPage', () => {
     );
     mount();
 
-    expect(await screen.findByText('Step 2 · Set Fields')).toBeTruthy();
-    expect(await screen.findByText('boom: bad expression')).toBeTruthy();
+    /* V2: the tree opens itself on the failure — `useRunTree` does it, and it
+       walks into sub-flows, which `autoPickStep` never could. The pane leads
+       with a sentence rather than a `Step 2 · …` header. */
+    const tree = await screen.findByRole('tree', { name: 'Execution tree' });
+    expect(within(tree).getByRole('treeitem', { selected: true })).toBeTruthy();
+    // One line of the failure's trace block now, not an element of its own.
+    expect(await screen.findByText(/boom: bad expression/)).toBeTruthy();
   });
 
   it('lays out an expression failure so the author knows what to change', async () => {
@@ -611,9 +662,11 @@ describe('RunDetailPage', () => {
 
     expect(await screen.findByText(/Problem with the “url” setting/)).toBeTruthy();
     expect(screen.getByText(/is empty \(null\), so \['items'\] cannot be read/)).toBeTruthy();
-    // Shown back in the braces the author typed, so it is findable by eye in
-    // the parameter they are about to open.
-    expect(screen.getByText("{{ $json['data']['items'] }}")).toBeTruthy();
+    /* Shown back in the braces the author typed, so it is findable by eye in
+       the parameter they are about to open. V2: the shared pane prints it as a
+       line of the failure's trace block — `at step "…"` above it — rather than
+       as a bare element of its own. */
+    expect(screen.getByText(/expression \{\{ \$json\['data'\]\['items'\] \}\}/)).toBeTruthy();
     expect(screen.getByText(/Check that an earlier step/)).toBeTruthy();
     // Nothing from the interpreter reaches the page.
     expect(document.body.textContent).not.toContain('NoneType');

@@ -68,6 +68,35 @@ export interface RunTreeProps {
   /** Expanded mode prints the status, counts and start time as columns (A6).
    *  Docked shows only what fits. */
   wide?: boolean;
+  /**
+   * What a row is called, when the caller knows better than the tree does.
+   *
+   * `node.label` is derived from the run's own rows, so a step's is its bare
+   * `node_id` — which is all the drawer has beside a canvas that is already
+   * showing every node's human name. A page has no canvas, and the flat list
+   * this tree replaced on `/runs/:id` printed the manifest's `display_name`;
+   * rendering `set_fields` where that said `Set Fields` would make the page
+   * worse in the one change meant to improve it. The full plain-language layer
+   * — descriptions, renamed statuses, rewritten sentences (§4.3) — is phase 2.
+   * This is only the part that would otherwise be a regression.
+   */
+  labelFor?: (node: RunNode) => string;
+}
+
+/**
+ * `scrollIntoView({ block: 'nearest' })`, scoped to one scroller.
+ *
+ * The native call is right about *what* to do and wrong about *where*: it
+ * scrolls every scrollable ancestor, so a tree living in a page scrolls the
+ * page. This does the same arithmetic against a single element and touches
+ * nothing above it.
+ */
+function revealWithin(scroller: HTMLElement | null, row: HTMLElement | null | undefined): void {
+  if (!scroller || !row) return;
+  const view = scroller.getBoundingClientRect();
+  const box = row.getBoundingClientRect();
+  if (box.top < view.top) scroller.scrollTop -= view.top - box.top;
+  else if (box.bottom > view.bottom) scroller.scrollTop += box.bottom - view.bottom;
 }
 
 export function RunTree({
@@ -84,6 +113,7 @@ export function RunTree({
   runFinished,
   waitingStepId = null,
   wide = false,
+  labelFor,
 }: RunTreeProps) {
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -95,12 +125,19 @@ export function RunTree({
   useEffect(() => {
     if (!focusedId) return;
     const row = scroller.current?.querySelector<HTMLElement>(`[data-row-id="${cssEscape(focusedId)}"]`);
-    row?.scrollIntoView({ block: 'nearest' });
+    revealWithin(scroller.current, row);
   }, [focusedId, rows]);
 
   const move = useCallback((index: number, delta: number) => {
     const target = scroller.current?.querySelectorAll<HTMLElement>('[data-row-id]')[index + delta];
-    target?.focus();
+    /* `preventScroll`, then scroll the tree ourselves. Both halves matter on a
+       page: focusing an element and `scrollIntoView` each walk *every*
+       scrollable ancestor, and on `/runs/:id` the outermost one is the document.
+       Picking a step would scroll the page out from under the reader — which is
+       the one thing the split workspace exists to stop (V2). In the drawer this
+       was invisible, because nothing behind a fixed panel scrolls. */
+    target?.focus({ preventScroll: true });
+    revealWithin(scroller.current, target ?? null);
   }, []);
 
   const onKeyDown = useCallback(
@@ -226,6 +263,7 @@ export function RunTree({
               runFinished={runFinished}
               waitingStepId={waitingStepId}
               wide={wide}
+              labelFor={labelFor}
               onSelect={onSelect}
               onToggle={onToggle}
               onKeyDown={onKeyDown}
@@ -244,6 +282,7 @@ interface TreeRowProps {
   runFinished: boolean;
   waitingStepId: string | null;
   wide: boolean;
+  labelFor?: (node: RunNode) => string;
   onSelect: (node: RunNode) => void;
   onToggle: (node: RunNode) => void;
   onKeyDown: (event: React.KeyboardEvent, row: VisibleRow, index: number) => void;
@@ -256,11 +295,13 @@ function TreeRow({
   runFinished,
   waitingStepId,
   wide,
+  labelFor,
   onSelect,
   onToggle,
   onKeyDown,
 }: TreeRowProps) {
   const { node, level, expandable, expanded } = row;
+  const name = labelFor?.(node) ?? node.label;
   const items = rowItemLabel(node);
   const waiting = Boolean(
     waitingStepId && (node.stepId === waitingStepId || node.path === waitingStepId),
@@ -279,8 +320,19 @@ function TreeRow({
          inside it. A tree where every row is a tab stop is a tree nobody tabs
          past. */
       tabIndex={focused ? 0 : -1}
-      title={`${node.label} — ${status}`}
-      onClick={() => onSelect(node)}
+      title={`${name} — ${status}`}
+      /* Focusing a row is the browser's job on click, and the browser does it by
+         scrolling every ancestor until the row is in view — including the page,
+         on `/runs/:id`. Taking the focus ourselves is the only way to ask for it
+         without the scrolling, and it is the same reason `move()` above focuses
+         with `preventScroll`. Belt and braces rather than a fix for an observed
+         break: the page holds its offset without this too, because the fixed
+         panel height keeps every row inside the tree's own scroller. */
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        onSelect(node);
+      }}
       onKeyDown={(event) => onKeyDown(event, row, index)}
       style={{ paddingLeft: GUTTER_PX + level * INDENT_PX }}
       className={cn(
@@ -330,7 +382,7 @@ function TreeRow({
           wide && 'flex-1',
         )}
       >
-        {node.label}
+        {name}
       </span>
 
       {node.kind === 'subrun' && <KindBadge tone="subrun">SUB-FLOW</KindBadge>}

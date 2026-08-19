@@ -13,7 +13,7 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CircleStop, ExternalLink, Gauge, GitBranch } from 'lucide-react';
 import { Link, useParams } from 'react-router';
 
@@ -43,7 +43,9 @@ import {
   fieldClass,
 } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
-import { KIND_TILE, tileFor, tileStyle } from '../editor/tiles';
+import { useRunTree } from '../editor/rundrawer/useRunTree';
+import { isRunInFlight } from '../editor/use-editor-run';
+import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
 import { api } from '../lib/api';
@@ -52,12 +54,10 @@ import { listRunTraceLinks } from '../lib/observability';
 import { pendingApproval } from '../lib/run-approval';
 import {
   cancelRun,
-  getNodeOutput,
   getRun,
   getRunEvents,
   getRunOutput,
   getRunSteps,
-  type RunEventOut,
   type StepOut,
   type StudioRun,
 } from '../lib/flows';
@@ -69,10 +69,13 @@ import {
   runDurationMs,
 } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
-import { parseRunFailure, parseStepFailure } from '../lib/run-errors';
-import { cn } from '../lib/utils';
+import { parseRunFailure } from '../lib/run-errors';
 
 const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
+/** Stable empties for `useRunTree`'s canvas arguments — see where it is called.
+ *  Module-level so they keep their identity across renders. */
+const EMPTY_NODE_IDS: string[] = [];
+const noopSelect = () => {};
 const POLL_MS = 1000;
 
 /** Stream frames that mean the step rows have changed underneath us. */
@@ -96,41 +99,6 @@ export function runUsage(
   };
 }
 
-/** The step worth opening first: the failure if there is one, else the last. */
-export function autoPickStep(steps: StepOut[]): StepOut | null {
-  if (steps.length === 0) return null;
-  return steps.find((step) => step.status === 'failed') ?? steps[steps.length - 1];
-}
-
-/**
- * Why a step failed, laid out so the author can act without opening a log.
- *
- * The three optional pieces each answer a different question and so each get
- * their own line: `field` says which parameter to open, `expression` shows the
- * text to edit (verbatim, in the `{{ }}` the author typed), and `hint` says
- * what to do about it. A failure with none of them — a node that raised a
- * plain error — degrades to just the sentence, which is what this box has
- * always shown.
- */
-function StepFailureNotice({ error }: { error: Record<string, unknown> | null }) {
-  const failure = parseStepFailure(error);
-  return (
-    <div className="mb-3 rounded bg-danger-soft px-3 py-2 text-sm text-danger-ink">
-      {failure.field && (
-        <p className="mb-0.5 font-semibold">
-          Problem with the “{failure.field}” setting on this step
-        </p>
-      )}
-      <p>{failure.message}</p>
-      {failure.expression && (
-        <LogBlock wrap className="mt-1.5">
-          {`{{ ${failure.expression.trim()} }}`}
-        </LogBlock>
-      )}
-      {failure.hint && <p className="mt-1.5 text-ink-2">{failure.hint}</p>}
-    </div>
-  );
-}
 
 /** Where a "suggest a fix" on this step should land (P7.7 trace-to-fix):
  *  a crew delegation step targets that member's instructions, any other crew
@@ -342,104 +310,37 @@ function StepUsage({ step }: { step: StepOut }) {
   );
 }
 
-function StepInspector({
-  runId,
-  step,
-  index,
-  displayName,
-  traceEvents,
-  traceLoading,
-}: {
-  runId: string;
-  step: StepOut;
-  index: number;
-  displayName: string;
-  traceEvents: RunEventOut[];
-  traceLoading: boolean;
-}) {
-  const finished = step.status === 'succeeded' || step.status === 'failed';
-  const output = useQuery({
-    queryKey: ['node-output', runId, step.node_id],
-    queryFn: () => getNodeOutput(runId, step.node_id ?? ''),
-    enabled: finished && step.node_id != null,
-  });
-  const ports = output.data ? Object.entries(output.data.ports) : [];
-  // P7.7 trace-to-fix: turn this step into an eval case / an instruction fix.
+/**
+ * The two authoring actions a step carries, and nothing else.
+ *
+ * What is left of `StepInspector` after V2: the output body, the failure notice
+ * and the status header all moved to the shared `RunDetail`, which was already
+ * drawing better versions of each. These two did not move, because the drawer
+ * has no equivalent — `01-gap-analysis.md` §2.10 wants "Suggest a fix" in the
+ * editor and that is Bucket 3's work, not this phase's. Until then they mount
+ * through `RunDetail`'s slot, so there is still exactly one detail pane.
+ *
+ * §11.4 has already ruled on their futures: **Add to eval suite stays** (it
+ * takes a copy of what this execution produced, which starts no work and
+ * changes no workflow), **Suggest a fix goes** — but only once the editor can
+ * receive it, since removing it here first would simply lose the feature.
+ */
+function StepActions({ runId, step }: { runId: string; step: StepOut }) {
   const [action, setAction] = useState<'case' | 'fix' | null>(null);
   const fixTarget = proposalTarget(step);
+  const finished = step.status === 'succeeded' || step.status === 'failed';
+  if (!finished) return null;
 
   return (
-    <div className="rounded border border-line bg-surface">
-      <div className="flex items-center justify-between border-b border-line px-6 py-3">
-        <h2 className="text-base font-[650] text-ink">
-          Step {index + 1} · {displayName}
-        </h2>
-        <RunStatusBadge status={step.status} />
-      </div>
-      <div className="p-4.5">
-        {step.status === 'failed' && <StepFailureNotice error={step.error} />}
-        {!finished && (
-          <p className="text-sm text-ink-3">Waiting for this step to finish…</p>
-        )}
-        {finished && (
-          <>
-            <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-              What came back
-            </p>
-            {output.isLoading && <p className="mt-2 text-sm text-ink-3">Loading output…</p>}
-            {output.isError && (
-              <p className="mt-2 text-sm text-danger-ink">
-                Couldn’t load this step’s output.
-              </p>
-            )}
-            {output.data && ports.length === 0 && (
-              <p className="mt-2 text-sm text-ink-3">
-                This step produced no output items.
-              </p>
-            )}
-            {ports.map(([port, portItems]) => (
-              <div key={port} className="mt-2">
-                <p className="text-sm font-semibold text-ink-2">
-                  {port} → {portItems.length} item{portItems.length === 1 ? '' : 's'}
-                </p>
-                <LogBlock className="mt-1">
-                  {JSON.stringify(
-                    portItems.map((item) => item.json),
-                    null,
-                    2,
-                  )}
-                </LogBlock>
-              </div>
-            ))}
-          </>
-        )}
-        {hasAgentTrace(step) && (
-          <AgentTracePanel
-            runId={runId}
-            step={step}
-            events={traceEvents}
-            loading={traceLoading}
-          />
-        )}
-        {finished && (
-          <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
-            <Button variant="ghost" size="sm" onClick={() => setAction('case')}>
-              Add to eval suite
-            </Button>
-            {fixTarget && (
-              <Button variant="ghost" size="sm" onClick={() => setAction('fix')}>
-                Suggest a fix
-              </Button>
-            )}
-            <span className="ml-auto text-sm text-ink-3">
-              {formatDuration(step.duration_ms)}
-            </span>
-          </div>
-        )}
-        {!finished && (
-          <div className="mt-3 text-right text-sm text-ink-3">
-            {formatDuration(step.duration_ms)}
-          </div>
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={() => setAction('case')}>
+          Add to eval suite
+        </Button>
+        {fixTarget && (
+          <Button variant="ghost" size="sm" onClick={() => setAction('fix')}>
+            Suggest a fix
+          </Button>
         )}
       </div>
       {action === 'case' && (
@@ -448,7 +349,7 @@ function StepInspector({
       {action === 'fix' && fixTarget && (
         <SuggestFixDialog runId={runId} target={fixTarget} onClose={() => setAction(null)} />
       )}
-    </div>
+    </>
   );
 }
 
@@ -504,7 +405,6 @@ function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
 
 export function RunDetailPage() {
   const { id = '' } = useParams();
-  const [picked, setPicked] = useState<string | null>(null);
   // Flips on any stream error, and never back: once we have fallen back to
   // polling, staying there is cheaper than flapping between the two.
   const [streamFailed, setStreamFailed] = useState(false);
@@ -615,6 +515,57 @@ export function RunDetailPage() {
     (manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest]),
   );
 
+  /* V2 — the workspace's model, from the same hook the editor's drawer uses.
+     Hooks cannot sit below the early returns, so everything it needs is read
+     off `runQuery.data` defensively here and re-read as plain values below.
+
+     The canvas arguments are empty, and that is honest rather than lazy: they
+     exist so the drawer can synthesise rows for steps that never ran and sync
+     the canvas selection, and this page has no canvas. Fetching the executed
+     definition to fill them is F2's job, in the phase that draws the run map —
+     until then the tree shows the steps that ran, which is exactly what the
+     flat list it replaces showed.
+
+     `['run-steps', id]` is deliberately the key `stepsQuery` above already
+     holds: two observers of one query dedupe, and the alternative is the page
+     and its own workspace disagreeing about a run they are both looking at. */
+  const runRecord = runQuery.data ?? null;
+  const traceEventsAll = traceQuery.data?.items ?? [];
+  const pendingGate = runRecord ? pendingApproval(runRecord, traceEventsAll) : null;
+  const tree = useRunTree({
+    runId: id,
+    live: null,
+    canvasNodeIds: EMPTY_NODE_IDS,
+    selectedId: null,
+    onSelectStep: noopSelect,
+    runLabel: runRecord ? `run_${runRecord.id.slice(0, 8)}` : undefined,
+    finished: terminal,
+    inFlight: isRunInFlight(runRecord?.status),
+    waitingStepId: pendingGate?.nodeId ?? null,
+  });
+
+  /* Where the page lands. `useRunTree` defaults to the run root, which is the
+     honest default *for the drawer* — it opens beside a canvas that is already
+     showing the run, so "pick a row" is a reasonable first screen. This page is
+     the run, and the flat list it replaces always opened on a step. The hook
+     already opens itself on a failure and walks into sub-flows to find one, so
+     this only has to cover the run that did not fail: land on the last step,
+     which is what `autoPickStep` did and what a reader arriving at a finished
+     run is almost always there to see.
+
+     Once, guarded by a ref rather than by state, so it cannot argue with a
+     reader who has since picked something else. */
+  const landed = useRef(false);
+  useEffect(() => {
+    if (landed.current || !tree.root || tree.failure) return;
+    const last = [...tree.rows]
+      .reverse()
+      .find((row) => row.kind === 'node' && row.node.kind === 'step');
+    if (last?.kind !== 'node') return;
+    landed.current = true;
+    tree.select(last.node);
+  }, [tree]);
+
   if (runQuery.isLoading) {
     /* Same frame and wrapper as the loaded page, so the swap cannot reflow.
        This page is read-only with no measurable rail content, so per the
@@ -658,7 +609,22 @@ export function RunDetailPage() {
   const pending = pendingApproval(run, traceEvents);
   const stepLabel = (step: StepOut) =>
     manifests.get(step.node_type)?.display_name ?? step.node_type;
-  const selected = (picked && steps.find((step) => step.node_id === picked)) || autoPickStep(steps);
+  /* The focused row's `StepOut`, when the row is a real step of this run — the
+     tree also focuses the run root, loop groups and never-ran rows, none of
+     which have one. `path` is the qualified node id, which for a top-level step
+     is the step's own. */
+  const selectedStep =
+    tree.focused?.kind === 'step'
+      ? (steps.find((step) => step.node_id === tree.focused?.path) ?? null)
+      : null;
+  /* The timeline still selects, and now it selects *through the tree* rather
+     than through a second piece of page state that could disagree with it. */
+  const selectByNodeId = (nodeId: string) => {
+    const row = tree.rows.find(
+      (candidate) => candidate.kind === 'node' && candidate.node.path === nodeId,
+    );
+    if (row?.kind === 'node') tree.select(row.node);
+  };
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
   // T3.2: null unless the run row carries a classified failure — a cancel's
   // reason lives in the same column and is not a fault to assign blame for.
@@ -854,8 +820,8 @@ export function RunDetailPage() {
           <RunTimeline
             steps={steps}
             label={stepLabel}
-            selectedNodeId={selected?.node_id ?? null}
-            onSelect={setPicked}
+            selectedNodeId={selectedStep?.node_id ?? null}
+            onSelect={selectByNodeId}
           />
         </Section>
       )}
@@ -882,76 +848,70 @@ export function RunDetailPage() {
         </Section>
       )}
 
-      <div className="mt-6 grid items-start gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-        <Section title="What happened, step by step" description="Click a step for its output.">
-          {steps.length === 0 && (
-            <p className="px-6 py-6 text-sm text-ink-3">
-              {!terminal
-                ? 'Waiting for the first step…'
-                : traceEvents.length > 0
-                  ? // Not an absence to explain away: this run genuinely had no
-                    // steps, and its story is in the panel above.
-                    'This run worked as a single agent — see what it did above.'
-                  : 'No steps were recorded for this run.'}
-            </p>
-          )}
-          <div data-testid="step-list">
-            {steps.map((step, index) => {
-              const manifest = manifests.get(step.node_type);
-              const tile = manifest ? tileFor(manifest) : KIND_TILE.action;
-              const isSelected = selected?.node_id === step.node_id && step.node_id != null;
-              return (
-                <button
-                  key={`${step.step_index}-${step.node_id ?? index}`}
-                  type="button"
-                  onClick={() => step.node_id && setPicked(step.node_id)}
-                  className={cn(
-                    'flex w-full items-center gap-3 border-b border-line px-6 py-3 text-left last:border-b-0 hover:bg-surface-2',
-                    isSelected && 'bg-surface-2',
-                  )}
-                >
-                  <span
-                    className="flex size-7 shrink-0 items-center justify-center rounded text-sm"
-                    style={tileStyle(tile)}
-                  >
-                    {tile.glyph}
-                  </span>
-                  <span className="min-w-0 grow">
-                    <span className="block text-sm font-medium text-ink">
-                      {index + 1} · {manifest?.display_name ?? step.node_type}
-                    </span>
-                    <span className="block truncate font-mono text-sm text-ink-3">
-                      {step.node_id ?? '—'}
-                    </span>
-                    <StepUsage step={step} />
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2.5">
-                    <span className="tabular-nums text-sm text-ink-3">
-                      {formatDuration(step.duration_ms)}
-                    </span>
-                    <RunStatusBadge status={step.status} />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+      {/* V2 — the split workspace, in place of the flat list beside a detail
+          card in a hand-rolled `lg:` grid (C4/C5). Two fixes in one: the tree
+          stops lying about a run's nesting, and picking a step no longer relays
+          the page out under the reader. The old grid was a *media* query, so it
+          measured the window rather than this column and gave a different
+          layout depending on shell chrome it could not see. */}
+      {/* A run with no rows gets a sentence, not an empty split panel. The
+          three cases are the flat list's, kept word for word: a run still
+          starting, a **crew** run whose story is the trace above (per
+          `05-crew-run-gap.md` this page's one remaining reason to exist — an
+          empty workspace saying "no steps recorded" would read as a failure of
+          the page rather than the shape of the run), and a genuinely empty
+          one. */}
+      {steps.length === 0 ? (
+        <Section className="mt-6" title="What happened, step by step">
+          <p className="px-5 py-5 text-sm text-ink-3">
+            {!terminal
+              ? 'Waiting for the first step…'
+              : traceEvents.length > 0
+                ? 'This run worked as a single agent — see what it did above.'
+                : 'No steps were recorded for this run.'}
+          </p>
         </Section>
-
-        {selected ? (
-          <StepInspector
-            runId={run.id}
-            step={selected}
-            index={steps.indexOf(selected)}
-            displayName={manifests.get(selected.node_type)?.display_name ?? selected.node_type}
-            traceEvents={traceEvents}
-            traceLoading={traceQuery.isLoading}
-          />
-        ) : (
-          <div className="rounded border border-dashed border-line-2 bg-surface p-6 text-center text-sm text-ink-3">
-            Select a step to see its output.
-          </div>
-        )}
-      </div>
+      ) : (
+      <RunWorkspace
+        runId={run.id}
+        tree={tree}
+        /* The manifest's human name where there is one, so the tree reads at
+           least as well as the flat list it replaces. §4.3's full plain-language
+           layer is phase 2. */
+        labelFor={(node) => {
+          const match = steps.find((step) => step.node_id === node.path);
+          return (match && manifests.get(match.node_type)?.display_name) || node.label;
+        }}
+        detailSlot={
+          /* The three things this page has and the drawer does not. They ride a
+             slot on the shared pane rather than a second detail component —
+             `01-gap-analysis.md`'s whole finding is that two renderings of one
+             run drift, and the one nobody is looking at is the wrong one.
+             Converging their *shape* onto §4.7's footer is phase 3. */
+          selectedStep && (
+            <div
+              data-testid="step-extras"
+              className="mt-3 flex flex-col gap-3 border-t border-line pt-3"
+            >
+              {/* Per-step model, tokens and cost. It rode the flat list this
+                  phase deleted, and `run-tree.ts` drops those fields — so
+                  letting it go would have *opened* `01-gap-analysis.md` §2.1,
+                  the gap Bucket 2 exists to close. */}
+              <StepUsage step={selectedStep} />
+              {hasAgentTrace(selectedStep) && (
+                <AgentTracePanel
+                  runId={run.id}
+                  step={selectedStep}
+                  events={traceEvents}
+                  loading={traceQuery.isLoading}
+                />
+              )}
+              <StepActions runId={run.id} step={selectedStep} />
+            </div>
+          )
+        }
+      />
+      )}
       </div>
     </div>
   );

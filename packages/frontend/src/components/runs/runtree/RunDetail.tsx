@@ -81,6 +81,16 @@ export interface RunDetailProps {
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
   onUnpin?: (stepId: string) => void;
+  /**
+   * Extra content for the bottom of the pane, below whichever body the view
+   * chose. A slot rather than props because the two surfaces mounting this pane
+   * do not have the same things to put there: `/runs/:id` carries the per-step
+   * agent trace and the trace-to-fix actions (`01-gap-analysis.md` §2.1, §2.10)
+   * that the drawer has no equivalent of yet, and the alternative was a second
+   * detail pane on the page — the exact duplication this subproject exists to
+   * end. When Bucket 3 gives the editor those actions, it fills the same slot.
+   */
+  slot?: React.ReactNode;
 }
 
 export function RunDetail({
@@ -94,6 +104,7 @@ export function RunDetail({
   isPinned,
   onPin,
   onUnpin,
+  slot,
 }: RunDetailProps) {
   const isRoot = node.kind === 'run';
   /* B8: a row with no `run_steps` behind it has nothing to fetch and nothing
@@ -230,6 +241,8 @@ export function RunDetail({
             failed={output.isError}
           />
         )}
+
+        {slot}
       </div>
     </div>
   );

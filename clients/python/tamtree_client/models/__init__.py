@@ -137,6 +137,7 @@ from .flow_rollup import FlowRollup
 from .flow_rollup_entry import FlowRollupEntry
 from .flow_rollup_totals import FlowRollupTotals
 from .flow_settings import FlowSettings
+from .flow_settings_test_data_sources import FlowSettingsTestDataSources
 from .flow_tag_out import FlowTagOut
 from .flow_update import FlowUpdate
 from .flow_version_detail_out import FlowVersionDetailOut
@@ -452,6 +453,8 @@ from .tag_list import TagList
 from .tag_out import TagOut
 from .test_connection_result import TestConnectionResult
 from .test_connector_result import TestConnectorResult
+from .test_data_source import TestDataSource
+from .test_data_source_kind import TestDataSourceKind
 from .test_trace_result import TestTraceResult
 from .tool_attach_options import ToolAttachOptions
 from .tool_out import ToolOut
@@ -646,6 +649,7 @@ __all__ = (
     "FlowRollupEntry",
     "FlowRollupTotals",
     "FlowSettings",
+    "FlowSettingsTestDataSources",
     "FlowTagOut",
     "FlowUpdate",
     "FlowVersionDetailOut",
@@ -961,6 +965,8 @@ __all__ = (
     "TagOut",
     "TestConnectionResult",
     "TestConnectorResult",
+    "TestDataSource",
+    "TestDataSourceKind",
     "TestTraceResult",
     "ToolAttachOptions",
     "ToolOut",

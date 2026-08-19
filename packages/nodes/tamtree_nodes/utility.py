@@ -162,6 +162,9 @@ class WebhookTriggerNode:
                 "label": "Path",
                 "type": "string",
                 "required": True,
+                # Copied into the `webhooks` registry at activation, before any
+                # run exists — there is nothing for an expression to read.
+                "literal_only": True,
                 "description": "The URL is /webhook/<path>; keep it long and unguessable.",
             },
             {
@@ -178,6 +181,9 @@ class WebhookTriggerNode:
                 "name": "idempotency_header",
                 "label": "Idempotency header",
                 "type": "string",
+                # Names a header on the *inbound* request, read by the ingress
+                # before the run it might start.
+                "literal_only": True,
                 "description": (
                     "Optional request header (e.g. X-Idempotency-Key) whose value "
                     "makes redeliveries safe: a repeat with the same value returns "
@@ -225,6 +231,9 @@ class ScheduleTriggerNode:
                 "label": "Cron expression",
                 "type": "string",
                 "required": True,
+                # Handed to Temporal at activation. The schedule outlives every
+                # run it starts, so no run's data is in scope here.
+                "literal_only": True,
                 "description": "Five fields: minute hour day-of-month month day-of-week.",
             },
             {
@@ -232,6 +241,7 @@ class ScheduleTriggerNode:
                 "label": "Time zone",
                 "type": "string",
                 "default": "UTC",
+                "literal_only": True,  # read with `cron`, at the same moment
                 "description": "IANA name, e.g. Europe/Berlin.",
             },
             {

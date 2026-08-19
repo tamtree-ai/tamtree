@@ -39,9 +39,9 @@ describe('KeyValueEditor rows (T3.13)', () => {
     expect(screen.queryByLabelText('Fields as JSON')).not.toBeInTheDocument();
   });
 
-  it('gives every row the Insert data menu a string param gets — the whole point', () => {
+  it('gives every row the data picker a string param gets — the whole point', () => {
     setup({ email: '' });
-    expect(screen.getByRole('button', { name: /insert data/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /use data from/i })).toBeInTheDocument();
   });
 
   it('adds a row and writes the name into the param value', () => {

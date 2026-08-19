@@ -232,7 +232,7 @@ export function ExpressionModeField({
       {hint && <p className="text-sm text-warn-ink">{hint}</p>}
       {!compact && fxMode && upstreamNames.length > 0 && (
         <p className="text-sm text-ink-3">
-          Insert data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
+          Use data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
           {upstreamNames.join(' · ')}
         </p>
       )}

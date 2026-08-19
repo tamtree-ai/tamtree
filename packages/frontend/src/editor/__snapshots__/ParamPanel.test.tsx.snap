@@ -2068,7 +2068,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
                   >
                     ＋
                   </span>
-                  Insert data
+                  Use data from…
                 </button>
               </div>
             </div>

@@ -67,6 +67,21 @@ export interface ParamField {
    *  interprets it, it posts the form's current values and gets back options,
    *  which is what keeps templating enforcement in one server-side place. */
   load_options?: LoadOptionsSpec | null;
+  /** An expression here can never resolve, so no expression affordances are
+   *  offered: no ƒx toggle, no data picker, no pills — a plain box.
+   *
+   *  The rule is **"no run data is in scope for this value"**, not "read
+   *  early". A webhook's `path` goes into the webhook registry at activation
+   *  and a schedule's `cron` goes to Temporal; there is no run and nothing for
+   *  `$json` to mean. "Only start when" and a poll's `items_path` are read at
+   *  the same moment and are *not* flagged, because they do have data — the
+   *  incoming payload, the fetched response. Declared per param by the node
+   *  author, who is the one who knows what the value is measured against.
+   *
+   *  Deliberately not inferred from "is the picker empty?", which is true on a
+   *  trigger today and stops being true the moment run-scoped variables land —
+   *  quietly switching expressions back on for `path`. */
+  literal_only?: boolean;
 }
 
 /** The declarative dynamic-dropdown spec (D-H4), as the browser sees it. Only

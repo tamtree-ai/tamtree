@@ -52,6 +52,12 @@ class PollTriggerNode:
                 "label": "Address to check",
                 "type": "string",
                 "required": True,
+                # The check happens outside any run — that is the whole point of
+                # a poll — so there is no run data to reference. `items_path`
+                # below is deliberately *not* flagged: it is read at the same
+                # moment and is a real expression, because by then there is a
+                # response to read.
+                "literal_only": True,
                 "description": "The HTTP address fetched on each check.",
             },
             {
@@ -76,6 +82,9 @@ class PollTriggerNode:
                 "label": "Unique field",
                 "type": "string",
                 "default": "id",
+                # A field *name*, looked up with `item.get(...)` — not a path
+                # and not an expression (`polling.py:_key`).
+                "literal_only": True,
                 "description": "The field on each item that says whether it has been seen before.",
             },
             {

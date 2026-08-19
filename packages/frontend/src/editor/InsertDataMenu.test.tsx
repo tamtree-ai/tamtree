@@ -40,7 +40,7 @@ function contract(overrides: Partial<StepContract> = {}): StepContract {
 
 function open(ui: React.ReactElement) {
   const result = render(ui);
-  fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
+  fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
   return result;
 }
 
@@ -216,7 +216,7 @@ describe('InsertDataMenu (T3.8)', () => {
     const onOpen = vi.fn();
     render(<InsertDataMenu steps={[]} contracts={{}} onPick={vi.fn()} onOpen={onOpen} />);
     expect(onOpen).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
+    fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
     expect(onOpen).toHaveBeenCalled();
   });
 
@@ -313,13 +313,13 @@ describe('the tablet frame (T3.11)', () => {
     // box you cannot reach the bottom of on a tablet.
     setNarrow(true);
     render(menu);
-    fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
-    const sheet = screen.getByRole('dialog', { name: 'Insert data' });
+    fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
+    const sheet = screen.getByRole('dialog', { name: 'Use data from' });
     expect(sheet).toBeInTheDocument();
     expect(screen.getByText('email')).toBeInTheDocument();
     // Tappable dismissal, not just Escape.
-    fireEvent.click(screen.getByRole('button', { name: 'Close insert data' }));
-    expect(screen.queryByRole('dialog', { name: 'Insert data' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close the data picker' }));
+    expect(screen.queryByRole('dialog', { name: 'Use data from' })).toBeNull();
   });
 
   it('stays an anchored popover on a desktop-width window', () => {
@@ -327,8 +327,8 @@ describe('the tablet frame (T3.11)', () => {
     // the backdrop you tap to dismiss — is what tells the two apart.
     setNarrow(false);
     render(menu);
-    fireEvent.click(screen.getByRole('button', { name: /insert data/i }));
-    expect(screen.queryByRole('button', { name: 'Close insert data' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
+    expect(screen.queryByRole('button', { name: 'Close the data picker' })).toBeNull();
     expect(screen.getByText('email')).toBeInTheDocument();
   });
 });

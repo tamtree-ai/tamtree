@@ -1,5 +1,13 @@
-/** "Insert data" popover — the upstream steps feeding this one, as a tree of
- *  typed fields you tap to drop into a param as a pill.
+/** "Use data from…" popover — the upstream steps feeding this one, as a tree
+ *  of typed fields you tap to drop into a param as a pill.
+ *
+ *  **The label says "use", not "insert", because nothing is inserted.** What
+ *  lands in the field is a *reference* — `{{ $json['email'] }}` — resolved
+ *  against whatever the step receives at run time, and the old wording promised
+ *  the opposite: that tapping a row put that row's value into the box. Authors
+ *  read the sample beside a field, tapped it, and believed they had captured
+ *  it. The component's own name is unchanged; renaming the file is churn on
+ *  every import for a string the customer never sees.
  *
  *  **T3.8 rewrote where the fields come from.** It used to assemble them here,
  *  from three sources with their own precedence: the node's pinned data, the
@@ -160,13 +168,13 @@ export function InsertDataMenu({
               bare ? 'px-2 py-1 font-semibold' : 'border border-line-2 bg-surface px-[8px] py-[3px]',
             ),
       )}
-      title={iconOnly ? 'Insert data from an earlier step' : undefined}
-      aria-label={iconOnly ? 'Insert data' : undefined}
+      title={iconOnly ? 'Use data from an earlier step' : undefined}
+      aria-label={iconOnly ? 'Use data from' : undefined}
     >
       <span aria-hidden className="text-sm leading-none">
         ＋
       </span>
-      {!iconOnly && 'Insert data'}
+      {!iconOnly && 'Use data from…'}
     </button>
   );
 
@@ -180,13 +188,13 @@ export function InsertDataMenu({
           <div className="fixed inset-0 z-50 flex flex-col justify-end">
             <button
               type="button"
-              aria-label="Close insert data"
+              aria-label="Close the data picker"
               className="flex-1 bg-black/30"
               onClick={() => change(false)}
             />
             <div
               role="dialog"
-              aria-label="Insert data"
+              aria-label="Use data from"
               className="max-h-[70vh] overflow-hidden rounded-t-[16px] border-t border-line-2 bg-popover shadow-pop motion-safe:animate-[slideUp_200ms_ease-out]"
             >
               <div className="flex justify-center py-2">
@@ -203,7 +211,7 @@ export function InsertDataMenu({
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent aria-label="Insert data">{panel}</PopoverContent>
+      <PopoverContent aria-label="Use data from">{panel}</PopoverContent>
     </Popover>
   );
 }
@@ -237,7 +245,7 @@ function MenuBody({
   return (
     <>
       <div className="border-b border-line px-3 py-2">
-        <p className="text-sm font-semibold text-ink">Insert data</p>
+        <p className="text-sm font-semibold text-ink">Use data from</p>
         <p className="text-xs text-ink-3">
           The fields the steps before this one produce. Tap one to insert it.
         </p>

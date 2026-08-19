@@ -5,7 +5,7 @@
 
 Every node type registered in a stock instance, straight from its `NodeManifest` — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.
 
-**51 node types** in 9 palette categories.
+**52 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
@@ -13,7 +13,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Connectors | 12 |
 | Data | 5 |
 | Files & media | 4 |
-| Flow | 6 |
+| Flow | 7 |
 | Human | 2 |
 | Knowledge | 4 |
 | Logic | 6 |
@@ -415,7 +415,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 **Loop** — Runs another flow repeatedly — once per batch of input items, or again and again until a condition stops being true.
 
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`, `failed`
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`, `failed`, `status`
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -424,7 +424,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `batch_size` | `number` | no | `1` | How many input items each pass of the body receives. |
 | `condition` | `string` | no | — | Checked AFTER each pass, so the body always runs at least once; the loop repeats while this is truthy. It reads the pass's output ($json is the first output item) and the run's variables ($vars, read-only and unchanging for the whole loop — the signal that stops the loop has to come out of the body). Fields are read by subscript, e.g. {{ $json['draft_ready'] != "YES" }}. |
 | `max_iterations` | `number` | no | `25` | Safety cap on how many times the body runs (1 to 500). |
-| `on_max_iterations` | `options` | no | `fail` | Fail says the condition never came true and that is a defect; carry on is the deliberate "at most N rounds" pattern. |
+| `on_max_iterations` | `options` | no | `fail` | Once per batch: fail if the list needs more passes than the cap allows — checked before the first pass, so nothing is half-processed; carry on is the deliberate "just the first N" pattern. While a condition holds: fail says the condition never came true and that is a defect; carry on is the deliberate "at most N rounds" pattern. |
 | `on_item_error` | `options` | no | `stop` | Skip sends one error item to the 'failed' output and moves to the next batch, so one bad item does not lose the other ninety-nine. |
 
 ### `tamtree.respond_to_webhook`
@@ -439,6 +439,19 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `body` | `json` | no | `{}` | Expressions resolve here against this step's FIRST input item, e.g. {{ $json['order_id'] }} — one request gets one response. |
 | `status_code` | `number` | no | `200` | Any code from 100 to 599; anything else falls back to 200. |
 | `headers` | `json` | no | `{}` | Extra response headers. Content-Type is set from the body kind unless you name it here. |
+
+### `tamtree.return`
+
+**Return** — Ends a sub-workflow or loop body with the result and outcome it chooses.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `status` | `string` | no | `succeeded` | How this pass went: succeeded, skipped, or failed — or a word of your own. It lands on the caller's status output. An expression works, e.g. {{ 'skipped' if $json['already_done'] else 'succeeded' }}. |
+| `message` | `string` | no | — | A short human-readable reason, shown beside the outcome — "already indexed", "no rows matched". |
+| `source` | `options` | no | `items` |  |
+| `data` | `json` | no | `{}` | Resolved per item, so one pass can return many results. |
 
 ### `tamtree.subworkflow`
 

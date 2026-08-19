@@ -184,6 +184,62 @@ page: [Composition](composition.md) covers the three seams — a crew as a node,
 pipeline as an agent's tool, one workflow calling another — and how to pick
 between them.
 
+## Knowing what happened to each item
+
+A Loop has three outputs, and the third exists because the first two cannot
+answer the question a batch run is actually for.
+
+| Output | What it carries |
+|---|---|
+| `main` | every pass's output items, concatenated |
+| `failed` | one item per pass that failed, under `on_item_error: skip` |
+| `status` | **one item per pass, always** |
+
+`main` is the work, not a report of the work. Two passes producing three items
+each arrive as six items with nothing saying which pass produced which, and a
+pass that legitimately produced nothing — a filter matched no rows, the record
+was already current — does not appear on it at all. `failed` only ever holds the
+ones that broke. So "48 succeeded, 2 failed, and here is which" cannot be
+assembled from them: `Merge` appends, it does not zip.
+
+`status` is the report. Each item names its `iteration`, its `status`, the
+`input` it was handed, the `output` it produced, `items_out` and `duration_ms`.
+Feeding it into `Aggregate` with **group by `status`** turns a run into a single
+line, with no new node type involved.
+
+```
+Loop ── status ──▶ Aggregate (group_by: status, count) ──▶ Slack
+```
+
+This matters more than it sounds. Under `on_item_error: skip` a run whose every
+item failed still finishes **succeeded** — that is the setting working as
+designed, and it means *a green run is not evidence the work happened*. Wire
+`status` (or at least `failed`) somewhere, or the only record is the step list.
+
+### Saying how a pass went
+
+By default a pass is `succeeded` because it did not crash, which is the only
+thing the engine can honestly infer on its own. A body that wants to say more
+ends in a **Return** step:
+
+```
+Sub-workflow Trigger ▸ … ▸ If ─ already indexed ─▶ Return(status: "skipped", message: "duplicate")
+                                └─ new ──────────▶ … ▸ Return(status: "succeeded")
+```
+
+Return does two jobs. It carries the outcome — "skipped, duplicate" reads
+differently from "processed 42 chunks", and only the body knows which happened.
+And it fixes what the caller reads back: without one, a pass's output is
+*whichever step sorts last with a non-empty output*, so a body ending in a Slack
+post hands the loop the Slack API's reply. `Return(status: "failed")` fails the
+pass through `on_item_error` exactly as a crash would, which is what makes "the
+invoice did not balance" as skippable as a timeout.
+
+One limit worth knowing: a step with no input items does not run, so a Return
+placed *after* a step that emitted nothing is pruned along with everything else.
+A body that wants to report "skipped" must branch before it goes quiet, not
+after.
+
 ## Could Tamtree ever ship LangGraph-style graphs?
 
 The architecture keeps the door open without paying for it today: `flow_type`

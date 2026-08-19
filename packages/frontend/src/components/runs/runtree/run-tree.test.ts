@@ -9,6 +9,7 @@ import {
   humaniseNodeId,
   nodeName,
   settleRunningRows,
+  siblingsOf,
   worstStatus,
   type RunNode,
 } from './run-tree';
@@ -392,5 +393,59 @@ describe('humaniseNodeId', () => {
     // step this is, which costs more than the nicer word buys.
     expect(humaniseNodeId('n1')).toBe('N1');
     expect(humaniseNodeId('')).toBe('');
+  });
+});
+
+describe('siblingsOf — §4.7’s walk', () => {
+  /* fetch, then a two-pass loop, then enrich. The loop is the case: a pass’s
+     neighbour is the next pass, not the step after the loop. */
+  const root = buildRunTree(
+    [
+      step('fetch', { step_index: 0 }),
+      step('batch:0.inner', { step_index: 0 }),
+      step('batch:1.inner', { step_index: 1 }),
+      step('batch', { step_index: 1 }),
+      step('enrich', { step_index: 2 }),
+    ],
+    FLOW,
+  );
+  const at = (id: string): RunNode => {
+    let hit: RunNode | undefined;
+    const walk = (node: RunNode) => {
+      if (node.id === id) hit = node;
+      (node.children ?? []).forEach(walk);
+    };
+    walk(root);
+    return hit as RunNode;
+  };
+
+  it('gives a top-level step the run’s steps, and the run as its parent', () => {
+    const nav = siblingsOf(root, at('batch'));
+    expect(nav?.list.map((node) => node.id)).toEqual(['fetch', 'batch', 'enrich']);
+    expect(nav?.index).toBe(1);
+    expect(nav?.parent?.kind).toBe('run');
+  });
+
+  it('walks a loop pass within its loop, not within the run', () => {
+    // The bug this function exists to not have: told Pass 1 it was the last
+    // step of the run, because the walk looked at the top level.
+    const nav = siblingsOf(root, at('batch:0'));
+    expect(nav?.list.map((node) => node.label)).toEqual(['Pass 1', 'Pass 2']);
+    expect(nav?.index).toBe(0);
+    expect(nav?.parent?.id).toBe('batch');
+    expect(nav?.parent?.kind).toBe('loop');
+  });
+
+  it('has no siblings for the run root — the root is the level, not a row', () => {
+    const nav = siblingsOf(root, root);
+    expect(nav?.index).toBe(-1);
+    expect(nav?.parent).toBeNull();
+    expect(nav?.list).toHaveLength(3);
+  });
+
+  it('returns null for a row this tree does not have', () => {
+    // A focus held across a refetch that dropped the row. Better no walk than
+    // a walk through somebody else’s neighbours.
+    expect(siblingsOf(root, { ...at('fetch'), id: 'gone' })).toBeNull();
   });
 });

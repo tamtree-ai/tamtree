@@ -34,6 +34,7 @@ import { Button } from '../../ui';
 import type { Connection } from '../../../editor/types';
 import type { RunTreeController } from '../../../editor/rundrawer/useRunTree';
 import { RunDetail } from './RunDetail';
+import type { ManifestLookup } from './RunNodeTile';
 import { RunTree } from './RunTree';
 
 /** The tree's share of the split. Wider than the drawer's fixed 366px because a
@@ -55,6 +56,9 @@ export interface RunWorkspaceProps {
   connections?: readonly Connection[];
   /** Page-only content for the bottom of the detail pane — see `RunDetail.slot`. */
   detailSlot?: React.ReactNode;
+  /** §4.7: how to tint a step's tile — the page's `/api/node-types` map, as a
+   *  lookup. Absent, the header's tile keeps the glyph and drops the colour. */
+  manifestOf?: ManifestLookup;
 }
 
 export function RunWorkspace({
@@ -62,6 +66,7 @@ export function RunWorkspace({
   tree,
   connections = [],
   detailSlot,
+  manifestOf,
 }: RunWorkspaceProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -146,6 +151,12 @@ export function RunWorkspace({
           view={tree.view}
           onViewChange={tree.setView}
           connections={connections}
+          /* §4.7: the page's pane wears the inspector's header — the tile, the
+             name, the id and the walk through this row's siblings. The tree is
+             what the walk walks, so the pane needs it. */
+          root={tree.root}
+          onSelect={tree.select}
+          manifestOf={manifestOf}
           slot={detailSlot}
         />
       </div>

@@ -927,6 +927,9 @@ export function RunDetailPage() {
       <RunWorkspace
         runId={run.id}
         tree={tree}
+        /* §4.7's tile, from the same `/api/node-types` the names come from —
+           one fetch, both halves of what a type knows. */
+        manifestOf={(nodeType) => manifests.get(nodeType)}
         detailSlot={
           /* The three things this page has and the drawer does not. They ride a
              slot on the shared pane rather than a second detail component —

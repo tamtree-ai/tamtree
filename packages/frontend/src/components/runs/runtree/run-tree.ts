@@ -76,6 +76,19 @@ export interface RunNode {
    *  half of plain language a rename cannot buy: a name says which step this
    *  is, a description says what it was for. */
   description?: string;
+  /**
+   * The node **type** behind the row — `tamtree.set_fields`, `crew.delegate`.
+   * Straight off the `run_steps` row, so a group reached only as somebody's
+   * ancestor has none until its own row lands, and a `never-ran` row (which has
+   * no row at all) never has one.
+   *
+   * §4.7 needs it for the detail header's tile: a step is recognised by its
+   * icon before its name is read, and the icon belongs to the type. Kept as the
+   * bare string rather than a resolved manifest so the model stays pure over
+   * `StepOut[]` — who turns a type into a picture is the caller's business
+   * (`manifestOf`, the same seam `describe` uses for words).
+   */
+  nodeType?: string;
   /** The qualified `node_id` this node covers — a real row's path for a step,
    *  the common prefix for a group. */
   path: string;
@@ -461,6 +474,7 @@ function fillFromStep(node: RunNode, step: StepOut, describe?: DescribeStep): vo
      group reached solely as somebody's ancestor stays technically named until
      its own row lands — it has nothing to look itself up with, and printing a
      child's name on a parent would be worse than printing the id. */
+  node.nodeType = step.node_type;
   const said = describe?.({ nodeId: node.label, nodeType: step.node_type });
   if (said?.name) node.displayName = said.name;
   if (said?.description) node.description = said.description;
@@ -522,6 +536,49 @@ export function deepestFailure(root: RunNode): RunNode | undefined {
   if (root.status !== 'failed') return undefined;
   const failedChild = root.children?.find((child) => child.status === 'failed');
   return failedChild ? (deepestFailure(failedChild) ?? failedChild) : root;
+}
+
+/**
+ * A row's neighbours — **its siblings, not the run's top-level steps.**
+ *
+ * §4.7's walk (`‹ Fetch orders · Step 4 of 6 · Score risk ›`) has to answer
+ * "next what?", and the answer depends on where the row sits: the step after a
+ * top-level step is the run's next step, but the pass after `Pass 1` is `Pass 2`
+ * **of the same loop** — not whatever follows the loop. The prototype's own note
+ * records getting this wrong and telling Pass 1 it was the last step of the run.
+ *
+ * Matched on `id`, which is unique across the tree by construction (it is the
+ * React key and the expand-state key). The prototype matched on `label`, which a
+ * step inside a sub-flow can share with a top-level one.
+ *
+ * `null` when the node is not in this tree at all — a focus held across a
+ * refetch that dropped it — so a caller draws no walk rather than a wrong one.
+ */
+export interface Siblings {
+  /** The rows at this node's level, in execution order. */
+  list: readonly RunNode[];
+  /** Where the node sits in `list`. `-1` for the run root, which has no
+   *  siblings — the root is the level, not a row on one. */
+  index: number;
+  /** The row's parent: `null` for the run root, and the root itself for a
+   *  top-level step. That is what lets a caller say "Step 4 of 6" where the
+   *  parent is the run and "2 of 3 inside “For each order”" where it is not. */
+  parent: RunNode | null;
+}
+
+export function siblingsOf(root: RunNode, node: RunNode): Siblings | null {
+  if (node.id === root.id) return { list: root.children ?? [], index: -1, parent: null };
+  const walk = (parent: RunNode): Siblings | null => {
+    const children = parent.children ?? [];
+    const index = children.findIndex((child) => child.id === node.id);
+    if (index >= 0) return { list: children, index, parent };
+    for (const child of children) {
+      const hit = walk(child);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(root);
 }
 
 /**

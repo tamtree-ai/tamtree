@@ -25,6 +25,14 @@
  * deliberate and load-bearing: two renderers is two formats of one answer,
  * drifting a field apart per release.
  *
+ * **§4.7 added a header above the sentence, on the surfaces that have room for
+ * one** (`root`): the type tile, the human name, the description beside the
+ * technical id, the status pill, and a named walk through the row's siblings —
+ * `‹ Fetch orders · Step 2 of 3 · Enrich with AI ›`. The sentence stays exactly
+ * where it was and says exactly what it said; what the header adds is the two
+ * questions a sentence about *this* row cannot answer — what kind of step it is,
+ * and what is either side of it. The drawer passes no `root` and is unchanged.
+ *
  * This pane inherited the panel's **Items | JSON** pair along with it. Two views of one
  * answer: *Items*, because the first question about what came out is "what is
  * in it", and *JSON*, because the second is "what exactly" — the escaping, the
@@ -37,6 +45,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 
 import { getNodeOutput } from '../../../lib/flows';
@@ -44,6 +53,8 @@ import { parseStepFailure } from '../../../lib/run-errors';
 import { cn } from '../../../lib/utils';
 import type { Connection, PinnedItem } from '../../../editor/types';
 import { ItemRecords } from './ItemRecords';
+import { RunNodeTile, type ManifestLookup } from './RunNodeTile';
+import { RunStatusBadge } from '../RunStatusBadge';
 import {
   DETAIL_VIEW_LABEL,
   ITEM_SHAPE_LABEL,
@@ -52,12 +63,13 @@ import {
   inputSources,
   itemCount,
   logLines,
+  statusWord,
   type DetailContext,
   type DetailView,
   type ItemShape,
 } from './run-detail';
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../../lib/flows';
-import type { RunNode } from './run-tree';
+import { nodeName, siblingsOf, type RunNode, type Siblings } from './run-tree';
 
 export interface RunDetailProps {
   runId: string | null;
@@ -67,6 +79,27 @@ export interface RunDetailProps {
   onViewChange: (view: DetailView) => void;
   /** This flow's wiring, for naming where a step's input came from. */
   connections: readonly Connection[];
+  /**
+   * §4.7: the tree this row sits in. **Given one, the pane draws the
+   * inspector's header** — type tile, human name, `description · id`, status
+   * pill, and the named walk through this row's siblings. Given none, it opens
+   * with the sentence, as it always has.
+   *
+   * A prop rather than a mode flag because it is the honest difference between
+   * the two surfaces: the page's pane has a column to itself and nothing else
+   * naming the step, while the drawer's sits in a 270px dock beside a canvas
+   * that already prints every node's name — spending a third of that dock
+   * repeating it would cost the answer the room it was opened for. The drawer
+   * opts in by passing `root`, and nothing else has to change.
+   */
+  root?: RunNode | null;
+  /** Walk to another row — the header's prev/next. Without it the walk still
+   *  draws, disabled: it is a true statement about where this row sits even on
+   *  a surface that cannot move. */
+  onSelect?: (node: RunNode) => void;
+  /** How this surface turns a node type into its tile (see `RunNodeTile`).
+   *  Absent, the tile keeps the type's glyph and drops the tint. */
+  manifestOf?: ManifestLookup;
   /** Open the sub-flow a nested row ran inside, at that row's step. Absent when
    *  the editor cannot navigate (a crew, or a step whose child flow is unset). */
   onOpenSubflow?: (stepId: string, childNodeId: string) => void;
@@ -100,6 +133,9 @@ export function RunDetail({
   view,
   onViewChange,
   connections,
+  root,
+  onSelect,
+  manifestOf,
   onOpenSubflow,
   isPinned,
   onPin,
@@ -162,14 +198,24 @@ export function RunDetail({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-nested">
+      {root && (
+        <DetailHeader
+          node={node}
+          root={root}
+          context={context}
+          manifestOf={manifestOf}
+          onSelect={onSelect}
+        />
+      )}
       <div className="flex shrink-0 items-center gap-2 overflow-hidden px-3 py-2 text-sm text-ink-2">
         <span className="truncate">{detailSentence(node, context)}</span>
         {/* §4.3: the sentence above now says *Fetch orders*, so this is the one
             place left on the page that says `fetch_orders` — and it is the name
             an expression, a log line and the API all use. Mono and ink-3: it is
             a reference, not part of the sentence. Only where the two differ,
-            since printing the id twice is noise. */}
-        {node.displayName && node.displayName !== node.label && (
+            since printing the id twice is noise — and only where no header is
+            drawn, since §4.7's sub-line is now where the id lives. */}
+        {!root && node.displayName && node.displayName !== node.label && (
           <span className="shrink-0 font-mono text-xs text-ink-3">{node.label}</span>
         )}
         {/* Beside the sentence rather than in the cluster on the right: it says
@@ -253,6 +299,135 @@ export function RunDetail({
         {slot}
       </div>
     </div>
+  );
+}
+
+/**
+ * §4.7 — the pane in the shape of the editor's inspector: **what this row is,
+ * and where it sits.**
+ *
+ * The sentence below it says what happened; this says what it happened *to*.
+ * Four facts, in the order a reader needs them — the tile (what kind of step),
+ * the name (which step), the description and id (what it does, and what to type
+ * to find it again), the status — and then the walk, which is the part the flat
+ * list could not have: a step knows its neighbours, so a reader can read a run
+ * end to end without going back to the tree between every two rows.
+ */
+function DetailHeader({
+  node,
+  root,
+  context,
+  manifestOf,
+  onSelect,
+}: {
+  node: RunNode;
+  root: RunNode;
+  context: DetailContext;
+  manifestOf?: ManifestLookup;
+  onSelect?: (node: RunNode) => void;
+}) {
+  const isRoot = node.kind === 'run';
+  /* The run root's own `status` is the tree's rollup of its rows, which is not
+     the run's outcome: a cancelled run's rows are whatever they were when it
+     stopped, and no row is ever `awaiting_human`. The context carries the run's
+     own state for exactly this. */
+  const status = isRoot ? context.runStatus : node.status;
+  const nav = siblingsOf(root, node);
+
+  return (
+    <div className="shrink-0 border-b border-line px-3 py-2.5">
+      <div className="flex items-center gap-2.5">
+        <RunNodeTile node={node} manifestOf={manifestOf} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-base font-[650] leading-tight text-ink">
+            {isRoot ? 'This run' : nodeName(node)}
+          </p>
+          <p className="truncate text-xs text-ink-3">
+            {isRoot ? (
+              <>
+                Every step in this run · <span className="font-mono">{node.label}</span>
+              </>
+            ) : (
+              <>
+                {node.description ? `${node.description} · ` : null}
+                {/* The id is retained, never replaced (§4.3): it is what an
+                    expression, a log line and the API all call this step. */}
+                <span className="font-mono">{node.label}</span>
+              </>
+            )}
+          </p>
+        </div>
+        {/* `statusWord`, not the badge's own map: `idle` and `stale` are the two
+            states the map cannot name on its own, and both are rows this tree
+            draws. */}
+        <RunStatusBadge
+          status={status}
+          label={statusWord(status, context.runFinished)}
+          dense
+        />
+      </div>
+      {nav && <StepWalk nav={nav} onSelect={onSelect} />}
+    </div>
+  );
+}
+
+/**
+ * `‹ Fetch orders · Step 4 of 6 · Score risk ›`.
+ *
+ * **Named**, not numbered: "next" is a direction, "Score risk" is a decision.
+ * And sibling-aware, which is the whole of `siblingsOf` — a pass walks within
+ * its loop and says so (`2 of 3 inside “For each order”`), because the row after
+ * Pass 2 is Pass 3 and not the step the loop eventually hands on to.
+ */
+function StepWalk({ nav, onSelect }: { nav: Siblings; onSelect?: (node: RunNode) => void }) {
+  if (nav.index === -1) {
+    const steps = nav.list.length;
+    return (
+      <p className="mt-2 text-xs text-ink-3">
+        The whole run · {steps} step{steps === 1 ? '' : 's'}
+      </p>
+    );
+  }
+  const where =
+    nav.parent && nav.parent.kind !== 'run'
+      ? `${nav.index + 1} of ${nav.list.length} inside “${nodeName(nav.parent)}”`
+      : `Step ${nav.index + 1} of ${nav.list.length}`;
+
+  return (
+    <div className="mt-2 flex items-center gap-2 text-xs">
+      <WalkButton to={nav.list[nav.index - 1]} onSelect={onSelect} back />
+      <span className="mx-auto truncate font-semibold text-ink-2">{where}</span>
+      <WalkButton to={nav.list[nav.index + 1]} onSelect={onSelect} />
+    </div>
+  );
+}
+
+function WalkButton({
+  to,
+  onSelect,
+  back,
+}: {
+  to: RunNode | undefined;
+  onSelect?: (node: RunNode) => void;
+  back?: boolean;
+}) {
+  const Chevron = back ? ChevronLeft : ChevronRight;
+  /* Disabled rather than absent at either end: the pair is a position
+     indicator as much as a control, and a button that disappears at the last
+     step moves the one beside it under the reader's cursor. */
+  const label = to ? nodeName(to) : back ? 'Start' : 'End';
+  return (
+    <button
+      type="button"
+      disabled={!to || !onSelect}
+      onClick={() => to && onSelect?.(to)}
+      aria-label={to ? `${back ? 'Previous' : 'Next'} step: ${label}` : undefined}
+      className="flex max-w-[38%] items-center gap-1 rounded-btn border border-line-2 px-1.5 py-0.5 font-semibold text-ink-2 hover:bg-surface-2 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+    >
+      {back && <Chevron className="size-3.5 shrink-0" aria-hidden />}
+      <span className="truncate">{label}</span>
+      {!back && <Chevron className="size-3.5 shrink-0" aria-hidden />}
+    </button>
   );
 }
 

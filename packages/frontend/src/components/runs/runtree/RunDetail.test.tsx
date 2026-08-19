@@ -185,3 +185,80 @@ describe('RunDetail', () => {
     expect(screen.queryByRole('group', { name: 'View' })).toBeNull();
   });
 });
+
+describe('RunDetail — §4.7 the inspector header', () => {
+  /* fetch → format → enrich, with a two-pass loop inside format. Enough shape
+     for the walk to have somewhere to walk. */
+  const pass = (index: number): RunNode => ({
+    id: `format:${index}`,
+    kind: 'iteration',
+    label: `Pass ${index + 1}`,
+    path: `format:${index}`,
+    iterationIndex: index,
+    status: 'succeeded',
+  });
+  const format: RunNode = {
+    ...node({ displayName: 'Format the reply', description: 'Shapes the answer', kind: 'loop' }),
+    nodeType: 'tamtree.set_fields',
+    children: [pass(0), pass(1)],
+  };
+  const root: RunNode = {
+    id: '',
+    kind: 'run',
+    label: 'run_1a2b3c4d',
+    path: '',
+    status: 'succeeded',
+    children: [
+      node({ id: 'fetch', label: 'fetch', path: 'fetch', displayName: 'Fetch orders' }),
+      format,
+      node({ id: 'enrich', label: 'enrich', path: 'enrich', displayName: 'Enrich with AI' }),
+    ],
+  };
+
+  it('names the row, describes it, keeps its id and states where it sits', () => {
+    mount({ node: format, root });
+    expect(screen.getByText('Format the reply')).toBeInTheDocument();
+    expect(screen.getByText(/Shapes the answer/)).toBeInTheDocument();
+    expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
+    expect(screen.getByText('Step 2 of 3')).toBeInTheDocument();
+    // The header names the neighbours rather than saying "next" (§4.7).
+    expect(screen.getByRole('button', { name: 'Previous step: Fetch orders' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next step: Enrich with AI' })).toBeInTheDocument();
+  });
+
+  it('walks to the neighbour it names', () => {
+    const onSelect = vi.fn();
+    mount({ node: format, root, onSelect });
+    fireEvent.click(screen.getByRole('button', { name: 'Next step: Enrich with AI' }));
+    expect(onSelect).toHaveBeenCalledWith(root.children?.[2]);
+  });
+
+  it('walks a loop pass inside its loop, not through the run', () => {
+    mount({ node: pass(0), root });
+    expect(screen.getByText('1 of 2 inside \u201cFormat the reply\u201d')).toBeInTheDocument();
+    // The end of the loop is the end of the walk — Pass 2 is next, not the
+    // step the loop eventually hands on to.
+    expect(screen.getByRole('button', { name: 'Next step: Pass 2' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled();
+  });
+
+  it('gives the run root the whole run rather than a position in it', () => {
+    mount({
+      node: root,
+      root,
+      context: { runFinished: true, runStatus: 'cancelled', runDurationMs: 900 },
+    });
+    expect(screen.getByText('This run')).toBeInTheDocument();
+    expect(screen.getByText(/The whole run \u00b7 3 steps/)).toBeInTheDocument();
+    // The run's own outcome, not the tree's rollup of its rows: no row is ever
+    // `cancelled`, and the rows of a stopped run kept whatever they were.
+    expect(screen.getByText('Stopped')).toBeInTheDocument();
+  });
+
+  it('draws no header at all without a tree — the drawer\u2019s 270px dock', () => {
+    mount({ node: format });
+    expect(screen.queryByText('Step 2 of 3')).toBeNull();
+    // …and the sentence keeps the mono id it carries when nothing else does.
+    expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
+  });
+});

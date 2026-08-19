@@ -79,9 +79,25 @@ const BADGE: Record<string, string> = {
   awaiting_human: 'bg-warn-soft text-warn-ink',
 };
 
-export function RunStatusBadge({ status, dense }: { status: string; dense?: boolean }) {
+export function RunStatusBadge({
+  status,
+  dense,
+  label: override,
+}: {
+  status: string;
+  dense?: boolean;
+  /**
+   * The word, where the caller knows better than the map does. Only two states
+   * need it and both are the detail pane's: `idle` reads *Queued* or *Didn't
+   * run* depending on whether the run is over, and `stale` is not a run state
+   * at all (see `statusWord`, which is where that decision lives). Everything
+   * else must leave this alone — a second word for a state the map already
+   * names is the split vocabulary D-V1 closed.
+   */
+  label?: string;
+}) {
   const tint = BADGE[status] ?? 'bg-neutral-soft text-ink-2';
-  const label = RUN_STATUS_WORD[status] ?? status;
+  const label = override ?? RUN_STATUS_WORD[status] ?? status;
   const Icon = RUN_STATUS_ICON[status];
   return (
     <span

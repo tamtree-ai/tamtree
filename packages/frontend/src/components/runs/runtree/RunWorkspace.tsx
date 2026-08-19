@@ -146,6 +146,11 @@ export function RunWorkspace({
           /* §4.3: the page has the width for a second line and no canvas
              printing the names anywhere else. The drawer has neither. */
           subtitles
+          /* §4.9: and the width for a search box, on the surface where a long
+             run is actually read end to end. */
+          searchable
+          query={tree.query}
+          onQueryChange={tree.setQuery}
         />
       </div>
       <div className="min-h-0 min-w-0 flex-1">

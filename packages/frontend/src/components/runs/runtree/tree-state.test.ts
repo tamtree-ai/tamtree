@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RunNode } from './run-tree';
-import { CHILD_PAGE, groupIds, subtreeHasFailure, visibleRows } from './tree-state';
+import {
+  CHILD_PAGE,
+  groupIds,
+  nodeMatches,
+  normaliseQuery,
+  subtreeHasFailure,
+  subtreeMatches,
+  visibleRows,
+} from './tree-state';
 
 function node(id: string, overrides: Partial<RunNode> = {}): RunNode {
   return {
@@ -99,5 +107,66 @@ describe('subtreeHasFailure', () => {
 describe('groupIds', () => {
   it('names every row Collapse all has to close', () => {
     expect(groupIds(tree())).toEqual(['', 'enrich', 'batch']);
+  });
+});
+
+describe('search (§4.9)', () => {
+  it('normalises whitespace-only input to "no query"', () => {
+    expect(normaliseQuery('   ')).toBeNull();
+    expect(normaliseQuery(undefined)).toBeNull();
+    expect(normaliseQuery('  Fetch ')).toBe('fetch');
+  });
+
+  it('searches the name, the technical id and the description', () => {
+    // §4.3 moved the id off the row and into its title, so a search that read
+    // only what is drawn would make it unfindable on the one surface that used
+    // to print it.
+    const step = node('fetch_orders', {
+      displayName: 'Fetch orders',
+      description: 'Reads today’s orders from the shop',
+    });
+    expect(nodeMatches(step, 'fetch orders')).toBe(true); // the name
+    expect(nodeMatches(step, 'fetch_orders')).toBe(true); // the id
+    expect(nodeMatches(step, 'shop')).toBe(true); // the description
+    expect(nodeMatches(step, 'refund')).toBe(false);
+  });
+
+  it('keeps a branch whose descendant matched', () => {
+    expect(subtreeMatches(tree(), 'format')).toBe(true);
+    expect(subtreeMatches(node('fetch'), 'format')).toBe(false);
+  });
+
+  it('draws only the path to what matched, and always the root', () => {
+    expect(ids(tree(), { overrides: {}, query: 'format' })).toEqual([
+      '',
+      'enrich',
+      'enrich.format',
+    ]);
+  });
+
+  it('opens a collapsed group to show the match inside it', () => {
+    // The case that makes this load-bearing: a loop is collapsed by default,
+    // so filtering its passes and drawing it closed would report "nothing
+    // matched" with the match one row away.
+    expect(ids(tree(), { overrides: {}, query: 'pass 2' })).toEqual(['', 'batch', 'batch:1']);
+  });
+
+  it('leaves the reader’s own collapse alone once the box is cleared', () => {
+    const overrides = { enrich: false };
+    expect(ids(tree(), { overrides, query: 'format' })).toContain('enrich.format');
+    expect(ids(tree(), { overrides })).not.toContain('enrich.format');
+  });
+
+  it('combines with Problems only rather than replacing it', () => {
+    // `fetch` matches the query and has no failure; `enrich.format` is both.
+    expect(ids(tree(), { overrides: {}, query: 'f', errorsOnly: true })).toEqual([
+      '',
+      'enrich',
+      'enrich.format',
+    ]);
+  });
+
+  it('empties to the root alone when nothing matches', () => {
+    expect(ids(tree(), { overrides: {}, query: 'nothing here' })).toEqual(['']);
   });
 });

@@ -2,12 +2,12 @@
  * Which rows of the run tree are on screen, and in what order.
  *
  * `buildRunTree` answers *what the run was*; this answers *what is drawn*, which
- * is a different question with three inputs — what the reader has collapsed,
- * whether the **Errors only** filter is on, and how much of a long child list
- * has been asked for. Keeping it pure and outside the component is what lets the
- * keyboard walk the same list the mouse sees: `↑`/`↓` are index arithmetic over
- * this array, and any row the filter hid is a row the arrow keys must not land
- * on either.
+ * is a different question with four inputs — what the reader has collapsed,
+ * whether the **Problems only** filter is on, what they have typed into the
+ * search box, and how much of a long child list has been asked for. Keeping it
+ * pure and outside the component is what lets the keyboard walk the same list
+ * the mouse sees: `↑`/`↓` are index arithmetic over this array, and any row a
+ * filter hid is a row the arrow keys must not land on either.
  *
  * The paging is the part worth defending. A loop over a thousand items produces
  * a thousand sibling rows, and the plan's answer was to virtualise the scroller.
@@ -19,7 +19,7 @@
  * reader nothing about how big the thing they are reading is.
  */
 
-import type { RunNode } from './run-tree';
+import { nodeName, type RunNode } from './run-tree';
 
 /** How many children of one node are drawn before the rest go behind a row
  *  that says how many there are. Fifty is about two screens of tree: enough
@@ -51,12 +51,50 @@ export function isExpanded(node: RunNode, overrides: ExpandOverrides): boolean {
   return overrides[node.id] ?? defaultExpanded(node);
 }
 
-/** Does anything in here have failed? Used by the **Errors only** filter and by
+/** Does anything in here have failed? Used by the **Problems only** filter and by
  *  auto-expand — both of which have to see a failure through a collapsed
  *  ancestor, which is the whole reason the tree rolls status up. */
 export function subtreeHasFailure(node: RunNode): boolean {
   if (node.status === 'failed') return true;
   return (node.children ?? []).some(subtreeHasFailure);
+}
+
+/**
+ * §4.9 — normalise what the reader typed, once, for the whole walk.
+ *
+ * Returned as `null` for "no query", so every caller has one thing to test
+ * rather than each deciding for itself whether whitespace counts as a search.
+ */
+export function normaliseQuery(query: string | undefined): string | null {
+  const trimmed = (query ?? '').trim().toLowerCase();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Does this row answer to what was typed?
+ *
+ * **Three fields, because the tree prints two of them and hides the third.**
+ * §4.3 made the row's label the *workflow's* word for the step, and moved the
+ * technical id into the row's `title` — so a reader who knows a run by the id
+ * they grep logs for can no longer see it. Searching only what is drawn would
+ * make that id unfindable on the one surface it used to be printed on. The
+ * description is searched for the same reason: it is a second line the drawer
+ * does not draw at all.
+ *
+ * Substring, not fuzzy and not word-prefix: the strings being searched are node
+ * ids like `fetch_orders`, and a reader typing `orders` must find it.
+ */
+export function nodeMatches(node: RunNode, query: string): boolean {
+  const haystack = `${nodeName(node)} ${node.label} ${node.description ?? ''}`.toLowerCase();
+  return haystack.includes(query);
+}
+
+/** Does this row, or anything under it, answer to what was typed? The tree
+ *  keeps a branch its children matched — a match six levels down a sub-flow is
+ *  useless if the path to it is filtered away. */
+export function subtreeMatches(node: RunNode, query: string): boolean {
+  if (nodeMatches(node, query)) return true;
+  return (node.children ?? []).some((child) => subtreeMatches(child, query));
 }
 
 export type VisibleRow =
@@ -85,22 +123,45 @@ export interface VisibleRowOptions {
   /** Hide every branch with no failure in it. The root always survives — a
    *  filter that can empty the tree entirely reads as a broken tree. */
   errorsOnly?: boolean;
+  /**
+   * §4.9 — keep only the branches answering to what the reader typed. Same
+   * rule as `errorsOnly` about the root, and for the same reason.
+   *
+   * Raw here rather than pre-normalised: this is the reader's keystrokes and
+   * the walk normalises them once, which is one fewer thing every caller has to
+   * remember to do the same way.
+   */
+  query?: string;
   /** How many children of each node have been asked for, past `CHILD_PAGE`. */
   shownChildren?: Record<string, number>;
 }
 
 export function visibleRows(root: RunNode, options: VisibleRowOptions): VisibleRow[] {
   const { overrides, errorsOnly = false, shownChildren = {} } = options;
+  const query = normaliseQuery(options.query);
   const rows: VisibleRow[] = [];
 
   const walk = (node: RunNode, level: number): void => {
     const children = node.children ?? [];
     const expandable = children.length > 0;
-    const expanded = expandable && isExpanded(node, overrides);
+    /*
+     * **A search opens what it searched.** Collapse is the reader's answer to
+     * "what do I not want to see", and a query is a different question with a
+     * different answer — most sharply on a loop, which `defaultExpanded` closes
+     * on arrival. Filtering a closed loop's passes and then drawing it closed
+     * means typing a pass's own id and being told, by an unchanged tree, that
+     * nothing matched. The override is not written to, so clearing the box
+     * returns the tree to exactly what the reader had collapsed.
+     */
+    const expanded =
+      expandable &&
+      (isExpanded(node, overrides) ||
+        (query !== null && children.some((child) => subtreeMatches(child, query))));
     rows.push({ kind: 'node', id: node.id, node, level, expandable, expanded });
     if (!expanded) return;
 
-    const kept = errorsOnly ? children.filter(subtreeHasFailure) : children;
+    let kept = errorsOnly ? children.filter(subtreeHasFailure) : children;
+    if (query !== null) kept = kept.filter((child) => subtreeMatches(child, query));
     const limit = Math.max(CHILD_PAGE, shownChildren[node.id] ?? 0);
     for (const child of kept.slice(0, limit)) walk(child, level + 1);
     if (kept.length > limit) {

@@ -12,6 +12,7 @@ import {
   addEdge,
   Background,
   BackgroundVariant,
+  ConnectionLineType,
   getNodesBounds,
   getViewportForBounds,
   ReactFlow,
@@ -67,6 +68,7 @@ import {
   type StudioFlow,
   type TriggerHealth,
 } from '../lib/flows';
+import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
 import { CommandPalette, type Command } from './CommandPalette';
@@ -1564,6 +1566,9 @@ function FlowCanvasInner({
         ...edge,
         selectable: false,
         deletable: false,
+        // A ghost is a proposal, not a connection. It becomes editable by being
+        // applied.
+        reconnectable: false,
         data: { ...edge.data, proposed: 'added' as const },
       })),
     };
@@ -2435,6 +2440,34 @@ function FlowCanvasInner({
       });
       // `type: 'data'` — same renderer as every edge from `flowToGraph`.
       setEdges((current) => addEdge({ ...connection, id, type: 'data' }, current));
+      pendingCommit.current = true;
+    },
+    [setEdges, composerBusy],
+  );
+
+  /**
+   * Re-aiming a connection you already drew.
+   *
+   * Until now an edge was final once released: `onConnect` existed and nothing
+   * answered for either of its ends, so React Flow drew no reconnect anchors at
+   * all and grabbing an arrow did nothing. Rewiring a step meant deleting the
+   * connection and drawing it again — two gestures and a moment where the graph
+   * says something nobody meant, on what is the single most common structural
+   * edit anyone makes to a workflow.
+   *
+   * Both ends move: drag the head onto another step's input, or the tail onto
+   * another output port. `isValidConnection` gates it exactly as it gates a
+   * fresh connection, so a reconnect cannot make a link the port types refuse.
+   * Dropped on empty canvas the edge snaps back — a connection is not deleted
+   * by letting go in the wrong place.
+   *
+   * The rule itself is in `edge-reconnect.ts` — pure over the edge array, so
+   * what the graph becomes can be tested without a canvas to drag on.
+   */
+  const onReconnect = useCallback(
+    (oldEdge: Edge, connection: RFConnection) => {
+      if (composerBusy) return; // soft freeze (§20.3)
+      setEdges((current) => reconnectEdges(current, oldEdge.id, connection));
       pendingCommit.current = true;
     },
     [setEdges, composerBusy],
@@ -4392,6 +4425,13 @@ function FlowCanvasInner({
           onNodesChange={handleNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
+          onReconnect={onReconnect}
+          /* The grab area at each end of an edge. React Flow's default 10px is
+             tuned for a canvas of bare dots; these tiles carry their own ports
+             within a few pixels of the anchor, so a little more room is the
+             difference between grabbing the arrow and grabbing the handle
+             beside it. */
+          reconnectRadius={18}
           onNodeDragStop={onNodeDragStop}
           onNodesDelete={onDeleteCommit}
           onEdgesDelete={onDeleteCommit}
@@ -4436,6 +4476,14 @@ function FlowCanvasInner({
              colour, and once tiles carry borders of their own an edge drawn in
              the same value stops reading as a connection. */
           defaultEdgeOptions={{ style: { stroke: 'var(--edge)', strokeWidth: 2 } }}
+          /* The line you drag while making — or re-aiming — a connection. It was
+             React Flow's default bezier, on a canvas where every settled edge
+             turns at right angles over a 12px corner (`DataEdge`): the drawing
+             gesture looked nothing like its own result, and the moment of
+             release was a visible snap. Same routing and same weight, so the
+             line you are dragging is already the edge you are about to get. */
+          connectionLineType={ConnectionLineType.SmoothStep}
+          connectionLineStyle={{ stroke: 'var(--edge)', strokeWidth: 2 }}
           /* Pan/zoom conventions, matching Figma / Miro / tldraw / n8n and
              React Flow's own defaults. The pointer is the resting tool: a plain
              click on blank canvas *deselects* (which the inspector's empty

@@ -344,6 +344,9 @@ export function crewMemberGraph(
       label: DELEGATE_EDGE_LABEL,
       selectable: false,
       deletable: false,
+      // Projected from the lead's member list, not from the connection graph:
+      // there is no connection here to re-aim.
+      reconnectable: false,
       style: { stroke: 'var(--line-2)', strokeWidth: 2 },
       labelStyle: { fill: 'var(--ink-3)', fontSize: 10, fontWeight: 600 },
       labelBgStyle: { fill: 'var(--surface)' },

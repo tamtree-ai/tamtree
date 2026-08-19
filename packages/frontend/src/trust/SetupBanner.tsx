@@ -36,7 +36,7 @@ export function SetupBanner() {
   // set and this banner would be lying about it (U4).
   if (judge.isError) {
     return (
-      <div className="mt-6 rounded bg-danger-soft px-4 py-3.5 text-sm text-danger-ink">
+      <div className="rounded bg-danger-soft px-4 py-3.5 text-sm text-danger-ink">
         Couldn’t check your AI reviewer setup — refresh to try again.
       </div>
     );
@@ -48,7 +48,7 @@ export function SetupBanner() {
   const defaultProfile = profiles.find((profile) => profile.is_default) ?? null;
 
   return (
-    <div className="mt-6 flex flex-wrap items-start justify-between gap-3 rounded bg-danger-soft px-4 py-3.5">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded bg-danger-soft px-4 py-3.5">
       <div className="flex items-start gap-3">
         <span aria-hidden className="mt-0.5 text-lg text-danger-ink">
           ▲

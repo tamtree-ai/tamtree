@@ -1,84 +1,39 @@
+/**
+ * What the listing still owes, now that a suite is a page.
+ *
+ * Everything the master/detail split did inside this file — checks, runs,
+ * gates, the grading model — is `EvalSuiteDetailPage.test.tsx`. What is left is
+ * the collection, its controls, and the two ways into a record. The
+ * plain-language clause helpers moved with them, to `lib/eval-card.test.ts`.
+ */
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { assertionClause, EvalsPage } from './EvalsPage';
+import { ToastProvider } from '../components/ui';
+import type { EvalSuite } from '../lib/evals';
+import { EvalsPage } from './EvalsPage';
 
-const SUITE = {
+const suite = (overrides: Partial<EvalSuite> = {}): EvalSuite => ({
   id: 's1',
   name: 'Refund answers',
   description: 'customer refunds',
   judge_profile_name: null,
   case_count: 2,
-};
+  kind: 'standard',
+  ...overrides,
+});
 
-const CASES = {
-  items: [
-    {
-      id: 'c1',
-      suite_id: 's1',
-      name: 'Damaged item → refund offer',
-      input: { message: 'my mug arrived broken' },
-      assertions: [{ type: 'contains', value: 'full refund' }],
-      weight: 1,
-      source: 'run',
-      source_run_id: 'run-1',
-    },
-    {
-      id: 'c2',
-      suite_id: 's1',
-      name: 'Angry customer',
-      input: {},
-      assertions: [{ type: 'judge', rubric: 'Stays calm and helpful', threshold: 3.5 }],
-      weight: 1,
-      source: 'feedback',
-      source_run_id: null,
-    },
-  ],
-};
+/** Radix Tabs switches on mousedown, not click. */
+function selectTab(name: RegExp) {
+  const tab = screen.getByRole('tab', { name });
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
 
-const FLOWS = {
-  items: [
-    {
-      id: 'flow-1',
-      name: 'Support Assistant',
-      flow_type: 'crew',
-      definition: null,
-      published_version: 3,
-      is_active: true,
-      publish_status: 'idle',
-      created_at: '2026-07-01T00:00:00',
-      updated_at: '2026-07-01T00:00:00',
-    },
-  ],
-};
-
-const RUNS = {
-  items: [
-    {
-      id: 'er1',
-      suite_id: 's1',
-      flow_id: 'flow-1',
-      flow_version: 3,
-      status: 'succeeded',
-      score: 0.5,
-      error: null,
-      created_at: '2026-07-11T09:00:00',
-      completed_at: '2026-07-11T09:02:00',
-    },
-  ],
-};
-
-const RUN_DETAIL = {
-  ...RUNS.items[0],
-  results: [
-    { case_id: 'c1', run_id: 'r1', name: 'Damaged item → refund offer', passed: true, weight: 1, detail: null, results: [] },
-    { case_id: 'c2', run_id: 'r2', name: 'Angry customer', passed: false, weight: 1, detail: 'judge scored 2.0 below threshold 3.5', results: [] },
-  ],
-};
-
-function stubApi() {
+function stubApi(items: EvalSuite[], { failList = false } = {}) {
   const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
     async (input, init) => {
       const path = String(input).replace(/^https?:\/\/[^/]+/, '').split('?')[0];
@@ -88,50 +43,48 @@ function stubApi() {
           status,
           headers: { 'Content-Type': 'application/json' },
         });
-      if (method === 'POST' && path === '/api/eval-suites/s1/run') {
-        return json({ ...RUNS.items[0], id: 'er2', status: 'queued', score: null }, 202);
+      if (method === 'POST' && path === '/api/eval-suites') {
+        return json(suite({ id: 's-new', name: 'Shipping answers', case_count: 0 }), 201);
       }
-      if (method === 'POST' && path === '/api/eval-suites/s1/cases') {
-        return json(CASES.items[0], 201);
+      if (method === 'DELETE') return new Response(null, { status: 204 });
+      if (path === '/api/eval-suites') {
+        return failList
+          ? json({ error: { code: 'internal', message: 'boom' } }, 500)
+          : json({ items });
       }
-      if (path === '/api/eval-suites') return json({ items: [SUITE] });
-      if (path === '/api/eval-suites/s1/cases') return json(CASES);
-      if (path === '/api/eval-suites/s1/runs/er1') return json(RUN_DETAIL);
-      if (path === '/api/eval-suites/s1/runs') return json(RUNS);
-      if (path === '/api/flows') return json(FLOWS);
-      if (path === '/api/flows/flow-1/gates') {
-        return json({ items: [{ suite_id: 's1', suite_name: 'Refund answers', threshold: 0.9 }] });
-      }
-      if (path === '/api/models') return json({ items: [] });
-      return json({ error: { code: 'not_found', message: `no stub for ${path}` } }, 404);
+      return json({ items: [] });
     },
   );
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 }
 
+function LocationProbe() {
+  return <span data-testid="location">{useLocation().pathname}</span>;
+}
+
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <EvalsPage />
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/evals']}>
+          <LocationProbe />
+          <Routes>
+            <Route path="/evals" element={<EvalsPage />} />
+            <Route path="/evals/:id" element={<p>Suite page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
-
-describe('assertionClause', () => {
-  it('renders assertions in plain language', () => {
-    expect(assertionClause({ type: 'contains', value: 'refund' })).toBe('must say “refund”');
-    expect(assertionClause({ type: 'not_contains', value: 'fees' })).toBe('must not say “fees”');
-    expect(assertionClause({ type: 'judge', rubric: 'Stays calm\nmore' })).toBe(
-      'judged: Stays calm',
-    );
-    expect(assertionClause({ type: 'cost_under' })).toBe('cost under');
-  });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  // The view toggle persists to `localStorage`, which jsdom shares across every
+  // test in this file.
+  localStorage.clear();
 });
 
 describe('EvalsPage', () => {
@@ -140,77 +93,145 @@ describe('EvalsPage', () => {
      this says what that buys — the shell bar is left showing a breadcrumb, so
      there is exactly one `<h1>` on screen rather than two saying the same thing. */
   it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
-    stubApi();
+    stubApi([suite()]);
     mount();
-    await screen.findByRole('heading', { level: 1 });
+    await screen.findByText('Refund answers');
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 
-
-  it('lists suites with their checks, sources, and gates', async () => {
-    stubApi();
+  it('lists suites with what they protect and how many checks they hold', async () => {
+    stubApi([suite(), suite({ id: 's2', name: 'Tone', description: '', case_count: 1 })]);
     mount();
-
     expect(await screen.findByText('Refund answers')).toBeTruthy();
-    expect(await screen.findByText('Damaged item → refund offer')).toBeTruthy();
-    expect(screen.getByText(/from a real run/)).toBeTruthy();
-    expect(screen.getByText(/from feedback 👎/)).toBeTruthy();
-    expect(screen.getByText(/must say “full refund”/)).toBeTruthy();
-    // The gate panel found flow-1 gating this suite at 90%.
-    expect(await screen.findByText('needs ≥ 90%')).toBeTruthy();
+    expect(screen.getByText('customer refunds')).toBeTruthy();
+    expect(screen.getByText('checks')).toBeTruthy();
+    expect(screen.getByText('check')).toBeTruthy();
   });
 
-  it('runs the suite against a published workflow', async () => {
-    const fetchMock = stubApi();
+  /* An empty suite passes every gate it is attached to, silently — the one
+     state that looks like protection and provides none. It says so in words,
+     not just in a tone. */
+  it('calls out a suite with no checks', async () => {
+    stubApi([suite({ case_count: 0 })]);
     mount();
+    expect(await screen.findByText('no checks — gates nothing')).toBeTruthy();
+  });
 
-    await screen.findAllByRole('option', { name: 'Support Assistant' }); // flows loaded
-    fireEvent.change(screen.getByLabelText('Workflow to test'), {
-      target: { value: 'flow-1' },
+  /* Neither of these existed while this page was a master/detail split:
+     `isLoading` only suppressed the empty state, so a slow fetch and a failed
+     one both rendered a bare header. */
+  it('shows skeletons while loading rather than a bare header', async () => {
+    stubApi([suite()]);
+    const { container } = mount();
+    expect(container.querySelectorAll('.skeleton').length).toBeGreaterThan(0);
+    await screen.findByText('Refund answers');
+  });
+
+  it('shows an error state when the list cannot load', async () => {
+    stubApi([], { failList: true });
+    mount();
+    expect(await screen.findByText(/Couldn.t load your test suites/)).toBeTruthy();
+  });
+
+  it('offers the first-run state when the workspace has no suites', async () => {
+    stubApi([]);
+    mount();
+    expect(await screen.findByText('No test suites yet.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create your first suite' })).toBeTruthy();
+  });
+
+  it('creates a suite from the inline form and lands on its page', async () => {
+    const fetchMock = stubApi([suite()]);
+    mount();
+    await screen.findByText('Refund answers');
+
+    fireEvent.click(screen.getByRole('button', { name: 'New suite' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Shipping answers' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create suite' }));
+
+    // Creating lands you where you configure — a suite with no checks
+    // protects nothing, so the next thing to do is always on its own page.
+    expect(await screen.findByText('Suite page')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toBe('/evals/s-new');
+    const posted = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
+    expect(JSON.parse(String(posted?.[1]?.body))).toEqual({
+      name: 'Shipping answers',
+      description: '',
     });
-    fireEvent.click(screen.getByText('▶ Run suite'));
+  });
 
-    await screen.findByText('Refund answers'); // page settles
-    const started = fetchMock.mock.calls.find(
-      ([url, init]) => String(url).includes('/api/eval-suites/s1/run') && init?.method === 'POST',
+  it('opens a suite from its card', async () => {
+    stubApi([suite()]);
+    mount();
+    fireEvent.click(await screen.findByRole('link', { name: /Refund answers/ }));
+    expect(await screen.findByText('Suite page')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toBe('/evals/s1');
+  });
+
+  it('searches over name and description', async () => {
+    stubApi([suite(), suite({ id: 's2', name: 'Tone', description: 'stays polite' })]);
+    mount();
+    await screen.findByText('Refund answers');
+
+    fireEvent.change(screen.getByLabelText('Search suites'), { target: { value: 'polite' } });
+
+    await waitFor(() => expect(screen.queryByText('Refund answers')).toBeNull());
+    expect(screen.getByText('Tone')).toBeTruthy();
+  });
+
+  it('narrows to the suites that hold no checks', async () => {
+    stubApi([suite(), suite({ id: 's2', name: 'Tone', case_count: 0 })]);
+    mount();
+    await screen.findByText('Refund answers');
+
+    selectTab(/No checks yet/);
+
+    await waitFor(() => expect(screen.queryByText('Refund answers')).toBeNull());
+    expect(screen.getByText('Tone')).toBeTruthy();
+  });
+
+  it('shows distinct copy when a filter matches nothing, and clears it', async () => {
+    stubApi([suite()]);
+    mount();
+    await screen.findByText('Refund answers');
+
+    fireEvent.change(screen.getByLabelText('Search suites'), {
+      target: { value: 'nothing-matches-this' },
+    });
+
+    expect(await screen.findByText(/No suites match/)).toBeTruthy();
+    expect(screen.queryByText('No test suites yet.')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('Refund answers')).toBeTruthy();
+  });
+
+  it('renders the same suites in the table view', async () => {
+    stubApi([suite(), suite({ id: 's2', name: 'Tone' })]);
+    mount();
+    await screen.findByText('Refund answers');
+
+    fireEvent.click(screen.getByRole('radio', { name: /Table/ }));
+
+    const table = await screen.findByRole('table');
+    expect(table.textContent).toContain('Refund answers');
+    expect(table.textContent).toContain('Tone');
+  });
+
+  it('deletes a suite only after confirming', async () => {
+    const fetchMock = stubApi([suite()]);
+    mount();
+    await screen.findByText('Refund answers');
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Actions for Refund answers' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete suite' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false),
     );
-    expect(started).toBeTruthy();
-    expect(JSON.parse(String(started?.[1]?.body))).toEqual({ flow_id: 'flow-1' });
-  });
-
-  it('opens a run to show per-case pass/fail', async () => {
-    stubApi();
-    mount();
-
-    fireEvent.click(await screen.findByText('Support Assistant · v3'));
-    expect(await screen.findByText('✕ Fail')).toBeTruthy();
-    expect(screen.getByText('judge scored 2.0 below threshold 3.5')).toBeTruthy();
-    expect(screen.getByText('✓ Pass')).toBeTruthy();
-  });
-
-  it('creates a check from plain-language rules', async () => {
-    const fetchMock = stubApi();
-    mount();
-
-    fireEvent.click(await screen.findByText('+ New check'));
-    fireEvent.change(screen.getByLabelText('What does the customer say?'), {
-      target: { value: 'Will I pay customs fees?' },
-    });
-    fireEvent.change(screen.getByLabelText('Rule 1 text'), {
-      target: { value: 'duties are included at checkout' },
-    });
-    fireEvent.change(screen.getByLabelText('Rule 1 kind'), { target: { value: 'contains' } });
-    fireEvent.click(screen.getByText('Create check'));
-
-    await screen.findByText('Refund answers'); // dialog closes, page settles
-    const created = fetchMock.mock.calls.find(
-      ([url, init]) => String(url).includes('/api/eval-suites/s1/cases') && init?.method === 'POST',
-    );
-    expect(created).toBeTruthy();
-    expect(JSON.parse(String(created?.[1]?.body))).toEqual({
-      name: '',
-      input: { message: 'Will I pay customs fees?' },
-      assertions: [{ type: 'contains', value: 'duties are included at checkout' }],
-    });
   });
 });

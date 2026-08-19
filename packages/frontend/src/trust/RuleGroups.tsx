@@ -21,7 +21,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Badge, Button, Card, EmptyState, IconChip, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui';
+import { Badge, Button, Card, EmptyState, IconChip, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Switch, Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui';
 import { relativeTime } from '../lib/format';
 import { POLICY_ICON, detectorIcon } from '../lib/icons';
 import {
@@ -199,21 +199,22 @@ export function RuleGroups({
 
   if (policiesQuery.isError || guardrailsQuery.isError) {
     return (
-      <section>
-        <h2 className="text-lg font-semibold text-ink">Your rules</h2>
-        <p className="mt-4 text-sm text-danger-ink">
+      <Section density="page" frame={false} title="Your rules">
+        <p className="text-sm text-danger-ink">
           Couldn’t load your rules — refresh to try again.
         </p>
-      </section>
+      </Section>
     );
   }
 
   if (!policiesQuery.data || !guardrailsQuery.data) {
     return (
-      <section>
-        <h2 className="text-lg font-semibold text-ink">Your rules</h2>
-        <p className="mt-4 text-sm text-ink-3">Loading…</p>
-      </section>
+      <Section density="page" frame={false} title="Your rules">
+        <div className="flex flex-col gap-3">
+          <Skeleton className="h-9 w-80" />
+          <Skeleton className="h-64 w-full rounded" />
+        </div>
+      </Section>
     );
   }
 
@@ -258,12 +259,14 @@ export function RuleGroups({
   const qualityStatus = groupStatus(qualityRules, errorsByDetector);
 
   return (
-    <section>
-      <h2 className="text-lg font-semibold text-ink">Your rules</h2>
-      <p className="mt-0.5 text-sm text-ink-3">
-        What your AI is told to do, and what runs automatically on every reply.
-      </p>
-
+    /* `frame={false}`: the tab panels below are `Card`s already, so the
+       section's container would be a second border around a first. */
+    <Section
+      density="page"
+      frame={false}
+      title="Your rules"
+      description="What your AI is told to do, and what runs automatically on every reply."
+    >
       <Tabs
         value={activeTab}
         onValueChange={(value) => setActiveTab(value as typeof activeTab)}
@@ -404,7 +407,7 @@ export function RuleGroups({
           </div>
         </div>
       )}
-    </section>
+    </Section>
   );
 }
 
@@ -559,7 +562,7 @@ function PolicyRow({ policy, canGovern }: { policy: Policy; canGovern: boolean }
 
   return (
     <div
-      className={cn('border-b border-line last:border-b-0', !policy.enabled && 'bg-danger-soft/45')}
+      className={cn('border-b border-line last:border-b-0', !policy.enabled && 'bg-danger-soft')}
     >
       <div className={cn(RULE_ROW_GRID, 'items-start p-4')}>
         <IconChip icon={POLICY_ICON} tone={policy.enabled ? 'brand' : 'off'} />
@@ -679,7 +682,7 @@ export function ProtectionRow({
   const inlineJudgeWarning = rule.tier_override === 'inline' && isJudgeDetector(rule.detector);
 
   return (
-    <div className={cn('border-b border-line last:border-b-0', !rule.enabled && 'bg-danger-soft/45')}>
+    <div className={cn('border-b border-line last:border-b-0', !rule.enabled && 'bg-danger-soft')}>
       <div className={cn(RULE_ROW_GRID, 'items-start p-4')}>
         <IconChip icon={detectorIcon(rule.detector)} tone={rule.enabled ? 'brand' : 'off'} />
         <div className="min-w-0">

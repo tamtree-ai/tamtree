@@ -34,7 +34,7 @@ export function DriftAlerts() {
 
   return (
     <div
-      className="mt-6 overflow-hidden rounded border border-warn-soft bg-warn-soft/40"
+      className="overflow-hidden rounded border border-warn-soft bg-warn-soft"
       data-testid="drift-alerts"
     >
       <div className="flex items-center gap-2 px-4 py-2.5">

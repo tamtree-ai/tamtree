@@ -69,40 +69,39 @@ export function TrustPage() {
 
       <AddRuleWizard isOpen={wizardOpen} onClose={() => setWizardOpen(false)} initialKind={wizardKind} />
 
-      <SetupBanner />
-      <UnusableJudgeBanner />
+      {/* One owner for the vertical rhythm.
+          It used to be split: the page wrapped four children in `mt-6` while
+          `SetupBanner`, `UnusableJudgeBanner`, `JudgeModelBar` and `DriftAlerts`
+          each carried their own — so the gap above the summary depended on
+          which banners happened to be showing, and a banner that rendered
+          `null` left the one below it flush against the hero. A single
+          `gap-6` on the stack cannot get that wrong: a hidden child
+          contributes no gap, which is the whole behaviour that was being
+          hand-simulated. */}
+      <div className="mt-6 flex flex-col gap-6">
+        <SetupBanner />
+        <UnusableJudgeBanner />
 
-      {/* OB2-T9: above the summary — "what changed this week" is why someone
-          opens this page, and the panels below describe the steady state. */}
-      <DriftAlerts />
+        {/* OB2-T9: above the summary — "what changed this week" is why someone
+            opens this page, and the panels below describe the steady state. */}
+        <DriftAlerts />
 
-      <JudgeModelBar />
+        <JudgeModelBar />
 
-      <div className="mt-6">
         <AiSummary days={activeRange.days} windowLabel={activeRange.label} />
-      </div>
 
-      <div className="mt-6">
         <RecentActivity range={range} onRangeChange={handleRangeChange} onSelectBucket={setActiveWindow} />
-      </div>
 
-      <div className="mt-6">
         <RuleGroups onAddRule={() => openWizard('write_rule')} days={activeRange.days} />
-      </div>
 
-      <div className="mt-6">
         <ActivityFeed
           days={activeRange.days}
           activeWindow={activeWindow}
           onClearWindow={() => setActiveWindow(null)}
         />
-      </div>
 
-      <div className="mt-6">
         <WiderProtections />
-      </div>
 
-      <div className="mt-6">
         <ChangeHistory />
       </div>
     </div>

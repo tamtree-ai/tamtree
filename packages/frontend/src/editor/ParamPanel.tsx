@@ -716,7 +716,7 @@ function ModelPickerRow({
       />
       <p className="text-sm text-ink-3">
         {hasTier
-          ? 'Smart routing picks the best model for the tier and falls back automatically. Picking a specific model pins it.'
+          ? 'A collection tries its models in order, falling over to the next one when a provider fails. Picking a specific model pins it.'
           : (field.description ?? 'Blank uses the workspace default.')}
       </p>
     </div>

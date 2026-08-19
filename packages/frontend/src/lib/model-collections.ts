@@ -144,3 +144,24 @@ export function invalidateModelData(queryClient: {
     void queryClient.invalidateQueries({ queryKey: key });
   }
 }
+
+/**
+ * The model a builtin collection currently resolves to, or `null`.
+ *
+ * Position 0 is the answer (D2), and for a non-chat collection it is the *only*
+ * answer (D7) — nothing after it is ever tried. Callers get the member rather
+ * than the name because the one caller that matters, the knowledge-base create
+ * form, pins the **name** into its own row while wanting the provider/model for
+ * the copy that explains where the pre-fill came from.
+ *
+ * Returns `null` for a collection that is missing or empty, which is not an
+ * error state: the server still falls back through `resolve_builtin`, so a
+ * blank field stays a working field.
+ */
+export function builtinHead(
+  collections: readonly ModelCollection[] | undefined,
+  builtin: CollectionBuiltin,
+): ModelCollectionMember | null {
+  const collection = collections?.find((entry) => entry.builtin === builtin);
+  return collection?.members.find((member) => member.position === 0) ?? null;
+}

@@ -168,17 +168,17 @@ describe('ModelPickerControl rendering', () => {
     ).toBeInTheDocument();
   });
 
-  it('omits the Smart-routing group when the node has no tier param (Embed)', async () => {
+  it('omits the Collections group when the node has no tier param (Embed)', async () => {
     setup({ hasTier: false });
     await openMenu();
     expect(await screen.findByText('Your models')).toBeInTheDocument();
-    expect(screen.queryByText('Smart routing')).not.toBeInTheDocument();
+    expect(screen.queryByText('Collections')).not.toBeInTheDocument();
   });
 
   it('groups collections and profiles when the node has both params', async () => {
     setup();
     await openMenu();
-    expect(await screen.findByText('Smart routing')).toBeInTheDocument();
+    expect(await screen.findByText('Collections')).toBeInTheDocument();
     expect(screen.getByText('Your models')).toBeInTheDocument();
     for (const name of ['Fast', 'Deep', 'gpt-4o', 'claude-sonnet']) {
       expect(screen.getByText(name)).toBeInTheDocument();
@@ -188,7 +188,7 @@ describe('ModelPickerControl rendering', () => {
   it('never offers a non-chat collection — a step routes a chat call', async () => {
     setup();
     await openMenu();
-    await screen.findByText('Smart routing');
+    await screen.findByText('Collections');
     expect(screen.queryByText('Embedding')).not.toBeInTheDocument();
   });
 
@@ -234,12 +234,42 @@ describe('ModelPickerControl rendering', () => {
     await openMenu();
     expect(await screen.findByText('No collections yet')).toBeInTheDocument();
   });
+
+  /* The other half of D8, and new here: "Workspace default" resolves to nothing
+     when no profile is flagged, so it is disabled with the reason rather than
+     silently selectable. The row stays visible because it is the only thing on
+     screen that explains why an unconfigured step does nothing. */
+  it('disables Workspace default when no profile is flagged, with the reason', async () => {
+    setup({ profiles: [profile('gpt-4o'), profile('claude-sonnet')] });
+    await openMenu();
+    const option = await screen.findByRole('option', { name: /Workspace default/ });
+    expect(option).toHaveAttribute('aria-disabled', 'true');
+    expect(await screen.findByText(/no workspace default set/i)).toBeInTheDocument();
+  });
+
+  /* An Embed step's profile list has never been modality-filtered, and
+     narrowing it here would drop a profile a live step is pinned to. The
+     collections group is what gets restricted, and it is off for Embed anyway. */
+  it('does not narrow the profile list by modality unless asked', async () => {
+    setup({
+      hasTier: false,
+      profiles: [profile('gpt-4o'), profile('vectors', { modality: 'embedding' })],
+    });
+    await openMenu();
+    expect(await screen.findByText('vectors')).toBeInTheDocument();
+  });
 });
 
+/* Every assertion below is unchanged. The one edit is the value string a
+   collection encodes as — `tier:` became `collection:` when the vocabulary
+   moved to `lib/model-choices.ts`. That string is this component's own
+   encoding, held by nothing outside it and persisted nowhere, so renaming it
+   changes the input to the contract and not the contract: what `onChange`
+   receives, and how many times, is identical. */
 describe('applySelection write contract (invariant I4)', () => {
-  it('a tier writes model_tier and clears model_profile', () => {
+  it('a collection writes model_tier and clears model_profile', () => {
     const onChange = vi.fn();
-    expect(applySelection('tier:fast', true, onChange)).toBe(false);
+    expect(applySelection('collection:fast', true, onChange)).toBe(false);
     expect(onChange).toHaveBeenCalledWith('model_tier', 'fast');
     expect(onChange).toHaveBeenCalledWith('model_profile', '');
     expect(onChange).toHaveBeenCalledTimes(2);

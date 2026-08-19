@@ -65,7 +65,38 @@ const SOURCES = [
   },
 ];
 
-function stubApi(sources: unknown[] = SOURCES) {
+/** The Embedding builtin, with a head the create form is meant to copy down. */
+const EMBEDDING_COLLECTION = {
+  id: 'col-embed',
+  slug: 'embedding',
+  name: 'Embedding',
+  description: '',
+  builtin: 'embedding',
+  modality: 'embedding',
+  members: [
+    {
+      profile_id: 'p-head',
+      name: 'vectors-primary',
+      provider: 'acme',
+      model: 'acme-embed-1',
+      modality: 'embedding',
+      position: 0,
+    },
+    {
+      profile_id: 'p-spare',
+      name: 'vectors-spare',
+      provider: 'acme',
+      model: 'acme-embed-0',
+      modality: 'embedding',
+      position: 1,
+    },
+  ],
+  used_by_agents: 0,
+  created_at: '2026-08-19T00:00:00Z',
+  updated_at: '2026-08-19T00:00:00Z',
+};
+
+function stubApi(sources: unknown[] = SOURCES, collections: unknown[] = []) {
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const json = (payload: unknown, status = 200) =>
@@ -78,7 +109,20 @@ function stubApi(sources: unknown[] = SOURCES) {
     if (url.includes('family=knowledge_sources')) return json({ items: sources });
     if (url.includes('family=vector_stores')) return json({ items: [] });
     if (url.includes('/api/vector-store-connections')) return json({ items: [] });
-    if (url.includes('/api/models')) return json({ items: [] });
+    if (url.includes('/api/model-collections')) return json({ items: collections });
+    if (url.includes('/api/models'))
+      return json({
+        items: collections.length
+          ? EMBEDDING_COLLECTION.members.map((member) => ({
+              id: member.profile_id,
+              name: member.name,
+              provider: member.provider,
+              model: member.model,
+              modality: member.modality,
+              is_default: false,
+            }))
+          : [],
+      });
     if (init?.method === 'POST' && url.includes('/documents')) return json({ id: 'doc1' }, 201);
     if (init?.method === 'POST' && url.endsWith('/knowledge-bases'))
       return json({ id: 'kb-created', name: 'Support docs' }, 201);
@@ -305,6 +349,70 @@ describe('KnowledgeNewPage', () => {
     fireEvent.click(screen.getByText('How should it work?'));
     expect(screen.getByText('How should it work?').closest('details')?.open).toBe(true);
     expect(await screen.findByLabelText('Embedding model')).toBeInTheDocument();
+  });
+
+  /* D10 — a knowledge base is pinned from birth. The Embedding collection is
+     where the pre-fill *comes from*; it is never what gets stored, because a
+     collection's head is designed to move and these vectors are not. */
+  describe('the embedding pre-fill', () => {
+    async function fillAndCreate() {
+      fireEvent.click(await screen.findByText('Paste text'));
+      fireEvent.change(screen.getByLabelText('Content'), {
+        target: { value: 'Refunds take 30 days.' },
+      });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support docs' } });
+      fireEvent.click(createButton());
+    }
+
+    it('stores the collection head as a concrete profile name, not the collection', async () => {
+      const fetchMock = stubApi(SOURCES, [EMBEDDING_COLLECTION]);
+      mount();
+      await fillAndCreate();
+      const body = await postBody(fetchMock, '/knowledge-bases');
+      expect(body.embed_profile).toBe('vectors-primary');
+    });
+
+    /* Position 0 is the whole answer for a non-chat collection (D7): the spare
+       is a model you promote by hand, never one anything falls over to. */
+    it('takes position 0 and nothing after it', async () => {
+      stubApi(SOURCES, [EMBEDDING_COLLECTION]);
+      mount();
+      fireEvent.click(await screen.findByText('Paste text'));
+      fireEvent.click(screen.getByText('How should it work?'));
+      expect(await screen.findByLabelText('Embedding model')).toHaveTextContent('vectors-primary');
+      expect(screen.getByLabelText('Embedding model')).not.toHaveTextContent('vectors-spare');
+    });
+
+    /* The pre-fill is a suggestion, not a correction: it fires over the initial
+       blank only, so someone who deliberately picks the workspace default keeps
+       it even though the collection would happily answer. */
+    it('does not overwrite a choice the user made', async () => {
+      const fetchMock = stubApi(SOURCES, [EMBEDDING_COLLECTION]);
+      mount();
+      fireEvent.click(await screen.findByText('Paste text'));
+      fireEvent.click(screen.getByText('How should it work?'));
+      await screen.findByLabelText('Embedding model');
+      fireEvent.click(screen.getByLabelText('Embedding model'));
+      fireEvent.click(await screen.findByRole('option', { name: /Workspace default/ }));
+      fireEvent.change(screen.getByLabelText('Content'), {
+        target: { value: 'Refunds take 30 days.' },
+      });
+      fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Support docs' } });
+      fireEvent.click(createButton());
+      const body = await postBody(fetchMock, '/knowledge-bases');
+      expect(body.embed_profile).toBe('');
+    });
+
+    /* An empty or missing collection leaves the blank alone rather than
+       guessing: the server's own `resolve_builtin` fallback still answers, so a
+       blank field is a working field. */
+    it('leaves the field blank when the collection has no head', async () => {
+      const fetchMock = stubApi(SOURCES, [{ ...EMBEDDING_COLLECTION, members: [] }]);
+      mount();
+      await fillAndCreate();
+      const body = await postBody(fetchMock, '/knowledge-bases');
+      expect(body.embed_profile).toBe('');
+    });
   });
 
   it('cannot create without a name', async () => {

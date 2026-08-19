@@ -57,6 +57,7 @@ import { StoragePicker, type StorageChoice } from '../components/knowledge/Stora
 import { Dropzone, type StagedFile } from '../components/upload/Dropzone';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listExtensions } from '../lib/extensions';
+import { builtinHead, listModelCollections } from '../lib/model-collections';
 import {
   DOCUMENT_UPLOAD_ACCEPT,
   DOCUMENT_UPLOAD_ACCEPT_HINT,
@@ -124,6 +125,7 @@ export function KnowledgeNewPage() {
   const [text, setText] = useState('');
   const [files, setFiles] = useState<StagedFile[]>([]);
   const [embedProfile, setEmbedProfile] = useState(WORKSPACE_DEFAULT);
+  const [touchedEmbed, setTouchedEmbed] = useState(false);
   const [storage, setStorage] = useState<StorageChoice>({
     vector_store: 'pgvector',
     vector_store_connection_id: null,
@@ -133,6 +135,38 @@ export function KnowledgeNewPage() {
     queryKey: ['extensions', 'knowledge_sources'],
     queryFn: () => listExtensions('knowledge_sources'),
   });
+  const collections = useQuery({
+    queryKey: ['model-collections'],
+    queryFn: listModelCollections,
+  });
+
+  /* The Embedding collection's head — the model this base *would* embed with if
+     the field were left blank, because that is what `resolve_builtin` returns
+     on the server. */
+  const embedHead = builtinHead(collections.data?.items, 'embedding');
+
+  /**
+   * Pre-fill from the Embedding collection, and write it out as a concrete
+   * profile name (D10).
+   *
+   * A knowledge base is pinned from birth. Leaving the field blank would make
+   * it re-resolve the collection on every ingest and every query, and a
+   * collection's head is designed to move (D2) — so a reorder made months later
+   * for the composer's sake would silently re-point this base's queries at a
+   * model whose vectors live in an unrelated space. Index-side that is caught
+   * loudly; query-side `knowledge_retrieval` has no drift guard and returns
+   * plausible nonsense (D7). Copying the answer down at creation removes the
+   * coupling rather than mitigating it.
+   *
+   * It only ever fires while the field is untouched, and only over the initial
+   * blank: someone who deliberately chooses "Workspace default" keeps it, and a
+   * collection that is empty or missing leaves the blank alone — the server's
+   * own fallback still resolves it, so a blank field is a working field.
+   */
+  useEffect(() => {
+    if (touchedEmbed || !embedHead) return;
+    setEmbedProfile((current) => (current === WORKSPACE_DEFAULT ? embedHead.name : current));
+  }, [touchedEmbed, embedHead]);
 
   const tiles: Tile[] = useMemo(() => {
     const installed = (sources.data?.items ?? [])
@@ -407,11 +441,22 @@ export function KnowledgeNewPage() {
                 description="How your documents are turned into something searchable, and where the result is kept. Everything else — how documents are split, how often they’re re-read, retrieval tuning — is on the knowledge base’s own page."
               >
                 <div className="flex flex-col gap-4 p-5">
-                  <Field htmlFor="kb-embed" label="Embedding model">
+                  <Field
+                    htmlFor="kb-embed"
+                    label="Embedding model"
+                    hint={
+                      embedHead && embedProfile === embedHead.name && !touchedEmbed
+                        ? 'From the Embedding collection. It is copied here, not followed — reordering that collection later won’t move this base.'
+                        : 'Fixed once documents are indexed — changing it later means re-indexing.'
+                    }
+                  >
                     <EmbeddingProfileSelect
                       id="kb-embed"
                       value={embedProfile}
-                      onChange={setEmbedProfile}
+                      onChange={(next) => {
+                        setTouchedEmbed(true);
+                        setEmbedProfile(next);
+                      }}
                     />
                   </Field>
                   <div className="flex flex-col gap-1.5">

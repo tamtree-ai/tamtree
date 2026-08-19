@@ -9331,6 +9331,13 @@
             ],
             "title": "Aws Credential"
           },
+          "collection_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collection Ids",
+            "type": "array"
+          },
           "is_default": {
             "default": false,
             "title": "Is Default",
@@ -9377,6 +9384,13 @@
       "ModelProfileOut": {
         "description": "A profile as the models page sees it: the key is redacted to a bool.",
         "properties": {
+          "collection_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Collection Ids",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -9430,6 +9444,7 @@
           "is_default",
           "has_credential",
           "modality",
+          "collection_ids",
           "created_at",
           "updated_at"
         ],
@@ -9479,6 +9494,20 @@
               }
             ],
             "title": "Aws Credential"
+          },
+          "collection_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Ids"
           },
           "is_default": {
             "anyOf": [

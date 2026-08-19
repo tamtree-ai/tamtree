@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,6 +15,7 @@ const profile = (overrides: Partial<ModelProfile>): ModelProfile => ({
   is_default: false,
   has_credential: true,
   modality: 'chat',
+  collection_ids: [],
   created_at: '2026-07-07T10:00:00',
   updated_at: '2026-07-07T10:00:00',
   ...overrides,
@@ -42,7 +44,11 @@ function mount() {
   const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
   render(
     <QueryClientProvider client={client}>
-      <NewModelProfileDrawer isOpen onClose={onClose} onCreated={onCreated} />
+      {/* The drawer links to Model collections — it says, before you press
+          Create, that models made here join none. */}
+      <MemoryRouter>
+        <NewModelProfileDrawer isOpen onClose={onClose} onCreated={onCreated} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return { onCreated, onClose, invalidateSpy };

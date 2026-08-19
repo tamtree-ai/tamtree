@@ -98,6 +98,7 @@ describe('ModelNewPage', () => {
       name: 'Fast drafts',
       provider: 'anthropic',
       modality: 'chat',
+      collection_ids: [],
       model: 'claude-haiku-4-5',
       params: {},
       api_key: 'sk-ant-secret',
@@ -126,6 +127,7 @@ describe('ModelNewPage', () => {
       name: 'Bedrock Claude',
       provider: 'bedrock',
       modality: 'chat',
+      collection_ids: [],
       model: 'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
       params: { aws_region_name: 'us-east-1' },
     });
@@ -156,6 +158,7 @@ describe('ModelNewPage', () => {
       name: 'Bedrock BYO',
       provider: 'bedrock',
       modality: 'chat',
+      collection_ids: [],
       model: 'anthropic.claude',
       params: { aws_region_name: 'us-east-1' },
       aws_credential: {
@@ -195,6 +198,7 @@ describe('ModelNewPage', () => {
       provider: 'openrouter',
       // P5.1 (migration 0076): every profile says what it is *for*.
       modality: 'chat',
+      collection_ids: [],
       model: 'anthropic/claude-sonnet-4.5',
       params: {},
       api_key: 'sk-or-secret',

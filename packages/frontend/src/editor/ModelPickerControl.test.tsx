@@ -31,6 +31,7 @@ const profile = (name: string, overrides: Partial<ModelProfile> = {}): ModelProf
   is_default: false,
   has_credential: true,
   modality: 'chat',
+  collection_ids: [],
   created_at: '2026-07-14T10:00:00',
   updated_at: '2026-07-14T10:00:00',
   ...overrides,

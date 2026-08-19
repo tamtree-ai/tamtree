@@ -1,6 +1,6 @@
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -18,6 +18,7 @@ class ModelProfileOut:
     """A profile as the models page sees it: the key is redacted to a bool.
 
     Attributes:
+        collection_ids (list[str]):
         created_at (datetime.datetime):
         has_credential (bool):
         id (str):
@@ -30,6 +31,7 @@ class ModelProfileOut:
         updated_at (datetime.datetime):
     """
 
+    collection_ids: list[str]
     created_at: datetime.datetime
     has_credential: bool
     id: str
@@ -43,6 +45,8 @@ class ModelProfileOut:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        collection_ids = self.collection_ids
+
         created_at = self.created_at.isoformat()
 
         has_credential = self.has_credential
@@ -67,6 +71,7 @@ class ModelProfileOut:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "collection_ids": collection_ids,
                 "created_at": created_at,
                 "has_credential": has_credential,
                 "id": id,
@@ -87,6 +92,8 @@ class ModelProfileOut:
         from ..models.model_profile_out_params import ModelProfileOutParams
 
         d = dict(src_dict)
+        collection_ids = cast(list[str], d.pop("collection_ids"))
+
         created_at = isoparse(d.pop("created_at"))
 
         has_credential = d.pop("has_credential")
@@ -108,6 +115,7 @@ class ModelProfileOut:
         updated_at = isoparse(d.pop("updated_at"))
 
         model_profile_out = cls(
+            collection_ids=collection_ids,
             created_at=created_at,
             has_credential=has_credential,
             id=id,

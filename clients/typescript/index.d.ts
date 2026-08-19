@@ -4136,6 +4136,8 @@ export interface components {
             aws_credential?: {
                 [key: string]: string;
             } | null;
+            /** Collection Ids */
+            collection_ids?: string[];
             /**
              * Is Default
              * @default false
@@ -4162,6 +4164,8 @@ export interface components {
          * @description A profile as the models page sees it: the key is redacted to a bool.
          */
         ModelProfileOut: {
+            /** Collection Ids */
+            collection_ids: string[];
             /**
              * Created At
              * Format: date-time
@@ -4211,6 +4215,8 @@ export interface components {
             aws_credential?: {
                 [key: string]: string;
             } | null;
+            /** Collection Ids */
+            collection_ids?: string[] | null;
             /** Is Default */
             is_default?: boolean | null;
             /** Modality */

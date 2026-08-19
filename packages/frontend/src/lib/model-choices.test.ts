@@ -36,6 +36,7 @@ function profile(over: Partial<ModelProfile> & { name: string }): ModelProfile {
     is_default: false,
     has_credential: true,
     modality: 'chat',
+    collection_ids: [],
     created_at: '',
     updated_at: '',
     ...over,

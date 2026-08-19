@@ -8,7 +8,12 @@
  * them, which a bare `Label` + control pair left to each caller to remember.
  */
 
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router';
+
 import { Field, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui';
+import { cn } from '../../lib/utils';
+import { listModelCollections } from '../../lib/model-collections';
 import { PROVIDERS, providerFor } from '../../lib/model-providers';
 import {
   MODALITIES,
@@ -40,6 +45,9 @@ export const EMPTY_MODEL_PROFILE_FORM = {
   awsAccessKeyId: '',
   awsSecretAccessKey: '',
   awsSessionToken: '',
+  /** Which collections this model is in. A flat set — the model form answers
+   *  "which collections", the collection's own page answers "in what order". */
+  collectionIds: [] as string[],
 };
 
 export type ModelProfileFormState = typeof EMPTY_MODEL_PROFILE_FORM;
@@ -56,7 +64,19 @@ export function modelProfileFormCanSave(form: ModelProfileFormState): boolean {
  * `aws_credential`. On an update, blank credential fields simply aren't
  * sent, so the stored key is kept.
  */
-export function composeModelProfileBody(form: ModelProfileFormState): ModelProfileCreate {
+export function composeModelProfileBody(
+  form: ModelProfileFormState,
+  /**
+   * Whether this form manages collection membership.
+   *
+   * Defaults to **false**, and that default is the point: on an update the
+   * server reads an absent `collection_ids` as "leave membership alone" and a
+   * present one as the complete set — so a form that cannot edit collections
+   * sending its empty default would silently drop the profile out of every
+   * collection it is in. Only the two surfaces that render the picker say true.
+   */
+  { collections = false }: { collections?: boolean } = {},
+): ModelProfileCreate {
   const isBedrock = form.provider === 'bedrock';
   const awsCredential =
     isBedrock && form.awsAccessKeyId.trim()
@@ -79,6 +99,7 @@ export function composeModelProfileBody(form: ModelProfileFormState): ModelProfi
       : form.baseUrl.trim()
         ? { base_url: form.baseUrl.trim() }
         : {},
+    ...(collections ? { collection_ids: form.collectionIds } : {}),
     ...(awsCredential
       ? { aws_credential: awsCredential }
       : form.apiKey.trim()
@@ -102,7 +123,90 @@ export function modelProfileFormFromProfile(profile: ModelProfile): ModelProfile
     awsAccessKeyId: '',
     awsSecretAccessKey: '',
     awsSessionToken: '',
+    collectionIds: profile.collection_ids ?? [],
   };
+}
+
+/**
+ * Which collections this model belongs to, as toggles.
+ *
+ * **Membership here; order on the collection's page.** A scoped reversal of
+ * "one editable home per control": membership is a flat set, and asking "which
+ * collections is this model in" from the model is the natural question — but
+ * *position* decides which model a collection tries first (D2), and a form that
+ * could set it from two places would let saving a model silently re-point every
+ * agent routing through that collection. So joining always appends to the tail,
+ * and the hint says where the order lives.
+ *
+ * Filtered to the form's modality, because the server refuses the mismatch
+ * (422 `modality_mismatch`) — offering a collection that cannot accept this
+ * model would be an option whose only outcome is an error.
+ */
+function CollectionChips({
+  formId,
+  modality,
+  selected,
+  onToggle,
+}: {
+  formId: string;
+  modality: string;
+  selected: string[];
+  onToggle: (id: string) => void;
+}) {
+  const collections = useQuery({
+    queryKey: ['model-collections'],
+    queryFn: listModelCollections,
+  });
+  const eligible = (collections.data?.items ?? []).filter(
+    (collection) => collection.modality === modality,
+  );
+
+  return (
+    <Field
+      htmlFor={`${formId}-collections`}
+      label="Collections"
+      className="sm:col-span-2"
+      hint="Order — and which model a collection tries first — is set on the collection."
+    >
+      {eligible.length === 0 ? (
+        <p className="text-sm text-ink-3">
+          {collections.isLoading ? (
+            'Loading…'
+          ) : (
+            <>
+              No collections take {MODALITY_LABEL[modality as Modality] ?? modality} models yet.{' '}
+              <Link to="/model-collections" className="font-semibold text-brand hover:underline">
+                Make one →
+              </Link>
+            </>
+          )}
+        </p>
+      ) : (
+        <div id={`${formId}-collections`} role="group" aria-label="Collections" className="flex flex-wrap gap-1.5">
+          {eligible.map((collection) => {
+            const on = selected.includes(collection.id);
+            return (
+              <button
+                key={collection.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => onToggle(collection.id)}
+                className={cn(
+                  'rounded-full border px-3 py-1 text-sm transition-[border-color,background-color]',
+                  'focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_var(--brand-ring)]',
+                  on
+                    ? 'border-brand bg-brand-soft font-semibold text-brand-ink'
+                    : 'border-line-2 bg-surface text-ink-2 hover:border-line-strong hover:bg-nested',
+                )}
+              >
+                {collection.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </Field>
+  );
 }
 
 export function ModelProfileFields({
@@ -112,6 +216,7 @@ export function ModelProfileFields({
   onSubmit,
   error,
   editingName,
+  showCollections = false,
 }: {
   formId: string;
   form: ModelProfileFormState;
@@ -122,6 +227,10 @@ export function ModelProfileFields({
    *  the saved key" note `ModelsPage` shows today. `NewModelProfileDrawer`
    *  never sets this. */
   editingName?: string;
+  /** Off in the ≤3-field create drawer, which is deliberately the shortest path
+   *  to a working model — it tells you afterwards that the model is in no
+   *  collection, rather than asking a question you have no context for yet. */
+  showCollections?: boolean;
 }) {
   const provider = providerFor(form.provider);
   const isBedrock = form.provider === 'bedrock';
@@ -203,6 +312,21 @@ export function ModelProfileFields({
             </SelectContent>
           </Select>
         </Field>
+        {showCollections && (
+          <CollectionChips
+            formId={formId}
+            modality={form.modality}
+            selected={form.collectionIds}
+            onToggle={(id) =>
+              onChange({
+                ...form,
+                collectionIds: form.collectionIds.includes(id)
+                  ? form.collectionIds.filter((entry) => entry !== id)
+                  : [...form.collectionIds, id],
+              })
+            }
+          />
+        )}
         {provider?.needsKey ? (
           <Field htmlFor={`${formId}-key`} label="API key">
             {(field) => (

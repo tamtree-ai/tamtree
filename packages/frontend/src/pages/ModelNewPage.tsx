@@ -50,7 +50,7 @@ export function ModelNewPage() {
   const [form, setForm] = useState(EMPTY_MODEL_PROFILE_FORM);
 
   const create = useMutation({
-    mutationFn: () => createModelProfile(composeModelProfileBody(form)),
+    mutationFn: () => createModelProfile(composeModelProfileBody(form, { collections: true })),
     onSuccess: (profile: ModelProfile) => {
       /* Both keys, deliberately. The agent page's model Select and
          `useAttachmentCatalogs` read profiles under `['models']`; this page's
@@ -115,6 +115,7 @@ export function ModelNewPage() {
                   form={form}
                   onChange={setForm}
                   onSubmit={() => create.mutate()}
+                  showCollections
                   error={
                     create.isError
                       ? create.error instanceof Error

@@ -863,3 +863,182 @@ async def test_only_a_chat_model_can_be_the_workspace_default(
     assert (
         await client.put(f"/api/models/{chatty['id']}", json={"is_default": True}, headers=CSRF)
     ).status_code == 200
+
+
+async def _collection(
+    client: httpx.AsyncClient, name: str, modality: str = "chat"
+) -> dict[str, Any]:
+    response = await client.post(
+        "/api/model-collections", json={"name": name, "modality": modality}, headers=CSRF
+    )
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+async def _members(client: httpx.AsyncClient, collection_id: str) -> list[str]:
+    """The collection's members as profile names, in `position` order — which is
+    the thing the ordering rules below are actually about."""
+    response = await client.get("/api/model-collections")
+    assert response.status_code == 200, response.text
+    for collection in response.json()["items"]:
+        if collection["id"] == collection_id:
+            return [member["name"] for member in collection["members"]]
+    raise AssertionError(f"collection {collection_id} not found")
+
+
+async def test_a_profile_reports_and_edits_its_collections(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Membership is writable from the model form; **order is not**. The model
+    form asks "which collections is this in", the collection page asks "in what
+    order" — two homes for membership, one home for the default (D2)."""
+    client, _ = api
+    fast = await _collection(client, "Fast")
+    deep = await _collection(client, "Deep")
+
+    joined = await _create(client, "haiku", collection_ids=[fast["id"]])
+    assert joined["collection_ids"] == [fast["id"]]
+    # And it reads back on the list, not only on the create response.
+    listed = (await client.get("/api/models")).json()["items"]
+    assert next(p for p in listed if p["name"] == "haiku")["collection_ids"] == [fast["id"]]
+
+    moved = await client.put(
+        f"/api/models/{joined['id']}", json={"collection_ids": [deep["id"]]}, headers=CSRF
+    )
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["collection_ids"] == [deep["id"]]
+    assert await _members(client, fast["id"]) == []
+
+
+async def test_joining_a_collection_appends_rather_than_taking_the_default(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Position 0 is the collection's default and a decision made on the
+    collection's own page. A model joining from the model form must land at the
+    tail — otherwise creating a profile silently re-points every agent routing
+    through that collection."""
+    client, _ = api
+    fast = await _collection(client, "Fast")
+    first = await _create(client, "first", collection_ids=[fast["id"]])
+    await _create(client, "second", collection_ids=[fast["id"]])
+
+    assert await _members(client, fast["id"]) == ["first", "second"]
+
+    # An unrelated edit to the head must not disturb the order either.
+    await client.put(f"/api/models/{first['id']}", json={"model": "gpt-other"}, headers=CSRF)
+    assert await _members(client, fast["id"]) == ["first", "second"]
+
+
+async def test_leaving_a_collection_closes_the_gap_it_left(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Positions stay dense, head included. Every "the collection's default"
+    lookup keys off position 0, so a hole there is a collection that resolves to
+    nothing while still listing members."""
+    client, _ = api
+    fast = await _collection(client, "Fast")
+    head = await _create(client, "head", collection_ids=[fast["id"]])
+    await _create(client, "middle", collection_ids=[fast["id"]])
+    await _create(client, "tail", collection_ids=[fast["id"]])
+
+    dropped = await client.put(
+        f"/api/models/{head['id']}", json={"collection_ids": []}, headers=CSRF
+    )
+    assert dropped.status_code == 200, dropped.text
+    assert await _members(client, fast["id"]) == ["middle", "tail"]
+
+    # The survivor really is at position 0, not merely first in the list.
+    collections = (await client.get("/api/model-collections")).json()["items"]
+    members = next(c for c in collections if c["id"] == fast["id"])["members"]
+    assert [m["position"] for m in members] == [0, 1]
+
+
+async def test_a_profile_cannot_join_a_collection_of_another_kind(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """The same rule `set_members` enforces from the other side. Without it a
+    chat model lands in the Embedding collection and reproduces the exact bug
+    model collections exist to fix."""
+    client, _ = api
+    vectors = await _collection(client, "Vectors", modality="embedding")
+
+    refused = await client.post(
+        "/api/models",
+        json={
+            "name": "chatty",
+            "provider": "openai",
+            "model": "gpt-test",
+            "collection_ids": [vectors["id"]],
+        },
+        headers=CSRF,
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "modality_mismatch"
+
+    embedder = await _create(client, "embedder", modality="embedding")
+    joined = await client.put(
+        f"/api/models/{embedder['id']}", json={"collection_ids": [vectors["id"]]}, headers=CSRF
+    )
+    assert joined.status_code == 200, joined.text
+
+
+async def test_relabelling_a_profile_still_in_a_collection_is_refused(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """The case a guard reading only the submitted body would wave through: no
+    `collection_ids` in the request, so nothing looks like a membership change —
+    but flipping `modality` would leave a chat collection holding an embedding
+    model."""
+    client, _ = api
+    fast = await _collection(client, "Fast")
+    profile = await _create(client, "haiku", collection_ids=[fast["id"]])
+
+    refused = await client.put(
+        f"/api/models/{profile['id']}", json={"modality": "embedding"}, headers=CSRF
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["error"]["code"] == "modality_mismatch"
+
+    # Saying where it should go instead is the way through.
+    vectors = await _collection(client, "Vectors", modality="embedding")
+    moved = await client.put(
+        f"/api/models/{profile['id']}",
+        json={"modality": "embedding", "collection_ids": [vectors["id"]]},
+        headers=CSRF,
+    )
+    assert moved.status_code == 200, moved.text
+    assert await _members(client, fast["id"]) == []
+
+
+async def test_omitting_collection_ids_leaves_membership_alone(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """Absent means "don't touch", not "clear" — otherwise every rename posted
+    by a form that predates this field would empty the profile's collections."""
+    client, _ = api
+    fast = await _collection(client, "Fast")
+    profile = await _create(client, "haiku", collection_ids=[fast["id"]])
+
+    renamed = await client.put(
+        f"/api/models/{profile['id']}", json={"name": "haiku-2"}, headers=CSRF
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["collection_ids"] == [fast["id"]]
+
+
+async def test_an_unknown_collection_is_a_404_not_a_silent_drop(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    refused = await client.post(
+        "/api/models",
+        json={
+            "name": "chatty",
+            "provider": "openai",
+            "model": "gpt-test",
+            "collection_ids": [str(uuid.uuid4())],
+        },
+        headers=CSRF,
+    )
+    assert refused.status_code == 404, refused.text

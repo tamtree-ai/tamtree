@@ -68,6 +68,7 @@ import {
   type StudioFlow,
   type TriggerHealth,
 } from '../lib/flows';
+import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
@@ -3241,9 +3242,14 @@ function FlowCanvasInner({
         .get(id)
         ?.[side].find((port) => port.name === handleName(handle, side === 'inputs' ? 'in-' : 'out-'))
         ?.type;
+    /* Which connections land on the same input as another. An edge cannot see
+       its siblings, and where it bends and where its chip sits both depend on
+       them — see `edge-lanes.ts`. */
+    const lanes = convergeLanes(edges);
     const decorated = edges.map((edge) => {
       const { state: runState, count } = runGraphState.edges[edge.id] ?? { state: 'idle' as const };
       const portLabel = edgePortLabel(edge.sourceHandle);
+      const lane = lanes.get(edge.id);
       /* Whether a step can be spliced in here. Decided from the *port types*
          at both ends, so an Agent's `ai_model` attachment never offers one —
          there is no "between" in a 1:1 reference. Frozen with the rest of the
@@ -3262,6 +3268,7 @@ function FlowCanvasInner({
             insertable?: boolean;
             count?: number;
             proposed?: string;
+            lane?: { index: number; count: number };
           }
         | undefined;
       /* B1: what a pending proposal would do to this connection, marked on the
@@ -3273,13 +3280,15 @@ function FlowCanvasInner({
         data?.portLabel === portLabel &&
         data?.insertable === insertable &&
         data?.count === count &&
-        data?.proposed === proposed
+        data?.proposed === proposed &&
+        data?.lane?.index === lane?.index &&
+        data?.lane?.count === lane?.count
       ) {
         return edge;
       }
       return {
         ...edge,
-        data: { ...edge.data, runState, portLabel, insertable, count, proposed },
+        data: { ...edge.data, runState, portLabel, insertable, count, proposed, lane },
       };
     });
     return [...decorated, ...ghostGraph.edges, ...memberGraph.edges, ...subflowGraph.edges];

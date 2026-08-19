@@ -464,6 +464,9 @@ export interface EditorSidePanelProps {
   onNoteCommit?: () => void;
   /** The selected step's state in the current run, for the inspector header. */
   selectedRunState?: NodeRunState;
+  /** P0.3: whether the run `selectedRunState` came from has finished. Undefined
+   *  when no run is in view, which is what the chip reads as "not run yet". */
+  selectedRunFinished?: boolean;
   onDuplicateNode?: () => void;
   onDeleteNode?: () => void;
   /** T1.3: rename the selected step. Undefined when there is nothing selected
@@ -955,6 +958,7 @@ export function EditorSidePanel({
   onNoteInput,
   onNoteCommit,
   selectedRunState,
+  selectedRunFinished,
   onDuplicateNode,
   onDeleteNode,
   onRenameNode,
@@ -1026,6 +1030,7 @@ export function EditorSidePanel({
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
       runState={selectedRunState}
+      runFinished={selectedRunFinished}
       onDuplicate={onDuplicateNode}
       onDelete={onDeleteNode}
       onRename={onRenameNode}
@@ -4917,6 +4922,9 @@ function FlowCanvasInner({
         onNoteInput={onNoteInput}
         onNoteCommit={onNoteCommit}
         selectedRunState={selectedId ? live?.nodes[selectedId] : undefined}
+        /* P0.3: `undefined` while no run is in view — the chip's "not run yet".
+           Once one is, §6.2's terminal statuses are the ones that mean over. */
+        selectedRunFinished={live ? !isRunInFlight(live.status) : undefined}
         onDuplicateNode={selectedId ? onDuplicateNode : undefined}
         onDeleteNode={selectedId ? onDeleteNode : undefined}
         onRenameNode={selectedId ? onRenameNode : undefined}

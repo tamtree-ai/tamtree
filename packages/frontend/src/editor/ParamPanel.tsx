@@ -1119,6 +1119,10 @@ export interface ParamPanelProps {
   /** This step's state in the last/current run, for the header's summary line.
    *  Undefined when the step has never run. */
   runState?: NodeRunState;
+  /** P0.3: whether the run `runState` describes has finished. Handed to the
+   *  header's status chip so an unreached step reads *Queued* mid-run and
+   *  *Didn't run* afterwards. Omitted when no run is in view at all. */
+  runFinished?: boolean;
   /** Duplicate / delete this step. Rendered in the header's ⋯ menu. */
   onDuplicate?: () => void;
   onDelete?: () => void;
@@ -1192,6 +1196,7 @@ export function ParamPanel({
   onNoteInput,
   onNoteCommit,
   runState,
+  runFinished,
   onDuplicate,
   onDelete,
   onRename,
@@ -1585,6 +1590,7 @@ export function ParamPanel({
         instanceId={instance.id}
         nodeIds={nodeIds}
         runState={runState}
+        runFinished={runFinished}
         onRename={onRename}
         onClose={onClose}
         nav={

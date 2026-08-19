@@ -35,9 +35,10 @@
  * row to announce, and the keyboard already has `→`/`←` for the same job.
  */
 
-import { ChevronDown } from 'lucide-react';
-import { useCallback, useEffect, useRef } from 'react';
+import { ChevronDown, Search } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
+import { Input } from '../../ui';
 import { cn } from '../../../lib/utils';
 import { RUN_STATUS_ICON } from '../RunStatusBadge';
 import {
@@ -74,6 +75,21 @@ export interface RunTreeProps {
   onErrorsOnlyChange: (value: boolean) => void;
   onToggleAll: () => void;
   allCollapsed: boolean;
+  /**
+   * §4.9 — give the tree a search box.
+   *
+   * Opt-in for the same reason `subtitles` is, and it is the same caller who
+   * says yes: the toolbar is one 26px strip, and a box wide enough to type a
+   * step id into leaves the 366px drawer no room for the filter and the
+   * collapse control beside it. `/runs/:id` gives the tree 38% of a page column
+   * and has the row to spare. The drawer opts in by passing three props if a
+   * long run in a dock ever proves the harder case.
+   */
+  searchable?: boolean;
+  /** What is in that box. Owned by the caller, because the rows it filters are
+   *  built there — see `useRunTree`. */
+  query?: string;
+  onQueryChange?: (value: string) => void;
   runFinished: boolean;
   /** D4: the step an approval gate has this run parked on. Its row says it is
    *  waiting rather than running, which is what the engine's own row cannot. */
@@ -130,6 +146,9 @@ export function RunTree({
   onErrorsOnlyChange,
   onToggleAll,
   allCollapsed,
+  searchable = false,
+  query = '',
+  onQueryChange,
   runFinished,
   waitingStepId = null,
   runStatus,
@@ -137,6 +156,22 @@ export function RunTree({
   subtitles = false,
 }: RunTreeProps) {
   const scroller = useRef<HTMLDivElement>(null);
+
+  /*
+   * Which row carries the tree's single tab stop.
+   *
+   * Normally the focused one — but a filter can hide it, and **search hides it
+   * almost every time**: the first keystroke narrows the tree to rows that are
+   * usually not the row the pane is answering about. With `tabIndex` keyed on
+   * focus alone, every row was then `-1` and the tree fell out of the tab order
+   * entirely, leaving a keyboard reader with a search box and no way into the
+   * results. The first drawn row takes the stop instead — the same fallback a
+   * roving-tabindex widget makes when nothing is selected yet.
+   */
+  const tabStop = useMemo(() => {
+    const index = rows.findIndex((row) => row.kind === 'node' && row.node.id === focusedId);
+    return index === -1 ? 0 : index;
+  }, [rows, focusedId]);
 
   /* The focused row is scrolled back into view when it changes from *outside*
      the tree — a canvas click, or auto-expand landing on a failure six rows
@@ -200,6 +235,28 @@ export function RunTree({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-col">
+      {searchable && (
+        /* Its own row, above the filters rather than beside them. A search box
+           sharing a 26px strip with two buttons is a search box you cannot read
+           what you typed into — and this is the control a forty-step run is
+           navigated with, so it gets the width. */
+        <div className="shrink-0 border-b border-line px-2.5 py-1.5">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3"
+              aria-hidden
+            />
+            <Input
+              type="search"
+              value={query}
+              onChange={(event) => onQueryChange?.(event.target.value)}
+              placeholder="Find a step…"
+              aria-label="Find a step"
+              className="h-7 py-0 pl-7 text-sm"
+            />
+          </div>
+        </div>
+      )}
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-2.5 py-1">
         <span className="text-xs font-bold tracking-[0.05em] text-ink-3 uppercase">
           Execution tree
@@ -207,7 +264,14 @@ export function RunTree({
         <div className="ml-auto flex items-center gap-0.5">
           {/* In the toolbar, not behind an overflow menu: on a failed run this
               is the first thing anyone reaches for, and a filter you have to
-              find is a filter nobody uses. */}
+              find is a filter nobody uses.
+
+              **Problems only**, not *Errors only* (§4.9). The same plain
+              vocabulary D-V1 settled for the status words: this filter keeps
+              every branch a *reader* would call a problem, and "error" is the
+              engine's word for it. Renamed on both surfaces at once, because a
+              filter called one thing in the drawer and another on the page is
+              the split D-V1 exists to end. */}
           <button
             type="button"
             aria-pressed={errorsOnly}
@@ -219,7 +283,7 @@ export function RunTree({
                 : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
             )}
           >
-            Errors only
+            Problems only
           </button>
           <button
             type="button"
@@ -251,9 +315,23 @@ export function RunTree({
         aria-label="Execution tree"
         className="min-h-0 flex-1 overflow-auto py-1"
       >
-        {rows.length === 0 && (
+        {/*
+          * **One row is the empty state here, not zero rows.** `visibleRows`
+          * always draws the run root — a filter that can blank the tree
+          * entirely reads as a broken tree — so `rows.length === 0` happens
+          * only where there is no tree at all. Testing for it was the whole
+          * condition until a browser showed what that means: turn on
+          * *Problems only* over a run that failed nowhere and the five steps
+          * vanish under a root row, with nothing on screen saying why. Both
+          * sentences below were unreachable code.
+          */}
+        {rows.length <= 1 && (
           <p className="px-3 py-2 text-sm text-ink-3">
-            {errorsOnly ? 'Nothing failed in this run.' : 'No steps have been recorded yet.'}
+            {query.trim()
+              ? `No step matches “${query.trim()}”.`
+              : errorsOnly
+                ? 'Nothing failed in this run.'
+                : 'No steps have been recorded yet.'}
           </p>
         )}
         {rows.map((row, index) =>
@@ -264,7 +342,7 @@ export function RunTree({
               role="treeitem"
               aria-level={row.level + 1}
               aria-label={`Show more — ${row.shown} of ${row.total} shown`}
-              tabIndex={-1}
+              tabIndex={index === tabStop ? 0 : -1}
               onClick={() => onShowMore(row.parent)}
               onKeyDown={(event) => onKeyDown(event, row, index)}
               style={{ paddingLeft: GUTTER_PX + row.level * INDENT_PX }}
@@ -281,6 +359,7 @@ export function RunTree({
               row={row}
               index={index}
               focused={row.node.id === focusedId}
+              tabStop={index === tabStop}
               runFinished={runFinished}
               waitingStepId={waitingStepId}
               runStatus={runStatus}
@@ -301,6 +380,9 @@ interface TreeRowProps {
   row: Extract<VisibleRow, { kind: 'node' }>;
   index: number;
   focused: boolean;
+  /** This row holds the tree's one tab stop — see `tabStop` above. Separate
+   *  from `focused`, because a filter can hide the focused row. */
+  tabStop: boolean;
   runFinished: boolean;
   waitingStepId: string | null;
   runStatus?: RunOverallStatus;
@@ -315,6 +397,7 @@ function TreeRow({
   row,
   index,
   focused,
+  tabStop,
   runFinished,
   waitingStepId,
   runStatus,
@@ -346,7 +429,7 @@ function TreeRow({
       /* Roving tabindex: one tab stop for the whole tree, and the arrows move
          inside it. A tree where every row is a tab stop is a tree nobody tabs
          past. */
-      tabIndex={focused ? 0 : -1}
+      tabIndex={tabStop ? 0 : -1}
       /* The technical id rides along rather than being replaced by the human
          name (§4.3): it is what a person greps a log for, and once the row
          prints `Fetch orders` the tree is the only place it was. */

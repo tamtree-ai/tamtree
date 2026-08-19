@@ -141,6 +141,16 @@ export interface RunDetailProps {
    * end. When Bucket 3 gives the editor those actions, it fills the same slot.
    */
   slot?: React.ReactNode;
+  /**
+   * §4.10 — return to the step list. Set only by a caller whose two panes take
+   * turns; the drawer shows both at once and passes nothing, which is what
+   * keeps a back arrow off a header that never left anything behind.
+   */
+  onBack?: () => void;
+  /** How the caller hides that arrow once the list is on screen again. The
+   *  threshold is the workspace's (`workspace-layout.ts`) and the pane has no
+   *  business knowing it, so it arrives as a class. */
+  backClassName?: string;
 }
 
 export function RunDetail({
@@ -159,6 +169,8 @@ export function RunDetail({
   onPin,
   onUnpin,
   slot,
+  onBack,
+  backClassName,
 }: RunDetailProps) {
   const isRoot = node.kind === 'run';
   /* §4.7's walk, and §5's blast radius, are the same question asked twice —
@@ -226,6 +238,8 @@ export function RunDetail({
           context={context}
           manifestOf={manifestOf}
           onSelect={onSelect}
+          onBack={onBack}
+          backClassName={backClassName}
         />
       )}
       <div className="flex shrink-0 items-center gap-2 overflow-hidden px-3 py-2 text-sm text-ink-2">
@@ -351,12 +365,16 @@ function DetailHeader({
   context,
   manifestOf,
   onSelect,
+  onBack,
+  backClassName,
 }: {
   node: RunNode;
   nav: Siblings | null;
   context: DetailContext;
   manifestOf?: ManifestLookup;
   onSelect?: (node: RunNode) => void;
+  onBack?: () => void;
+  backClassName?: string;
 }) {
   const isRoot = node.kind === 'run';
   /* The run root's own `status` is the tree's rollup of its rows, which is not
@@ -375,6 +393,22 @@ function DetailHeader({
   return (
     <div className="shrink-0 border-b border-line px-3 py-2.5">
       <div className="flex items-center gap-2.5">
+        {onBack && (
+          /* First in the row, where a back arrow is on every phone screen
+             anyone has used — and before the tile, so it is not read as
+             something to do with the step's type. */
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Back to all steps"
+            className={cn(
+              'grid h-7 w-7 shrink-0 place-items-center rounded-btn text-ink-2 hover:bg-surface-2 hover:text-ink',
+              backClassName,
+            )}
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden />
+          </button>
+        )}
         <RunNodeTile node={node} manifestOf={manifestOf} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-base font-[650] leading-tight text-ink">

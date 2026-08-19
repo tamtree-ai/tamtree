@@ -33,6 +33,8 @@ function controller(overrides: Partial<RunTreeController> = {}): RunTreeControll
     showMore: vi.fn(),
     errorsOnly: false,
     setErrorsOnly: vi.fn(),
+    query: '',
+    setQuery: vi.fn(),
     toggleAll: vi.fn(),
     allCollapsed: false,
     view: 'output',

@@ -125,9 +125,9 @@ describe('RunTree', () => {
     expect(props.onSelect).not.toHaveBeenCalled();
   });
 
-  it('offers Errors only in the toolbar rather than an overflow menu', () => {
+  it('offers Problems only in the toolbar rather than an overflow menu', () => {
     const { props } = mount({ errorsOnly: true });
-    const filter = screen.getByRole('button', { name: 'Errors only' });
+    const filter = screen.getByRole('button', { name: 'Problems only' });
     expect(filter).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(filter);
     expect(props.onErrorsOnlyChange).toHaveBeenCalledWith(false);
@@ -256,5 +256,75 @@ describe('RunTree — the run root says what the run did', () => {
     const rows = screen.getAllByRole('treeitem');
     expect(rows[1]).toHaveAttribute('data-status', 'succeeded');
     expect(rows[2]).toHaveAttribute('data-status', 'failed');
+  });
+});
+
+describe('RunTree — finding things in a long run (§4.9)', () => {
+  it('draws the search box only where the caller has room for it', () => {
+    mount();
+    expect(screen.queryByRole('searchbox', { name: 'Find a step' })).toBeNull();
+    mount({ searchable: true });
+    expect(screen.getByRole('searchbox', { name: 'Find a step' })).toBeInTheDocument();
+  });
+
+  it('reports every keystroke to the caller, which owns the rows', () => {
+    const onQueryChange = vi.fn();
+    mount({ searchable: true, onQueryChange });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Find a step' }), {
+      target: { value: 'enr' },
+    });
+    expect(onQueryChange).toHaveBeenCalledWith('enr');
+  });
+
+  it('says what found nothing — under the root row, which never goes away', () => {
+    /* The browser's finding: `visibleRows` always draws the run root, so a
+       filter matching nothing leaves **one** row, never zero. Keyed on zero,
+       both of these sentences were unreachable — *Problems only* over a run
+       that failed nowhere emptied the tree in silence. Built from the real
+       walk rather than a hand-made `rows: []`, so the test cannot pass over a
+       state the app never reaches. */
+    mount({
+      searchable: true,
+      query: 'nothing',
+      rows: visibleRows(TREE, { overrides: {}, query: 'nothing' }),
+    });
+    expect(screen.getByText('No step matches “nothing”.')).toBeInTheDocument();
+
+    const noFailures: RunNode = node('', {
+      kind: 'run',
+      label: 'Run #a1',
+      children: [node('fetch')],
+    });
+    mount({ errorsOnly: true, rows: visibleRows(noFailures, { overrides: {}, errorsOnly: true }) });
+    expect(screen.getByText('Nothing failed in this run.')).toBeInTheDocument();
+  });
+
+  it('keeps a tab stop when a filter hides the focused row', () => {
+    // The bug this is here for: `tabIndex` keyed on focus alone put every row
+    // at -1 the moment a search narrowed the tree past the focused one, and
+    // the tree left the tab order with the results still on screen.
+    mount({
+      searchable: true,
+      query: 'format',
+      focusedId: 'fetch',
+      rows: visibleRows(TREE, { overrides: {}, query: 'format' }),
+    });
+    const rows = screen.getAllByRole('treeitem');
+    expect(rows.filter((row) => row.getAttribute('tabindex') === '0')).toHaveLength(1);
+    expect(rows[0]).toHaveAttribute('tabindex', '0');
+  });
+
+  it('still gives the tab stop to the focused row when it survives the filter', () => {
+    mount({
+      searchable: true,
+      query: 'format',
+      focusedId: 'enrich.format',
+      rows: visibleRows(TREE, { overrides: {}, query: 'format' }),
+    });
+    const stops = screen
+      .getAllByRole('treeitem')
+      .filter((row) => row.getAttribute('tabindex') === '0');
+    expect(stops).toHaveLength(1);
+    expect(within(stops[0]).getByText('enrich.format')).toBeInTheDocument();
   });
 });

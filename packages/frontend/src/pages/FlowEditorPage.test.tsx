@@ -158,7 +158,15 @@ function stubApi(
           id: pinned[1],
           flow_id: pinned[1] === 'run-elsewhere' ? 'flow-99' : current.id,
           flow_version: 0,
-          status: 'succeeded',
+          /* Bucket 1 A7: a run this session did not start can be pinned in any
+             state, and the editor's Stop has to reach the ones still going.
+             `run-live-*` is one a schedule or a teammate started; `run-parked-*`
+             is one sitting on an approval gate. */
+          status: pinned[1].startsWith('run-live')
+            ? 'running'
+            : pinned[1].startsWith('run-parked')
+              ? 'awaiting_human'
+              : 'succeeded',
           trigger_type: 'manual',
           error: null,
           created_at: '2026-07-18T00:00:00Z',
@@ -508,6 +516,67 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
       ),
     );
     expect(search()).toBe('?run=run-from-a-link');
+  });
+});
+
+/* A7 (Bucket 1) — Stop reaches any pinned run, not only the one this session
+   started. `cancelRun` is at the `_EDITOR` rung like everything else here, so
+   there was never a permissions reason for the gap; the button was simply
+   wired to `progress.runId`. */
+describe('FlowEditorPage stopping a pinned run', () => {
+  function renderAt(entry: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  /** The cancel POST the page fired, if any. */
+  const cancelled = () =>
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([input, init]) =>
+        (init as RequestInit | undefined)?.method === 'POST' &&
+        String(input).includes('/cancel'),
+    );
+
+  it('offers Stop for a run someone else started, and confirms before firing', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-live-1');
+
+    const stop = await screen.findByRole('button', { name: 'Stop' });
+    fireEvent.click(stop);
+
+    // D6: a bare click is defensible for the run you started ten seconds ago
+    // and is not for a schedule's.
+    expect(await screen.findByText('Stop this run?')).toBeTruthy();
+    expect(cancelled()).toBeUndefined();
+
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop' }));
+    await waitFor(() => expect(cancelled()).toBeTruthy());
+    expect(String(cancelled()![0])).toContain('/api/runs/run-live-1/cancel');
+  });
+
+  it('offers Stop for a run parked on a gate', async () => {
+    // `awaiting_human` is in flight, not terminal — the run has stopped and is
+    // waiting, and stopping it for good is a thing a person may well want.
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-parked-1');
+    expect(await screen.findByRole('button', { name: 'Stop' })).toBeTruthy();
+  });
+
+  it('offers no Stop for a run that has already finished', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-done-1');
+    await screen.findByRole('button', { name: /^Run$/ });
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 });
 

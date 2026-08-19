@@ -29,6 +29,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import {
   Button,
+  ConfirmDialog,
   Menu,
   MenuContent,
   MenuItem,
@@ -66,7 +67,7 @@ import { RunChip } from '../editor/RunChip';
 import { runAffordance } from '../editor/run-affordance';
 import { TestInputDialog } from '../editor/TestInputDialog';
 import { parseTestInput, triggerInputSchema } from '../editor/test-input';
-import { useEditorRun } from '../editor/use-editor-run';
+import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
 import type {
   FlowDefinition,
   FlowSettings,
@@ -519,11 +520,29 @@ export function FlowEditorPage() {
      cancel used to be silent; it now says so, through the same refusal banner
      save and publish use. */
   const cancelTestRun = useMutation({
-    mutationFn: () => cancelRun(progress!.runId),
+    /* A7 (Bucket 1): the run id is a parameter, not a fixed target. Stop used
+       to be wired to `progress.runId` — this session's own run — so a run a
+       schedule or a teammate started could be pinned, watched and painted onto
+       the canvas with no way to stop it, though `POST /api/runs/{id}/cancel`
+       is at the `_EDITOR` rung like everything else the editor does. Passing
+       the id rather than widening what the mutation points at is what keeps
+       `onStopAndRun` aimed at the session run, which is the run its banner is
+       about. */
+    mutationFn: (runId: string) => cancelRun(runId),
     onSuccess: () => setRefusal(null),
     onError: setRefusal,
   });
-  const stopping = cancelTestRun.isPending || (cancelTestRun.isSuccess && progress?.status === 'running');
+  /* The acknowledgement outlives the request: a cancel returns long before the
+     worker winds the run down, and a button that flips back to "Stop" in that
+     gap reads as a dropped click. Keyed on the *pinned* run's status rather
+     than this session's, since that is now what the button may be stopping —
+     and on `isRunInFlight`, so a run that parks on a gate mid-cancel is still
+     counted as not yet stopped. */
+  const stoppableRunId = editorRun.runId ?? progress?.runId ?? null;
+  const stoppableStatus = editorRun.live?.status ?? pinnedRun.data?.status ?? null;
+  const stopping =
+    cancelTestRun.isPending || (cancelTestRun.isSuccess && isRunInFlight(stoppableStatus));
+  const [confirmingStop, setConfirmingStop] = useState(false);
 
   const flow = flowQuery.data;
 
@@ -734,12 +753,17 @@ export function FlowEditorPage() {
           triggerError={run.isError ? runTriggerErrorMessage(run.error) : null}
         />
       )}
-      {progress?.status === 'running' && (
+      {stoppableRunId && isRunInFlight(stoppableStatus) && (
         <Button
           variant="ghost"
           size="sm"
           disabled={stopping}
-          onClick={() => cancelTestRun.mutate()}
+          /* D6: confirmed, not fired on the click. A bare ghost button is
+             defensible for a run you started ten seconds ago and is not for
+             one a schedule or a teammate started — and this control now
+             reaches both. The copy is the run detail page's, which already
+             spells out the Temporal semantics. */
+          onClick={() => setConfirmingStop(true)}
         >
           {stopping ? 'Stopping…' : 'Stop'}
         </Button>
@@ -1018,7 +1042,7 @@ export function FlowEditorPage() {
           onStopAndRun={
             affordance.kind === 'test_run'
               ? (nodeId) =>
-                  cancelTestRun.mutateAsync().then(
+                  cancelTestRun.mutateAsync(progress!.runId).then(
                     () => run.mutate(nodeId),
                     // A refused cancel already surfaced through `setRefusal`;
                     // starting a second run on top of one we failed to stop
@@ -1126,6 +1150,23 @@ export function FlowEditorPage() {
             </Button>
           </>
         }
+      />
+      {/* A7/D6 — the same question `/runs/:id` asks, in the same words. The
+          editor's Stop now reaches runs this session did not start, and
+          cancelling someone else's run on a single unguarded click is not the
+          same act as cancelling the test run you fired ten seconds ago. */}
+      <ConfirmDialog
+        isOpen={confirmingStop}
+        title="Stop this run?"
+        description="Temporal cancels it where it stands. Steps that already finished keep their output; nothing after this point runs."
+        confirmLabel="Stop"
+        danger
+        isConfirming={cancelTestRun.isPending}
+        onClose={() => setConfirmingStop(false)}
+        onConfirm={() => {
+          setConfirmingStop(false);
+          if (stoppableRunId) cancelTestRun.mutate(stoppableRunId);
+        }}
       />
     </div>
   );

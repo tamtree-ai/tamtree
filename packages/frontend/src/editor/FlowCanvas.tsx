@@ -255,6 +255,11 @@ const FURNITURE_ROW_WIDTH_PX = 188;
  *  scale the strip's own tiles use for their internal `gap-1.5`. */
 const READTHROUGH_NEIGHBOUR_GAP_PX = 8;
 
+/** How often a pinned run's record is re-read while the run is still going.
+ *  Same 1 s `RunDetailPage` uses on the same `['run', id]` key — the two
+ *  surfaces read one run, so they should notice it finishing at one speed. */
+const PINNED_RUN_POLL_MS = 1000;
+
 function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): string {
   if (!handle) return 'main';
   return handle.startsWith(prefix) ? handle.slice(prefix.length) : handle;
@@ -1994,6 +1999,18 @@ function FlowCanvasInner({
     queryFn: () => getRun(pinnedRunId as string),
     enabled: Boolean(pinnedRunId),
     staleTime: 5 * 60_000,
+    /* Polls off its *own* status, not the live stream's. `useRunTree` polls on
+       `live` and the drawer's tree is right to — but a run pinned by `?run=` in
+       a tab that never streamed it has no `live` at all, and that is exactly the
+       cold-arrival case A2's banner exists for. Without this the record is
+       fetched once: answering the gate invalidates it, the refetch races
+       Temporal's resume and comes back still `awaiting_human`, and nothing ever
+       asks again — so the banner keeps posing a question the run answered
+       seconds ago. `POLL_MS` matches `RunDetailPage`, which has always polled
+       this same key this way; the interval stops itself the moment the record
+       goes terminal. */
+    refetchInterval: (query) =>
+      isRunInFlight(query.state.data?.status) ? PINNED_RUN_POLL_MS : false,
   });
   /* The live stream is ahead of any fetch, so it answers first where it
      applies; otherwise the record does. */

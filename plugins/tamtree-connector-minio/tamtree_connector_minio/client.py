@@ -67,8 +67,8 @@ def build_client(credential: dict[str, str], endpoint_url: str | None) -> Any:
     it means a future botocore default cannot quietly break every connector.
     The platform's own object store pins it the same way.
     """
-    import boto3
-    from botocore.config import Config
+    import boto3  # type: ignore[import-untyped]
+    from botocore.config import Config  # type: ignore[import-untyped]
 
     return boto3.client(
         "s3",

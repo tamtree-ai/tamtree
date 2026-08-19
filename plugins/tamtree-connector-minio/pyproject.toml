@@ -46,7 +46,7 @@ python_version = "3.12"
 # boto3 and botocore ship no stubs and no py.typed marker. The surface used here
 # is four calls (`client`, `get_paginator`, `get_object`, `head_bucket`), all
 # behind `client.py`, which is why every one of them is typed `Any` at that
-# boundary rather than leaking untyped values into the nodes.
-[[tool.mypy.overrides]]
-module = ["boto3.*", "botocore.*"]
-ignore_missing_imports = true
+# boundary rather than leaking untyped values into the nodes. The two imports
+# carry `# type: ignore[import-untyped]` inline instead of an override here, so
+# this plugin and the monorepo's aggregate mypy run agree — the same way
+# `packages/server/s3store.py` and `packages/nodes/connectors/launch.py` do it.

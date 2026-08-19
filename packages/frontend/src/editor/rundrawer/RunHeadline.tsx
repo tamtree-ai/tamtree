@@ -12,7 +12,7 @@
  */
 
 import { formatRelativeTime } from '../last-run';
-import { itemCount, runDurationLabel, statusWord, type RunOverallStatus } from './run-detail';
+import { itemCount, runDurationLabel, statusWord, type RunOverallStatus } from '../../components/runs/runtree/run-detail';
 import { cn } from '../../lib/utils';
 
 export interface RunHeadlineProps {

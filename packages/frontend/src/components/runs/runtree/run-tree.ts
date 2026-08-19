@@ -31,8 +31,8 @@
  * it is right is a unit test per rule.
  */
 
-import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP, type StepOut } from '../../lib/flows';
-import type { RunStatus } from '../types';
+import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP, type StepOut } from '../../../lib/flows';
+import type { RunStatus } from '../../../editor/types';
 
 /**
  * What a row *is*, which decides its badge and how its children read.

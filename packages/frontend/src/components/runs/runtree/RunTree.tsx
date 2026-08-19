@@ -1,5 +1,6 @@
 /**
- * A3 — the run, drawn as the tree it actually is.
+ * A3 — the run, drawn as the tree it actually is. Written for the drawer,
+ * shared with `/runs/:id` since V1.
  *
  * The flat step list this replaces did not so much hide a run's nesting as lie
  * about it: a sub-flow's twelve steps sat inline between the step that invoked
@@ -32,8 +33,8 @@
 import { AlertTriangle, Check, ChevronDown, Minus } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 
-import { cn } from '../../lib/utils';
-import type { RunStatus } from '../types';
+import { cn } from '../../../lib/utils';
+import type { RunStatus } from '../../../editor/types';
 import { clockTime, durationLabel, itemFlow, rowItemLabel, statusWord } from './run-detail';
 import type { RunNode } from './run-tree';
 import type { VisibleRow } from './tree-state';

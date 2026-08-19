@@ -1,5 +1,6 @@
 /**
- * A4 — the other half of the drawer: **one plain sentence, then the data.**
+ * A4 — the other half of the run workspace: **one plain sentence, then the
+ * data.** Written for the drawer, shared with `/runs/:id` since V1.
  *
  * The sentence is the design. `format produced 2 items in 7 ms` is a thing a
  * person reads once and understands; the same facts as three chips beside a
@@ -38,10 +39,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { getNodeOutput } from '../../lib/flows';
-import { parseStepFailure } from '../../lib/run-errors';
-import { cn } from '../../lib/utils';
-import type { Connection, PinnedItem } from '../types';
+import { getNodeOutput } from '../../../lib/flows';
+import { parseStepFailure } from '../../../lib/run-errors';
+import { cn } from '../../../lib/utils';
+import type { Connection, PinnedItem } from '../../../editor/types';
 import { ItemRecords } from './ItemRecords';
 import {
   DETAIL_VIEW_LABEL,
@@ -55,7 +56,7 @@ import {
   type DetailView,
   type ItemShape,
 } from './run-detail';
-import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../lib/flows';
+import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../../lib/flows';
 import type { RunNode } from './run-tree';
 
 export interface RunDetailProps {

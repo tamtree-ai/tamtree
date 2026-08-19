@@ -5,12 +5,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RunDetail, type RunDetailProps } from './RunDetail';
 import type { RunNode } from './run-tree';
 
-vi.mock('../../lib/flows', async () => {
-  const actual = await vi.importActual<typeof import('../../lib/flows')>('../../lib/flows');
+vi.mock('../../../lib/flows', async () => {
+  const actual = await vi.importActual<typeof import('../../../lib/flows')>('../../../lib/flows');
   return { ...actual, getNodeOutput: vi.fn() };
 });
 
-const { getNodeOutput } = await import('../../lib/flows');
+const { getNodeOutput } = await import('../../../lib/flows');
 
 function node(overrides: Partial<RunNode> = {}): RunNode {
   return {

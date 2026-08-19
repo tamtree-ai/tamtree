@@ -3,8 +3,8 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { RunBody, type RunBodyProps } from './RunBody';
-import type { RunNode } from './run-tree';
-import { visibleRows } from './tree-state';
+import type { RunNode } from '../../components/runs/runtree/run-tree';
+import { visibleRows } from '../../components/runs/runtree/tree-state';
 import type { RunTreeController } from './useRunTree';
 
 const ROOT: RunNode = {

@@ -31,7 +31,7 @@ import { getRunSteps, RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../lib/flo
 import type { RunProgress } from '../run';
 import { isRunInFlight } from '../use-editor-run';
 import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
-import type { DetailContext, DetailView } from './run-detail';
+import type { DetailContext, DetailView } from '../../components/runs/runtree/run-detail';
 import {
   ancestorIds,
   buildRunTree,
@@ -39,7 +39,7 @@ import {
   settleRunningRows,
   withSkippedSteps,
   type RunNode,
-} from './run-tree';
+} from '../../components/runs/runtree/run-tree';
 import {
   CHILD_PAGE,
   groupIds,
@@ -47,7 +47,7 @@ import {
   visibleRows,
   type ExpandOverrides,
   type VisibleRow,
-} from './tree-state';
+} from '../../components/runs/runtree/tree-state';
 
 /** How often a live run's step rows are re-read. The SSE stream already drives
  *  the tiles and the progress bar; what it cannot describe is the run's *shape*

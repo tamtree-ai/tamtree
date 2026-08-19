@@ -1,5 +1,8 @@
 /**
- * The words the run drawer says about one row, and the transcript behind them.
+ * The words a run surface says about one row, and the transcript behind them.
+ *
+ * Lives here rather than in `editor/rundrawer/` because it is no longer the
+ * drawer's alone: `/runs/:id` renders the same model at page density (V1).
  *
  * A4's rule is that the detail pane opens with **one plain sentence** and then
  * shows the data — `format produced 2 items in 7 ms`, not a status chip beside a
@@ -16,9 +19,9 @@
  * "the table" and "the JSON" as though they were two different answers.
  */
 
-import { formatDuration } from '../../lib/format';
-import { formatStepDuration } from '../last-run';
-import type { RunStatus } from '../types';
+import { formatDuration } from '../../../lib/format';
+import { formatStepDuration } from '../../../editor/last-run';
+import type { RunStatus } from '../../../editor/types';
 import type { RunNode } from './run-tree';
 
 /** Which of the detail pane's three views is showing. `output` is always the

@@ -507,6 +507,9 @@ class _FakeProbeResolver:
     ) -> dict[str, Any] | None:
         return None
 
+    async def resolve_builtin(self, workspace_id: str, builtin: str) -> dict[str, Any] | None:
+        return await self.resolve_profile(workspace_id, None)
+
     async def resolve_route(
         self,
         workspace_id: str,
@@ -811,3 +814,52 @@ async def test_base_url_validation_also_covers_an_update(
         f"/api/models/{profile['id']}", json={"params": {"base_url": "nope"}}, headers=CSRF
     )
     assert response.status_code == 422, response.text
+
+
+async def test_only_a_chat_model_can_be_the_workspace_default(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """The workspace default is what every caller falls back to when it names no
+    profile, and it carries no modality of its own — so an embedding profile
+    sitting there means embedding models answering chat calls and (the bug this
+    closes) chat models answering embedding ones. Blocked at all three doors:
+    create, flipping the flag, and relabelling a profile that already holds it.
+    """
+    client, _ = api
+
+    created = await client.post(
+        "/api/models",
+        json={
+            "name": "embed-default",
+            "provider": "openai",
+            "model": "text-embedding-3",
+            "modality": "embedding",
+            "is_default": True,
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 422, created.text
+    assert "chat model" in created.json()["error"]["message"]
+
+    # Flipping the flag on an existing non-chat profile.
+    embedder = await _create(client, "embedder", modality="embedding")
+    promoted = await client.put(
+        f"/api/models/{embedder['id']}", json={"is_default": True}, headers=CSRF
+    )
+    assert promoted.status_code == 422, promoted.text
+
+    # Relabelling the profile that already holds the flag — the case a guard
+    # reading only the submitted body would wave through.
+    chatty = await _create(client, "chatty", is_default=True)
+    relabelled = await client.put(
+        f"/api/models/{chatty['id']}", json={"modality": "embedding"}, headers=CSRF
+    )
+    assert relabelled.status_code == 422, relabelled.text
+
+    # And the legitimate moves still work.
+    assert (
+        await client.put(f"/api/models/{embedder['id']}", json={"modality": "rerank"}, headers=CSRF)
+    ).status_code == 200
+    assert (
+        await client.put(f"/api/models/{chatty['id']}", json={"is_default": True}, headers=CSRF)
+    ).status_code == 200

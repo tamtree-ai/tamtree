@@ -498,6 +498,16 @@ class ModelResolver(Protocol):
         fail over). Empty only when an explicit pin does not resolve."""
         ...
 
+    async def resolve_builtin(self, workspace_id: str, builtin: str) -> dict[str, Any] | None:
+        """The head of a predefined model collection (`composer` | `embedding`),
+        falling back to the workspace default; None when neither exists.
+
+        This is how a caller asks for a model *for a kind of work* rather than
+        by name. The workspace default carries no modality of its own, so every
+        non-chat caller that fell back to it could be handed a chat profile —
+        an embedding request answered by a model that cannot embed."""
+        ...
+
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         """P4.9: the `model_pricing` price-book row for a provider/model as
         `{"input_per_1k": Decimal, "output_per_1k": Decimal}` — None when the

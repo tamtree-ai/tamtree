@@ -320,6 +320,24 @@ async def _drop_credential(
         )
 
 
+def _guard_chat_only_default(is_default: bool, modality: str) -> None:
+    """Only a chat model may be the workspace default.
+
+    The default is what every caller falls back to when it names no profile, and
+    it carries no modality of its own — so an embedding profile sitting there
+    means an embedding model answering chat calls, and (before the Embedding
+    collection existed) a chat model answering embedding ones. Callers that want
+    a non-chat model reach for a collection now; this keeps the one shared
+    fallback in the one shape it can safely be."""
+    if is_default and modality != "chat":
+        raise ApiError(
+            422,
+            "validation_error",
+            "Only a chat model can be the workspace default."
+            " Put embedding and rerank models in a model collection instead.",
+        )
+
+
 async def _clear_default(conn: AsyncConnection, workspace_id: str) -> None:
     await conn.execute(
         text(
@@ -408,6 +426,7 @@ async def create_profile(
         )
     _reject_aws_params(body.params)
     _validate_base_url(body.params)
+    _guard_chat_only_default(body.is_default, body.modality)
     profile_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _check_name_free(conn, ctx.workspace_id, body.name)
@@ -459,6 +478,13 @@ async def update_profile(
     _validate_base_url(body.params)
     async with _tx(deps, ctx.workspace_id) as conn:
         current = await _fetch_profile(conn, ctx.workspace_id, profile_id)
+        # Effective, not submitted: a body that flips only `is_default` still has
+        # to be judged against the modality already stored, and one that flips
+        # only `modality` against the default flag already stored.
+        _guard_chat_only_default(
+            current.is_default if body.is_default is None else body.is_default,
+            str(current.modality) if body.modality is None else body.modality,
+        )
         name = body.name if body.name is not None else current.name
         if body.name is not None:
             await _check_name_free(conn, ctx.workspace_id, body.name, exclude_id=profile_id)

@@ -281,9 +281,17 @@ class ChunkWriter:
         """
         from tamtree_ai.embeddings import embed_texts
 
-        profile = await self._models.resolve_profile(workspace_id, embed_profile or None)
+        profile = (
+            await self._models.resolve_profile(workspace_id, embed_profile)
+            if embed_profile
+            else await self._models.resolve_builtin(workspace_id, "embedding")
+        )
         if profile is None:
-            raise RuntimeError(f"embedding profile {embed_profile!r} not found")
+            raise RuntimeError(
+                f"embedding profile {embed_profile!r} not found"
+                if embed_profile
+                else "no embedding model configured — add one to the Embedding collection"
+            )
         guard_embedding_drift(embed_model, profile)
 
         if report_stage is not None:

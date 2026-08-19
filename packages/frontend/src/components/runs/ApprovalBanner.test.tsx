@@ -1,0 +1,133 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { ApprovalBanner } from './ApprovalBanner';
+import type { PendingApproval } from '../../lib/run-approval';
+
+const RUN_ID = '01980000-0000-7000-8000-00000000000a';
+
+const PENDING: PendingApproval = {
+  nodeId: 'gate',
+  title: 'Refund 40?',
+  message: 'Refunds go out tonight.',
+  stepId: 'gate',
+  itemsCount: 3,
+};
+
+/** The decision POST, answered with a chosen status. */
+function stubDecision(status = 202) {
+  const fetchMock = vi.fn<(input: RequestInfo | URL, init?: RequestInit) => Promise<Response>>(
+    async () => {
+      const body =
+        status === 202
+          ? { run_id: RUN_ID }
+          : { error: { code: 'conflict', message: 'run is not waiting for anyone' } };
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    },
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+function mount(props: Partial<Parameters<typeof ApprovalBanner>[0]> = {}) {
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <ApprovalBanner
+        runId={RUN_ID}
+        pending={props.pending ?? PENDING}
+        onAnswered={props.onAnswered ?? (() => {})}
+        onFocusStep={props.onFocusStep}
+        dense={props.dense}
+      />
+    </QueryClientProvider>,
+  );
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('ApprovalBanner', () => {
+  it('shows what is being asked and sends the decision with its note', async () => {
+    const fetchMock = stubDecision();
+    const onAnswered = vi.fn();
+    mount({ onAnswered });
+
+    expect(screen.getByText('Refund 40?')).toBeTruthy();
+    expect(screen.getByText(/Refunds go out tonight\./)).toBeTruthy();
+    // The gate's size is part of the decision, not a detail.
+    expect(screen.getByText(/3 items waiting\./)).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText(/Add a note/), {
+      target: { value: 'checked with finance' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+
+    await vi.waitFor(() => {
+      const posted = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          init?.method === 'POST' && String(input).endsWith(`/api/runs/${RUN_ID}/human`),
+      );
+      expect(posted).toBeTruthy();
+      expect(JSON.parse(String(posted![1]!.body))).toEqual({
+        node_id: 'gate',
+        decision: 'approve',
+        message: 'checked with finance',
+      });
+      expect(onAnswered).toHaveBeenCalled();
+    });
+  });
+
+  it('rejects through the same endpoint', async () => {
+    const fetchMock = stubDecision();
+    mount();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+
+    await vi.waitFor(() => {
+      const posted = fetchMock.mock.calls.at(-1);
+      expect(JSON.parse(String(posted![1]!.body)).decision).toBe('reject');
+    });
+  });
+
+  it('says so when someone already answered', async () => {
+    // The expected case, not an edge case: two reviewers open the same run.
+    stubDecision(409);
+    mount();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(await screen.findByText('Someone already answered this — refreshing.')).toBeTruthy();
+  });
+
+  it('surfaces any other refusal in the server’s own words', async () => {
+    stubDecision(422);
+    mount();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    expect(await screen.findByText(/run is not waiting for anyone/)).toBeTruthy();
+  });
+
+  it('offers to show the step only when a caller can act on it', () => {
+    const onFocusStep = vi.fn();
+    const { unmount } = mount({ onFocusStep });
+    fireEvent.click(screen.getByRole('button', { name: 'Show me the step' }));
+    expect(onFocusStep).toHaveBeenCalled();
+    unmount();
+
+    mount();
+    expect(screen.queryByRole('button', { name: 'Show me the step' })).toBeNull();
+  });
+
+  it('says nothing about items when the engine sent no count', () => {
+    mount({ pending: { ...PENDING, itemsCount: null } });
+    expect(screen.queryByText(/items waiting/)).toBeNull();
+  });
+
+  it('drops to the drawer’s scale when asked', () => {
+    const { container } = mount({ dense: true });
+    expect(container.querySelector('h2')!.className).toContain('text-sm');
+  });
+});

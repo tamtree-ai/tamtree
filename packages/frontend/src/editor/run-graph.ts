@@ -50,6 +50,10 @@ export type TileRunState =
   /** The run is in flight and has not reached this step yet. */
   | 'queued'
   | 'running'
+  /** D4: an approval gate is parked here, waiting on a person. The engine
+   *  records the step as `running` for the whole wait, so without a state of
+   *  its own the one tile that is *not* executing looks the busiest. */
+  | 'waiting'
   | 'succeeded'
   | 'failed'
   /** A branch decision went the other way: this step will not run. */
@@ -98,6 +102,9 @@ export interface RunGraphInput {
   /** The run itself is still going. What separates `queued` (it is coming)
    *  from `idle` (nothing is coming). */
   inFlight: boolean;
+  /** D4: the node an approval gate has the run parked on, if any. Overrides
+   *  that node's measured `running` — and only that node's. */
+  waitingNodeId?: string | null;
 }
 
 export interface EdgeRun {
@@ -125,7 +132,7 @@ function portCount(fact: NodeRunFact | undefined, sourceHandle: string | null | 
   return fact.ports[portOf(sourceHandle)] ?? 0;
 }
 
-export function runGraph({ nodeIds, edges, facts, inFlight }: RunGraphInput): RunGraph {
+export function runGraph({ nodeIds, edges, facts, inFlight, waitingNodeId }: RunGraphInput): RunGraph {
   const nodes: Record<string, TileRunState> = {};
   const edgeStates: Record<string, EdgeRun> = {};
 
@@ -183,7 +190,7 @@ export function runGraph({ nodeIds, edges, facts, inFlight }: RunGraphInput): Ru
   for (const id of nodeIds) {
     const fact = facts.get(id);
     if (fact) {
-      nodes[id] = tileFromStatus(fact.status);
+      nodes[id] = id === waitingNodeId ? 'waiting' : tileFromStatus(fact.status);
       continue;
     }
     if (pruned.has(id)) nodes[id] = 'skipped';

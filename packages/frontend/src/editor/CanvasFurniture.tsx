@@ -302,6 +302,10 @@ function miniMapNodeStroke(node: { data?: unknown }): string {
  */
 const RUN_MINIMAP: Record<TileRunState, { fill: string; stroke: string }> = {
   running: { fill: 'var(--running-soft)', stroke: 'var(--running)' },
+  // D4: warn is the fifth hue this comment argues against, and it earns the
+  // exception — a run stopped at a gate is the one state a reader must be able
+  // to find on a minimap of forty tiles.
+  waiting: { fill: 'var(--warn-soft)', stroke: 'var(--warn)' },
   succeeded: { fill: 'var(--good-soft)', stroke: 'var(--good)' },
   failed: { fill: 'var(--danger-soft)', stroke: 'var(--danger)' },
   skipped: {

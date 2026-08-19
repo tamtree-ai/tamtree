@@ -25,11 +25,12 @@ import type { RunNode } from './run-tree';
  *  default: the first question about a step that ran is what came out of it. */
 export type DetailView = 'output' | 'input' | 'logs';
 
-/** A run's own status. `cancelled` is a run-level outcome with no per-step
- *  equivalent — no step is "cancelled", the run stopped and its steps were left
- *  where they were — so it widens the union here rather than being forced into
- *  `RunStatus` and mis-describing every row. */
-export type RunOverallStatus = RunStatus | 'cancelled';
+/** A run's own status. `cancelled` and `awaiting_human` are run-level outcomes
+ *  with no per-step equivalent — no step is "cancelled", the run stopped and
+ *  its steps were left where they were; and a parked run's gate step is
+ *  recorded as `running` even while it waits — so they widen the union here
+ *  rather than being forced into `RunStatus` and mis-describing every row. */
+export type RunOverallStatus = RunStatus | 'cancelled' | 'awaiting_human';
 
 export const DETAIL_VIEW_LABEL: Record<DetailView, string> = {
   output: 'Output',
@@ -68,6 +69,10 @@ export function statusWord(status: RunOverallStatus, runFinished: boolean): stri
       return 'Failed';
     case 'running':
       return 'Running';
+    case 'awaiting_human':
+      // `RunStatusBadge`'s word, so the drawer, the chip and `/runs` call one
+      // state one thing.
+      return 'Waiting for you';
     case 'skipped':
       return 'Skipped';
     case 'stale':
@@ -136,8 +141,16 @@ export function itemFlow(node: RunNode): string {
 /** What the row prints where its duration goes. A row with no duration says
  *  what it is doing instead, because a bare `—` in that column reads as a
  *  measurement that failed rather than a step that has not run. */
-export function durationLabel(node: RunNode, runFinished: boolean): string {
+export function durationLabel(node: RunNode, runFinished: boolean, waitingStepId?: string | null): string {
   if (node.durationMs !== undefined) return formatStepDuration(node.durationMs);
+  /* D4: the gate. `park_for_approval` writes a `running` step row and leaves it
+     open for as long as the wait lasts — right as persistence, and a lie as a
+     word: nothing is executing. The run's own record knows which node it is
+     parked on, so the row that is waiting says so and every other running row
+     is genuinely running. */
+  if (waitingStepId && (node.stepId === waitingStepId || node.path === waitingStepId)) {
+    return 'waiting for you';
+  }
   if (node.status === 'running') return 'running…';
   if (node.status === 'skipped') return 'skipped';
   return runFinished ? '—' : 'queued';
@@ -146,6 +159,12 @@ export function durationLabel(node: RunNode, runFinished: boolean): string {
 export interface DetailContext {
   /** The run itself has reached a terminal state. */
   runFinished: boolean;
+  /**
+   * D4: the step a parked run is waiting on, when it is parked on one. The
+   * engine leaves that step's row `running` while it waits, so this is the
+   * only thing that can tell the row apart from a step genuinely executing.
+   */
+  waitingStepId?: string | null;
   /** How the run ended, for the root row's sentence. */
   runStatus: RunOverallStatus;
   /** The run's wall-clock duration, when it has one. */
@@ -163,6 +182,7 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
 
   if (node.kind === 'run') {
     if (!context.runFinished) {
+      if (context.runStatus === 'awaiting_human') return 'This run is waiting for you';
       return context.runStatus === 'running' ? 'This run is still going' : 'This run has not started';
     }
     const millis = context.runDurationMs ?? node.durationMs;

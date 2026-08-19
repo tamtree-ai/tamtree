@@ -30,6 +30,31 @@ describe('portOf', () => {
   });
 });
 
+describe('runGraph — a gate is parked', () => {
+  it('D4: paints the parked node waiting, and only that node', () => {
+    // The engine records the gate's step as `running` for the whole wait, so
+    // without this the tile that has stopped is the one that spins.
+    const graph = runGraph({
+      nodeIds: ['a', 'b', 'c'],
+      edges: chain,
+      facts: facts({ a: fact('succeeded'), b: fact('running'), c: fact('running') }),
+      inFlight: true,
+      waitingNodeId: 'b',
+    });
+    expect(graph.nodes).toEqual({ a: 'succeeded', b: 'waiting', c: 'running' });
+  });
+
+  it('says nothing new when no gate is parked', () => {
+    const graph = runGraph({
+      nodeIds: ['a', 'b'],
+      edges: chain,
+      facts: facts({ a: fact('succeeded'), b: fact('running') }),
+      inFlight: true,
+    });
+    expect(graph.nodes.b).toBe('running');
+  });
+});
+
 describe('runGraph — no run', () => {
   it('is idle everywhere when there are no facts at all', () => {
     const graph = runGraph({ nodeIds: ['a', 'b', 'c'], edges: chain, facts: undefined, inFlight: false });

@@ -54,12 +54,14 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
+import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { Button, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
   createFlow,
   getFlow,
   getRun,
+  getRunEvents,
   getRunSteps,
   listFlows,
   listRuns,
@@ -68,6 +70,7 @@ import {
   type StudioFlow,
   type TriggerHealth,
 } from '../lib/flows';
+import { pendingApproval } from '../lib/run-approval';
 import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './InsertDataMenu';
@@ -251,6 +254,11 @@ const FURNITURE_ROW_WIDTH_PX = 188;
  *  (toolbar cluster or `CanvasFurniture`) it's centred against — the same
  *  scale the strip's own tiles use for their internal `gap-1.5`. */
 const READTHROUGH_NEIGHBOUR_GAP_PX = 8;
+
+/** How often a pinned run's record is re-read while the run is still going.
+ *  Same 1 s `RunDetailPage` uses on the same `['run', id]` key — the two
+ *  surfaces read one run, so they should notice it finishing at one speed. */
+const PINNED_RUN_POLL_MS = 1000;
 
 function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): string {
   if (!handle) return 'main';
@@ -1991,11 +1999,50 @@ function FlowCanvasInner({
     queryFn: () => getRun(pinnedRunId as string),
     enabled: Boolean(pinnedRunId),
     staleTime: 5 * 60_000,
+    /* Polls off its *own* status, not the live stream's. `useRunTree` polls on
+       `live` and the drawer's tree is right to — but a run pinned by `?run=` in
+       a tab that never streamed it has no `live` at all, and that is exactly the
+       cold-arrival case A2's banner exists for. Without this the record is
+       fetched once: answering the gate invalidates it, the refetch races
+       Temporal's resume and comes back still `awaiting_human`, and nothing ever
+       asks again — so the banner keeps posing a question the run answered
+       seconds ago. `POLL_MS` matches `RunDetailPage`, which has always polled
+       this same key this way; the interval stops itself the moment the record
+       goes terminal. */
+    refetchInterval: (query) =>
+      isRunInFlight(query.state.data?.status) ? PINNED_RUN_POLL_MS : false,
   });
   /* The live stream is ahead of any fetch, so it answers first where it
      applies; otherwise the record does. */
   const pinnedStatus = live?.status ?? pinnedRun.data?.status ?? null;
   const pinnedInFlight = isRunInFlight(pinnedStatus);
+
+  /* A2 — the gate a pinned run is parked on, if it is parked on one.
+     `tamtree.approval` publishes what it is asking into the run's trace, and
+     the *trace* is what this reads (D1): a run can sit parked for a day, and
+     the editor can pin a run it never streamed at all, so component state and
+     the live frame are both the wrong place to keep the ask. The stream only
+     invalidates this — two readers of one gate is how the drawer and
+     `/runs/:id` would end up disagreeing about whether it has been answered.
+
+     Enabled off the run *record*, not `pinnedStatus`: the record is the thing
+     that survives a reload, and answering the gate refetches it, which is what
+     takes the banner away. The default `TRACE_EVENT_TYPES` is deliberate — the
+     detail page reads this key with the same filter, and a narrower set here
+     would poison its cache. */
+  const parked = pinnedRun.data?.status === 'awaiting_human';
+  const runEvents = useQuery({
+    queryKey: ['run-events', pinnedRunId],
+    queryFn: () => getRunEvents(pinnedRunId as string),
+    enabled: Boolean(pinnedRunId) && parked,
+  });
+  const pendingGate = useMemo(
+    () =>
+      pinnedRun.data && runEvents.data
+        ? pendingApproval(pinnedRun.data, runEvents.data.items)
+        : null,
+    [pinnedRun.data, runEvents.data],
+  );
 
   /* A7 — the canvas is the draft, and a pinned run may not be. `flow_version`
      is 0 for a manual test (the draft is exactly what it ran, so there is
@@ -2067,6 +2114,10 @@ function FlowCanvasInner({
        draft, which is the case where a synthesised row would describe a
        workflow that never ran. */
     versionMatches: Boolean(pinnedRunId) && ranOnVersion === undefined,
+    /* D4 — which row is waiting rather than running. The engine's `running`
+       step row is right as persistence and wrong as a word: nothing is
+       executing at a gate. */
+    waitingStepId: pendingGate?.nodeId ?? null,
   });
 
   /* E1/E2: one derivation, one pass, feeding both the tiles and the edges
@@ -2689,6 +2740,37 @@ function FlowCanvasInner({
     if (runDrawer.mode === 'collapsed') runDrawer.setMode('docked');
     if (stepId) jumpToNode(stepId);
   }, [runTree, runDrawer, jumpToNode]);
+
+  /* A3/A4 — the parked run's two moves.
+
+     `showApproval` is what the header button does: open the drawer if it is
+     folded away and put the keyboard on the banner, so the decision is one
+     click and no hunting. It is a jump-to, never a second copy of the control —
+     there is exactly one thing on this screen that can approve or reject.
+
+     `focusGateStep` is the banner's own "show me the step": selecting the tile
+     is enough for both surfaces, because the tree already follows the canvas
+     selection (`useRunTree`'s A5 effect). The gate's node is always a top-level
+     node of the open flow — the engine refuses to park inside a sub-flow or a
+     loop body — so this mapping never misses. */
+  const approvalRef = useRef<HTMLDivElement | null>(null);
+  const showApproval = useCallback(() => {
+    if (runDrawer.mode === 'collapsed') runDrawer.setMode('docked');
+    requestAnimationFrame(() => approvalRef.current?.focus());
+  }, [runDrawer]);
+  const focusGateStep = useCallback(() => {
+    if (pendingGate) jumpToNode(pendingGate.nodeId);
+  }, [pendingGate, jumpToNode]);
+
+  /* Answering a gate moves three things at once: the run's status, its rows
+     (the downstream steps start existing) and the trace frame the banner is
+     read from. The tree is driven by the second. */
+  const onGateAnswered = useCallback(() => {
+    if (!pinnedRunId) return;
+    void queryClient.invalidateQueries({ queryKey: ['run', pinnedRunId] });
+    void queryClient.invalidateQueries({ queryKey: ['run-steps', pinnedRunId] });
+    void queryClient.invalidateQueries({ queryKey: ['run-events', pinnedRunId] });
+  }, [queryClient, pinnedRunId]);
 
   /* What ⌘K can do right now. Built here because only the canvas knows: a crew
      has no test run, a run already in flight can't start another, and the list
@@ -4027,6 +4109,20 @@ function FlowCanvasInner({
       headerAccessory={
         pinnedRunId ? (
           <>
+            {/* A4 — the announcement. `headerAccessory` renders in every drawer
+                mode, and collapsed it is the only thing on screen saying this
+                run is waiting on a person. It does not grab the drawer open by
+                itself (D7): the drawer's height and mode are the reader's own
+                state, and a run parking is not the reader's action. */}
+            {pendingGate && (
+              <button
+                type="button"
+                onClick={showApproval}
+                className="flex items-center gap-1 rounded-btn border border-warn-ink/30 bg-warn-soft px-2 py-0.5 text-xs font-semibold text-warn-ink hover:bg-warn-soft/70"
+              >
+                Waiting for you — Review
+              </button>
+            )}
             {/* The way back to the list. It clears `?run=` rather than
                 navigating, so the view follows from the one piece of state
                 everything else here follows from. */}
@@ -4081,6 +4177,24 @@ function FlowCanvasInner({
           tree={runTree}
           connections={definition.connections}
           expanded={isOverlayMode(runDrawer.mode)}
+          /* A3 — the one control that can answer the gate, at the drawer's
+             scale. The same component `/runs/:id` mounts: the 409 "someone
+             already answered" path is subtle, already correct, and a second
+             hand-rolled copy is where the two surfaces would first disagree.
+             `tabIndex={-1}` so A4's header button has somewhere to land. */
+          approval={
+            pendingGate ? (
+              <div ref={approvalRef} tabIndex={-1} className="outline-none">
+                <ApprovalBanner
+                  dense
+                  runId={pinnedRunId}
+                  pending={pendingGate}
+                  onAnswered={onGateAnswered}
+                  onFocusStep={focusGateStep}
+                />
+              </div>
+            ) : undefined
+          }
           /* A nested row's "Open sub-flow" is the same navigation an expanded
              frame's step already offers — one drill-in, not two that differ. */
           onOpenSubflow={onProjectedNodeClick}

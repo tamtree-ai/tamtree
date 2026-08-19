@@ -215,3 +215,41 @@ describe('runSummary — cost (W2)', () => {
     expect(runSummary(failed, 1, T0).label).toBe('Run failed · 5s · <$0.001');
   });
 });
+
+describe('runSummary — a run parked on a gate', () => {
+  it('says where it is waiting, and stops claiming it is running', () => {
+    const parked = progress(
+      { fetch: 'succeeded', gate: 'running' },
+      {
+        status: 'awaiting_human',
+        awaitingHuman: {
+          kind: 'approval',
+          prompt: 'Refund 240?',
+          pendingTool: null,
+          nodeId: 'approve_refund',
+        },
+      },
+    );
+    const summary = runSummary(parked, 5, T0, T0 + 12_000);
+
+    expect(summary.status).toBe('awaiting_human');
+    expect(summary.headline).toBe('Waiting for you at "approve_refund"');
+    /* No elapsed in the label: the chip's clock only ticks while the status is
+       `running`, so on a parked run it would freeze at the moment of parking
+       and then jump on the next unrelated re-render. */
+    expect(summary.label).toBe('Waiting for you · 1 of 5 steps');
+    // And no cost — the run has not stopped, it is waiting.
+    expect(summary.label).not.toContain('$');
+  });
+
+  it('falls back to the bare ask when the gate named no node', () => {
+    const parked = progress(
+      { gate: 'running' },
+      {
+        status: 'awaiting_human',
+        awaitingHuman: { kind: 'approval', prompt: 'Ship it?', pendingTool: null, nodeId: null },
+      },
+    );
+    expect(runSummary(parked, 5, T0, T0 + 1_000).headline).toBe('Waiting for you');
+  });
+});

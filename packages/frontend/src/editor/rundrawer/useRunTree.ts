@@ -29,6 +29,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getRunSteps, RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../lib/flows';
 import type { RunProgress } from '../run';
+import { isRunInFlight } from '../use-editor-run';
 import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
 import type { DetailContext, DetailView } from './run-detail';
 import {
@@ -113,6 +114,13 @@ export interface UseRunTreeArgs {
    * honest and inventing is not.
    */
   versionMatches?: boolean;
+  /**
+   * D4: the node an approval gate has this run parked on, read off the run's
+   * trace by the caller. The engine records that step as `running` for as long
+   * as the wait lasts, so without this the one row that is *not* executing is
+   * the one that looks busiest.
+   */
+  waitingStepId?: string | null;
 }
 
 export interface RunTreeController {
@@ -164,9 +172,15 @@ export function useRunTree({
   edges,
   inFlight = false,
   versionMatches = false,
+  waitingStepId = null,
 }: UseRunTreeArgs): RunTreeController {
   const queryClient = useQueryClient();
-  const running = live?.status === 'running';
+  /* In flight, not merely `running`: a run parked on an approval gate is
+     stopped and waiting, but it is not over — its rows still change the moment
+     someone answers, and a reader watching from another tab has no stream to
+     tell them so. Polling it as though it had ended froze the tree at the
+     gate. */
+  const liveInFlight = isRunInFlight(live?.status);
 
   const steps = useQuery({
     queryKey: ['run-steps', runId],
@@ -176,21 +190,21 @@ export function useRunTree({
     // per-tile telemetry pills read the same key) is worth reusing; a live run
     // has to be re-read or the tree would show the shape the run had when the
     // drawer opened.
-    staleTime: running ? 0 : 5 * 60_000,
-    refetchInterval: running ? LIVE_POLL_MS : false,
+    staleTime: liveInFlight ? 0 : 5 * 60_000,
+    refetchInterval: liveInFlight ? LIVE_POLL_MS : false,
   });
 
   // The last poll of a run lands *before* the terminal event, so without this
   // the tree keeps the second-to-last shape until something else invalidates
   // it — the final step's duration and counts missing on the row everyone is
   // looking at, which is the row that just failed.
-  const wasRunning = useRef(running);
+  const wasRunning = useRef(liveInFlight);
   useEffect(() => {
-    if (wasRunning.current && !running && runId) {
+    if (wasRunning.current && !liveInFlight && runId) {
       void queryClient.invalidateQueries({ queryKey: ['run-steps', runId] });
     }
-    wasRunning.current = running;
-  }, [running, runId, queryClient]);
+    wasRunning.current = liveInFlight;
+  }, [liveInFlight, runId, queryClient]);
 
   const nodeIdsKey = canvasNodeIds.join(ID_SEP);
 
@@ -260,8 +274,9 @@ export function useRunTree({
         edges: [...edgeList],
         facts: canvasFacts,
         inFlight,
+        waitingNodeId: waitingStepId,
       }),
-    [nodeIdsKey, edgeList, canvasFacts, inFlight],
+    [nodeIdsKey, edgeList, canvasFacts, inFlight, waitingStepId],
   );
 
   /**
@@ -510,11 +525,15 @@ export function useRunTree({
       // The live run's own status when there is one; otherwise the tree's
       // rolled-up root, which is the only evidence a re-opened editor has.
       runStatus: live?.status ?? root?.status ?? 'idle',
-      runFinished: live ? live.status !== 'running' : true,
+      waitingStepId,
+      /* A parked run is not a finished one. Reading `!== 'running'` counted
+         `awaiting_human` as terminal, which told every unreached row it
+         "didn't run" — a fact about a run that is still going to run them. */
+      runFinished: live ? !isRunInFlight(live.status) : true,
       runDurationMs:
         live && live.endedAt !== null ? live.endedAt - live.startedAt : root?.durationMs,
     };
-  }, [live, root]);
+  }, [live, root, waitingStepId]);
 
   return {
     root,

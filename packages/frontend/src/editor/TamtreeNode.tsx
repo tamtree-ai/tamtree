@@ -107,6 +107,10 @@ const ICON_SIZE = 26;
 
 type TileState =
   | 'running'
+  /** D4: an approval gate is parked here. Warn-toned and still, not running:
+   *  a spinner on a step that has stopped and is waiting for a person is the
+   *  one claim a run surface must not make. */
+  | 'waiting'
   | 'errored'
   | 'selected'
   | 'succeeded'
@@ -142,6 +146,9 @@ function tileState(
      selected. They are an outline and a tag over whatever this says. */
   if (proposed === 'added') return 'proposed';
   if (runState === 'running') return 'running';
+  /* Above selection, with the other outcomes: "this is why the run stopped"
+     is a fact worth interrupting a selection to show. */
+  if (runState === 'waiting') return 'waiting';
   if (runState === 'failed') return 'errored';
   if (selected) return 'selected';
   if (runState === 'succeeded') return 'succeeded';
@@ -189,6 +196,12 @@ const STATE_CLASS: Record<TileState, string> = {
   /* The halo (`tamtree-tile-running`) is applied at the call site, not here —
      it is conditional on the stream still being live (A7). */
   running: 'border border-running',
+  /* Solid, not dashed, and no halo: something *is* here, it is simply not
+     moving. The ring is warn's, at succeeded's weight, so a parked gate reads
+     as a state of its own beside a finished step rather than as a variant of
+     running. */
+  waiting:
+    'border border-warn shadow-[0_0_0_3px_color-mix(in_srgb,var(--warn)_22%,transparent)]',
   errored: 'border border-danger shadow-[0_0_0_3px_var(--danger-ring)]',
   selected:
     'border border-brand -translate-y-0.5 shadow-[0_0_0_3px_rgba(var(--brand-rgb),.26),0_8px_18px_-10px_rgba(17,24,39,.22)]',
@@ -507,6 +520,10 @@ function badgeFor(runState: TileRunState): ReactNode {
   switch (runState) {
     case 'running':
       return <StatusBadge color="var(--running)" label="Running" glyph={<BadgeSpinner />} pulse />;
+    /* No spinner and no pulse — the two things that say "working". A pause
+       glyph, because that is what a gate does to a run. */
+    case 'waiting':
+      return <StatusBadge color="var(--warn)" label="Waiting for you" glyph="⏸" />;
     case 'succeeded':
       return <StatusBadge color="var(--good)" label="Succeeded" glyph="✓" />;
     case 'failed':

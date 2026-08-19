@@ -634,6 +634,18 @@ export function ancestorIds(path: string): string[] {
 export function withSkippedSteps(
   root: RunNode,
   rows: readonly { nodeId: string; because: readonly string[] }[],
+  /**
+   * §4.3, for the rows nobody recorded. A synthesised row is a step like any
+   * other to a reader, and one called `refuse` in a tree of *Start · Greet ·
+   * Gate · Pay* is the exact inconsistency §4.3 exists to remove.
+   *
+   * Narrower than `DescribeStep` on purpose: that takes a node *type*, and a
+   * step the run never reached has no `run_steps` row to carry one. The id is
+   * all there is, which is enough for the name and not for a description — and
+   * a never-ran row has `skippedBecause`, which says more than a type's
+   * one-liner would.
+   */
+  nameOf?: (nodeId: string) => string | undefined,
 ): RunNode {
   if (rows.length === 0) return root;
   const children = root.children ?? [];
@@ -650,10 +662,15 @@ export function withSkippedSteps(
         id: row.nodeId,
         kind: 'never-ran' as const,
         label: row.nodeId,
+        displayName: nameOf?.(row.nodeId),
         path: row.nodeId,
         stepId: row.nodeId,
         status: 'skipped' as const,
-        skippedBecause: [...row.because],
+        /* Named the same way, and for the same reason: the pane's sentence
+           reads *"Decline never ran — Gate sent nothing this way"*, and half of
+           that in human words and half in node ids is worse than either. The
+           only reader of this field is that sentence. */
+        skippedBecause: row.because.map((id) => nameOf?.(id) ?? id),
       },
     ]),
   );

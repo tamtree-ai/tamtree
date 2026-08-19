@@ -1337,3 +1337,169 @@ describe('the live region', () => {
     await vi.waitFor(() => expect(announcer()).toHaveTextContent('Done. 2 steps finished.'));
   });
 });
+
+// --- Phase 5 / F2: the workflow that actually ran ---------------------------
+
+const DEFINITION = {
+  api_version: 'tamtree.dev/v1',
+  flow_type: 'pipeline',
+  nodes: [
+    { id: 'start', type: 'tamtree.manual_trigger', type_version: 1, params: {}, position: [0, 0], settings: {}, credentials: {} },
+    { id: 'greet', type: 'tamtree.set', type_version: 1, params: {}, position: [240, 0], settings: {}, credentials: {} },
+  ],
+  connections: [{ from_node: 'start', from_port: 'main', to_node: 'greet', to_port: 'main' }],
+  nodes_in_order: ['start', 'greet'],
+};
+
+describe('the version that ran', () => {
+  it('reads a published run’s own version, and the pane can say where a step’s input came from', async () => {
+    // Until F2 the page passed no canvas node ids at all, so **every row had an
+    // empty `stepId`** — and `Input`'s first branch is `if (!node.stepId)`, the
+    // one written for a row inside a sub-flow. So the second step of a two-step
+    // run was told "this row ran inside another flow, so its input is not on
+    // this canvas", on the page whose entire subject is that flow. Not a
+    // missing feature: a false sentence.
+    const fetchMock = stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+          flow_version: 3,
+        },
+        '/api/flows/flow-1/versions/3': { version: 3, definition: DEFINITION },
+        [`/api/runs/${RUN_ID}/steps`]: {
+          items: [
+            step({}),
+            step({ step_index: 1, node_id: 'greet', node_type: 'tamtree.set', items_in: 1 }),
+          ],
+        },
+        [`/api/runs/${RUN_ID}/nodes/start/output`]: {
+          node_id: 'start',
+          output_ref: 'ref',
+          ports: { main: [{ json: { hello: 'world' } }] },
+        },
+      }),
+    );
+    mount();
+
+    const tree = await screen.findByRole('tree', { name: 'Execution tree' });
+    fireEvent.click(within(tree).getByText('Greet'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Input' }));
+
+    // Both halves in the reader's words: §4.3 names the source too, so the
+    // sentence does not read `Greet received 1 item from start.` under a header
+    // saying *Start*.
+    expect(await screen.findByText('Greet received 1 item from Start.')).toBeTruthy();
+    expect(screen.queryByText(/ran inside another flow/)).toBeNull();
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/api/flows/flow-1/versions/3')),
+    ).toBe(true);
+  });
+
+  it('falls back to the draft for a test run, which has no stored version', async () => {
+    // `flow_version === 0` is a manual test of the draft. The draft is the only
+    // thing there is to read, and it may have moved on since — which is why
+    // this is the one case that does not claim the graph is the one that ran.
+    const fetchMock = stubApi(baseRoutes({ '/api/flows/flow-1': { id: 'flow-1', definition: DEFINITION } }));
+    mount();
+
+    await screen.findByRole('tree', { name: 'Execution tree' });
+    await vi.waitFor(() =>
+      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/flows/flow-1'))).toBe(true),
+    );
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).includes('/versions/')),
+    ).toBe(false);
+  });
+
+  /** `start → gate`, and the gate's two ports going to `pay` and `refuse`. */
+  const BRANCHED = {
+    ...DEFINITION,
+    nodes: [
+      ...DEFINITION.nodes,
+      { id: 'gate', type: 'tamtree.if', type_version: 1, params: {}, position: [480, 0], settings: {}, credentials: {} },
+      { id: 'pay', type: 'tamtree.set', type_version: 1, params: {}, position: [720, -80], settings: {}, credentials: {} },
+      { id: 'refuse', type: 'tamtree.set', type_version: 1, params: {}, position: [720, 80], settings: {}, credentials: {} },
+    ],
+    connections: [
+      ...DEFINITION.connections,
+      { from_node: 'greet', from_port: 'main', to_node: 'gate', to_port: 'main' },
+      { from_node: 'gate', from_port: 'true', to_node: 'pay', to_port: 'main' },
+      { from_node: 'gate', from_port: 'false', to_node: 'refuse', to_port: 'main' },
+    ],
+  };
+
+  /** The run that took the `true` branch: nothing at all was recorded for
+   *  `refuse`, which is exactly what B8 exists to draw. */
+  const BRANCHED_STEPS = {
+    items: [
+      step({}),
+      step({ step_index: 1, node_id: 'greet', node_type: 'tamtree.set' }),
+      step({
+        step_index: 2,
+        node_id: 'gate',
+        node_type: 'tamtree.if',
+        ports: { true: 1, false: 0 },
+      }),
+      step({ step_index: 3, node_id: 'pay', node_type: 'tamtree.set' }),
+    ],
+  };
+
+  it('draws the step the run went around, because it knows the graph that ran', async () => {
+    // B8's synthesised rows were unreachable from this page: they are gated on
+    // `versionMatches`, which the editor can only hope for — its canvas *is*
+    // the draft — and which is true by construction here, because the page
+    // fetched the version the run executed. Without the row, a branch a run
+    // never took simply is not in the tree, and the reader is left to notice
+    // an absence.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+          flow_version: 3,
+        },
+        '/api/flows/flow-1/versions/3': { version: 3, definition: BRANCHED },
+        [`/api/runs/${RUN_ID}/steps`]: BRANCHED_STEPS,
+      }),
+    );
+    mount();
+
+    const tree = await screen.findByRole('tree', { name: 'Execution tree' });
+    await vi.waitFor(() => expect(within(tree).getByText('Refuse')).toBeTruthy());
+    expect(within(tree).getByText('Pay')).toBeTruthy();
+  });
+
+  it('invents nothing for a draft test run, whose graph may have moved on', async () => {
+    // Same run, same shape, read from the draft rather than a stored version.
+    // The draft is what the flow looks like *now*, so a "never ran" row would
+    // be a claim about a workflow this run may never have seen.
+    stubApi(
+      baseRoutes({
+        '/api/flows/flow-1': { id: 'flow-1', definition: BRANCHED },
+        [`/api/runs/${RUN_ID}/steps`]: BRANCHED_STEPS,
+      }),
+    );
+    mount();
+
+    const tree = await screen.findByRole('tree', { name: 'Execution tree' });
+    await vi.waitFor(() => expect(within(tree).getByText('Pay')).toBeTruthy());
+    expect(within(tree).queryByText('Refuse')).toBeNull();
+  });
+
+  it('draws the run anyway when the version it ran is gone', async () => {
+    // A pruned version is a 404, and the page's subject is the run, which is
+    // unaffected. It degrades to what it drew before this query existed.
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+          flow_version: 9,
+        },
+      }),
+    );
+    mount();
+
+    const tree = await screen.findByRole('tree', { name: 'Execution tree' });
+    expect(within(tree).getByText('Greet')).toBeTruthy();
+    expect(screen.queryByText(/no stub for|not_found/)).toBeNull();
+  });
+});

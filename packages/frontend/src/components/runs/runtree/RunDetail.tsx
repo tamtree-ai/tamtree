@@ -181,6 +181,16 @@ export function RunDetail({
      execution, and there was not one. The sentence above is the whole answer. */
   const neverRan = node.kind === 'never-ran';
   const sources = inputSources(node, connections);
+  /* §4.3 for the step a row *received from*, which is the one name on this pane
+     the reader did not choose. Read off the tree rather than through a new prop:
+     `root` is already here, its top-level children are exactly what a source can
+     be (`inputSources` only answers for a row that has a canvas node), and
+     taking the name from the same rows the tree draws is what makes the two
+     surfaces agree by construction rather than by convention. */
+  const sourceName = (stepId: string) => {
+    const found = (root?.children ?? []).find((child) => child.path === stepId);
+    return found ? nodeName(found) : undefined;
+  };
   /* Which step's items the body is showing: its own on Output, its single
      upstream's on Input. Two upstreams have two orders and two shapes, and
      stacking them into one table would invent a dataset that never existed —
@@ -315,6 +325,7 @@ export function RunDetail({
           <Input
             node={node}
             sources={sources}
+          sourceName={sourceName}
             items={items}
             shape={shape}
             loading={output.isLoading}
@@ -566,6 +577,10 @@ function DetailFooter({
             label="Copy the error"
             /* The trace as the pane draws it, not the raw bag: what a person
                pastes into a ticket should be what they were reading. */
+            /* `node.label`, not the human name, and deliberately: this is the
+               line someone pastes into a ticket or greps a log for, and the log
+               is written with the id. §4.3's rule is about prose a reader reads,
+               and a stack-shaped line is not that. */
             value={[failure.message, `    at step "${node.label}"`, failure.hint]
               .filter(Boolean)
               .join('\n')}
@@ -707,7 +722,7 @@ function Output({
   return (
     <div className="flex flex-col gap-3">
       {items.length > 0 && (
-        <Items items={items} shape={shape} label={`${node.label}’s output items`} />
+        <Items items={items} shape={shape} label={`${nodeName(node)}’s output items`} />
       )}
       {/* A branch's other ports, each named: "2 went true, 3 went false" is the
           question a branch exists to answer, and one merged table cannot. */}
@@ -716,7 +731,7 @@ function Output({
           <p className="text-sm font-semibold text-ink-2">
             {port} → {itemCount(portItems.length)}
           </p>
-          <Items items={portItems} shape={shape} label={`${node.label}’s ${port} items`} />
+          <Items items={portItems} shape={shape} label={`${nodeName(node)}’s ${port} items`} />
         </div>
       ))}
     </div>
@@ -726,6 +741,7 @@ function Output({
 function Input({
   node,
   sources,
+  sourceName,
   items,
   shape,
   loading,
@@ -733,6 +749,7 @@ function Input({
 }: {
   node: RunNode;
   sources: ReturnType<typeof inputSources>;
+  sourceName?: (stepId: string) => string | undefined;
   items: PinnedItem[];
   shape: ItemShape;
   loading: boolean;
@@ -741,8 +758,8 @@ function Input({
   const received =
     node.itemsIn === undefined
       ? null
-      : `${node.label} received ${itemCount(node.itemsIn)}${
-          sources.length > 0 ? ` from ${inputSourceLabel(sources)}` : ''
+      : `${nodeName(node)} received ${itemCount(node.itemsIn)}${
+          sources.length > 0 ? ` from ${inputSourceLabel(sources, sourceName)}` : ''
         }.`;
 
   if (!node.stepId) {
@@ -753,7 +770,7 @@ function Input({
         <p className="text-sm text-ink-2">
           {node.itemsIn === undefined
             ? 'This row ran inside another flow, so its input is not on this canvas.'
-            : `${node.label} received ${itemCount(node.itemsIn)} inside its own flow.`}
+            : `${nodeName(node)} received ${itemCount(node.itemsIn)} inside its own flow.`}
         </p>
       </div>
     );
@@ -768,8 +785,8 @@ function Input({
       {received && <p className="text-sm text-ink-2">{received}</p>}
       {sources.length > 1 ? (
         <p className="text-sm text-ink-3">
-          It joins {sources.length} branches — open {inputSourceLabel(sources)} to see what each
-          one sent.
+          It joins {sources.length} branches — open {inputSourceLabel(sources, sourceName)} to see
+          what each one sent.
         </p>
       ) : loading ? (
         <p className="text-sm text-ink-3">Loading what it received…</p>
@@ -778,7 +795,7 @@ function Input({
       ) : items.length === 0 ? (
         <p className="text-sm text-ink-3">Nothing arrived at this step.</p>
       ) : (
-        <Items items={items} shape={shape} label={`what ${node.label} received`} />
+        <Items items={items} shape={shape} label={`what ${nodeName(node)} received`} />
       )}
     </div>
   );

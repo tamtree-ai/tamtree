@@ -94,6 +94,27 @@ export function runDurationLabel(ms: number): string {
   return ms < 100 ? formatStepDuration(ms) : formatDuration(ms);
 }
 
+/**
+ * Why a row that never ran never ran, as the clause that follows the dash.
+ *
+ * Extracted from the pane's sentence so the tree row can say it too: a
+ * never-ran row has no description, and `node.description || status` left it
+ * printing its own status twice — once as a subtitle and once in the status
+ * column. The reason is the one thing about such a row worth a second line.
+ *
+ * Lower-case leading, because its home is mid-sentence. Callers that start a
+ * line with it capitalise (`RunTree`).
+ */
+export function skippedReason(node: RunNode): string {
+  const because = node.skippedBecause ?? [];
+  if (because.length === 0) return 'no branch reached it';
+  const upstream =
+    because.length === 1
+      ? because[0]
+      : `${because.slice(0, -1).join(', ')} and ${because[because.length - 1]}`;
+  return `${upstream} sent nothing this way`;
+}
+
 /** `2 items` / `1 item`, pluralised where it matters and nowhere else. */
 export function itemCount(count: number): string {
   return `${count.toLocaleString()} item${count === 1 ? '' : 's'}`;
@@ -222,15 +243,7 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
      logs — one that never ran has none of the three, and the sentence is the
      whole answer. The reason comes from the same graph walk the canvas paints
      from, so the tree and the tiles cannot disagree about why. */
-  if (node.kind === 'never-ran') {
-    const because = node.skippedBecause ?? [];
-    if (because.length === 0) return `${name} never ran — no branch reached it`;
-    const upstream =
-      because.length === 1
-        ? because[0]
-        : `${because.slice(0, -1).join(', ')} and ${because[because.length - 1]}`;
-    return `${name} never ran — ${upstream} sent nothing this way`;
-  }
+  if (node.kind === 'never-ran') return `${name} never ran — ${skippedReason(node)}`;
 
   /* D4: the engine records a gate's step as `running` for as long as it waits,
      which is right as persistence and wrong as a sentence — nothing is
@@ -385,10 +398,24 @@ export function inputSources(
     }));
 }
 
-/** `parity · true`, or `even + odd` where a step joins two branches. */
-export function inputSourceLabel(sources: readonly InputSource[]): string {
+/**
+ * `Parity · true`, or `Even + Odd` where a step joins two branches.
+ *
+ * `nameOf` is §4.3 reaching the one place that names a step the reader did not
+ * click: a source comes out of the run's wiring as a node id, and printing
+ * `refund` under a header reading *Gate* is the split that rule exists to
+ * close. It is optional and the drawer passes nothing — there the ids are the
+ * canvas's own labels, which is what the canvas beside it is showing.
+ */
+export function inputSourceLabel(
+  sources: readonly InputSource[],
+  nameOf?: (stepId: string) => string | undefined,
+): string {
   return sources
-    .map((source) => (source.port ? `${source.stepId} · ${source.port}` : source.stepId))
+    .map((source) => {
+      const name = nameOf?.(source.stepId) ?? source.stepId;
+      return source.port ? `${name} · ${source.port}` : name;
+    })
     .join(' + ');
 }
 

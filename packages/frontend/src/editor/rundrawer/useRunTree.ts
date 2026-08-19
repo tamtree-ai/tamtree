@@ -82,6 +82,13 @@ export interface UseRunTreeArgs {
    *  a selection. A string, not the array, so an unrelated edit to a node's
    *  params does not rebuild the tree. */
   canvasNodeIds: string[];
+  /**
+   * §4.3 for B8's synthesised rows — see `withSkippedSteps`. Separate from
+   * `describe` because a step the run never reached has no row and therefore no
+   * node type, so the id is the only thing to name it from. Optional, and the
+   * drawer passes nothing: it sits beside a canvas already printing the names.
+   */
+  nameOf?: (nodeId: string) => string | undefined;
   /** The editor's one selection, and how to move it. */
   selectedId: string | null;
   onSelectStep: (stepId: string) => void;
@@ -202,6 +209,7 @@ export function useRunTree({
   onSelectStep,
   runLabel,
   describe,
+  nameOf,
   finished,
   status,
   edges,
@@ -342,8 +350,8 @@ export function useRunTree({
         canvas.has(step.node_id.split(RUN_STEP_PASS_SEP)[0]),
     );
     if (!ranOnThisGraph) return measured;
-    return withSkippedSteps(measured, skippedStepRows(graph, edgeList, canvasFacts));
-  }, [measured, versionMatches, nodeIdsKey, steps.data, graph, edgeList, canvasFacts]);
+    return withSkippedSteps(measured, skippedStepRows(graph, edgeList, canvasFacts), nameOf);
+  }, [measured, versionMatches, nodeIdsKey, steps.data, graph, edgeList, canvasFacts, nameOf]);
 
   const byPath = useMemo(() => {
     const index = new Map<string, RunNode>();

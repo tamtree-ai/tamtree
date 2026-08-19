@@ -27,7 +27,7 @@ function stubChatApi(extra?: (url: string, init?: RequestInit) => Promise<Respon
       // "add a model" empty state.
       if (url.endsWith('/api/models')) {
         return Promise.resolve(
-          new Response(JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true }] }), {
+          new Response(JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true, modality: 'chat' }] }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           }),
@@ -1099,7 +1099,7 @@ describe('the Composer on the canvas (§20.3)', () => {
         if (url.endsWith('/api/models')) {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true }] }),
+              JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true, modality: 'chat' }] }),
               { status: 200, headers: { 'Content-Type': 'application/json' } },
             ),
           );

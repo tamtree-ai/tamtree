@@ -8,7 +8,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { Badge, Button, Field, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, type BadgeTone } from '../../components/ui';
+import { Badge, Button, Field, Textarea, type BadgeTone } from '../../components/ui';
+import { ProfileSelect } from '../../components/models/ProfileSelect';
 import { ApiError } from '../../lib/api';
 import { actionOutcome, putJudgeProfile } from '../../lib/guardrails';
 import { listModelProfiles } from '../../lib/models';
@@ -91,18 +92,16 @@ export function TestRuleStep({
             {profiles.length === 0 && !models.isLoading ? (
               <span className="text-sm text-ink-3">Add a model profile in Settings first.</span>
             ) : choosing ? (
-              <Select onValueChange={(name) => setJudge.mutate(name)} disabled={setJudge.isPending}>
-                <SelectTrigger aria-label="Choose a judge model" className="w-[200px]">
-                  <SelectValue placeholder="Choose a model" />
-                </SelectTrigger>
-                <SelectContent>
-                  {profiles.map((profile) => (
-                    <SelectItem key={profile.id} value={profile.name}>
-                      {profile.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <ProfileSelect
+                value=""
+                onChange={(name) => setJudge.mutate(name)}
+                profiles={models.data?.items}
+                modality="chat"
+                ariaLabel="Choose a judge model"
+                placeholder="Choose a model"
+                className="w-[200px]"
+                disabled={setJudge.isPending}
+              />
             ) : (
               <>
                 {defaultProfile && (

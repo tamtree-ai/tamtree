@@ -38,6 +38,7 @@ import {
   upsertGuardrail,
   type GuardrailRule,
 } from '../lib/guardrails';
+import { ProfileSelect } from '../components/models/ProfileSelect';
 import { listModelProfiles } from '../lib/models';
 import { deletePolicy, listPolicies, updatePolicy, type Policy } from '../lib/policies';
 import { enforcementLabel, groupForDetector } from '../lib/trust';
@@ -439,23 +440,20 @@ function JudgeMeta({ canGovern }: { canGovern: boolean }) {
 
   if (editing) {
     return (
-      <Select
-        value={current ?? 'none'}
-        onValueChange={(value) => save.mutate(value === 'none' ? null : value)}
+      /* "Not set" is a real answer here rather than the workspace default —
+         unsetting the reviewer turns the four deeper checks off — so it is
+         never disabled the way a workspace-default row would be. */
+      <ProfileSelect
+        value={current ?? ''}
+        onChange={(value) => save.mutate(value === '' ? null : value)}
+        profiles={models.data?.items}
+        modality="chat"
+        empty={{ label: 'Not set' }}
+        ariaLabel="Reviewer model"
+        placeholder="Choose a model"
+        className="h-7 w-[170px] text-sm"
         disabled={save.isPending}
-      >
-        <SelectTrigger aria-label="Reviewer model" className="h-7 w-[170px] text-sm">
-          <SelectValue placeholder="Choose a model" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="none">Not set</SelectItem>
-          {profiles.map((profile) => (
-            <SelectItem key={profile.id} value={profile.name}>
-              {profile.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
+      />
     );
   }
 

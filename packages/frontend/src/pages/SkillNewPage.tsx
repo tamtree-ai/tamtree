@@ -46,8 +46,9 @@ import { useNavigate } from 'react-router';
 
 import { InstructionsEditor } from '../components/editor/InstructionsEditor';
 import { SkillRefinePanel } from '../components/skills/SkillRefinePanel';
-import { Button, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Field, Input, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, useToast } from '../components/ui';
+import { Button, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Field, Input, Notice, PageHeader, RailEmpty, RailStat, RailWidget, Section, Textarea, useToast } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
+import { ProfileSelect } from '../components/models/ProfileSelect';
 import { listModelProfilesByModality } from '../lib/models';
 import {
   NAME_MAX_LENGTH,
@@ -218,19 +219,18 @@ export function SkillNewPage() {
                 </Field>
                 <Field htmlFor="skill-model" label="Model">
                   {() => (
-                    <Select value={profile} onValueChange={setProfile}>
-                      <SelectTrigger id="skill-model" aria-label="Model for the draft">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={WORKSPACE_DEFAULT}>Workspace default</SelectItem>
-                        {(models.data?.items ?? []).map((model) => (
-                          <SelectItem key={model.id} value={model.name}>
-                            {model.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    /* No collections: the name goes to the generator as
+                       `resolve_route(profile_name=)`, which pins one profile and
+                       never routes — a slug would resolve nothing and 422. */
+                    <ProfileSelect
+                      id="skill-model"
+                      value={profile === WORKSPACE_DEFAULT ? '' : profile}
+                      onChange={(value) => setProfile(value === '' ? WORKSPACE_DEFAULT : value)}
+                      profiles={models.data?.items}
+                      modality="chat"
+                      empty={{ label: 'Workspace default', isWorkspaceDefault: true }}
+                      ariaLabel="Model for the draft"
+                    />
                   )}
                 </Field>
                 {generate.isError && (

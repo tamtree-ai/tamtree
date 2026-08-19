@@ -16,10 +16,11 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { listModelProfilesByModality } from '../../lib/models';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui';
+import { ProfileSelect } from '../models/ProfileSelect';
 
 /** Radix cannot hold `''` as an item value. Never stored: the API reads `''` as
- *  "the workspace default". */
+ *  "the workspace default". Kept exported because callers still key their own
+ *  state off it, though `ProfileSelect` now owns the sentinel internally. */
 export const GRAPH_PROFILE_DEFAULT = '__default__';
 
 export function GraphProfileSelect({
@@ -36,40 +37,27 @@ export function GraphProfileSelect({
     queryFn: () => listModelProfilesByModality('chat'),
   });
 
-  const profiles = chat.data?.items ?? [];
-  // A profile the KB names that no longer exists still has to appear, or saving
-  // an unrelated setting on this card would silently repoint extraction at the
-  // workspace default — a change nobody would notice until the next re-index.
-  const known = new Set(profiles.map((profile) => profile.name));
-  const orphan = value && !known.has(value) ? value : null;
+  /* Collections off, and this is the one place in the app where that is a
+     product ruling rather than a storage fact (D10): a KB names one concrete
+     model, pinned from birth, because a collection's head is designed to move
+     and these vectors are not. Keeping the graph and rerank settings consistent
+     with the embedding one matters more than the marginal case for letting the
+     two re-derivable ones follow a collection.
 
+     Orphan handling — a profile the KB names that no longer exists still
+     appearing — now comes from `ProfileSelect` rather than being re-derived
+     here. Dropping it would silently repoint extraction at the workspace
+     default the next time anything saved this card, a change nobody notices
+     until the next re-index. */
   return (
-    <Select
-      value={value || GRAPH_PROFILE_DEFAULT}
-      onValueChange={(next) => onChange(next === GRAPH_PROFILE_DEFAULT ? '' : next)}
-    >
-      <SelectTrigger id={id} aria-label="Model for the graph">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={GRAPH_PROFILE_DEFAULT}>Workspace default</SelectItem>
-        {orphan && (
-          <SelectGroup>
-            <SelectLabel>Currently set</SelectLabel>
-            <SelectItem value={orphan}>{orphan}</SelectItem>
-          </SelectGroup>
-        )}
-        {profiles.length > 0 && (
-          <SelectGroup>
-            <SelectLabel>Chat models</SelectLabel>
-            {profiles.map((profile) => (
-              <SelectItem key={profile.id} value={profile.name}>
-                {profile.name}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        )}
-      </SelectContent>
-    </Select>
+    <ProfileSelect
+      id={id}
+      value={value}
+      onChange={onChange}
+      profiles={chat.data?.items}
+      modality="chat"
+      empty={{ label: 'Workspace default', isWorkspaceDefault: true }}
+      ariaLabel="Model for the graph"
+    />
   );
 }

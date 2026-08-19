@@ -125,6 +125,7 @@ function stubApi(
               params: {},
               is_default: true,
               has_credential: true,
+              modality: 'chat',
               created_at: '',
               updated_at: '',
             },
@@ -587,6 +588,7 @@ describe('AgentDetailPage', () => {
           params: {},
           is_default: true,
           has_credential: true,
+          modality: 'chat',
           created_at: '',
           updated_at: '',
         },
@@ -645,6 +647,7 @@ describe('AgentDetailPage', () => {
             params: {},
             is_default: false,
             has_credential: true,
+            modality: 'chat',
             created_at: '',
             updated_at: '',
           };

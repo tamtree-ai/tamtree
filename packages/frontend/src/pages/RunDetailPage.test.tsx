@@ -1121,3 +1121,80 @@ describe('the approval banner', () => {
     expect(screen.queryByText('all steps finished')).toBeNull();
   });
 });
+
+describe('the hero\u2019s one primary \u2014 \u00a75', () => {
+  it('offers a finished run the one thing left worth doing to it', async () => {
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}/output`]: {
+          output_ref: 'ws/w/runs/r/steps/greet/output.json',
+          ports: { main: [{ json: { greeting: 'hello' } }] },
+        },
+      }),
+    );
+    mount();
+
+    const save = await screen.findByRole('button', { name: 'Download the output' });
+    await vi.waitFor(() => expect(save).toBeEnabled());
+  });
+
+  it('keeps the primary in place, disabled, for a run that assembled nothing', async () => {
+    // The skill's rule: a primary that comes and goes moves every button beside
+    // it. A cancelled run and a flow shape with no assembled output are both
+    // this case, and neither is an error.
+    stubApi(baseRoutes({ [`/api/runs/${RUN_ID}/output`]: { output_ref: null, ports: {} } }));
+    mount();
+
+    expect(await screen.findByRole('button', { name: 'Download the output' })).toBeDisabled();
+  });
+
+  it('sends a failed run to its failure instead', async () => {
+    stubApi(
+      baseRoutes({
+        [`/api/runs/${RUN_ID}`]: {
+          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
+          status: 'failed',
+        },
+        [`/api/runs/${RUN_ID}/steps`]: {
+          items: [
+            step({}),
+            step({
+              step_index: 1,
+              node_id: 'greet',
+              node_type: 'tamtree.set',
+              status: 'failed',
+              error: { message: 'boom' },
+            }),
+          ],
+        },
+      }),
+    );
+    mount();
+
+    const jump = await screen.findByRole('button', { name: 'Take me to the problem' });
+    fireEvent.click(jump);
+    // It selects the row that failed \u2014 which the tree had already opened
+    // itself on, so what this asserts is that the button does not undo it.
+    const tree = await screen.findByRole('tree', { name: 'Execution tree' });
+    expect(within(tree).getByRole('treeitem', { selected: true })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Download the output' })).toBeNull();
+  });
+
+  it('makes the decision the primary on a parked run, and keeps Stop beside it', async () => {
+    stubApi(parkedRoutes());
+    mount();
+
+    // The page exists to answer the question; stopping is still possible, but
+    // it is not what a reader of a parked run came for.
+    expect(await screen.findByRole('button', { name: 'Review the decision' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Stop run' })).toBeTruthy();
+  });
+
+  it('never offers to run anything again \u2014 \u00a75\u2019s whole point', async () => {
+    stubApi(baseRoutes());
+    mount();
+
+    expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /run (it )?again/i })).toBeNull();
+  });
+});

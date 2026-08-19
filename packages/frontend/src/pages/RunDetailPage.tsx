@@ -14,7 +14,7 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CircleStop, ExternalLink, Gauge, GitBranch } from 'lucide-react';
+import { AlertTriangle, CircleStop, Download, ExternalLink, Gauge, GitBranch, Pause } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
@@ -52,6 +52,7 @@ import { useRunStream } from '../hooks/useRunStream';
 import { api } from '../lib/api';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
 import { listRunTraceLinks } from '../lib/observability';
+import { downloadJson } from '../lib/download';
 import { pendingApproval } from '../lib/run-approval';
 import {
   cancelRun,
@@ -59,6 +60,7 @@ import {
   getRunEvents,
   getRunOutput,
   getRunSteps,
+  type RunOutput,
   type StepOut,
   type StudioRun,
 } from '../lib/flows';
@@ -361,17 +363,15 @@ function StepActions({ runId, step }: { runId: string; step: StepOut }) {
  * respond-to-webhook step) now has a place to show it, once instead of
  * per-step. Silent for a run with nothing to point at — not every flow
  * shape produces one, and that is a legitimate state, not a bug.
+ *
+ * The fetch moved out to the page in V9: §5 makes **Download the output** the
+ * hero's primary for a finished run, and a hero that downloads what a section
+ * further down the page fetched separately is two requests for one answer —
+ * with a window where the button is enabled and the bytes are not there yet.
  */
-function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
-  const output = useQuery({
-    queryKey: ['run-output', runId],
-    queryFn: () => getRunOutput(runId),
-    enabled: ready,
-  });
-  if (!ready) return null;
-  if (output.isLoading) return null;
-  const ports = output.data ? Object.entries(output.data.ports) : [];
-  if (output.isError || ports.length === 0) return null;
+function RunOutputSection({ output }: { output: RunOutput | null }) {
+  const ports = output ? Object.entries(output.ports) : [];
+  if (ports.length === 0) return null;
 
   return (
     <Section
@@ -497,6 +497,21 @@ export function RunDetailPage() {
     onError: () => setStreamFailed(true),
     enabled: !terminal && !streamFailed,
   });
+
+  /* The run's assembled output — read once, by the page, for the two things
+     that need it: the section that prints it and §5's hero primary that saves
+     it. `succeeded` only, because that is when `runs.output_ref` is written. */
+  const runOutput = useQuery({
+    queryKey: ['run-output', id],
+    queryFn: () => getRunOutput(id),
+    enabled: runQuery.data?.status === 'succeeded',
+  });
+
+  /* Where §5's two navigating primaries land. Refs rather than anchors: both
+     are "show me the thing on this page", and a URL fragment for a position
+     inside a page is a link that means nothing when it is sent to someone. */
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
 
   // OB2-T14: empty unless this workspace exports to a platform whose trace page
   // can be addressed. `retry: false` because the common non-answer is a 404
@@ -646,6 +661,9 @@ export function RunDetailPage() {
   const traceEvents = traceQuery.data?.items ?? [];
   const traceLinks = Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : [];
   const pending = pendingApproval(run, traceEvents);
+  const runOutputPorts = Object.entries(runOutput.data?.ports ?? {}).filter(
+    ([, items]) => items.length > 0,
+  );
   /* The timeline's bar labels, from the same `describe` the tree reads — it sits
      directly above the tree and drew `Set Fields` twice for two different steps
      while the tree beside it had already stopped doing that. A run has one set
@@ -688,6 +706,83 @@ export function RunDetailPage() {
      it was carrying — and a run from before the field simply has none, which
      reads as "no hint" rather than as "zero items". */
   const failedItems = Number(steps[failedIndex]?.error?.input_items);
+  /**
+   * §5 — **exactly one primary, and the state picks it.**
+   *
+   * The page used to offer the same three controls whatever the run had done,
+   * which meant the one thing worth doing next was never the one thing on
+   * offer. Each state has a different next move and only one: a running run can
+   * only be stopped, a parked one is *asking a question* and the page exists to
+   * answer it, a failed one is read for its failure, and a finished one has
+   * nothing left but its output.
+   *
+   * What is **not** here is as much of the design as what is: no "Run it
+   * again". Re-running is starting new work, and this page is the record of one
+   * execution — see the detail pane's footer, which makes the same argument for
+   * every step.
+   */
+  const heroPrimary = !terminal ? (
+    run.status === 'awaiting_human' ? (
+      <Button
+        size="sm"
+        icon={<Pause className="h-4 w-4" aria-hidden />}
+        onClick={() => bannerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })}
+      >
+        {pending?.itemsCount ? `Review the ${pending.itemsCount} items` : 'Review the decision'}
+      </Button>
+    ) : (
+      /* P0, and now also §5's primary for a running run: it is the only control
+         that applies to one. A `danger` variant in the primary's slot rather
+         than a bare destructive button beside it — stopping a run is what the
+         reader of a running run came here to be able to do. */
+      <Button
+        variant="danger"
+        size="sm"
+        icon={<CircleStop className="h-4 w-4" aria-hidden />}
+        onClick={() => setConfirmingStop(true)}
+      >
+        Stop run
+      </Button>
+    )
+  ) : run.status === 'failed' && tree.failure ? (
+    <Button
+      variant="danger"
+      size="sm"
+      icon={<AlertTriangle className="h-4 w-4" aria-hidden />}
+      onClick={() => {
+        /* Navigational, not destructive: it selects the row that failed and
+           brings the workspace to it. The tree walks children-first, so on a
+           run that died three levels down this lands on the step that actually
+           threw rather than the sub-flow row that reported it. */
+        tree.select(tree.failure as NonNullable<typeof tree.failure>);
+        workspaceRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }}
+    >
+      Take me to the problem
+    </Button>
+  ) : (
+    /* Disabled, never hidden (the detail-page skill's rule): a run that
+       produced nothing — a cancelled one, a flow shape with no assembled
+       output — keeps the cluster the same width and says why in the tooltip,
+       rather than moving every button beside it. */
+    <Button
+      size="sm"
+      icon={<Download className="h-4 w-4" aria-hidden />}
+      disabled={!runOutputPorts.length}
+      title={runOutputPorts.length ? undefined : 'This run assembled no output'}
+      onClick={() =>
+        downloadJson(
+          `run-${run.id.slice(0, 8)}.json`,
+          Object.fromEntries(
+            runOutputPorts.map(([port, items]) => [port, items.map((item) => item.json)]),
+          ),
+        )
+      }
+    >
+      Download the output
+    </Button>
+  );
+
   const progressDetail =
     run.status === 'running' || run.status === 'queued'
       ? 'still working…'
@@ -732,15 +827,17 @@ export function RunDetailPage() {
         title={run.flow_name}
         actions={
           <>
-            {/* P0: a runaway or simply wrong run can now be stopped — only
-                while it is still live; a terminal run has nothing left to ask
-                Temporal to cancel. */}
-            {/* A `ConfirmDialog`, not the inline popover this had: that one
+            {/* §5: a parked run can still be stopped, but stopping is not what
+                the page is for while it is holding a question — the decision
+                is. So Stop keeps its place among the secondaries here and takes
+                the primary's slot only for a run that is actually running.
+
+                A `ConfirmDialog`, not the inline popover this had: that one
                 grew inside the action cluster and pushed everything beside it
                 sideways as it appeared, and it trapped no focus, so the
                 destructive button it revealed was reachable by a Tab that had
                 no idea a question had been asked. */}
-            {!terminal && (
+            {run.status === 'awaiting_human' && (
               <Button
                 variant="danger"
                 size="sm"
@@ -777,6 +874,9 @@ export function RunDetailPage() {
               <GitBranch className="h-4 w-4" aria-hidden />
               Open workflow
             </Link>
+            {/* Last child, hard against the edge — the cluster's one primary,
+                whichever it turned out to be. */}
+            {heroPrimary}
           </>
         }
       />
@@ -815,6 +915,7 @@ export function RunDetailPage() {
       </StatStrip>
 
       {pending && (
+        <div ref={bannerRef}>
         <ApprovalBanner
           className="mt-6"
           runId={run.id}
@@ -825,6 +926,7 @@ export function RunDetailPage() {
             void refetchTrace();
           }}
         />
+        </div>
       )}
 
       {/* Above the timeline, because "whose fault was this" is the question a
@@ -862,7 +964,7 @@ export function RunDetailPage() {
         onConfirm={() => cancel.mutate()}
       />
 
-      <RunOutputSection runId={run.id} ready={run.status === 'succeeded'} />
+      <RunOutputSection output={runOutput.data ?? null} />
 
       {steps.length > 0 && (
         <Section
@@ -925,6 +1027,7 @@ export function RunDetailPage() {
           </p>
         </Section>
       ) : (
+      <div ref={workspaceRef}>
       <RunWorkspace
         runId={run.id}
         tree={tree}
@@ -966,6 +1069,7 @@ export function RunDetailPage() {
           )
         }
       />
+      </div>
       )}
       </div>
     </div>

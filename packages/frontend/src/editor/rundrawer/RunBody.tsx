@@ -100,6 +100,7 @@ export function RunBody({
           onToggleAll={tree.toggleAll}
           allCollapsed={tree.allCollapsed}
           runFinished={tree.context.runFinished}
+          waitingStepId={tree.context.waitingStepId}
           wide={expanded}
         />
       </div>

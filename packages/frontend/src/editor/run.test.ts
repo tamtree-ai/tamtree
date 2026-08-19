@@ -116,7 +116,41 @@ describe('applyRunEvent', () => {
       kind: 'approval',
       prompt: 'Refund $29?',
       pendingTool: { name: 'refund', args: { amount: 29 } },
+      // A crew's tool approval names no node — it is answered through the
+      // conversation, not by pointing at a step of a graph.
+      nodeId: null,
     });
+    // A5: the run itself has stopped and is waiting for a person. It used to
+    // go on reporting `running`, so a parked run kept a spinning ticker until
+    // someone reloaded the page.
+    expect(progress.status).toBe('awaiting_human');
+  });
+
+  it('keeps the pipeline gate’s node, and returns to running when answered', () => {
+    const parked = play([
+      {
+        event: 'awaiting_human',
+        kind: 'approval',
+        prompt: 'Refund 240 to ada@example.com?',
+        payload: { node_id: 'approve_refund', step_id: 'approve_refund', items_count: 3 },
+      },
+    ]);
+    // The field a decision must name. It died at the type boundary before —
+    // `AwaitingHumanPayload` was typed for the crew's shape alone.
+    expect(parked.awaitingHuman?.nodeId).toBe('approve_refund');
+    expect(parked.status).toBe('awaiting_human');
+
+    const answered = play([
+      {
+        event: 'awaiting_human',
+        kind: 'approval',
+        prompt: 'Refund 240 to ada@example.com?',
+        payload: { node_id: 'approve_refund' },
+      },
+      { event: 'human_message', content: 'approved' },
+    ]);
+    expect(answered.status).toBe('running');
+    expect(answered.awaitingHuman).toBeNull();
   });
 
   it('records human_message and clears the wait', () => {

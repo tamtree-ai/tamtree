@@ -30,6 +30,12 @@ const FINISHED: DetailContext = { runFinished: true, runStatus: 'succeeded', run
 const LIVE: DetailContext = { runFinished: false, runStatus: 'running' };
 
 describe('statusWord', () => {
+  it('calls a parked run what every other surface calls it', () => {
+    // `RunStatusBadge` and `RunChip` both say "Waiting for you"; a second name
+    // for one state is the exact failure this work exists to stop.
+    expect(statusWord('awaiting_human', false)).toBe('Waiting for you');
+  });
+
   it('reads an unrun step as queued mid-run and as never-ran afterwards', () => {
     // The same absence: a promise while the run is going, a fact once it is not.
     expect(statusWord('idle', false)).toBe('Queued');
@@ -68,6 +74,9 @@ describe('detailSentence', () => {
     const root = node({ id: '', kind: 'run', label: 'Run', path: '' });
     expect(detailSentence(root, FINISHED)).toBe('This run finished succeeded in 0.9 s');
     expect(detailSentence(root, LIVE)).toBe('This run is still going');
+    expect(
+      detailSentence(root, { runFinished: false, runStatus: 'awaiting_human' }),
+    ).toBe('This run is waiting for you');
     expect(detailSentence(root, { runFinished: true, runStatus: 'cancelled' })).toBe(
       'This run was stopped',
     );
@@ -148,6 +157,17 @@ describe('the row’s own labels', () => {
     expect(durationLabel(node({ status: 'running' }), false)).toBe('running…');
     expect(durationLabel(node({ status: 'idle' }), false)).toBe('queued');
     expect(durationLabel(node({ status: 'idle' }), true)).toBe('—');
+  });
+
+  it('D4: the step a gate is parked on is waiting, not running', () => {
+    // `park_for_approval` writes a `running` step row and leaves it open for
+    // the whole wait, so the row that is doing nothing looked the busiest.
+    const gate = node({ id: 'gate', label: 'gate', path: 'gate', stepId: 'gate', status: 'running' });
+    expect(durationLabel(gate, false, 'gate')).toBe('waiting for you');
+    // And only that row.
+    expect(durationLabel(node({ status: 'running' }), false, 'gate')).toBe('running…');
+    // A row that did finish reports its duration whatever the run is waiting on.
+    expect(durationLabel({ ...gate, durationMs: 41 }, false, 'gate')).toBe('41ms');
   });
 });
 

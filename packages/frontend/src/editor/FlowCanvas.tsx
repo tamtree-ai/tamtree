@@ -2091,6 +2091,10 @@ function FlowCanvasInner({
        draft, which is the case where a synthesised row would describe a
        workflow that never ran. */
     versionMatches: Boolean(pinnedRunId) && ranOnVersion === undefined,
+    /* D4 — which row is waiting rather than running. The engine's `running`
+       step row is right as persistence and wrong as a word: nothing is
+       executing at a gate. */
+    waitingStepId: pendingGate?.nodeId ?? null,
   });
 
   /* E1/E2: one derivation, one pass, feeding both the tiles and the edges

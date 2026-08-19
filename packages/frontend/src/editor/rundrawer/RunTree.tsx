@@ -61,6 +61,9 @@ export interface RunTreeProps {
   onToggleAll: () => void;
   allCollapsed: boolean;
   runFinished: boolean;
+  /** D4: the step an approval gate has this run parked on. Its row says it is
+   *  waiting rather than running, which is what the engine's own row cannot. */
+  waitingStepId?: string | null;
   /** Expanded mode prints the status, counts and start time as columns (A6).
    *  Docked shows only what fits. */
   wide?: boolean;
@@ -78,6 +81,7 @@ export function RunTree({
   onToggleAll,
   allCollapsed,
   runFinished,
+  waitingStepId = null,
   wide = false,
 }: RunTreeProps) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -219,6 +223,7 @@ export function RunTree({
               index={index}
               focused={row.node.id === focusedId}
               runFinished={runFinished}
+              waitingStepId={waitingStepId}
               wide={wide}
               onSelect={onSelect}
               onToggle={onToggle}
@@ -236,6 +241,7 @@ interface TreeRowProps {
   index: number;
   focused: boolean;
   runFinished: boolean;
+  waitingStepId: string | null;
   wide: boolean;
   onSelect: (node: RunNode) => void;
   onToggle: (node: RunNode) => void;
@@ -247,6 +253,7 @@ function TreeRow({
   index,
   focused,
   runFinished,
+  waitingStepId,
   wide,
   onSelect,
   onToggle,
@@ -254,7 +261,10 @@ function TreeRow({
 }: TreeRowProps) {
   const { node, level, expandable, expanded } = row;
   const items = rowItemLabel(node);
-  const status = statusWord(node.status, runFinished);
+  const waiting = Boolean(
+    waitingStepId && (node.stepId === waitingStepId || node.path === waitingStepId),
+  );
+  const status = waiting ? statusWord('awaiting_human', runFinished) : statusWord(node.status, runFinished);
 
   return (
     <div
@@ -349,7 +359,7 @@ function TreeRow({
           wide ? 'w-[74px]' : 'ml-auto',
         )}
       >
-        {durationLabel(node, runFinished)}
+        {durationLabel(node, runFinished, waitingStepId)}
       </span>
 
       {wide && (

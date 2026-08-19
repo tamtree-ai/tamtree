@@ -1,5 +1,6 @@
 /**
- * A3 — the run, drawn as the tree it actually is.
+ * A3 — the run, drawn as the tree it actually is. Written for the drawer,
+ * shared with `/runs/:id` since V1.
  *
  * The flat step list this replaces did not so much hide a run's nesting as lie
  * about it: a sub-flow's twelve steps sat inline between the step that invoked
@@ -8,8 +9,13 @@
  * follows from making indentation readable at 366px.
  *
  * Row anatomy, left to right:
- * `[twisty] [status] [label] [SUB-FLOW|LOOP] [n items] … [duration]`
+ * `[twisty] [status] [name / description] [SUB-FLOW|LOOP] [n items] … [duration]`
  *
+ * - **The name is the workflow's word for the step, not its id** (§4.3), and
+ *   only where a caller could say so — see `nodeName` and `describe`. The id is
+ *   not thrown away; it moves to the row's `title`.
+ * - **The description is a second line, and opt-in** (`subtitles`): see the
+ *   prop's own note for why the drawer does not take it.
  * - **The twisty is hidden, not absent, on a leaf.** Labels that shift left by
  *   14px depending on whether a step happened to have children make the tree
  *   impossible to scan down.
@@ -29,13 +35,21 @@
  * row to announce, and the keyboard already has `→`/`←` for the same job.
  */
 
-import { AlertTriangle, Check, ChevronDown, Minus } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 
-import { cn } from '../../lib/utils';
-import type { RunStatus } from '../types';
-import { clockTime, durationLabel, itemFlow, rowItemLabel, statusWord } from './run-detail';
-import type { RunNode } from './run-tree';
+import { cn } from '../../../lib/utils';
+import { RUN_STATUS_ICON } from '../RunStatusBadge';
+import {
+  clockTime,
+  durationLabel,
+  isWaitingRow,
+  itemFlow,
+  rowItemLabel,
+  statusWord,
+  type RunOverallStatus,
+} from './run-detail';
+import { nodeName, type RunNode } from './run-tree';
 import type { VisibleRow } from './tree-state';
 
 /** One nesting level, in px. Small on purpose: at 15px a four-deep loop still
@@ -64,9 +78,45 @@ export interface RunTreeProps {
   /** D4: the step an approval gate has this run parked on. Its row says it is
    *  waiting rather than running, which is what the engine's own row cannot. */
   waitingStepId?: string | null;
+  /**
+   * The run's own status, for the **root row only**. The tree rolls a group's
+   * status up from its children, which is the right answer for a sub-flow and
+   * the wrong one for the run: no row is ever `awaiting_human` and none is ever
+   * `cancelled`, so a rollup calls a parked run *running* and a stopped one
+   * *done*. Seen in a browser with the pane's header saying "Waiting for you"
+   * two inches from a root row saying "Running".
+   */
+  runStatus?: RunOverallStatus;
   /** Expanded mode prints the status, counts and start time as columns (A6).
    *  Docked shows only what fits. */
   wide?: boolean;
+  /**
+   * §4.3: give every row a second line — its one-line description, or its
+   * status where it has none.
+   *
+   * A prop rather than "print it whenever there is one", for two reasons. Rows
+   * that mix one-line and two-line heights inside one tree read as a list that
+   * has lost its rhythm, and only the caller knows whether the width is there:
+   * the drawer's tree is 366px beside a canvas already naming every node, and
+   * `/runs/:id` gives it 38% of a page column and has no canvas at all.
+   */
+  subtitles?: boolean;
+}
+
+/**
+ * `scrollIntoView({ block: 'nearest' })`, scoped to one scroller.
+ *
+ * The native call is right about *what* to do and wrong about *where*: it
+ * scrolls every scrollable ancestor, so a tree living in a page scrolls the
+ * page. This does the same arithmetic against a single element and touches
+ * nothing above it.
+ */
+function revealWithin(scroller: HTMLElement | null, row: HTMLElement | null | undefined): void {
+  if (!scroller || !row) return;
+  const view = scroller.getBoundingClientRect();
+  const box = row.getBoundingClientRect();
+  if (box.top < view.top) scroller.scrollTop -= view.top - box.top;
+  else if (box.bottom > view.bottom) scroller.scrollTop += box.bottom - view.bottom;
 }
 
 export function RunTree({
@@ -82,7 +132,9 @@ export function RunTree({
   allCollapsed,
   runFinished,
   waitingStepId = null,
+  runStatus,
   wide = false,
+  subtitles = false,
 }: RunTreeProps) {
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -94,12 +146,19 @@ export function RunTree({
   useEffect(() => {
     if (!focusedId) return;
     const row = scroller.current?.querySelector<HTMLElement>(`[data-row-id="${cssEscape(focusedId)}"]`);
-    row?.scrollIntoView({ block: 'nearest' });
+    revealWithin(scroller.current, row);
   }, [focusedId, rows]);
 
   const move = useCallback((index: number, delta: number) => {
     const target = scroller.current?.querySelectorAll<HTMLElement>('[data-row-id]')[index + delta];
-    target?.focus();
+    /* `preventScroll`, then scroll the tree ourselves. Both halves matter on a
+       page: focusing an element and `scrollIntoView` each walk *every*
+       scrollable ancestor, and on `/runs/:id` the outermost one is the document.
+       Picking a step would scroll the page out from under the reader — which is
+       the one thing the split workspace exists to stop (V2). In the drawer this
+       was invisible, because nothing behind a fixed panel scrolls. */
+    target?.focus({ preventScroll: true });
+    revealWithin(scroller.current, target ?? null);
   }, []);
 
   const onKeyDown = useCallback(
@@ -224,7 +283,9 @@ export function RunTree({
               focused={row.node.id === focusedId}
               runFinished={runFinished}
               waitingStepId={waitingStepId}
+              runStatus={runStatus}
               wide={wide}
+              subtitles={subtitles}
               onSelect={onSelect}
               onToggle={onToggle}
               onKeyDown={onKeyDown}
@@ -242,7 +303,9 @@ interface TreeRowProps {
   focused: boolean;
   runFinished: boolean;
   waitingStepId: string | null;
+  runStatus?: RunOverallStatus;
   wide: boolean;
+  subtitles: boolean;
   onSelect: (node: RunNode) => void;
   onToggle: (node: RunNode) => void;
   onKeyDown: (event: React.KeyboardEvent, row: VisibleRow, index: number) => void;
@@ -254,22 +317,28 @@ function TreeRow({
   focused,
   runFinished,
   waitingStepId,
+  runStatus,
   wide,
+  subtitles,
   onSelect,
   onToggle,
   onKeyDown,
 }: TreeRowProps) {
   const { node, level, expandable, expanded } = row;
+  const name = nodeName(node);
   const items = rowItemLabel(node);
   const waiting = Boolean(
-    waitingStepId && (node.stepId === waitingStepId || node.path === waitingStepId),
+    isWaitingRow(node, waitingStepId),
   );
-  const status = waiting ? statusWord('awaiting_human', runFinished) : statusWord(node.status, runFinished);
+  /* What this row's state *is*, before it is put into words: its own, except
+     for the run root, which takes the run's — see `runStatus`. */
+  const state: RunOverallStatus = node.kind === 'run' && runStatus ? runStatus : node.status;
+  const status = waiting ? statusWord('awaiting_human', runFinished) : statusWord(state, runFinished);
 
   return (
     <div
       data-row-id={node.id}
-      data-status={node.status}
+      data-status={state}
       role="treeitem"
       aria-level={level + 1}
       aria-expanded={expandable ? expanded : undefined}
@@ -278,13 +347,27 @@ function TreeRow({
          inside it. A tree where every row is a tab stop is a tree nobody tabs
          past. */
       tabIndex={focused ? 0 : -1}
-      title={`${node.label} — ${status}`}
-      onClick={() => onSelect(node)}
+      /* The technical id rides along rather than being replaced by the human
+         name (§4.3): it is what a person greps a log for, and once the row
+         prints `Fetch orders` the tree is the only place it was. */
+      title={name === node.label ? `${name} — ${status}` : `${name} (${node.label}) — ${status}`}
+      /* Focusing a row is the browser's job on click, and the browser does it by
+         scrolling every ancestor until the row is in view — including the page,
+         on `/runs/:id`. Taking the focus ourselves is the only way to ask for it
+         without the scrolling, and it is the same reason `move()` above focuses
+         with `preventScroll`. Belt and braces rather than a fix for an observed
+         break: the page holds its offset without this too, because the fixed
+         panel height keeps every row inside the tree's own scroller. */
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={(event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        onSelect(node);
+      }}
       onKeyDown={(event) => onKeyDown(event, row, index)}
       style={{ paddingLeft: GUTTER_PX + level * INDENT_PX }}
       className={cn(
         'relative flex cursor-pointer items-center gap-[7px] pr-3 text-xs',
-        wide ? 'h-[30px] text-sm' : 'h-[26px]',
+        wide ? 'h-[30px] text-sm' : subtitles ? 'h-[38px]' : 'h-[26px]',
         'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
         // The selected row is a tinted band with a bar down its inside edge —
         // not brand orange, which in this editor means *running* on a tile and
@@ -319,17 +402,27 @@ function TreeRow({
         />
       </span>
 
-      <StatusDot status={node.status} />
+      <StatusDot status={waiting ? 'awaiting_human' : state} />
 
-      <span
-        className={cn(
-          'truncate',
-          node.kind === 'run' ? 'font-extrabold text-ink' : 'font-bold text-ink-2',
-          (node.status === 'idle' || node.status === 'skipped') && 'font-semibold text-ink-3',
-          wide && 'flex-1',
+      <span className={cn('flex min-w-0 flex-col justify-center', wide && 'flex-1')}>
+        <span
+          className={cn(
+            'truncate',
+            node.kind === 'run' ? 'font-extrabold text-ink' : 'font-bold text-ink-2',
+            (node.status === 'idle' || node.status === 'skipped') && 'font-semibold text-ink-3',
+          )}
+        >
+          {name}
+        </span>
+        {/* The status where there is no description, which is not a filler: a
+            row whose second line is blank on some steps and prose on others is
+            a ragged tree, and *what this row is doing* is the one thing always
+            worth saying in that space. The prototype does the same. */}
+        {subtitles && (
+          <span className="truncate text-xs leading-tight text-ink-3">
+            {node.description || status}
+          </span>
         )}
-      >
-        {node.label}
       </span>
 
       {node.kind === 'subrun' && <KindBadge tone="subrun">SUB-FLOW</KindBadge>}
@@ -342,7 +435,7 @@ function TreeRow({
           <span
             className={cn(
               'w-[88px] shrink-0 text-xs font-bold',
-              STATUS_TEXT[node.status] ?? 'text-ink-3',
+              STATUS_TEXT[state] ?? 'text-ink-3',
             )}
           >
             {status}
@@ -376,16 +469,25 @@ function TreeRow({
   );
 }
 
-const STATUS_TEXT: Partial<Record<RunStatus, string>> = {
+const STATUS_TEXT: Partial<Record<RunOverallStatus, string>> = {
   succeeded: 'text-good-ink',
   failed: 'text-danger-ink',
   running: 'text-running-ink',
+  awaiting_human: 'text-warn-ink',
 };
 
-/** 14px of status. A glyph inside the dot, not colour alone: `succeeded` and
- *  `failed` at 14px are two circles that differ only in hue, which is exactly
- *  the case 1.4.1 exists for. */
-function StatusDot({ status }: { status: RunStatus }) {
+/**
+ * 14px of status. A glyph inside the dot, not colour alone: `succeeded` and
+ * `failed` at 14px are two circles that differ only in hue, which is exactly
+ * the case 1.4.1 exists for.
+ *
+ * §4.4: the glyph comes from `RUN_STATUS_ICON`, the same map the badge draws
+ * from — a run marked with a check on the page and an alert in the tree would
+ * be worse than either. `running` and `idle` keep hand-drawn *shapes* rather
+ * than glyphs, and that is not a fork: a pulsing ring and a dashed outline say
+ * "in progress" and "nothing here yet" at 14px in a way no 10px icon does.
+ */
+function StatusDot({ status }: { status: RunOverallStatus }) {
   if (status === 'running') {
     return (
       <span
@@ -407,8 +509,12 @@ function StatusDot({ status }: { status: RunStatus }) {
       ? 'bg-good text-white'
       : status === 'failed'
         ? 'bg-danger text-white'
-        : 'bg-line-2 text-white';
-  const Glyph = status === 'succeeded' ? Check : status === 'failed' ? AlertTriangle : Minus;
+        : // A gate is the one non-terminal state a reader is meant to act on,
+          // and grey is what every other "nothing to do here" state is.
+          status === 'awaiting_human'
+          ? 'bg-warn text-white'
+          : 'bg-line-2 text-white';
+  const Glyph = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.skipped;
   return (
     <span aria-hidden className={cn('grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full', tone)}>
       <Glyph className="h-2.5 w-2.5" strokeWidth={3} />

@@ -38,10 +38,10 @@
 
 import { useState } from 'react';
 
-import { cn } from '../../lib/utils';
-import type { RowType } from '../schema-rows';
-import { TYPE_META, TypeGlyph } from '../schema-types';
-import type { PinnedItem } from '../types';
+import { cn } from '../../../lib/utils';
+import type { RowType } from '../../../editor/schema-rows';
+import { TYPE_META, TypeGlyph } from '../../../editor/schema-types';
+import type { PinnedItem } from '../../../editor/types';
 
 /** The drawer's cap. Past this the list has stopped being something a person
  *  reads and become something they scroll — and the run detail page is the

@@ -181,7 +181,7 @@ describe('badge corners', () => {
     });
     const pin = screen.getByLabelText('Pinned');
     const lint = screen.getByRole('alert');
-    const status = screen.getByLabelText('Succeeded');
+    const status = screen.getByLabelText('Done');
     expect(pin.className).toContain('-left-[9px]');
     expect(pin.className).toContain('-top-[9px]');
     // E1: 19px with a glyph, so it sits 6px out rather than 4 — same corner.
@@ -197,7 +197,7 @@ describe('badge corners', () => {
   });
 
   /* Status dots keep a native `title` because their label is one word
-     (Ready / Succeeded / Failed). Lint copy is a sentence, so the rich
+     (Ready / Done / Failed). Lint copy is a sentence, so the rich
      bubble is the only hover surface — a native `title` on the same
      element would fire a second OS tooltip on top of it. */
   it('opens a tooltip bubble with the lint message on hover and focus', () => {
@@ -237,7 +237,7 @@ describe('badge corners', () => {
   it('shows exactly one run-status badge at a time', () => {
     const { container, unmount } = renderNode({ runStatus: 'running' });
     expect(screen.getByLabelText('Running')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Succeeded')).toBeNull();
+    expect(screen.queryByLabelText('Done')).toBeNull();
     expect(screen.queryByLabelText('Failed')).toBeNull();
     expect(container).toBeTruthy();
     unmount();
@@ -317,7 +317,7 @@ describe('state precedence', () => {
      because a stroked lucide icon stopped reading at 11px; text does not. */
   it('spells each outcome out rather than relying on colour', () => {
     const succeeded = renderNode({ runState: 'succeeded' });
-    expect(screen.getByLabelText('Succeeded').textContent).toBe('✓');
+    expect(screen.getByLabelText('Done').textContent).toBe('✓');
     succeeded.unmount();
 
     const failed = renderNode({ runState: 'failed' });

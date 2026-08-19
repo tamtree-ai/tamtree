@@ -174,7 +174,7 @@ function tileState(
  *    ink at 30% (`currentColor`, resolving against the `color: tile.ink` set
  *    below — a static Tailwind class rather than a per-render inline string);
  *    outcomes take `--good`/`--danger`/`--running` at the prototype's alphas.
- *  - **Only a state that is *about* this instant rings.** Succeeded gets a 2px
+ *  - **Only a state that is *about* this instant rings.** Done gets a 2px
  *    ring at 20%, errored a 3px one (`--danger-ring`), selected a 3px brand
  *    one plus the lift; idle, queued and skipped carry no ring at all, which
  *    is what lets the three that do read as emphasis.
@@ -382,7 +382,7 @@ export function PortHandle({
  *  chrome — so there is no shared geometry to derive from the corner alone.
  *
  *  `tooltip`, when given, layers a rich hover/focus bubble. Status dots keep
- *  the native `title` (their label is one word: Ready / Succeeded / Failed);
+ *  the native `title` (their label is one word: Ready / Done / Failed);
  *  lint copy is a sentence, so the bubble is the only hover surface — a
  *  native `title` on the same element would fire a second OS tooltip on
  *  top of it. Reuses `components/ui/tooltip.tsx`'s markup rather than that
@@ -464,7 +464,7 @@ function Badge({
  * size that has been looked at, not a revert. Its 11px type becomes `text-xs`:
  * D7's scale is six steps and only six, and `page-conformance` enforces it.
  *
- * `role="status"` and the label are unchanged: `Running` / `Succeeded` /
+ * `role="status"` and the label are unchanged: `Running` / `Done` /
  * `Failed` / `Skipped` still announce, and now the glyph says the same thing
  * to the eye.
  */
@@ -525,7 +525,7 @@ function badgeFor(runState: TileRunState): ReactNode {
     case 'waiting':
       return <StatusBadge color="var(--warn)" label="Waiting for you" glyph="⏸" />;
     case 'succeeded':
-      return <StatusBadge color="var(--good)" label="Succeeded" glyph="✓" />;
+      return <StatusBadge color="var(--good)" label="Done" glyph="✓" />;
     case 'failed':
       return <StatusBadge color="var(--danger)" label="Failed" glyph="!" />;
     /* An en dash, not a hyphen: at this size a hyphen is three pixels and reads

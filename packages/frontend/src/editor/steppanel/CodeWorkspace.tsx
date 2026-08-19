@@ -39,7 +39,7 @@ import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../InsertDataMenu';
 import type { PinnedData, PinnedItem } from '../types';
-import { ItemRecords } from '../rundrawer/ItemRecords';
+import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
 import { caretLabel } from './CodePane';
 import { useStepInput } from './InputCard';

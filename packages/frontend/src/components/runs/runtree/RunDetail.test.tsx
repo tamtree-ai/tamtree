@@ -1,0 +1,330 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { RunDetail, type RunDetailProps } from './RunDetail';
+import type { RunNode } from './run-tree';
+
+vi.mock('../../../lib/flows', async () => {
+  const actual = await vi.importActual<typeof import('../../../lib/flows')>('../../../lib/flows');
+  return { ...actual, getNodeOutput: vi.fn() };
+});
+
+const { getNodeOutput } = await import('../../../lib/flows');
+
+function node(overrides: Partial<RunNode> = {}): RunNode {
+  return {
+    id: 'format',
+    kind: 'step',
+    label: 'format',
+    path: 'format',
+    stepId: 'format',
+    status: 'succeeded',
+    ...overrides,
+  };
+}
+
+function mount(overrides: Partial<RunDetailProps> = {}) {
+  const props: RunDetailProps = {
+    runId: 'run-1',
+    node: node(),
+    context: { runFinished: true, runStatus: 'succeeded' },
+    view: 'output',
+    onViewChange: vi.fn(),
+    connections: [{ from_node: 'parity', from_port: 'true', to_node: 'format', to_port: 'main' }],
+    ...overrides,
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return {
+    ...render(
+      <QueryClientProvider client={client}>
+        <RunDetail {...props} />
+      </QueryClientProvider>,
+    ),
+    props,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(getNodeOutput).mockResolvedValue({
+    node_id: 'format',
+    output_ref: 'ref',
+    ports: { main: [{ json: { n: 1 } }, { json: { n: 2, label: 'even' } }] },
+  });
+});
+
+describe('RunDetail', () => {
+  it('opens with the sentence, then the items', async () => {
+    mount({ node: node({ itemsOut: 2, durationMs: 7 }) });
+    expect(screen.getByText('format produced 2 items in 7ms')).toBeInTheDocument();
+    // One record per item, fields down the left — not a row of a grid.
+    const first = await screen.findByRole('region', { name: 'Item 1' });
+    expect(screen.getByRole('region', { name: 'Item 2' })).toBeInTheDocument();
+    // Fields are the union of the items' keys, so `label` — which only item 2
+    // carries — appears on both, and reads `—` on the one that lacks it. That
+    // is exactly the case worth seeing.
+    expect(within(first).getByText('label')).toBeInTheDocument();
+    expect(within(first).getByText('—')).toBeInTheDocument();
+  });
+
+  it('asks the wire for the row’s qualified path, not its bare name', async () => {
+    // A step inside a sub-flow shares its name with an unrelated node of this
+    // flow; the path is the identity that cannot collide.
+    mount({ node: node({ id: 'enrich.format', path: 'enrich.format', stepId: undefined }) });
+    await waitFor(() => expect(getNodeOutput).toHaveBeenCalledWith('run-1', 'enrich.format'));
+  });
+
+  it('shows a failure’s trace instead of an empty table', () => {
+    mount({
+      node: node({
+        status: 'failed',
+        durationMs: 3,
+        error: {
+          message: 'cannot read property toUpperCase of undefined',
+          expression: '$json.label.toUpperCase()',
+          input_items: '2',
+        },
+      }),
+    });
+    expect(screen.getByText('format failed after 3ms')).toBeInTheDocument();
+    const trace = screen.getByText(/cannot read property/);
+    expect(trace).toHaveTextContent('at step "format"');
+    expect(trace).toHaveTextContent('while handling 2 items');
+  });
+
+  it('says why a skipped step has nothing, rather than drawing an empty table', () => {
+    mount({ node: node({ status: 'skipped' }) });
+    expect(
+      screen.getByText('format was skipped — nothing came down this branch'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('table')).toBeNull();
+    // And it never asks the wire about a step that produced nothing.
+    expect(getNodeOutput).not.toHaveBeenCalled();
+  });
+
+  it('names where the input came from, branch included', async () => {
+    mount({ node: node({ itemsIn: 2 }), view: 'input' });
+    expect(screen.getByText('format received 2 items from parity · true.')).toBeInTheDocument();
+    await waitFor(() => expect(getNodeOutput).toHaveBeenCalledWith('run-1', 'parity'));
+  });
+
+  it('transcribes the step in the Logs view, never emptily', () => {
+    mount({ node: node({ status: 'idle' }), view: 'logs' });
+    expect(screen.getByText(/--:--:--\s+never ran/)).toBeInTheDocument();
+  });
+
+  it('tells a nested row where it ran, and offers the way there', () => {
+    const onOpenSubflow = vi.fn();
+    mount({
+      node: node({ id: 'enrich.format', path: 'enrich.format', stepId: undefined }),
+      onOpenSubflow,
+    });
+    expect(screen.getByText(/Ran inside sub-flow/)).toHaveTextContent('enrich');
+    screen.getByRole('button', { name: 'Open sub-flow' }).click();
+    expect(onOpenSubflow).toHaveBeenCalledWith('enrich', 'format');
+  });
+
+  it('keeps P3.4’s pin on the surface that replaced the one it lived on', async () => {
+    const onPin = vi.fn();
+    mount({ node: node({ itemsOut: 2 }), isPinned: () => false, onPin });
+    const pin = await screen.findByRole('button', { name: 'Pin output' });
+    pin.click();
+    expect(onPin).toHaveBeenCalledWith('format', [
+      { json: { n: 1 } },
+      { json: { n: 2, label: 'even' } },
+    ]);
+  });
+
+  it('reads the same items as JSON when asked, on Output and on Input alike', async () => {
+    const { rerender, props } = mount({ node: node({ itemsOut: 2 }) });
+    await screen.findByRole('region', { name: 'Item 1' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+    // The `json` payloads — what an expression reads as `$json` — not the item
+    // envelope around them.
+    expect(screen.getByLabelText('format’s output items')).toHaveTextContent('"label": "even"');
+    expect(screen.queryByRole('region', { name: 'Item 1' })).toBeNull();
+
+    /* And the choice is the pane's, not one block's: switching to Input keeps
+       reading JSON. Someone who wants the exact shape wants it of whatever they
+       click next, too. */
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RunDetail {...props} node={node({ itemsIn: 2 })} view="input" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByLabelText('what format received')).toHaveTextContent('"n": 1');
+  });
+
+  it('offers no Readable | JSON choice where there are no items to read', () => {
+    // A failure shows its trace, and a trace is not a list with two renderings.
+    mount({ node: node({ status: 'failed', error: { message: 'boom' } }) });
+    expect(screen.queryByRole('group', { name: 'Item view' })).toBeNull();
+  });
+
+  it('keeps the technical id beside a sentence that no longer contains it', () => {
+    mount({
+      node: node({ displayName: 'Format the reply', description: 'Shapes the answer' }),
+    });
+    // §4.3: the sentence speaks the workflow's words…
+    expect(screen.getByText(/^Format the reply finished/)).toBeInTheDocument();
+    // …and `format` survives as mono reference text, because it is what an
+    // expression, a log line and the API all call this step.
+    expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
+  });
+
+  it('points the run root at the tree rather than inventing a table for it', () => {
+    mount({
+      node: { id: '', kind: 'run', label: 'Run', path: '', status: 'succeeded', itemsOut: 5 },
+      context: { runFinished: true, runStatus: 'succeeded', runDurationMs: 900 },
+    });
+    expect(screen.getByText('This run finished in 0.9 s')).toBeInTheDocument();
+    expect(screen.getByText(/Pick any row in the tree/)).toBeInTheDocument();
+    // No Output/Input/Logs for a row that is not a step.
+    expect(screen.queryByRole('group', { name: 'View' })).toBeNull();
+  });
+});
+
+describe('RunDetail — §4.7 the inspector header', () => {
+  /* fetch → format → enrich, with a two-pass loop inside format. Enough shape
+     for the walk to have somewhere to walk. */
+  const pass = (index: number): RunNode => ({
+    id: `format:${index}`,
+    kind: 'iteration',
+    label: `Pass ${index + 1}`,
+    path: `format:${index}`,
+    iterationIndex: index,
+    status: 'succeeded',
+  });
+  const format: RunNode = {
+    ...node({ displayName: 'Format the reply', description: 'Shapes the answer', kind: 'loop' }),
+    nodeType: 'tamtree.set_fields',
+    children: [pass(0), pass(1)],
+  };
+  const root: RunNode = {
+    id: '',
+    kind: 'run',
+    label: 'run_1a2b3c4d',
+    path: '',
+    status: 'succeeded',
+    children: [
+      node({ id: 'fetch', label: 'fetch', path: 'fetch', displayName: 'Fetch orders' }),
+      format,
+      node({ id: 'enrich', label: 'enrich', path: 'enrich', displayName: 'Enrich with AI' }),
+    ],
+  };
+
+  it('names the row, describes it, keeps its id and states where it sits', () => {
+    mount({ node: format, root });
+    expect(screen.getByText('Format the reply')).toBeInTheDocument();
+    expect(screen.getByText(/Shapes the answer/)).toBeInTheDocument();
+    expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
+    expect(screen.getByText('Step 2 of 3')).toBeInTheDocument();
+    // The header names the neighbours rather than saying "next" (§4.7).
+    expect(screen.getByRole('button', { name: 'Previous step: Fetch orders' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next step: Enrich with AI' })).toBeInTheDocument();
+  });
+
+  it('walks to the neighbour it names', () => {
+    const onSelect = vi.fn();
+    mount({ node: format, root, onSelect });
+    fireEvent.click(screen.getByRole('button', { name: 'Next step: Enrich with AI' }));
+    expect(onSelect).toHaveBeenCalledWith(root.children?.[2]);
+  });
+
+  it('walks a loop pass inside its loop, not through the run', () => {
+    mount({ node: pass(0), root });
+    expect(screen.getByText('1 of 2 inside \u201cFormat the reply\u201d')).toBeInTheDocument();
+    // The end of the loop is the end of the walk — Pass 2 is next, not the
+    // step the loop eventually hands on to.
+    expect(screen.getByRole('button', { name: 'Next step: Pass 2' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Start' })).toBeDisabled();
+  });
+
+  it('gives the run root the whole run rather than a position in it', () => {
+    mount({
+      node: root,
+      root,
+      context: { runFinished: true, runStatus: 'cancelled', runDurationMs: 900 },
+    });
+    expect(screen.getByText('This run')).toBeInTheDocument();
+    expect(screen.getByText(/The whole run \u00b7 3 steps/)).toBeInTheDocument();
+    // The run's own outcome, not the tree's rollup of its rows: no row is ever
+    // `cancelled`, and the rows of a stopped run kept whatever they were.
+    expect(screen.getByText('Stopped')).toBeInTheDocument();
+  });
+
+  it('draws no header at all without a tree — the drawer\u2019s 270px dock', () => {
+    mount({ node: format });
+    expect(screen.queryByText('Step 2 of 3')).toBeNull();
+    // …and the sentence keeps the mono id it carries when nothing else does.
+    expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
+  });
+
+  it('spells out the consequence, and offers nothing that starts new work', async () => {
+    const onReveal = vi.fn();
+    mount({ node: format, root, onReveal });
+    expect(
+      await screen.findByText('Its output went on to \u201cEnrich with AI\u201d.'),
+    ).toBeInTheDocument();
+    // \u00a75: no re-run, anywhere, in any state.
+    expect(screen.queryByRole('button', { name: /run (it )?again/i })).toBeNull();
+    /* The **canvas node id**, from the row's path — not `stepId`, which only a
+       surface with a canvas ever sets. The page has none, so gating on it drew
+       the button nowhere at all: the browser's finding, and the test that would
+       have caught it. */
+    fireEvent.click(screen.getByRole('button', { name: /See this step in the workflow/ }));
+    expect(onReveal).toHaveBeenCalledWith('format');
+  });
+
+  it('offers no workflow link for a row that is not on this workflow', () => {
+    // A step inside a sub-flow has no node here; the strip at the top of the
+    // pane is how that row goes home.
+    const inner = node({ id: 'sub.inner', label: 'inner', path: 'sub.inner', stepId: undefined });
+    mount({ node: inner, root: { ...root, children: [inner] }, onReveal: vi.fn() });
+    expect(screen.queryByRole('button', { name: /See this step in the workflow/ })).toBeNull();
+  });
+
+  it('offers a download only for output it already holds', async () => {
+    // The items are in memory because the pane fetched them to draw them; a
+    // download that re-requests them can fail at the click.
+    mount({ node: format, root });
+    expect(
+      await screen.findByRole('button', { name: /Download this step\u2019s output/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('leaves a step with no output nothing to save', async () => {
+    vi.mocked(getNodeOutput).mockResolvedValue({
+      node_id: 'format',
+      output_ref: 'ref',
+      ports: { main: [] },
+    });
+    mount({ node: format, root });
+    await screen.findByText('This step produced no items.');
+    expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
+  });
+
+  it('gives a failed step its error to copy, and says what it cost the run', () => {
+    const failed = { ...format, status: 'failed' as const, error: { message: 'boom' } };
+    const tree = { ...root, children: [root.children![0], failed, root.children![2]] };
+    mount({ node: failed, root: tree });
+    expect(screen.getByRole('button', { name: /Copy the error/ })).toBeInTheDocument();
+    expect(
+      screen.getByText('Because this step failed, the 1 step after it never ran.'),
+    ).toBeInTheDocument();
+  });
+
+  it('gives the run root its id to copy and nothing to download', () => {
+    mount({
+      node: root,
+      root,
+      context: { runFinished: true, runStatus: 'succeeded', runDurationMs: 900 },
+    });
+    expect(screen.getByRole('button', { name: /Copy run ID/ })).toBeInTheDocument();
+    // The hero's primary is the run's own download (\u00a75); a second copy of
+    // it down here would be two buttons doing one thing on one page.
+    expect(screen.queryByRole('button', { name: /Download/ })).toBeNull();
+  });
+});

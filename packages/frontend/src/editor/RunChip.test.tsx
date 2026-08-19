@@ -58,7 +58,7 @@ describe('RunChip', () => {
         })}
       />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent('Run succeeded');
+    expect(screen.getByRole('status')).toHaveTextContent('Run finished');
     expect(screen.queryByText('8s · 2 of 2 steps')).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'View details' })).not.toBeInTheDocument();
 

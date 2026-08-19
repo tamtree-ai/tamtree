@@ -106,7 +106,7 @@ test('a run’s shape reaches the tiles and the edges', async ({ page }) => {
 
   // -- 3. run it ------------------------------------------------------------
   await page.getByRole('button', { name: /^Run$/ }).click();
-  await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   /* The measured branch. `dropped` has no `run_steps` row at all — the engine
      pruned it — so the *only* thing that can call it skipped rather than
@@ -131,7 +131,7 @@ test('a run’s shape reaches the tiles and the edges', async ({ page }) => {
   await expect(tileBox(page, 'taken')).not.toHaveClass(/var\(--brand\)/);
 
   // E1: the outcome is a glyph, not only a colour.
-  await expect(page.getByLabel('Succeeded').first()).toHaveText('✓');
+  await expect(page.getByLabel('Done').first()).toHaveText('✓');
 
   // -- 4. the edges carry the counts, and `0 items` is the useful one --------
   await expect(page.getByText('0 items')).toBeVisible();

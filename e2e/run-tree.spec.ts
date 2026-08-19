@@ -37,7 +37,7 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
 
   await page.getByRole('button', { name: 'Save' }).click();
   await page.getByRole('button', { name: /^Run$/ }).click();
-  await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   // -- 1. the tree is the run, from the wire's own rows -----------------------
   const drawer = page.getByRole('region', { name: 'Run', exact: true });
@@ -52,10 +52,10 @@ test('the tree lists the run’s steps, and the tree and canvas share one select
   await expect(stepRow).toHaveAttribute('aria-level', '2');
 
   // The header answers "what happened" without opening anything.
-  await expect(drawer.getByText('Succeeded', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('Done', { exact: true })).toBeVisible();
 
   // -- 2. the detail pane opens on the run, then on the row you click --------
-  await expect(drawer.getByText(/^This run finished succeeded/)).toBeVisible();
+  await expect(drawer.getByText(/^This run finished/)).toBeVisible();
   await stepRow.click();
   await expect(drawer.getByRole('group', { name: 'View' })).toBeVisible();
 

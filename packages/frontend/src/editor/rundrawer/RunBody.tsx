@@ -11,8 +11,8 @@
 
 import { cn } from '../../lib/utils';
 import type { Connection, PinnedItem } from '../types';
-import { RunDetail } from './RunDetail';
-import { RunTree } from './RunTree';
+import { RunDetail } from '../../components/runs/runtree/RunDetail';
+import { RunTree } from '../../components/runs/runtree/RunTree';
 import type { RunTreeController } from './useRunTree';
 
 /** The tree's docked width. Wide enough for a four-deep row with its label and
@@ -101,6 +101,7 @@ export function RunBody({
           allCollapsed={tree.allCollapsed}
           runFinished={tree.context.runFinished}
           waitingStepId={tree.context.waitingStepId}
+          runStatus={tree.context.runStatus}
           wide={expanded}
         />
       </div>

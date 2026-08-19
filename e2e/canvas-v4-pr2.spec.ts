@@ -145,7 +145,7 @@ test.describe('canvas v4 tiles', () => {
       })
       .toEqual(expect.arrayContaining(['succeeded']));
 
-    const done = tiles(page).filter({ has: page.locator('[aria-label="Succeeded"]') }).first();
+    const done = tiles(page).filter({ has: page.locator('[aria-label="Done"]') }).first();
     const border = await done.evaluate((el) => {
       const s = getComputedStyle(el);
       return { w: s.borderTopWidth, c: s.borderTopColor, box: (el as HTMLElement).offsetWidth };

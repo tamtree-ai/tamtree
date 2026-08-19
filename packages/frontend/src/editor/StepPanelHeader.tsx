@@ -29,7 +29,8 @@ export function RunStatusChip({ state }: { state?: NodeRunState }) {
         ? 'Failed'
         : status === 'idle'
           ? 'Not run yet'
-          : 'Succeeded';
+          : // D-V1: the same word the run surfaces use for this state.
+            'Done';
   const ink =
     status === 'failed'
       ? 'text-danger-ink'

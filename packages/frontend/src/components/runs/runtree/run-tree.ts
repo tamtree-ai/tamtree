@@ -31,8 +31,8 @@
  * it is right is a unit test per rule.
  */
 
-import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP, type StepOut } from '../../lib/flows';
-import type { RunStatus } from '../types';
+import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP, type StepOut } from '../../../lib/flows';
+import type { RunStatus } from '../../../editor/types';
 
 /**
  * What a row *is*, which decides its badge and how its children read.
@@ -58,9 +58,37 @@ export interface RunNode {
    *  expand-state key, which is why it may not be an array index. */
   id: string;
   kind: RunNodeKind;
-  /** What the row prints. The bare node id for a step, the loop's id for a
-   *  loop, `Pass N` for an iteration. */
+  /** The row's **technical** name: the bare node id for a step, the loop's id
+   *  for a loop, `Pass N` for an iteration. Kept whatever else is known about
+   *  the row — it is the id a person pastes into an expression, matches against
+   *  a log line, or types into the API, and a plain-language layer that
+   *  *replaced* it would take that away rather than add to it. */
   label: string;
+  /**
+   * §4.3: what the step is called in the workflow — `Fetch orders`, not
+   * `fetch_orders`. Set only where a caller could say (see `describe`), so a
+   * reader downstream can tell "nobody told us" from "it is called that": the
+   * drawer sits beside a canvas already printing every node's name and passes
+   * nothing, and a `never-ran` row has no `run_steps` row to read a type off.
+   */
+  displayName?: string;
+  /** §4.3: the manifest's one-liner — *"Reads new orders from the store"*. The
+   *  half of plain language a rename cannot buy: a name says which step this
+   *  is, a description says what it was for. */
+  description?: string;
+  /**
+   * The node **type** behind the row — `tamtree.set_fields`, `crew.delegate`.
+   * Straight off the `run_steps` row, so a group reached only as somebody's
+   * ancestor has none until its own row lands, and a `never-ran` row (which has
+   * no row at all) never has one.
+   *
+   * §4.7 needs it for the detail header's tile: a step is recognised by its
+   * icon before its name is read, and the icon belongs to the type. Kept as the
+   * bare string rather than a resolved manifest so the model stays pure over
+   * `StepOut[]` — who turns a type into a picture is the caller's business
+   * (`manifestOf`, the same seam `describe` uses for words).
+   */
+  nodeType?: string;
   /** The qualified `node_id` this node covers — a real row's path for a step,
    *  the common prefix for a group. */
   path: string;
@@ -213,13 +241,64 @@ function makeBuilding(node: RunNode, order?: number): Building {
  * is in this flow — so the tree of a sub-flow's run, viewed from the parent,
  * never claims a canvas node it does not have.
  */
+/**
+ * §4.3: how a caller turns a row into words a person reads.
+ *
+ * A function rather than a map because the callers hold different things: the
+ * page has `/api/node-types` keyed by node type, and it is the page that
+ * decides how a bare id becomes a name. The builder stays ignorant of both — it
+ * is pure over `StepOut[]` and must remain so, which is the property V1 moved
+ * it here to keep.
+ */
+export type DescribeStep = (node: {
+  /** The node's **own** id — the last segment of the step's path, so a step
+   *  inside a sub-flow is asked about as `inner`, not `outer.inner`. */
+  nodeId: string;
+  /** The node type behind it, for looking up what this kind of step does. */
+  nodeType: string;
+}) => { name?: string; description?: string } | undefined;
+
+/**
+ * The row's **human** name, falling back to its technical one.
+ *
+ * Every reader of a row's name goes through here rather than reaching for
+ * `label` — the tree, the pane's sentence, the row title — so that naming is
+ * one decision made once, and not a `labelFor` prop threaded to whichever
+ * components remembered to take it. (That prop is what V2 shipped as the
+ * anti-regression slice; this replaces it.)
+ */
+export function nodeName(node: Pick<RunNode, 'label' | 'displayName'>): string {
+  return node.displayName || node.label;
+}
+
+/**
+ * A node id as a person would write it: `fetch_orders` → **Fetch orders**.
+ *
+ * Sentence case, not Title Case. `Send Notifications To Slack` is a heading;
+ * `Send notifications to slack` is a step, and a tree of forty Title Cased rows
+ * reads as forty headings. The prototype's names are sentence case for the same
+ * reason.
+ *
+ * Deliberately conservative. It splits on the separators an id can actually
+ * contain and does nothing else — no dictionary, no camelCase guessing, no
+ * stripping of trailing digits. An id nobody made readable (`n1`, `node_3`)
+ * comes back barely changed, which is honest: the name a person sees is the
+ * name a person gave, and inventing a better one would make the tree disagree
+ * with the canvas pill that prints the raw id beside it.
+ */
+export function humaniseNodeId(nodeId: string): string {
+  const words = nodeId.replace(/[_-]+/g, ' ').trim();
+  if (!words) return nodeId;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function buildRunTree(
   steps: readonly StepOut[],
   /** Only the ids are read, so this takes the narrowest shape that carries
    *  them — a `FlowDefinition` satisfies it, and so does the id list the editor
    *  already keeps for the tree's sake. */
   flow: { nodes: readonly { id: string }[] },
-  options: { runLabel?: string } = {},
+  options: { runLabel?: string; describe?: DescribeStep } = {},
 ): RunNode {
   const canvasNodes = new Set(flow.nodes.map((node) => node.id));
   const root = makeBuilding({
@@ -232,7 +311,7 @@ export function buildRunTree(
 
   for (const step of steps) {
     if (step.node_id === null) continue; // a row with no coordinates cannot be placed
-    placeStep(root, step, canvasNodes);
+    placeStep(root, step, canvasNodes, options.describe);
   }
 
   return finalize(root).node;
@@ -281,7 +360,12 @@ export function settleRunningRows(root: RunNode, runFinished: boolean): RunNode 
  * when its own row finally lands is how a sub-flow would lose its children's
  * badge halfway through a run.
  */
-function placeStep(root: Building, step: StepOut, canvasNodes: ReadonlySet<string>): void {
+function placeStep(
+  root: Building,
+  step: StepOut,
+  canvasNodes: ReadonlySet<string>,
+  describe?: DescribeStep,
+): void {
   const segments = parsePath(step.node_id as string);
   let parent = root;
   let prefix = '';
@@ -341,7 +425,7 @@ function placeStep(root: Building, step: StepOut, canvasNodes: ReadonlySet<strin
       prefix = `${selfKey}${RUN_STEP_PATH_SEP}`;
     }
 
-    if (last) fillFromStep(parent.node, step);
+    if (last) fillFromStep(parent.node, step, describe);
   });
 }
 
@@ -383,8 +467,17 @@ function ensureChild(
 /** Copy a row's own measurements onto its node. Only the fields the row
  *  actually carries — an absent count stays absent, so the rollup below can
  *  still tell "unmeasured" from "zero". */
-function fillFromStep(node: RunNode, step: StepOut): void {
+function fillFromStep(node: RunNode, step: StepOut, describe?: DescribeStep): void {
   node.status = toRunStatus(step.status);
+  /* Named from the row that ran, not from the path: only a row carries a
+     `node_type`, which is the key the manifest is found by. That is also why a
+     group reached solely as somebody's ancestor stays technically named until
+     its own row lands — it has nothing to look itself up with, and printing a
+     child's name on a parent would be worse than printing the id. */
+  node.nodeType = step.node_type;
+  const said = describe?.({ nodeId: node.label, nodeType: step.node_type });
+  if (said?.name) node.displayName = said.name;
+  if (said?.description) node.description = said.description;
   if (step.duration_ms !== null) node.durationMs = step.duration_ms;
   if (step.items_in !== null) node.itemsIn = step.items_in;
   if (step.items_out !== null) node.itemsOut = step.items_out;
@@ -443,6 +536,49 @@ export function deepestFailure(root: RunNode): RunNode | undefined {
   if (root.status !== 'failed') return undefined;
   const failedChild = root.children?.find((child) => child.status === 'failed');
   return failedChild ? (deepestFailure(failedChild) ?? failedChild) : root;
+}
+
+/**
+ * A row's neighbours — **its siblings, not the run's top-level steps.**
+ *
+ * §4.7's walk (`‹ Fetch orders · Step 4 of 6 · Score risk ›`) has to answer
+ * "next what?", and the answer depends on where the row sits: the step after a
+ * top-level step is the run's next step, but the pass after `Pass 1` is `Pass 2`
+ * **of the same loop** — not whatever follows the loop. The prototype's own note
+ * records getting this wrong and telling Pass 1 it was the last step of the run.
+ *
+ * Matched on `id`, which is unique across the tree by construction (it is the
+ * React key and the expand-state key). The prototype matched on `label`, which a
+ * step inside a sub-flow can share with a top-level one.
+ *
+ * `null` when the node is not in this tree at all — a focus held across a
+ * refetch that dropped it — so a caller draws no walk rather than a wrong one.
+ */
+export interface Siblings {
+  /** The rows at this node's level, in execution order. */
+  list: readonly RunNode[];
+  /** Where the node sits in `list`. `-1` for the run root, which has no
+   *  siblings — the root is the level, not a row on one. */
+  index: number;
+  /** The row's parent: `null` for the run root, and the root itself for a
+   *  top-level step. That is what lets a caller say "Step 4 of 6" where the
+   *  parent is the run and "2 of 3 inside “For each order”" where it is not. */
+  parent: RunNode | null;
+}
+
+export function siblingsOf(root: RunNode, node: RunNode): Siblings | null {
+  if (node.id === root.id) return { list: root.children ?? [], index: -1, parent: null };
+  const walk = (parent: RunNode): Siblings | null => {
+    const children = parent.children ?? [];
+    const index = children.findIndex((child) => child.id === node.id);
+    if (index >= 0) return { list: children, index, parent };
+    for (const child of children) {
+      const hit = walk(child);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(root);
 }
 
 /**

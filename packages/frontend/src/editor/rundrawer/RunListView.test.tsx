@@ -150,7 +150,7 @@ describe('RunListView — rows', () => {
     mount(<Harness />);
 
     expect(await screen.findByText('#aaaaaa')).toBeInTheDocument();
-    expect(screen.getByText('Succeeded')).toBeInTheDocument();
+    expect(screen.getByText('Done')).toBeInTheDocument();
     expect(screen.getByText('4 steps')).toBeInTheDocument();
     // The Detail column is the point of the list: which run broke, and where.
     expect(screen.getByText('enrich —')).toBeInTheDocument();
@@ -331,7 +331,7 @@ describe('RunListView — the drawer\u2019s scale', () => {
       expect(cell.className).not.toContain('text-sm');
     }
     // The status badge carries its own, so the row asks for it by hand.
-    expect(screen.getByText('Succeeded').className).toContain('text-xs');
+    expect(screen.getByText('Done').className).toContain('text-xs');
     // And the furniture around the table matches the tree's toolbar buttons.
     expect(screen.getByRole('button', { name: /Filters/ }).className).toContain('text-xs');
     expect(screen.getByRole('link', { name: /See all in Runs/ }).className).toContain('text-xs');

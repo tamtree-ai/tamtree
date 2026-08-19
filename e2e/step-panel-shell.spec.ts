@@ -223,7 +223,7 @@ test('a run lands in the drawer, in either shape, with the fields still on scree
   await tile(page, 'beta').click();
 
   await page.getByRole('button', { name: /^Run$/ }).click();
-  await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   /* The run's items are the drawer's, not the panel's: the panel used to draw
      its own copy of them from the same query, and one answer printed twice on
@@ -237,7 +237,7 @@ test('a run lands in the drawer, in either shape, with the fields still on scree
     0,
   );
 
-  // Items | JSON: the same items, the other way of reading them.
+  // Readable | JSON: the same items, the other way of reading them.
   await drawer.getByRole('button', { name: 'JSON', exact: true }).click();
   await expect(drawer.getByLabel(/beta.s output items/)).toContainText('"b": 2');
   await expect(drawer.getByRole('region', { name: /Item 1/ })).toHaveCount(0);

@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import type { StepOut } from '../../lib/flows';
+import type { StepOut } from '../../../lib/flows';
 import {
   ancestorIds,
   buildRunTree,
   deepestFailure,
   parseSegment,
+  humaniseNodeId,
+  nodeName,
   settleRunningRows,
+  siblingsOf,
   worstStatus,
   type RunNode,
 } from './run-tree';
@@ -325,5 +328,124 @@ describe('settleRunningRows', () => {
   it('touches nothing that already reached a terminal state', () => {
     const settled = settleRunningRows(tree(), true);
     expect(settled.children![0].status).toBe('succeeded');
+  });
+});
+
+describe('describe — §4.3 plain language', () => {
+  const NAMES: Record<string, { name: string; description: string }> = {
+    'tamtree.http': { name: 'Fetch orders', description: 'Reads new orders from the store' },
+  };
+  const describeStep = ({ nodeType }: { nodeId: string; nodeType: string }) => NAMES[nodeType];
+
+  it('names a step in the workflow\u2019s words and keeps its id', () => {
+    const root = buildRunTree(
+      [step('fetch', { node_type: 'tamtree.http' })],
+      FLOW,
+      { describe: describeStep },
+    );
+    const fetch = root.children?.[0] as RunNode;
+    expect(fetch.label).toBe('fetch');
+    expect(fetch.displayName).toBe('Fetch orders');
+    expect(fetch.description).toBe('Reads new orders from the store');
+    expect(nodeName(fetch)).toBe('Fetch orders');
+  });
+
+  it('says nothing where the caller cannot, rather than guessing', () => {
+    // No `describe` at all is the drawer; an unknown node type is a manifest
+    // that has not loaded or a plugin the workspace no longer has. Both leave
+    // the row technically named, which is the honest fallback.
+    const bare = buildRunTree([step('enrich', { node_type: 'tamtree.http' })], FLOW);
+    expect(bare.children?.[0].displayName).toBeUndefined();
+    expect(nodeName(bare.children?.[0] as RunNode)).toBe('enrich');
+
+    const unknown = buildRunTree(
+      [step('enrich', { node_type: 'acme.mystery' })],
+      FLOW,
+      { describe: describeStep },
+    );
+    expect(unknown.children?.[0].displayName).toBeUndefined();
+  });
+
+  it('names a step inside a sub-flow, which has a row and so has a type', () => {
+    const root = buildRunTree(
+      [step('sub.inner', { node_type: 'tamtree.http' })],
+      FLOW,
+      { describe: describeStep },
+    );
+    const sub = root.children?.[0] as RunNode;
+    // The sub-flow row itself was only ever reached as an ancestor — no row,
+    // no `node_type`, nothing to look up \u2014 so it stays technically named.
+    expect(sub.displayName).toBeUndefined();
+    expect(nodeName(sub.children?.[0] as RunNode)).toBe('Fetch orders');
+  });
+});
+
+describe('humaniseNodeId', () => {
+  it('turns an id into the name a person would have written', () => {
+    expect(humaniseNodeId('fetch_orders')).toBe('Fetch orders');
+    expect(humaniseNodeId('flag-high-value')).toBe('Flag high value');
+    expect(humaniseNodeId('refund')).toBe('Refund');
+  });
+
+  it('leaves an id nobody made readable barely touched, rather than inventing one', () => {
+    // The canvas pill beside this tree prints the raw id. A tree that renamed
+    // `n1` to something friendlier would be disagreeing with it about which
+    // step this is, which costs more than the nicer word buys.
+    expect(humaniseNodeId('n1')).toBe('N1');
+    expect(humaniseNodeId('')).toBe('');
+  });
+});
+
+describe('siblingsOf — §4.7’s walk', () => {
+  /* fetch, then a two-pass loop, then enrich. The loop is the case: a pass’s
+     neighbour is the next pass, not the step after the loop. */
+  const root = buildRunTree(
+    [
+      step('fetch', { step_index: 0 }),
+      step('batch:0.inner', { step_index: 0 }),
+      step('batch:1.inner', { step_index: 1 }),
+      step('batch', { step_index: 1 }),
+      step('enrich', { step_index: 2 }),
+    ],
+    FLOW,
+  );
+  const at = (id: string): RunNode => {
+    let hit: RunNode | undefined;
+    const walk = (node: RunNode) => {
+      if (node.id === id) hit = node;
+      (node.children ?? []).forEach(walk);
+    };
+    walk(root);
+    return hit as RunNode;
+  };
+
+  it('gives a top-level step the run’s steps, and the run as its parent', () => {
+    const nav = siblingsOf(root, at('batch'));
+    expect(nav?.list.map((node) => node.id)).toEqual(['fetch', 'batch', 'enrich']);
+    expect(nav?.index).toBe(1);
+    expect(nav?.parent?.kind).toBe('run');
+  });
+
+  it('walks a loop pass within its loop, not within the run', () => {
+    // The bug this function exists to not have: told Pass 1 it was the last
+    // step of the run, because the walk looked at the top level.
+    const nav = siblingsOf(root, at('batch:0'));
+    expect(nav?.list.map((node) => node.label)).toEqual(['Pass 1', 'Pass 2']);
+    expect(nav?.index).toBe(0);
+    expect(nav?.parent?.id).toBe('batch');
+    expect(nav?.parent?.kind).toBe('loop');
+  });
+
+  it('has no siblings for the run root — the root is the level, not a row', () => {
+    const nav = siblingsOf(root, root);
+    expect(nav?.index).toBe(-1);
+    expect(nav?.parent).toBeNull();
+    expect(nav?.list).toHaveLength(3);
+  });
+
+  it('returns null for a row this tree does not have', () => {
+    // A focus held across a refetch that dropped the row. Better no walk than
+    // a walk through somebody else’s neighbours.
+    expect(siblingsOf(root, { ...at('fetch'), id: 'gone' })).toBeNull();
   });
 });

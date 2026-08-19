@@ -40,7 +40,7 @@ export interface RunSummary {
   failedStep: string | null;
   /** Plain-language elapsed, e.g. `4s`, `1m 12s`. */
   elapsed: string;
-  /** Short status for the toolbar trigger: `Failed at "even"`, `Run succeeded`. */
+  /** Short status for the toolbar trigger: `Failed at "even"`, `Run finished`. */
   headline: string;
   /** Facts that belong in the dropdown, not the rail: elapsed, steps, cost. */
   detail: string;
@@ -140,7 +140,13 @@ export function runSummary(
       : progress.status === 'cancelled'
         ? 'Run stopped'
         : progress.status === 'succeeded'
-          ? 'Run succeeded'
+          /* D-V1: not "Run succeeded". This is the same toolbar slot that shows
+             `RUN_STATUS_WORD` — now *Done* — whenever there is no live stream to
+             read, so a reader who reloaded the page saw one word and a reader
+             who did not saw another, for one run in one state. A verb rather
+             than the badge word for the same reason `detailSentence` takes one:
+             "Run done" is not a sentence. */
+          ? 'Run finished'
           : 'Running';
   const label =
     progress.status === 'failed'

@@ -31,15 +31,20 @@ import { getRunSteps, RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../lib/flo
 import type { RunProgress } from '../run';
 import { isRunInFlight } from '../use-editor-run';
 import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
-import type { DetailContext, DetailView } from './run-detail';
+import type {
+  DetailContext,
+  DetailView,
+  RunOverallStatus,
+} from '../../components/runs/runtree/run-detail';
 import {
   ancestorIds,
   buildRunTree,
+  type DescribeStep,
   deepestFailure,
   settleRunningRows,
   withSkippedSteps,
   type RunNode,
-} from './run-tree';
+} from '../../components/runs/runtree/run-tree';
 import {
   CHILD_PAGE,
   groupIds,
@@ -47,7 +52,7 @@ import {
   visibleRows,
   type ExpandOverrides,
   type VisibleRow,
-} from './tree-state';
+} from '../../components/runs/runtree/tree-state';
 
 /** How often a live run's step rows are re-read. The SSE stream already drives
  *  the tiles and the progress bar; what it cannot describe is the run's *shape*
@@ -83,6 +88,16 @@ export interface UseRunTreeArgs {
   /** What the run's root row is called — `#a1b2c3`, the run's short id. */
   runLabel?: string;
   /**
+   * §4.3: how a row is turned into words a person reads. Optional, and the
+   * drawer passes nothing on purpose — it sits beside a canvas already printing
+   * every node's name, where a second copy in a 366px tree costs the width that
+   * makes the tree readable. `/runs/:id` has no canvas and passes one.
+   *
+   * **Must be stable** (`useMemo`/`useCallback`): it is a dependency of the
+   * tree memo, and a fresh closure each render rebuilds the tree each render.
+   */
+  describe?: DescribeStep;
+  /**
    * A7: this run has reached a terminal state, as the *run record* says — not
    * as its rows imply. The two disagree exactly when the bug this exists for
    * happens: a run killed mid-step leaves that step's row open forever, so
@@ -90,6 +105,17 @@ export interface UseRunTreeArgs {
    * it is stuck. See `settleRunningRows`.
    */
   finished?: boolean;
+  /**
+   * The run's own status, as its **record** says.
+   *
+   * Without it the context falls back to the tree's rolled-up root, which is a
+   * different question: the rollup is the worst of the rows, and a run parked
+   * at a gate rolls up to `running` while no row is `awaiting_human` and no row
+   * is ever `cancelled`. The drawer normally has `live` and does not need this;
+   * `/runs/:id` has no stream at all, so the fallback was the only thing the
+   * page's pane ever read — and it told a parked run it had finished.
+   */
+  status?: RunOverallStatus;
   /**
    * E1/E2 + B8: the canvas's own edges, so this hook can derive the run's whole
    * effect on the graph in one pass — the tile states, the edge states *and*
@@ -168,7 +194,9 @@ export function useRunTree({
   selectedId,
   onSelectStep,
   runLabel,
+  describe,
   finished,
+  status,
   edges,
   inFlight = false,
   versionMatches = false,
@@ -219,8 +247,11 @@ export function useRunTree({
     const nodes = nodeIdsKey ? nodeIdsKey.split(ID_SEP).map((id) => ({ id })) : [];
     // `nodeIdsKey` rather than the array itself: the ids are all the builder
     // reads, and a string means editing a param does not rebuild the tree.
-    return settleRunningRows(buildRunTree(items, { nodes }, { runLabel }), Boolean(finished));
-  }, [steps.data, nodeIdsKey, runLabel, finished]);
+    return settleRunningRows(
+      buildRunTree(items, { nodes }, { runLabel, describe }),
+      Boolean(finished),
+    );
+  }, [steps.data, nodeIdsKey, runLabel, describe, finished]);
 
   /* E1/E2: the same rows, read as facts about the canvas. Built from
      `run_steps` rather than from the SSE stream, which is what makes a tile
@@ -524,16 +555,20 @@ export function useRunTree({
     return {
       // The live run's own status when there is one; otherwise the tree's
       // rolled-up root, which is the only evidence a re-opened editor has.
-      runStatus: live?.status ?? root?.status ?? 'idle',
+      runStatus: live?.status ?? status ?? root?.status ?? 'idle',
       waitingStepId,
       /* A parked run is not a finished one. Reading `!== 'running'` counted
          `awaiting_human` as terminal, which told every unreached row it
-         "didn't run" — a fact about a run that is still going to run them. */
-      runFinished: live ? !isRunInFlight(live.status) : true,
+         "didn't run" — a fact about a run that is still going to run them.
+
+         `finished` is the caller's record, and it is consulted before the
+         `true` that used to be the whole of the no-stream branch: "no live
+         stream" is not "the run is over" on a surface that never opens one. */
+      runFinished: live ? !isRunInFlight(live.status) : (finished ?? true),
       runDurationMs:
         live && live.endedAt !== null ? live.endedAt - live.startedAt : root?.durationMs,
     };
-  }, [live, root, waitingStepId]);
+  }, [live, root, status, finished, waitingStepId]);
 
   return {
     root,

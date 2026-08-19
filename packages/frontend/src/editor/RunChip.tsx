@@ -34,7 +34,7 @@ import {
 import { useEffect, useState, type ComponentType } from 'react';
 import { useNavigate } from 'react-router';
 
-import { startedByLabel } from '../components/runs/RunStatusBadge';
+import { RUN_STATUS_WORD, startedByLabel } from '../components/runs/RunStatusBadge';
 import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '../components/ui';
 import type { StudioRun } from '../lib/flows';
 import { cn } from '../lib/utils';
@@ -77,16 +77,10 @@ const ICON: Record<string, ComponentType<{ className?: string }>> = {
   cancelled: CircleStop,
 };
 
-/** What a run with no live stream is called. `RunStatusBadge`'s copy, in plain
- *  language — "Waiting for you", never `awaiting_human`. */
-const STATUS_WORD: Record<string, string> = {
-  queued: 'Queued',
-  running: 'Running',
-  awaiting_human: 'Waiting for you',
-  succeeded: 'Succeeded',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-};
+/** What a run with no live stream is called. `RunStatusBadge`'s copy — and now
+ *  literally its map (D-V1), because a second copy is how the chip came to say
+ *  *Succeeded* about the run the page beside it called *Done*. */
+const STATUS_WORD = RUN_STATUS_WORD;
 
 export interface RunChipProps {
   /** The live run — handed in only while it *is* the pinned one, so the ticker

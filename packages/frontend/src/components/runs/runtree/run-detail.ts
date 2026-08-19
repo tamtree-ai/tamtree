@@ -1,5 +1,8 @@
 /**
- * The words the run drawer says about one row, and the transcript behind them.
+ * The words a run surface says about one row, and the transcript behind them.
+ *
+ * Lives here rather than in `editor/rundrawer/` because it is no longer the
+ * drawer's alone: `/runs/:id` renders the same model at page density (V1).
  *
  * A4's rule is that the detail pane opens with **one plain sentence** and then
  * shows the data — `format produced 2 items in 7 ms`, not a status chip beside a
@@ -16,10 +19,11 @@
  * "the table" and "the JSON" as though they were two different answers.
  */
 
-import { formatDuration } from '../../lib/format';
-import { formatStepDuration } from '../last-run';
-import type { RunStatus } from '../types';
-import type { RunNode } from './run-tree';
+import { formatDuration } from '../../../lib/format';
+import { RUN_STATUS_WORD } from '../RunStatusBadge';
+import { formatStepDuration } from '../../../editor/last-run';
+import type { RunStatus } from '../../../editor/types';
+import { nodeName, type RunNode, type Siblings } from './run-tree';
 
 /** Which of the detail pane's three views is showing. `output` is always the
  *  default: the first question about a step that ran is what came out of it. */
@@ -45,7 +49,12 @@ export const DETAIL_VIEW_LABEL: Record<DetailView, string> = {
 export type ItemShape = 'items' | 'json';
 
 export const ITEM_SHAPE_LABEL: Record<ItemShape, string> = {
-  items: 'Items',
+  /* §4.3: **Readable**, not *Items*. The tab's job is to say what it does to
+     the data, and both tabs are showing items — so a pair labelled `Items |
+     JSON` implied the second one was something else, which is the confusion
+     this vocabulary was chosen to avoid. The state stays `items`: the tab is a
+     rendering, the data is items either way. */
+  items: 'Readable',
   json: 'JSON',
 };
 
@@ -53,33 +62,22 @@ export const ITEM_SHAPE_LABEL: Record<ItemShape, string> = {
  * The status as a **word**, for the places that must not rely on colour alone
  * (WCAG 1.4.1 — and, colour aside, "amber" is not a status anyone can name).
  *
- * `idle` is the one that needs context: a step with no row yet is *queued* while
- * the run is in flight, and *didn't run* once the run is over — the same
- * absence, but the first is a promise and the second is a fact.
+ * The words come from `RUN_STATUS_WORD`, so this surface cannot drift from the
+ * badge sitting a few pixels above it (D-V1). Two statuses are not in that map
+ * and are not run states at all:
+ *
+ * - `stale` — a row whose last known state the run has since moved past. No
+ *   run is ever `stale`, so it has no badge word to borrow.
+ * - `idle` — the one that needs context, which a status-to-word map cannot
+ *   carry: a step with no row yet is *queued* while the run is in flight, and
+ *   *didn't run* once the run is over. The same absence, but the first is a
+ *   promise and the second is a fact, and §4.3's single "Not started" would
+ *   flatten them into the vaguer of the two.
  */
 export function statusWord(status: RunOverallStatus, runFinished: boolean): string {
-  switch (status) {
-    case 'cancelled':
-      // "Cancelled" is the wire's word for it; "Stopped" is what the button
-      // that did it says, and the reader should recognise their own action.
-      return 'Stopped';
-    case 'succeeded':
-      return 'Succeeded';
-    case 'failed':
-      return 'Failed';
-    case 'running':
-      return 'Running';
-    case 'awaiting_human':
-      // `RunStatusBadge`'s word, so the drawer, the chip and `/runs` call one
-      // state one thing.
-      return 'Waiting for you';
-    case 'skipped':
-      return 'Skipped';
-    case 'stale':
-      return 'Stale';
-    default:
-      return runFinished ? 'Didn’t run' : 'Queued';
-  }
+  if (status === 'stale') return 'Stale';
+  if (status === 'idle') return runFinished ? 'Didn’t run' : 'Queued';
+  return RUN_STATUS_WORD[status] ?? status;
 }
 
 /**
@@ -141,6 +139,21 @@ export function itemFlow(node: RunNode): string {
 /** What the row prints where its duration goes. A row with no duration says
  *  what it is doing instead, because a bare `—` in that column reads as a
  *  measurement that failed rather than a step that has not run. */
+/**
+ * Is this the row a parked run is waiting on?
+ *
+ * **Both identities**, and that is the whole of it: `stepId` is set only on a
+ * surface with a canvas holding the node, and `path` is what a row is called
+ * everywhere else. Comparing one of them worked in the drawer and silently did
+ * nothing on `/runs/:id`, where no row has a `stepId` at all — found in a
+ * browser, on a run parked at a gate whose footer said it was "still working".
+ * Three readers asked this question and two of them agreed; now there is one.
+ */
+export function isWaitingRow(node: RunNode, waitingStepId?: string | null): boolean {
+  if (!waitingStepId) return false;
+  return node.stepId === waitingStepId || node.path === waitingStepId;
+}
+
 export function durationLabel(node: RunNode, runFinished: boolean, waitingStepId?: string | null): string {
   if (node.durationMs !== undefined) return formatStepDuration(node.durationMs);
   /* D4: the gate. `park_for_approval` writes a `running` step row and leaves it
@@ -148,7 +161,7 @@ export function durationLabel(node: RunNode, runFinished: boolean, waitingStepId
      word: nothing is executing. The run's own record knows which node it is
      parked on, so the row that is waiting says so and every other running row
      is genuinely running. */
-  if (waitingStepId && (node.stepId === waitingStepId || node.path === waitingStepId)) {
+  if (isWaitingRow(node, waitingStepId)) {
     return 'waiting for you';
   }
   if (node.status === 'running') return 'running…';
@@ -189,10 +202,22 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
     const total = millis !== undefined ? ` in ${runDurationLabel(millis)}` : '';
     if (context.runStatus === 'cancelled') return `This run was stopped${total}`;
     if (context.runStatus === 'idle') return 'This run has not started';
-    return `This run finished ${statusWord(context.runStatus, true).toLowerCase()}${total}`;
+    /* A verb, not the badge's word with a lower-case first letter. That
+       shortcut read as "This run finished succeeded" while the word was
+       `Succeeded`, and D-V1's rename would have made it "finished done" —
+       which is how a vocabulary change turns a merely awkward sentence into a
+       broken one. The pane's whole argument is that the sentence is the
+       design, so each outcome gets a sentence. */
+    if (context.runStatus === 'failed') return `This run failed${total}`;
+    if (context.runStatus === 'succeeded') return `This run finished${total}`;
+    return `This run ended ${statusWord(context.runStatus, true).toLowerCase()}${total}`;
   }
 
-  const name = node.label;
+  /* §4.3: the sentence is the one place the pane speaks, so it speaks the
+     workflow's own words — "Fetch orders produced 128 items", not
+     "fetch_orders produced 128 items". `nodeName` falls back to the id where
+     nobody could say, which is every row in the drawer. */
+  const name = nodeName(node);
   /* B8's fourth case. `run-detail` used to assume a row had output, input or
      logs — one that never ran has none of the three, and the sentence is the
      whole answer. The reason comes from the same graph walk the canvas paints
@@ -206,6 +231,13 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
         : `${because.slice(0, -1).join(', ')} and ${because[because.length - 1]}`;
     return `${name} never ran — ${upstream} sent nothing this way`;
   }
+
+  /* D4: the engine records a gate's step as `running` for as long as it waits,
+     which is right as persistence and wrong as a sentence — nothing is
+     executing. The tree row beside this pane has said "waiting for you" since
+     Bucket 1; the pane said "is running" until a browser put the two side by
+     side. */
+  if (isWaitingRow(node, context.waitingStepId)) return `${name} is waiting for you`;
 
   switch (node.status) {
     case 'succeeded':
@@ -229,6 +261,96 @@ export function detailSentence(node: RunNode, context: DetailContext): string {
       return `${name} ran before this step was edited`;
     default:
       return context.runFinished ? `${name} never ran` : `${name} hasn’t run yet`;
+  }
+}
+
+/**
+ * §5 — **what this row's outcome did to the rest of the run**, in one line
+ * under the footer's buttons.
+ *
+ * The design frees this space by removing the actions that started new work
+ * ("Run it again", "Run again from here"): a page that is a record of one
+ * execution has no business launching another, and what belongs in the room
+ * that frees is the thing a reader is actually holding in their head — *and
+ * then what happened?* The sentence at the top of the pane says what this step
+ * did. This says what followed from it.
+ *
+ * Every case is a fact the model already holds, and the ones it does not hold
+ * are not guessed: without a walk (`nav`) there is no "after it", so a row says
+ * only what is true of itself. Consequences are also **sibling-scoped**, for the
+ * same reason the walk is — the steps after Pass 2 are Pass 3 and nothing else,
+ * and telling a reader that four steps never ran because a loop pass failed
+ * would be an accusation the tree cannot support.
+ */
+export function consequenceCaption(
+  node: RunNode,
+  context: DetailContext,
+  nav: Siblings | null,
+): string {
+  if (node.kind === 'run') {
+    if (context.runStatus === 'awaiting_human') {
+      return 'This run is paused at the question above. It carries on once you answer.';
+    }
+    if (!context.runFinished) {
+      return 'Stopping it leaves the steps that already finished exactly as they are.';
+    }
+    if (context.runStatus === 'cancelled') {
+      return 'It was stopped part way. What finished before that is kept, and nothing after it ran.';
+    }
+    // Both outcomes, deliberately: the reader of a failed run is the one most
+    // likely to be looking for the button that re-runs it, and the honest
+    // answer is that this page does not have one because this run is over.
+    return 'A finished run is a permanent record — it never changes.';
+  }
+
+  const after = nav && nav.index >= 0 ? nav.list.length - nav.index - 1 : 0;
+  const next = nav && nav.index >= 0 ? nav.list[nav.index + 1] : undefined;
+  /* The loop or sub-flow this row ran inside, if it ran inside one. `run` is
+     the top level and is not a place. */
+  const inside = nav?.parent && nav.parent.kind !== 'run' ? nav.parent : null;
+  const steps = (count: number) => `${count} step${count === 1 ? '' : 's'}`;
+
+  if (node.kind === 'never-ran') {
+    return 'It never ran, so it has no input or output of its own.';
+  }
+  if (isWaitingRow(node, context.waitingStepId)) {
+    const held = node.itemsIn === undefined ? '' : ` releases ${itemCount(node.itemsIn)} and`;
+    return after > 0
+      ? `Answering${held} lets the ${steps(after)} after it run.`
+      : `Answering${held} lets this run finish.`;
+  }
+
+  switch (node.status) {
+    case 'running':
+      return 'Still working — its output is not final yet.';
+    case 'failed':
+      return after > 0
+        ? `Because this step failed, the ${steps(after)} after it never ran.`
+        : inside
+          ? `It failed on the last step inside \u201c${nodeName(inside)}\u201d.`
+          : 'This was the last step, so nothing after it was affected.';
+    case 'idle':
+      return context.runFinished
+        ? 'It never ran, so it has no input or output of its own.'
+        : 'Waiting its turn — the steps before it have not finished.';
+    case 'skipped':
+      return 'Nothing came down this branch, so it had nothing to do and passed nothing on.';
+    case 'stale':
+      return 'The run ended before this step reported back, so what it did is not recorded.';
+    default:
+      /* A pass hands nothing to the pass after it — the loop does, with the
+         next batch of items. Saying "its output went on to Pass 2" would
+         describe a wiring that does not exist. */
+      if (node.kind === 'iteration' && next) {
+        return `The loop carried on to ${nodeName(next)}.`;
+      }
+      if (next) return `Its output went on to \u201c${nodeName(next)}\u201d.`;
+      if (inside) {
+        return inside.kind === 'loop'
+          ? `This was the last pass inside \u201c${nodeName(inside)}\u201d.`
+          : `This was the last step inside \u201c${nodeName(inside)}\u201d.`;
+      }
+      return 'This was the last step in the run.';
   }
 }
 

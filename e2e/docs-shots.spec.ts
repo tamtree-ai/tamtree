@@ -64,8 +64,8 @@ async function shootComposer(page: Page, scheme: string) {
  *  "first row" varies with what the seed's schedule has fired since. */
 async function shootRunDetail(page: Page, scheme: string) {
   await page.goto('/runs');
-  await expect(page.getByRole('row', { name: /Succeeded/ }).first()).toBeVisible();
-  await page.getByRole('row', { name: /Succeeded/ }).first().click();
+  await expect(page.getByRole('row', { name: /Done/ }).first()).toBeVisible();
+  await page.getByRole('row', { name: /Done/ }).first().click();
   await expect(page.getByText('Where the time went')).toBeVisible();
   await expect(page.getByText('What happened, step by step')).toBeVisible();
   await settled(page);

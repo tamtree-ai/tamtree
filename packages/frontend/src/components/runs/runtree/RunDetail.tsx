@@ -1,5 +1,6 @@
 /**
- * A4 — the other half of the drawer: **one plain sentence, then the data.**
+ * A4 — the other half of the run workspace: **one plain sentence, then the
+ * data.** Written for the drawer, shared with `/runs/:id` since V1.
  *
  * The sentence is the design. `format produced 2 items in 7 ms` is a thing a
  * person reads once and understands; the same facts as three chips beside a
@@ -24,6 +25,14 @@
  * deliberate and load-bearing: two renderers is two formats of one answer,
  * drifting a field apart per release.
  *
+ * **§4.7 added a header above the sentence, on the surfaces that have room for
+ * one** (`root`): the type tile, the human name, the description beside the
+ * technical id, the status pill, and a named walk through the row's siblings —
+ * `‹ Fetch orders · Step 2 of 3 · Enrich with AI ›`. The sentence stays exactly
+ * where it was and says exactly what it said; what the header adds is the two
+ * questions a sentence about *this* row cannot answer — what kind of step it is,
+ * and what is either side of it. The drawer passes no `root` and is unchanged.
+ *
  * This pane inherited the panel's **Items | JSON** pair along with it. Two views of one
  * answer: *Items*, because the first question about what came out is "what is
  * in it", and *JSON*, because the second is "what exactly" — the escaping, the
@@ -36,27 +45,36 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
+import { ChevronLeft, ChevronRight, Copy, Download, GitBranch } from 'lucide-react';
 import { useState } from 'react';
 
-import { getNodeOutput } from '../../lib/flows';
-import { parseStepFailure } from '../../lib/run-errors';
-import { cn } from '../../lib/utils';
-import type { Connection, PinnedItem } from '../types';
+import { Button } from '../../ui';
+import { downloadJson, fileSlug } from '../../../lib/download';
+import { getNodeOutput } from '../../../lib/flows';
+import { parseStepFailure } from '../../../lib/run-errors';
+import { cn } from '../../../lib/utils';
+import type { Connection, PinnedItem } from '../../../editor/types';
 import { ItemRecords } from './ItemRecords';
+import { RunNodeTile, type ManifestLookup } from './RunNodeTile';
+import { RunStatusBadge } from '../RunStatusBadge';
 import {
   DETAIL_VIEW_LABEL,
   ITEM_SHAPE_LABEL,
   detailSentence,
   inputSourceLabel,
   inputSources,
+  consequenceCaption,
+  isWaitingRow,
   itemCount,
   logLines,
+  statusWord,
   type DetailContext,
   type DetailView,
   type ItemShape,
+  type RunOverallStatus,
 } from './run-detail';
-import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../lib/flows';
-import type { RunNode } from './run-tree';
+import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../../lib/flows';
+import { nodeName, parsePath, siblingsOf, type RunNode, type Siblings } from './run-tree';
 
 export interface RunDetailProps {
   runId: string | null;
@@ -66,6 +84,39 @@ export interface RunDetailProps {
   onViewChange: (view: DetailView) => void;
   /** This flow's wiring, for naming where a step's input came from. */
   connections: readonly Connection[];
+  /**
+   * §4.7: the tree this row sits in. **Given one, the pane draws the
+   * inspector's header** — type tile, human name, `description · id`, status
+   * pill, and the named walk through this row's siblings. Given none, it opens
+   * with the sentence, as it always has.
+   *
+   * A prop rather than a mode flag because it is the honest difference between
+   * the two surfaces: the page's pane has a column to itself and nothing else
+   * naming the step, while the drawer's sits in a 270px dock beside a canvas
+   * that already prints every node's name — spending a third of that dock
+   * repeating it would cost the answer the room it was opened for. The drawer
+   * opts in by passing `root`, and nothing else has to change.
+   */
+  root?: RunNode | null;
+  /** Walk to another row — the header's prev/next. Without it the walk still
+   *  draws, disabled: it is a true statement about where this row sits even on
+   *  a surface that cannot move. */
+  onSelect?: (node: RunNode) => void;
+  /** How this surface turns a node type into its tile (see `RunNodeTile`).
+   *  Absent, the tile keeps the type's glyph and drops the tint. */
+  manifestOf?: ManifestLookup;
+  /**
+   * §5: **See this step in the workflow** — the one footer action the pane
+   * cannot perform itself, because where the workflow is depends on who is
+   * showing the run. Absent, the button is not drawn; nothing is faked.
+   *
+   * It is handed the **canvas node id**, not the row: `stepId` is set only for
+   * a row the *editor's* canvas holds, and `/runs/:id` has no canvas, so every
+   * row on the page had an empty one and the button never drew at all — which
+   * is what the browser showed and no unit test could. The id comes from the
+   * row's path instead, which is where it always was.
+   */
+  onReveal?: (nodeId: string) => void;
   /** Open the sub-flow a nested row ran inside, at that row's step. Absent when
    *  the editor cannot navigate (a crew, or a step whose child flow is unset). */
   onOpenSubflow?: (stepId: string, childNodeId: string) => void;
@@ -80,6 +131,16 @@ export interface RunDetailProps {
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
   onUnpin?: (stepId: string) => void;
+  /**
+   * Extra content for the bottom of the pane, below whichever body the view
+   * chose. A slot rather than props because the two surfaces mounting this pane
+   * do not have the same things to put there: `/runs/:id` carries the per-step
+   * agent trace and the trace-to-fix actions (`01-gap-analysis.md` §2.1, §2.10)
+   * that the drawer has no equivalent of yet, and the alternative was a second
+   * detail pane on the page — the exact duplication this subproject exists to
+   * end. When Bucket 3 gives the editor those actions, it fills the same slot.
+   */
+  slot?: React.ReactNode;
 }
 
 export function RunDetail({
@@ -89,12 +150,20 @@ export function RunDetail({
   view,
   onViewChange,
   connections,
+  root,
+  onSelect,
+  manifestOf,
+  onReveal,
   onOpenSubflow,
   isPinned,
   onPin,
   onUnpin,
+  slot,
 }: RunDetailProps) {
   const isRoot = node.kind === 'run';
+  /* §4.7's walk, and §5's blast radius, are the same question asked twice —
+     where does this row sit among its siblings — so it is answered once. */
+  const nav = root ? siblingsOf(root, node) : null;
   /* B8: a row with no `run_steps` behind it has nothing to fetch and nothing
      to switch views over — Output, Input and Logs are all questions about an
      execution, and there was not one. The sentence above is the whole answer. */
@@ -150,8 +219,26 @@ export function RunDetail({
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col bg-nested">
+      {root && (
+        <DetailHeader
+          node={node}
+          nav={nav}
+          context={context}
+          manifestOf={manifestOf}
+          onSelect={onSelect}
+        />
+      )}
       <div className="flex shrink-0 items-center gap-2 overflow-hidden px-3 py-2 text-sm text-ink-2">
         <span className="truncate">{detailSentence(node, context)}</span>
+        {/* §4.3: the sentence above now says *Fetch orders*, so this is the one
+            place left on the page that says `fetch_orders` — and it is the name
+            an expression, a log line and the API all use. Mono and ink-3: it is
+            a reference, not part of the sentence. Only where the two differ,
+            since printing the id twice is noise — and only where no header is
+            drawn, since §4.7's sub-line is now where the id lives. */}
+        {!root && node.displayName && node.displayName !== node.label && (
+          <span className="shrink-0 font-mono text-xs text-ink-3">{node.label}</span>
+        )}
         {/* Beside the sentence rather than in the cluster on the right: it says
             how to read the data this sentence is about, where the controls over
             there say which data to look at and what to keep. Two button groups
@@ -229,8 +316,280 @@ export function RunDetail({
             failed={output.isError}
           />
         )}
+
+        {slot}
       </div>
+
+      {root && (
+        <DetailFooter
+          runId={runId}
+          node={node}
+          context={context}
+          nav={nav}
+          ports={output.data?.ports as Record<string, PinnedItem[]> | undefined}
+          onReveal={onReveal}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * §4.7 — the pane in the shape of the editor's inspector: **what this row is,
+ * and where it sits.**
+ *
+ * The sentence below it says what happened; this says what it happened *to*.
+ * Four facts, in the order a reader needs them — the tile (what kind of step),
+ * the name (which step), the description and id (what it does, and what to type
+ * to find it again), the status — and then the walk, which is the part the flat
+ * list could not have: a step knows its neighbours, so a reader can read a run
+ * end to end without going back to the tree between every two rows.
+ */
+function DetailHeader({
+  node,
+  nav,
+  context,
+  manifestOf,
+  onSelect,
+}: {
+  node: RunNode;
+  nav: Siblings | null;
+  context: DetailContext;
+  manifestOf?: ManifestLookup;
+  onSelect?: (node: RunNode) => void;
+}) {
+  const isRoot = node.kind === 'run';
+  /* The run root's own `status` is the tree's rollup of its rows, which is not
+     the run's outcome: a cancelled run's rows are whatever they were when it
+     stopped, and no row is ever `awaiting_human`. The context carries the run's
+     own state for exactly this. */
+  /* The run's own state for the root (its rows never carry it), and the gate's
+     for the row a parked run is waiting on — whose `run_steps` row says
+     `running` throughout the wait. */
+  const status: RunOverallStatus = isRoot
+    ? context.runStatus
+    : isWaitingRow(node, context.waitingStepId)
+      ? 'awaiting_human'
+      : node.status;
+
+  return (
+    <div className="shrink-0 border-b border-line px-3 py-2.5">
+      <div className="flex items-center gap-2.5">
+        <RunNodeTile node={node} manifestOf={manifestOf} />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-base font-[650] leading-tight text-ink">
+            {isRoot ? 'This run' : nodeName(node)}
+          </p>
+          <p className="truncate text-xs text-ink-3">
+            {isRoot ? (
+              <>
+                Every step in this run · <span className="font-mono">{node.label}</span>
+              </>
+            ) : (
+              <>
+                {node.description ? `${node.description} · ` : null}
+                {/* The id is retained, never replaced (§4.3): it is what an
+                    expression, a log line and the API all call this step. */}
+                <span className="font-mono">{node.label}</span>
+              </>
+            )}
+          </p>
+        </div>
+        {/* `statusWord`, not the badge's own map: `idle` and `stale` are the two
+            states the map cannot name on its own, and both are rows this tree
+            draws. */}
+        <RunStatusBadge
+          status={status}
+          label={statusWord(status, context.runFinished)}
+          dense
+        />
+      </div>
+      {nav && <StepWalk nav={nav} onSelect={onSelect} />}
+    </div>
+  );
+}
+
+/**
+ * `‹ Fetch orders · Step 4 of 6 · Score risk ›`.
+ *
+ * **Named**, not numbered: "next" is a direction, "Score risk" is a decision.
+ * And sibling-aware, which is the whole of `siblingsOf` — a pass walks within
+ * its loop and says so (`2 of 3 inside “For each order”`), because the row after
+ * Pass 2 is Pass 3 and not the step the loop eventually hands on to.
+ */
+function StepWalk({ nav, onSelect }: { nav: Siblings; onSelect?: (node: RunNode) => void }) {
+  if (nav.index === -1) {
+    const steps = nav.list.length;
+    return (
+      <p className="mt-2 text-xs text-ink-3">
+        The whole run · {steps} step{steps === 1 ? '' : 's'}
+      </p>
+    );
+  }
+  const where =
+    nav.parent && nav.parent.kind !== 'run'
+      ? `${nav.index + 1} of ${nav.list.length} inside “${nodeName(nav.parent)}”`
+      : `Step ${nav.index + 1} of ${nav.list.length}`;
+
+  return (
+    <div className="mt-2 flex items-center gap-2 text-xs">
+      <WalkButton to={nav.list[nav.index - 1]} onSelect={onSelect} back />
+      <span className="mx-auto truncate font-semibold text-ink-2">{where}</span>
+      <WalkButton to={nav.list[nav.index + 1]} onSelect={onSelect} />
+    </div>
+  );
+}
+
+function WalkButton({
+  to,
+  onSelect,
+  back,
+}: {
+  to: RunNode | undefined;
+  onSelect?: (node: RunNode) => void;
+  back?: boolean;
+}) {
+  const Chevron = back ? ChevronLeft : ChevronRight;
+  /* Disabled rather than absent at either end: the pair is a position
+     indicator as much as a control, and a button that disappears at the last
+     step moves the one beside it under the reader's cursor. */
+  const label = to ? nodeName(to) : back ? 'Start' : 'End';
+  return (
+    <button
+      type="button"
+      disabled={!to || !onSelect}
+      onClick={() => to && onSelect?.(to)}
+      aria-label={to ? `${back ? 'Previous' : 'Next'} step: ${label}` : undefined}
+      className="flex max-w-[38%] items-center gap-1 rounded-btn border border-line-2 px-1.5 py-0.5 font-semibold text-ink-2 hover:bg-surface-2 disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent"
+    >
+      {back && <Chevron className="size-3.5 shrink-0" aria-hidden />}
+      <span className="truncate">{label}</span>
+      {!back && <Chevron className="size-3.5 shrink-0" aria-hidden />}
+    </button>
+  );
+}
+
+/**
+ * §5 — the footer: **what you can still do to this row, and what it meant.**
+ *
+ * The action model is the contentious half of the design, so it is stated
+ * plainly here: *nothing in this footer starts work.* No "Run it again", no "Run
+ * again from here", no re-run stub on a skipped step. A run is a record of one
+ * execution; a button that launches a second one is a button that answers a
+ * different question than the page was opened with, and the two get pressed by
+ * mistake. What is left either **moves this execution along** (stop it, answer
+ * its gate — both of which live where they can be seen from anywhere on the
+ * page, not down here) or **takes a copy of what it produced** (download it,
+ * copy the error, copy the id) or **navigates** (see this step in the workflow).
+ *
+ * The room that frees is spent on the caption, which is the question the buttons
+ * were never answering: *and then what happened?* `consequenceCaption` owns the
+ * wording and its cases; this owns the buttons.
+ */
+function DetailFooter({
+  runId,
+  node,
+  context,
+  nav,
+  ports,
+  onReveal,
+}: {
+  runId: string | null;
+  node: RunNode;
+  context: DetailContext;
+  nav: Siblings | null;
+  ports?: Record<string, PinnedItem[]>;
+  onReveal?: (nodeId: string) => void;
+}) {
+  const isRoot = node.kind === 'run';
+  const failure = node.status === 'failed' ? parseStepFailure(node.error ?? null) : null;
+  /* The workflow node this row is an execution of — the first segment of its
+     path, pass index stripped, so a loop pass points at its loop. A row nested
+     inside a sub-flow has no node on *this* workflow and offers nothing: the
+     strip at the top of the pane is where that row goes home. */
+  const segments = isRoot ? [] : parsePath(node.path);
+  const canvasNodeId = segments.length === 1 ? segments[0].nodeId : null;
+  /* What the pane already has in memory, which is the only thing it will offer
+     to save: a download that re-requests the data can fail at the click, and a
+     button that sometimes fails is a button people stop trusting. */
+  const saveable = ports && Object.values(ports).some((items) => items.length > 0);
+
+  return (
+    <div className="shrink-0 border-t border-line bg-nested px-3 py-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {isRoot && runId && (
+          <CopyButton label="Copy run ID" value={runId} />
+        )}
+        {failure && (
+          <CopyButton
+            label="Copy the error"
+            /* The trace as the pane draws it, not the raw bag: what a person
+               pastes into a ticket should be what they were reading. */
+            value={[failure.message, `    at step "${node.label}"`, failure.hint]
+              .filter(Boolean)
+              .join('\n')}
+          />
+        )}
+        {!isRoot && saveable && (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<Download className="h-4 w-4" aria-hidden />}
+            onClick={() =>
+              downloadJson(
+                `${fileSlug(nodeName(node))}-${(runId ?? 'run').slice(0, 8)}.json`,
+                Object.fromEntries(
+                  Object.entries(ports ?? {}).map(([port, items]) => [
+                    port,
+                    items.map((item) => item.json),
+                  ]),
+                ),
+              )
+            }
+          >
+            Download this step’s output
+          </Button>
+        )}
+        {onReveal && canvasNodeId && (
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={<GitBranch className="h-4 w-4" aria-hidden />}
+            onClick={() => onReveal(canvasNodeId)}
+          >
+            See this step in the workflow
+          </Button>
+        )}
+      </div>
+      <p className="mt-1.5 text-xs text-ink-3">{consequenceCaption(node, context, nav)}</p>
+    </div>
+  );
+}
+
+/** Copy, and say so. The confirmation is the label itself for a moment — a
+ *  toast for two words of clipboard text is a notification about nothing. */
+function CopyButton({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      icon={<Copy className="h-4 w-4" aria-hidden />}
+      onClick={() => {
+        void navigator.clipboard?.writeText(value).then(
+          () => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          },
+          () => {
+            // Clipboard denied or unavailable: the button stays as it was
+            // rather than claiming a copy that did not happen.
+          },
+        );
+      }}
+    >
+      {copied ? 'Copied' : label}
+    </Button>
   );
 }
 

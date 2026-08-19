@@ -130,7 +130,7 @@ describe('RunsPage', () => {
     // the badges, so an unscoped query now matches the dropdown too.
     const table = screen.getByRole('table');
     expect(within(table).getByText('Invoice sync')).toBeTruthy();
-    expect(within(table).getByText('Succeeded')).toBeTruthy();
+    expect(within(table).getByText('Done')).toBeTruthy();
     expect(within(table).getByText('Failed')).toBeTruthy();
     expect(within(table).getAllByText('Manual test')).toHaveLength(2); // flow_version 0
     expect(screen.getByText('2.0 s')).toBeTruthy(); // 10:00:01 → 10:00:03
@@ -322,7 +322,7 @@ describe('runs explorer filters (OB-T7)', () => {
     await screen.findByText('Support Assistant');
 
     const row = screen.getByText('Support Assistant').closest('tr');
-    expect(row?.textContent).toContain('Succeeded');
+    expect(row?.textContent).toContain('Done');
     expect(row?.textContent).toContain('Blocked');
   });
 

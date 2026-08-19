@@ -55,6 +55,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
+import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { Button, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
 import {
@@ -2106,6 +2107,10 @@ function FlowCanvasInner({
        forever, so asking the rows would be asking the stuck row whether it is
        stuck — see `settleRunningRows`. */
     finished: !pinnedInFlight,
+    /* The pinned run's own status — the live stream's while there is one, the
+       record's otherwise. Without it a drawer opened cold on a parked run read
+       the tree's rollup, which says `running` for a run that is waiting. */
+    status: (pinnedStatus ?? undefined) as RunOverallStatus | undefined,
     edges: runGraphEdges,
     inFlight: pinnedInFlight,
     /* B8: synthesise "never ran" rows only when the run executed the graph the

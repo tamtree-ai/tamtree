@@ -106,7 +106,7 @@ test('a run’s shape reaches the tiles and the edges', async ({ page }) => {
 
   // -- 3. run it ------------------------------------------------------------
   await page.getByRole('button', { name: /^Run$/ }).click();
-  await expect(page.getByText('Run succeeded')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
   /* The measured branch. `dropped` has no `run_steps` row at all — the engine
      pruned it — so the *only* thing that can call it skipped rather than
@@ -119,12 +119,19 @@ test('a run’s shape reaches the tiles and the edges', async ({ page }) => {
   await expect(tileBox(page, 'taken')).toHaveAttribute('data-state', 'succeeded');
   await expect(tileBox(page, 'after')).toHaveAttribute('data-state', 'succeeded');
 
-  // D2: a finished run keeps brand for selection alone.
-  await expect(tileBox(page, 'taken')).toHaveClass(/border-good/);
-  await expect(tileBox(page, 'taken')).not.toHaveClass(/border-brand/);
+  /* D2: a finished run keeps brand for selection alone.
+
+     Matched on the token rather than a `border-good` utility: the hairline
+     border restyle (`1e8fa89e`, which this branch is cut from) moved every
+     outcome onto arbitrary `[border-color:color-mix(… var(--good) …)]`
+     classes, so the utility name this used to look for no longer exists on
+     any tile. The claim is unchanged — succeeded is painted `--good`, and
+     `--brand` is still reserved for the selection. */
+  await expect(tileBox(page, 'taken')).toHaveClass(/var\(--good\)/);
+  await expect(tileBox(page, 'taken')).not.toHaveClass(/var\(--brand\)/);
 
   // E1: the outcome is a glyph, not only a colour.
-  await expect(page.getByLabel('Succeeded').first()).toHaveText('✓');
+  await expect(page.getByLabel('Done').first()).toHaveText('✓');
 
   // -- 4. the edges carry the counts, and `0 items` is the useful one --------
   await expect(page.getByText('0 items')).toBeVisible();

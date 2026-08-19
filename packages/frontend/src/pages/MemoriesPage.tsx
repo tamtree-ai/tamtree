@@ -6,9 +6,10 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { SquarePen, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button, Input, LIST_PAGE_FRAME, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
+import { Button, Input, LIST_PAGE_FRAME, PageHeader, RowActionButton, RowActions, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
 import { formatTimestamp } from '../lib/format';
 import {
   deleteMemory,
@@ -177,25 +178,23 @@ export function MemoriesPage() {
                     </span>
                   </Td>
                   <Td className="text-ink-2">{formatTimestamp(memory.updated_at)}</Td>
-                  <Td className="text-right whitespace-nowrap">
+                  <RowActions>
                     {editing?.id !== memory.id && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
+                      <RowActionButton
+                        label="Edit this memory"
+                        icon={<SquarePen size={15} aria-hidden />}
                         onClick={() => setEditing({ id: memory.id, text: memory.text })}
-                      >
-                        Edit
-                      </Button>
+                      />
                     )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
+                    <RowActionButton
+                      danger
+                      label="Remove this memory"
+                      icon={<Trash2 size={15} aria-hidden />}
+                      loading={remove.isPending && remove.variables === memory.id}
                       disabled={remove.isPending}
                       onClick={() => remove.mutate(memory.id)}
-                    >
-                      Remove
-                    </Button>
-                  </Td>
+                    />
+                  </RowActions>
                 </Tr>
               ))}
             </tbody>

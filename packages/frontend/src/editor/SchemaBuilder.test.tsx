@@ -55,7 +55,11 @@ describe('SchemaBuilder field cards (T3.16)', () => {
   it('renders a saved schema as typed rows, not JSON', () => {
     setup(CUSTOMER);
     expect(screen.getByLabelText('Field name email')).toHaveValue('email');
-    expect(screen.getByRole('button', { name: 'Type of email' })).toHaveAttribute('title', 'Text');
+    /* The type is named by a `Tooltip`, not a native `title` — same reason
+       this file already gives for the run affordance: a `title=` does not
+       exist on a tablet, and cannot be styled or reviewed. */
+    fireEvent.focus(screen.getByRole('button', { name: 'Type of email' }));
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Text');
     expect(screen.getByLabelText('Example for email')).toHaveValue('ada@example.com');
     // Required renders as a tag at rest, not a checkbox under the thumb (D3).
     expect(screen.getByText('always')).toBeInTheDocument();

@@ -1,0 +1,91 @@
+/**
+ * One run, as a row of the drawer's list.
+ *
+ * Trimmed against `/runs`: no Workflow column (it is this workflow), no Cost
+ * column (that is a reporting question, and `/runs` is where reporting lives).
+ * What survives is what answers "which of these do I open" — and the **Detail**
+ * column, which is the one thing this list has that a bare status column does
+ * not.
+ *
+ * Sized at the drawer's scale, not the page's: `Table dense` sets the type for
+ * every cell, so nothing here restates a size, and the two chips are asked for
+ * dense by hand because they are the only parts that carry their own.
+ */
+
+import { ChevronRight } from 'lucide-react';
+
+import { RunFailureChip } from '../../components/runs/RunFailureBanner';
+import { RunStatusBadge, startedByLabel } from '../../components/runs/RunStatusBadge';
+import { Td, Tr } from '../../components/ui';
+import { formatDuration, formatTimestamp, runDurationMs } from '../../lib/format';
+import type { StudioRun } from '../../lib/flows';
+import { parseRunFailure } from '../../lib/run-errors';
+import { cn } from '../../lib/utils';
+import { runDetailText, runRowTone } from './run-list';
+import { shortRunId } from '../use-editor-run';
+
+export interface RunRowProps {
+  run: StudioRun;
+  /** The run the editor is currently showing. Its row is tinted, so coming
+   *  back to the list from a run says where you were. */
+  pinned: boolean;
+  onSelect: (runId: string) => void;
+}
+
+export function RunRow({ run, pinned, onSelect }: RunRowProps) {
+  const failure = run.status === 'failed' ? parseRunFailure(run.error) : null;
+  const detail = runDetailText(run);
+  return (
+    <Tr
+      interactive
+      aria-current={pinned ? 'true' : undefined}
+      className={cn(pinned && 'bg-brand-soft-2')}
+      onClick={() => onSelect(run.id)}
+      /* Keyboard-reachable as a row, not only as a link inside one: the whole
+         row is the target, and a tab stop that lands somewhere smaller than
+         the thing you click is a different control wearing its clothes. */
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        onSelect(run.id);
+      }}
+    >
+      <Td tone={runRowTone(run.status)}>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <RunStatusBadge dense status={run.status} />
+          {/* One word of blame beside "Failed" — the same chip `/runs` uses,
+              from the same taxonomy. */}
+          {failure && <RunFailureChip dense failure={failure} />}
+        </span>
+      </Td>
+      <Td className="font-mono text-ink-2">#{shortRunId(run.id)}</Td>
+      <Td className="whitespace-nowrap text-ink-3">{formatTimestamp(run.created_at)}</Td>
+      <Td numeric className="text-ink-3">
+        {formatDuration(runDurationMs(run))}
+      </Td>
+      <Td numeric className="text-ink-2">
+        {run.step_count}
+      </Td>
+      <Td className="whitespace-nowrap text-ink-2">{startedByLabel(run)}</Td>
+      <Td className="max-w-0">
+        {/* The column that makes a page of runs scannable. Truncated rather
+            than wrapped: rows of even height are what "scannable" means, and
+            the full sentence is one click away in the run itself. */}
+        <span
+          title={detail.step ? `${detail.step} — ${detail.text}` : detail.text}
+          className={cn(
+            'block truncate',
+            detail.tone === 'danger' ? 'text-danger-ink' : 'text-ink-3',
+          )}
+        >
+          {detail.step && <span className="font-semibold">{detail.step} — </span>}
+          {detail.text}
+        </span>
+      </Td>
+      <Td numeric className="w-6 text-ink-3">
+        <ChevronRight className="ml-auto h-3.5 w-3.5" aria-hidden />
+      </Td>
+    </Tr>
+  );
+}

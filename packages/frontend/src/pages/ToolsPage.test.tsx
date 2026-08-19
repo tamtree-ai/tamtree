@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 
-import { MemoryRouter } from 'react-router';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
 
 import type { McpServerRollup, McpServerRollupItem } from '../lib/mcp-rollup';
 import type { McpServer, Tool } from '../lib/tools';
+import { McpServerNewPage } from './McpServerNewPage';
 import { ToolsPage } from './ToolsPage';
 import { HeaderHarness } from '../test/header-harness';
 
@@ -139,6 +140,12 @@ function stubApi({
   return fetchMock;
 }
 
+/** Prints the current path, so a test can assert where a button navigated to
+ *  without mounting the destination page and its whole query surface. */
+function LocationProbe() {
+  return <span data-testid="location">{useLocation().pathname}</span>;
+}
+
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
@@ -146,6 +153,7 @@ function mount() {
       <ToastProvider>
         <MemoryRouter initialEntries={['/tools']}>
           <HeaderHarness>
+            <LocationProbe />
             <ToolsPage />
           </HeaderHarness>
         </MemoryRouter>
@@ -197,18 +205,38 @@ describe('ToolsPage', () => {
     expect(await screen.findByText('built_in_search')).toBeTruthy();
   });
 
-  it('opens the connect drawer from the header action', async () => {
-    stubApi({ servers: [] });
+  /* The listing no longer connects anything — the header primary, the empty
+     state's button and the grid's connect tile all route to
+     `/tools/servers/new`, whose form is covered by `McpServerNewPage.test.tsx`.
+     What matters here is that none of them writes. */
+  it('routes to /tools/servers/new from the header action without posting', async () => {
+    const fetchMock = stubApi({ servers: [] });
     mount();
     await screen.findByText('No MCP servers yet.');
+
     fireEvent.click(screen.getByRole('button', { name: 'Connect MCP server' }));
-    expect(await screen.findByText('Connect an MCP server')).toBeTruthy();
+
+    expect(await screen.findByTestId('location')).toHaveTextContent('/tools/servers/new');
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'POST'),
+    ).toBe(false);
+  });
+
+  it('routes to /tools/servers/new from the onboarding empty state', async () => {
+    stubApi({ servers: [] });
+    mount();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect your first MCP server' }));
+
+    expect(await screen.findByTestId('location')).toHaveTextContent('/tools/servers/new');
   });
 
   it('transitions from the onboarding empty state to a populated grid after a first connect, without a reload', async () => {
-    // Mutable so the mock server "creates" a real row the next GET picks up —
-    // this is what proves the transition is driven by query invalidation, not
-    // a hardcoded fixture.
+    /* The journey now spans two routes — `/tools` → `/tools/servers/new` →
+       the new server — so this test mounts both real pages and walks it. What
+       it still asserts is the same thing it always did: coming back to the
+       listing shows the server because the create invalidated the query, not
+       because a fixture said so. Hence the mutable `servers`. */
     let servers: McpServer[] = [];
     const json = (body: unknown, status = 200) =>
       Promise.resolve(
@@ -223,7 +251,9 @@ describe('ToolsPage', () => {
         return json(rollup(servers.map((s) => rollupItem({ server_id: s.id, tool_count: s.tool_count }))));
       }
       if (url.endsWith('/api/mcp-servers') && init?.method === 'POST') {
-        servers = [server({ id: 'new', name: 'New server', tool_count: 0 })];
+        /* Not `id: 'new'` — that id would send the journey right back to
+           `/tools/servers/new`, which is the create route. */
+        servers = [server({ id: 'connected-1', name: 'New server', tool_count: 0 })];
         return json(servers[0], 201);
       }
       if (url.match(/\/api\/mcp-servers\/[^/]+\/sync$/) && init?.method === 'POST') {
@@ -236,21 +266,41 @@ describe('ToolsPage', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
-    mount();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/tools']}>
+            <HeaderHarness>
+              <Routes>
+                <Route path="/tools" element={<ToolsPage />} />
+                <Route path="/tools/servers/new" element={<McpServerNewPage />} />
+                {/* Standing in for the server's own page, which is not what
+                    this test is about — only that the journey arrives there
+                    and that the listing behind it has been invalidated. */}
+                <Route
+                  path="/tools/servers/:id"
+                  element={<Link to="/tools">back to the listing</Link>}
+                />
+              </Routes>
+            </HeaderHarness>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
     await screen.findByText('No MCP servers yet.');
 
     fireEvent.click(screen.getByRole('button', { name: 'Connect MCP server' }));
-    await screen.findByText('Connect an MCP server');
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New server' } });
+    fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'New server' } });
     fireEvent.change(screen.getByLabelText('Server URL'), {
       target: { value: 'https://mcp.example.com/mcp' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Connect & sync' }));
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
+    fireEvent.click(await screen.findByRole('link', { name: 'back to the listing' }));
 
-    expect(screen.queryByText('No MCP servers yet.')).toBeNull();
     expect(await screen.findByText('New server')).toBeTruthy();
+    expect(screen.queryByText('No MCP servers yet.')).toBeNull();
   });
 
   it('shows skeleton cards while the server list is still loading, never a zeroed strip', async () => {

@@ -170,6 +170,13 @@ MAX_LOOP_BATCH_SIZE = 1000
 # The trigger a callable sub-workflow must carry (P9.2): it receives the
 # parent's staged items and declares the `input_schema` contract.
 SUBWORKFLOW_TRIGGER_TYPES = frozenset({"tamtree.subworkflow_trigger"})
+# The envelope a `tamtree.return` step stamps on its items, which is how a body
+# declares what it produced instead of having it guessed at. Spelled out here
+# rather than imported: the engine does not depend on `tamtree_nodes` (rule 7,
+# vendor neutrality), which is the same reason the node *types* above are
+# literals. `utility.RETURN_KEY` is the other half and must not drift —
+# `test_return_key_matches_the_engine` pins them together.
+RETURN_KEY = "_return"
 
 # Keys `triggers.config` carries that are the *platform's*, not the author's
 # declared params (H8). Everything else in the row is a param the spec's
@@ -242,6 +249,69 @@ def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
     if manifest.kind == "ai_root":
         return "agent"
     return "standard"
+
+
+def _trigger_ids(child: FlowDefinition) -> frozenset[str]:
+    """The child's Sub-workflow Trigger node ids — the docs `_child_output`
+    must not mistake for the body's own result."""
+    return frozenset(node.id for node in child.nodes if node.type in SUBWORKFLOW_TRIGGER_TYPES)
+
+
+def _returned_outcome(items: list[Any]) -> tuple[str | None, str | None]:
+    """The body's own account of itself, off a Return step's `_return` envelope.
+
+    Read from the first item that carries one — a pass has one outcome however
+    many results it returns. `(None, None)` when the body ran no Return step,
+    which the caller reads as "it did not say" rather than as a failure."""
+    for raw in items:
+        payload = raw.get("json") if isinstance(raw, dict) else None
+        envelope = payload.get(RETURN_KEY) if isinstance(payload, dict) else None
+        if isinstance(envelope, dict):
+            status = envelope.get("status")
+            message = envelope.get("message")
+            return (
+                str(status) if isinstance(status, str) and status else None,
+                str(message) if isinstance(message, str) and message else None,
+            )
+    return None, None
+
+
+def _child_output(docs: "list[tuple[str, Any]]", trigger_ids: "frozenset[str]") -> list[Any]:
+    """What a finished child flow handed back, from its steps' output docs in
+    reverse `nodes_in_order`.
+
+    A Return step wins outright wherever it sits, because it is the body
+    *saying* what it produced rather than the caller guessing. Without one this
+    falls back to the old rule — the last node with a non-empty `main` — which
+    is wrong for a body ending in a notification (it returns the API's reply),
+    and Return fixes that case because the envelope beats position.
+
+    The trigger is excluded from the fallback, and that is the other half. A
+    body whose worker legitimately emits nothing prunes everything downstream
+    of it — including any Return, which is why the node alone could not fix
+    this — so the walk used to reach the trigger and hand the caller back its
+    own input dressed up as output. Skipping it means "the body ran and
+    produced nothing" reads as nothing. A trigger-only body still echoes,
+    because there a pass-through is the only thing it could mean."""
+    fallback: list[Any] = []
+    trigger_items: list[Any] = []
+    for node_id, doc in docs:
+        if not isinstance(doc, dict):
+            continue
+        main = doc.get("main")
+        if not main:
+            continue
+        if _returned_outcome(main) != (None, None):
+            return list(main)
+        if node_id in trigger_ids:
+            if not trigger_items:
+                trigger_items = list(main)
+            continue
+        if not fallback:
+            fallback = list(main)
+    if fallback:
+        return fallback
+    return trigger_items if len(docs) <= 1 else []
 
 
 def _check_input_contract(schema: Any, items: list[Item]) -> str | None:
@@ -1767,14 +1837,18 @@ class PipelineActivities:
         re-recorded here."""
         prefix = f"{inp.run.step_prefix}{inp.node_id}."
         child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
-        output: list[Any] = []
-        for node_id in reversed(child.nodes_in_order):
-            doc = await self._store().get_json(
-                step_output_key(inp.run.workspace_id, inp.run.run_id, prefix + node_id)
-            )
-            if isinstance(doc, dict) and doc.get("main"):
-                output = list(doc["main"])
-                break
+        output = _child_output(
+            [
+                (
+                    node_id,
+                    await self._store().get_json(
+                        step_output_key(inp.run.workspace_id, inp.run.run_id, prefix + node_id)
+                    ),
+                )
+                for node_id in reversed(child.nodes_in_order)
+            ],
+            _trigger_ids(child),
+        )
         ref = self._output_key(inp.run, inp.node_id)
         await self._store().put_json(ref, {"main": output})
         definition = await self._definition(inp.run)
@@ -1836,7 +1910,13 @@ class PipelineActivities:
 
         Either way the batch is checked against the body trigger's
         `input_schema` before the child starts, so a contract violation fails
-        the node through its on_error matrix with nothing half-run."""
+        the node through its on_error matrix with nothing half-run.
+
+        Pass 0 of a `for_each` also reports `total_items` — the length of the
+        node's whole input, which this activity has already loaded to slice it.
+        The count rides back on the existing return rather than a preflight
+        activity of its own: an extra workflow command would break Temporal
+        replay for every loop already in flight."""
         child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
         if child.flow_type != "pipeline":
             return LoopStage(error=f"flow {inp.flow_id!r} is a crew — a loop body must be a flow")
@@ -1850,6 +1930,10 @@ class PipelineActivities:
                     " run as a loop body"
                 )
             )
+        # None on every path but pass 0 of a `for_each` — a `while` has no list
+        # to count, and later `for_each` passes would only re-report what pass 0
+        # already settled.
+        total_items: int | None = None
         if inp.mode == "while" and inp.iteration > 0:
             items = await self._loop_pass_items(inp.run, inp.node_id, inp.iteration - 1)
         else:
@@ -1859,19 +1943,21 @@ class PipelineActivities:
                 "main", []
             )
             if inp.mode == "for_each":
+                if inp.iteration == 0:
+                    total_items = len(items)
                 start = inp.iteration * inp.batch_size
                 items = items[start : start + inp.batch_size]
                 if not items:
-                    return LoopStage(exhausted=True)
+                    return LoopStage(exhausted=True, total_items=total_items)
         error = _check_input_contract(trigger.params.get("input_schema"), items)
         if error is not None:
-            return LoopStage(error=error)
+            return LoopStage(error=error, contract_violation=True, total_items=total_items)
         prefix = f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, inp.iteration)}."
         await self._store().put_json(
             nested_trigger_input_key(inp.run.workspace_id, inp.run.run_id, prefix),
             {"main": [item.model_dump(mode="json", by_alias=True) for item in items]},
         )
-        return LoopStage()
+        return LoopStage(total_items=total_items)
 
     @activity.defn
     @run_error_boundary
@@ -1884,17 +1970,22 @@ class PipelineActivities:
         own inner steps are already there, prefixed)."""
         prefix = f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, inp.iteration)}."
         child = await self._flows().load(inp.run.workspace_id, inp.flow_id, inp.flow_version)
-        output: list[Any] = []
-        for node_id in reversed(child.nodes_in_order):
-            doc = await self._store().get_json(
-                step_output_key(inp.run.workspace_id, inp.run.run_id, prefix + node_id)
+        docs = [
+            (
+                node_id,
+                await self._store().get_json(
+                    step_output_key(inp.run.workspace_id, inp.run.run_id, prefix + node_id)
+                ),
             )
-            if isinstance(doc, dict) and doc.get("main"):
-                output = list(doc["main"])
-                break
+            for node_id in reversed(child.nodes_in_order)
+        ]
+        output = _child_output(docs, _trigger_ids(child))
+        status, message = _returned_outcome(output)
         ref = self._output_key(inp.run, self._loop_pass_id(inp.node_id, inp.iteration))
         await self._store().put_json(ref, {"main": output})
-        return LoopCollected(items_count=len(output), output_ref=ref)
+        return LoopCollected(
+            items_count=len(output), output_ref=ref, status=status, message=message
+        )
 
     @activity.defn
     @run_error_boundary
@@ -1977,8 +2068,49 @@ class PipelineActivities:
                     "binary": None,
                 }
             )
+        status_items: list[Any] = []
+        for record in inp.passes:
+            # Both halves read back off the docs the pass already wrote, which
+            # is what lets an author see the item that went in beside whatever
+            # came out of it — the correlation neither `main` nor `failed` can
+            # express on its own.
+            staged = await self._store().get_json(
+                nested_trigger_input_key(
+                    inp.run.workspace_id,
+                    inp.run.run_id,
+                    f"{inp.run.step_prefix}{self._loop_pass_id(inp.node_id, record.iteration)}.",
+                )
+            )
+            produced = await self._store().get_json(
+                self._output_key(inp.run, self._loop_pass_id(inp.node_id, record.iteration))
+            )
+            status_items.append(
+                {
+                    "json": {
+                        "iteration": record.iteration,
+                        "status": record.status,
+                        "message": record.message,
+                        "error": record.error,
+                        "input": [
+                            raw.get("json")
+                            for raw in (staged.get("main", []) if isinstance(staged, dict) else [])
+                        ],
+                        "output": [
+                            raw.get("json")
+                            for raw in (
+                                produced.get("main", []) if isinstance(produced, dict) else []
+                            )
+                        ],
+                        "items_out": (
+                            len(produced.get("main", [])) if isinstance(produced, dict) else 0
+                        ),
+                        "duration_ms": record.duration_ms,
+                    },
+                    "binary": None,
+                }
+            )
         ref = self._output_key(inp.run, inp.node_id)
-        await self._store().put_json(ref, {"main": main, "failed": failed})
+        await self._store().put_json(ref, {"main": main, "failed": failed, "status": status_items})
         definition = await self._definition(inp.run)
         await self._record_step(
             StepRecord(
@@ -1994,7 +2126,7 @@ class PipelineActivities:
                 # failed: 2` says more at a glance than the succeeded status
                 # this row carries regardless.
                 items_out=len(main) + len(failed),
-                ports={"main": len(main), "failed": len(failed)},
+                ports={"main": len(main), "failed": len(failed), "status": len(status_items)},
             )
         )
         return StepResult(
@@ -2002,7 +2134,11 @@ class PipelineActivities:
             status="succeeded",
             output_ref=ref,
             items_count=len(main),
-            emitted_ports=(["main"] if main else []) + (["failed"] if failed else []),
+            emitted_ports=(
+                (["main"] if main else [])
+                + (["failed"] if failed else [])
+                + (["status"] if status_items else [])
+            ),
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
         )
 

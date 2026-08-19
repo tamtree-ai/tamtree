@@ -40,6 +40,10 @@ export interface ModelProfile {
   is_default: boolean;
   has_credential: boolean;
   modality: string;
+  /** Which model collections this profile is in — a flat set, not an order.
+   *  Where it sits inside each one (and therefore whether it is that
+   *  collection's default) is set on the collection's own page. */
+  collection_ids: string[];
   created_at: string;
   updated_at: string;
 }
@@ -54,6 +58,9 @@ export interface ModelProfileCreate {
   aws_credential?: Record<string, string>;
   is_default?: boolean;
   modality?: string;
+  /** Collections to join. Each join appends to that collection's tail — a new
+   *  model never becomes a collection's default by being created. */
+  collection_ids?: string[];
 }
 
 /**
@@ -70,6 +77,10 @@ export interface ModelProfileUpdate {
   aws_credential?: Record<string, string>;
   is_default?: boolean;
   modality?: string;
+  /** Omitted = leave membership alone. Sent = the complete set. Positions
+   *  inside collections the profile is already in are never disturbed, so
+   *  saving this form cannot re-point a collection's default. */
+  collection_ids?: string[];
 }
 
 export interface TestConnectionResult {

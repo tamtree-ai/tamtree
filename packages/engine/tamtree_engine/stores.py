@@ -491,9 +491,21 @@ class ModelResolver(Protocol):
         profile_name: str | None = None,
     ) -> list[dict[str, Any]]:
         """P6.6: the ordered model-profile candidates for one model call
-        (cascade). An explicit `profile_name` pins one profile; a `tier`
-        resolves its routing rule's ordered list; neither ⇒ the workspace
-        default. Empty only when an explicit pin does not resolve."""
+        (cascade). An explicit `profile_name` pins one profile; `tier` — a
+        **model-collection slug**, historically one of `fast|balanced|deep` —
+        resolves that collection's members in order; neither ⇒ the workspace
+        default. A non-chat collection yields its head only (embeddings cannot
+        fail over). Empty only when an explicit pin does not resolve."""
+        ...
+
+    async def resolve_builtin(self, workspace_id: str, builtin: str) -> dict[str, Any] | None:
+        """The head of a predefined model collection (`composer` | `embedding`),
+        falling back to the workspace default; None when neither exists.
+
+        This is how a caller asks for a model *for a kind of work* rather than
+        by name. The workspace default carries no modality of its own, so every
+        non-chat caller that fell back to it could be handed a chat profile —
+        an embedding request answered by a model that cannot embed."""
         ...
 
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:

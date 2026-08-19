@@ -116,7 +116,7 @@ describe('DashboardPage', () => {
     stubApi(POPULATED);
     mount();
 
-    expect(await screen.findByLabelText('Runs per day, succeeded and failed')).toBeTruthy();
+    expect(await screen.findByLabelText('Runs per day, done and failed')).toBeTruthy();
     expect(screen.getByLabelText('Spend per day in US dollars')).toBeTruthy();
 
     // Top-flows rows link to the per-flow runs view; the flaky flow's success

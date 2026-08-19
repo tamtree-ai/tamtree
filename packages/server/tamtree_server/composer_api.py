@@ -135,11 +135,13 @@ async def _resolve_profile_name(
     """The model profile this turn runs on, by *name* — which is what the
     worker's `ProfileSource` resolves against.
 
-    An explicit id must exist (404). Otherwise the workspace default, and if
-    there is no default, any profile: a workspace with exactly one profile has
-    usually never marked it default, and failing there would be pedantry. Zero
-    profiles is the one real error, and it gets its own code so the panel can
-    say something actionable instead of "something went wrong"."""
+    An explicit id must exist (404). Otherwise the Composer collection's head —
+    the workspace's stated answer to "which model composes" — and failing that
+    the workspace default, and failing *that* any profile: a workspace with
+    exactly one profile has usually never marked it default, and failing there
+    would be pedantry. Zero profiles is the one real error, and it gets its own
+    code so the panel can say something actionable instead of "something went
+    wrong"."""
     if profile_id is not None:
         row = (
             await conn.execute(
@@ -149,6 +151,20 @@ async def _resolve_profile_name(
         ).first()
         if row is None:
             raise ApiError(404, "not_found", f"model profile {profile_id} not found")
+        return str(row.name)
+    row = (
+        await conn.execute(
+            text(
+                "SELECT p.name FROM model_collections c"
+                " JOIN model_collection_members m ON m.collection_id = c.id"
+                " JOIN model_profiles p ON p.id = m.profile_id"
+                " WHERE c.workspace_id = :ws AND c.builtin = 'composer'"
+                " ORDER BY m.position LIMIT 1"
+            ),
+            {"ws": workspace_id},
+        )
+    ).first()
+    if row is not None:
         return str(row.name)
     row = (
         await conn.execute(

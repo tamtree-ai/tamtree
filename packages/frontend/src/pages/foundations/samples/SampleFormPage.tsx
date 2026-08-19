@@ -42,7 +42,7 @@
  * Dev-only; see `foundations-dev-only.test.ts`.
  */
 
-import { Activity, AlertTriangle, ClipboardList, Copy, Cpu, MoreHorizontal, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
+import { Activity, AlertTriangle, ClipboardList, Copy, Cpu, Download, MoreHorizontal, ShieldCheck, SquarePen, Trash2, Wrench } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
 import {
@@ -89,6 +89,7 @@ import {
   Timeline,
   TimelineItem,
   useToast,
+  Tooltip,
 } from '../../../components/ui';
 import { useLeaveGuard, usePageHeader } from '../../../layouts/AppShell';
 import { Specimen, Stage, StageNote } from '../chrome';
@@ -345,11 +346,15 @@ export function SampleFormPage() {
                 Duplicate
               </Button>
               <Menu>
-                <MenuTrigger aria-label={`More actions for ${form.name || 'this record'}`}>
-                  <MoreHorizontal size={15} aria-hidden />
-                </MenuTrigger>
+                <Tooltip content={`More actions for ${form.name || 'this record'}`}>
+                  <MenuTrigger aria-label={`More actions for ${form.name || 'this record'}`}>
+                    <MoreHorizontal size={15} aria-hidden />
+                  </MenuTrigger>
+                </Tooltip>
                 <MenuContent>
-                  <MenuItem onSelect={() => {}}>Export</MenuItem>
+                  <MenuItem icon={<Download className="h-4 w-4" aria-hidden />} onSelect={() => {}}>
+                    Export
+                  </MenuItem>
                   <MenuItem
                     danger
                     icon={<Trash2 className="h-4 w-4" aria-hidden />}

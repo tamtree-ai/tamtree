@@ -10,7 +10,8 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
+import { Button } from '../components/ui';
+import { ProfileSelect } from '../components/models/ProfileSelect';
 import { getJudgeProfile, putJudgeProfile } from '../lib/guardrails';
 import { listModelProfiles } from '../lib/models';
 
@@ -36,7 +37,7 @@ export function SetupBanner() {
   // set and this banner would be lying about it (U4).
   if (judge.isError) {
     return (
-      <div className="mt-6 rounded bg-danger-soft px-4 py-3.5 text-sm text-danger-ink">
+      <div className="rounded bg-danger-soft px-4 py-3.5 text-sm text-danger-ink">
         Couldn’t check your AI reviewer setup — refresh to try again.
       </div>
     );
@@ -48,7 +49,7 @@ export function SetupBanner() {
   const defaultProfile = profiles.find((profile) => profile.is_default) ?? null;
 
   return (
-    <div className="mt-6 flex flex-wrap items-start justify-between gap-3 rounded bg-danger-soft px-4 py-3.5">
+    <div className="flex flex-wrap items-start justify-between gap-3 rounded bg-danger-soft px-4 py-3.5">
       <div className="flex items-start gap-3">
         <span aria-hidden className="mt-0.5 text-lg text-danger-ink">
           ▲
@@ -68,18 +69,16 @@ export function SetupBanner() {
             Add a model profile →
           </Link>
         ) : choosing ? (
-          <Select onValueChange={(name) => save.mutate(name)} disabled={save.isPending}>
-            <SelectTrigger aria-label="Choose a judge model" className="w-[200px]">
-              <SelectValue placeholder="Choose a model" />
-            </SelectTrigger>
-            <SelectContent>
-              {profiles.map((profile) => (
-                <SelectItem key={profile.id} value={profile.name}>
-                  {profile.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <ProfileSelect
+            value=""
+            onChange={(name) => save.mutate(name)}
+            profiles={models.data?.items}
+            modality="chat"
+            ariaLabel="Choose a judge model"
+            placeholder="Choose a model"
+            className="w-[200px]"
+            disabled={save.isPending}
+          />
         ) : (
           <>
             {defaultProfile && (

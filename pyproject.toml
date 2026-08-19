@@ -38,6 +38,7 @@ members = [
     "plugins/tamtree-embeddings-fastembed",
     "plugins/tamtree-vectorstore-qdrant",
     "plugins/tamtree-vectorstore-opensearch",
+    "plugins/tamtree-connector-minio",
 ]
 
 [tool.uv.sources]
@@ -55,6 +56,7 @@ tamtree-testkit = { workspace = true }
 tamtree-embeddings-fastembed = { workspace = true }
 tamtree-vectorstore-qdrant = { workspace = true }
 tamtree-vectorstore-opensearch = { workspace = true }
+tamtree-connector-minio = { workspace = true }
 
 [dependency-groups]
 dev = [
@@ -115,10 +117,24 @@ mypy_path = [
     "plugins/tamtree-embeddings-fastembed",
     "plugins/tamtree-vectorstore-qdrant",
     "plugins/tamtree-vectorstore-opensearch",
+    "plugins/tamtree-connector-minio",
 ]
 explicit_package_bases = true
 namespace_packages = true
-exclude = ["packages/frontend/", "packages/widget/"]
+# `plugins/tamtree-connector-minio/tests/` carries the only `conftest.py` in the
+# repo besides `packages/server/tests/`, and under `explicit_package_bases` both
+# resolve to the module `tests.conftest` — a duplicate mypy refuses to look past,
+# which stops it checking anything at all. Its *source* is checked here like any
+# other package, and is clean under `strict`; only these test modules are
+# dropped. They do not currently type-check on their own either (six pre-existing
+# errors: a missing return annotation, a `KnowledgeSource.manifest` access, and
+# four invariant-dict arguments), which is worth fixing but is not what this
+# exclusion is for.
+exclude = [
+    "packages/frontend/",
+    "packages/widget/",
+    "plugins/tamtree-connector-minio/tests/",
+]
 
 [[tool.mypy.overrides]]
 module = ["testcontainers.*"]
@@ -147,6 +163,7 @@ root_packages = [
     "tamtree_embeddings_fastembed",
     "tamtree_vectorstore_qdrant",
     "tamtree_vectorstore_opensearch",
+    "tamtree_connector_minio",
 ]
 include_external_packages = true
 
@@ -262,6 +279,7 @@ forbidden_modules = [
     "tamtree_embeddings_fastembed",
     "tamtree_vectorstore_qdrant",
     "tamtree_vectorstore_opensearch",
+    "tamtree_connector_minio",
 ]
 
 [tool.pytest.ini_options]

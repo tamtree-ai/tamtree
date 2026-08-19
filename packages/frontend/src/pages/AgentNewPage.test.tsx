@@ -90,7 +90,10 @@ describe('AgentNewPage', () => {
     mount();
 
     expect(await screen.findByRole('heading', { name: 'Activity' })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Model' })).toBeTruthy();
+    /* Level 3 = the rail widget. The config column has a "Model" `<h2>` of its
+       own since phase E moved that section to the top, and this case is about
+       the rail. */
+    expect(screen.getByRole('heading', { level: 3, name: 'Model' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Tokens per turn' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Used by' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Version history' })).toBeTruthy();

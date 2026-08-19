@@ -1,4 +1,28 @@
-import { Badge, StatTile, Table, TableFrame, Td, TdTitle, Th, Tr } from '../../../components/ui';
+import { ExternalLink, Pin, SquarePen, Trash2 } from 'lucide-react';
+
+import {
+  Badge,
+  CardGrid,
+  CountChip,
+  EntityCard,
+  Identifier,
+  IdentityTile,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuSeparator,
+  MenuTrigger,
+  RowActionButton,
+  RowActions,
+  StatTile,
+  Table,
+  TableFrame,
+  Td,
+  TdTitle,
+  Th,
+  Tooltip,
+  Tr,
+} from '../../../components/ui';
 import { FSection, Specimen, StageNote } from '../chrome';
 
 const ROWS = [
@@ -42,6 +66,7 @@ export function DataSection() {
                 <Th numeric>Runs · 30d</Th>
                 <Th numeric>Failure</Th>
                 <Th numeric>State</Th>
+                <Th aria-label="Actions" />
               </Tr>
             </thead>
             <tbody>
@@ -54,11 +79,106 @@ export function DataSection() {
                   <Td numeric>
                     <Badge tone={r.tone}>{r.state}</Badge>
                   </Td>
+                  <RowActions>
+                    <RowActionButton
+                      label={`Edit ${r.name}`}
+                      icon={<SquarePen size={15} aria-hidden />}
+                    />
+                    <RowActionButton
+                      danger
+                      label={`Remove ${r.name}`}
+                      icon={<Trash2 size={15} aria-hidden />}
+                    />
+                  </RowActions>
                 </Tr>
               ))}
             </tbody>
           </Table>
         </TableFrame>
+      </Specimen>
+
+      <Specimen
+        title="Record card"
+        code=".card"
+        note="Identity, a name, chips, a foot. Actions arrive on hover — and are never the only way."
+      >
+        <CardGrid>
+          {ROWS.slice(0, 3).map((r) => (
+            <EntityCard
+              key={r.name}
+              to="#"
+              tone={r.tone}
+              leading={<IdentityTile id={r.name} label={r.name} tone={r.tone === 'neutral' ? undefined : 'warn'} />}
+              title={r.name}
+              badge={<Identifier>v12</Identifier>}
+              description="Answers refund questions from the billing knowledge base, and escalates anything it cannot cite."
+              chips={
+                <>
+                  <Badge tone={r.tone}>{r.state}</Badge>
+                  {r.fail !== '—' && <CountChip count={parseFloat(r.fail)} label="% failing" tone={r.tone === 'good' ? 'neutral' : 'warn'} />}
+                </>
+              }
+              footer={
+                <>
+                  <span className="truncate font-mono text-xs">{r.model}</span>
+                  <span className="shrink-0 tabular-nums">{r.runs} runs</span>
+                </>
+              }
+              pin={
+                <Tooltip content={`Pin ${r.name}`}>
+                  <button
+                    type="button"
+                    aria-label={`Pin ${r.name}`}
+                    className="rounded-btn bg-surface p-1.5 text-ink-3 opacity-0 transition-opacity hover:bg-hover hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100"
+                  >
+                    <Pin size={15} aria-hidden />
+                  </button>
+                </Tooltip>
+              }
+              actions={
+                <Menu>
+                  <Tooltip content={`Actions for ${r.name}`}>
+                    <MenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`Actions for ${r.name}`}
+                        className="rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                      >
+                        <span aria-hidden className="text-base leading-none">⋯</span>
+                      </button>
+                    </MenuTrigger>
+                  </Tooltip>
+                  <MenuContent align="end">
+                    <MenuItem icon={<ExternalLink className="h-4 w-4" aria-hidden />} onSelect={() => {}}>
+                      Open
+                    </MenuItem>
+                    <MenuItem icon={<Pin className="h-4 w-4" aria-hidden />} onSelect={() => {}}>
+                      Pin
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuItem danger icon={<Trash2 className="h-4 w-4" aria-hidden />} onSelect={() => {}}>
+                      Remove
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
+              }
+            />
+          ))}
+        </CardGrid>
+        <StageNote>
+          <strong className="font-[640] text-ink">Every action here is a glyph, and every glyph
+          has a tooltip.</strong> A row of words at the end of each record makes the column as wide
+          as its longest label and turns four actions into a sentence; the icon says it in a fixed
+          square. What the icon cannot say, the tooltip and the{' '}
+          <code className="font-mono text-xs">aria-label</code> both do.
+          <br />
+          <br />
+          <strong className="font-[640] text-ink">The menu's items keep their words <em>and</em>{' '}
+          take an icon.</strong> Inside an open menu there is room for both, and the pair is what
+          makes a seven-item menu findable at a glance — the glyph locates the row, the word
+          confirms it. The card's own actions reveal on hover <em>and</em> focus, and never carry
+          anything you cannot also reach from the record's page.
+        </StageNote>
       </Specimen>
     </FSection>
   );

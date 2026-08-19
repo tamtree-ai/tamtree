@@ -45,6 +45,14 @@ export interface AwaitingHumanState {
   kind: 'input' | 'approval';
   prompt: string;
   pendingTool: PendingTool | null;
+  /**
+   * The gate's node, for a **pipeline** approval. `tamtree.approval` publishes
+   * `node_id` and the crew's tool approval does not, which is the whole
+   * difference between the two shapes this one event carries — and dropping it
+   * was why a parked pipeline run could not say *where* it was parked.
+   * `null` for a crew gate, which is answered through its conversation.
+   */
+  nodeId: string | null;
 }
 
 /**
@@ -124,7 +132,16 @@ export interface ComposerResult {
 
 export interface RunProgress {
   runId: string;
-  status: 'running' | 'succeeded' | 'failed' | 'cancelled';
+  /**
+   * §6.2's own vocabulary, `awaiting_human` included. It was missing, and its
+   * absence was a defect rather than an omission: the gate only moved
+   * `chatStatus`, so a session run parked on `tamtree.approval` went on
+   * reporting `running` — a spinning ticker on a run that had stopped and was
+   * waiting for a person, corrected only by a reload, which is the tell.
+   * `queued` is deliberately still absent: a progress exists because a run was
+   * started here, so there is no queued state this reducer can be in.
+   */
+  status: 'running' | 'awaiting_human' | 'succeeded' | 'failed' | 'cancelled';
   /** When the client started this run (`Date.now()`), so elapsed time is a
    *  measured fact rather than something inferred from step durations. The
    *  wire carries no start timestamp the editor can trust for this — the
@@ -249,7 +266,13 @@ interface AwaitingHumanPayload extends WirePayloadBase {
   event: 'awaiting_human';
   kind: 'input' | 'approval';
   prompt: string;
-  payload: { name?: string; args?: Record<string, unknown> } | null;
+  /* Two shapes over one event. The crew's tool approval sends `{name, args}`;
+     the pipeline gate sends `{node_id, step_id, message, items_count, …}`
+     (`activities/pipeline.py`). Typed as the union rather than as the crew's
+     half, which is what silently discarded the pipeline's every field. */
+  payload:
+    | { name?: string; args?: Record<string, unknown>; node_id?: string }
+    | null;
 }
 interface HumanMessagePayload extends WirePayloadBase {
   event: 'human_message';
@@ -652,17 +675,20 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
     case 'awaiting_human':
       return {
         ...progress,
+        status: 'awaiting_human',
         chatStatus: 'awaiting_human',
         awaitingHuman: {
           kind: data.kind,
           prompt: data.prompt,
           pendingTool: pendingToolFromPayload(data.payload),
+          nodeId: typeof data.payload?.node_id === 'string' ? data.payload.node_id : null,
         },
         messages: finalizeAssistantStream(progress.messages),
       };
     case 'human_message':
       return {
         ...progress,
+        status: 'running',
         chatStatus: 'running',
         awaitingHuman: null,
         messages: reconcileHumanMessage(

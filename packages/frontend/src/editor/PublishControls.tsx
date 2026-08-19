@@ -23,7 +23,7 @@
 
 import { ChevronDown, History, Upload } from 'lucide-react';
 
-import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch } from '../components/ui';
+import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Switch, Tooltip } from '../components/ui';
 import { cn } from '../lib/utils';
 
 export interface PublishControlsProps {
@@ -112,23 +112,24 @@ export function PublishControls({
         </Button>
       </span>
       <Menu>
-        <MenuTrigger asChild>
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label={`Workflow state: ${chip.text}. Open publish options`}
-            title={chip.title}
-            className="-ml-px rounded-l-none px-2 font-semibold"
-          >
-            <span className={chip.className}>{chip.text}</span>
-            {/* Live is state, not decoration: a workflow that is on says so
-                without the menu being opened. */}
-            {isActive && (
-              <span className="size-1.5 rounded-full bg-good" aria-label="Active" role="img" />
-            )}
-            <ChevronDown className="h-3.5 w-3.5 text-ink-3" aria-hidden />
-          </Button>
-        </MenuTrigger>
+        <Tooltip content={chip.title}>
+          <MenuTrigger asChild>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label={`Workflow state: ${chip.text}. Open publish options`}
+              className="-ml-px rounded-l-none px-2 font-semibold"
+            >
+              <span className={chip.className}>{chip.text}</span>
+              {/* Live is state, not decoration: a workflow that is on says so
+                  without the menu being opened. */}
+              {isActive && (
+                <span className="size-1.5 rounded-full bg-good" aria-label="Active" role="img" />
+              )}
+              <ChevronDown className="h-3.5 w-3.5 text-ink-3" aria-hidden />
+            </Button>
+          </MenuTrigger>
+        </Tooltip>
         <MenuContent className="min-w-[240px]">
           <div className="px-4 py-2">
             <div className={cn('text-sm font-semibold', chip.className)}>{chip.text}</div>

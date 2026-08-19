@@ -1,6 +1,6 @@
-import { Download, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Download, Pencil, Plus, RefreshCw, Star, Trash2 } from 'lucide-react';
 
-import { Button, Card, CardContent, CardFooter, CardHeader, CardTitle } from '../../../components/ui';
+import { Button, Card, CardContent, CardFooter, CardHeader, CardTitle, Tooltip } from '../../../components/ui';
 import { FSection, Row, Specimen, Stage, StageNote } from '../chrome';
 
 export function ContainersSection() {
@@ -63,9 +63,11 @@ export function ContainersSection() {
             <Button variant="danger" icon={<Trash2 size={15} />}>
               Delete
             </Button>
-            <Button variant="icon" aria-label="Edit">
-              <Pencil size={16} />
-            </Button>
+            <Tooltip content="Edit">
+              <Button variant="icon" aria-label="Edit">
+                <Pencil size={16} />
+              </Button>
+            </Tooltip>
             <Button variant="accent" size="sm" icon={<Plus size={14} />}>
               Add step
             </Button>
@@ -98,6 +100,66 @@ export function ContainersSection() {
           It's the canvas's floating Add-step chip — full radius and a brand fill so it reads as
           the one actionable thing in a cluster of neutral icon buttons, never placed beside a
           primary where it would compete for the same attention.
+        </StageNote>
+      </Specimen>
+
+      <Specimen
+        title="Tooltip"
+        code=".tooltip"
+        note="A label for a glyph, or a note for a word. Never for anything you must read."
+      >
+        <Stage>
+          <Row>
+            <Tooltip content="Re-sync from source">
+              <Button variant="icon" size="sm" aria-label="Re-sync from source" icon={<RefreshCw size={15} aria-hidden />} />
+            </Tooltip>
+            <Tooltip content="Export as JSON">
+              <Button variant="icon" size="sm" aria-label="Export as JSON" icon={<Download size={15} aria-hidden />} />
+            </Tooltip>
+            <Tooltip content="Add to favourites">
+              <Button variant="icon" size="sm" aria-label="Add to favourites" icon={<Star size={15} aria-hidden />} />
+            </Tooltip>
+            <Tooltip content="Delete permanently">
+              <Button
+                variant="icon"
+                size="sm"
+                aria-label="Delete permanently"
+                icon={<Trash2 size={15} aria-hidden />}
+                className="text-danger-ink hover:bg-danger-soft hover:text-danger-ink"
+              />
+            </Tooltip>
+            <span className="ml-2 text-sm text-ink-3">Hover, or tab to one.</span>
+          </Row>
+          <Row className="mt-5 border-t border-line pt-5">
+            <span className="text-sm text-ink-2">
+              A run is{' '}
+              <Tooltip
+                variant="note"
+                content="One execution of one workflow, from trigger to terminal state. Distinct from a step, which is one node inside it."
+              >
+                <span tabIndex={0} className="underline decoration-dotted underline-offset-4">
+                  side-effecting
+                </span>
+              </Tooltip>{' '}
+              when it can change something outside Tamtree.
+            </span>
+          </Row>
+        </Stage>
+        <StageNote>
+          <strong className="font-[640] text-ink">An icon-only control without one is
+          unfinished.</strong> A glyph is a guess until someone confirms it, and the confirmation
+          has to be reachable by hover <em>and</em> by keyboard focus — which is why the trigger is
+          the control itself, never a wrapper around it. The label stays on the button as{' '}
+          <code className="font-mono text-xs">aria-label</code> as well: a tooltip that never opens
+          must still leave the button with a name.
+          <br />
+          <br />
+          <strong className="font-[640] text-ink">Two registers, and the wide one is the rare
+          one.</strong> <code className="font-mono text-xs">label</code> sizes to a word or two and
+          is what an icon button takes. <code className="font-mono text-xs">note</code> is 262px and
+          wraps, for explaining a term the first time it appears. Nothing a person must read to
+          finish a task belongs in either — a tooltip is unreachable on touch and gone the moment
+          the pointer moves.
         </StageNote>
       </Specimen>
     </FSection>

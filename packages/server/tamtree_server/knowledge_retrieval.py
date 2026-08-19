@@ -720,9 +720,17 @@ class KnowledgeRetrievalService:
     async def _embed_query(self, workspace_id: str, embed_profile: str, query: str) -> list[float]:
         from tamtree_ai.embeddings import embed_texts
 
-        profile = await self._models.resolve_profile(workspace_id, embed_profile or None)
+        profile = (
+            await self._models.resolve_profile(workspace_id, embed_profile)
+            if embed_profile
+            else await self._models.resolve_builtin(workspace_id, "embedding")
+        )
         if profile is None:
-            raise RuntimeError(f"embedding profile {embed_profile!r} not found")
+            raise RuntimeError(
+                f"embedding profile {embed_profile!r} not found"
+                if embed_profile
+                else "no embedding model configured — add one to the Embedding collection"
+            )
         # P5.1: the registry is what makes a *registered* embedding provider
         # reachable (D-G7). Without it the in-process branch inside `embed_texts`
         # is dead code in production, and — worse for retrieval — a KB indexed by

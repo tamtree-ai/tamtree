@@ -35,12 +35,21 @@ const TONE = {
 export function RunFailureBanner({
   failure,
   flowId,
+  runId,
   details,
   inputItems,
 }: {
   failure: RunFailure;
   /** Enables the "Open the step" link — omit where there is no canvas to open. */
   flowId?: string;
+  /**
+   * A5: the run this failure belongs to, threaded onto the "Open the step"
+   * link. Without it the link named the right *step* on a canvas painted from
+   * whatever had run most recently — so the step that failed in this run could
+   * be shown with a green ring from another one, inspector open on it. The one
+   * screen the link exists to produce was the one it could get wrong.
+   */
+  runId?: string;
   /**
    * D-E8: the operator's capture, when the deployment serves it. The decision
    * to show a traceback was made by whoever set `TAMTREE_SHOW_ERROR_DETAILS`;
@@ -87,7 +96,10 @@ export function RunFailureBanner({
         )}
         {flowId && failure.nodeId && (
           <Link
-            to={`/flows/${flowId}/edit?node=${encodeURIComponent(failure.nodeId)}`}
+            to={
+              `/flows/${flowId}/edit?node=${encodeURIComponent(failure.nodeId)}` +
+              (runId ? `&run=${encodeURIComponent(runId)}` : '')
+            }
             className="font-semibold text-brand hover:underline"
           >
             Open the step that failed
@@ -179,14 +191,16 @@ function TechnicalDetails({ details }: { details: RunErrorDetails }) {
  * history separates "my config is broken" from "the platform had a bad day"
  * without opening anything.
  */
-export function RunFailureChip({ failure }: { failure: RunFailure }) {
+export function RunFailureChip({ failure, dense }: { failure: RunFailure; dense?: boolean }) {
   const copy = failureCopy(failure);
   return (
     <span
       title={failure.code}
       data-testid="run-failure-chip"
       className={cn(
-        'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-sm font-semibold',
+        'inline-flex items-center whitespace-nowrap rounded-full py-0.5 font-semibold',
+        // Sized with the badge it rides beside — see `RunStatusBadge`.
+        dense ? 'px-1.5 text-xs' : 'px-2 text-sm',
         copy.tone === 'warn' ? 'bg-warn-soft text-warn-ink' : 'bg-neutral-soft text-ink-2',
       )}
     >

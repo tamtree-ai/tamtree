@@ -40,7 +40,7 @@ export interface RunSummary {
   failedStep: string | null;
   /** Plain-language elapsed, e.g. `4s`, `1m 12s`. */
   elapsed: string;
-  /** Short status for the toolbar trigger: `Failed at "even"`, `Run succeeded`. */
+  /** Short status for the toolbar trigger: `Failed at "even"`, `Run finished`. */
   headline: string;
   /** Facts that belong in the dropdown, not the rail: elapsed, steps, cost. */
   detail: string;
@@ -114,6 +114,13 @@ export function runSummary(
      failed *because* of it. */
   const failedStep =
     Object.entries(progress.nodes).find(([, state]) => state.status === 'failed')?.[0] ?? null;
+  /* A run parked on an approval gate has stopped and is waiting for a person.
+     It is not terminal — it will run again the moment someone answers — so it
+     is neither "Running" nor an outcome, and it needs to say which step it is
+     parked at: on a five-step flow the next question after "it's waiting" is
+     the same "where" a failure prompts. */
+  const parked = progress.status === 'awaiting_human';
+  const parkedStep = progress.awaitingHuman?.nodeId ?? null;
   const headline =
     progress.status === 'failed'
       ? /* "Failed at" and the step, not a bare "Run failed": on a five-step
@@ -126,14 +133,30 @@ export function runSummary(
         failedStep
         ? `Failed at "${clipStepName(failedStep)}"`
         : 'Run failed'
+      : parked
+        ? parkedStep
+          ? `Waiting for you at "${clipStepName(parkedStep)}"`
+          : 'Waiting for you'
       : progress.status === 'cancelled'
         ? 'Run stopped'
         : progress.status === 'succeeded'
-          ? 'Run succeeded'
+          /* D-V1: not "Run succeeded". This is the same toolbar slot that shows
+             `RUN_STATUS_WORD` — now *Done* — whenever there is no live stream to
+             read, so a reader who reloaded the page saw one word and a reader
+             who did not saw another, for one run in one state. A verb rather
+             than the badge word for the same reason `detailSentence` takes one:
+             "Run done" is not a sentence. */
+          ? 'Run finished'
           : 'Running';
   const label =
     progress.status === 'failed'
       ? `Run failed · ${elapsed}`
+      /* No elapsed. The clock only ticks while the status is `running`, so on a
+         parked run it would freeze at the moment of parking and then jump on
+         the next unrelated re-render — a number that is wrong in both
+         directions. What is true is how far the run got. */
+      : parked
+        ? `Waiting for you · ${steps}`
       : progress.status === 'cancelled'
         ? `Run stopped · ${elapsed}`
         : progress.status === 'succeeded'
@@ -142,7 +165,8 @@ export function runSummary(
   // W2: cost only once the run has actually stopped, and only when it spent
   // something — a mid-run number would imply a precision the event stream
   // (cost arrives via `usage`, not per-step) doesn't guarantee.
-  const cost = progress.status !== 'running' ? formatCostUsd(progress.usage?.costUsd ?? 0) : null;
+  const cost =
+    progress.status !== 'running' && !parked ? formatCostUsd(progress.usage?.costUsd ?? 0) : null;
   const detail = [elapsed, steps, cost].filter(Boolean).join(' · ');
 
   return {

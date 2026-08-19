@@ -669,7 +669,7 @@ export interface components {
             /** Model Profile Id */
             model_profile_id?: string | null;
             /** Model Tier */
-            model_tier?: ("fast" | "balanced" | "deep") | null;
+            model_tier?: string | null;
             /** Name */
             name: string;
             /** Persona Id */
@@ -878,7 +878,7 @@ export interface components {
             /** Model Profile Id */
             model_profile_id?: string | null;
             /** Model Tier */
-            model_tier?: ("fast" | "balanced" | "deep") | null;
+            model_tier?: string | null;
             /** Name */
             name?: string | null;
             /** Persona Id */
@@ -4008,6 +4008,96 @@ export interface components {
             /** Keys */
             keys: components["schemas"]["MetadataKeyOut"][];
         };
+        /**
+         * ModelCollectionCreate
+         * @description No `slug`: it is derived from `name` and then frozen (D6).
+         */
+        ModelCollectionCreate: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Modality
+             * @default chat
+             */
+            modality: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * ModelCollectionMemberOut
+         * @description A member, flattened with the profile fields the picker rows show.
+         *     `position` 0 is the collection's default.
+         */
+        ModelCollectionMemberOut: {
+            /** Modality */
+            modality: string;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Position */
+            position: number;
+            /** Profile Id */
+            profile_id: string;
+            /** Provider */
+            provider: string;
+        };
+        /**
+         * ModelCollectionMembersIn
+         * @description The whole ordered list, not a delta — index *is* `position`.
+         */
+        ModelCollectionMembersIn: {
+            /** Profile Ids */
+            profile_ids: string[];
+        };
+        /** ModelCollectionOut */
+        ModelCollectionOut: {
+            /** Builtin */
+            builtin: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description: string;
+            /** Id */
+            id: string;
+            /** Members */
+            members: components["schemas"]["ModelCollectionMemberOut"][];
+            /** Modality */
+            modality: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Used By Agents */
+            used_by_agents: number;
+        };
+        /** ModelCollectionPage */
+        ModelCollectionPage: {
+            /** Items */
+            items: components["schemas"]["ModelCollectionOut"][];
+        };
+        /**
+         * ModelCollectionUpdate
+         * @description `slug` and `modality` are absent by design (D6): stored references key
+         *     off the slug, and a modality flip would strand every existing member.
+         */
+        ModelCollectionUpdate: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+        };
         /** ModelPricingOut */
         ModelPricingOut: {
             /** Id */
@@ -4046,6 +4136,8 @@ export interface components {
             aws_credential?: {
                 [key: string]: string;
             } | null;
+            /** Collection Ids */
+            collection_ids?: string[];
             /**
              * Is Default
              * @default false
@@ -4072,6 +4164,8 @@ export interface components {
          * @description A profile as the models page sees it: the key is redacted to a bool.
          */
         ModelProfileOut: {
+            /** Collection Ids */
+            collection_ids: string[];
             /**
              * Created At
              * Format: date-time
@@ -4121,6 +4215,8 @@ export interface components {
             aws_credential?: {
                 [key: string]: string;
             } | null;
+            /** Collection Ids */
+            collection_ids?: string[] | null;
             /** Is Default */
             is_default?: boolean | null;
             /** Modality */
@@ -4918,28 +5014,6 @@ export interface components {
             desired: components["schemas"]["PluginSetRevisionOut"] | null;
             /** Desired Set Hash */
             desired_set_hash: string;
-        };
-        /** RoutingRuleOut */
-        RoutingRuleOut: {
-            /** Profile Names */
-            profile_names: string[];
-            /** Tier */
-            tier: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /** RoutingRulePage */
-        RoutingRulePage: {
-            /** Items */
-            items: components["schemas"]["RoutingRuleOut"][];
-        };
-        /** RoutingRuleUpsert */
-        RoutingRuleUpsert: {
-            /** Profile Names */
-            profile_names: string[];
         };
         /**
          * RunDecisionIn

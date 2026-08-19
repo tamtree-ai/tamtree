@@ -311,7 +311,7 @@ describe('unified model picker (P10.18)', () => {
       { name: 'text', label: 'Text', type: 'string', required: true },
     ]);
     expect(await screen.findByRole('combobox', { name: 'Model' })).toBeInTheDocument();
-    expect(screen.queryByText('Smart routing')).not.toBeInTheDocument();
+    expect(screen.queryByText('Collections')).not.toBeInTheDocument();
   });
 
   it('leaves a lone model_tier param in the compact settings card', () => {
@@ -982,17 +982,15 @@ describe('the one-scroll body (C8/D1/D5)', () => {
     expect(screen.getByText('Name')).toBeInTheDocument();
   });
 
-  it('shows the fields and what the step produced in the same scroll (D1)', () => {
-    // The Test tab is gone and its answer is not: both are present at once,
-    // which is the whole of D1.
-    panel([FIELDS.string], {}, [], { props: { onRunFrom: vi.fn() } });
-    expect(screen.getByText('Name')).toBeInTheDocument();
-    expect(screen.getByText('What this step produced')).toBeInTheDocument();
-  });
-
-  it('shows what a run produced, as a table of the fields it emitted', () => {
+  it('leaves what a run produced to the drawer, and keeps the fields', () => {
+    /* The "What this step produced" card is gone. It drew the same items, with
+       the same renderer, off the same query as the run drawer's detail pane a
+       keystroke below it — one answer printed twice on one screen, which is two
+       answers as soon as either moves. The panel keeps what is about *authoring*
+       this step. */
     panel([FIELDS.string], {}, [], {
       props: {
+        onRunFrom: vi.fn(),
         runId: 'run-1',
         pinnedData: { demo_1: [{ json: { sku: 'A-1', qty: 2 } }, { json: { sku: 'B-2' } }] },
         runState: {
@@ -1005,12 +1003,9 @@ describe('the one-scroll body (C8/D1/D5)', () => {
         },
       },
     });
-    expect(screen.getByRole('columnheader', { name: 'sku' })).toBeInTheDocument();
-    // The second item has no `qty`: an em dash, because "absent" and "empty"
-    // are different answers and the difference is usually the bug.
-    expect(screen.getByText('—')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
-    expect(screen.getByText(/"sku": "A-1"/)).toBeInTheDocument();
+    expect(screen.getByText('Name')).toBeInTheDocument();
+    expect(screen.queryByText('What this step produced')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Item 1' })).toBeNull();
   });
 
   it('keeps Advanced closed until it is asked for (D5)', () => {
@@ -1231,7 +1226,7 @@ describe('the header action bar', () => {
         },
       },
     });
-    expect(screen.getByText(/Succeeded · 4s/)).toBeInTheDocument();
+    expect(screen.getByText(/Done · 4s/)).toBeInTheDocument();
     expect(screen.queryByText(/\$/)).toBeNull();
   });
 
@@ -1376,7 +1371,11 @@ describe('the trigger payload schema (T3.4)', () => {
       input_schema: { type: 'object', properties: { topic: { type: 'string' } } },
     });
     expect(screen.getByLabelText('Field name topic')).toHaveValue('topic');
-    expect(screen.getByRole('button', { name: 'Type of topic' })).toHaveAttribute('title', 'Text');
+    /* The type is named by a `Tooltip`, not a native `title` — same reason
+       this file already gives for the run affordance: a `title=` does not
+       exist on a tablet, and cannot be styled or reviewed. */
+    fireEvent.focus(screen.getByRole('button', { name: 'Type of topic' }));
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Text');
     // The raw schema is still reachable — as the second view, not the only one.
     expect(screen.getByRole('button', { name: 'JSON' })).toBeInTheDocument();
   });

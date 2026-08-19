@@ -126,26 +126,28 @@ describe('CanvasFurniture', () => {
     }
   });
 
-  /* E3: three controls that can only answer questions about a run, on a canvas
-     that may never have had one. A legend in particular is chrome when it is
-     permanent and help when it arrives with the colours it explains. */
-  it('keeps the run cluster and the legend off a canvas with no run', () => {
+  /* E3: two controls that can only answer questions about a run, on a canvas
+     that may never have had one. */
+  it('keeps the run cluster off a canvas with no run', () => {
     renderFurniture();
     expect(screen.queryByRole('button', { name: 'Follow run' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Jump to failure' })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Run state legend')).not.toBeInTheDocument();
   });
 
-  it('shows the legend and Follow run once a run is on screen', () => {
+  it('shows Follow run once a run is on screen', () => {
     renderFurniture({ hasRun: true });
-    const legend = screen.getByLabelText('Run state legend');
-    expect(legend).toHaveTextContent('Running');
-    expect(legend).toHaveTextContent('Skipped');
-    // `Proposed` is the prototype's fifth entry and B1 has not built it — a
-    // legend entry for a colour the canvas cannot draw is a promise it cannot
-    // keep.
-    expect(legend).not.toHaveTextContent('Proposed');
     expect(screen.getByRole('button', { name: 'Follow run' })).toBeInTheDocument();
+  });
+
+  /* The run-state legend E3 put above this cluster is gone. Five swatches
+     naming colours the tiles already label in words, taking the top of the
+     busiest corner on the canvas on every run — a key to a picture that was
+     never in cipher. The minimap keeps its run colours; those have no words. */
+  it('draws no legend, in either state', () => {
+    renderFurniture();
+    expect(screen.queryByLabelText('Run state legend')).not.toBeInTheDocument();
+    renderFurniture({ hasRun: true });
+    expect(screen.queryByLabelText('Run state legend')).not.toBeInTheDocument();
   });
 
   it('reports and toggles whether it is following the run', () => {

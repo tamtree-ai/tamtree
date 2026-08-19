@@ -69,6 +69,11 @@ _VARIABLE_ASSIGNMENTS_PARAM = "assignments"
 # colon would forge a nesting level and slip the depth guard. The frontend's
 # generated ids already match this; the rule fences hand-authored JSON.
 DEFAULT_LOOP_TYPES = frozenset({"tamtree.loop"})
+DEFAULT_RETURN_TYPES = frozenset({"tamtree.return"})
+DEFAULT_SUBWORKFLOW_TRIGGER_TYPES = frozenset({"tamtree.subworkflow_trigger"})
+_RETURN_OUTSIDE_BODY = (
+    "Return only ends a sub-workflow or loop body — this flow has no Sub-workflow Trigger"
+)
 _LOOP_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 # `json` is deliberately absent: it is the escape hatch for a list, an object or
 # anything else that survived JSON parsing, so there is nothing to check.
@@ -509,6 +514,32 @@ def _check_crew(
     return issues
 
 
+def _check_returns(
+    definition: FlowDefinition,
+    return_types: frozenset[str],
+    subworkflow_trigger_types: frozenset[str],
+) -> list[ValidationIssue]:
+    """A Return step belongs to a callable body and nowhere else.
+
+    Its whole job is to tell a *caller* what this pass produced, so in a flow
+    with no Sub-workflow Trigger there is nobody to tell — the step would run,
+    stamp an envelope nothing ever reads, and quietly imply a contract the flow
+    does not have. Refused at save rather than ignored at run time, because an
+    author who reached for it has a wrong mental model worth correcting.
+
+    Several Return steps in one body stay legal: they are ordinarily the tails
+    of an If, and only the branch that actually runs writes an output doc."""
+    if not any(node.type in return_types for node in definition.nodes):
+        return []
+    if any(node.type in subworkflow_trigger_types for node in definition.nodes):
+        return []
+    return [
+        ValidationIssue(_RETURN_OUTSIDE_BODY, node_id=node.id)
+        for node in definition.nodes
+        if node.type in return_types
+    ]
+
+
 def validate_flow(
     definition: FlowDefinition,
     manifests: Mapping[str, NodeManifest],
@@ -516,6 +547,8 @@ def validate_flow(
     crew_lead_types: frozenset[str] = DEFAULT_CREW_LEAD_TYPES,
     variable_writer_types: frozenset[str] = DEFAULT_VARIABLE_WRITER_TYPES,
     loop_types: frozenset[str] = DEFAULT_LOOP_TYPES,
+    return_types: frozenset[str] = DEFAULT_RETURN_TYPES,
+    subworkflow_trigger_types: frozenset[str] = DEFAULT_SUBWORKFLOW_TRIGGER_TYPES,
 ) -> None:
     """The §17.10 validation function. Collects every defect, then raises one
     FlowValidationError whose issues each carry node id + reason. A `crew` flow
@@ -576,6 +609,7 @@ def validate_flow(
 
     issues.extend(_check_variables(definition, variable_writer_types))
     issues.extend(_check_loops(definition, loop_types))
+    issues.extend(_check_returns(definition, return_types, subworkflow_trigger_types))
 
     if definition.flow_type == "crew":
         issues.extend(_check_crew(definition, manifests, crew_lead_types))

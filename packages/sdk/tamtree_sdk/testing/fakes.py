@@ -394,7 +394,7 @@ class FakeExecutionContext:
         params: dict[str, Any] | None = None,
         credentials: dict[str, dict[str, str]] | None = None,
         model_profiles: dict[str, dict[str, Any]] | None = None,
-        routing_rules: dict[str, list[str]] | None = None,
+        model_collections: dict[str, list[str]] | None = None,
         agents: dict[str, dict[str, Any]] | None = None,
         skills: dict[str, dict[str, Any]] | None = None,
         tool_runtime: ToolRuntime | None = None,
@@ -419,7 +419,10 @@ class FakeExecutionContext:
         self._params = params or {}
         self._credentials = credentials or {}
         self._model_profiles = model_profiles or {}
-        self._routing_rules = routing_rules or {}  # P6.6: tier -> ordered profile names
+        # collection slug -> its ordered member profile names. This was the
+        # per-tier rule map until collections superseded the tier table; the
+        # shape is unchanged, the keys are no longer a closed three-value set.
+        self._model_collections = model_collections or {}
         self._agents = agents or {}  # agent_id -> resolved config (None => unpublished)
         self._skills = skills or {}  # skill_version_id -> stored version row
         self._tool_runtime = tool_runtime
@@ -526,14 +529,14 @@ class FakeExecutionContext:
     async def model_route(
         self, *, tier: str | None = None, name: str | None = None
     ) -> list[dict[str, Any]]:
-        """P6.6: pin (`name`) → tier route (`routing_rules`) → workspace
+        """Pin (`name`) → model collection (`tier` is its slug) → workspace
         default. Names that do not resolve are skipped, mirroring the real
         resolver; an empty result raises, like `model_profile`."""
         if name is not None:
             return [await self.model_profile(name)]
-        if tier is not None and tier in self._routing_rules:
+        if tier is not None and tier in self._model_collections:
             route: list[dict[str, Any]] = []
-            for profile_name in self._routing_rules[tier]:
+            for profile_name in self._model_collections[tier]:
                 profile = self._model_profiles.get(profile_name)
                 if profile is not None:
                     route.append(dict(profile))

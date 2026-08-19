@@ -91,6 +91,54 @@ describe('RowActions', () => {
   });
 });
 
+describe('density', () => {
+  function dense() {
+    return render(
+      <Table dense>
+        <thead>
+          <Tr>
+            <Th>Agent</Th>
+          </Tr>
+        </thead>
+        <tbody>
+          <Tr>
+            <TdTitle tone="danger">Invoice Reader</TdTitle>
+            <Td>3,410</Td>
+          </Tr>
+        </tbody>
+      </Table>,
+    );
+  }
+
+  /* Why this is a test and not just a class: the drawer's list and the run
+     tree it shares a 300px panel with are written in different files, and the
+     only thing keeping them at one type scale is that this table asks for the
+     tree's. A `text-sm` creeping back onto a cell is exactly the drift that
+     made the two halves of that drawer look like different products. */
+  it('sets one scale for every cell from the table, not from the call site', () => {
+    const { container } = dense();
+    expect(container.querySelector('table')?.className).toContain('text-xs');
+    expect(container.querySelector('table')?.className).not.toContain('text-sm');
+    // 26px header, the run tree's own column head.
+    expect(screen.getByText('Agent').className).toContain('h-[26px]');
+    expect(container.querySelector('tbody td')?.className).toContain('py-1');
+  });
+
+  it('keeps the toned cell on the header grid at the dense gutter', () => {
+    dense();
+    // 12px of cell padding + the 3px the edge occupies — the dense answer to
+    // the 19px above.
+    expect(screen.getByText('Invoice Reader').className).toContain('pl-[15px]');
+  });
+
+  it('leaves a page-scale table alone', () => {
+    const { container } = table();
+    expect(container.querySelector('table')?.className).toContain('text-sm');
+    expect(container.querySelector('tbody td')?.className).toContain('py-3');
+    expect(screen.getByText('Invoice Reader').className).toContain('pl-[19px]');
+  });
+});
+
 describe('TableSkeleton', () => {
   it('draws the shape of the table it stands in for', () => {
     const { container } = render(<TableSkeleton rows={3} columns={5} />);

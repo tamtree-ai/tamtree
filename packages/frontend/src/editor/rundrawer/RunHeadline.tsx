@@ -12,7 +12,7 @@
  */
 
 import { formatRelativeTime } from '../last-run';
-import { itemCount, runDurationLabel, statusWord, type RunOverallStatus } from './run-detail';
+import { itemCount, runDurationLabel, statusWord, type RunOverallStatus } from '../../components/runs/runtree/run-detail';
 import { cn } from '../../lib/utils';
 
 export interface RunHeadlineProps {
@@ -26,6 +26,19 @@ export interface RunHeadlineProps {
   durationMs?: number;
   /** The run's rolled-up output count, when it was measured. */
   itemsOut?: number;
+  /**
+   * A7 — the published version this run executed, when that is not what the
+   * canvas is showing. The canvas is always the *draft*; a run of `v3` ran
+   * something else, and once any run can be pinned that gap stops being
+   * theoretical: a step in the tree may have no tile, and a tile may not have
+   * existed when the run went through. `useRunTree` already handles it
+   * correctly and quietly — a row may only claim a canvas selection when its
+   * step is on this canvas — so nothing breaks. What was missing was anyone
+   * saying it, which is what leaves "why is this step not clickable"
+   * unanswered. Undefined for a manual test of the draft (`flow_version === 0`),
+   * which *is* what the canvas holds.
+   */
+  ranOnVersion?: number;
   now?: number;
 }
 
@@ -43,6 +56,7 @@ export function RunHeadline({
   runFinished,
   durationMs,
   itemsOut,
+  ranOnVersion,
   now = Date.now(),
 }: RunHeadlineProps) {
   return (
@@ -69,6 +83,16 @@ export function RunHeadline({
           <Dot />
           <span className="truncate tabular-nums">{itemCount(itemsOut)} out</span>
         </>
+      )}
+      {/* A7. A chip rather than another dotted segment: the rest of this line
+          describes the run, and this one sentence is about the *disagreement*
+          between the run and what is drawn behind it. Neutral, not a warning —
+          nothing is wrong, the reader simply needs to know which of the two
+          things on screen the tiles are. */}
+      {ranOnVersion !== undefined && (
+        <span className="shrink-0 whitespace-nowrap rounded-full bg-surface-2 px-1.5 py-0.5 text-xs font-semibold text-ink-2">
+          ran on v{ranOnVersion} · canvas shows the draft
+        </span>
       )}
     </span>
   );

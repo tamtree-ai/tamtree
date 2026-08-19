@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
@@ -113,6 +113,8 @@ function stubApi(
   /** Other flows the same session can navigate to (editor→editor keeps this
    *  page mounted, so a test can move between them). */
   others: StudioFlow[] = [],
+  /** B1: the runs the drawer's list view shows. */
+  runs?: { runs?: unknown[] },
 ) {
   vi.stubGlobal(
     'fetch',
@@ -126,6 +128,8 @@ function stubApi(
           }),
         );
       if (url.endsWith('/api/node-types')) return json({ items: MANIFESTS });
+      if (url.includes('/api/runs?'))
+        return json({ items: runs?.runs ?? [], next_cursor: null });
       const other = others.find((candidate) => url.endsWith(`/api/flows/${candidate.id}`));
       if (other) return json(other);
       if (refusal && url.endsWith('/api/flows/flow-1') && init?.method === 'PUT')
@@ -133,6 +137,42 @@ function stubApi(
       if (url.endsWith('/api/flows/flow-1')) return json(current);
       if (url.endsWith('/api/flows/flow-1/publish') && init?.method === 'POST')
         return json({ ...current, published_version: current.published_version + 1 });
+      // A2: the run the click starts. `?run=` is written from this id, so the
+      // fixture has to have one.
+      if (url.endsWith('/test-run') && init?.method === 'POST')
+        return json({ id: 'run-7', flow_id: current.id, status: 'running' }, 201);
+      /* A4/A6: the pinned run's record, which the toolbar chip names it from —
+         and which the guard checks belongs to this flow. `run-elsewhere` is
+         the one that does not, so a test can walk that path. */
+      const pinned = /\/api\/runs\/([\w-]+)$/.exec(url);
+      if (pinned) {
+        if (pinned[1] === 'run-missing') return json({ error: { code: 'not_found', message: 'gone' } }, 404);
+        return json({
+          id: pinned[1],
+          flow_id: pinned[1] === 'run-elsewhere' ? 'flow-99' : current.id,
+          flow_version: 0,
+          /* Bucket 1 A7: a run this session did not start can be pinned in any
+             state, and the editor's Stop has to reach the ones still going.
+             `run-live-*` is one a schedule or a teammate started; `run-parked-*`
+             is one sitting on an approval gate. */
+          status: pinned[1].startsWith('run-live')
+            ? 'running'
+            : pinned[1].startsWith('run-parked')
+              ? 'awaiting_human'
+              : 'succeeded',
+          trigger_type: 'manual',
+          error: null,
+          created_at: '2026-07-18T00:00:00Z',
+          started_at: '2026-07-18T00:00:00Z',
+          completed_at: '2026-07-18T00:00:05Z',
+          flow_name: current.name,
+          step_count: 1,
+          tokens_in: 0,
+          tokens_out: 0,
+          total_cost_usd: 0,
+          trust_status: 'clean',
+        });
+      }
       if (url.endsWith('/api/conversations') && init?.method === 'POST')
         return json({ id: 'conv-1', flow_id: 'flow-1' }, 201);
       if (url.startsWith('/api/guardrails/judge-profile'))
@@ -282,6 +322,254 @@ describe('FlowEditorPage run affordance (Task 1.1, DoD-2)', () => {
     renderEditor();
     expect(await screen.findByText(/add an Agent to this crew/)).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Publish' })).toBeDisabled());
+  });
+});
+
+/* A1/A2 — which execution the editor is showing lives in `?run=`.
+
+   It used to be `run?.runId ?? latestRunId`: a derived fallback nobody could
+   see, set or link to. So a test run followed by a schedule firing left the
+   reader looking at the wrong execution, and every "Open workflow" link from a
+   run page landed them on some *other* run without saying so. What is asserted
+   here is the rule that replaces it — the user writes the run id, nothing else
+   ever does. */
+describe('FlowEditorPage run identity (A1/A2)', () => {
+  /** The URL the page is actually on, as a testable node. */
+  function LocationProbe() {
+    return <span data-testid="search">{useLocation().search}</span>;
+  }
+
+  function renderAt(entry: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route
+                path="/flows/:id/edit"
+                element={
+                  <>
+                    <FlowEditorPage />
+                    <LocationProbe />
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  const search = () => screen.getByTestId('search').textContent;
+
+  it('opens in build mode, showing no run at all', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit');
+    await screen.findByRole('button', { name: /^Run$/ });
+    // No substitute run: the flow's most recent execution is not silently
+    // adopted, so there is nothing here claiming to be what you are looking at.
+    expect(search()).toBe('');
+    expect(screen.queryByRole('region', { name: 'Run' })).toBeNull();
+    // B1: what build mode has instead is the list — somewhere to *choose* a
+    // run, which is the honest replacement for one being chosen for you.
+    expect(await screen.findByRole('region', { name: 'Runs' })).toBeInTheDocument();
+  });
+
+  function listedRun(id: string, created: string) {
+    return {
+      id,
+      flow_id: 'flow-1',
+      flow_version: 0,
+      status: 'succeeded',
+      error: null,
+      created_at: created,
+      started_at: created,
+      completed_at: created,
+      flow_name: 'Nightly sync',
+      trigger_type: 'manual',
+      step_count: 2,
+      tokens_in: 0,
+      tokens_out: 0,
+      total_cost_usd: 0,
+      trust_status: 'clean',
+    };
+  }
+
+  /* D7 — stepping between runs, over the page the list already loaded, and
+     deliberately with no "Run 12 of 248": there is no honest denominator under
+     a keyset list, and an invented one is worse than none. */
+  it('steps to the newer and older run, and stops at the ends', async () => {
+    stubApi(flow('pipeline'), undefined, undefined, [], {
+      runs: [
+        listedRun('01a00f00-0000-7000-8000-000000cccccc', '2026-08-17T11:00:00Z'),
+        listedRun('01a00f00-0000-7000-8000-000000bbbbbb', '2026-08-17T10:00:00Z'),
+        listedRun('01a00f00-0000-7000-8000-000000aaaaaa', '2026-08-17T09:00:00Z'),
+      ],
+    });
+    renderAt('/flows/flow-1/edit?run=01a00f00-0000-7000-8000-000000bbbbbb');
+
+    const newer = await screen.findByRole('button', { name: 'Newer' });
+    const older = screen.getByRole('button', { name: 'Older' });
+    expect(newer).toBeEnabled();
+    expect(older).toBeEnabled();
+    // No denominator anywhere: the list is keyset and has no total to count to.
+    expect(screen.queryByText(/of \d+/)).toBeNull();
+
+    fireEvent.click(newer);
+    await waitFor(() => expect(search()).toBe('?run=01a00f00-0000-7000-8000-000000cccccc'));
+    // The newest run has nothing newer, and the button says so rather than
+    // disappearing — a control that comes and goes is harder to trust.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Newer' })).toBeDisabled());
+  });
+
+  it('Escape with a run open goes back to the list', async () => {
+    stubApi(flow('pipeline'), undefined, undefined, [], {
+      runs: [listedRun('01a00f00-0000-7000-8000-000000aaaaaa', '2026-08-17T09:00:00Z')],
+    });
+    renderAt('/flows/flow-1/edit?run=01a00f00-0000-7000-8000-000000aaaaaa');
+    await screen.findByRole('region', { name: 'Run' });
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(search()).toBe(''));
+  });
+
+  /* B1 — the drawer's two views, and the one piece of state behind them. */
+  it('walks list → run → list, and the URL says where you are the whole way', async () => {
+    stubApi(flow('pipeline'), undefined, undefined, [], {
+      runs: [
+        {
+          id: '01a00f00-0000-7000-8000-000000aaaaaa',
+          flow_id: 'flow-1',
+          flow_version: 0,
+          status: 'succeeded',
+          error: null,
+          created_at: '2026-08-17T09:00:00Z',
+          started_at: '2026-08-17T09:00:00Z',
+          completed_at: '2026-08-17T09:00:02Z',
+          flow_name: 'Nightly sync',
+          trigger_type: 'manual',
+          step_count: 2,
+          tokens_in: 0,
+          tokens_out: 0,
+          total_cost_usd: 0,
+          trust_status: 'clean',
+        },
+      ],
+    });
+    renderAt('/flows/flow-1/edit');
+
+    fireEvent.click((await screen.findByText('#aaaaaa')).closest('tr') as HTMLElement);
+    await waitFor(() => expect(search()).toBe('?run=01a00f00-0000-7000-8000-000000aaaaaa'));
+    expect(await screen.findByRole('region', { name: 'Run' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Runs' }));
+    await waitFor(() => expect(search()).toBe(''));
+    expect(await screen.findByRole('region', { name: 'Runs' })).toBeInTheDocument();
+  });
+
+  it('pressing Run names the run it started, and keeps the params already there', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?node=root_1');
+    fireEvent.click(await screen.findByRole('button', { name: /^Run$/ }));
+    await waitFor(() => expect(search()).toBe('?node=root_1&run=run-7'));
+  });
+
+  /* A6 — never substitute. The failure mode this replaces is the whole bug in
+     miniature: a `?run=` that could not be honoured used to fall through to
+     "the flow's latest run", so a purged or mistyped link showed the reader
+     *a* run and let them believe it was the one they asked for. */
+  it('drops a run that no longer exists, and says so rather than showing another', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-missing');
+    expect(await screen.findByText('That run is no longer available.')).toBeInTheDocument();
+    await waitFor(() => expect(search()).toBe(''));
+    expect(screen.queryByRole('region', { name: 'Run' })).toBeNull();
+  });
+
+  it('drops a run belonging to another workflow, and names that as the reason', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-elsewhere');
+    expect(
+      await screen.findByText('That run belongs to a different workflow.'),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(search()).toBe(''));
+  });
+
+  it('honours a run handed in by a link, and never replaces it with another', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-from-a-link');
+    await screen.findByRole('button', { name: /^Run$/ });
+    // The flow's latest run is fetched (the tiles' W1 telemetry still reads
+    // it) but it does not get to decide what the editor is showing.
+    await waitFor(() =>
+      expect((globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls).toContainEqual(
+        expect.arrayContaining([expect.stringContaining('/api/runs?flow_id=flow-1')]),
+      ),
+    );
+    expect(search()).toBe('?run=run-from-a-link');
+  });
+});
+
+/* A7 (Bucket 1) — Stop reaches any pinned run, not only the one this session
+   started. `cancelRun` is at the `_EDITOR` rung like everything else here, so
+   there was never a permissions reason for the gap; the button was simply
+   wired to `progress.runId`. */
+describe('FlowEditorPage stopping a pinned run', () => {
+  function renderAt(entry: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  /** The cancel POST the page fired, if any. */
+  const cancelled = () =>
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([input, init]) =>
+        (init as RequestInit | undefined)?.method === 'POST' &&
+        String(input).includes('/cancel'),
+    );
+
+  it('offers Stop for a run someone else started, and confirms before firing', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-live-1');
+
+    const stop = await screen.findByRole('button', { name: 'Stop' });
+    fireEvent.click(stop);
+
+    // D6: a bare click is defensible for the run you started ten seconds ago
+    // and is not for a schedule's.
+    expect(await screen.findByText('Stop this run?')).toBeTruthy();
+    expect(cancelled()).toBeUndefined();
+
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop' }));
+    await waitFor(() => expect(cancelled()).toBeTruthy());
+    expect(String(cancelled()![0])).toContain('/api/runs/run-live-1/cancel');
+  });
+
+  it('offers Stop for a run parked on a gate', async () => {
+    // `awaiting_human` is in flight, not terminal — the run has stopped and is
+    // waiting, and stopping it for good is a thing a person may well want.
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-parked-1');
+    expect(await screen.findByRole('button', { name: 'Stop' })).toBeTruthy();
+  });
+
+  it('offers no Stop for a run that has already finished', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-done-1');
+    await screen.findByRole('button', { name: /^Run$/ });
+    expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });
 });
 

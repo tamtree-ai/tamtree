@@ -7,7 +7,20 @@
 
 import { api } from './api';
 import type { MemoryMode } from './memories';
-import type { ModelTier } from './routing';
+
+/**
+ * The model collection this agent routes through, by **slug**.
+ *
+ * It used to be a three-value union (`fast | balanced | deep`). Collections are
+ * workspace data now, so the type is a slug the server validates rather than a
+ * closed set the client can check — an alias rather than a bare `string`,
+ * because "which string is this" is the whole question at every call site.
+ *
+ * The wire field keeps the name `model_tier` (D3): it is a normative key of the
+ * persisted crew definition and the flow format is frozen, so only the values
+ * widened.
+ */
+export type ModelCollectionSlug = string;
 
 /**
  * The resolved attachment summaries (D-AI4) the server sends alongside the id
@@ -63,7 +76,7 @@ export interface Agent {
   policy_ids: string[];
   allow_general_subagents: boolean;
   memory_mode: MemoryMode;
-  model_tier: ModelTier | null;
+  model_tier: ModelCollectionSlug | null;
   skill_version_ids: string[];
   tool_ids: string[];
   knowledge_base_ids: string[];
@@ -83,7 +96,7 @@ export interface AgentCreate {
   policy_ids?: string[];
   allow_general_subagents?: boolean;
   memory_mode?: MemoryMode;
-  model_tier?: ModelTier | null;
+  model_tier?: ModelCollectionSlug | null;
   skill_version_ids?: string[];
   tool_ids?: string[];
   /** Keyed by tool id, parallel to `tool_ids` (not nested inside it). Load-bearing
@@ -105,7 +118,7 @@ export interface AgentUpdate {
   policy_ids?: string[];
   allow_general_subagents?: boolean;
   memory_mode?: MemoryMode;
-  model_tier?: ModelTier | null;
+  model_tier?: ModelCollectionSlug | null;
   skill_version_ids?: string[];
   tool_ids?: string[];
   /** Keyed by tool id, parallel to `tool_ids` (not nested inside it). Load-bearing
@@ -183,7 +196,7 @@ export interface AgentVersionSummary {
   model_profile_name: string | null;
   persona_name: string | null;
   memory_mode: MemoryMode;
-  model_tier: ModelTier | null;
+  model_tier: ModelCollectionSlug | null;
   tool_count: number;
   skill_count: number;
   knowledge_count: number;
@@ -209,7 +222,7 @@ export interface AgentVersionDetail {
   policy_ids: string[];
   allow_general_subagents: boolean;
   memory_mode: MemoryMode;
-  model_tier: ModelTier | null;
+  model_tier: ModelCollectionSlug | null;
   skill_version_ids: string[];
   tool_ids: string[];
   knowledge_base_ids: string[];

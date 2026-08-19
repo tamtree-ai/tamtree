@@ -57,6 +57,27 @@ describe('RunDrawer', () => {
     expect(screen.getByRole('button', { name: 'Restore run drawer' })).toBeInTheDocument();
   });
 
+  it('stops at the step panel\u2019s edge so the panel can run to the floor', () => {
+    mount({ rightInset: 'var(--inspector-w)' });
+    const drawer = screen.getByRole('region', { name: 'Run' });
+    expect(drawer.style.marginRight).toBe('var(--inspector-w)');
+    // One transition for both, so the drawer's edge and the panel's arrive
+    // together — the corner they share would otherwise flash empty.
+    expect(drawer.className).toContain('transition-[height,margin-right]');
+  });
+
+  it('takes the whole width back when no step is open', () => {
+    mount();
+    expect(screen.getByRole('region', { name: 'Run' }).style.marginRight).toBe('0px');
+  });
+
+  it('insets nothing while it is the whole window', () => {
+    // The caller already answers `0px` here; this is the second half of that
+    // promise — expanded carries no inline box at all.
+    mount({ mode: 'expanded', rightInset: 'var(--inspector-w)' });
+    expect(screen.getByRole('region', { name: 'Run' }).style.marginRight).toBe('');
+  });
+
   it('offers no resize grip where there is nothing to resize', () => {
     mount({ mode: 'collapsed' });
     expect(screen.queryByRole('separator', { name: 'Resize run drawer' })).not.toBeInTheDocument();

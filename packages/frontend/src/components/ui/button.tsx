@@ -77,7 +77,14 @@ const buttonVariants = cva(
        `lg`: a hero cluster that grows its labelled buttons to 40px and leaves
        the icon beside them at 34 reads as a misalignment, not a size. Compound
        variants are emitted after the base ones, so this wins over both. */
-    compoundVariants: [{ size: 'lg', variant: 'icon', class: 'h-10 w-10' }],
+    compoundVariants: [
+      { size: 'lg', variant: 'icon', class: 'h-10 w-10' },
+      /* And the same argument downwards. A row's action cell runs at `sm`, and
+         a 34px square beside 28px labelled buttons is the same misalignment
+         the `lg` rule exists to prevent — one row taller than the text it sits
+         with. 28px keeps the 4px hit-area margin `sm` already has. */
+      { size: 'sm', variant: 'icon', class: 'h-7 w-7' },
+    ],
     defaultVariants: { variant: 'primary', size: 'md' },
   },
 );

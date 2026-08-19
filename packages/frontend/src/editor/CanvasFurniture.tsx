@@ -21,10 +21,16 @@
  * is already ~1400 lines.
  *
  * **E3/E4 add a second cluster, and it only exists while a run does.** Follow
- * run, Jump to failure and the legend are answers to questions you can only
- * ask about a run, so on a canvas that has never been run they would be three
- * controls that do nothing. A legend in particular is chrome when it is
- * permanent and help when it arrives with the colours it explains.
+ * run and Jump to failure are answers to questions you can only ask about a
+ * run, so on a canvas that has never been run they would be two controls that
+ * do nothing.
+ *
+ * E3's run-state legend used to sit above them. It is gone: five swatches
+ * naming colours the tiles already label in words ("ran just now · 4ms",
+ * "skipped", the failure banner) is a key to a picture that was never in
+ * cipher, and it took the top of the corner — the busiest 200px on the canvas —
+ * on every run, forever, for a lesson nobody needed twice. The minimap's run
+ * colours stay; they are the thing that has no words.
  */
 
 import { MiniMap, useReactFlow, useStore } from '@xyflow/react';
@@ -84,8 +90,8 @@ export interface CanvasFurnitureProps {
    *  choice the user makes and therefore one they can remember. */
   showMiniMap?: boolean;
   /** E3/E4: a run is on screen — the live one, or the flow's last. What puts
-   *  the run cluster and the legend there, and what switches the minimap from
-   *  category colours to run colours. */
+   *  the run cluster there, and what switches the minimap from category
+   *  colours to run colours. */
   hasRun?: boolean;
   /** E3: the step executing right now, or null. What Follow run follows. */
   runningId?: string | null;
@@ -167,7 +173,6 @@ export function CanvasFurniture({
       )}
       style={{ right: rightInset }}
     >
-      {hasRun && <RunLegend />}
       {showMiniMap && (
         <MiniMap
           /* Size goes through `style`, not Tailwind. React Flow reads
@@ -297,6 +302,10 @@ function miniMapNodeStroke(node: { data?: unknown }): string {
  */
 const RUN_MINIMAP: Record<TileRunState, { fill: string; stroke: string }> = {
   running: { fill: 'var(--running-soft)', stroke: 'var(--running)' },
+  // D4: warn is the fifth hue this comment argues against, and it earns the
+  // exception — a run stopped at a gate is the one state a reader must be able
+  // to find on a minimap of forty tiles.
+  waiting: { fill: 'var(--warn-soft)', stroke: 'var(--warn)' },
   succeeded: { fill: 'var(--good-soft)', stroke: 'var(--good)' },
   failed: { fill: 'var(--danger-soft)', stroke: 'var(--danger)' },
   skipped: {
@@ -322,55 +331,3 @@ function runMiniMapStroke(node: { data?: unknown }): string {
   return RUN_MINIMAP[runStateOf(node)].stroke;
 }
 
-/** What the legend explains, in the order a run produces them. `Proposed` (the
- *  prototype's fifth entry) is missing on purpose: B1's proposed nodes do not
- *  exist yet, and a legend entry for a colour the canvas cannot draw is a
- *  promise it cannot keep — the same reason E2 did not build `ghost`. */
-const LEGEND: ReadonlyArray<{ state: TileRunState; label: string }> = [
-  { state: 'queued', label: 'Queued' },
-  { state: 'running', label: 'Running' },
-  { state: 'succeeded', label: 'Done' },
-  { state: 'failed', label: 'Failed' },
-  { state: 'skipped', label: 'Skipped' },
-];
-
-/**
- * E3 — the key to the colours, on screen only while there are colours to
- * explain.
- *
- * Six tile states and six edge states are more vocabulary than a canvas can
- * teach by example, and the two that matter most (`queued` and `skipped`) are
- * the two the wire cannot report and nobody has seen before. A permanent
- * legend would be chrome taxed on every session for a lesson learned once; one
- * that arrives with the first run is help.
- */
-function RunLegend() {
-  return (
-    <div
-      aria-label="Run state legend"
-      /* Minimap width, so the corner stays one column rather than a stack of
-         three widths. */
-      style={{ width: MINIMAP_W }}
-      className="pointer-events-auto grid grid-cols-2 gap-x-2 gap-y-1 rounded-md border border-line-2 bg-surface/95 px-2 py-1.5 text-xs leading-tight text-ink-2 backdrop-blur"
-    >
-      {LEGEND.map(({ state, label }) => (
-        <span key={state} className="flex items-center gap-1.5">
-          <span
-            aria-hidden
-            className={cn(
-              'h-2.5 w-2.5 shrink-0 rounded-sm border-2',
-              // Dashed for the two absences, solid for the three outcomes —
-              // the same distinction the tiles draw, at 10px.
-              (state === 'queued' || state === 'skipped') && 'border-dashed',
-            )}
-            style={{
-              backgroundColor: RUN_MINIMAP[state].fill,
-              borderColor: RUN_MINIMAP[state].stroke,
-            }}
-          />
-          {label}
-        </span>
-      ))}
-    </div>
-  );
-}

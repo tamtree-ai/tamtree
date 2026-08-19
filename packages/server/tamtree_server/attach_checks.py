@@ -20,6 +20,7 @@ from tamtree_server.v1 import ApiError
 
 __all__ = [
     "check_knowledge_base_ids",
+    "check_model_collection_slug",
     "check_model_profile_id",
     "check_persona_id",
     "check_policy_ids",
@@ -124,3 +125,42 @@ async def check_persona_id(conn: AsyncConnection, persona_id: str | None) -> Non
 async def check_model_profile_id(conn: AsyncConnection, model_profile_id: str | None) -> None:
     if model_profile_id:
         await _check_exist(conn, "model_profiles", [model_profile_id], "model profile")
+
+
+async def check_model_collection_slug(conn: AsyncConnection, slug: str | None) -> None:
+    """D8: an agent may only name a collection that exists *and* has a member.
+
+    Unlike every other check here the referent is a slug, not a uuid —
+    `agent_versions.model_tier` stores the collection's stable identifier so
+    that immutable version history keeps resolving after the collection row is
+    gone (there is deliberately no FK). Hence 404 rather than the 409 the id
+    checks raise: this is "no such collection", not "you attached something
+    stale".
+
+    Empty is rejected because an empty collection resolves to nothing and the
+    runtime silently falls back to the workspace default — the agent would say
+    it routes through this collection and demonstrably would not. Enforce at
+    write, degrade at read: the *resolver* keeps that fallback on purpose, so a
+    collection emptied later never hard-fails a running workflow.
+    """
+    if not slug:
+        return
+    row = (
+        await conn.execute(
+            text(
+                "SELECT c.slug,"
+                " (SELECT count(*) FROM model_collection_members m"
+                "   WHERE m.collection_id = c.id) AS member_count"
+                " FROM model_collections c WHERE c.slug = :slug"
+            ),
+            {"slug": slug},
+        )
+    ).first()
+    if row is None:
+        raise ApiError(404, "unknown_collection", f"no model collection named {slug!r}")
+    if not row.member_count:
+        raise ApiError(
+            422,
+            "empty_collection",
+            f"the {slug!r} collection has no models in it — add one before routing through it",
+        )

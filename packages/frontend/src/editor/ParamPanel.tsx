@@ -70,7 +70,6 @@ import { StepRunBanner } from './steppanel/StepRunBanner';
 import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
-import { NodeOutputPreview } from './NodeOutputPreview';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
@@ -753,7 +752,7 @@ function ModelPickerRow({
       />
       <p className="text-sm text-ink-3">
         {hasTier
-          ? 'Smart routing picks the best model for the tier and falls back automatically. Picking a specific model pins it.'
+          ? 'A collection tries its models in order, falling over to the next one when a provider fails. Picking a specific model pins it.'
           : (field.description ?? 'Blank uses the workspace default.')}
       </p>
     </div>
@@ -1251,9 +1250,18 @@ export function ParamPanel({
 
      What replaced each:
      - *Configure* was the body, and now the body is one scroll of cards.
-     - *Test* becomes the "What this step produced" card, in the body (D1). That
-       keeps T1.5's actual argument — output one tap from the fields, never
-       across the screen — while dropping the tab it was implemented as.
+     - *Test* became the "What this step produced" card, in the body (D1) —
+       T1.5's argument (output one tap from the fields, never across the
+       screen) without the tab it had been implemented as. **That card is now
+       gone too**, and the run drawer's detail pane is the one place a step's
+       items are read. It was drawing the same items, with the same renderer,
+       from the same `node-output` query as the pane a keystroke below it, and
+       one answer printed twice on one screen is two answers as soon as either
+       moves. The pane is the better of the two homes: it has the run's input
+       and logs beside the output, its pin, and every row of the run rather
+       than only the selected step's. What the panel keeps of the run is the
+       banner at the top of the body — "what just happened" — and the Input
+       card, which is about the fields you are writing, not about a run.
      - *Advanced* becomes a collapsed disclosure card at the foot (D5).
 
      Gone with it: the per-step tab reset, the swipe gesture, and the
@@ -1774,16 +1782,15 @@ export function ParamPanel({
           )}
           {isCodeNode && <CodeGenSection gen={codeGen} />}
 
-          {/* D1's capture section used to sit here, at the foot, while the
-              question it answers — what does this run start with — was asked at
-              the top. It now lives inside the Test data card as one of that
-              card's four sources, so arm-and-catch and fixture are one place. */}
-          <NodeOutputPreview
-            nodeId={instance.id}
-            runId={runId}
-            state={runState}
-            pinnedItems={pinnedData?.[instance.id]}
-          />
+          {/* D1's two cards used to sit here, at the foot: the webhook capture
+              section and "What this step produced". Both are gone now, to two
+              different homes. Capture lives inside the Test data card as one
+              of that card's four sources, so arm-and-catch and fixture are one
+              place. The output preview's home is the run drawer's detail
+              pane — it was drawing the same items, with the same renderer,
+              from the same query as the pane a keystroke below it, and one
+              answer printed twice on one screen is two answers as soon as
+              either moves. */}
           {isCodeNode && (
             <CodeRunSection
               {...codeRun}

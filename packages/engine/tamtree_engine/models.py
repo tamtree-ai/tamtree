@@ -507,13 +507,28 @@ class StageLoopIterationInput(BaseModel):
 
 
 class LoopStage(BaseModel):
-    """`stage_loop_iteration` outcome. `error` names a contract violation, so
-    the node fails through its on_error matrix without starting the child;
-    `exhausted` means `for_each` ran out of input items — the loop stops
-    cleanly, which is not a failure."""
+    """`stage_loop_iteration` outcome. `error` names a refusal, so the node
+    fails through its on_error matrix without starting the child; `exhausted`
+    means `for_each` ran out of input items — the loop stops cleanly, which is
+    not a failure.
+
+    `contract_violation` separates the two kinds of `error`. A batch that does
+    not match the body trigger's `input_schema` is *bad data*, and an author who
+    chose `on_item_error: skip` asked for bad data to bounce to the `failed`
+    port rather than end the run — one malformed row must not cost the other
+    nine hundred and ninety-nine. Everything else (no Sub-workflow Trigger, the
+    body is a crew) is an authoring defect that no per-item policy should
+    swallow, so it stays fatal.
+
+    `total_items` is reported on pass 0 of a `for_each` only, and is what makes
+    the truncation refusal possible: the count is known before any pass runs,
+    so a list too long for `max_iterations` fails with nothing half-done
+    instead of processing a prefix of itself and reporting success."""
 
     error: str | None = None
     exhausted: bool = False
+    contract_violation: bool = False
+    total_items: int | None = None
 
 
 class CollectLoopIterationInput(BaseModel):
@@ -531,10 +546,17 @@ class CollectLoopIterationInput(BaseModel):
 
 
 class LoopCollected(BaseModel):
-    """What a collected pass produced, for the workflow's history."""
+    """What a collected pass produced, for the workflow's history.
+
+    `status`/`message` are the body's own account of itself, read off a
+    `tamtree.return` step's `_return` envelope when the body ran one. Absent
+    means the body never said, and the pass is `succeeded` because it did not
+    crash — the only thing the engine can honestly infer on its own."""
 
     items_count: int = 0
     output_ref: str = ""
+    status: str | None = None
+    message: str | None = None
 
 
 class EvaluateLoopConditionInput(BaseModel):
@@ -557,6 +579,27 @@ class LoopFailure(BaseModel):
     error: str
 
 
+class LoopPassRecord(BaseModel):
+    """One pass of a loop, whatever became of it — the `status` port's source.
+
+    Every pass produces exactly one of these, which is the whole point: `main`
+    concatenates the passes' *items*, so a pass that emitted none disappears
+    from it entirely, and `failed` only ever holds the ones that broke. Neither
+    port can answer "what happened to item 37", and a downstream `Merge` cannot
+    zip them back together because it only appends.
+
+    `status` is `succeeded` or `failed` by default; a body that ran a
+    `tamtree.return` step may name its own outcome (`skipped`, or anything an
+    author finds useful), which is what lets "correctly did nothing" read
+    differently from "did the work"."""
+
+    iteration: int
+    status: str
+    error: str | None = None
+    message: str | None = None
+    duration_ms: int = 0
+
+
 class FinalizeLoopOutputInput(BaseModel):
     """§WS2 Loop: assemble the loop node's own output doc from the passes that
     ran and record its single step. `for_each` concatenates every pass's items
@@ -568,6 +611,10 @@ class FinalizeLoopOutputInput(BaseModel):
     mode: str
     iterations: int
     failures: list[LoopFailure] = Field(default_factory=list)
+    # Additive with a default, and `failures` stays: an activity input that
+    # gains an optional field still replays against histories written before it
+    # existed, whereas removing or renaming one does not.
+    passes: list[LoopPassRecord] = Field(default_factory=list)
 
 
 class ParkForApprovalInput(BaseModel):

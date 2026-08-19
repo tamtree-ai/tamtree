@@ -1,51 +1,57 @@
 /**
  * /personas — WS3 voice and brand profiles (P4.7): reusable tone, style, and
- * language rules agents can attach. Add a persona in plain markdown, see its
- * version history in the table, remove ones you no longer need.
+ * language rules agents can attach.
+ *
+ * Add and edit both leave this page now. The primary used to toggle a bordered
+ * box above the table — an eight-row textarea and the collection it was about
+ * sharing one scroll, a form whose only heading was the page's, and no route to
+ * link anyone to. Editing did not exist at all: the row offered Remove, so
+ * fixing a word in a voice profile meant deleting it and retyping the rest,
+ * which also threw away the version count. Both are pages: `/personas/new` and
+ * `/personas/:id`.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Plus, SquarePen, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { Link, useNavigate } from 'react-router';
 
-import { Button, LIST_PAGE_FRAME, PageHeader, Table, TableFrame, TableSkeleton, Td, Th, Tr } from '../components/ui';
-import { EMPTY_PERSONA_FORM, PersonaFields, personaFormCanSave } from '../components/create/PersonaFields';
-import { formatTimestamp } from '../lib/format';
 import {
-  createPersona,
-  deletePersona,
-  listPersonas,
-  type Persona,
-} from '../lib/personas';
-
-const FORM_ID = 'persona-form';
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  LIST_PAGE_FRAME,
+  PageHeader,
+  RowActionButton,
+  RowActions,
+  Table,
+  TableFrame,
+  TableSkeleton,
+  Td,
+  TdTitle,
+  Th,
+  Tr,
+  useToast,
+} from '../components/ui';
+import { formatTimestamp } from '../lib/format';
+import { deletePersona, listPersonas, type Persona } from '../lib/personas';
 
 export function PersonasPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { toast } = useToast();
   const personas = useQuery({ queryKey: ['personas'], queryFn: listPersonas });
-  const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState(EMPTY_PERSONA_FORM);
-
-  const invalidate = () => void queryClient.invalidateQueries({ queryKey: ['personas'] });
-
-  const create = useMutation({
-    mutationFn: () =>
-      createPersona({
-        name: form.name.trim(),
-        content_md: form.contentMd.trim(),
-      }),
-    onSuccess: () => {
-      setForm(EMPTY_PERSONA_FORM);
-      setAdding(false);
-      invalidate();
-    },
-  });
+  const [deleting, setDeleting] = useState<Persona | null>(null);
 
   const remove = useMutation({
     mutationFn: (id: string) => deletePersona(id),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['personas'] });
+      setDeleting(null);
+      toast('Persona deleted.', 'success');
+    },
+    onError: () => toast('Could not delete this persona.', 'error'),
   });
-
-  const canSave = personaFormCanSave(form);
 
   return (
     <div className={LIST_PAGE_FRAME}>
@@ -55,34 +61,14 @@ export function PersonasPage() {
         lede="Voice and brand profiles your agents can speak in."
         docs="agents"
         actions={
-          <Button onClick={() => setAdding((open) => !open)}>
-            {adding ? 'Cancel' : 'Add persona'}
+          <Button
+            icon={<Plus className="h-4 w-4" aria-hidden />}
+            onClick={() => navigate('/personas/new')}
+          >
+            Add persona
           </Button>
         }
       />
-
-      {adding && (
-        <div className="mt-6 rounded border border-line bg-surface p-5">
-          <PersonaFields
-            formId={FORM_ID}
-            form={form}
-            onChange={setForm}
-            onSubmit={() => create.mutate()}
-            error={
-              create.isError
-                ? create.error instanceof Error
-                  ? create.error.message
-                  : 'Something went wrong.'
-                : null
-            }
-          />
-          <div className="mt-4 flex justify-end">
-            <Button type="submit" form={FORM_ID} disabled={!canSave || create.isPending}>
-              Save persona
-            </Button>
-          </div>
-        </div>
-      )}
 
       {personas.isLoading && <TableSkeleton className="mt-6" columns={4} />}
       {personas.isError && (
@@ -91,16 +77,17 @@ export function PersonasPage() {
         </p>
       )}
 
-      {personas.data && personas.data.items.length === 0 && !adding && (
-        <div className="mt-6 flex flex-col items-center justify-center rounded border border-dashed border-line-2 bg-surface px-6 py-16 text-center">
-          <p className="text-sm text-ink-2">No personas yet.</p>
-          <p className="mt-1 text-xs text-ink-3">
-            Add a persona so your agents speak with a consistent voice.
-          </p>
-          <Button className="mt-4" variant="secondary" onClick={() => setAdding(true)}>
-            Add your first persona
-          </Button>
-        </div>
+      {personas.data && personas.data.items.length === 0 && (
+        <EmptyState
+          className="mt-6"
+          title="No personas yet."
+          detail="Add a persona so your agents speak with a consistent voice."
+          action={
+            <Button className="mt-4" variant="secondary" onClick={() => navigate('/personas/new')}>
+              Add your first persona
+            </Button>
+          }
+        />
       )}
 
       {personas.data && personas.data.items.length > 0 && (
@@ -117,27 +104,46 @@ export function PersonasPage() {
             <tbody>
               {personas.data.items.map((persona: Persona) => (
                 <Tr key={persona.id}>
-                  <Td className="font-medium text-ink">{persona.name}</Td>
+                  {/* The name is the way in, the way every other listing opens
+                      its record — the row action beside it is the one that
+                      leaves rather than the one that edits. */}
+                  <TdTitle>
+                    <Link to={`/personas/${persona.id}`} className="hover:underline">
+                      {persona.name}
+                    </Link>
+                  </TdTitle>
                   <Td className="text-ink-2">v{persona.version}</Td>
-                  <Td className="text-ink-2">
-                    {formatTimestamp(persona.updated_at)}
-                  </Td>
-                  <Td numeric>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={remove.isPending}
-                      onClick={() => remove.mutate(persona.id)}
-                    >
-                      Remove
-                    </Button>
-                  </Td>
+                  <Td className="text-ink-2">{formatTimestamp(persona.updated_at)}</Td>
+                  <RowActions>
+                    <RowActionButton
+                      label={`Edit ${persona.name}`}
+                      icon={<SquarePen size={15} aria-hidden />}
+                      onClick={() => navigate(`/personas/${persona.id}`)}
+                    />
+                    <RowActionButton
+                      danger
+                      label={`Remove ${persona.name}`}
+                      icon={<Trash2 size={15} aria-hidden />}
+                      onClick={() => setDeleting(persona)}
+                    />
+                  </RowActions>
                 </Tr>
               ))}
             </tbody>
           </Table>
         </TableFrame>
       )}
+
+      <ConfirmDialog
+        isOpen={deleting !== null}
+        onClose={() => setDeleting(null)}
+        onConfirm={() => deleting && remove.mutate(deleting.id)}
+        title={deleting ? `Delete “${deleting.name}”?` : 'Delete this persona?'}
+        description="Agents already speaking in this voice fall back to their own instructions. This cannot be undone."
+        confirmLabel="Delete persona"
+        danger
+        isConfirming={remove.isPending}
+      />
     </div>
   );
 }

@@ -1,0 +1,89 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: minio-docs-to-knowledge
+  display_name: Index a MinIO folder into a knowledge base
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # Manual while you are pointing it at the right prefix. Swap in a Schedule
+    # trigger once it is: re-running is safe, because the body keys each
+    # document on its object key and replaces it rather than adding a copy.
+    - id: start
+      type: tamtree.manual_trigger
+      position: [60.0, 200.0]
+      params: {}
+
+    # One item per object, which is the fan-out the Loop consumes. It pages
+    # through the whole prefix rather than stopping at the first thousand keys.
+    - id: list
+      type: minio.list_objects
+      position: [300.0, 200.0]
+      params:
+        bucket: docs
+        prefix: handbook/
+        extensions: "md, txt, html, pdf"
+        max_objects: 1000
+      credentials:
+        minio: minio
+
+    # One document per pass, in order, each in its own child workflow.
+    #
+    # `batch_size: 1` is what makes a pass mean "one document" — the durability
+    # is per item, so a document that fails takes only itself down.
+    # `on_item_error: skip` is the other half: that pass goes to `failed` and
+    # the rest carry on. Together they are the difference between this and just
+    # letting the nodes' own per-item loop run the whole prefix.
+    #
+    # `max_iterations` is a real ceiling, not a hint: a prefix needing more
+    # passes than this is REFUSED before the first one runs, rather than
+    # processed part way and reported as a success.
+    - id: each_document
+      type: tamtree.loop
+      position: [540.0, 200.0]
+      params:
+        flow_id: index-one-document
+        mode: for_each
+        batch_size: 1
+        max_iterations: 500
+        on_item_error: skip
+      settings:
+        on_error: stop
+
+    # One item per pass on `status`, whatever became of it — so this rolls the
+    # whole run into a single item: how many succeeded, how many failed, and the
+    # per-document detail underneath. `main` could not answer this; it holds the
+    # bodies' output items, with nothing tying one back to the document that
+    # produced it, and a pass that indexed nothing would not appear at all.
+    - id: tally
+      type: tamtree.aggregate
+      position: [820.0, 200.0]
+      params:
+        mode: group_by
+        group_field: status
+        output_field: documents
+        fields:
+          count: { field: iteration, op: count }
+
+    # The line a person reads. Everything above is machinery; this is the
+    # deliverable the run is for.
+    - id: report
+      type: tamtree.set
+      position: [1100.0, 200.0]
+      params:
+        fields:
+          outcome: "{{ $json['status'] }}"
+          documents: "{{ $json['count'] }}"
+
+  connections:
+    - { from_node: start, to_node: list }
+    - { from_node: list, to_node: each_document }
+    # `status`, not `main`: one record per document, successes and failures in
+    # the same stream, which is what makes a single tally possible.
+    - { from_node: each_document, from_port: status, to_node: tally }
+    - { from_node: tally, to_node: report }
+
+  nodes_in_order: [start, list, each_document, tally, report]
+  settings: {}
+  variables: []

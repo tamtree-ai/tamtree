@@ -7,20 +7,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  BookOpen,
-  Boxes,
-  Database,
-  FileText,
-  MoreHorizontal,
-  Plus,
-  RefreshCw,
-  Scissors,
-  Search,
-  Share2,
-  Sparkles,
-  Wand2,
-} from 'lucide-react';
+import { BookOpen, Database, FileText, MoreHorizontal, Plus, RefreshCw, Scissors, Search, Share2, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
@@ -33,8 +20,9 @@ import {
 import { GraphProfileSelect } from '../components/knowledge/GraphProfileSelect';
 import { KnowledgeGraph } from '../components/knowledge/KnowledgeGraph';
 import { RerankProfileSelect } from '../components/knowledge/RerankProfileSelect';
-import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, RailEmpty, RailStat, RailWidget, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tr, useToast } from '../components/ui';
+import { Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, Disclosure, EmptyState, IdentityTile, Input, Label, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, MetaBar, PageHeader, Section, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton, Slider, StickyActionBar, Table, TagInput, Td, Th, Tooltip, Tr, useToast } from '../components/ui';
 import { usePageHeader, useLeaveGuard } from '../layouts/AppShell';
+import { KnowledgeIndexedWith } from './KnowledgeRail';
 import { ExtensionConfigForm, type ExtensionConfigValue } from '../components/knowledge/ExtensionConfigForm';
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
 import { listExtensions } from '../lib/extensions';
@@ -563,18 +551,26 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                 Add documents
               </Button>
               <Menu>
-                <MenuTrigger aria-label={`More actions for ${kb.name}`}>
-                  <MoreHorizontal size={15} aria-hidden />
-                </MenuTrigger>
+                <Tooltip content={`More actions for ${kb.name}`}>
+                  <MenuTrigger aria-label={`More actions for ${kb.name}`}>
+                    <MoreHorizontal size={15} aria-hidden />
+                  </MenuTrigger>
+                </Tooltip>
                 <MenuContent>
                   <MenuItem
+                    icon={<RefreshCw className="h-4 w-4" aria-hidden />}
                     disabled={reindex.isPending || docs.length === 0}
                     onSelect={() => reindex.mutate()}
                   >
                     Re-index everything
                   </MenuItem>
                   <MenuSeparator />
-                  <MenuItem danger disabled={removeKb.isPending} onSelect={() => setConfirming(true)}>
+                  <MenuItem
+                    danger
+                    icon={<Trash2 className="h-4 w-4" aria-hidden />}
+                    disabled={removeKb.isPending}
+                    onSelect={() => setConfirming(true)}
+                  >
                     Delete
                   </MenuItem>
                 </MenuContent>
@@ -698,14 +694,17 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                           <Td className="text-ink-2 tabular-nums">{doc.chunk_count}</Td>
                           <Td numeric>
                             <Menu>
-                              <MenuTrigger
-                                aria-label={`Actions for ${documentLabel(doc)}`}
-                                className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
-                              >
-                                <MoreHorizontal size={15} aria-hidden />
-                              </MenuTrigger>
+                              <Tooltip content={`Actions for ${documentLabel(doc)}`}>
+                                <MenuTrigger
+                                  aria-label={`Actions for ${documentLabel(doc)}`}
+                                  className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                                >
+                                  <MoreHorizontal size={15} aria-hidden />
+                                </MenuTrigger>
+                              </Tooltip>
                               <MenuContent>
                                 <MenuItem
+                                  icon={<RefreshCw className="h-4 w-4" aria-hidden />}
                                   disabled={reingest.isPending}
                                   onSelect={() => reingest.mutate(doc.id)}
                                 >
@@ -714,6 +713,7 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
                                 <MenuSeparator />
                                 <MenuItem
                                   danger
+                                  icon={<Trash2 className="h-4 w-4" aria-hidden />}
                                   disabled={removeDoc.isPending}
                                   onSelect={() => setConfirmingDoc(doc)}
                                 >
@@ -797,21 +797,9 @@ function KnowledgeBaseDetail({ kb }: { kb: KnowledgeBase }) {
           <div className={DETAIL_RAIL_SCROLLING}>
             <SearchPlayground kb={kb} prefill={graphQuery} />
 
-            <RailWidget icon={Boxes} label="Indexed with">
-              {kb.embed_model ? (
-                <>
-                  <RailStat label="Model" value={kb.embed_model} />
-                  {kb.embed_dim > 0 && (
-                    <RailStat label="Dimensions" value={String(kb.embed_dim)} />
-                  )}
-                  <RailStat label="Pieces" value={String(kb.chunk_count)} />
-                </>
-              ) : (
-                // P3.4: `embed_model` is empty until the first successful
-                // ingest, which means "never indexed" — not a zero.
-                <RailEmpty>Nothing indexed yet</RailEmpty>
-              )}
-            </RailWidget>
+            {/* Lives in `KnowledgeRail` beside the empty state `/knowledge/new`
+                renders in its place, so the two cannot drift. */}
+            <KnowledgeIndexedWith kb={kb} />
 
             {fedByWorkflow && <IndexingRunsPanel runs={runs} loading={indexingRuns.isLoading} />}
           </div>

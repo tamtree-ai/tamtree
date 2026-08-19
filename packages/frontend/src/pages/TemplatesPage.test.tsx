@@ -106,6 +106,7 @@ const PROFILES = {
       model: 'gpt-x',
       params: {},
       is_default: true,
+      modality: 'chat',
       has_credential: true,
       created_at: '2026-07-01T10:00:00',
       updated_at: '2026-07-01T10:00:00',

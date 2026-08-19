@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ToastProvider } from '../components/ui';
 import type { Persona } from '../lib/personas';
 import { PersonasPage } from './PersonasPage';
 
@@ -18,6 +19,7 @@ const persona = (overrides: Partial<Persona>): Persona => ({
 
 function stubApi(items: Persona[]) {
   const fetchMock = vi.fn().mockImplementation((_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'DELETE') return Promise.resolve(new Response(null, { status: 204 }));
     if (init?.method === 'POST') {
       return Promise.resolve(
         new Response(JSON.stringify(persona({ id: 'new', name: 'Sales voice' })), {
@@ -37,13 +39,24 @@ function stubApi(items: Persona[]) {
   return fetchMock;
 }
 
+function LocationProbe() {
+  return <span data-testid="location">{useLocation().pathname}</span>;
+}
+
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/personas']}>
-        <PersonasPage />
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={['/personas']}>
+          <LocationProbe />
+          <Routes>
+            <Route path="/personas" element={<PersonasPage />} />
+            <Route path="/personas/new" element={<p>New page</p>} />
+            <Route path="/personas/:id" element={<p>Detail page</p>} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 }
@@ -75,7 +88,7 @@ describe('PersonasPage', () => {
     ]);
     mount();
 
-    expect(await screen.findByText('Support voice', { selector: 'td' })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'Support voice' })).toBeTruthy();
     expect(screen.getByText('Executive tone')).toBeTruthy();
     expect(screen.getByText('v1')).toBeTruthy();
     expect(screen.getByText('v3')).toBeTruthy();
@@ -88,23 +101,39 @@ describe('PersonasPage', () => {
     expect(screen.getByText('Add your first persona')).toBeTruthy();
   });
 
-  it('creates a persona from the add form', async () => {
-    const fetchMock = stubApi([]);
+  /* Add and edit are pages now, not a box that unfolds above the table. What
+     this listing owes them is a way in — and only that. */
+  it('sends the primary to the create page rather than unfolding a form', async () => {
+    stubApi([]);
     mount();
-    fireEvent.click(await screen.findByText('Add persona'));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Sales voice' } });
-    fireEvent.change(screen.getByLabelText('Persona text'), {
-      target: { value: 'Be upbeat and helpful.' },
-    });
-    fireEvent.click(screen.getByText('Save persona'));
-    await screen.findByText('Add persona');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add persona' }));
+    expect(await screen.findByText('New page')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toBe('/personas/new');
+  });
 
-    const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === 'POST');
-    expect(post).toBeTruthy();
-    const body = JSON.parse(String((post![1] as RequestInit).body));
-    expect(body).toEqual({
-      name: 'Sales voice',
-      content_md: 'Be upbeat and helpful.',
-    });
+  it('opens a persona from its name and from Edit', async () => {
+    stubApi([persona({})]);
+    mount();
+    fireEvent.click(await screen.findByRole('link', { name: 'Support voice' }));
+    expect(await screen.findByText('Detail page')).toBeTruthy();
+    expect(screen.getByTestId('location').textContent).toBe(
+      '/personas/01980000-0000-7000-8000-000000000001',
+    );
+  });
+
+  it('deletes only behind a confirm', async () => {
+    const fetchMock = stubApi([persona({})]);
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Support voice' }));
+    expect(
+      fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE'),
+    ).toBe(false);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete persona' }));
+    await vi.waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'DELETE'),
+      ).toBe(true),
+    );
   });
 });

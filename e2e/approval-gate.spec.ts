@@ -43,8 +43,8 @@ async function login(page: Page): Promise<void> {
 }
 
 /** Publish the shipped example under a unique name and start a run on it.
- *  Returns the run id, parked (or about to park) on the gate. */
-async function parkedRun(page: Page): Promise<string> {
+ *  Returns the flow and the run, parked (or about to park) on the gate. */
+async function parkedRun(page: Page): Promise<{ flowId: string; runId: string }> {
   const created = await page.request.post('/api/flows', {
     headers: STUDIO,
     data: { name: `approval gate e2e ${Date.now()}`, definition: DEFINITION },
@@ -57,7 +57,7 @@ async function parkedRun(page: Page): Promise<string> {
     data: {},
   });
   expect(run.status(), await run.text()).toBe(202);
-  return (await run.json()).id;
+  return { flowId, runId: (await run.json()).id };
 }
 
 /** The banner is derived from the persisted trace, not only the live stream, so
@@ -74,7 +74,7 @@ test('a parked run shows an expression-resolved banner, and approving runs the p
   page,
 }) => {
   await login(page);
-  const runId = await parkedRun(page);
+  const { runId } = await parkedRun(page);
 
   // The title resolved against the step's item — "Refund {{ $json['amount'] }} to
   // {{ $json['customer'] }}?" is what the flow stores. Same for the message.
@@ -92,7 +92,7 @@ test('a parked run shows an expression-resolved banner, and approving runs the p
 
   // the gate releases, the run finishes down the `approved` port
   await expect(page.getByRole('heading', { name: /^Refund 240/ })).toBeHidden({ timeout: 30_000 });
-  await expect(page.getByText(/Succeeded|succeeded/).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/Done|succeeded/).first()).toBeVisible({ timeout: 30_000 });
 
   // `_approval.decided_by` reached the downstream node: set from the
   // authenticated caller, never the request body. Its form is the opaque
@@ -111,7 +111,7 @@ test('a parked run shows an expression-resolved banner, and approving runs the p
 
 test('rejecting a parked run takes the rejected port and carries the note', async ({ page }) => {
   await login(page);
-  const runId = await parkedRun(page);
+  const { runId } = await parkedRun(page);
   await openBanner(page, runId);
 
   await page.getByPlaceholder(/Add a note/).fill('not a duplicate after all');
@@ -124,4 +124,49 @@ test('rejecting a parked run takes the rejected port and carries the note', asyn
   const declined = await page.request.get(`/api/runs/${runId}/nodes/decline/output`);
   expect(declined.ok(), await declined.text()).toBeTruthy();
   expect(await declined.text()).toContain('not refunded — not a duplicate after all');
+});
+
+/**
+ * Bucket 1 (`changes/2026-08-19-run-detail-parity/02-bucket1-plan.md`) — the
+ * same gate, answered from the **workflow editor**.
+ *
+ * The loop this closes: pressing Run on a workflow containing `tamtree.approval`
+ * used to dead-end. The frame arrived, `AwaitingHumanPayload` was typed for the
+ * crew's tool approval so the pipeline gate's `node_id` died at the type
+ * boundary, and nothing rendered it anyway — a parked pipeline run showed a
+ * spinning "Running" ticker for as long as the tab stayed open.
+ *
+ * Extended here rather than forked into its own file on purpose: it is the same
+ * gate, the same shipped example and the same resolved copy, and two specs over
+ * one behaviour is how the two surfaces would drift.
+ */
+test('the same gate can be answered from the editor, without leaving it', async ({ page }) => {
+  await login(page);
+  const { flowId, runId } = await parkedRun(page);
+
+  // Arriving cold, on a run this browser session never streamed — the banner is
+  // read from the persisted trace, which is the case the editor has to handle
+  // and the drawer's own state cannot.
+  await page.goto(`/flows/${flowId}/edit?run=${runId}`);
+
+  const banner = page.getByRole('heading', { name: /^Refund 240 to ada@example\.com\?$/ });
+  await expect(banner).toBeVisible({ timeout: 30_000 });
+  // Expression-resolved by the engine, printed as sent: the editor must not
+  // re-template what `park_for_approval` already resolved against the items.
+  await expect(page.getByText(/Reason given: duplicate charge\./)).toBeVisible();
+  // A5/D4: the run says it is waiting, not that it is running.
+  await expect(page.getByText(/Waiting for you/).first()).toBeVisible();
+
+  if (SHOT_DIR) await page.screenshot({ path: `${SHOT_DIR}/approval-editor-banner.png` });
+
+  await page.getByPlaceholder(/Add a note/).fill('approved from the editor');
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+
+  // The gate releases and the run finishes — without the reader ever leaving
+  // the canvas they started it from.
+  await expect(banner).toBeHidden({ timeout: 30_000 });
+
+  const paid = await page.request.get(`/api/runs/${runId}/nodes/pay/output`);
+  expect(paid.ok(), await paid.text()).toBeTruthy();
+  expect(await paid.text()).toContain('"message":"approved from the editor"');
 });

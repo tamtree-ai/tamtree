@@ -13,6 +13,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { getAgent } from '../lib/agents';
+import { listModelCollections } from '../lib/model-collections';
 import {
   agentReadthrough,
   READTHROUGH_EMPTY_MESSAGE,
@@ -47,6 +48,13 @@ export function AgentReadthrough({
     queryFn: () => getAgent(agentId!),
     enabled: Boolean(agentId),
   });
+  /* Names for the collection an agent routes through — the agent row carries
+     only the slug, and the tile should read "Deep", not "deep". Still loading
+     (or deleted) degrades to the slug rather than to a wrong name. */
+  const collections = useQuery({
+    queryKey: ['model-collections'],
+    queryFn: listModelCollections,
+  });
   if (!agentId)
     return (
       <ReadthroughNotice leftInset={leftInset} rightInset={rightInset}>
@@ -60,7 +68,10 @@ export function AgentReadthrough({
   // The approval count comes from the agent's own D-AI4 attachment summaries,
   // which already carry `side_effecting` for exactly the tools it has attached.
   // This used to fetch the entire workspace tool catalog to look up three ids.
-  const tiles = agentReadthrough(agent, { tools: agent.tools });
+  const tiles = agentReadthrough(agent, {
+    tools: agent.tools,
+    collections: collections.data?.items,
+  });
   return (
     <ReadthroughStrip
       tiles={tiles}

@@ -236,8 +236,8 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
     ),
     "aws_s3": CredentialTypeSpec(
         type="aws_s3",
-        display_name="AWS S3",
-        description="Access key pair for S3 object storage.",
+        display_name="AWS S3 (and S3-compatible)",
+        description="Access key pair for S3 or any S3-compatible object store.",
         auth_kind="api_key",
         fields=[
             CredentialFieldSpec(name="access_key_id", label="Access key ID", secret=False),
@@ -248,6 +248,19 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 secret=False,
                 required=False,
                 placeholder="us-east-1",
+            ),
+            # The S3 nodes have always read this — `_s3_endpoint` in
+            # `tamtree_nodes.connectors.launch` builds the client against it and
+            # validates it for egress — but it was never declared, so the form
+            # could not collect it and a non-AWS store was unreachable through
+            # the UI. Declaring it is what makes MinIO, R2, Ceph and the rest
+            # configurable; the code path it feeds is unchanged.
+            CredentialFieldSpec(
+                name="endpoint_url",
+                label="Endpoint URL",
+                secret=False,
+                required=False,
+                placeholder="https://s3.amazonaws.com (blank) — or http://minio:9000",
             ),
         ],
     ),

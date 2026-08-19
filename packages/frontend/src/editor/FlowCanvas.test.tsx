@@ -27,7 +27,7 @@ function stubChatApi(extra?: (url: string, init?: RequestInit) => Promise<Respon
       // "add a model" empty state.
       if (url.endsWith('/api/models')) {
         return Promise.resolve(
-          new Response(JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true }] }), {
+          new Response(JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true, modality: 'chat' }] }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           }),
@@ -481,6 +481,23 @@ describe('EditorSidePanel', () => {
     expect(document.querySelector('.bg-black\\/35')).toBeNull();
     // …and the inset around the card is canvas you can still reach.
     expect(panel.className).toContain('pointer-events-none');
+  });
+
+  it('runs from the top of the editor to its floor', () => {
+    stubChatApi();
+    renderPanel({
+      showCrewChat: false,
+      selected: agentNode(),
+      selectedId: 'agent_1',
+    });
+
+    const panel = screen.getByTestId('inspector-panel');
+    // It used to stop where the run drawer started, via a `--run-drawer-h` the
+    // grid published for it. The drawer yields the *width* now
+    // (`drawerRightInset`), which is the surface that had width to spare — so
+    // this is a plain top-to-floor column and the property is gone.
+    expect(panel.className).toContain('inset-y-0');
+    expect(panel.style.bottom).toBe('');
   });
 
   it('opens as a drawer — a keyframe on arrival, a transition thereafter', () => {
@@ -1082,7 +1099,7 @@ describe('the Composer on the canvas (§20.3)', () => {
         if (url.endsWith('/api/models')) {
           return Promise.resolve(
             new Response(
-              JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true }] }),
+              JSON.stringify({ items: [{ id: 'p1', name: 'Sonnet', is_default: true, modality: 'chat' }] }),
               { status: 200, headers: { 'Content-Type': 'application/json' } },
             ),
           );
@@ -2141,12 +2158,17 @@ describe('the live run layer', () => {
     return events.reduce<RunProgress>(applyRunEvent, newRunProgress('run-1', 2, 1_000));
   }
 
-  function renderWithRun(run: RunProgress | null) {
+  /* A3: the canvas paints the run named in `?run=` and no other, so a live run
+     handed in without one is *build mode* — see the last test in this block.
+     Pressing Run writes the param (A2), which is why every case below that is
+     about a run in flight pins it. */
+  function renderWithRun(run: RunProgress | null, { pinned = true } = {}) {
     stubResizeObserver();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const url = pinned && run ? `/flows/flow-1/edit?run=${run.runId}` : '/flows/flow-1/edit';
     return render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[url]}>
           <ToastProvider>
             <FlowCanvas
               flowId="flow-1"
@@ -2217,6 +2239,22 @@ describe('the live run layer', () => {
     );
     expect(states).toContain('running');
     expect(screen.getByLabelText('Running')).toBeInTheDocument();
+  });
+
+  /* D4 — build mode paints nothing. Paint is a claim about one particular
+     execution; a canvas that colours itself from a run nothing on screen names
+     is the doubt this whole change exists to remove. So an unpinned run does
+     not reach the tiles, the bar or the drawer — however live it is. */
+  it('paints nothing at all with no run pinned', async () => {
+    const run = play([{ event: 'step_start', step_id: 'greet' }]);
+    const { container } = renderWithRun(run, { pinned: false });
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    const states = [...container.querySelectorAll('[data-state]')].map(
+      (el) => (el as HTMLElement).dataset.state,
+    );
+    expect(states).not.toContain('running');
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(screen.queryByLabelText('Running')).toBeNull();
   });
 });
 
@@ -2318,13 +2356,17 @@ describe('last-run telemetry on the canvas (W1)', () => {
     return calls;
   }
 
-  function renderWithRuns(routes: { runs?: unknown; steps?: Record<string, unknown> }, run: RunProgress | null = null) {
+  function renderWithRuns(
+    routes: { runs?: unknown; steps?: Record<string, unknown> },
+    run: RunProgress | null = null,
+    entry = '/flows/flow-1/edit',
+  ) {
     const calls = stubRuns(routes);
     stubResizeObserver();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const result = render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[entry]}>
           <ToastProvider>
             <FlowCanvas
               flowId="flow-1"
@@ -2361,6 +2403,43 @@ describe('last-run telemetry on the canvas (W1)', () => {
     });
     await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
     expect(screen.queryByText(/ago/)).toBeNull();
+  });
+
+  /* A8/D5 — the pill follows whichever run the editor is *showing*.
+
+     It used to follow the flow's latest run unconditionally, while the tile's
+     border followed the drawer's run. During a live run that difference is
+     deliberate (W1 is history-only), but once an arbitrary run can be pinned
+     the same tile could carry run A's border over run B's "ran 2m ago · 180ms"
+     — two runs on one tile, which is the whole confusion at tile scale. */
+  it('reads the pinned run’s steps, not the flow’s latest', async () => {
+    const { calls } = renderWithRuns(
+      {
+        runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]),
+        steps: {
+          'run-9': { items: [stepOut({ duration_ms: 999 })] },
+          'run-old': { items: [stepOut()] },
+        },
+      },
+      null,
+      '/flows/flow-1/edit?run=run-old',
+    );
+    expect(await screen.findByText('ran 2m ago · 180ms · $0.002')).toBeInTheDocument();
+    // And it costs nothing extra: this is the very key the run tree fetched.
+    expect(calls.filter((url) => url.includes('/api/runs/run-old/steps')).length).toBe(1);
+    expect(calls.some((url) => url.includes('/api/runs/run-9/steps'))).toBe(false);
+  });
+
+  it('falls back to the flow’s latest run in build mode', async () => {
+    // Nothing pinned, nothing claiming to be what you are looking at — but an
+    // idle tile can still answer "what did this do last time", which is the
+    // one thing W1 was always for.
+    const { calls } = renderWithRuns({
+      runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]),
+      steps: { 'run-9': { items: [stepOut()] } },
+    });
+    expect(await screen.findByText('ran 2m ago · 180ms · $0.002')).toBeInTheDocument();
+    expect(calls.some((url) => url.includes('/api/runs/run-9/steps'))).toBe(true);
   });
 
   it('refetches the latest run once this session’s own run finishes', async () => {
@@ -2492,6 +2571,33 @@ describe('the capability strip on a pipeline agent_step (W3)', () => {
           }),
         );
       }
+      /* A6: the pinned run's record. The guard drops a `?run=` whose run
+         belongs to another flow, and the generic `{ items: [] }` fallback
+         answers that question with `undefined` — which is not this flow. */
+      if (/\/api\/runs\/[\w-]+$/.test(url)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              id: url.split('/').pop(),
+              flow_id: 'flow-1',
+              flow_version: 0,
+              status: 'running',
+              error: null,
+              created_at: new Date().toISOString(),
+              started_at: null,
+              completed_at: null,
+              flow_name: 'Flow',
+              trigger_type: 'manual',
+              step_count: 2,
+              tokens_in: 0,
+              tokens_out: 0,
+              total_cost_usd: 0,
+              trust_status: 'clean',
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        );
+      }
       // A1: the run drawer renders the selected step's output, so a run in
       // these fixtures now reaches this endpoint. The generic `{ items: [] }`
       // fallback is the wrong shape for it.
@@ -2506,9 +2612,12 @@ describe('the capability strip on a pipeline agent_step (W3)', () => {
       return null;
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // A3: the drawer shows the run named in `?run=`, so a fixture handing one
+    // in pins it — the same thing pressing Run does (A2).
+    const url = run ? `/flows/flow-1/edit?run=${run.runId}` : '/flows/flow-1/edit';
     return render(
       <QueryClientProvider client={client}>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[url]}>
           <ToastProvider>
             <FlowCanvas
               flowId="flow-1"

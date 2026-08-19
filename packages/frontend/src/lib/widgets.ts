@@ -45,7 +45,36 @@ export type WidgetUpdate = Partial<
   Pick<Widget, 'name' | 'allowed_origins' | 'config' | 'rate_limit_rpm' | 'is_active'>
 >;
 
+/** The display modes the runtime knows, with the sentence that says what each
+ *  one does to the host page. Here rather than in a page because both
+ *  `/widgets/new` and `/widgets/:id` render the same picker from it. */
+export const WIDGET_MODES: {
+  value: NonNullable<WidgetDisplayConfig['mode']>;
+  name: string;
+  description: string;
+}[] = [
+  { value: 'bubble', name: 'Bubble', description: 'A floating launcher in the corner. Opens into a panel when clicked.' },
+  { value: 'window', name: 'Window', description: 'A larger docked panel. The same launcher, more room to read.' },
+  { value: 'fullscreen', name: 'Fullscreen', description: 'Fills the screen once opened. For support pages that are the whole task.' },
+  { value: 'inline', name: 'Inline', description: 'Sits in the page where you paste it, with no launcher at all.' },
+];
+
+/** The accent a widget starts on — the Tamtree green, as data rather than as a
+ *  theme token. It is the *customer's* colour to change, and it ships into
+ *  someone else's stylesheet, so it cannot follow this app's theme. */
+export const DEFAULT_ACCENT = '#1f6f43';
+
+/** Split the origins field (newline- or comma-separated) into a clean list. */
+export function parseOrigins(raw: string): string[] {
+  return raw
+    .split(/[\n,]/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+}
+
 export const listWidgets = () => api<Widget[]>('/api/widgets');
+
+export const getWidget = (id: string) => api<Widget>(`/api/widgets/${id}`);
 
 export const createWidget = (body: WidgetCreate) =>
   api<Widget>('/api/widgets', { method: 'POST', body });

@@ -192,6 +192,9 @@ export function projectSubflow({
     selectable: false,
     deletable: false,
     focusable: false,
+    // The child flow's own wiring, drawn read-only inside the frame. Editing it
+    // belongs in the child, which is what the drill-in is for.
+    reconnectable: false,
   }));
 
   return {

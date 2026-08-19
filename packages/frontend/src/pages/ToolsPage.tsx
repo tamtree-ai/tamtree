@@ -6,9 +6,10 @@
  * server to attach to (D1).
  *
  * Deviation from the listing-page skill's zone 3 (noted per that skill):
- * create is not an inline form — the header action opens the existing
- * `ConnectMcpServerDrawer`, which already handles the OAuth round-trip an
- * inline form can't.
+ * create is not an inline form — every "connect" affordance here routes to
+ * `/tools/servers/new`, a page. The OAuth round-trip an inline form can't hold
+ * is the reason; a slide-over (`ConnectMcpServerDrawer`) used to be, and still
+ * is where the picker on the agent page needs one.
  *
  * Two data domains share one page: `visibleServers` (cards/table, sortable,
  * pinnable) backs the `Servers` / `Recently used` / `Needs review` tabs;
@@ -18,22 +19,13 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  AlertTriangle,
-  Clock,
-  MoreVertical,
-  Pin,
-  Plus,
-  RefreshCw,
-  ShieldAlert,
-} from 'lucide-react';
+import { AlertTriangle, Check, Clock, ExternalLink, MoreVertical, Pin, PinOff, Plus, RefreshCw, ShieldAlert, Unplug } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
+import { AttentionQueue, Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, ConfirmDialog, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterChipGroup, FilterRow, Identifier, IdentityTile, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, PageHeader, Pagination, Skeleton, TableSkeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, Th, ToolRiskIndicator, Tr, type AttentionItem, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
-import { ConnectMcpServerDrawer } from '../components/create/ConnectMcpServerDrawer';
 import { relativeTime } from '../lib/format';
 import {
   authTypeLabel,
@@ -90,14 +82,15 @@ const AUTH_OPTIONS: { value: AuthFilter; label: string }[] = [
   { value: 'oauth2', label: 'OAuth' },
 ];
 
-type SortKey = 'name' | 'synced' | 'used';
+type SortKey = 'updated' | 'name' | 'synced' | 'used';
 
 /** Sort always has a value; `defaultValue` keeps the chip from reading as an
  *  active filter beside chips that genuinely are not. */
-const DEFAULT_SORT: SortKey = 'name';
+const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'updated', label: 'Recently updated' },
   { value: 'name', label: 'Name' },
   { value: 'synced', label: 'Recently synced' },
   { value: 'used', label: 'Most used' },
@@ -153,6 +146,8 @@ function compareServers(
   rollupById: Map<string, McpServerRollupItem>,
 ): number {
   switch (sort) {
+    case 'updated':
+      return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime();
     case 'name':
       return a.name.localeCompare(b.name);
     case 'synced': {
@@ -225,31 +220,37 @@ function ServerActionsMenu({
 }) {
   return (
     <Menu>
-      <MenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Actions for ${server.name}`}
-          className={
-            triggerClassName ??
-            'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
-          }
-        >
-          <MoreVertical size={15} aria-hidden />
-        </button>
-      </MenuTrigger>
+      <Tooltip content={`Actions for ${server.name}`}>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Actions for ${server.name}`}
+            className={
+              triggerClassName ??
+              'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
+            }
+          >
+            <MoreVertical size={15} aria-hidden />
+          </button>
+        </MenuTrigger>
+      </Tooltip>
       <MenuContent align="end">
-        <MenuItem onSelect={onOpen}>Open</MenuItem>
-        <MenuItem disabled={syncing} onSelect={onSync}>
+        <MenuItem icon={<ExternalLink className="h-4 w-4" aria-hidden />} onSelect={onOpen}>
+          Open
+        </MenuItem>
+        <MenuItem icon={<RefreshCw className="h-4 w-4" aria-hidden />} disabled={syncing} onSelect={onSync}>
           Sync
         </MenuItem>
         {server.status === 'pending_review' && (
-          <MenuItem disabled={approving} onSelect={onApprove}>
+          <MenuItem icon={<Check className="h-4 w-4" aria-hidden />} disabled={approving} onSelect={onApprove}>
             Approve changes
           </MenuItem>
         )}
-        <MenuItem onSelect={onTogglePin}>{pinned ? 'Unpin' : 'Pin'}</MenuItem>
+        <MenuItem icon={pinned ? <PinOff className="h-4 w-4" aria-hidden /> : <Pin className="h-4 w-4" aria-hidden />} onSelect={onTogglePin}>
+          {pinned ? 'Unpin' : 'Pin'}
+        </MenuItem>
         <MenuSeparator />
-        <MenuItem danger onSelect={onDisconnect}>
+        <MenuItem danger icon={<Unplug className="h-4 w-4" aria-hidden />} onSelect={onDisconnect}>
           Disconnect
         </MenuItem>
       </MenuContent>
@@ -267,24 +268,26 @@ function ServerPinToggle({
   onToggle: () => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-pressed={pinned}
-      aria-label={pinned ? `Unpin ${server.name}` : `Pin ${server.name}`}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onToggle();
-      }}
-      className={cn(
-        'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
-        pinned
-          ? 'text-brand opacity-100'
-          : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
-      )}
-    >
-      <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
-    </button>
+    <Tooltip content={pinned ? `Unpin ${server.name}` : `Pin ${server.name}`}>
+      <button
+        type="button"
+        aria-pressed={pinned}
+        aria-label={pinned ? `Unpin ${server.name}` : `Pin ${server.name}`}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle();
+        }}
+        className={cn(
+          'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
+          pinned
+            ? 'text-brand opacity-100'
+            : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
+        )}
+      >
+        <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -514,6 +517,7 @@ function ServersStatStrip({
 const LOADING_CARD_COUNT = 6;
 
 export function ToolsPage() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const session = useSession();
@@ -523,7 +527,6 @@ export function ToolsPage() {
   const rollup = useQuery({ queryKey: ['mcp-servers-rollup', 7], queryFn: () => getMcpServersRollup(7) });
   const tools = useQuery({ queryKey: ['tools', 'approved'], queryFn: () => listTools('approved') });
 
-  const [connecting, setConnecting] = useState(false);
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState<StatusFilter>('');
   const [auth, setAuth] = useState<AuthFilter>('');
@@ -673,7 +676,7 @@ export function ToolsPage() {
         lede="Connect an MCP server and its tools become available to every agent."
         docs="extend/mcp"
         actions={
-          <Button onClick={() => setConnecting(true)} icon={<Plus className="h-4 w-4" aria-hidden />}>
+          <Button onClick={() => navigate('/tools/servers/new')} icon={<Plus className="h-4 w-4" aria-hidden />}>
             Connect MCP server
           </Button>
         }
@@ -804,7 +807,7 @@ export function ToolsPage() {
               detail="An MCP server brings in real actions your agents can take — search, send, update. Connect one to get started."
               action={
                 <div className="mt-4 flex flex-col items-center gap-2">
-                  <Button variant="secondary" onClick={() => setConnecting(true)}>
+                  <Button variant="secondary" onClick={() => navigate('/tools/servers/new')}>
                     Connect your first MCP server
                   </Button>
                   <a
@@ -883,7 +886,7 @@ export function ToolsPage() {
                     approving={approve.isPending && approve.variables === server.id}
                   />
                 ))}
-                <ConnectTile onClick={() => setConnecting(true)} />
+                <ConnectTile onClick={() => navigate('/tools/servers/new')} />
               </CardGrid>
             ) : (
               <ServersTable
@@ -919,14 +922,6 @@ export function ToolsPage() {
           )}
         </>
       )}
-
-      <ConnectMcpServerDrawer
-        isOpen={connecting}
-        onClose={() => setConnecting(false)}
-        onConnected={() => {
-          invalidate();
-        }}
-      />
 
       <ToolDetailDrawer
         tool={selectedTool}

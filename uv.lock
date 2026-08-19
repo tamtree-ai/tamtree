@@ -13,6 +13,7 @@ members = [
     "tamtree",
     "tamtree-ai",
     "tamtree-authoring",
+    "tamtree-connector-minio",
     "tamtree-embeddings-fastembed",
     "tamtree-engine",
     "tamtree-evals",
@@ -3809,6 +3810,32 @@ requires-dist = [
     { name = "tamtree-engine", editable = "packages/engine" },
     { name = "tamtree-sdk", editable = "packages/sdk" },
 ]
+
+[[package]]
+name = "tamtree-connector-minio"
+version = "0.1.0"
+source = { editable = "plugins/tamtree-connector-minio" }
+dependencies = [
+    { name = "beautifulsoup4" },
+    { name = "boto3" },
+    { name = "pypdf" },
+    { name = "tamtree-plugin-sdk" },
+]
+
+[package.optional-dependencies]
+testing = [
+    { name = "tamtree-plugin-sdk", extra = ["testing"] },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "beautifulsoup4", specifier = ">=4.12" },
+    { name = "boto3", specifier = ">=1.35" },
+    { name = "pypdf", specifier = ">=5.1" },
+    { name = "tamtree-plugin-sdk", editable = "packages/plugin-sdk" },
+    { name = "tamtree-plugin-sdk", extras = ["testing"], marker = "extra == 'testing'", editable = "packages/plugin-sdk" },
+]
+provides-extras = ["testing"]
 
 [[package]]
 name = "tamtree-embeddings-fastembed"

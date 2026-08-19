@@ -53,11 +53,14 @@ class _MemoryToolBase:
         return resolve_store(self._registry)
 
     async def _embed(self, workspace_id: str, text: str) -> tuple[list[float] | None, str]:
-        """`(embedding, profile_name)` from the workspace default profile —
-        `(None, "")` when there is no profile or the batch comes back empty."""
+        """`(embedding, profile_name)` from the Embedding collection's head —
+        `(None, "")` when there is no profile or the batch comes back empty.
+
+        Not the workspace default: that is chat-only now, and asking a chat model
+        to embed fails outright."""
         from tamtree_ai.embeddings import embed_texts
 
-        profile = await self._models.resolve_profile(workspace_id, None)
+        profile = await self._models.resolve_builtin(workspace_id, "embedding")
         if profile is None:
             return None, ""
         vectors = (await embed_texts(profile, [text])).vectors

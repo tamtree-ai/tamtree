@@ -20,6 +20,10 @@ export interface EmptyStateProps {
   action?: ReactNode;
   /** Dashed border for a genuinely empty container; plain for "no results". */
   variant?: 'empty' | 'results';
+  /** The run drawer's scale — see `Table`'s density note. 96px of vertical
+   *  padding is a page's answer; in a 300px drawer it pushes the sentence that
+   *  explains the emptiness out of sight. */
+  dense?: boolean;
   className?: string;
 }
 
@@ -29,12 +33,14 @@ export function EmptyState({
   detail,
   action,
   variant = 'empty',
+  dense,
   className,
 }: EmptyStateProps) {
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center rounded border bg-surface px-6 py-12 text-center',
+        'flex flex-col items-center justify-center rounded border bg-surface text-center',
+        dense ? 'px-4 py-6' : 'px-6 py-12',
         variant === 'empty' ? 'border-dashed border-line-2' : 'border-line',
         className,
       )}
@@ -42,14 +48,23 @@ export function EmptyState({
       {Icon && (
         <span
           aria-hidden
-          className="mb-4 grid size-11 place-items-center rounded-md bg-surface-2 text-ink-3"
+          className={cn(
+            'grid place-items-center rounded-md bg-surface-2 text-ink-3',
+            dense ? 'mb-2 size-8' : 'mb-4 size-11',
+          )}
         >
-          <Icon size={20} strokeWidth={1.6} />
+          <Icon size={dense ? 16 : 20} strokeWidth={1.6} />
         </span>
       )}
-      <p className="text-base font-[580] text-ink">{title}</p>
-      {detail && <p className="mt-1.5 max-w-[44ch] text-sm text-ink-3">{detail}</p>}
-      {action && <div className="mt-4 flex items-center gap-2.5">{action}</div>}
+      <p className={cn('font-[580] text-ink', dense ? 'text-sm' : 'text-base')}>{title}</p>
+      {detail && (
+        <p className={cn('mt-1 max-w-[44ch] text-ink-3', dense ? 'text-xs' : 'mt-1.5 text-sm')}>
+          {detail}
+        </p>
+      )}
+      {action && (
+        <div className={cn('flex items-center gap-2.5', dense ? 'mt-2.5' : 'mt-4')}>{action}</div>
+      )}
     </div>
   );
 }

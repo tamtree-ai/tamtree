@@ -29,6 +29,7 @@ import {
   TdTitle,
   Tr,
   EntityCard,
+  Tooltip,
 } from '../../../components/ui';
 import { relativeTime } from '../../../lib/format';
 import { SAMPLE_NOW, type SampleRecord } from './fixtures';
@@ -58,9 +59,11 @@ export function recordChips(record: SampleRecord) {
 export function SampleActionsMenu({ record }: { record: SampleRecord }) {
   return (
     <Menu>
-      <MenuTrigger aria-label={`Actions for ${record.name}`}>
-        <MoreVertical size={15} aria-hidden />
-      </MenuTrigger>
+      <Tooltip content={`Actions for ${record.name}`}>
+        <MenuTrigger aria-label={`Actions for ${record.name}`}>
+          <MoreVertical size={15} aria-hidden />
+        </MenuTrigger>
+      </Tooltip>
       <MenuContent>
         <MenuItem icon={<ExternalLink className="h-4 w-4" aria-hidden />} onSelect={() => {}}>
           Open

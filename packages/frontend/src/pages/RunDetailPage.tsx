@@ -13,12 +13,14 @@
  */
 
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
-import { CircleStop, ExternalLink, Gauge, GitBranch } from 'lucide-react';
-import { Link, useParams } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, CircleStop, Download, Gauge, GitBranch, Pause } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
+import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
+import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
@@ -28,7 +30,6 @@ import {
   DETAIL_PAGE_FRAME,
   DETAIL_PAGE_WRAPPER,
   Field,
-  Input,
   Label,
   LogBlock,
   MetaBar,
@@ -37,26 +38,31 @@ import {
   PageHeader,
   Section,
   StatStrip,
+  StatTile,
   Textarea,
   buttonClass,
   fieldClass,
 } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
-import { KIND_TILE, tileFor, tileStyle } from '../editor/tiles';
+import { useRunTree } from '../editor/rundrawer/useRunTree';
+import { isRunInFlight } from '../editor/use-editor-run';
+import { humaniseNodeId, parsePath } from '../components/runs/runtree/run-tree';
+import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
+import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
 import type { NodeManifest } from '../editor/types';
 import { useRunStream } from '../hooks/useRunStream';
-import { ApiError, api } from '../lib/api';
+import { api } from '../lib/api';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
 import { listRunTraceLinks } from '../lib/observability';
+import { downloadJson } from '../lib/download';
+import { pendingApproval } from '../lib/run-approval';
 import {
   cancelRun,
-  getNodeOutput,
   getRun,
   getRunEvents,
   getRunOutput,
   getRunSteps,
-  postRunDecision,
-  type RunEventOut,
+  type RunOutput,
   type StepOut,
   type StudioRun,
 } from '../lib/flows';
@@ -68,10 +74,13 @@ import {
   runDurationMs,
 } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
-import { parseRunFailure, parseStepFailure } from '../lib/run-errors';
-import { cn } from '../lib/utils';
+import { parseRunFailure } from '../lib/run-errors';
 
 const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
+/** Stable empties for `useRunTree`'s canvas arguments — see where it is called.
+ *  Module-level so they keep their identity across renders. */
+const EMPTY_NODE_IDS: string[] = [];
+const noopSelect = () => {};
 const POLL_MS = 1000;
 
 /** Stream frames that mean the step rows have changed underneath us. */
@@ -95,41 +104,6 @@ export function runUsage(
   };
 }
 
-/** The step worth opening first: the failure if there is one, else the last. */
-export function autoPickStep(steps: StepOut[]): StepOut | null {
-  if (steps.length === 0) return null;
-  return steps.find((step) => step.status === 'failed') ?? steps[steps.length - 1];
-}
-
-/**
- * Why a step failed, laid out so the author can act without opening a log.
- *
- * The three optional pieces each answer a different question and so each get
- * their own line: `field` says which parameter to open, `expression` shows the
- * text to edit (verbatim, in the `{{ }}` the author typed), and `hint` says
- * what to do about it. A failure with none of them — a node that raised a
- * plain error — degrades to just the sentence, which is what this box has
- * always shown.
- */
-function StepFailureNotice({ error }: { error: Record<string, unknown> | null }) {
-  const failure = parseStepFailure(error);
-  return (
-    <div className="mb-3 rounded bg-danger-soft px-3 py-2 text-sm text-danger-ink">
-      {failure.field && (
-        <p className="mb-0.5 font-semibold">
-          Problem with the “{failure.field}” setting on this step
-        </p>
-      )}
-      <p>{failure.message}</p>
-      {failure.expression && (
-        <LogBlock wrap className="mt-1.5">
-          {`{{ ${failure.expression.trim()} }}`}
-        </LogBlock>
-      )}
-      {failure.hint && <p className="mt-1.5 text-ink-2">{failure.hint}</p>}
-    </div>
-  );
-}
 
 /** Where a "suggest a fix" on this step should land (P7.7 trace-to-fix):
  *  a crew delegation step targets that member's instructions, any other crew
@@ -323,119 +297,6 @@ function SuggestFixDialog({
   );
 }
 
-/** What a parked run is asking, read off the §17.4 `awaiting_human` frame. */
-export interface PendingApproval {
-  nodeId: string;
-  title: string;
-  message: string;
-}
-
-/**
- * The gate a run is currently parked on, or null.
- *
- * Read from the persisted trace rather than held in component state, so the
- * banner survives a reload — a run can sit here for a day, and whoever
- * eventually opens the page was almost certainly not watching the stream when
- * it parked. The last frame wins: a flow with two gates parks on each in turn.
- */
-export function pendingApproval(
-  run: Pick<StudioRun, 'status'>,
-  events: RunEventOut[],
-): PendingApproval | null {
-  if (run.status !== 'awaiting_human') return null;
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const { event, payload } = events[i];
-    if (event !== 'awaiting_human' || payload.kind !== 'approval') continue;
-    const detail = (payload.payload ?? {}) as Record<string, unknown>;
-    const nodeId = typeof detail.node_id === 'string' ? detail.node_id : '';
-    if (!nodeId) continue; // a crew's gate — answered through its conversation
-    return {
-      nodeId,
-      title: typeof payload.prompt === 'string' ? payload.prompt : 'Approval needed',
-      message: typeof detail.message === 'string' ? detail.message : '',
-    };
-  }
-  return null;
-}
-
-/**
- * The parked-run banner: what is being asked, and the two buttons that answer
- * it. A 409 is the expected case, not an edge case — two reviewers open the
- * same run — so it reads as "someone already answered" and refetches rather
- * than offering a retry of a decision that no longer applies.
- */
-function ApprovalBanner({
-  runId,
-  pending,
-  onAnswered,
-}: {
-  runId: string;
-  pending: PendingApproval;
-  onAnswered: () => void;
-}) {
-  const [note, setNote] = useState('');
-  const decide = useMutation({
-    mutationFn: (decision: 'approve' | 'reject') =>
-      postRunDecision(runId, { node_id: pending.nodeId, decision, message: note }),
-    onSettled: onAnswered,
-  });
-  const raced = decide.error instanceof ApiError && decide.error.status === 409;
-
-  return (
-    <div className="mt-6 rounded border border-warn-ink/25 bg-warn-soft p-4.5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-base font-[650] text-warn-ink">{pending.title}</h2>
-          <p className="mt-1 text-sm text-ink-2">
-            {pending.message || 'This run is waiting for you before it goes any further.'}
-          </p>
-          <p className="mt-1 font-mono text-xs text-ink-3">{pending.nodeId}</p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={decide.isPending}
-            onClick={() => decide.mutate('reject')}
-          >
-            Reject
-          </Button>
-          <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate('approve')}>
-            {decide.isPending ? 'Sending…' : 'Approve'}
-          </Button>
-        </div>
-      </div>
-      <Input
-        className="mt-3"
-        aria-label="Note on this decision"
-        placeholder="Add a note (optional) — it travels with the decision"
-        value={note}
-        disabled={decide.isPending}
-        onChange={(event) => setNote(event.target.value)}
-      />
-      {decide.isError && (
-        <p className="mt-2 text-sm text-danger-ink">
-          {raced
-            ? 'Someone already answered this — refreshing.'
-            : decide.error instanceof Error
-              ? decide.error.message
-              : 'Couldn’t send that decision.'}
-        </p>
-      )}
-    </div>
-  );
-}
-
-function Stat({ k, v, d }: { k: string; v: string; d: string }) {
-  return (
-    <div className="rounded border border-line bg-surface p-4">
-      <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">{k}</div>
-      <div className="mt-1 text-lg font-semibold text-ink">{v}</div>
-      <div className="mt-0.5 text-sm text-ink-3">{d}</div>
-    </div>
-  );
-}
-
 /**
  * What a step spent (OB-T5). Silent for steps that never called a model —
  * a data node showing "0 tokens · free" is noise, not information.
@@ -454,104 +315,37 @@ function StepUsage({ step }: { step: StepOut }) {
   );
 }
 
-function StepInspector({
-  runId,
-  step,
-  index,
-  displayName,
-  traceEvents,
-  traceLoading,
-}: {
-  runId: string;
-  step: StepOut;
-  index: number;
-  displayName: string;
-  traceEvents: RunEventOut[];
-  traceLoading: boolean;
-}) {
-  const finished = step.status === 'succeeded' || step.status === 'failed';
-  const output = useQuery({
-    queryKey: ['node-output', runId, step.node_id],
-    queryFn: () => getNodeOutput(runId, step.node_id ?? ''),
-    enabled: finished && step.node_id != null,
-  });
-  const ports = output.data ? Object.entries(output.data.ports) : [];
-  // P7.7 trace-to-fix: turn this step into an eval case / an instruction fix.
+/**
+ * The two authoring actions a step carries, and nothing else.
+ *
+ * What is left of `StepInspector` after V2: the output body, the failure notice
+ * and the status header all moved to the shared `RunDetail`, which was already
+ * drawing better versions of each. These two did not move, because the drawer
+ * has no equivalent — `01-gap-analysis.md` §2.10 wants "Suggest a fix" in the
+ * editor and that is Bucket 3's work, not this phase's. Until then they mount
+ * through `RunDetail`'s slot, so there is still exactly one detail pane.
+ *
+ * §11.4 has already ruled on their futures: **Add to eval suite stays** (it
+ * takes a copy of what this execution produced, which starts no work and
+ * changes no workflow), **Suggest a fix goes** — but only once the editor can
+ * receive it, since removing it here first would simply lose the feature.
+ */
+function StepActions({ runId, step }: { runId: string; step: StepOut }) {
   const [action, setAction] = useState<'case' | 'fix' | null>(null);
   const fixTarget = proposalTarget(step);
+  const finished = step.status === 'succeeded' || step.status === 'failed';
+  if (!finished) return null;
 
   return (
-    <div className="rounded border border-line bg-surface">
-      <div className="flex items-center justify-between border-b border-line px-6 py-3">
-        <h2 className="text-base font-[650] text-ink">
-          Step {index + 1} · {displayName}
-        </h2>
-        <RunStatusBadge status={step.status} />
-      </div>
-      <div className="p-4.5">
-        {step.status === 'failed' && <StepFailureNotice error={step.error} />}
-        {!finished && (
-          <p className="text-sm text-ink-3">Waiting for this step to finish…</p>
-        )}
-        {finished && (
-          <>
-            <p className="text-xs font-semibold uppercase tracking-wide text-ink-3">
-              What came back
-            </p>
-            {output.isLoading && <p className="mt-2 text-sm text-ink-3">Loading output…</p>}
-            {output.isError && (
-              <p className="mt-2 text-sm text-danger-ink">
-                Couldn’t load this step’s output.
-              </p>
-            )}
-            {output.data && ports.length === 0 && (
-              <p className="mt-2 text-sm text-ink-3">
-                This step produced no output items.
-              </p>
-            )}
-            {ports.map(([port, portItems]) => (
-              <div key={port} className="mt-2">
-                <p className="text-sm font-semibold text-ink-2">
-                  {port} → {portItems.length} item{portItems.length === 1 ? '' : 's'}
-                </p>
-                <LogBlock className="mt-1">
-                  {JSON.stringify(
-                    portItems.map((item) => item.json),
-                    null,
-                    2,
-                  )}
-                </LogBlock>
-              </div>
-            ))}
-          </>
-        )}
-        {hasAgentTrace(step) && (
-          <AgentTracePanel
-            runId={runId}
-            step={step}
-            events={traceEvents}
-            loading={traceLoading}
-          />
-        )}
-        {finished && (
-          <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
-            <Button variant="ghost" size="sm" onClick={() => setAction('case')}>
-              Add to eval suite
-            </Button>
-            {fixTarget && (
-              <Button variant="ghost" size="sm" onClick={() => setAction('fix')}>
-                Suggest a fix
-              </Button>
-            )}
-            <span className="ml-auto text-sm text-ink-3">
-              {formatDuration(step.duration_ms)}
-            </span>
-          </div>
-        )}
-        {!finished && (
-          <div className="mt-3 text-right text-sm text-ink-3">
-            {formatDuration(step.duration_ms)}
-          </div>
+    <>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={() => setAction('case')}>
+          Add to eval suite
+        </Button>
+        {fixTarget && (
+          <Button variant="ghost" size="sm" onClick={() => setAction('fix')}>
+            Suggest a fix
+          </Button>
         )}
       </div>
       {action === 'case' && (
@@ -560,7 +354,7 @@ function StepInspector({
       {action === 'fix' && fixTarget && (
         <SuggestFixDialog runId={runId} target={fixTarget} onClose={() => setAction(null)} />
       )}
-    </div>
+    </>
   );
 }
 
@@ -571,17 +365,15 @@ function StepInspector({
  * respond-to-webhook step) now has a place to show it, once instead of
  * per-step. Silent for a run with nothing to point at — not every flow
  * shape produces one, and that is a legitimate state, not a bug.
+ *
+ * The fetch moved out to the page in V9: §5 makes **Download the output** the
+ * hero's primary for a finished run, and a hero that downloads what a section
+ * further down the page fetched separately is two requests for one answer —
+ * with a window where the button is enabled and the bytes are not there yet.
  */
-function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
-  const output = useQuery({
-    queryKey: ['run-output', runId],
-    queryFn: () => getRunOutput(runId),
-    enabled: ready,
-  });
-  if (!ready) return null;
-  if (output.isLoading) return null;
-  const ports = output.data ? Object.entries(output.data.ports) : [];
-  if (output.isError || ports.length === 0) return null;
+function RunOutputSection({ output }: { output: RunOutput | null }) {
+  const ports = output ? Object.entries(output.ports) : [];
+  if (ports.length === 0) return null;
 
   return (
     <Section
@@ -597,13 +389,16 @@ function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
                 {port} → {portItems.length} item{portItems.length === 1 ? '' : 's'}
               </p>
             )}
-            <pre className="mt-1 overflow-x-auto rounded bg-surface-2 p-2 font-mono text-xs leading-relaxed text-ink">
+            {/* C6: `LogBlock`, which the step inspector in this same file was
+                already using for the same payload. One file rendering one shape
+                two ways is how the two drift. */}
+            <LogBlock className="mt-1">
               {JSON.stringify(
                 portItems.map((item) => item.json),
                 null,
                 2,
               )}
-            </pre>
+            </LogBlock>
           </div>
         ))}
       </div>
@@ -613,7 +408,7 @@ function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
 
 export function RunDetailPage() {
   const { id = '' } = useParams();
-  const [picked, setPicked] = useState<string | null>(null);
+  const navigate = useNavigate();
   // Flips on any stream error, and never back: once we have fallen back to
   // polling, staying there is cheaper than flapping between the two.
   const [streamFailed, setStreamFailed] = useState(false);
@@ -705,6 +500,21 @@ export function RunDetailPage() {
     enabled: !terminal && !streamFailed,
   });
 
+  /* The run's assembled output — read once, by the page, for the two things
+     that need it: the section that prints it and §5's hero primary that saves
+     it. `succeeded` only, because that is when `runs.output_ref` is written. */
+  const runOutput = useQuery({
+    queryKey: ['run-output', id],
+    queryFn: () => getRunOutput(id),
+    enabled: runQuery.data?.status === 'succeeded',
+  });
+
+  /* Where §5's two navigating primaries land. Refs rather than anchors: both
+     are "show me the thing on this page", and a URL fragment for a position
+     inside a page is a link that means nothing when it is sent to someone. */
+  const bannerRef = useRef<HTMLDivElement>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+
   // OB2-T14: empty unless this workspace exports to a platform whose trace page
   // can be addressed. `retry: false` because the common non-answer is a 404
   // (the operator never enabled workspace export) and retrying it is noise.
@@ -720,9 +530,101 @@ export function RunDetailPage() {
     queryFn: () => api<{ items: NodeManifest[] }>('/api/node-types'),
     staleTime: 5 * 60_000,
   });
-  const manifests = new Map(
-    (manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest]),
+  /* Memoised, and it has to be: `describe` below is a dependency of the run
+     tree's memo, so a Map rebuilt each render would rebuild the whole tree each
+     render — and the tree owns the reader's expand state and selection. */
+  const manifests = useMemo(
+    () => new Map((manifestsQuery.data?.items ?? []).map((manifest) => [manifest.name, manifest])),
+    [manifestsQuery.data],
   );
+  /**
+   * §4.3: the page's half of the plain-language layer, and it names a step
+   * after **the step**, not after its type.
+   *
+   * `03`'s §11.1 (F1) said the manifest already had the names, and a browser
+   * check of the first version built on it showed why that is only half true: a
+   * manifest name belongs to a node *type*, and a workflow with two Set Fields
+   * steps drew two rows reading `Set Fields` over the same one-line description
+   * — identical rows for different steps, in the change meant to make them
+   * legible. The flat list this replaced never hit it because it numbered its
+   * rows (`1 ·`, `2 ·`); a tree has nesting where that index went.
+   *
+   * The node's id **is** its per-step name — `refund`, `pay`, `fetch_orders`,
+   * unique by construction and chosen by whoever drew the canvas — and it is
+   * what the prototype keys its names off. So the id becomes the name and the
+   * manifest describes what kind of step it is, which is the half a type
+   * genuinely knows. `NodeInstance` carries no display name of its own; if one
+   * is ever added, it belongs here, ahead of the id.
+   */
+  const describe = useCallback(
+    ({ nodeId, nodeType }: { nodeId: string; nodeType: string }) => {
+      const manifest = manifests.get(nodeType);
+      return {
+        name: humaniseNodeId(nodeId),
+        // The type's name where it has no sentence, so a row never loses what
+        // kind of step it is: `Set Fields` under `Refund` still says more than
+        // a blank line.
+        description: manifest?.description || manifest?.display_name,
+      };
+    },
+    [manifests],
+  );
+
+  /* V2 — the workspace's model, from the same hook the editor's drawer uses.
+     Hooks cannot sit below the early returns, so everything it needs is read
+     off `runQuery.data` defensively here and re-read as plain values below.
+
+     The canvas arguments are empty, and that is honest rather than lazy: they
+     exist so the drawer can synthesise rows for steps that never ran and sync
+     the canvas selection, and this page has no canvas. Fetching the executed
+     definition to fill them is F2's job, in the phase that draws the run map —
+     until then the tree shows the steps that ran, which is exactly what the
+     flat list it replaces showed.
+
+     `['run-steps', id]` is deliberately the key `stepsQuery` above already
+     holds: two observers of one query dedupe, and the alternative is the page
+     and its own workspace disagreeing about a run they are both looking at. */
+  const runRecord = runQuery.data ?? null;
+  const traceEventsAll = traceQuery.data?.items ?? [];
+  const pendingGate = runRecord ? pendingApproval(runRecord, traceEventsAll) : null;
+  const tree = useRunTree({
+    runId: id,
+    live: null,
+    canvasNodeIds: EMPTY_NODE_IDS,
+    selectedId: null,
+    onSelectStep: noopSelect,
+    runLabel: runRecord ? `run_${runRecord.id.slice(0, 8)}` : undefined,
+    describe,
+    finished: terminal,
+    /* The run's own status, not the tree's rollup of its rows. This page opens
+       no live stream, so without it the pane read a parked run's `running`
+       rollup and called the run finished — the browser's finding. */
+    status: runRecord?.status as RunOverallStatus | undefined,
+    inFlight: isRunInFlight(runRecord?.status),
+    waitingStepId: pendingGate?.nodeId ?? null,
+  });
+
+  /* Where the page lands. `useRunTree` defaults to the run root, which is the
+     honest default *for the drawer* — it opens beside a canvas that is already
+     showing the run, so "pick a row" is a reasonable first screen. This page is
+     the run, and the flat list it replaces always opened on a step. The hook
+     already opens itself on a failure and walks into sub-flows to find one, so
+     this only has to cover the run that did not fail: land on the last step,
+     which is what `autoPickStep` did and what a reader arriving at a finished
+     run is almost always there to see.
+
+     Once, guarded by a ref rather than by state, so it cannot argue with a
+     reader who has since picked something else. */
+  const landed = useRef(false);
+  useEffect(() => {
+    if (landed.current || !tree.root || tree.failure) return;
+    const last = [...tree.rows]
+      .reverse()
+      .find((row) => row.kind === 'node' && row.node.kind === 'step');
+    if (last?.kind !== 'node') return;
+    landed.current = true;
+    tree.select(last.node);
+  }, [tree]);
 
   if (runQuery.isLoading) {
     /* Same frame and wrapper as the loaded page, so the swap cannot reflow.
@@ -744,9 +646,17 @@ export function RunDetailPage() {
     );
   }
   if (runQuery.isError || !runQuery.data) {
+    /* C7: the skill's error shape — the sentence, and a ghost Retry. A page
+       whose only exit was the browser's back button treated every transient
+       fetch failure as terminal. */
     return (
-      <div className="p-8 text-sm text-danger-ink">
-        Couldn’t load this run — it may belong to another workspace.
+      <div className="flex flex-col items-start gap-3 p-8">
+        <p className="text-sm text-danger-ink">
+          Couldn’t load this run — it may belong to another workspace.
+        </p>
+        <Button variant="ghost" onClick={() => void refetchRun()}>
+          Retry
+        </Button>
       </div>
     );
   }
@@ -757,9 +667,41 @@ export function RunDetailPage() {
   const traceEvents = traceQuery.data?.items ?? [];
   const traceLinks = Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : [];
   const pending = pendingApproval(run, traceEvents);
-  const stepLabel = (step: StepOut) =>
-    manifests.get(step.node_type)?.display_name ?? step.node_type;
-  const selected = (picked && steps.find((step) => step.node_id === picked)) || autoPickStep(steps);
+  const runOutputPorts = Object.entries(runOutput.data?.ports ?? {}).filter(
+    ([, items]) => items.length > 0,
+  );
+  /* The timeline's bar labels, from the same `describe` the tree reads — it sits
+     directly above the tree and drew `Set Fields` twice for two different steps
+     while the tree beside it had already stopped doing that. A run has one set
+     of names or it has none. */
+  const stepLabel = (step: StepOut) => {
+    // `node_id` is nullable on the wire, and a step without one has no name to
+    // give: the type is the only true thing left to say about that bar.
+    const path = step.node_id;
+    if (!path) return step.node_type;
+    // The step's own id, not its path: a bar for a step inside a sub-flow is
+    // labelled `Inner`, the same word its row in the tree carries.
+    return describe({
+      nodeId: parsePath(path).at(-1)?.nodeId ?? path,
+      nodeType: step.node_type,
+    }).name ?? path;
+  };
+  /* The focused row's `StepOut`, when the row is a real step of this run — the
+     tree also focuses the run root, loop groups and never-ran rows, none of
+     which have one. `path` is the qualified node id, which for a top-level step
+     is the step's own. */
+  const selectedStep =
+    tree.focused?.kind === 'step'
+      ? (steps.find((step) => step.node_id === tree.focused?.path) ?? null)
+      : null;
+  /* The timeline still selects, and now it selects *through the tree* rather
+     than through a second piece of page state that could disagree with it. */
+  const selectByNodeId = (nodeId: string) => {
+    const row = tree.rows.find(
+      (candidate) => candidate.kind === 'node' && candidate.node.path === nodeId,
+    );
+    if (row?.kind === 'node') tree.select(row.node);
+  };
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
   // T3.2: null unless the run row carries a classified failure — a cancel's
   // reason lives in the same column and is not a fault to assign blame for.
@@ -770,6 +712,90 @@ export function RunDetailPage() {
      it was carrying — and a run from before the field simply has none, which
      reads as "no hint" rather than as "zero items". */
   const failedItems = Number(steps[failedIndex]?.error?.input_items);
+  /**
+   * §5 — **exactly one primary, and the state picks it.**
+   *
+   * The page used to offer the same three controls whatever the run had done,
+   * which meant the one thing worth doing next was never the one thing on
+   * offer. Each state has a different next move and only one: a running run can
+   * only be stopped, a parked one is *asking a question* and the page exists to
+   * answer it, a failed one is read for its failure, and a finished one has
+   * nothing left but its output.
+   *
+   * What is **not** here is as much of the design as what is: no "Run it
+   * again". Re-running is starting new work, and this page is the record of one
+   * execution — see the detail pane's footer, which makes the same argument for
+   * every step.
+   */
+  const heroPrimary = !terminal ? (
+    run.status === 'awaiting_human' ? (
+      <Button
+        size="sm"
+        icon={<Pause className="h-4 w-4" aria-hidden />}
+        onClick={() => bannerRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })}
+      >
+        {/* "Review the 1 items" is what the browser showed. A gate over one
+            item and a gate over four hundred are different decisions, which is
+            why the count is here at all — so it has to be able to say one. */}
+        {!pending?.itemsCount
+          ? 'Review the decision'
+          : pending.itemsCount === 1
+            ? 'Review the item'
+            : `Review the ${pending.itemsCount} items`}
+      </Button>
+    ) : (
+      /* P0, and now also §5's primary for a running run: it is the only control
+         that applies to one. A `danger` variant in the primary's slot rather
+         than a bare destructive button beside it — stopping a run is what the
+         reader of a running run came here to be able to do. */
+      <Button
+        variant="danger"
+        size="sm"
+        icon={<CircleStop className="h-4 w-4" aria-hidden />}
+        onClick={() => setConfirmingStop(true)}
+      >
+        Stop run
+      </Button>
+    )
+  ) : run.status === 'failed' && tree.failure ? (
+    <Button
+      variant="danger"
+      size="sm"
+      icon={<AlertTriangle className="h-4 w-4" aria-hidden />}
+      onClick={() => {
+        /* Navigational, not destructive: it selects the row that failed and
+           brings the workspace to it. The tree walks children-first, so on a
+           run that died three levels down this lands on the step that actually
+           threw rather than the sub-flow row that reported it. */
+        tree.select(tree.failure as NonNullable<typeof tree.failure>);
+        workspaceRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }}
+    >
+      Take me to the problem
+    </Button>
+  ) : (
+    /* Disabled, never hidden (the detail-page skill's rule): a run that
+       produced nothing — a cancelled one, a flow shape with no assembled
+       output — keeps the cluster the same width and says why in the tooltip,
+       rather than moving every button beside it. */
+    <Button
+      size="sm"
+      icon={<Download className="h-4 w-4" aria-hidden />}
+      disabled={!runOutputPorts.length}
+      title={runOutputPorts.length ? undefined : 'This run assembled no output'}
+      onClick={() =>
+        downloadJson(
+          `run-${run.id.slice(0, 8)}.json`,
+          Object.fromEntries(
+            runOutputPorts.map(([port, items]) => [port, items.map((item) => item.json)]),
+          ),
+        )
+      }
+    >
+      Download the output
+    </Button>
+  );
+
   const progressDetail =
     run.status === 'running' || run.status === 'queued'
       ? 'still working…'
@@ -782,7 +808,18 @@ export function RunDetailPage() {
   return (
     <div className={DETAIL_PAGE_FRAME}>
       <div className={DETAIL_PAGE_WRAPPER}>
+      {/* C1. `sticky` is the whole of it: on a 40-step run **Stop run** and
+          **Open workflow** used to scroll off and never come back, and Stop is
+          time-sensitive in a way even Save is not.
+
+          The frame stays `DETAIL_PAGE_FRAME`, *not* `_STICKY`, and `03`'s C1
+          asked for both. `_STICKY`'s `pb-28` clears a `StickyActionBar` — read
+          its docstring — and this page is read-only, with nothing to be dirty
+          against and no bar to clear. `SkillNewPage` is the precedent and says
+          so in as many words. A sticky hero and a sticky action bar are two
+          different stickies; only one of them is on this page. */}
       <PageHeader
+        sticky
         back={{ to: '/runs', label: 'Runs' }}
         eyebrow={
           <MetaBar
@@ -803,15 +840,17 @@ export function RunDetailPage() {
         title={run.flow_name}
         actions={
           <>
-            {/* P0: a runaway or simply wrong run can now be stopped — only
-                while it is still live; a terminal run has nothing left to ask
-                Temporal to cancel. */}
-            {/* A `ConfirmDialog`, not the inline popover this had: that one
+            {/* §5: a parked run can still be stopped, but stopping is not what
+                the page is for while it is holding a question — the decision
+                is. So Stop keeps its place among the secondaries here and takes
+                the primary's slot only for a run that is actually running.
+
+                A `ConfirmDialog`, not the inline popover this had: that one
                 grew inside the action cluster and pushed everything beside it
                 sideways as it appeared, and it trapped no focus, so the
                 destructive button it revealed was reachable by a Tab that had
                 no idea a question had been asked. */}
-            {!terminal && (
+            {run.status === 'awaiting_human' && (
               <Button
                 variant="danger"
                 size="sm"
@@ -821,50 +860,65 @@ export function RunDetailPage() {
                 Stop run
               </Button>
             )}
-            {/* OB2-T14: only the platforms this workspace actually exports to,
-                and only where the vendor's trace page can be addressed — the
-                server answers with an empty list otherwise, and nothing
-                renders. */}
-            {traceLinks.map((link) => (
-              <a
-                key={link.connector_id}
-                href={link.url}
-                target="_blank"
-                rel="noreferrer noopener"
-                className={buttonClass({ variant: 'ghost' })}
-              >
-                <ExternalLink className="h-4 w-4" aria-hidden />
-                Open in {link.name}
-              </a>
-            ))}
+            {/* OB2-T14's deep links used to sit here, one ghost button per
+                platform. §4.8 moved them into the fold's **Related**: they are
+                a place to go *after* reading the run, and a hero that grows a
+                button per connector is a hero whose one primary is one of five
+                things (§5). */}
+            {/* A5: with the run, not just the workflow. This link used to drop
+                it, so the editor fell through to "the flow's latest run" — and
+                a reader who arrived from *this* run was shown another one,
+                with nothing saying so. */}
             <Link
-              to={`/flows/${run.flow_id}/edit`}
+              to={`/flows/${run.flow_id}/edit?run=${run.id}`}
               className={buttonClass({ variant: 'secondary' })}
             >
               <GitBranch className="h-4 w-4" aria-hidden />
               Open workflow
             </Link>
+            {/* Last child, hard against the edge — the cluster's one primary,
+                whichever it turned out to be. */}
+            {heroPrimary}
           </>
         }
       />
 
+      {/* C3: `StatTile`, not the private `Stat` this page used to declare. That
+          fork was visible, not merely structural — its label was
+          `text-xs font-semibold uppercase tracking-wide` against the tile's
+          `text-xs font-medium`, and its value `text-lg` against the tile's 26px
+          — so a run's tiles were a different size from every other page's. */}
       <StatStrip>
-        <Stat k="Progress" v={`${steps.length} step${steps.length === 1 ? '' : 's'}`} d={progressDetail} />
-        <Stat
-          k="Duration"
-          v={formatDuration(runDurationMs(run))}
-          d={run.status === 'running' ? 'and counting' : 'from start to finish'}
+        <StatTile
+          label="Progress"
+          value={`${steps.length} step${steps.length === 1 ? '' : 's'}`}
+          detail={progressDetail}
+          /* A failed run's step count is not neutral information. */
+          tone={failedIndex >= 0 ? 'alert' : undefined}
         />
-        <Stat
-          k="Usage"
-          v={formatUsd(usage.cost)}
-          d={usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls'}
+        <StatTile
+          label="Duration"
+          value={formatDuration(runDurationMs(run))}
+          detail={run.status === 'running' ? 'and counting' : 'from start to finish'}
         />
-        <Stat k="Version" v={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`} d="what this run executed" />
+        <StatTile
+          label="Usage"
+          value={formatUsd(usage.cost)}
+          detail={usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls'}
+          /* IA10: a run that called no model has nothing to report here, and
+             `$0.00` in full ink reads as a measurement rather than an absence. */
+          tone={usage.tokens === 0 && usage.cost === 0 ? 'muted' : undefined}
+        />
+        {/* §4.8: **Version left this strip** for the fold below, where it can
+            say what a draft run or a published one actually means. A tile can
+            print `v3`; the question a reader has is whether the workflow has
+            changed since, and that needs a sentence. */}
       </StatStrip>
 
       {pending && (
+        <div ref={bannerRef}>
         <ApprovalBanner
+          className="mt-6"
           runId={run.id}
           pending={pending}
           onAnswered={() => {
@@ -873,6 +927,7 @@ export function RunDetailPage() {
             void refetchTrace();
           }}
         />
+        </div>
       )}
 
       {/* Above the timeline, because "whose fault was this" is the question a
@@ -882,6 +937,7 @@ export function RunDetailPage() {
         <RunFailureBanner
           failure={failure}
           flowId={run.flow_id}
+          runId={run.id}
           // D-E8: only ever populated by a deployment that set
           // `TAMTREE_SHOW_ERROR_DETAILS`; elsewhere the API does not send it.
           details={run.error_details}
@@ -909,7 +965,7 @@ export function RunDetailPage() {
         onConfirm={() => cancel.mutate()}
       />
 
-      <RunOutputSection runId={run.id} ready={run.status === 'succeeded'} />
+      <RunOutputSection output={runOutput.data ?? null} />
 
       {steps.length > 0 && (
         <Section
@@ -920,8 +976,8 @@ export function RunDetailPage() {
           <RunTimeline
             steps={steps}
             label={stepLabel}
-            selectedNodeId={selected?.node_id ?? null}
-            onSelect={setPicked}
+            selectedNodeId={selectedStep?.node_id ?? null}
+            onSelect={selectByNodeId}
           />
         </Section>
       )}
@@ -948,76 +1004,86 @@ export function RunDetailPage() {
         </Section>
       )}
 
-      <div className="mt-6 grid items-start gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-        <Section title="What happened, step by step" description="Click a step for its output.">
-          {steps.length === 0 && (
-            <p className="px-6 py-6 text-sm text-ink-3">
-              {!terminal
-                ? 'Waiting for the first step…'
-                : traceEvents.length > 0
-                  ? // Not an absence to explain away: this run genuinely had no
-                    // steps, and its story is in the panel above.
-                    'This run worked as a single agent — see what it did above.'
-                  : 'No steps were recorded for this run.'}
-            </p>
-          )}
-          <div data-testid="step-list">
-            {steps.map((step, index) => {
-              const manifest = manifests.get(step.node_type);
-              const tile = manifest ? tileFor(manifest) : KIND_TILE.action;
-              const isSelected = selected?.node_id === step.node_id && step.node_id != null;
-              return (
-                <button
-                  key={`${step.step_index}-${step.node_id ?? index}`}
-                  type="button"
-                  onClick={() => step.node_id && setPicked(step.node_id)}
-                  className={cn(
-                    'flex w-full items-center gap-3 border-b border-line px-6 py-3 text-left last:border-b-0 hover:bg-surface-2',
-                    isSelected && 'bg-surface-2',
-                  )}
-                >
-                  <span
-                    className="flex size-7 shrink-0 items-center justify-center rounded text-sm"
-                    style={tileStyle(tile)}
-                  >
-                    {tile.glyph}
-                  </span>
-                  <span className="min-w-0 grow">
-                    <span className="block text-sm font-medium text-ink">
-                      {index + 1} · {manifest?.display_name ?? step.node_type}
-                    </span>
-                    <span className="block truncate font-mono text-sm text-ink-3">
-                      {step.node_id ?? '—'}
-                    </span>
-                    <StepUsage step={step} />
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2.5">
-                    <span className="tabular-nums text-sm text-ink-3">
-                      {formatDuration(step.duration_ms)}
-                    </span>
-                    <RunStatusBadge status={step.status} />
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+      {/* V2 — the split workspace, in place of the flat list beside a detail
+          card in a hand-rolled `lg:` grid (C4/C5). Two fixes in one: the tree
+          stops lying about a run's nesting, and picking a step no longer relays
+          the page out under the reader. The old grid was a *media* query, so it
+          measured the window rather than this column and gave a different
+          layout depending on shell chrome it could not see. */}
+      {/* A run with no rows gets a sentence, not an empty split panel. The
+          three cases are the flat list's, kept word for word: a run still
+          starting, a **crew** run whose story is the trace above (per
+          `05-crew-run-gap.md` this page's one remaining reason to exist — an
+          empty workspace saying "no steps recorded" would read as a failure of
+          the page rather than the shape of the run), and a genuinely empty
+          one. */}
+      {steps.length === 0 ? (
+        <Section className="mt-6" title="What happened, step by step">
+          <p className="px-5 py-5 text-sm text-ink-3">
+            {!terminal
+              ? 'Waiting for the first step…'
+              : traceEvents.length > 0
+                ? 'This run worked as a single agent — see what it did above.'
+                : 'No steps were recorded for this run.'}
+          </p>
         </Section>
-
-        {selected ? (
-          <StepInspector
-            runId={run.id}
-            step={selected}
-            index={steps.indexOf(selected)}
-            displayName={manifests.get(selected.node_type)?.display_name ?? selected.node_type}
-            traceEvents={traceEvents}
-            traceLoading={traceQuery.isLoading}
-          />
-        ) : (
-          <div className="rounded border border-dashed border-line-2 bg-surface p-6 text-center text-sm text-ink-3">
-            Select a step to see its output.
-          </div>
-        )}
+      ) : (
+      <div ref={workspaceRef}>
+      <RunWorkspace
+        runId={run.id}
+        tree={tree}
+        /* §4.7's tile, from the same `/api/node-types` the names come from —
+           one fetch, both halves of what a type knows. */
+        manifestOf={(nodeType) => manifests.get(nodeType)}
+        /* §5's one navigating action. `?node=` is how a failed run's banner
+           already says "the problem is here" (T3.2), and `?run=` keeps the
+           editor pinned to *this* run rather than the flow's latest (A5). */
+        onReveal={(nodeId) =>
+          void navigate(`/flows/${run.flow_id}/edit?run=${run.id}&node=${nodeId}`)
+        }
+        detailSlot={
+          /* The three things this page has and the drawer does not. They ride a
+             slot on the shared pane rather than a second detail component —
+             `01-gap-analysis.md`'s whole finding is that two renderings of one
+             run drift, and the one nobody is looking at is the wrong one.
+             Converging their *shape* onto §4.7's footer is phase 3. */
+          selectedStep && (
+            <div
+              data-testid="step-extras"
+              className="mt-3 flex flex-col gap-3 border-t border-line pt-3"
+            >
+              {/* Per-step model, tokens and cost. It rode the flat list this
+                  phase deleted, and `run-tree.ts` drops those fields — so
+                  letting it go would have *opened* `01-gap-analysis.md` §2.1,
+                  the gap Bucket 2 exists to close. */}
+              <StepUsage step={selectedStep} />
+              {hasAgentTrace(selectedStep) && (
+                <AgentTracePanel
+                  runId={run.id}
+                  step={selectedStep}
+                  events={traceEvents}
+                  loading={traceQuery.isLoading}
+                />
+              )}
+              <StepActions runId={run.id} step={selectedStep} />
+            </div>
+          )
+        }
+      />
       </div>
+      )}
+
+      {/* §4.8, last on the page: the run's own record, folded. Everything in it
+          was already here — in the stat strip, in the hero's eyebrow, in a
+          cluster of ghost buttons — competing with the answer for the reader's
+          attention. */}
+      <RunDetailsFold
+        className="mt-6"
+        run={run}
+        steps={steps}
+        usage={usage}
+        traceLinks={traceLinks}
+      />
       </div>
     </div>
   );

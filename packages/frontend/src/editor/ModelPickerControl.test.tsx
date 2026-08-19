@@ -18,8 +18,8 @@ async function openMenu() {
   return trigger;
 }
 
+import type { ModelCollection } from '../lib/model-collections';
 import type { ModelProfile } from '../lib/models';
-import type { RoutingRule } from '../lib/routing';
 import { applySelection, ModelPickerControl } from './ModelPickerControl';
 
 const profile = (name: string, overrides: Partial<ModelProfile> = {}): ModelProfile => ({
@@ -31,6 +31,7 @@ const profile = (name: string, overrides: Partial<ModelProfile> = {}): ModelProf
   is_default: false,
   has_credential: true,
   modality: 'chat',
+  collection_ids: [],
   created_at: '2026-07-14T10:00:00',
   updated_at: '2026-07-14T10:00:00',
   ...overrides,
@@ -42,8 +43,42 @@ const PROFILES: ModelProfile[] = [
   profile('claude-sonnet', { provider: 'anthropic', model: 'claude-sonnet-5' }),
 ];
 
-const RULES: RoutingRule[] = [
-  { tier: 'fast', profile_names: ['workspace-default'], updated_at: '2026-07-14T10:00:00' },
+const collection = (
+  slug: string,
+  name: string,
+  memberNames: string[],
+  overrides: Partial<ModelCollection> = {},
+): ModelCollection => ({
+  id: `c-${slug}`,
+  slug,
+  name,
+  description: '',
+  builtin: null,
+  modality: 'chat',
+  members: memberNames.map((memberName, position) => ({
+    profile_id: `id-${memberName}`,
+    name: memberName,
+    provider: 'openai',
+    model: 'gpt-4o-mini',
+    modality: 'chat',
+    position,
+  })),
+  used_by_agents: 0,
+  created_at: '2026-07-14T10:00:00',
+  updated_at: '2026-07-14T10:00:00',
+  ...overrides,
+});
+
+/** One usable collection, one empty one, and an embedding one the chat picker
+ *  must never offer — the three states the fixed three-tier enum could not
+ *  express. */
+const COLLECTIONS: ModelCollection[] = [
+  collection('fast', 'Fast', ['workspace-default']),
+  collection('deep', 'Deep', []),
+  collection('embedding', 'Embedding', ['workspace-default'], {
+    builtin: 'embedding',
+    modality: 'embedding',
+  }),
 ];
 
 interface SetupOptions {
@@ -51,7 +86,7 @@ interface SetupOptions {
   tierValue?: unknown;
   hasTier?: boolean;
   profiles?: ModelProfile[];
-  rules?: RoutingRule[];
+  collections?: ModelCollection[];
   failProfiles?: boolean;
 }
 
@@ -73,7 +108,8 @@ function setup(options: SetupOptions = {}) {
         if (options.failProfiles) return json({ error: 'boom' }, 500);
         return json({ items: options.profiles ?? PROFILES });
       }
-      if (url.endsWith('/api/routing-rules')) return json({ items: options.rules ?? RULES });
+      if (url.endsWith('/api/model-collections'))
+        return json({ items: options.collections ?? COLLECTIONS });
       return json({ items: [] });
     }),
   );
@@ -99,10 +135,23 @@ describe('ModelPickerControl rendering', () => {
     expect(trigger).toHaveTextContent('Workspace default');
   });
 
-  it('shows the tier label when only model_tier is set', async () => {
+  it('shows the collection name once the list lands, and its slug until then', async () => {
     setup({ tierValue: 'fast' });
     const trigger = await screen.findByRole('combobox', { name: 'Model' });
-    expect(trigger).toHaveTextContent('Fast');
+    // Never blank: a Select whose value matches no item draws an empty trigger,
+    // so the raw slug stands in while the collections are still loading.
+    expect(trigger).toHaveTextContent('fast');
+    await waitFor(() => expect(trigger).toHaveTextContent('Fast'));
+  });
+
+  it('keeps a slug the workspace no longer holds, and says it is gone', async () => {
+    setup({ tierValue: 'retired' });
+    const trigger = await screen.findByRole('combobox', { name: 'Model' });
+    expect(trigger).toHaveTextContent('retired');
+    await openMenu();
+    expect(
+      await screen.findByText(/collection no longer exists — uses the workspace default/i),
+    ).toBeInTheDocument();
   });
 
   it('shows the profile name when model_profile pins a known profile', async () => {
@@ -120,21 +169,28 @@ describe('ModelPickerControl rendering', () => {
     ).toBeInTheDocument();
   });
 
-  it('omits the Smart-routing group when the node has no tier param (Embed)', async () => {
+  it('omits the Collections group when the node has no tier param (Embed)', async () => {
     setup({ hasTier: false });
     await openMenu();
     expect(await screen.findByText('Your models')).toBeInTheDocument();
-    expect(screen.queryByText('Smart routing')).not.toBeInTheDocument();
+    expect(screen.queryByText('Collections')).not.toBeInTheDocument();
   });
 
-  it('groups tiers and profiles when the node has both params', async () => {
+  it('groups collections and profiles when the node has both params', async () => {
     setup();
     await openMenu();
-    expect(await screen.findByText('Smart routing')).toBeInTheDocument();
+    expect(await screen.findByText('Collections')).toBeInTheDocument();
     expect(screen.getByText('Your models')).toBeInTheDocument();
-    for (const name of ['Fast', 'Balanced', 'Deep', 'gpt-4o', 'claude-sonnet']) {
+    for (const name of ['Fast', 'Deep', 'gpt-4o', 'claude-sonnet']) {
       expect(screen.getByText(name)).toBeInTheDocument();
     }
+  });
+
+  it('never offers a non-chat collection — a step routes a chat call', async () => {
+    setup();
+    await openMenu();
+    await screen.findByText('Collections');
+    expect(screen.queryByText('Embedding')).not.toBeInTheDocument();
   });
 
   it('renders an {{ }} value as a raw expression input and edits model_profile', async () => {
@@ -166,19 +222,55 @@ describe('ModelPickerControl rendering', () => {
     expect(link).toHaveAttribute('href', '/models');
   });
 
-  it('annotates an unconfigured tier with the default fallback', async () => {
-    setup(); // RULES configures only `fast`
+  it('offers an empty collection disabled, with the reason (D8)', async () => {
+    setup(); // `Deep` has no members
     await openMenu();
-    expect(
-      (await screen.findAllByText(/no rule — uses the workspace default/i)).length,
-    ).toBe(2); // balanced + deep
+    const empty = await screen.findByRole('option', { name: /Deep/ });
+    expect(empty).toHaveAttribute('aria-disabled', 'true');
+    expect(await screen.findByText(/no models in it yet/i)).toBeInTheDocument();
+  });
+
+  it('says so when the workspace has no collections at all', async () => {
+    setup({ collections: [] });
+    await openMenu();
+    expect(await screen.findByText('No collections yet')).toBeInTheDocument();
+  });
+
+  /* The other half of D8, and new here: "Workspace default" resolves to nothing
+     when no profile is flagged, so it is disabled with the reason rather than
+     silently selectable. The row stays visible because it is the only thing on
+     screen that explains why an unconfigured step does nothing. */
+  it('disables Workspace default when no profile is flagged, with the reason', async () => {
+    setup({ profiles: [profile('gpt-4o'), profile('claude-sonnet')] });
+    await openMenu();
+    const option = await screen.findByRole('option', { name: /Workspace default/ });
+    expect(option).toHaveAttribute('aria-disabled', 'true');
+    expect(await screen.findByText(/no workspace default set/i)).toBeInTheDocument();
+  });
+
+  /* An Embed step's profile list has never been modality-filtered, and
+     narrowing it here would drop a profile a live step is pinned to. The
+     collections group is what gets restricted, and it is off for Embed anyway. */
+  it('does not narrow the profile list by modality unless asked', async () => {
+    setup({
+      hasTier: false,
+      profiles: [profile('gpt-4o'), profile('vectors', { modality: 'embedding' })],
+    });
+    await openMenu();
+    expect(await screen.findByText('vectors')).toBeInTheDocument();
   });
 });
 
+/* Every assertion below is unchanged. The one edit is the value string a
+   collection encodes as — `tier:` became `collection:` when the vocabulary
+   moved to `lib/model-choices.ts`. That string is this component's own
+   encoding, held by nothing outside it and persisted nowhere, so renaming it
+   changes the input to the contract and not the contract: what `onChange`
+   receives, and how many times, is identical. */
 describe('applySelection write contract (invariant I4)', () => {
-  it('a tier writes model_tier and clears model_profile', () => {
+  it('a collection writes model_tier and clears model_profile', () => {
     const onChange = vi.fn();
-    expect(applySelection('tier:fast', true, onChange)).toBe(false);
+    expect(applySelection('collection:fast', true, onChange)).toBe(false);
     expect(onChange).toHaveBeenCalledWith('model_tier', 'fast');
     expect(onChange).toHaveBeenCalledWith('model_profile', '');
     expect(onChange).toHaveBeenCalledTimes(2);

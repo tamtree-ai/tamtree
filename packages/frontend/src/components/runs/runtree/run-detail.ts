@@ -1,0 +1,466 @@
+/**
+ * The words a run surface says about one row, and the transcript behind them.
+ *
+ * Lives here rather than in `editor/rundrawer/` because it is no longer the
+ * drawer's alone: `/runs/:id` renders the same model at page density (V1).
+ *
+ * A4's rule is that the detail pane opens with **one plain sentence** and then
+ * shows the data — `format produced 2 items in 7 ms`, not a status chip beside a
+ * duration chip beside a count chip that the reader assembles into that sentence
+ * themselves. Which means the sentence is a piece of logic with cases (a skipped
+ * step produced nothing and took no time; a running one has a count that is
+ * still moving; the run root is not a step at all), and cases are what get
+ * quietly wrong. So they live here, pure, with a test each, and the components
+ * are left with only layout to get wrong.
+ *
+ * The vocabulary is fixed and small: **Output, Input, Logs**. Never *Rows*, and
+ * never *Table* as a name for the data — a table is a way of drawing items, and
+ * naming the data after one of its renderings is how a product ends up with
+ * "the table" and "the JSON" as though they were two different answers.
+ */
+
+import { formatDuration } from '../../../lib/format';
+import { RUN_STATUS_WORD } from '../RunStatusBadge';
+import { formatStepDuration } from '../../../editor/last-run';
+import type { RunStatus } from '../../../editor/types';
+import { nodeName, type RunNode, type Siblings } from './run-tree';
+
+/** Which of the detail pane's three views is showing. `output` is always the
+ *  default: the first question about a step that ran is what came out of it. */
+export type DetailView = 'output' | 'input' | 'logs';
+
+/** A run's own status. `cancelled` and `awaiting_human` are run-level outcomes
+ *  with no per-step equivalent — no step is "cancelled", the run stopped and
+ *  its steps were left where they were; and a parked run's gate step is
+ *  recorded as `running` even while it waits — so they widen the union here
+ *  rather than being forced into `RunStatus` and mis-describing every row. */
+export type RunOverallStatus = RunStatus | 'cancelled' | 'awaiting_human';
+
+export const DETAIL_VIEW_LABEL: Record<DetailView, string> = {
+  output: 'Output',
+  input: 'Input',
+  logs: 'Logs',
+};
+
+/** How the Output and Input views draw the items they are showing: as records
+ *  of their fields, or as the JSON behind them. Two views of one answer — "what
+ *  is in it" and "what exactly is in it" — and never a third name for the data
+ *  itself, which stays *items* in both. */
+export type ItemShape = 'items' | 'json';
+
+export const ITEM_SHAPE_LABEL: Record<ItemShape, string> = {
+  /* §4.3: **Readable**, not *Items*. The tab's job is to say what it does to
+     the data, and both tabs are showing items — so a pair labelled `Items |
+     JSON` implied the second one was something else, which is the confusion
+     this vocabulary was chosen to avoid. The state stays `items`: the tab is a
+     rendering, the data is items either way. */
+  items: 'Readable',
+  json: 'JSON',
+};
+
+/**
+ * The status as a **word**, for the places that must not rely on colour alone
+ * (WCAG 1.4.1 — and, colour aside, "amber" is not a status anyone can name).
+ *
+ * The words come from `RUN_STATUS_WORD`, so this surface cannot drift from the
+ * badge sitting a few pixels above it (D-V1). Two statuses are not in that map
+ * and are not run states at all:
+ *
+ * - `stale` — a row whose last known state the run has since moved past. No
+ *   run is ever `stale`, so it has no badge word to borrow.
+ * - `idle` — the one that needs context, which a status-to-word map cannot
+ *   carry: a step with no row yet is *queued* while the run is in flight, and
+ *   *didn't run* once the run is over. The same absence, but the first is a
+ *   promise and the second is a fact, and §4.3's single "Not started" would
+ *   flatten them into the vaguer of the two.
+ */
+export function statusWord(status: RunOverallStatus, runFinished: boolean): string {
+  if (status === 'stale') return 'Stale';
+  if (status === 'idle') return runFinished ? 'Didn’t run' : 'Queued';
+  return RUN_STATUS_WORD[status] ?? status;
+}
+
+/**
+ * A **run's** duration, as opposed to a step's.
+ *
+ * `formatDuration` is the run scale every other surface prints — `0.9 s`,
+ * `2 m 04 s` — and it is right until the run is faster than a tenth of a
+ * second, where one decimal place has no digits left and a 22 ms run reads
+ * `0.0 s`. Which is what the browser showed: a run that took no time at all,
+ * according to the drawer. Below that threshold the step scale is the honest
+ * one, and it is the only place the two overlap.
+ */
+export function runDurationLabel(ms: number): string {
+  return ms < 100 ? formatStepDuration(ms) : formatDuration(ms);
+}
+
+/** `2 items` / `1 item`, pluralised where it matters and nowhere else. */
+export function itemCount(count: number): string {
+  return `${count.toLocaleString()} item${count === 1 ? '' : 's'}`;
+}
+
+/**
+ * The tree row's count pill — **only on success**.
+ *
+ * A running row's count is half a number that is about to change, and a failed
+ * row's is a number nobody asked for; both rows have something more useful to
+ * say in that space (their state). An unmeasured count (a run recorded before
+ * S2) prints nothing rather than `0 items`, which would be a claim.
+ */
+export function rowItemLabel(node: RunNode): string | null {
+  // The run root counts steps, not items: "5 items out" is already in the
+  // header a line above it, and how big the run is happens to be the one fact
+  // the tree can give that nothing else does.
+  if (node.kind === 'run') {
+    const steps = countSteps(node);
+    return steps === 0 ? null : `${steps} step${steps === 1 ? '' : 's'}`;
+  }
+  if (node.status !== 'succeeded' || node.itemsOut === undefined) return null;
+  return itemCount(node.itemsOut);
+}
+
+/** Every row under the root that is a step someone ran — groups and passes are
+ *  scaffolding, and counting them would inflate "6 steps" into "11". */
+function countSteps(node: RunNode): number {
+  const children = node.children ?? [];
+  const self = node.kind === 'step' || node.kind === 'subrun' ? 1 : 0;
+  return self + children.reduce((total, child) => total + countSteps(child), 0);
+}
+
+/** `2 → 5`, with `—` for either half that was never measured. The arrow is the
+ *  point: reading it down a run finds where items stopped flowing without
+ *  opening a single step. */
+export function itemFlow(node: RunNode): string {
+  const side = (value: number | undefined) => (value === undefined ? '—' : value.toLocaleString());
+  if (node.itemsIn === undefined && node.itemsOut === undefined) return '—';
+  return `${side(node.itemsIn)} → ${side(node.itemsOut)}`;
+}
+
+/** What the row prints where its duration goes. A row with no duration says
+ *  what it is doing instead, because a bare `—` in that column reads as a
+ *  measurement that failed rather than a step that has not run. */
+/**
+ * Is this the row a parked run is waiting on?
+ *
+ * **Both identities**, and that is the whole of it: `stepId` is set only on a
+ * surface with a canvas holding the node, and `path` is what a row is called
+ * everywhere else. Comparing one of them worked in the drawer and silently did
+ * nothing on `/runs/:id`, where no row has a `stepId` at all — found in a
+ * browser, on a run parked at a gate whose footer said it was "still working".
+ * Three readers asked this question and two of them agreed; now there is one.
+ */
+export function isWaitingRow(node: RunNode, waitingStepId?: string | null): boolean {
+  if (!waitingStepId) return false;
+  return node.stepId === waitingStepId || node.path === waitingStepId;
+}
+
+export function durationLabel(node: RunNode, runFinished: boolean, waitingStepId?: string | null): string {
+  if (node.durationMs !== undefined) return formatStepDuration(node.durationMs);
+  /* D4: the gate. `park_for_approval` writes a `running` step row and leaves it
+     open for as long as the wait lasts — right as persistence, and a lie as a
+     word: nothing is executing. The run's own record knows which node it is
+     parked on, so the row that is waiting says so and every other running row
+     is genuinely running. */
+  if (isWaitingRow(node, waitingStepId)) {
+    return 'waiting for you';
+  }
+  if (node.status === 'running') return 'running…';
+  if (node.status === 'skipped') return 'skipped';
+  return runFinished ? '—' : 'queued';
+}
+
+export interface DetailContext {
+  /** The run itself has reached a terminal state. */
+  runFinished: boolean;
+  /**
+   * D4: the step a parked run is waiting on, when it is parked on one. The
+   * engine leaves that step's row `running` while it waits, so this is the
+   * only thing that can tell the row apart from a step genuinely executing.
+   */
+  waitingStepId?: string | null;
+  /** How the run ended, for the root row's sentence. */
+  runStatus: RunOverallStatus;
+  /** The run's wall-clock duration, when it has one. */
+  runDurationMs?: number;
+}
+
+/**
+ * The sentence above the body — the whole point of the pane.
+ *
+ * The run root gets a sentence about the run; every other row gets one about
+ * itself, in the past tense once it is over and the present while it is not.
+ */
+export function detailSentence(node: RunNode, context: DetailContext): string {
+  const took = node.durationMs !== undefined ? ` in ${formatStepDuration(node.durationMs)}` : '';
+
+  if (node.kind === 'run') {
+    if (!context.runFinished) {
+      if (context.runStatus === 'awaiting_human') return 'This run is waiting for you';
+      return context.runStatus === 'running' ? 'This run is still going' : 'This run has not started';
+    }
+    const millis = context.runDurationMs ?? node.durationMs;
+    const total = millis !== undefined ? ` in ${runDurationLabel(millis)}` : '';
+    if (context.runStatus === 'cancelled') return `This run was stopped${total}`;
+    if (context.runStatus === 'idle') return 'This run has not started';
+    /* A verb, not the badge's word with a lower-case first letter. That
+       shortcut read as "This run finished succeeded" while the word was
+       `Succeeded`, and D-V1's rename would have made it "finished done" —
+       which is how a vocabulary change turns a merely awkward sentence into a
+       broken one. The pane's whole argument is that the sentence is the
+       design, so each outcome gets a sentence. */
+    if (context.runStatus === 'failed') return `This run failed${total}`;
+    if (context.runStatus === 'succeeded') return `This run finished${total}`;
+    return `This run ended ${statusWord(context.runStatus, true).toLowerCase()}${total}`;
+  }
+
+  /* §4.3: the sentence is the one place the pane speaks, so it speaks the
+     workflow's own words — "Fetch orders produced 128 items", not
+     "fetch_orders produced 128 items". `nodeName` falls back to the id where
+     nobody could say, which is every row in the drawer. */
+  const name = nodeName(node);
+  /* B8's fourth case. `run-detail` used to assume a row had output, input or
+     logs — one that never ran has none of the three, and the sentence is the
+     whole answer. The reason comes from the same graph walk the canvas paints
+     from, so the tree and the tiles cannot disagree about why. */
+  if (node.kind === 'never-ran') {
+    const because = node.skippedBecause ?? [];
+    if (because.length === 0) return `${name} never ran — no branch reached it`;
+    const upstream =
+      because.length === 1
+        ? because[0]
+        : `${because.slice(0, -1).join(', ')} and ${because[because.length - 1]}`;
+    return `${name} never ran — ${upstream} sent nothing this way`;
+  }
+
+  /* D4: the engine records a gate's step as `running` for as long as it waits,
+     which is right as persistence and wrong as a sentence — nothing is
+     executing. The tree row beside this pane has said "waiting for you" since
+     Bucket 1; the pane said "is running" until a browser put the two side by
+     side. */
+  if (isWaitingRow(node, context.waitingStepId)) return `${name} is waiting for you`;
+
+  switch (node.status) {
+    case 'succeeded':
+      return node.itemsOut === undefined
+        ? `${name} finished${took}`
+        : `${name} produced ${itemCount(node.itemsOut)}${took}`;
+    case 'failed':
+      return node.durationMs === undefined
+        ? `${name} failed`
+        : `${name} failed after ${formatStepDuration(node.durationMs)}`;
+    case 'running':
+      return node.itemsOut === undefined
+        ? `${name} is running`
+        : `${name} is running — ${itemCount(node.itemsOut)} so far`;
+    case 'skipped':
+      // The reason belongs in the sentence, not in a body: "skipped" on its own
+      // is the exact moment a person asks "skipped by what?", and the answer is
+      // always the same one.
+      return `${name} was skipped — nothing came down this branch`;
+    case 'stale':
+      return `${name} ran before this step was edited`;
+    default:
+      return context.runFinished ? `${name} never ran` : `${name} hasn’t run yet`;
+  }
+}
+
+/**
+ * §5 — **what this row's outcome did to the rest of the run**, in one line
+ * under the footer's buttons.
+ *
+ * The design frees this space by removing the actions that started new work
+ * ("Run it again", "Run again from here"): a page that is a record of one
+ * execution has no business launching another, and what belongs in the room
+ * that frees is the thing a reader is actually holding in their head — *and
+ * then what happened?* The sentence at the top of the pane says what this step
+ * did. This says what followed from it.
+ *
+ * Every case is a fact the model already holds, and the ones it does not hold
+ * are not guessed: without a walk (`nav`) there is no "after it", so a row says
+ * only what is true of itself. Consequences are also **sibling-scoped**, for the
+ * same reason the walk is — the steps after Pass 2 are Pass 3 and nothing else,
+ * and telling a reader that four steps never ran because a loop pass failed
+ * would be an accusation the tree cannot support.
+ */
+export function consequenceCaption(
+  node: RunNode,
+  context: DetailContext,
+  nav: Siblings | null,
+): string {
+  if (node.kind === 'run') {
+    if (context.runStatus === 'awaiting_human') {
+      return 'This run is paused at the question above. It carries on once you answer.';
+    }
+    if (!context.runFinished) {
+      return 'Stopping it leaves the steps that already finished exactly as they are.';
+    }
+    if (context.runStatus === 'cancelled') {
+      return 'It was stopped part way. What finished before that is kept, and nothing after it ran.';
+    }
+    // Both outcomes, deliberately: the reader of a failed run is the one most
+    // likely to be looking for the button that re-runs it, and the honest
+    // answer is that this page does not have one because this run is over.
+    return 'A finished run is a permanent record — it never changes.';
+  }
+
+  const after = nav && nav.index >= 0 ? nav.list.length - nav.index - 1 : 0;
+  const next = nav && nav.index >= 0 ? nav.list[nav.index + 1] : undefined;
+  /* The loop or sub-flow this row ran inside, if it ran inside one. `run` is
+     the top level and is not a place. */
+  const inside = nav?.parent && nav.parent.kind !== 'run' ? nav.parent : null;
+  const steps = (count: number) => `${count} step${count === 1 ? '' : 's'}`;
+
+  if (node.kind === 'never-ran') {
+    return 'It never ran, so it has no input or output of its own.';
+  }
+  if (isWaitingRow(node, context.waitingStepId)) {
+    const held = node.itemsIn === undefined ? '' : ` releases ${itemCount(node.itemsIn)} and`;
+    return after > 0
+      ? `Answering${held} lets the ${steps(after)} after it run.`
+      : `Answering${held} lets this run finish.`;
+  }
+
+  switch (node.status) {
+    case 'running':
+      return 'Still working — its output is not final yet.';
+    case 'failed':
+      return after > 0
+        ? `Because this step failed, the ${steps(after)} after it never ran.`
+        : inside
+          ? `It failed on the last step inside \u201c${nodeName(inside)}\u201d.`
+          : 'This was the last step, so nothing after it was affected.';
+    case 'idle':
+      return context.runFinished
+        ? 'It never ran, so it has no input or output of its own.'
+        : 'Waiting its turn — the steps before it have not finished.';
+    case 'skipped':
+      return 'Nothing came down this branch, so it had nothing to do and passed nothing on.';
+    case 'stale':
+      return 'The run ended before this step reported back, so what it did is not recorded.';
+    default:
+      /* A pass hands nothing to the pass after it — the loop does, with the
+         next batch of items. Saying "its output went on to Pass 2" would
+         describe a wiring that does not exist. */
+      if (node.kind === 'iteration' && next) {
+        return `The loop carried on to ${nodeName(next)}.`;
+      }
+      if (next) return `Its output went on to \u201c${nodeName(next)}\u201d.`;
+      if (inside) {
+        return inside.kind === 'loop'
+          ? `This was the last pass inside \u201c${nodeName(inside)}\u201d.`
+          : `This was the last step inside \u201c${nodeName(inside)}\u201d.`;
+      }
+      return 'This was the last step in the run.';
+  }
+}
+
+export interface InputSource {
+  /** The upstream step's canvas id — also its path, since only a top-level row
+   *  can have upstreams we can name. */
+  stepId: string;
+  /** The port the items left by, when it is not the default one. `parity ·
+   *  true` is the difference between "where did these come from" and "which
+   *  branch am I on". */
+  port?: string;
+}
+
+/**
+ * Where a step's items came from, read off the flow's own connections.
+ *
+ * Only for a row that is a step of **this** flow: a step inside a sub-flow has
+ * upstreams in a definition this editor does not have open, and guessing from
+ * the parent's graph would name the wrong step confidently. Those rows say what
+ * they received and stop there, which is the honest half.
+ */
+export function inputSources(
+  node: RunNode,
+  connections: readonly { from_node: string; from_port: string; to_node: string }[],
+): InputSource[] {
+  if (!node.stepId) return [];
+  return connections
+    .filter((connection) => connection.to_node === node.stepId)
+    .map((connection) => ({
+      stepId: connection.from_node,
+      port: connection.from_port === 'main' ? undefined : connection.from_port,
+    }));
+}
+
+/** `parity · true`, or `even + odd` where a step joins two branches. */
+export function inputSourceLabel(sources: readonly InputSource[]): string {
+  return sources
+    .map((source) => (source.port ? `${source.stepId} · ${source.port}` : source.stepId))
+    .join(' + ');
+}
+
+export interface LogLine {
+  /** `10:24:31.402`, or `--:--:--` for a line about something that never
+   *  happened — which is a time, and is not the same as no line at all. */
+  time: string;
+  text: string;
+}
+
+/**
+ * The **Logs** view: a transcript of this step's own lifecycle.
+ *
+ * Not raw stdout — the engine does not send any, and pretending a step's log is
+ * its print output would make an empty pane look like a broken one. And never
+ * empty: a step that never ran gets a line saying so at `--:--:--`, because the
+ * question "what happened here" has an answer even when the answer is nothing.
+ */
+export function logLines(node: RunNode, context: DetailContext): LogLine[] {
+  const lines: LogLine[] = [];
+  const started = node.startedAt ? clockTime(node.startedAt) : null;
+
+  if (started) {
+    lines.push({ time: started, text: 'started' });
+    if (node.itemsIn !== undefined) {
+      lines.push({ time: started, text: `received ${itemCount(node.itemsIn)}` });
+    }
+  } else {
+    lines.push({
+      time: NO_TIME,
+      text:
+        node.status === 'skipped'
+          ? 'skipped — nothing came down this branch'
+          : context.runFinished
+            ? 'never ran'
+            : 'queued, waiting on the steps before it',
+    });
+  }
+
+  const finished = node.finishedAt ? clockTime(node.finishedAt) : null;
+  if (finished || node.durationMs !== undefined) {
+    const took = node.durationMs !== undefined ? formatStepDuration(node.durationMs) : null;
+    const verb =
+      node.status === 'failed'
+        ? took
+          ? `failed after ${took}`
+          : 'failed'
+        : took
+          ? `finished in ${took}`
+          : 'finished';
+    lines.push({
+      time: finished ?? NO_TIME,
+      text: node.itemsOut === undefined ? verb : `${verb}, ${itemCount(node.itemsOut)} out`,
+    });
+  } else if (node.status === 'running') {
+    lines.push({ time: NO_TIME, text: 'still running…' });
+  }
+
+  return lines;
+}
+
+const NO_TIME = '--:--:--';
+
+/** `10:24:31.402` in the reader's own timezone. Milliseconds included on
+ *  purpose: steps in this product routinely finish inside the same second, and
+ *  a transcript where three lines share a timestamp has stopped being one. */
+export function clockTime(iso: string): string {
+  const when = new Date(iso);
+  if (Number.isNaN(when.getTime())) return NO_TIME;
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0');
+  return (
+    `${pad(when.getHours())}:${pad(when.getMinutes())}:${pad(when.getSeconds())}` +
+    `.${pad(when.getMilliseconds(), 3)}`
+  );
+}

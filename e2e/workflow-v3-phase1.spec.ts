@@ -150,37 +150,27 @@ test('renaming a step survives a save and a reload', async ({ page }) => {
   await expect(page.locator('.react-flow__node', { hasText: 'kick off' })).toBeVisible();
 });
 
-/* T1.5/T1.6 — the tabbed body, and the panel under a finger. `hasTouch` is what
-   puts Chromium into `pointer: coarse`, which is the media query the 44px floor
-   is written against (the rule T3.11 established). */
+/* T1.6 — the panel under a finger. `hasTouch` is what puts Chromium into
+   `pointer: coarse`, which is the media query the 44px floor is written against
+   (the rule T3.11 established).
+
+   T1.5's half of this test is gone with the things it asserted. The tabbed body
+   went at C8 — the panel is one scroll — and the "What this step produced" card
+   that the *Test* tab had become went with the run drawer, which is now the one
+   place a step's items are read. What is left is the floor itself, on the
+   controls that still exist. */
 test.describe('the panel on a tablet', () => {
   test.use({ viewport: { width: 1024, height: 768 }, hasTouch: true, isMobile: true });
 
-  test('is tabbed, and its controls clear the touch floor', async ({ page }) => {
+  test('keeps its controls above the touch floor', async ({ page }) => {
     await signIn(page);
     await newPipeline(page);
 
     const panel = page.getByTestId('inspector-panel');
-    // Configure is where you land — the fields are why the panel opened.
-    await expect(panel.getByRole('tab', { name: 'Configure' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    // No tab bar to land on: the fields are simply there, which is C8.
+    await expect(panel.getByRole('tablist')).toHaveCount(0);
 
-    await panel.getByRole('tab', { name: 'Test' }).tap();
-    await expect(panel.getByText('What this step produced')).toBeVisible();
-    await expect(panel.getByText(/Run this step to see what it produces/)).toBeVisible();
-
-    for (const name of ['Configure', 'Test']) {
-      const tab = panel.getByRole('tab', { name });
-      const size = (await tab.boundingBox())!;
-      expect(
-        Math.round(size.height),
-        `${name} tab is ${size.height}px tall`,
-      ).toBeGreaterThanOrEqual(44);
-    }
-
-    // The header's controls too: rename, copy-id and the ⋯ menu.
+    // The header's controls: rename, copy-id and the ⋯ menu.
     for (const label of [/Rename this step/, /Copy this step/, 'More actions for this step']) {
       const control = panel.getByRole('button', { name: label });
       const size = (await control.boundingBox())!;

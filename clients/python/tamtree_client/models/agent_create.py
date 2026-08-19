@@ -5,7 +5,6 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.agent_create_memory_mode import AgentCreateMemoryMode
-from ..models.agent_create_model_tier_type_0 import AgentCreateModelTierType0
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -26,7 +25,7 @@ class AgentCreate:
         knowledge_base_ids (Union[Unset, list[str]]):
         memory_mode (Union[Unset, AgentCreateMemoryMode]):  Default: AgentCreateMemoryMode.LONG_TERM.
         model_profile_id (Union[None, Unset, str]):
-        model_tier (Union[AgentCreateModelTierType0, None, Unset]):
+        model_tier (Union[None, Unset, str]):
         persona_id (Union[None, Unset, str]):
         policy_ids (Union[Unset, list[str]]):
         skill_version_ids (Union[Unset, list[str]]):
@@ -41,7 +40,7 @@ class AgentCreate:
     knowledge_base_ids: Union[Unset, list[str]] = UNSET
     memory_mode: Union[Unset, AgentCreateMemoryMode] = AgentCreateMemoryMode.LONG_TERM
     model_profile_id: Union[None, Unset, str] = UNSET
-    model_tier: Union[AgentCreateModelTierType0, None, Unset] = UNSET
+    model_tier: Union[None, Unset, str] = UNSET
     persona_id: Union[None, Unset, str] = UNSET
     policy_ids: Union[Unset, list[str]] = UNSET
     skill_version_ids: Union[Unset, list[str]] = UNSET
@@ -81,8 +80,6 @@ class AgentCreate:
         model_tier: Union[None, Unset, str]
         if isinstance(self.model_tier, Unset):
             model_tier = UNSET
-        elif isinstance(self.model_tier, AgentCreateModelTierType0):
-            model_tier = self.model_tier.value
         else:
             model_tier = self.model_tier
 
@@ -184,20 +181,12 @@ class AgentCreate:
 
         model_profile_id = _parse_model_profile_id(d.pop("model_profile_id", UNSET))
 
-        def _parse_model_tier(data: object) -> Union[AgentCreateModelTierType0, None, Unset]:
+        def _parse_model_tier(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
             if isinstance(data, Unset):
                 return data
-            try:
-                if not isinstance(data, str):
-                    raise TypeError()
-                model_tier_type_0 = AgentCreateModelTierType0(data)
-
-                return model_tier_type_0
-            except:  # noqa: E722
-                pass
-            return cast(Union[AgentCreateModelTierType0, None, Unset], data)
+            return cast(Union[None, Unset, str], data)
 
         model_tier = _parse_model_tier(d.pop("model_tier", UNSET))
 

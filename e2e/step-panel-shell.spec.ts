@@ -4,8 +4,9 @@
  * What only a browser can answer here:
  *
  * - **The tab bar is gone and nothing lost its content.** Unit tests assert on
- *   a rendered tree; they cannot tell you that Configure's fields and the Test
- *   tab's answer are *both on screen at once*, which is the whole of D1.
+ *   a rendered tree; they cannot tell you that the fields and the run's answer
+ *   are *both on screen at once* — the fields in the panel, the items in the
+ *   drawer's detail pane beside it, which is where D1's answer now lives.
  * - **The primary action does not scroll away.** C5's acceptance criterion is
  *   geometric — "reachable without scrolling at any panel height ≥ 480px" — and
  *   geometry needs layout. A footer that is `position: sticky` in a container
@@ -107,9 +108,12 @@ test('the panel is one scroll, with the primary pinned under it', async ({ page 
   await expect(page.getByRole('tab', { name: 'Configure' })).toHaveCount(0);
   await expect(page.getByRole('tab', { name: 'Advanced' })).toHaveCount(0);
 
-  /* D1: the fields and the step's output are on screen *together*. This is the
-     assertion the old shell could not satisfy at all — they were two tabs. */
-  await expect(page.getByText('What this step produced')).toBeVisible();
+  /* D1: the fields and the run are on screen *together*. This is the assertion
+     the old shell could not satisfy at all — they were two tabs. The output card
+     that first answered it has since gone; the run drawer under the canvas is
+     the surface that carries a run now, and it is up beside the open panel. */
+  await expect(page.getByText('Name')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Runs', exact: true })).toBeVisible();
 
   // -- 2. Advanced is a closed disclosure at the foot (D5) -------------------
   const advanced = page.locator('details').filter({ hasText: 'Error handling & retries' });
@@ -212,21 +216,34 @@ test('the singular is not "1 steps", and a leaf says so plainly', async ({ page 
   await expect(page.getByText(/nothing runs after this step/i)).toBeVisible();
 });
 
-test('a run puts its banner above the fields, and its result below them', async ({ page }) => {
+test('a run lands in the drawer, in either shape, with the fields still on screen', async ({
+  page,
+}) => {
   await openFlow(page);
   await tile(page, 'beta').click();
 
   await page.getByRole('button', { name: /^Run$/ }).click();
+  await expect(page.getByText('Run finished', { exact: true })).toBeVisible({ timeout: 60_000 });
 
-  /* The banner is the panel's answer to "what just happened", and it has to be
-     above the fields — that is where the eye already is when a run interrupts
-     authoring. Succeeded is not a banner state (the header chip carries it), so
-     what this really proves is that the run reached this step's panel at all. */
-  await expect(page.getByText('What this step produced')).toBeVisible({ timeout: 30_000 });
+  /* The run's items are the drawer's, not the panel's: the panel used to draw
+     its own copy of them from the same query, and one answer printed twice on
+     one screen is two answers as soon as either moves. */
+  const drawer = page.getByRole('region', { name: 'Run', exact: true });
+  await drawer.locator('[data-row-id="beta"]').click();
+  await expect(
+    drawer.getByRole('region', { name: /Item 1/ }).getByText('b', { exact: true }),
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('inspector-panel').getByRole('region', { name: /Item 1/ })).toHaveCount(
+    0,
+  );
 
-  /* And the result landed in the body, with the fields still on screen — the
-     Test tab's job, done without a tab. */
-  await expect(page.getByRole('columnheader', { name: 'b' })).toBeVisible({ timeout: 30_000 });
+  // Readable | JSON: the same items, the other way of reading them.
+  await drawer.getByRole('button', { name: 'JSON', exact: true }).click();
+  await expect(drawer.getByLabel(/beta.s output items/)).toContainText('"b": 2');
+  await expect(drawer.getByRole('region', { name: /Item 1/ })).toHaveCount(0);
+
+  // And the panel never left, which is what the tabs used to cost.
+  await expect(page.getByRole('button', { name: 'Run from here' })).toBeVisible();
 });
 
 /**

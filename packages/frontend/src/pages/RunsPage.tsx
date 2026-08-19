@@ -15,6 +15,11 @@ import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { RunFailureChip } from '../components/runs/RunFailureBanner';
+import {
+  RUN_STATUS_CHOICES,
+  RUN_TRUST_CHOICES,
+  RUN_WINDOWS,
+} from '../components/runs/run-filters';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { AttentionQueue, Button, Checkbox, EmptyState, FilterButton, FilterChip, FilterRow, LIST_PAGE_FRAME, PageHeader, SortableTh, Table, TableFrame, TableSkeleton, Td, Th, Tr, type AttentionItem } from '../components/ui';
@@ -32,36 +37,13 @@ import { useSort } from '../lib/sort';
 
 const MOVING = new Set(['queued', 'running']);
 
-/** Presets in days; "any time" is the absence of the param, not a huge number. */
-const WINDOWS: Array<{ label: string; days: number | null }> = [
-  { label: 'Last 7 days', days: 7 },
-  { label: 'Last 30 days', days: 30 },
-  { label: 'Last 90 days', days: 90 },
-  { label: 'Any time', days: null },
-];
-
-/** The statuses worth filtering to, in the order a person thinks of them. */
-const STATUS_CHOICES: Array<{ label: string; value: string }> = [
-  { label: 'Any status', value: '' },
-  { label: 'Succeeded', value: 'succeeded' },
-  { label: 'Failed', value: 'failed' },
-  { label: 'Running', value: 'running,queued' },
-  { label: 'Waiting for a person', value: 'awaiting_human' },
-  { label: 'Cancelled', value: 'cancelled' },
-];
-
-/**
- * OB2-T8: what the guardrails did, which is a different question from how the
- * run ended — a blocked run can have succeeded. "Anything the checks did" is
- * the one most people want, so it leads and names the rungs it covers.
- */
-const TRUST_CHOICES: Array<{ label: string; value: string }> = [
-  { label: 'Any checks', value: '' },
-  { label: 'Checks acted', value: 'flagged,redacted,regenerated,escalated,blocked' },
-  { label: 'Blocked', value: 'blocked' },
-  { label: 'Sent to a human', value: 'escalated' },
-  { label: 'Flagged', value: 'flagged' },
-];
+/* The choices themselves live beside the components that draw them: the
+   editor's run drawer offers the same list against the same endpoint (D8),
+   and two surfaces filtering one endpoint with two vocabularies is how a
+   product ends up calling `awaiting_human` two different things. */
+const WINDOWS = RUN_WINDOWS;
+const STATUS_CHOICES = RUN_STATUS_CHOICES;
+const TRUST_CHOICES = RUN_TRUST_CHOICES;
 
 /** Nothing for a failure this build cannot classify — an unlabelled row beats
  *  a wrong label, and the run detail still explains it in full. */

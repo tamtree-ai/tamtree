@@ -6,6 +6,12 @@
  * model call per search. A base that never turns it on retrieves exactly as it
  * did before P5.2 (BC1).
  *
+ * **Not converted to `components/models/ProfileSelect`** for the same reason as
+ * the embedding picker, plus one of its own: the empty value here is "Off", a
+ * real and always-available answer, so D8's workspace-default disable rule has
+ * nothing to say about it. The two groups below are the point of the control
+ * and a single flat list would lose them.
+ *
  * The choices are the same union the embedding picker uses, for the same
  * reason: rerank-capable `ModelProfile`s (the declarative tier — any provider
  * LiteLLM can reach) plus registered `tamtree.rerankers` (the code tier). Chat

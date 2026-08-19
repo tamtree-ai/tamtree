@@ -237,17 +237,17 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
           hasData={daily.length > 0}
           legend={
             <span className="flex gap-3">
-              <LegendChip color="var(--good)" label="Succeeded" />
+              <LegendChip color="var(--good)" label="Done" />
               <LegendChip color="var(--danger)" label="Failed" />
             </span>
           }
         >
           <InsightsBarChart
-            ariaLabel="Runs per day, succeeded and failed"
+            ariaLabel="Runs per day, done and failed"
             labels={labels}
             series={[
               {
-                label: 'Succeeded',
+                label: 'Done',
                 color: 'var(--good)',
                 values: daily.map((d) => Math.max(d.runs - d.failed, 0)),
               },

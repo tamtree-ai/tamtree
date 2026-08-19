@@ -39,7 +39,7 @@ import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../InsertDataMenu';
 import type { PinnedData, PinnedItem } from '../types';
-import { ItemTable } from '../rundrawer/ItemTable';
+import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
 import { caretLabel } from './CodePane';
 import { useStepInput } from './InputCard';
@@ -284,7 +284,7 @@ export function CodeWorkspace({
           <div className="min-h-0 flex-1 overflow-auto">
             {active === 'input' &&
               (input.items.length > 0 ? (
-                <ItemTable
+                <ItemRecords
                   items={input.items}
                   label={`What ${input.source?.name ?? 'the previous step'} sends this step`}
                 />
@@ -298,7 +298,7 @@ export function CodeWorkspace({
 
             {active === 'output' &&
               (outputItems.length > 0 ? (
-                <ItemTable items={outputItems} label="What this code produced" />
+                <ItemRecords items={outputItems} label="What this code produced" />
               ) : (
                 <p className="text-sm text-ink-3">
                   {result

@@ -22,12 +22,12 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MoreVertical, Pin, Plus } from 'lucide-react';
+import { ExternalLink, MoreVertical, Pin, PinOff, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 
 import { AgentInitialTile } from '../components/agents/AgentInitialTile';
-import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
+import { Button, CARD_TABLE_VIEW_OPTIONS, CardGrid, CountChip, EmptyState, EntityCard, EntityCardSkeleton, FilterButton, FilterChip, FilterRow, Identifier, LIST_PAGE_FRAME, ListToolbar, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, ModelChip, PageHeader, Pagination, Skeleton, Sparkline, StatStrip, StatTile, TabCount, Table, TableFrame, Tabs, TabsList, TabsTrigger, Tooltip, Td, TdTitle, Th, Tr, ViewToggle, useToast } from '../components/ui';
 import { useListPipeline } from '../lib/list-pipeline';
 import { useListView } from '../lib/list-view';
 import { agentAttentionTone, agentCapabilityChips } from '../lib/agent-card';
@@ -115,12 +115,12 @@ type SortKey = 'name' | 'updated' | 'used' | 'spend';
 /** `FilterChip`'s `defaultValue`: sort always *has* a value, so without this it
  *  sits permanently brand-lit beside genuinely inactive filters — the one
  *  control you have not touched, styled as the one you have. */
-const DEFAULT_SORT: SortKey = 'name';
+const DEFAULT_SORT: SortKey = 'updated';
 const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: { value: SortKey; label: string }[] = [
-  { value: 'name', label: 'Name' },
   { value: 'updated', label: 'Recently updated' },
+  { value: 'name', label: 'Name' },
   { value: 'used', label: 'Most used' },
   { value: 'spend', label: 'Highest spend' },
 ];
@@ -148,24 +148,31 @@ function AgentActionsMenu({
 }) {
   return (
     <Menu>
-      <MenuTrigger asChild>
-        <button
-          type="button"
-          aria-label={`Actions for ${agent.name}`}
-          className={
-            triggerClassName ??
-            'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
-          }
-        >
-          <MoreVertical size={15} aria-hidden />
-        </button>
-      </MenuTrigger>
+      <Tooltip content={`Actions for ${agent.name}`}>
+        <MenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Actions for ${agent.name}`}
+            className={
+              triggerClassName ??
+              'rounded-btn bg-surface p-1.5 text-ink-3 hover:bg-hover hover:text-ink'
+            }
+          >
+            <MoreVertical size={15} aria-hidden />
+          </button>
+        </MenuTrigger>
+      </Tooltip>
       <MenuContent align="end">
-        <MenuItem onSelect={onOpen}>Open</MenuItem>
-        <MenuItem onSelect={onTogglePin}>{pinned ? 'Unpin' : 'Pin'}</MenuItem>
+        <MenuItem icon={<ExternalLink className="h-4 w-4" aria-hidden />} onSelect={onOpen}>
+          Open
+        </MenuItem>
+        <MenuItem icon={pinned ? <PinOff className="h-4 w-4" aria-hidden /> : <Pin className="h-4 w-4" aria-hidden />} onSelect={onTogglePin}>
+          {pinned ? 'Unpin' : 'Pin'}
+        </MenuItem>
         <MenuSeparator />
         <MenuItem
           danger
+          icon={<Trash2 className="h-4 w-4" aria-hidden />}
           disabled={removing}
           onSelect={() => {
             if (window.confirm(`Delete “${agent.name}”? This can’t be undone.`)) onRemove();
@@ -192,24 +199,26 @@ function PinToggle({
   onToggle: () => void;
 }) {
   return (
-    <button
-      type="button"
-      aria-pressed={pinned}
-      aria-label={pinned ? `Unpin ${agent.name}` : `Pin ${agent.name}`}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onToggle();
-      }}
-      className={cn(
-        'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
-        pinned
-          ? 'text-brand opacity-100'
-          : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
-      )}
-    >
-      <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
-    </button>
+    <Tooltip content={pinned ? `Unpin ${agent.name}` : `Pin ${agent.name}`}>
+      <button
+        type="button"
+        aria-pressed={pinned}
+        aria-label={pinned ? `Unpin ${agent.name}` : `Pin ${agent.name}`}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onToggle();
+        }}
+        className={cn(
+          'rounded-btn bg-surface p-1.5 transition-opacity hover:bg-hover',
+          pinned
+            ? 'text-brand opacity-100'
+            : 'text-ink-3 opacity-0 hover:text-ink group-hover:opacity-100 group-focus-within:opacity-100',
+        )}
+      >
+        <Pin size={15} aria-hidden fill={pinned ? 'currentColor' : 'none'} />
+      </button>
+    </Tooltip>
   );
 }
 

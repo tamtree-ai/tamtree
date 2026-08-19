@@ -1,0 +1,323 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  consequenceCaption,
+  detailSentence,
+  durationLabel,
+  inputSourceLabel,
+  inputSources,
+  itemFlow,
+  logLines,
+  rowItemLabel,
+  runDurationLabel,
+  statusWord,
+  type DetailContext,
+} from './run-detail';
+import type { RunNode, Siblings } from './run-tree';
+
+function node(overrides: Partial<RunNode> = {}): RunNode {
+  return {
+    id: 'format',
+    kind: 'step',
+    label: 'format',
+    path: 'format',
+    stepId: 'format',
+    status: 'succeeded',
+    ...overrides,
+  };
+}
+
+const FINISHED: DetailContext = { runFinished: true, runStatus: 'succeeded', runDurationMs: 900 };
+const LIVE: DetailContext = { runFinished: false, runStatus: 'running' };
+
+describe('statusWord', () => {
+  it('calls a parked run what every other surface calls it', () => {
+    // `RunStatusBadge` and `RunChip` both say "Waiting for you"; a second name
+    // for one state is the exact failure this work exists to stop.
+    expect(statusWord('awaiting_human', false)).toBe('Waiting for you');
+  });
+
+  it('reads an unrun step as queued mid-run and as never-ran afterwards', () => {
+    // The same absence: a promise while the run is going, a fact once it is not.
+    expect(statusWord('idle', false)).toBe('Queued');
+    expect(statusWord('idle', true)).toBe('Didn’t run');
+  });
+
+  it('calls a cancelled run what the button that cancelled it says', () => {
+    expect(statusWord('cancelled', true)).toBe('Stopped');
+  });
+});
+
+describe('detailSentence', () => {
+  it('says what a step produced and how long it took', () => {
+    expect(detailSentence(node({ itemsOut: 2, durationMs: 7 }), FINISHED)).toBe(
+      'format produced 2 items in 7ms',
+    );
+  });
+
+  it('drops the count when nothing measured it, rather than claiming zero', () => {
+    expect(detailSentence(node({ durationMs: 7 }), FINISHED)).toBe('format finished in 7ms');
+  });
+
+  it('gives a skipped step its reason in the same breath', () => {
+    expect(detailSentence(node({ status: 'skipped' }), FINISHED)).toBe(
+      'format was skipped — nothing came down this branch',
+    );
+  });
+
+  it('counts a running step’s items so far, and says so', () => {
+    expect(detailSentence(node({ status: 'running', itemsOut: 1 }), LIVE)).toBe(
+      'format is running — 1 item so far',
+    );
+  });
+
+  it('gives the run root a sentence about the run, not about a step', () => {
+    const root = node({ id: '', kind: 'run', label: 'Run', path: '' });
+    expect(detailSentence(root, FINISHED)).toBe('This run finished in 0.9 s');
+    expect(detailSentence(root, LIVE)).toBe('This run is still going');
+    expect(
+      detailSentence(root, { runFinished: false, runStatus: 'awaiting_human' }),
+    ).toBe('This run is waiting for you');
+    expect(detailSentence(root, { runFinished: true, runStatus: 'cancelled' })).toBe(
+      'This run was stopped',
+    );
+  });
+});
+
+/* B8's fourth case. `run-detail` used to assume a row had output, input or
+   logs; a row for a step that never ran has none of the three, so the sentence
+   is the whole answer — and "skipped by what?" is the question it has to
+   answer, because it is the one a reader asks the instant they see the word. */
+describe('detailSentence — a step that never ran', () => {
+  const neverRan = (because: string[]) =>
+    node({ kind: 'never-ran', label: 'send_b', status: 'skipped', skippedBecause: because });
+
+  it('names the step whose branch went the other way', () => {
+    expect(detailSentence(neverRan(['check']), FINISHED)).toBe(
+      'send_b never ran — check sent nothing this way',
+    );
+  });
+
+  it('names several, readably, when more than one route in was decided against', () => {
+    expect(detailSentence(neverRan(['check', 'gate', 'filter']), FINISHED)).toBe(
+      'send_b never ran — check, gate and filter sent nothing this way',
+    );
+  });
+
+  it('still says the true thing when it cannot name a reason', () => {
+    expect(detailSentence(neverRan([]), FINISHED)).toBe('send_b never ran — no branch reached it');
+  });
+});
+
+describe('the row’s own labels', () => {
+  it('prints an item count only on success', () => {
+    expect(rowItemLabel(node({ itemsOut: 5 }))).toBe('5 items');
+    // A running row's count is half a number that is about to change, and a
+    // failed row has something more useful to say in that space.
+    expect(rowItemLabel(node({ status: 'running', itemsOut: 1 }))).toBeNull();
+    expect(rowItemLabel(node({ status: 'failed', itemsOut: 0 }))).toBeNull();
+    expect(rowItemLabel(node({ itemsOut: undefined }))).toBeNull();
+  });
+
+  it('counts steps on the run root, and only the rows that are steps', () => {
+    const root: RunNode = node({
+      id: '',
+      kind: 'run',
+      label: 'Run',
+      children: [
+        node({ id: 'start' }),
+        node({
+          id: 'batch',
+          kind: 'loop',
+          children: [
+            node({ id: 'batch:0', kind: 'iteration', children: [node({ id: 'batch:0.send' })] }),
+          ],
+        }),
+      ],
+    });
+    // start + send. The loop and its pass are scaffolding, not steps anyone ran.
+    expect(rowItemLabel(root)).toBe('2 steps');
+  });
+
+  it('never reports a fast run as having taken no time', () => {
+    // `0.0 s` is what one decimal place has left for a 22ms run, and it was on
+    // screen before the browser pass caught it.
+    expect(runDurationLabel(22)).toBe('22ms');
+    expect(runDurationLabel(900)).toBe('0.9 s');
+    expect(runDurationLabel(74_000)).toBe('1 m 14 s');
+  });
+
+  it('keeps a measured zero distinct from an unmeasured count', () => {
+    expect(itemFlow(node({ itemsIn: 0, itemsOut: 5 }))).toBe('0 → 5');
+    expect(itemFlow(node({ itemsIn: undefined, itemsOut: 5 }))).toBe('— → 5');
+    expect(itemFlow(node())).toBe('—');
+  });
+
+  it('says what a row without a duration is doing instead of printing a dash', () => {
+    expect(durationLabel(node({ durationMs: 41 }), true)).toBe('41ms');
+    expect(durationLabel(node({ status: 'running' }), false)).toBe('running…');
+    expect(durationLabel(node({ status: 'idle' }), false)).toBe('queued');
+    expect(durationLabel(node({ status: 'idle' }), true)).toBe('—');
+  });
+
+  it('D4: the step a gate is parked on is waiting, not running', () => {
+    // `park_for_approval` writes a `running` step row and leaves it open for
+    // the whole wait, so the row that is doing nothing looked the busiest.
+    const gate = node({ id: 'gate', label: 'gate', path: 'gate', stepId: 'gate', status: 'running' });
+    expect(durationLabel(gate, false, 'gate')).toBe('waiting for you');
+    // And only that row.
+    expect(durationLabel(node({ status: 'running' }), false, 'gate')).toBe('running…');
+    // A row that did finish reports its duration whatever the run is waiting on.
+    expect(durationLabel({ ...gate, durationMs: 41 }, false, 'gate')).toBe('41ms');
+  });
+});
+
+describe('inputSources', () => {
+  const connections = [
+    { from_node: 'parity', from_port: 'true', to_node: 'even' },
+    { from_node: 'seed', from_port: 'main', to_node: 'even' },
+  ];
+
+  it('names the upstream step and the branch it came down', () => {
+    const sources = inputSources(node({ id: 'even', label: 'even', stepId: 'even' }), connections);
+    expect(inputSourceLabel(sources)).toBe('parity · true + seed');
+  });
+
+  it('names nothing for a row that is not a step of this flow', () => {
+    // Its upstreams live in a definition this editor does not have open, and a
+    // confident wrong name is worse than none.
+    expect(inputSources(node({ stepId: undefined, path: 'enrich.even' }), connections)).toEqual([]);
+  });
+});
+
+describe('logLines', () => {
+  it('transcribes a step that ran', () => {
+    const lines = logLines(
+      node({
+        startedAt: '2026-08-16T10:24:31.402Z',
+        finishedAt: '2026-08-16T10:24:31.443Z',
+        durationMs: 41,
+        itemsIn: 2,
+        itemsOut: 2,
+      }),
+      FINISHED,
+    );
+    expect(lines.map((line) => line.text)).toEqual([
+      'started',
+      'received 2 items',
+      'finished in 41ms, 2 items out',
+    ]);
+    // Milliseconds, because steps here routinely finish inside one second and a
+    // transcript where every line shares a timestamp has stopped being one.
+    expect(lines[0].time).toMatch(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+  });
+
+  it('is never empty for a step that never ran', () => {
+    const lines = logLines(node({ status: 'skipped' }), FINISHED);
+    expect(lines).toEqual([
+      { time: '--:--:--', text: 'skipped — nothing came down this branch' },
+    ]);
+  });
+});
+
+describe('detailSentence — the row a parked run is waiting on', () => {
+  it('says it is waiting, not that it is running', () => {
+    // The engine leaves a gate's row `running` for the whole wait. The tree row
+    // has said "waiting for you" since Bucket 1; the pane beside it said "is
+    // running" until a browser showed the two together.
+    const gate = node({ status: 'running' });
+    expect(
+      detailSentence(gate, {
+        runFinished: false,
+        runStatus: 'awaiting_human',
+        waitingStepId: 'format',
+      }),
+    ).toBe('format is waiting for you');
+  });
+});
+
+describe('consequenceCaption — \u00a75', () => {
+  const fetch = node({ id: 'fetch', label: 'fetch', displayName: 'Fetch orders' });
+  const score = node({ id: 'score', label: 'score', displayName: 'Score risk' });
+  const run: RunNode = { id: '', kind: 'run', label: 'run_1a2b', path: '', status: 'succeeded' };
+  /** `fetch`, this row, `score` \u2014 at the top level unless told otherwise. */
+  const walk = (self: RunNode, parent: RunNode = run): Siblings => ({
+    list: [fetch, self, score],
+    index: 1,
+    parent,
+  });
+
+  it('tells a finished run it is a record, not a thing to press buttons on', () => {
+    // The reader of a finished run is the one most likely to be looking for
+    // "run it again", which \u00a75 removes on purpose.
+    expect(consequenceCaption(run, FINISHED, { list: [], index: -1, parent: null })).toBe(
+      'A finished run is a permanent record \u2014 it never changes.',
+    );
+  });
+
+  it('says what stopping a live run costs, and what answering a parked one buys', () => {
+    expect(consequenceCaption(run, LIVE, null)).toMatch(/^Stopping it leaves/);
+    expect(
+      consequenceCaption(run, { runFinished: false, runStatus: 'awaiting_human' }, null),
+    ).toMatch(/carries on once you answer/);
+  });
+
+  it('names the step a success handed on to', () => {
+    expect(consequenceCaption(node(), FINISHED, walk(node()))).toBe(
+      'Its output went on to \u201cScore risk\u201d.',
+    );
+  });
+
+  it('counts the blast radius of a failure, and only among its siblings', () => {
+    const failed = node({ status: 'failed' });
+    expect(consequenceCaption(failed, FINISHED, walk(failed))).toBe(
+      'Because this step failed, the 1 step after it never ran.',
+    );
+    // A pass that failed did not stop the steps after the loop \u2014 the tree
+    // cannot support that accusation, so the caption does not make it.
+    const pass = node({ kind: 'iteration', label: 'Pass 2', status: 'failed' });
+    const loop: RunNode = { id: 'batch', kind: 'loop', label: 'batch', path: 'batch', status: 'failed' };
+    expect(
+      consequenceCaption(pass, FINISHED, { list: [fetch, pass], index: 1, parent: loop }),
+    ).toBe('It failed on the last step inside \u201cbatch\u201d.');
+  });
+
+  it('reads the same absence two ways, as the rest of the pane does', () => {
+    const idle = node({ status: 'idle' });
+    expect(consequenceCaption(idle, LIVE, null)).toMatch(/^Waiting its turn/);
+    expect(consequenceCaption(idle, FINISHED, null)).toMatch(/^It never ran/);
+  });
+
+  it('says what answering a gate releases, in the run\u2019s own numbers', () => {
+    const gate = node({ status: 'running', itemsIn: 3 });
+    const nav = walk(gate);
+    const parked: DetailContext = {
+      runFinished: false,
+      runStatus: 'awaiting_human',
+      waitingStepId: 'format',
+    };
+    expect(consequenceCaption(gate, parked, nav)).toBe(
+      'Answering releases 3 items and lets the 1 step after it run.',
+    );
+    /* The same row as `/runs/:id` has it: **no `stepId`**, because that is set
+       only where a canvas holds the node. Comparing on it alone told a parked
+       run's gate it was still working \u2014 the browser's finding. */
+    const pageRow = { ...gate, stepId: undefined };
+    expect(consequenceCaption(pageRow, parked, nav)).toMatch(/^Answering releases 3 items/);
+    // Without the gate, the same row is simply still working.
+    expect(consequenceCaption(gate, LIVE, nav)).toBe('Still working \u2014 its output is not final yet.');
+  });
+
+  it('does not tell a pass its output went to the next pass', () => {
+    // A loop hands the next batch to the next pass; the pass does not.
+    const pass = node({ kind: 'iteration', label: 'Pass 1' });
+    const two = node({ id: 'p2', kind: 'iteration', label: 'Pass 2' });
+    const loop: RunNode = { id: 'batch', kind: 'loop', label: 'batch', path: 'batch', status: 'succeeded' };
+    expect(consequenceCaption(pass, FINISHED, { list: [pass, two], index: 0, parent: loop })).toBe(
+      'The loop carried on to Pass 2.',
+    );
+    expect(consequenceCaption(two, FINISHED, { list: [pass, two], index: 1, parent: loop })).toBe(
+      'This was the last pass inside \u201cbatch\u201d.',
+    );
+  });
+});

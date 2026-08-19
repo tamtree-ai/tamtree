@@ -62,10 +62,33 @@ def _page(title: str, intro: str, body: str) -> str:
 
 def _node_types() -> str:
     from tamtree_sdk import PluginRegistry
+    from tamtree_server.plugin_set import FIRST_PARTY_DISTRIBUTIONS
 
     registry = PluginRegistry()
     registry.discover()
-    manifests = [node.manifest for node in registry.nodes().values()]
+
+    # First-party only. `discover()` finds every installed plugin, and this page
+    # says in its own intro that it describes the built-in set — so on any
+    # machine with a third-party plugin installed (which is the documented dev
+    # shape: `TAMTREE_DEV_PLUGINS_DIR` editable-installs one at boot) an
+    # unfiltered walk both states something false and fails `make docs-check`
+    # with drift the developer did not cause and cannot commit.
+    #
+    # Filtered on the *distribution* rather than the plugin manifest name
+    # because that is the vocabulary `FIRST_PARTY_DISTRIBUTIONS` speaks. A
+    # plugin whose entry point carries no distribution metadata is excluded:
+    # only hand-built `EntryPoint`s in tests lack it, and a doc page is not
+    # where to guess.
+    node_plugins = registry.node_plugins()
+    plugins = registry.plugins()
+    first_party = {
+        name
+        for name, plugin_name in node_plugins.items()
+        if (loaded := plugins.get(plugin_name)) is not None
+        and loaded.distribution in FIRST_PARTY_DISTRIBUTIONS
+    }
+
+    manifests = [node.manifest for name, node in registry.nodes().items() if name in first_party]
     manifests = [m for m in manifests if not m.abstract]
     manifests.sort(key=lambda m: (m.category, m.name))
 

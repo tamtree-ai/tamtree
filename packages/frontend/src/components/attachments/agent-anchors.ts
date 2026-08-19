@@ -24,12 +24,18 @@ export type AgentFacet = keyof typeof AGENT_SECTION_ANCHORS;
 
 /**
  * Find an anchor and make sure it is actually visible before a caller
- * `scrollIntoView`s it. Task 5.6 moved the `model` and `memory` facets inside
- * the page's Advanced-settings `<Disclosure>`; a closed native `<details>`
- * hides its content from layout entirely, so an anchor inside one resolves in
- * the DOM (the id exists) but scrolling to it is a no-op. Opening the ancestor
- * first is what makes "every anchor id resolves in both variants" true in
- * practice, not just in `querySelector`.
+ * `scrollIntoView`s it. A closed native `<details>` hides its content from
+ * layout entirely, so an anchor inside one resolves in the DOM (the id exists)
+ * but scrolling to it is a no-op. Opening the ancestor first is what makes
+ * "every anchor id resolves in both variants" true in practice, not just in
+ * `querySelector`.
+ *
+ * **`memory` is the only facet still inside the Advanced-settings
+ * `<Disclosure>`** — phase E moved `model` out to a top-level section of its
+ * own. The lookup stays id-agnostic rather than being narrowed to `memory`:
+ * `closest('details')` simply finds nothing for a top-level anchor, and an
+ * id-agnostic helper is what keeps this correct the next time a section moves
+ * in or out of a disclosure.
  *
  * Setting `.open` directly (rather than lifting Disclosure into controlled
  * state) is safe: React only writes the `open` attribute when the

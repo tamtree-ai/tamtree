@@ -10,10 +10,10 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Category | Nodes |
 |---|---|
 | AI | 6 |
-| Connectors | 11 |
+| Connectors | 10 |
 | Data | 5 |
 | Files & media | 4 |
-| Flow | 6 |
+| Flow | 7 |
 | Human | 2 |
 | Knowledge | 4 |
 | Logic | 6 |
@@ -48,7 +48,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `prompt` | `string` | no | — | What to send the agent. Supports expressions; blank sends the incoming item's text. |
 | `dry_run` | `boolean` | no | `False` | Preview mode: emit the input this step would have sent as its output and make no model call, so the step costs nothing while you get the upstream data right. |
 | `max_tool_calls` | `number` | no | `8` | How many read-only tool calls this step may make before it has to answer. The agent's side-effecting tools never run here — use a Crew for approval-gated work. |
-| `model_tier` | `options` | no | — | Route this step through the workspace routing rule for the tier, cascading across its models. Ignored when a specific model is set above. |
+| `model_tier` | `string` | no | — | Route this step through a model collection, cascading across its models in order. Ignored when a specific model is set above. |
 
 ### `tamtree.classify`
 
@@ -59,7 +59,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `model_profile` | `string` | no | — | Model profile name; blank uses the workspace default. |
-| `model_tier` | `options` | no | — | Route this step through the workspace routing rule for the tier, cascading across its models. Ignored when a specific model is set above. |
+| `model_tier` | `string` | no | — | Route this step through a model collection, cascading across its models in order. Ignored when a specific model is set above. |
 | `text` | `string` | yes | — |  |
 | `categories` | `json` | yes | — | List of category names to choose from. |
 
@@ -83,7 +83,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `model_profile` | `string` | no | — | Model profile name; blank uses the workspace default. |
-| `model_tier` | `options` | no | — | Route this step through the workspace routing rule for the tier, cascading across its models. Ignored when a specific model is set above. |
+| `model_tier` | `string` | no | — | Route this step through a model collection, cascading across its models in order. Ignored when a specific model is set above. |
 | `text` | `string` | yes | — |  |
 | `schema` | `json` | yes | — | JSON Schema the extracted data must match. |
 
@@ -96,23 +96,11 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `model_profile` | `string` | no | — | Model profile name; blank uses the workspace default. |
-| `model_tier` | `options` | no | — | Route this step through the workspace routing rule for the tier, cascading across its models. Ignored when a specific model is set above. |
+| `model_tier` | `string` | no | — | Route this step through a model collection, cascading across its models in order. Ignored when a specific model is set above. |
 | `system_prompt` | `string` | no | — |  |
 | `prompt` | `string` | yes | — |  |
 
 ## Connectors
-
-### `linkedin.create_post`
-
-**LinkedIn — Create post** — Publish a text post to the authenticated member's LinkedIn feed.
-
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `linkedin_api`
-
-| Param | Type | Required | Default | Description |
-|---|---|---|---|---|
-| `commentary` | `string` | yes | — | Body of the post. Map from an upstream item with {{ }}. |
-| `visibility` | `options` | no | `PUBLIC` |  |
-| `author_urn` | `string` | no | — | Leave blank to resolve from OpenID userinfo (urn:li:person:{sub}). Override only if you already have the URN. |
 
 ### `tamtree.github_create_issue`
 
@@ -194,7 +182,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 |---|---|---|---|---|
 | `bucket` | `string` | yes | — |  |
 | `prefix` | `string` | no | — |  |
-| `max_keys` | `number` | no | `1000` |  |
+| `max_keys` | `number` | no | `1000` | Stop after this many objects (hard cap 10,000). Pages are followed automatically, so this is a total, not a page size. |
 
 ### `tamtree.s3_put_object`
 
@@ -400,7 +388,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 **Loop** — Runs another flow repeatedly — once per batch of input items, or again and again until a condition stops being true.
 
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`, `failed`
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`, `failed`, `status`
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -409,7 +397,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `batch_size` | `number` | no | `1` | How many input items each pass of the body receives. |
 | `condition` | `string` | no | — | Checked AFTER each pass, so the body always runs at least once; the loop repeats while this is truthy. It reads the pass's output ($json is the first output item) and the run's variables ($vars, read-only and unchanging for the whole loop — the signal that stops the loop has to come out of the body). Fields are read by subscript, e.g. {{ $json['draft_ready'] != "YES" }}. |
 | `max_iterations` | `number` | no | `25` | Safety cap on how many times the body runs (1 to 500). |
-| `on_max_iterations` | `options` | no | `fail` | Fail says the condition never came true and that is a defect; carry on is the deliberate "at most N rounds" pattern. |
+| `on_max_iterations` | `options` | no | `fail` | Once per batch: fail if the list needs more passes than the cap allows — checked before the first pass, so nothing is half-processed; carry on is the deliberate "just the first N" pattern. While a condition holds: fail says the condition never came true and that is a defect; carry on is the deliberate "at most N rounds" pattern. |
 | `on_item_error` | `options` | no | `stop` | Skip sends one error item to the 'failed' output and moves to the next batch, so one bad item does not lose the other ninety-nine. |
 
 ### `tamtree.respond_to_webhook`
@@ -424,6 +412,19 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `body` | `json` | no | `{}` | Expressions resolve here against this step's FIRST input item, e.g. {{ $json['order_id'] }} — one request gets one response. |
 | `status_code` | `number` | no | `200` | Any code from 100 to 599; anything else falls back to 200. |
 | `headers` | `json` | no | `{}` | Extra response headers. Content-Type is set from the body kind unless you name it here. |
+
+### `tamtree.return`
+
+**Return** — Ends a sub-workflow or loop body with the result and outcome it chooses.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `status` | `string` | no | `succeeded` | How this pass went: succeeded, skipped, or failed — or a word of your own. It lands on the caller's status output. An expression works, e.g. {{ 'skipped' if $json['already_done'] else 'succeeded' }}. |
+| `message` | `string` | no | — | A short human-readable reason, shown beside the outcome — "already indexed", "no rows matched". |
+| `source` | `options` | no | `items` |  |
+| `data` | `json` | no | `{}` | Resolved per item, so one pass can return many results. |
 
 ### `tamtree.subworkflow`
 

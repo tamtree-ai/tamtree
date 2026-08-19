@@ -56,6 +56,7 @@ import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from '
 
 import { cn } from '../lib/utils';
 import { useEdgeInsert } from './edge-insert';
+import { laneLabelAnchor, laneStepPosition, type ConvergeLane } from './edge-lanes';
 import type { EdgeRunState } from './run-graph';
 
 export interface DataEdgeData {
@@ -79,6 +80,10 @@ export interface DataEdgeData {
    *  what a connection *will* be is the question on screen while a proposal is
    *  up — and takes brand, the one colour the Composer speaks in. */
   proposed?: 'added' | 'removed';
+  /** Which of the edges landing on this input handle this one is, when it is
+   *  not the only one. Decided in `FlowCanvas` — an edge cannot see its
+   *  siblings — and it moves both the bend and the chips (`edge-lanes.ts`). */
+  lane?: ConvergeLane;
   [key: string]: unknown;
 }
 
@@ -167,7 +172,15 @@ export function DataEdge({
   const [overPath, setOverPath] = useState(false);
   const [overPill, setOverPill] = useState(false);
   const requestInsert = useEdgeInsert();
-  const [path, labelX, labelY] = getSmoothStepPath({
+  const edgeData = data as DataEdgeData | undefined;
+  /* Several connections into one input. They have to meet — but not halfway
+     across, and not on top of each other's labels. See `edge-lanes.ts`;
+     `undefined`/`null` here is the overwhelmingly common case of an edge that
+     converges with nothing, and it draws exactly as it always did. */
+  const lane = edgeData?.lane;
+  const stepPosition = laneStepPosition(lane, sourceX, targetX);
+  const laneAnchor = laneLabelAnchor(lane, sourceX, sourceY, targetX);
+  const [path, autoLabelX, autoLabelY] = getSmoothStepPath({
     sourceX,
     sourceY,
     sourcePosition,
@@ -179,9 +192,11 @@ export function DataEdge({
        than as a mitre artefact, tight enough that two edges a slot apart
        still turn independently instead of merging into one curve. */
     borderRadius: 12,
+    ...(stepPosition !== undefined ? { stepPosition } : {}),
   });
+  const labelX = laneAnchor?.x ?? autoLabelX;
+  const labelY = laneAnchor?.y ?? autoLabelY;
 
-  const edgeData = data as DataEdgeData | undefined;
   const state = edgeData?.runState ?? 'idle';
   const proposed = edgeData?.proposed;
   const portLabel = edgeData?.portLabel;

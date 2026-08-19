@@ -14,12 +14,12 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileText, History, MoreHorizontal, ShieldCheck, Users } from 'lucide-react';
+import { FileText, History, MoreHorizontal, ShieldCheck, Trash2, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
-import { Badge, Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailWidget, Section, Skeleton, TableSkeleton, StickyActionBar, Textarea } from '../components/ui';
+import { Badge, Button, ConfirmDialog, DETAIL_COLUMN, DETAIL_GRID, DETAIL_PAGE_FRAME, DETAIL_PAGE_FRAME_STICKY, DETAIL_PAGE_WRAPPER, DETAIL_RAIL_SCROLLING, IdentityTile, Menu, MenuContent, MenuItem, MenuTrigger, MetaBar, PageHeader, RailWidget, Section, Skeleton, StickyActionBar, TableSkeleton, Textarea, Tooltip } from '../components/ui';
 import { useLeaveGuard, usePageHeader } from '../layouts/AppShell';
 import { listEvalSuites } from '../lib/evals';
 import { formatTimestamp } from '../lib/format';
@@ -187,17 +187,19 @@ export function PolicyDetailPage() {
               </Button>
               {canGovern && (
                 <Menu>
-                  <MenuTrigger asChild>
-                    <button
-                      type="button"
-                      aria-label={`More actions for ${policy.name}`}
-                      className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
-                    >
-                      <MoreHorizontal size={15} aria-hidden />
-                    </button>
-                  </MenuTrigger>
+                  <Tooltip content={`More actions for ${policy.name}`}>
+                    <MenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`More actions for ${policy.name}`}
+                        className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                      >
+                        <MoreHorizontal size={15} aria-hidden />
+                      </button>
+                    </MenuTrigger>
+                  </Tooltip>
                   <MenuContent align="end">
-                    <MenuItem danger onSelect={() => setConfirmingDelete(true)}>
+                    <MenuItem danger icon={<Trash2 className="h-4 w-4" aria-hidden />} onSelect={() => setConfirmingDelete(true)}>
                       Delete policy
                     </MenuItem>
                   </MenuContent>

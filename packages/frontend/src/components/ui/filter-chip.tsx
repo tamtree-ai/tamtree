@@ -17,7 +17,13 @@ import { cn } from '../../lib/utils';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from './menu';
 
 const CHIP_BASE =
-  'inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-sm font-[520] transition-[background-color,border-color,color]';
+  'inline-flex shrink-0 items-center whitespace-nowrap rounded-full border transition-[background-color,border-color,color]';
+
+/** Page scale, and the run drawer's — see `Table`'s density note. */
+const CHIP_SIZE = {
+  default: 'h-7 gap-1.5 px-2.5 text-sm font-[520]',
+  dense: 'h-[22px] gap-1 px-2 text-xs font-semibold',
+} as const;
 
 function chipTone(active: boolean) {
   return active
@@ -53,6 +59,8 @@ export interface FilterChipProps {
    */
   defaultValue?: string;
   onSelect?: (value: string) => void;
+  /** Match the `FilterRow` this sits in. */
+  dense?: boolean;
   className?: string;
 }
 
@@ -64,16 +72,18 @@ export function FilterChip({
   selected,
   defaultValue,
   onSelect,
+  dense,
   className,
 }: FilterChipProps) {
+  const size = dense ? CHIP_SIZE.dense : CHIP_SIZE.default;
   if (options) {
     const isActive = selected !== undefined && selected !== defaultValue;
     return (
       <Menu>
         <MenuTrigger asChild>
-          <button type="button" className={cn(CHIP_BASE, chipTone(isActive), className)}>
+          <button type="button" className={cn(CHIP_BASE, size, chipTone(isActive), className)}>
             {label}
-            <ChevronDown size={13} strokeWidth={2.5} aria-hidden />
+            <ChevronDown size={dense ? 12 : 13} strokeWidth={2.5} aria-hidden />
           </button>
         </MenuTrigger>
         <MenuContent align="start">
@@ -91,7 +101,7 @@ export function FilterChip({
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={cn(CHIP_BASE, chipTone(active), className)}
+      className={cn(CHIP_BASE, size, chipTone(active), className)}
     >
       {label}
     </button>

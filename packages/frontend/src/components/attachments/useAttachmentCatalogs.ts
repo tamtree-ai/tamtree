@@ -19,6 +19,7 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { listKnowledgeBases } from '../../lib/knowledge';
+import { listModelCollections } from '../../lib/model-collections';
 import { listModelProfiles } from '../../lib/models';
 import { listPersonas } from '../../lib/personas';
 import { listPolicies } from '../../lib/policies';
@@ -26,9 +27,17 @@ import { listSkills } from '../../lib/skills';
 
 export function useAttachmentCatalogs() {
   const models = useQuery({ queryKey: ['models'], queryFn: listModelProfiles });
+  /* Named collections an agent can route through. Small and bounded like the
+     five below — a workspace has a handful — and it belongs here rather than
+     in `AgentConfigSections` because the member inspector and the canvas
+     drawer ask the same question and must get the same answer. */
+  const modelCollections = useQuery({
+    queryKey: ['model-collections'],
+    queryFn: listModelCollections,
+  });
   const personas = useQuery({ queryKey: ['personas'], queryFn: listPersonas });
   const policies = useQuery({ queryKey: ['policies'], queryFn: listPolicies });
   const skills = useQuery({ queryKey: ['skills'], queryFn: listSkills });
   const knowledgeBases = useQuery({ queryKey: ['knowledge-bases'], queryFn: listKnowledgeBases });
-  return { models, personas, policies, skills, knowledgeBases };
+  return { models, modelCollections, personas, policies, skills, knowledgeBases };
 }

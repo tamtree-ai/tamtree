@@ -105,3 +105,61 @@ test('a run of a published version draws that version, branches not taken includ
   await expect(page.getByText(/ran inside another flow/)).toBeHidden();
   await expect(page.getByText(/received .* from Refund\./)).toBeVisible();
 });
+
+test('the run map draws the workflow the author drew, with the run on it', async ({ page }) => {
+  await login(page);
+  const stamp = Date.now();
+
+  const created = await page.request.post('/api/flows', {
+    headers: STUDIO,
+    data: { name: `map e2e ${stamp}`, definition: DEFINITION },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const flowId = (await created.json()).id;
+  await page.request.post(`/api/flows/${flowId}/publish`, { headers: STUDIO });
+  await page.request.post(`/api/flows/${flowId}/activate`, { headers: STUDIO });
+
+  const key = await page.request.post('/api/keys', {
+    headers: STUDIO,
+    data: { name: `map-e2e-${stamp}`, scopes: ['run:flow', 'read:runs'] },
+  });
+  const auth = { Authorization: `Bearer ${(await key.json()).key}` };
+  const started = await page.request.post(`/v1/flows/${flowId}/run`, { headers: auth, data: {} });
+  const runId = (await started.json()).run.id as string;
+
+  await page.goto(`/runs/${runId}`);
+  await expect(page.getByRole('heading', { name: /^Refund 240/ })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /^Refund 240/ })).toBeHidden({ timeout: 60_000 });
+
+  const map = page.getByRole('region', { name: 'Where the run went' }).or(
+    page.locator('section', { hasText: 'Where the run went' }).first(),
+  );
+  await expect(page.getByRole('heading', { name: 'Where the run went' })).toBeVisible();
+
+  // A card per node of the executed definition — including the one the run
+  // went around, which is the whole reason the map is worth drawing.
+  for (const [name, word] of [
+    ['Start', 'Done'],
+    ['Refund', 'Done'],
+    ['Gate', 'Done'],
+    ['Pay', 'Done'],
+    ['Decline', 'Skipped'],
+  ] as const) {
+    await expect(map.getByRole('button', { name: `${name} — ${word}` })).toBeVisible();
+  }
+
+  // §4.2's connectors: the branch that carried, and the one that did not.
+  await expect(map.getByText('approved · 1 item')).toBeVisible();
+  await expect(map.getByText('rejected · 0 items')).toBeVisible();
+
+  // Clicking a card selects that step in the workspace below — one selection,
+  // two surfaces.
+  await map.getByRole('button', { name: 'Pay — Done' }).click();
+  await expect(page.locator('[data-pane=detail]')).toContainText('Pay');
+  await expect(map.getByRole('button', { name: 'Pay — Done' })).toHaveAttribute('aria-current', 'true');
+
+  // And Timing is still one click away.
+  await page.getByRole('button', { name: 'Timing', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Where the time went' })).toBeVisible();
+});

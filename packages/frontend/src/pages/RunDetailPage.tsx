@@ -26,6 +26,8 @@ import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
+import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
+import { loopPasses } from '../components/runs/runmap/run-map';
 import {
   Button,
   ConfirmDialog,
@@ -51,7 +53,7 @@ import { isRunInFlight } from '../editor/use-editor-run';
 import { humaniseNodeId, parsePath } from '../components/runs/runtree/run-tree';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
-import type { Connection, NodeManifest } from '../editor/types';
+import type { Connection, FlowDefinition, NodeManifest } from '../editor/types';
 import { edgeId } from '../editor/convert';
 import type { RunGraphEdge } from '../editor/run-graph';
 import { useRunStream } from '../hooks/useRunStream';
@@ -81,6 +83,7 @@ import {
 } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
+import { cn } from '../lib/utils';
 
 const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
 /** A stable empty for the run's wiring while it is loading, or where the
@@ -456,6 +459,14 @@ export function RunDetailPage() {
   // fire-and-forget: cancelling is a request, so the badge only flips once
   // the run's own status says so.
   const [confirmingStop, setConfirmingStop] = useState(false);
+  /* §4.2's Map / Timing. Map is the default: "where in my workflow" is the
+     question a reader who did not write the workflow arrives with, and the
+     timeline answers a follow-up. */
+  const [mapView, setMapView] = useState<'map' | 'timing'>('map');
+  /* §4.2 has no narrow behaviour, so this is the same judgement §4.10 made for
+     the workspace: below the width a picture needs, offer the view that fits
+     rather than a shrunken version of the one that does not. */
+  const mapFits = useMapFits();
   const cancel = useMutation({
     mutationFn: () => cancelRun(id),
     /* Close on success only. The old inline popover could close on *settled*
@@ -780,6 +791,16 @@ export function RunDetailPage() {
     );
     if (row?.kind === 'node') tree.select(row.node);
   };
+  /* §4.2's map needs the version that ran, so it is offered only where F2 had
+     a stored one to fetch. A draft test run keeps the timeline it always had
+     rather than being shown a map of a workflow that may have been edited since
+     — a picture of something that did not happen is worse than no picture. */
+  const canMap = mapFits && ranVersion > 0 && Boolean(definitionQuery.data?.nodes.length);
+  /* What is on screen, which is not the same as what the reader last chose: a
+     window narrowed below the map's width keeps their choice and shows the
+     timeline, and the heading has to say the timeline. The browser found this
+     one — "Where the run went" over a list of bars. */
+  const showingMap = canMap && mapView === 'map';
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
   // T3.2: null unless the run row carries a classified failure — a cancel's
   // reason lives in the same column and is not a fault to assign blame for.
@@ -1064,17 +1085,74 @@ export function RunDetailPage() {
       <RunOutputSection output={runOutput.data ?? null} />
 
       {steps.length > 0 && (
+        /* §4.2. **Map or Timing, never both stacked** — they are two answers to
+           one question (*what happened where*) and a page that prints both
+           makes the reader choose which to trust. Map is the default because
+           "where in my workflow" is the question somebody who did not write the
+           workflow arrives with; Timing is the specialist follow-up, and it is
+           the view this page has always had.
+
+           The map needs the version that ran, so it is offered only where F2
+           had something to fetch. A draft test run keeps the timeline it always
+           had rather than being shown a map of a workflow that may have been
+           edited since — which would be a picture of something that did not
+           happen. */
         <Section
           className="mt-6"
-          title="Where the time went"
-          description="Each bar is one step, to scale."
+          title={showingMap ? 'Where the run went' : 'Where the time went'}
+          actions={
+            canMap ? (
+              /* `Section` draws `actions` *instead of* `description`, so the
+                 sentence rides along here rather than disappearing the moment
+                 this section gained a control. */
+              <div className="flex items-center gap-2">
+                <span className="hidden text-xs text-ink-3 sm:inline">
+                  {showingMap
+                    ? 'Your workflow, with what this run did to it.'
+                    : 'Each bar is one step, to scale.'}
+                </span>
+                <div className="flex items-center gap-0.5" role="group" aria-label="View">
+                  {(['map', 'timing'] as const).map((candidate) => (
+                    <button
+                      key={candidate}
+                      type="button"
+                      aria-pressed={mapView === candidate}
+                      onClick={() => setMapView(candidate)}
+                      className={cn(
+                        'rounded-btn px-2 py-0.5 text-xs font-bold',
+                        mapView === candidate
+                          ? 'bg-surface-2 text-ink'
+                          : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
+                      )}
+                    >
+                      {candidate === 'map' ? 'Map' : 'Timing'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : undefined
+          }
         >
-          <RunTimeline
-            steps={steps}
-            label={stepLabel}
-            selectedNodeId={selectedStep?.node_id ?? null}
-            onSelect={selectByNodeId}
-          />
+          {showingMap ? (
+            <RunMap
+              className="h-[clamp(240px,36vh,420px)]"
+              definition={definitionQuery.data as FlowDefinition}
+              graph={tree.graph}
+              passes={loopPasses(tree.root)}
+              manifestOf={(type) => manifests.get(type)}
+              nameOf={humaniseNodeId}
+              runFinished={terminal}
+              selectedId={tree.focused?.path ?? null}
+              onSelect={selectByNodeId}
+            />
+          ) : (
+            <RunTimeline
+              steps={steps}
+              label={stepLabel}
+              selectedNodeId={selectedStep?.node_id ?? null}
+              onSelect={selectByNodeId}
+            />
+          )}
         </Section>
       )}
 

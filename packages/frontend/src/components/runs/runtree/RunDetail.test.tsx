@@ -157,10 +157,21 @@ describe('RunDetail', () => {
     expect(await screen.findByLabelText('what format received')).toHaveTextContent('"n": 1');
   });
 
-  it('offers no Items | JSON choice where there are no items to read', () => {
+  it('offers no Readable | JSON choice where there are no items to read', () => {
     // A failure shows its trace, and a trace is not a list with two renderings.
     mount({ node: node({ status: 'failed', error: { message: 'boom' } }) });
     expect(screen.queryByRole('group', { name: 'Item view' })).toBeNull();
+  });
+
+  it('keeps the technical id beside a sentence that no longer contains it', () => {
+    mount({
+      node: node({ displayName: 'Format the reply', description: 'Shapes the answer' }),
+    });
+    // §4.3: the sentence speaks the workflow's words…
+    expect(screen.getByText(/^Format the reply finished/)).toBeInTheDocument();
+    // …and `format` survives as mono reference text, because it is what an
+    // expression, a log line and the API all call this step.
+    expect(screen.getByText('format', { selector: 'span.font-mono' })).toBeInTheDocument();
   });
 
   it('points the run root at the tree rather than inventing a table for it', () => {

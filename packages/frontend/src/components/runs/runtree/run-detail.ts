@@ -49,7 +49,12 @@ export const DETAIL_VIEW_LABEL: Record<DetailView, string> = {
 export type ItemShape = 'items' | 'json';
 
 export const ITEM_SHAPE_LABEL: Record<ItemShape, string> = {
-  items: 'Items',
+  /* §4.3: **Readable**, not *Items*. The tab's job is to say what it does to
+     the data, and both tabs are showing items — so a pair labelled `Items |
+     JSON` implied the second one was something else, which is the confusion
+     this vocabulary was chosen to avoid. The state stays `items`: the tab is a
+     rendering, the data is items either way. */
+  items: 'Readable',
   json: 'JSON',
 };
 

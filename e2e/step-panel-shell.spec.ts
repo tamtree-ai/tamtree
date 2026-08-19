@@ -237,7 +237,7 @@ test('a run lands in the drawer, in either shape, with the fields still on scree
     0,
   );
 
-  // Items | JSON: the same items, the other way of reading them.
+  // Readable | JSON: the same items, the other way of reading them.
   await drawer.getByRole('button', { name: 'JSON', exact: true }).click();
   await expect(drawer.getByLabel(/beta.s output items/)).toContainText('"b": 2');
   await expect(drawer.getByRole('region', { name: /Item 1/ })).toHaveCount(0);

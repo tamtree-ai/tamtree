@@ -35,10 +35,11 @@
  * row to announce, and the keyboard already has `→`/`←` for the same job.
  */
 
-import { AlertTriangle, Check, ChevronDown, Minus } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { cn } from '../../../lib/utils';
+import { RUN_STATUS_ICON } from '../RunStatusBadge';
 import type { RunStatus } from '../../../editor/types';
 import { clockTime, durationLabel, itemFlow, rowItemLabel, statusWord } from './run-detail';
 import { nodeName, type RunNode } from './run-tree';
@@ -451,9 +452,17 @@ const STATUS_TEXT: Partial<Record<RunStatus, string>> = {
   running: 'text-running-ink',
 };
 
-/** 14px of status. A glyph inside the dot, not colour alone: `succeeded` and
- *  `failed` at 14px are two circles that differ only in hue, which is exactly
- *  the case 1.4.1 exists for. */
+/**
+ * 14px of status. A glyph inside the dot, not colour alone: `succeeded` and
+ * `failed` at 14px are two circles that differ only in hue, which is exactly
+ * the case 1.4.1 exists for.
+ *
+ * §4.4: the glyph comes from `RUN_STATUS_ICON`, the same map the badge draws
+ * from — a run marked with a check on the page and an alert in the tree would
+ * be worse than either. `running` and `idle` keep hand-drawn *shapes* rather
+ * than glyphs, and that is not a fork: a pulsing ring and a dashed outline say
+ * "in progress" and "nothing here yet" at 14px in a way no 10px icon does.
+ */
 function StatusDot({ status }: { status: RunStatus }) {
   if (status === 'running') {
     return (
@@ -477,7 +486,7 @@ function StatusDot({ status }: { status: RunStatus }) {
       : status === 'failed'
         ? 'bg-danger text-white'
         : 'bg-line-2 text-white';
-  const Glyph = status === 'succeeded' ? Check : status === 'failed' ? AlertTriangle : Minus;
+  const Glyph = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.skipped;
   return (
     <span aria-hidden className={cn('grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full', tone)}>
       <Glyph className="h-2.5 w-2.5" strokeWidth={3} />

@@ -37,6 +37,7 @@ import {
   PageHeader,
   Section,
   StatStrip,
+  StatTile,
   Textarea,
   buttonClass,
   fieldClass,
@@ -323,16 +324,6 @@ function SuggestFixDialog({
   );
 }
 
-function Stat({ k, v, d }: { k: string; v: string; d: string }) {
-  return (
-    <div className="rounded border border-line bg-surface p-4">
-      <div className="text-xs font-semibold uppercase tracking-wide text-ink-3">{k}</div>
-      <div className="mt-1 text-lg font-semibold text-ink">{v}</div>
-      <div className="mt-0.5 text-sm text-ink-3">{d}</div>
-    </div>
-  );
-}
-
 /**
  * What a step spent (OB-T5). Silent for steps that never called a model —
  * a data node showing "0 tokens · free" is noise, not information.
@@ -494,13 +485,16 @@ function RunOutputSection({ runId, ready }: { runId: string; ready: boolean }) {
                 {port} → {portItems.length} item{portItems.length === 1 ? '' : 's'}
               </p>
             )}
-            <pre className="mt-1 overflow-x-auto rounded bg-surface-2 p-2 font-mono text-xs leading-relaxed text-ink">
+            {/* C6: `LogBlock`, which the step inspector in this same file was
+                already using for the same payload. One file rendering one shape
+                two ways is how the two drift. */}
+            <LogBlock className="mt-1">
               {JSON.stringify(
                 portItems.map((item) => item.json),
                 null,
                 2,
               )}
-            </pre>
+            </LogBlock>
           </div>
         ))}
       </div>
@@ -641,9 +635,17 @@ export function RunDetailPage() {
     );
   }
   if (runQuery.isError || !runQuery.data) {
+    /* C7: the skill's error shape — the sentence, and a ghost Retry. A page
+       whose only exit was the browser's back button treated every transient
+       fetch failure as terminal. */
     return (
-      <div className="p-8 text-sm text-danger-ink">
-        Couldn’t load this run — it may belong to another workspace.
+      <div className="flex flex-col items-start gap-3 p-8">
+        <p className="text-sm text-danger-ink">
+          Couldn’t load this run — it may belong to another workspace.
+        </p>
+        <Button variant="ghost" onClick={() => void refetchRun()}>
+          Retry
+        </Button>
       </div>
     );
   }
@@ -679,7 +681,18 @@ export function RunDetailPage() {
   return (
     <div className={DETAIL_PAGE_FRAME}>
       <div className={DETAIL_PAGE_WRAPPER}>
+      {/* C1. `sticky` is the whole of it: on a 40-step run **Stop run** and
+          **Open workflow** used to scroll off and never come back, and Stop is
+          time-sensitive in a way even Save is not.
+
+          The frame stays `DETAIL_PAGE_FRAME`, *not* `_STICKY`, and `03`'s C1
+          asked for both. `_STICKY`'s `pb-28` clears a `StickyActionBar` — read
+          its docstring — and this page is read-only, with nothing to be dirty
+          against and no bar to clear. `SkillNewPage` is the precedent and says
+          so in as many words. A sticky hero and a sticky action bar are two
+          different stickies; only one of them is on this page. */}
       <PageHeader
+        sticky
         back={{ to: '/runs', label: 'Runs' }}
         eyebrow={
           <MetaBar
@@ -749,19 +762,37 @@ export function RunDetailPage() {
         }
       />
 
+      {/* C3: `StatTile`, not the private `Stat` this page used to declare. That
+          fork was visible, not merely structural — its label was
+          `text-xs font-semibold uppercase tracking-wide` against the tile's
+          `text-xs font-medium`, and its value `text-lg` against the tile's 26px
+          — so a run's tiles were a different size from every other page's. */}
       <StatStrip>
-        <Stat k="Progress" v={`${steps.length} step${steps.length === 1 ? '' : 's'}`} d={progressDetail} />
-        <Stat
-          k="Duration"
-          v={formatDuration(runDurationMs(run))}
-          d={run.status === 'running' ? 'and counting' : 'from start to finish'}
+        <StatTile
+          label="Progress"
+          value={`${steps.length} step${steps.length === 1 ? '' : 's'}`}
+          detail={progressDetail}
+          /* A failed run's step count is not neutral information. */
+          tone={failedIndex >= 0 ? 'alert' : undefined}
         />
-        <Stat
-          k="Usage"
-          v={formatUsd(usage.cost)}
-          d={usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls'}
+        <StatTile
+          label="Duration"
+          value={formatDuration(runDurationMs(run))}
+          detail={run.status === 'running' ? 'and counting' : 'from start to finish'}
         />
-        <Stat k="Version" v={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`} d="what this run executed" />
+        <StatTile
+          label="Usage"
+          value={formatUsd(usage.cost)}
+          detail={usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls'}
+          /* IA10: a run that called no model has nothing to report here, and
+             `$0.00` in full ink reads as a measurement rather than an absence. */
+          tone={usage.tokens === 0 && usage.cost === 0 ? 'muted' : undefined}
+        />
+        <StatTile
+          label="Version"
+          value={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`}
+          detail="what this run executed"
+        />
       </StatStrip>
 
       {pending && (

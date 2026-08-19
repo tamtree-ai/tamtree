@@ -491,6 +491,25 @@ describe('trace-to-fix actions', () => {
 });
 
 describe('RunDetailPage', () => {
+  /* V0/C7. The error state used to be a bare sentence in a `p-8` div, so a
+     transient fetch failure was indistinguishable from a permanent one and the
+     only way out was the browser's back button. */
+  it('offers a Retry when the run will not load, and re-asks for it', async () => {
+    const routes = baseRoutes();
+    delete (routes as Record<string, unknown>)[`/api/runs/${RUN_ID}`];
+    const fetchMock = stubApi(routes);
+    mount();
+
+    expect(await screen.findByText(/Couldn’t load this run/)).toBeTruthy();
+
+    const runCalls = () =>
+      fetchMock.mock.calls.filter(([input]) => String(input).endsWith(`/api/runs/${RUN_ID}`)).length;
+    const before = runCalls();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    await vi.waitFor(() => expect(runCalls()).toBeGreaterThan(before));
+  });
+
   it('renders the timeline with manifest names and per-step durations', async () => {
     stubApi(baseRoutes());
     mount();

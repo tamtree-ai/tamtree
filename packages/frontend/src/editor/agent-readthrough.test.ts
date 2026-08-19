@@ -47,11 +47,20 @@ describe('agentReadthrough', () => {
     expect(tiles.find((t) => t.kind === 'memory')!.href).toBe('/agents/agent_42#agent-memory');
   });
 
-  it('prefers the model profile name, falling back to tier then default', () => {
+  it('prefers the model profile name, falling back to the collection then default', () => {
     expect(detailFor(agentReadthrough(agent()), 'model')).toBe('Claude Sonnet');
+    const routed = agent({ model_profile_name: null, model_tier: 'deep' });
+    // Named when the catalog is in hand...
     expect(
-      detailFor(agentReadthrough(agent({ model_profile_name: null, model_tier: 'deep' })), 'model'),
-    ).toBe('Deep tier');
+      detailFor(
+        agentReadthrough(routed, { collections: [{ slug: 'deep', name: 'Deep' }] }),
+        'model',
+      ),
+    ).toBe('Deep');
+    // ...and the raw slug when it is not, rather than a guess at the name. The
+    // collection may also simply be gone — the run still routes, to the
+    // workspace default.
+    expect(detailFor(agentReadthrough(routed), 'model')).toBe('deep');
     const bare = agentReadthrough(agent({ model_profile_name: null, model_tier: null }));
     expect(detailFor(bare, 'model')).toBe('Default model');
     // A model always resolves (workspace default), so its tile is never muted.

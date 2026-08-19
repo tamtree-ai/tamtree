@@ -35,7 +35,7 @@ const LISTINGS = [
   ['/proposals', 'Suggested fixes'],
   ['/budgets', 'Budgets'],
   ['/feedback', 'Feedback'],
-  ['/routing', 'Routing'],
+  ['/model-collections', 'Model collections'],
   ['/settings/observability', 'Observability'],
   ['/trust', 'Trust'],
 ] as const;

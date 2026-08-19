@@ -368,9 +368,6 @@ from .register_body import RegisterBody
 from .replay_in import ReplayIn
 from .resource_summary import ResourceSummary
 from .rollout_out import RolloutOut
-from .routing_rule_out import RoutingRuleOut
-from .routing_rule_page import RoutingRulePage
-from .routing_rule_upsert import RoutingRuleUpsert
 from .run_decision_in import RunDecisionIn
 from .run_decision_in_decision import RunDecisionInDecision
 from .run_detail import RunDetail
@@ -880,9 +877,6 @@ __all__ = (
     "ReplayIn",
     "ResourceSummary",
     "RolloutOut",
-    "RoutingRuleOut",
-    "RoutingRulePage",
-    "RoutingRuleUpsert",
     "RunDecisionIn",
     "RunDecisionInDecision",
     "RunDetail",

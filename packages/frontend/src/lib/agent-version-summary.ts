@@ -14,7 +14,7 @@ const DIMENSIONS: ReadonlyArray<{ key: keyof AgentVersionSummary; label: string 
   { key: 'model_profile_name', label: 'model' },
   { key: 'persona_name', label: 'persona' },
   { key: 'memory_mode', label: 'memory' },
-  { key: 'model_tier', label: 'routing tier' },
+  { key: 'model_tier', label: 'model collection' },
   { key: 'tool_count', label: 'tools' },
   { key: 'skill_count', label: 'skills' },
   { key: 'knowledge_count', label: 'knowledge' },

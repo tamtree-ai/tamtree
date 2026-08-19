@@ -5009,28 +5009,6 @@ export interface components {
             /** Desired Set Hash */
             desired_set_hash: string;
         };
-        /** RoutingRuleOut */
-        RoutingRuleOut: {
-            /** Profile Names */
-            profile_names: string[];
-            /** Tier */
-            tier: string;
-            /**
-             * Updated At
-             * Format: date-time
-             */
-            updated_at: string;
-        };
-        /** RoutingRulePage */
-        RoutingRulePage: {
-            /** Items */
-            items: components["schemas"]["RoutingRuleOut"][];
-        };
-        /** RoutingRuleUpsert */
-        RoutingRuleUpsert: {
-            /** Profile Names */
-            profile_names: string[];
-        };
         /**
          * RunDecisionIn
          * @description One answer to a run parked on a §6.8 approval gate. `node_id` names the

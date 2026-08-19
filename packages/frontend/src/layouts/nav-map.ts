@@ -19,6 +19,7 @@ import {
   Home,
   Images,
   KeyRound,
+  Layers,
   LayoutTemplate,
   Lightbulb,
   ListChecks,
@@ -27,7 +28,6 @@ import {
   ShieldCheck,
   Sparkles,
   Theater,
-  Waypoints,
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
@@ -93,7 +93,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/tools', label: 'Tools & MCP', icon: Wrench },
       { to: '/extensions', label: 'Extensions', icon: Boxes },
       { to: '/models', label: 'Models', icon: Cpu },
-      { to: '/routing', label: 'Routing', icon: Waypoints },
+      { to: '/model-collections', label: 'Model collections', icon: Layers },
     ],
   },
   {

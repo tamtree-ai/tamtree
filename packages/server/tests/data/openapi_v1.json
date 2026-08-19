@@ -11365,65 +11365,6 @@
         "title": "RolloutOut",
         "type": "object"
       },
-      "RoutingRuleOut": {
-        "properties": {
-          "profile_names": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Profile Names",
-            "type": "array"
-          },
-          "tier": {
-            "title": "Tier",
-            "type": "string"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "tier",
-          "profile_names",
-          "updated_at"
-        ],
-        "title": "RoutingRuleOut",
-        "type": "object"
-      },
-      "RoutingRulePage": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/RoutingRuleOut"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "title": "RoutingRulePage",
-        "type": "object"
-      },
-      "RoutingRuleUpsert": {
-        "properties": {
-          "profile_names": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Profile Names",
-            "type": "array"
-          }
-        },
-        "required": [
-          "profile_names"
-        ],
-        "title": "RoutingRuleUpsert",
-        "type": "object"
-      },
       "RunDecisionIn": {
         "description": "One answer to a run parked on a \u00a76.8 approval gate. `node_id` names the\ngate being answered \u2014 carried so a client that raced a resume is answering\nsomething it can still identify, and so the audit row says *what* was\napproved rather than only that something was.",
         "properties": {

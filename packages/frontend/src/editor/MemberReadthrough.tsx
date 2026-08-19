@@ -24,6 +24,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { getAgent } from '../lib/agents';
+import { listModelCollections } from '../lib/model-collections';
 import { memberAgentId, memberToolIds } from './member-capabilities';
 import {
   MEMBER_READTHROUGH_EMPTY_MESSAGE,
@@ -58,6 +59,12 @@ export function MemberReadthrough({
   // `side_effecting` for the handful it has attached, nothing more.
   const { tools } = useAttachedTools(memberToolIds(member));
   const agentId = memberAgentId(member);
+  /* Same reason as `AgentReadthrough`: the member's JSON and the agent row both
+     carry a collection *slug*, and the tile should name it. */
+  const collections = useQuery({
+    queryKey: ['model-collections'],
+    queryFn: listModelCollections,
+  });
   const agentQuery = useQuery({
     queryKey: ['agent', agentId],
     queryFn: () => getAgent(agentId!),
@@ -79,7 +86,11 @@ export function MemberReadthrough({
     );
   }
 
-  const tiles = memberReadthrough(member, { tools, personas: personas.data?.items }, agent);
+  const tiles = memberReadthrough(
+    member,
+    { tools, personas: personas.data?.items, collections: collections.data?.items },
+    agent,
+  );
 
   return (
     <ReadthroughStrip

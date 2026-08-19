@@ -55,7 +55,7 @@ import {
   MEMORY_MODE_LABEL,
   type MemoryMode,
 } from '../../lib/memories';
-import { MODEL_TIERS, MODEL_TIER_HINT, MODEL_TIER_LABEL } from '../../lib/routing';
+import { EMPTY_COLLECTION_REASON } from '../../lib/model-collections';
 import { hasUpdateAvailable } from '../../lib/skill-card';
 
 /** Which picker is open, if any — one at a time, by the field it fills. */
@@ -91,7 +91,8 @@ export function AgentConfigSections({
   catalogs,
   variant = 'page',
 }: AgentConfigSectionsProps) {
-  const { models, personas, policies, skills, knowledgeBases: kbs } = catalogs;
+  const { models, modelCollections, personas, policies, skills, knowledgeBases: kbs } =
+    catalogs;
   // Task 3.4: a failed catalog fetch degrades to an empty picker/Select
   // today (every read below already falls back to `?? []`) — silently, with
   // no sign anything went wrong. This surfaces it without blocking the rest
@@ -99,6 +100,7 @@ export function AgentConfigSections({
   const failedCatalogs = (
     [
       { label: 'models', query: models },
+      { label: 'model collections', query: modelCollections },
       { label: 'personas', query: personas },
       { label: 'policies', query: policies },
       { label: 'skills', query: skills },
@@ -122,6 +124,20 @@ export function AgentConfigSections({
   // padding); density="compact" already carries `p-5` on the box itself. Plain
   // form content (not a RowList) has to add that padding back for `page`.
   const formPad = density === 'page' ? 'p-5' : '';
+  /* `chat` only: an agent routes a chat call, so an embedding collection here
+     would be a choice that cannot work. */
+  const routableCollections = (modelCollections.data?.items ?? []).filter(
+    (collection) => collection.modality === 'chat',
+  );
+  const selectedCollection = routableCollections.find(
+    (collection) => collection.slug === form.model_tier,
+  );
+  /* Only once the list has loaded — before that, "not in the list" is "we
+     don't know yet", and flagging it would flash a red row on every open. */
+  const unknownCollection =
+    form.model_tier !== NONE &&
+    modelCollections.data !== undefined &&
+    selectedCollection === undefined;
   const allPolicies = policies.data?.items ?? [];
   const mandatoryPolicies = allPolicies.filter((p) => p.enforcement === 'mandatory');
   const advisoryPolicies = allPolicies.filter((p) => p.enforcement !== 'mandatory');
@@ -447,28 +463,57 @@ export function AgentConfigSections({
             </Select>
           </div>
 
+          {/* The workspace's own collections, read live — this used to be the
+              three fixed tiers from an enum, which could not name a collection
+              the user made and could not tell an empty one from a usable one.
+
+              An empty collection is offered and disabled with its reason (D8):
+              the server refuses the save, and hiding it would leave the user
+              looking for a collection they can see on the collections page. */}
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="model-tier">Which model tier this agent uses</Label>
+            <Label htmlFor="model-tier">Which model collection this agent routes through</Label>
             <Select
               value={form.model_tier}
               onValueChange={(v) => set('model_tier', v as AgentFormState['model_tier'])}
             >
-              <SelectTrigger id="model-tier" aria-label="Model tier">
+              <SelectTrigger id="model-tier" aria-label="Model collection">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={NONE}>Use the model above</SelectItem>
-                {MODEL_TIERS.map((tier) => (
-                  <SelectItem key={tier} value={tier}>
-                    {MODEL_TIER_LABEL[tier]}
+                {routableCollections.map((collection) => (
+                  <SelectItem
+                    key={collection.id}
+                    value={collection.slug}
+                    disabled={collection.members.length === 0}
+                    hint={
+                      collection.members.length === 0
+                        ? EMPTY_COLLECTION_REASON
+                        : collection.description || undefined
+                    }
+                  >
+                    {collection.name}
                   </SelectItem>
                 ))}
+                {/* A slug the workspace no longer holds still routes — to the
+                    workspace default — so it stays selected and says so rather
+                    than leaving the trigger blank. */}
+                {unknownCollection && (
+                  <SelectItem
+                    value={form.model_tier}
+                    className="text-danger-ink"
+                    hint="no longer exists — uses the workspace default"
+                  >
+                    {form.model_tier}
+                  </SelectItem>
+                )}
               </SelectContent>
             </Select>
             <p className="text-xs text-ink-3">
               {form.model_tier === NONE
                 ? 'Routing off — uses the pinned model, or the workspace default.'
-                : MODEL_TIER_HINT[form.model_tier]}
+                : selectedCollection?.description ||
+                  'Tries the collection’s models in order, starting with its default.'}
             </p>
           </div>
 

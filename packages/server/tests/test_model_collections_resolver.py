@@ -234,7 +234,8 @@ async def test_resolve_builtin_prefers_head_then_workspace_default(
 async def test_deleting_a_profile_removes_it_from_every_collection(
     admin_engine: AsyncEngine, app_engine: AsyncEngine, crypto: EnvelopeCrypto, workspace: str
 ) -> None:
-    """The reason membership is by id, not by name (D5). Under routing_rules a
+    """The reason membership is by id, not by name (D5). Under the old
+    tier table a
     deleted or renamed profile left a dead name in the array forever and the
     cascade silently shortened; the FK makes it self-healing."""
     keep = await _profile(admin_engine, workspace, "keep")

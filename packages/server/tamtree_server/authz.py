@@ -391,10 +391,6 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/policies/{policy_id}/versions/{version}"): _VIEWER,
     # -- privacy (P6.8 GDPR erase) ---------------------------------------------
     ("POST", "/api/privacy/erase/{end_user_id}"): _ADMIN,
-    # -- routing rules (P6.6) — workspace config -------------------------------
-    ("GET", "/api/routing-rules"): _VIEWER,
-    ("DELETE", "/api/routing-rules/{tier}"): _ADMIN,
-    ("PUT", "/api/routing-rules/{tier}"): _ADMIN,
     # -- observability (OB-T4) --------------------------------------------------
     # Status and config are read-only facts about the workspace; changing them
     # is admin work — turning prompt capture on changes who can read what.

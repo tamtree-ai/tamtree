@@ -6,10 +6,19 @@
  *
  * Contract (mirrors `_resolve_route`, packages/ai/tamtree_ai/nodes.py): a
  * selection writes exactly one of the two params and clears the other —
- * a profile pins, a tier routes, both blank is the workspace default. A tier
- * with no routing rule stays selectable because the server falls back to the
- * workspace default (`modelresolver.resolve_route`); the item says so. An
+ * a profile pins, a collection routes, both blank is the workspace default. An
  * `{{ }}` value renders as a raw expression input (the ƒx escape), never lost.
+ *
+ * The routing group used to be the three fixed tiers from an enum. It is the
+ * workspace's own model collections now, read live — so the list grows with
+ * what the user makes, and a collection they deleted is no longer offered.
+ *
+ * Two states the enum could not have: an **empty** collection is offered but
+ * disabled with its reason (D8) — the server would silently fall back to the
+ * workspace default, so a step that looks configured would not be — and a slug
+ * this workspace no longer holds is shown as unknown rather than leaving the
+ * trigger blank, because a published step keeps whatever slug it was saved
+ * with.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -19,7 +28,7 @@ import { Link } from 'react-router';
 import { ModelChip, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '../components/ui';
 import { cn } from '../lib/utils';
 import { listModelProfiles } from '../lib/models';
-import { listRoutingRules, MODEL_TIER_HINT, MODEL_TIER_LABEL, MODEL_TIERS } from '../lib/routing';
+import { EMPTY_COLLECTION_REASON, listModelCollections } from '../lib/model-collections';
 import { CONTROL_CLASS } from './controls';
 
 export interface ModelPickerControlProps {
@@ -73,9 +82,12 @@ export function ModelPickerControl({
   onChange,
 }: ModelPickerControlProps) {
   const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
-  const rules = useQuery({
-    queryKey: ['routing-rules'],
-    queryFn: listRoutingRules,
+  /* The collections the workspace actually has, not a fixed three-tier enum.
+     `chat` only: a step routes a chat call, and an embedding collection in this
+     list would be a choice that cannot work. */
+  const collections = useQuery({
+    queryKey: ['model-collections'],
+    queryFn: listModelCollections,
     enabled: hasTier,
   });
   const [fxMode, setFxMode] = useState(false);
@@ -83,7 +95,9 @@ export function ModelPickerControl({
   const profileText = asText(profileValue);
   const tierText = asText(tierValue);
   const items = profiles.data?.items ?? [];
-  const configuredTiers = new Set((rules.data?.items ?? []).map((rule) => rule.tier));
+  const routable = (collections.data?.items ?? []).filter(
+    (collection) => collection.modality === 'chat',
+  );
   const defaultProfile = items.find((profile) => profile.is_default);
 
   /* The ƒx escape: an expression is edited raw. Derived, so an expression
@@ -130,6 +144,15 @@ export function ModelPickerControl({
 
   const knownProfile = items.some((profile) => profile.name === profileText);
   const unknownProfile = profileText !== '' && !knownProfile;
+  /* A stored slug the list does not contain — either because it has not loaded
+     yet, or because the collection is gone. The item is rendered in **both**
+     cases: a Radix Select whose value matches no item draws an empty trigger,
+     so a step that routes through a collection would flash blank on every open
+     while the fetch is in flight. Only the *annotation* waits for the answer —
+     calling it deleted before we know would be a red row on every open. */
+  const missingTier =
+    hasTier && tierText !== '' && !routable.some((collection) => collection.slug === tierText);
+  const tierResolved = collections.data !== undefined;
   const selected = profileText
     ? `profile:${profileText}`
     : hasTier && tierText
@@ -154,19 +177,29 @@ export function ModelPickerControl({
             <>
               <SelectGroup>
                 <SelectLabel>Smart routing</SelectLabel>
-                {MODEL_TIERS.map((tier) => (
+                {routable.map((collection) => (
+                  /* Disabled with the reason rather than hidden (D8): an empty
+                     collection you cannot see is one you cannot debug, and the
+                     run would silently use the workspace default instead. */
                   <SelectItem
-                    key={tier}
-                    value={`tier:${tier}`}
+                    key={collection.id}
+                    value={`tier:${collection.slug}`}
+                    disabled={collection.members.length === 0}
                     hint={
-                      configuredTiers.has(tier)
-                        ? MODEL_TIER_HINT[tier]
-                        : 'no rule — uses the workspace default'
+                      collection.members.length === 0
+                        ? EMPTY_COLLECTION_REASON
+                        : collection.description ||
+                          `starts with ${collection.members[0].name}`
                     }
                   >
-                    {MODEL_TIER_LABEL[tier]}
+                    {collection.name}
                   </SelectItem>
                 ))}
+                {routable.length === 0 && (
+                  <SelectItem value="tier:__none__" disabled hint="create one on Model collections">
+                    No collections yet
+                  </SelectItem>
+                )}
               </SelectGroup>
               <SelectSeparator />
             </>
@@ -191,6 +224,19 @@ export function ModelPickerControl({
                 hint="unknown — pick another"
               >
                 {profileText}
+              </SelectItem>
+            )}
+            {missingTier && (
+              <SelectItem
+                value={`tier:${tierText}`}
+                className={tierResolved ? 'text-danger-ink' : undefined}
+                hint={
+                  tierResolved
+                    ? 'collection no longer exists — uses the workspace default'
+                    : 'loading…'
+                }
+              >
+                {tierText}
               </SelectItem>
             )}
           </SelectGroup>

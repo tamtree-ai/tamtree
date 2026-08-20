@@ -27,6 +27,7 @@ const step = (overrides: Partial<StepOut>): StepOut => ({
   items_in: null,
   items_out: null,
   ports: null,
+  variables: null,
   ...overrides,
 });
 

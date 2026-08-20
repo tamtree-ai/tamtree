@@ -292,7 +292,10 @@ export function CodeWorkspace({
                 <p className="text-sm text-ink-3">
                   {input.source
                     ? `Run the flow to see what ${input.source.name} sends this step.`
-                    : 'This step starts the flow — it has no input.'}
+                    : // A Code node is never a trigger, so this can only be a
+                      // step with nothing wired into it — the same correction
+                      // `InputCard` takes in P3.
+                      'Nothing is wired into this step yet, so it receives no data.'}
                 </p>
               ))}
 

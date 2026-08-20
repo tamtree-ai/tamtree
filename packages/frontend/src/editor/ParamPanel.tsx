@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { Braces, Settings2, SlidersHorizontal } from 'lucide-react';
+import { Settings2, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 
@@ -59,7 +59,7 @@ import { CodePane } from './steppanel/CodePane';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
-import { TestDataCard } from './steppanel/TestDataCard';
+import { DataStrip } from './steppanel/DataStrip';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CompactEmpty, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
@@ -92,34 +92,11 @@ import type {
 
 export { isFieldVisible, parseJsonParam };
 
+
 /** A param value read as a JSON Schema object, or undefined when it is blank,
  *  a string that never parsed, or anything else. The trigger's `input_schema`
  *  is what turns hand entry into a form, and a half-typed one has to yield the
  *  JSON box rather than a broken form. */
-/** The card's summary line: how many fields are described, and where they came
- *  from. "2 fields · derived from your test data" is a different claim from "2
- *  fields", and it is the one that stops the section reading as a second place
- *  to type values. */
-function schemaSummary(
-  schema: Record<string, unknown> | undefined,
-  items: PinnedItem[] | undefined,
-): string {
-  const properties = schema?.['properties'];
-  const declared =
-    properties && typeof properties === 'object' && !Array.isArray(properties)
-      ? Object.keys(properties as Record<string, unknown>)
-      : [];
-  if (declared.length === 0) {
-    return 'Nothing described yet — later steps can still read whatever arrives.';
-  }
-  const fixture = items?.[0]?.json ?? {};
-  const covered = declared.filter((name) => name in fixture).length;
-  const count = `${declared.length} field${declared.length === 1 ? '' : 's'}`;
-  if (covered === 0) return `${count} · what later steps can offer before this runs`;
-  if (covered === declared.length) return `${count} · every one is in your test data`;
-  return `${count} · ${covered} of them in your test data`;
-}
-
 function schemaParam(value: unknown): Record<string, unknown> | undefined {
   const parsed = typeof value === 'string' ? parseJsonParam(value) : value;
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
@@ -1273,7 +1250,7 @@ export function ParamPanel({
   /* P2d: a trigger's own contract, asked for alongside the upstream set.
      A trigger has no upstream — which is why its fields had no source in the
      picker at all — and its own contract describes the payload `$json` reads,
-     built from the very `pinned_data` `TestDataCard` supplies. Appended rather
+     built from the very `pinned_data` `DataStrip` supplies. Appended rather
      than fetched separately so it shares the one `useStepContracts` call and
      the same laziness: nothing is requested until the author reaches for data. */
   const wantsPayload = manifest?.kind === 'trigger';
@@ -1709,9 +1686,22 @@ export function ParamPanel({
               it. First in the body after the banner, because the input is the
               thing you are writing *against*. */}
           {isTrigger ? (
-            <TestDataCard
+            <DataStrip
               items={pinnedData?.[instance.id]}
               schema={schemaParam(values['input_schema'])}
+              /* P3: the "Fields it sends to later steps" card used to mount
+                 separately, below this one, describing the same payload — which
+                 is how a shape came to read as a second thing to fill in. It is
+                 now this strip's `Fields` tab. */
+              schemaField={
+                triggerSchemaField && {
+                  label: triggerSchemaField.label,
+                  description: triggerSchemaField.description,
+                  required: triggerSchemaField.required,
+                  value: values['input_schema'] ?? triggerSchemaField.default ?? null,
+                }
+              }
+              onSchemaChange={(next) => onChange('input_schema', next)}
               onChange={onPinnedChange}
               source={testDataSource}
               flowId={flowId}
@@ -1728,32 +1718,6 @@ export function ParamPanel({
               pinnedData={pinnedData}
               isFirstStep={upstreamSteps.length === 0}
             />
-          )}
-
-          {/* C1 — the declaration, below the data it describes and closed until
-              asked for. It used to sit in the body one line under where a
-              payload would go, which is how authors came to describe a payload
-              instead of supplying one. The summary line names its derivation so
-              the card says what it is worth before it is opened. */}
-          {isTrigger && triggerSchemaField && (
-            <StepCard
-              title="Fields it sends to later steps"
-              icon={Braces}
-              collapsible
-              description={schemaSummary(
-                schemaParam(values['input_schema']),
-                pinnedData?.[instance.id],
-              )}
-            >
-              <SchemaBuilder
-                label={triggerSchemaField.label}
-                description={triggerSchemaField.description}
-                required={triggerSchemaField.required}
-                value={values['input_schema'] ?? triggerSchemaField.default ?? null}
-                onChange={(next) => onChange('input_schema', next)}
-                fixtureValues={pinnedData?.[instance.id]?.[0]?.json}
-              />
-            </StepCard>
           )}
 
           {slots.map((requirement) => (

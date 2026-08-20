@@ -129,11 +129,19 @@ export function InputCard({ upstreamSteps, runId, pinnedData, isFirstStep }: Inp
 
   const target = useInsertTarget();
 
+  /* **This branch no longer means "the trigger".** Since the trigger's own
+     `DataStrip` took that slot, `InputCard` mounts only on non-triggers — so
+     `isFirstStep` here is a step with nothing wired into it, which is a
+     different fact and used to be told the same untrue sentence. Such a step
+     does not start the flow; it is simply not connected yet, and saying so
+     names something the author can act on (P3). */
   if (isFirstStep || !source) {
     return (
       <StepCard title="Input" icon={Inbox}>
         <CompactEmpty icon={CornerDownLeft}>
-          This step starts the flow — it has no input.
+          {isFirstStep
+            ? 'Nothing is wired into this step yet, so it receives no data. Connect a step before it.'
+            : 'Nothing upstream has produced data for this step yet.'}
         </CompactEmpty>
       </StepCard>
     );

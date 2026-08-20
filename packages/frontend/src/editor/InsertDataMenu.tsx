@@ -68,7 +68,7 @@ interface InsertDataMenuProps {
   onEditVariables?: () => void;
   /** The **trigger's own payload**, for a trigger's fields — which have no
    *  upstream to offer and so, before P2d, had no source in this menu at all.
-   *  Its data is `pinned_data[triggerId]`, the same payload `TestDataCard`
+   *  Its data is `pinned_data[triggerId]`, the same payload `DataStrip`
    *  supplies and names. */
   payload?: StepContract;
   /** Resolved contracts by node id — `undefined` for a step still loading. */

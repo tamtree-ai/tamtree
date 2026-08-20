@@ -39,6 +39,20 @@ step timeline.
   happened to document 37": it holds the bodies' items with nothing tying one
   back to its document, and a pass that produced nothing does not appear at all.
 
+## Keeping the connector installed
+
+`plugins/*` are workspace members so the repo's gates cover them, but they are
+**not in the default install** — and `uv sync` (which `make bootstrap` runs as
+`uv sync --all-extras`) prunes them. When it happens the nodes vanish and flows
+using them stop validating with `unknown node type 'minio.list_objects'`.
+
+```bash
+uv sync --all-packages          # installs the workspace members, connector included
+```
+
+Re-run it after any `uv sync` or `make bootstrap`. (`uv run` on its own does not
+prune it — it was `uv sync` both times this bit during development.)
+
 ## Installing it
 
 The CLI takes the directory as it stands — no zip, no restart, no pip:

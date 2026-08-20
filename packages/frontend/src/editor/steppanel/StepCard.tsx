@@ -223,6 +223,57 @@ export function CardBadge({ count, needsAttention }: CardSummary) {
   );
 }
 
+export interface InlineDisclosureProps {
+  title: string;
+  /** One line under the title, visible while shut — the part that has to earn
+   *  the click. */
+  description?: ReactNode;
+  /** Right-hand slot in the summary: a count, a chip. */
+  accessory?: ReactNode;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}
+
+/**
+ * A disclosure *inside* a card, at the card's own scale.
+ *
+ * `StepCard collapsible` is the card-level twisty and is too heavy here: it
+ * draws a frame, a 22px icon tile and a header border, and nesting one inside
+ * another card gives you two boxes with two borders one pixel apart. This is
+ * the same `<details>` mechanics — keyboard operation, `aria-expanded`,
+ * find-in-page — with a hairline and a label instead of a frame.
+ *
+ * Built for B5's `output_schema`: a field that belongs *under the editor that
+ * produces it* and should not be the second thing you see when you open the
+ * step.
+ */
+export function InlineDisclosure({
+  title,
+  description,
+  accessory,
+  defaultOpen = false,
+  children,
+}: InlineDisclosureProps) {
+  return (
+    <details open={defaultOpen} className="group border-t border-line pt-2.5">
+      <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+        <ChevronDown
+          aria-hidden
+          className="size-3.5 shrink-0 text-ink-3 transition-transform duration-fast ease-standard group-open:rotate-180"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-xs font-[650] text-ink-2">{title}</span>
+          {description && (
+            <span className="mt-0.5 block text-xs leading-snug text-ink-3">{description}</span>
+          )}
+        </span>
+        {accessory && <span className="shrink-0">{accessory}</span>}
+      </summary>
+      <div className="pt-2.5">{children}</div>
+    </details>
+  );
+}
+
 export interface CompactEmptyProps {
   icon?: LucideIcon;
   children: ReactNode;

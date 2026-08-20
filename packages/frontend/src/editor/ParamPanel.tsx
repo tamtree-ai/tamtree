@@ -61,7 +61,7 @@ import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { DataStrip } from './steppanel/DataStrip';
 import { InsertTargetProvider } from './steppanel/insert-target';
-import { CardBadge, CompactEmpty, StepCard } from './steppanel/StepCard';
+import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
@@ -1474,15 +1474,32 @@ export function ParamPanel({
   // a name test here, so a step cannot be KB-bound on the canvas and not in the
   // inspector.
   const isKnowledgeBoundNode = isKnowledgeBound(manifest.name);
+  /* B5 Phase 5a — the Code node's `output_schema`, pulled out for the same
+     reason and moved the same way.
+
+     Its label — *"What this step produces"* — read as a second thing to fill
+     in, and it rendered in the loose rows *after* every card, six sections from
+     the editor that produces the items it describes. P3 made exactly this move
+     for the trigger's `input_schema` (folded into `DataStrip`'s Fields tab);
+     this is the node that still had the problem. It becomes a collapsed
+     disclosure inside the Code card, directly under the editor.
+
+     **Not** merged with the runtime output. D-U1(a) stands: the panel shows
+     data you write against, the drawer shows data you read back. This is a
+     declaration, which is neither — it is a promise about the items, and it
+     belongs beside the code that makes them. */
+  const codeShapeField = isCodeNode
+    ? manifest.params.find((field) => field.name === 'output_schema')
+    : undefined;
   /* C1 — on a trigger, the declaration is not one of the fields you scroll
      past on the way to the payload. It is pulled out here and rendered as its
      own collapsed card *below* Test data, so the order on screen is data, then
-     the shape derived from it. Everywhere else (a Code node's `output_schema`)
-     it renders exactly as it did. */
+     the shape derived from it. */
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'))
-    .filter((field) => !(isTrigger && field.name === 'input_schema'));
+    .filter((field) => !(isTrigger && field.name === 'input_schema'))
+    .filter((field) => !(codeShapeField && field.name === 'output_schema'));
   // Conditional visibility runs first and is untouched (`isFieldVisible`); the
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
@@ -1843,6 +1860,24 @@ export function ParamPanel({
                 ))}
                 {held.settings.length > 0 && (
                   <CompactSettingsList>{held.settings.map(renderSettingField)}</CompactSettingsList>
+                )}
+                {/* B5 Phase 5a — the shape, under the editor that produces it.
+                    Shut by default: it is a promise about the items, not a
+                    field you owe the step, and "Use this shape" fills it in
+                    from a real run anyway (`CodeRunSection`, untouched). */}
+                {codeShapeField && spec.fields?.includes('code') && (
+                  <InlineDisclosure
+                    title="Returned items → expected shape"
+                    description="What later steps can offer from this one, before it has run."
+                  >
+                    <SchemaBuilder
+                      key={`${instance.id}:${codeShapeField.name}`}
+                      label="Fields"
+                      required={codeShapeField.required}
+                      value={values[codeShapeField.name] ?? codeShapeField.default ?? null}
+                      onChange={(next) => onChange(codeShapeField.name, next)}
+                    />
+                  </InlineDisclosure>
                 )}
               </StepCard>
             );

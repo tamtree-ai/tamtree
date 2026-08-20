@@ -2,7 +2,12 @@ import { EditorState } from '@codemirror/state';
 import { CompletionContext } from '@codemirror/autocomplete';
 import { describe, expect, it } from 'vitest';
 
-import { codeCompletion, variableAccessor, variableCompletion } from './variable-completion';
+import {
+  codeCompletion,
+  itemFieldCompletion,
+  variableAccessor,
+  variableCompletion,
+} from './variable-completion';
 import type { VariableSpec } from '../types';
 
 const VARS: VariableSpec[] = [
@@ -138,5 +143,71 @@ describe('codeCompletion — all three bindings (B3)', () => {
       itemFields: [{ path: 'sku', chain: '["sku"]' }],
     });
     expect(itemsOnly(contextAt('total = @|'))?.options).toHaveLength(1);
+  });
+});
+
+describe('itemFieldCompletion — what is inside the items (B5 Phase 4)', () => {
+  const FIELDS = [
+    { path: 'email', chain: '["email"]', type: 'string', sample: 'ada@example.com' },
+    { path: 'customer', chain: '["customer"]', type: 'object' },
+    { path: 'customer.city', chain: '["customer"]["city"]', type: 'string' },
+    { path: 'customer.address', chain: '["customer"]["address"]', type: 'object' },
+    { path: 'customer.address.zip', chain: '["customer"]["address"]["zip"]', type: 'string' },
+  ];
+  const source = itemFieldCompletion(FIELDS);
+
+  it('offers the upstream step’s top-level fields, with their types', () => {
+    const result = source(contextAt("total = items[0]['|"));
+    expect(result?.options.map((option) => option.label)).toEqual(['email', 'customer']);
+    expect(result?.options[0]?.detail).toBe('string');
+    // The half that matters before a run: `e.g.` is a value, and it comes from
+    // a pin or a run when there is one.
+    expect(result?.options[0]?.info).toBe('e.g. ada@example.com');
+  });
+
+  it('replaces the name alone, so closeBrackets’ quote survives', () => {
+    // CodeMirror has already inserted `']` when the author typed the quote.
+    // Applying `['email']` over the top of it leaves `['email']']`, which does
+    // not parse — so `from` is just past the opening quote.
+    const result = source(contextAt("items[0]['ema|']"));
+    expect(result?.from).toBe("items[0]['".length);
+    expect(result?.options[0]?.label).toBe('email');
+    expect(result?.options[0]?.apply).toBeUndefined();
+  });
+
+  it('descends one level per subscript, not all of them at once', () => {
+    // Inside `['` the text being replaced is a *single* subscript, so offering
+    // `customer.city` there would apply a name that reads a field called
+    // `customer.city` — which does not exist.
+    const result = source(contextAt(`items[0]["customer"]["|`));
+    expect(result?.options.map((option) => option.label)).toEqual(['city', 'address']);
+    const deeper = source(contextAt(`items[0]["customer"]["address"]["|`));
+    expect(deeper?.options.map((option) => option.label)).toEqual(['zip']);
+  });
+
+  it('completes in the loop body too, where correct code does its reading', () => {
+    const result = source(contextAt("for item in items:\n    x = item['|"));
+    expect(result?.options.map((option) => option.label)).toEqual(['email', 'customer']);
+  });
+
+  it('takes either quote, because both languages take both', () => {
+    expect(source(contextAt('items[0]["|'))?.options).toHaveLength(2);
+    expect(source(contextAt("items[0]['|"))?.options).toHaveLength(2);
+  });
+
+  it('says nothing where it has nothing to say', () => {
+    // Not a subscript on a known binding; not a known binding; nothing known.
+    expect(source(contextAt("x = other['|"))).toBeNull();
+    expect(source(contextAt('items[0]|'))).toBeNull();
+    expect(source(contextAt(`items[0]["nope"]["|`))).toBeNull();
+    expect(itemFieldCompletion([])(contextAt("items[0]['|"))).toBeNull();
+    expect(itemFieldCompletion(undefined)(contextAt("items[0]['|"))).toBeNull();
+  });
+
+  it('leaves the @ popup alone, and is left alone by it', () => {
+    // The two sources must never both open: `@` asks what can I read, this asks
+    // what is in it, and by `items[0]['` the binding is already chosen.
+    expect(codeCompletion({ itemFields: FIELDS })(contextAt("items[0]['|"))).toBeNull();
+    expect(source(contextAt('total = @|'))).toBeNull();
   });
 });

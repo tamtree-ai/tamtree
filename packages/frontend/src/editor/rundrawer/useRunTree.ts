@@ -459,6 +459,17 @@ export function useRunTree({
      answering about a different row), and it stays once-per-failure, so it
      cannot pull the focus back off a row someone chose afterwards.
 
+     **`'output'` and not `'logs'`, and that is not an oversight.** B5 Phase 7
+     was written to change this line, on the premise that a failed step opens
+     "on an empty output table". It does not: `Output` branches on
+     `status === 'failed'` and renders the whole trace — message, step,
+     expression, and which item of how many (`RunDetail.tsx`, pinned by *shows
+     a failure's trace instead of an empty table*). `Logs` is the timeline —
+     started, received 2, failed after 3ms — and carries no reason at all. So
+     switching to `'logs'` would move the reader from the traceback to a
+     summary of the traceback's absence. Phase 7's goal already holds here;
+     the line stays.
+
      **Once per failure means once per failure of a run**, which is why the
      run id is in the key. A path alone said "boom" for every run that ever
      failed at `boom` — and a step that failed once tends to fail again, so

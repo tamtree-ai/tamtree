@@ -194,3 +194,96 @@ export function codeCompletion(sources: CodeCompletionSources) {
 export function variableCompletion(variables: readonly VariableSpec[] | undefined) {
   return codeCompletion({ variables });
 }
+
+/**
+ * P4 — the field names of the incoming items, completed inside the subscript.
+ *
+ * ## Why this is a second source and not a third group on `@`
+ *
+ * `@` answers "what can I read"; this answers "…and what is *in* it". By the
+ * time an author has typed `items[0]['` they have already decided which binding
+ * they want and are naming a field — a popup listing variables there would be
+ * offering the answer to a question they finished asking.
+ *
+ * It also fires without a trigger character, which `@` deliberately does not:
+ * the prefix `items[0]['` is unambiguous enough to be its own trigger, and
+ * there is no ordinary code it could interrupt. That is the whole reason the
+ * `@` convention exists — a bare identifier source would pop on `for`, `item`
+ * and `range`. A subscript on a known binding is not a bare identifier.
+ *
+ * ## What nobody else in the category does
+ *
+ * n8n completes `$json.` in JavaScript only, off the last run only; its Python
+ * mode has none. Zapier and Make have no editor intelligence at all. This works
+ * in **both languages and before the first run**, because the names come from
+ * the step contract — authored schema, declaration, pin *or* run — which is
+ * what `SchemaProvenance` is for. It is the one asset none of the three has,
+ * and the code editor was the last field in the product it had not reached.
+ *
+ * **Scope guard, stated so it survives the next idea:** completion only. No
+ * type checking, no linting, no diagnostics. The moment this tries to be a
+ * language server it stops being shippable.
+ */
+
+/**
+ * The accessor being typed, immediately before the cursor: a known list
+ * binding, any subscripts already closed, then an open quote and a partial
+ * name.
+ *
+ * `items[0]` and `item` both count — the second is the loop body, which is
+ * where correct code does its reading and where the picker's own snippet puts
+ * you.
+ */
+const ITEM_SUBSCRIPT = /(?:items\[\d+\]|item)((?:\[(?:'[^']*'|"[^"]*")\])*)\[['"]([^'"\]]*)$/;
+
+/** The already-closed subscripts, as a dotted path: `["a"]["b"]` → `a.b`. */
+function chainToPath(chain: string): string {
+  return (chain.match(/\[(?:'[^']*'|"[^"]*")\]/g) ?? [])
+    .map((part) => part.slice(2, -2))
+    .join('.');
+}
+
+/**
+ * Fields exactly one level below `prefix`, by their own last segment.
+ *
+ * One level, not all of them: inside `items[0]['` the text being replaced is a
+ * single subscript, so offering `customer.city` there would apply a name that
+ * reads a field called `customer.city` — which does not exist. Descending is
+ * what the *next* `['` is for, and it works because this runs again there.
+ */
+function fieldsUnder(fields: readonly ItemFieldRef[], prefix: string): ItemFieldRef[] {
+  const depth = prefix === '' ? 0 : prefix.split('.').length;
+  return fields.filter((field) => {
+    const segments = field.path.split('.');
+    if (segments.length !== depth + 1) return false;
+    return depth === 0 || field.path.startsWith(`${prefix}.`);
+  });
+}
+
+export function itemFieldCompletion(fields: readonly ItemFieldRef[] | undefined) {
+  return (context: CompletionContext): CompletionResult | null => {
+    if (!fields?.length) return null;
+    const match = context.matchBefore(ITEM_SUBSCRIPT);
+    if (!match) return null;
+    const [, chain = '', typed = ''] = ITEM_SUBSCRIPT.exec(match.text) ?? [];
+    const options = fieldsUnder(fields, chainToPath(chain)).map((field) => ({
+      label: field.path.split('.').pop()!,
+      detail: field.type,
+      info: field.sample ? `e.g. ${field.sample}` : 'From the step before this one.',
+      type: 'property',
+      boost: 1,
+    }));
+    if (options.length === 0) return null;
+    return {
+      // Just past the opening quote. The name alone is what gets replaced —
+      // `closeBrackets` has already supplied the closing quote and bracket, and
+      // applying `['name']` over the top of them would leave `['name']']`.
+      from: context.pos - typed.length,
+      options,
+      // Re-validate against a name, not against the whole accessor: the popup
+      // should stay open while the field is being typed and close on the quote
+      // that ends it.
+      validFor: /^[^'"\]]*$/,
+    };
+  };
+}

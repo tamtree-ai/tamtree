@@ -917,8 +917,12 @@ class CodeNode:
                 # Descriptive, never enforced, like every other schema here: a
                 # code step whose output stops matching gets a drift badge, not
                 # a failed run.
+                # "What this step produces" read as a second thing to fill in,
+                # sitting six sections below the editor whose items it
+                # describes. It is a promise about the returned items, so it is
+                # named after them and the editor now carries it directly.
                 "name": "output_schema",
-                "label": "What this step produces",
+                "label": "Returned items — expected shape",
                 "type": "json",
                 "description": (
                     "The fields later steps can offer from this one, before it has run. "

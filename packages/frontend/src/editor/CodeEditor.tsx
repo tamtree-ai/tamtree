@@ -39,7 +39,11 @@ import {
 import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef, type MutableRefObject } from 'react';
 
-import { codeCompletion, type CodeCompletionSources } from './steppanel/variable-completion';
+import {
+  codeCompletion,
+  itemFieldCompletion,
+  type CodeCompletionSources,
+} from './steppanel/variable-completion';
 
 export type CodeLanguage = 'python' | 'javascript';
 
@@ -94,6 +98,16 @@ export interface CodeEditorHandle {
    *  caret after it with focus in the editor — a picker click has to end with
    *  you able to keep typing, or the affordance costs more than it saves. */
   insertAtCursor: (text: string) => void;
+}
+
+/** The editor's two completion sources, in the order CodeMirror consults them.
+ *
+ *  Two rather than one because they answer different questions at different
+ *  moments: `@` asks *what can I read*, and `items[0]['` asks *what is in it* —
+ *  by which point the binding is already chosen. Each declines (returns `null`)
+ *  wherever the other applies, so they never both open. */
+function completionSources(sources: CodeCompletionSources | undefined) {
+  return [codeCompletion(sources ?? {}), itemFieldCompletion(sources?.itemFields)];
 }
 
 const languageExtension = (language: CodeLanguage) =>
@@ -224,7 +238,7 @@ export function CodeEditor({
         bracketMatching(),
         closeBrackets(),
         completionCompartment.current.of(
-          autocompletion({ override: [codeCompletion(completion ?? {})] }),
+          autocompletion({ override: completionSources(completion) }),
         ),
         search({ top: true }),
         indentUnit.of('  '),
@@ -310,7 +324,7 @@ export function CodeEditor({
     if (!view) return;
     view.dispatch({
       effects: completionCompartment.current.reconfigure(
-        autocompletion({ override: [codeCompletion(completion ?? {})] }),
+        autocompletion({ override: completionSources(completion) }),
       ),
     });
   }, [completion]);

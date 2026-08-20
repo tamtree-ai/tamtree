@@ -324,6 +324,44 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByTitle('Something required is still empty in here')).toBeInTheDocument();
   });
 
+  const shapeField = {
+    name: 'output_schema',
+    label: 'Returned items — expected shape',
+    type: 'json' as const,
+  };
+
+  it('puts the expected shape under the editor that produces it (B5)', () => {
+    panel([FIELDS.code, shapeField], {}, [], { name: 'tamtree.code' });
+    // It used to render in the loose rows *after* every card, six sections from
+    // the editor whose items it describes, under a label that read as a second
+    // thing to fill in.
+    const disclosure = screen.getByText('Returned items → expected shape').closest('details')!;
+    expect(disclosure).not.toHaveAttribute('open');
+    // Inside the Code card, not beside it: a promise about the items belongs
+    // next to the code that makes them.
+    expect(disclosure.closest('section')).toHaveTextContent('Code');
+  });
+
+  it('still writes through the ordinary param onChange (B5)', () => {
+    const { onChange } = panel([FIELDS.code, shapeField], {}, [], { name: 'tamtree.code' });
+    fireEvent.click(screen.getByText('Returned items → expected shape'));
+    // "Use this shape" in CodeRunSection writes the same param the same way —
+    // D-U1(a) stands and nothing about the adopt path moved.
+    expect(onChange).not.toHaveBeenCalledWith('output_schema', expect.anything());
+    // The builder itself, not a JSON textarea — the same control the param had
+    // before it moved. `Fields` appears twice inside it (the label and the view
+    // tab), so the group is the unambiguous handle.
+    expect(screen.getByRole('group', { name: 'Schema view' })).toBeInTheDocument();
+  });
+
+  it('leaves a node that is not the Code node alone (B5)', () => {
+    panel([shapeField], {}, [], { name: 'tamtree.demo' });
+    // Opt-in by node type, like every other re-homing in this panel: a plugin
+    // node with an `output_schema` renders exactly what it rendered before.
+    expect(screen.queryByText('Returned items → expected shape')).not.toBeInTheDocument();
+    expect(screen.getByText('Returned items — expected shape')).toBeInTheDocument();
+  });
+
   it('flags duplicate Input Data names (CN2)', () => {
     panel(
       [inputDataField],

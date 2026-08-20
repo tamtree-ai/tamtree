@@ -28,6 +28,7 @@ from tamtree_sdk import (
     BinaryStore,
     ExecutionContext,
     Item,
+    NodeConfigurationError,
     NodeManifest,
     ToolLimits,
     ToolResult,
@@ -948,15 +949,34 @@ class CodeNode:
         try:
             inputs = build_inputs(ctx.param("input_data"))
         except ValueError as error:
-            raise RuntimeError(f"Code node failed: {error}") from error
+            raise NodeConfigurationError(f"Code node failed: {error}") from error
         language = str(ctx.param("language") or "python")
+        # The author's params are checked here, before the runtime, and as
+        # `NodeConfigurationError` — the seam that says "this is the flow, not
+        # the platform". Left as a bare `RuntimeError`, an empty code box was
+        # classified `platform.unexpected` and the run banner apologised for an
+        # outage ("not caused by your workflow configuration") over the one
+        # thing the author had to fix. The runtime keeps its own copies of
+        # these checks: it is a public entry point in its own right.
+        code = ctx.param("code")
+        if not isinstance(code, str) or not code.strip():
+            raise NodeConfigurationError(
+                "This Code step has no code to run — write the code it should run, "
+                "or remove the step."
+            )
+        if language not in _LANGUAGES:
+            supported = ", ".join(sorted(_LANGUAGES))
+            raise NodeConfigurationError(
+                f"Code node failed: language {language!r} is not supported — "
+                f"choose one of: {supported}"
+            )
         # The node computes the set hash from its own params — the same function
         # the save path used — so the runtime never has to guess which closure a
         # step meant, and never queries a database itself.
         try:
             specs = build_packages(ctx.param("packages"), language=language)
         except ValueError as error:
-            raise RuntimeError(f"Code node failed: {error}") from error
+            raise NodeConfigurationError(f"Code node failed: {error}") from error
         # P14 T7: only when the step opts in does the runtime get a binary
         # handle (built off this node's own ctx — no worker-boot wiring) and the
         # materialize flags. An ordinary step passes neither.
@@ -965,7 +985,7 @@ class CodeNode:
             ToolSpec(id=f"code:{ctx.node_id}", kind="code"),
             {
                 "language": language,
-                "code": ctx.param("code") or "",
+                "code": code,
                 "items": items,
                 "inputs": inputs,
                 # §6.7: the run's variables, forwarded rather than resolved.

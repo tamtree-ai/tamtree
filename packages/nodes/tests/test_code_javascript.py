@@ -12,7 +12,7 @@ import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.code import MissingRuntime, _deno_binary
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, ToolLimits, ToolSpec
+from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolSpec
 
 needs_deno = pytest.mark.skipif(
     shutil.which("deno") is None and not os.environ.get("TAMTREE_DENO_BIN"),
@@ -126,7 +126,7 @@ async def test_javascript_times_out_and_is_killed() -> None:
 
 
 async def test_unknown_language_names_the_supported_ones() -> None:
-    with pytest.raises(RuntimeError, match="choose one of: javascript, python"):
+    with pytest.raises(NodeConfigurationError, match="choose one of: javascript, python"):
         await CodeNode().execute(_ctx("items = []", language="ruby"))
 
 

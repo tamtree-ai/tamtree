@@ -499,20 +499,36 @@ def _step_error_bag(error: Exception) -> dict[str, str]:
     }
 
 
-def _expression_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]:
-    """The classified `RunError` for an expression failure, as `ApplicationError`
-    details — empty for anything else, which keeps the existing (unclassified,
-    boundary-owned) path for every other node error untouched."""
-    if not isinstance(error, ExpressionError):
-        return ()
-    return (
-        RunError.of(
-            "workflow.invalid_expression",
-            error.headline(),
-            node_id=node_id,
-            field=error.field,
-        ),
-    )
+def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]:
+    """The classified `RunError` for a failure the *author* caused, as
+    `ApplicationError` details — empty for anything else, which keeps the
+    existing (unclassified, boundary-owned) path for every other node error
+    untouched.
+
+    Two shapes qualify, and for the same reason: both are the flow saying
+    something the platform cannot fix. An `ExpressionError` is a `{{ }}` that
+    does not work out; a `NodeConfigurationError` is a node declaring itself
+    unrunnable as configured — a blank required parameter, a knowledge base
+    left unchosen, an empty Code step. Without a `RunError` here the workflow's
+    `_run_error` finds nothing in the chain and falls back to
+    `platform.unexpected`, whose sentence tells the author "this is not caused
+    by your workflow configuration" about the one thing that is.
+    """
+    if isinstance(error, ExpressionError):
+        return (
+            RunError.of(
+                "workflow.invalid_expression",
+                error.headline(),
+                node_id=node_id,
+                field=error.field,
+            ),
+        )
+    if isinstance(error, NodeConfigurationError):
+        # The node wrote this sentence for the author (§20.2 contract: it is
+        # carried verbatim), and `workflow` category is what keeps it from
+        # being sanitized away on the way to the banner.
+        return (RunError.of("workflow.invalid_definition", str(error), node_id=node_id),)
+    return ()
 
 
 def _items_in(inputs: Mapping[str, Sequence[Any]]) -> int:
@@ -1353,14 +1369,12 @@ class PipelineActivities:
                 raise
             raise ApplicationError(
                 str(error),
-                # A §6.7 expression that does not work out is the author's
-                # configuration, and the run banner has to say so: without a
-                # classified `RunError` here the workflow's `_run_error` finds
-                # nothing in the chain and falls back to `platform.unexpected`,
-                # which tells the author "your workflow is not the cause" about
-                # a mistake in their own parameter. `field` rides along so the
-                # editor can open the offending one.
-                *_expression_run_error(error, inp.node_id),
+                # A failure the author caused — a §6.7 expression that does
+                # not work out, or a node that says it is misconfigured — is
+                # their configuration, and the run banner has to say so rather
+                # than apologise for an outage. `field` rides along so the
+                # editor can open the offending parameter.
+                *_authoring_run_error(error, inp.node_id),
                 type=type(error).__name__,
                 category=ApplicationErrorCategory.BENIGN,
                 # …with one exception: a node that says it is *misconfigured*

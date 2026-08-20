@@ -517,6 +517,53 @@
 
 ## Session notes
 
+**2026-08-20 — an empty Code step banners as our outage, not their blank
+box.** Same shape as the 2026-08-10 expression bug, one bucket over: the step
+card read `Code node failed: input['code'] must be a non-empty string` while
+the banner above it said "an internal error occurred — this is not caused by
+your workflow configuration. Ref: ERR-…". Two defects stacked. The Code node
+re-raised the sandbox runtime's refusal as a bare `RuntimeError`, carrying no
+signal about whose fault it was; and the step envelope attached a classified
+`RunError` only for `ExpressionError`, so everything else reached the workflow
+unclassified and `_run_error` fell through to its `platform.unexpected`
+default — which is *sanitized* by design, replacing the node's sentence with
+the apology and a support ref pointing at nothing.
+
+Fix: the Code node now checks the author's params *before* the runtime and
+raises `NodeConfigurationError` — the existing §20.2 seam for "this is the
+flow, not the platform" — for empty code, an unsupported language, bad Input
+Data rows and bad package specs. Empty code reads "This Code step has no code
+to run — write the code it should run, or remove the step." The runtime keeps
+its own copies of those checks; it is a public entry point in its own right.
+`_expression_run_error` became `_authoring_run_error` and now covers
+`NodeConfigurationError` too, classifying it `workflow.invalid_definition`
+with the node's own sentence — which fixes the banner for *every* misconfigured
+node, not only Code (a RAG step with no knowledge base chosen had it too).
+
+Behavior change worth naming: a misconfigured node now *completes* the workflow
+instead of failing it in Temporal. That is D-E9 working as designed — a tenant
+fault is a reported business outcome, not a workflow failure, or a blank
+parameter and our own schema drift become indistinguishable in the metrics you
+would alert on. `test_a_misconfigured_node_fails_non_retryably` updated
+accordingly; it still asserts the point that mattered (one attempt, not the
+retry budget) and now asserts the classification as well.
+
+Known gaps, deliberately not taken (both are product decisions, not bug
+fixes): a Code step whose *Python* raises still banners as an internal error —
+a user traceback is not a misconfiguration and there is no category for "the
+tenant's code threw"; closing it means blame on `ToolResult` (the node cannot
+tell which bucket `result.error` is in without string-matching) plus a
+retryable `workflow.step_failed` sibling, i.e. a CONTRACTS_VERSION bump.
+Separately, nothing validates `required: True` node *params* at publish —
+`_check_node` already enforces `required` for credential slots and simply has
+no equivalent loop over `manifest.params`. That one is blocked on severity:
+`validate_flow` is shared by save, publish and run, so a hard rule there would
+refuse to save a half-built draft.
+Gates: ruff/format/mypy clean; nodes+engine suites green (626 + 573). Full
+`pytest packages` 4908 passed — 7 failures pre-existing on a clean tree
+(minio/qdrant plugin distributions not installed in this venv), which is also
+what `make lint`/`lint-imports` trips on.
+
 **2026-08-10 — expression failures told the author nothing they could act
 on.** A run failed with `'NoneType' object is not subscriptable` in the step
 card and, in the banner above it, "an internal error occurred — this is not

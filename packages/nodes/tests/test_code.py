@@ -6,12 +6,12 @@ import time
 import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.testing import ToolRuntimeContract
 
 
 def _ctx(
-    code: str, *, items: list[dict[str, object]] | None = None, **params: object
+    code: str | None, *, items: list[dict[str, object]] | None = None, **params: object
 ) -> NodeTestContext:
     return NodeTestContext(
         inputs={"main": [Item.model_validate(item) for item in (items or [])]},
@@ -84,12 +84,25 @@ async def test_code_empty_input_data_is_fine() -> None:
 
 
 async def test_code_rejects_non_dict_input_rows() -> None:
-    with pytest.raises(RuntimeError, match="row needs a name and a value"):
+    # `NodeConfigurationError`, not a bare RuntimeError: a bad Input Data row is
+    # the author's to fix, and the category is what stops the run banner from
+    # calling it an internal error.
+    with pytest.raises(NodeConfigurationError, match="row needs a name and a value"):
         await CodeNode().execute(_ctx("items = []", input_data=[123]))
 
 
+async def test_code_without_code_says_so_instead_of_blaming_the_platform() -> None:
+    """The reported bug: an empty Code step failed deep in the sandbox runtime
+    as an unclassified `RuntimeError`, and the run banner told the author "an
+    internal error occurred — this is not caused by your workflow
+    configuration" about a required box they had left blank."""
+    for blank in ("", "   ", None):
+        with pytest.raises(NodeConfigurationError, match="no code to run"):
+            await CodeNode().execute(_ctx(blank))
+
+
 async def test_code_rejects_duplicate_input_names() -> None:
-    with pytest.raises(RuntimeError, match="can't share the name"):
+    with pytest.raises(NodeConfigurationError, match="can't share the name"):
         await CodeNode().execute(
             _ctx(
                 "items = []",

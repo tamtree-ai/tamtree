@@ -75,6 +75,9 @@ import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
 import { keyValueParam } from './key-value-params';
 import { useCodeData, type CodeDataSources } from './steppanel/code-data';
+import { buildCodeCatalog } from './insertpicker/code-adapter';
+import type { Catalog } from './insertpicker/catalog';
+import type { InsertPickerProps } from './insertpicker/InsertPicker';
 import { useStepContracts } from './use-step-contract';
 import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
 import type { NodeRunState } from './run';
@@ -141,11 +144,15 @@ interface FieldControlProps {
   /** C3: `⌘E` — hand the whole editor to this step's code. */
   codeOnOpenWorkspace?: () => void;
   /** B3: what this step's code can see (`useCodeData`) — the `@` popup's
-   *  completions, the data picker's three groups, and the bindings line above
-   *  the editor. Only the Code node threads this. */
+   *  completions and the argument chips under the editor. Only the Code node
+   *  threads this. */
   codeData?: CodeDataSources;
-  /** B3: appends an empty Input row, from the picker's Inputs empty state. */
-  codeOnAddInput?: () => void;
+  /** Design spec §A: the insert picker's own catalogue — every upstream
+   *  step, direct and indirect (D-CN1). Only the Code node threads this. */
+  codeCatalog?: Catalog;
+  /** D-CN1 option 2: an indirect pick asks for the visible Input Data row
+   *  that makes the read real. */
+  codeOnIndirectInsert?: InsertPickerProps['onIndirectInsert'];
 }
 
 /** The params that hold a schema (§17.12) and render as the typed-row builder
@@ -261,14 +268,18 @@ function FieldControl(props: FieldControlProps) {
           onRun={props.codeOnRun}
           lastRun={props.codeLastRun}
           onOpenWorkspace={props.codeOnOpenWorkspace}
-          // B3: what the sandbox can see. The code body was the one field in
-          // the panel that could not insert a reference at all, and the one
-          // binding an author reaches for on every step (`items`) had no
-          // affordance anywhere in the product.
+          // B3: what the sandbox can see, for the argument chips and the `@`
+          // popup's completions. Design spec §A: the picker's own catalogue
+          // is a separate prop — `InsertPicker` is the reusable core and does
+          // not know `CodeDataSources` exists.
           data={props.codeData}
-          onEditVariables={props.onEditVariables}
-          onAddInput={props.codeOnAddInput}
+          catalog={props.codeCatalog}
+          flowId={props.flowId}
+          onIndirectInsert={props.codeOnIndirectInsert}
           onWantData={props.onWantContracts}
+          label={field.label}
+          required={field.required}
+          onGenerate={props.codeOnGenerate}
         />
       );
 
@@ -946,30 +957,10 @@ function FieldControlBody(props: FieldControlProps) {
     <FieldControl {...props} />
   );
 
-  if (field.type === 'code' && props.codeOnGenerate) {
-    return (
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <Label>
-            {field.label}
-            {field.required && <span className="ml-0.5 text-danger-ink">*</span>}
-          </Label>
-          <button
-            type="button"
-            onClick={props.codeOnGenerate}
-            className="touch-target flex items-center gap-1 rounded-sm px-1.5 py-[3px] text-sm font-semibold text-brand-ink hover:bg-brand-soft"
-          >
-            ✦ Generate with AI
-            <span className="rounded-sm bg-brand-soft px-1 text-xs font-bold tracking-wide uppercase">
-              Beta
-            </span>
-          </button>
-        </div>
-        {control}
-      </div>
-    );
-  }
-
+  // `CodePane` draws its own header (design spec §B2 — `CODE` label,
+  // `✦ Generate`, `{ } Insert data`), so a `code` field's control is not
+  // wrapped in a second one the way every other field type is (`FieldRow`
+  // below still skips `PanelField`'s own label for the same reason).
   return control;
 }
 
@@ -981,7 +972,13 @@ function FieldRow(props: FieldControlProps) {
     return <FieldControlBody {...props} />;
   }
 
-  if (field.type === 'code' && props.codeOnGenerate) {
+  if (field.type === 'code') {
+    // `CodePane` draws its own label (design spec §B2's Code card header) —
+    // every `code`-type field is the Code node's own `code` param in
+    // practice, so this is unconditional rather than gated on `codeOnGenerate`
+    // (which is absent when codegen is disabled, and was never a signal about
+    // *labelling*). A second label from `PanelField` here would be the
+    // one this component exists to prevent duplicating.
     return (
       <div onBlur={props.onCommit}>
         <FieldControlBody {...props} />
@@ -1361,13 +1358,40 @@ export function ParamPanel({
     inputData: instance?.params?.input_data,
     variables,
   });
-  /* Appends an empty Input row, from Insert → This step. It writes through
-     the ordinary param `onChange`, so it is one undo entry and the rows appear
-     under the editor — the author lands on a control they can see. */
-  const addInputRow = useCallback(() => {
-    const rows = instance?.params?.input_data;
-    onChange('input_data', [...(Array.isArray(rows) ? rows : []), { key: '', value: '' }]);
-  }, [instance?.params?.input_data, onChange]);
+  /* Design spec §A: the insert picker's own catalogue — every upstream step,
+     direct and indirect (D-CN1), built from the same `codeData`/`upstreamSteps`
+     /`contracts` the panel already holds. Manifests are not threaded from the
+     canvas today (`FlowCanvas`'s `upstreamSteps` carries only `id`/`name`/
+     `isTrigger` — see `code-adapter.ts`'s own note on `toCatalogStep`), so
+     every step falls back to `tileFor`'s default tile until that plumbing
+     exists; `buildCodeCatalog` was written to expect exactly this and still
+     renders the step correctly. Computed unconditionally, like `codeData`
+     above, so the hook order stays stable across the early return below. */
+  const codeCatalog = useMemo(
+    () =>
+      buildCodeCatalog(
+        instance?.params?.language === 'javascript' ? 'javascript' : 'python',
+        codeData,
+        upstreamSteps,
+        contracts,
+        {},
+      ),
+    [instance?.params?.language, codeData, upstreamSteps, contracts],
+  );
+  /* D-CN1 option 2: an indirect pick creates the Input Data row that makes the
+     read real — visibly, through the ordinary param `onChange`, so it is one
+     undo entry (⌘Z) and the row appears where every other Input row does,
+     under the editor. */
+  const handleIndirectInsert = useCallback<NonNullable<InsertPickerProps['onIndirectInsert']>>(
+    ({ sideEffect }) => {
+      const rows = instance?.params?.input_data;
+      onChange('input_data', [
+        ...(Array.isArray(rows) ? rows : []),
+        { key: sideEffect.name, value: sideEffect.expression },
+      ]);
+    },
+    [instance?.params?.input_data, onChange],
+  );
   // T3.10's AI half, same shape and same reason: inert until `infer` fires.
   const schemaInfer = useSchemaInfer(flowId, instance?.id ?? '', instance?.params ?? {});
   // CN7 codegen. Apply writes through the ordinary param `onChange`, so an
@@ -1671,7 +1695,8 @@ export function ParamPanel({
                 codeLastRun={isCodeNode ? codeRunSummary(codeRun) : undefined}
                 codeOnOpenWorkspace={isCodeNode ? () => setWorkspaceOpen(true) : undefined}
                 codeData={isCodeNode ? codeData : undefined}
-                codeOnAddInput={isCodeNode ? addInputRow : undefined}
+                codeCatalog={isCodeNode ? codeCatalog : undefined}
+                codeOnIndirectInsert={isCodeNode ? handleIndirectInsert : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -2029,8 +2054,9 @@ export function ParamPanel({
           runId={runId}
           pinnedData={pinnedData}
           data={codeData}
-          onEditVariables={onEditVariables}
-          onAddInput={addInputRow}
+          catalog={codeCatalog}
+          flowId={flowId}
+          onIndirectInsert={handleIndirectInsert}
           onWantData={() => setWantsContracts(true)}
           onClose={() => setWorkspaceOpen(false)}
           host={overlayHost}

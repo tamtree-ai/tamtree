@@ -38,9 +38,11 @@ import { clearCodeSplit, readCodeSplit, useLayoutReset, writeCodeSplit } from '.
 import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../InsertDataMenu';
+import type { Catalog } from '../insertpicker/catalog';
+import { codeInsertStrategy } from '../insertpicker/insert-strategy';
+import { InsertPicker, type InsertPickerProps } from '../insertpicker/InsertPicker';
 import type { PinnedData, PinnedItem } from '../types';
 import { itemAccessor, subscriptKey } from './code-accessors';
-import { DataReference } from './DataReference';
 import type { CodeDataSources } from './code-data';
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
@@ -130,13 +132,15 @@ export interface CodeWorkspaceProps {
   upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData?: PinnedData;
-  /** What this step's code can see. Threaded here as well as into `CodePane`
-   *  so ⌘E is not the surface where the feature quietly disappears — the
-   *  workspace exists for the long editing session, which is exactly when you
-   *  need it. */
+  /** What this step's code can see: the argument chips and completion
+   *  sources. Threaded here as well as into `CodePane` so ⌘E is not the
+   *  surface where the feature quietly disappears — the workspace exists for
+   *  the long editing session, which is exactly when you need it. */
   data?: CodeDataSources;
-  onEditVariables?: () => void;
-  onAddInput?: () => void;
+  /** The picker's own data (design spec §A). See `CodePane`'s `catalog` prop. */
+  catalog?: Catalog;
+  flowId?: string;
+  onIndirectInsert?: InsertPickerProps['onIndirectInsert'];
   onWantData?: () => void;
   onClose: () => void;
   /** Where to mount. The editor grid, in the product. */
@@ -180,8 +184,9 @@ export function CodeWorkspace({
   runId,
   pinnedData,
   data,
-  onEditVariables,
-  onAddInput,
+  catalog,
+  flowId,
+  onIndirectInsert,
   onWantData,
   onClose,
   host,
@@ -191,6 +196,7 @@ export function CodeWorkspace({
   const input = useStepInput({ upstreamSteps, runId, pinnedData });
   const editor = useRef<CodeEditorHandle | null>(null);
   const insert = (text: string) => editor.current?.insertAtCursor(text);
+  const strategy = codeInsertStrategy();
   // Which pane the reader picked; until they pick one the run decides, so the
   // pane worth looking at is in front after every run — a failure opens on
   // Logs, where the traceback is, and a success on Output.
@@ -268,15 +274,16 @@ export function CodeWorkspace({
           {data && <CodeArgs data={data} onInsert={insert} />}
           <span className="flex shrink-0 items-center gap-1 px-0.5 text-xs text-ink-3">
             <span className="font-mono tabular-nums">{caretLabel(caret)}</span>
-            {data && (
-              <DataReference
+            {catalog && (
+              <InsertPicker
                 className="ml-auto"
-                language={language}
-                data={data}
+                flowId={flowId ?? ''}
+                catalog={catalog}
+                strategy={strategy}
                 onInsert={insert}
-                onEditVariables={onEditVariables}
-                onAddInput={onAddInput}
+                onIndirectInsert={onIndirectInsert}
                 onWantData={onWantData}
+                onReturnFocus={() => editor.current?.focus()}
               />
             )}
           </span>

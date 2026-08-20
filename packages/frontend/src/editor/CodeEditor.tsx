@@ -92,12 +92,16 @@ interface CodeEditorProps {
   handleRef?: MutableRefObject<CodeEditorHandle | null>;
 }
 
-/** The one imperative affordance the editor exposes. */
+/** The imperative affordances the editor exposes. */
 export interface CodeEditorHandle {
   /** Splice text in at the cursor, replacing any selection, and leave the
    *  caret after it with focus in the editor — a picker click has to end with
    *  you able to keep typing, or the affordance costs more than it saves. */
   insertAtCursor: (text: string) => void;
+  /** Puts focus back in the editor without moving the caret — what a picker's
+   *  `Esc` needs (design spec §A4: "focus returns to the editor caret on
+   *  close"), where there is no insert to carry the focus call along. */
+  focus: () => void;
 }
 
 /** The editor's two completion sources, in the order CodeMirror consults them.
@@ -380,6 +384,9 @@ export function CodeEditor({
           userEvent: 'input.paste',
         });
         view.focus();
+      },
+      focus: () => {
+        viewRef.current?.focus();
       },
     };
     const ref = handleRef;

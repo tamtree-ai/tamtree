@@ -26,9 +26,12 @@
 import { Maximize2, WrapText } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
+import { Label } from '../../components/ui';
 import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
+import type { Catalog } from '../insertpicker/catalog';
+import { codeInsertStrategy } from '../insertpicker/insert-strategy';
+import { InsertPicker, type InsertPickerProps } from '../insertpicker/InsertPicker';
 import { AccessorChip } from './AccessorChip';
-import { DataReference } from './DataReference';
 import { inputAccessor } from './code-accessors';
 import type { CodeDataSources } from './code-data';
 import { clearCodeHeight, readCodeHeight, useLayoutReset, writeCodeHeight } from '../editor-prefs';
@@ -122,22 +125,32 @@ export interface CodePaneProps {
    *  — a non-canvas caller — and then the button is not rendered rather than
    *  rendered dead. */
   onOpenWorkspace?: () => void;
-  /** What this step's code can see: the incoming items' fields, its inputs and
-   *  the flow's variables (`useCodeData`). Omitted by a caller with no draft to
-   *  read it from — a non-canvas caller, a test — and then the data picker is
-   *  absent rather than empty, because it is a claim about a step this caller
-   *  does not have.
-   *
-   *  This is also the only thing that identifies the pane as a Code *step*
-   *  rather than a `code` param, which is why the picker hangs off it rather
-   *  than off a second boolean saying the same thing. */
+  /** What this step's code can see: the incoming items' fields, for the
+   *  argument chips under the editor and the `@`/`items[0][` completion
+   *  sources. Omitted by a caller with no draft to read it from — a
+   *  non-canvas caller, a test. */
   data?: CodeDataSources;
-  /** Opens Flow settings, from the Flow group's empty state. */
-  onEditVariables?: () => void;
-  /** Appends an empty Input row, from Insert → This step. */
-  onAddInput?: () => void;
+  /** Design spec §A: the picker's own data — every upstream step, direct and
+   *  indirect (D-CN1). Separate from `data` because `InsertPicker` is the
+   *  reusable core and does not know `CodeDataSources` exists; `data` still
+   *  drives `CodeArgs` and the editor's completion sources. Omitted the same
+   *  way `data` is — then `{ } Insert data` is absent rather than empty. */
+  catalog?: Catalog;
+  /** Scopes the picker's recents/favourites (`field-prefs.ts`). */
+  flowId?: string;
+  /** D-CN1 option 2: an indirect pick asks the caller to create the visible
+   *  Input Data row that makes the read real. */
+  onIndirectInsert?: InsertPickerProps['onIndirectInsert'];
   /** Fired when the picker opens — the panel's contract fetch is lazy. */
   onWantData?: () => void;
+  /** The field's own label/required mark and its "Generate with AI" action —
+   *  design spec §B2's Code card header (`CODE` label, the language select
+   *  the caller already renders alongside this field, `✦ Generate`,
+   *  `{ } Insert data`). Rendered here, not by the caller, because the
+   *  picker's insert has to reach this pane's own editor ref. */
+  label?: string;
+  required?: boolean;
+  onGenerate?: () => void;
 }
 
 /** `Ln 4, Col 12` — one space-free readout so the bar does not reflow as the
@@ -156,9 +169,13 @@ export function CodePane({
   lastRun,
   onOpenWorkspace,
   data,
-  onEditVariables,
-  onAddInput,
+  catalog,
+  flowId,
+  onIndirectInsert,
   onWantData,
+  label,
+  required,
+  onGenerate,
 }: CodePaneProps) {
   const { height, resizing, startResize, reset } = useCodeHeight();
   // Wrap is per surface and per session, not a stored preference: it is a thing
@@ -170,9 +187,45 @@ export function CodePane({
   const editor = useRef<CodeEditorHandle | null>(null);
 
   const insert = (text: string) => editor.current?.insertAtCursor(text);
+  const strategy = codeInsertStrategy();
 
   return (
-    <div className="flex flex-col">
+    <div className="flex flex-col gap-1.5">
+      {(label || onGenerate || catalog) && (
+        <div className="flex items-center justify-between gap-2">
+          {label && (
+            <Label>
+              {label}
+              {required && <span className="ml-0.5 text-danger-ink">*</span>}
+            </Label>
+          )}
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {onGenerate && (
+              <button
+                type="button"
+                onClick={onGenerate}
+                className="touch-target flex items-center gap-1 rounded-sm px-1.5 py-[3px] text-sm font-semibold text-brand-ink hover:bg-brand-soft"
+              >
+                ✦ Generate with AI
+                <span className="rounded-sm bg-brand-soft px-1 text-xs font-bold tracking-wide uppercase">
+                  Beta
+                </span>
+              </button>
+            )}
+            {catalog && (
+              <InsertPicker
+                flowId={flowId ?? ''}
+                catalog={catalog}
+                strategy={strategy}
+                onInsert={insert}
+                onIndirectInsert={onIndirectInsert}
+                onWantData={onWantData}
+                onReturnFocus={() => editor.current?.focus()}
+              />
+            )}
+          </span>
+        </div>
+      )}
       <div style={{ height }} className={cn(!resizing && 'transition-[height] duration-short ease-standard')}>
         <CodeEditor
           className="h-full"
@@ -223,18 +276,6 @@ export function CodePane({
           </span>
         )}
         <span className={cn('flex shrink-0 items-center gap-0.5', !lastRun && 'ml-auto')}>
-          {/* First in the cluster: it is the only one of the three that writes
-              anything, and the two beside it are view toggles. */}
-          {data && (
-            <DataReference
-              language={language}
-              data={data}
-              onInsert={insert}
-              onEditVariables={onEditVariables}
-              onAddInput={onAddInput}
-              onWantData={onWantData}
-            />
-          )}
           <button
             type="button"
             onClick={() => setWrap((current) => !current)}

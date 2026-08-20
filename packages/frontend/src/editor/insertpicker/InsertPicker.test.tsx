@@ -1,0 +1,396 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { Catalog, CatalogField, CatalogStep } from './catalog';
+import { InsertPicker, type InsertPickerProps } from './InsertPicker';
+import type { InsertStrategy } from './insert-strategy';
+
+function field(partial: Partial<CatalogField> & { id: string }): CatalogField {
+  return { label: partial.id, path: `["${partial.id}"]`, type: 'string', depth: 0, ...partial };
+}
+
+function step(partial: Partial<CatalogStep> & { id: string; name: string }): CatalogStep {
+  return {
+    kindLabel: 'HTTP',
+    manifest: { category: 'Data', kind: 'action' },
+    direct: true,
+    live: true,
+    fields: [],
+    ...partial,
+  };
+}
+
+// A strategy that spells deterministically and predictably, so a test can
+// assert on the exact string without depending on `code-accessors.ts` —
+// spelling parity itself is `insert-strategy.test.ts`'s job.
+const STRATEGY: InsertStrategy = {
+  verb: 'Tap, drag, or press ⏎ to drop a field into your code',
+  spell: (f, s) => `${s.id}${f.path}`,
+  spellIndirect: (f, s) => ({
+    text: `inputs["${f.label}"]`,
+    sideEffect: {
+      kind: 'add-input-row',
+      name: f.label,
+      expression: `{{ $node("${s.id}").json${f.path} }}`,
+    },
+  }),
+};
+
+// Radix Tabs switches (and moves focus) on mousedown, not click — a bare
+// `fireEvent.click` never dispatches mousedown (precedent: `tabs.test.tsx`'s
+// own `selectTab`).
+function selectTab(tab: HTMLElement) {
+  fireEvent.mouseDown(tab, { button: 0 });
+  fireEvent.click(tab);
+}
+
+function open(catalog: Catalog, props: Partial<InsertPickerProps> = {}) {
+  const onInsert = vi.fn();
+  const onIndirectInsert = vi.fn();
+  render(
+    <InsertPicker
+      flowId="flow-1"
+      catalog={catalog}
+      strategy={STRATEGY}
+      onInsert={onInsert}
+      onIndirectInsert={onIndirectInsert}
+      {...props}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+  return { onInsert, onIndirectInsert };
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+describe('InsertPicker — header and trigger', () => {
+  it('names itself and carries the strategy verb as its subtitle', () => {
+    open({ steps: [] }, {});
+    expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
+    expect(screen.getByText(STRATEGY.verb)).toBeInTheDocument();
+  });
+
+  it('closes from its own close button', () => {
+    open({ steps: [] });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
+  });
+});
+
+describe('InsertPicker — search across steps', () => {
+  const CATALOG: Catalog = {
+    steps: [
+      step({
+        id: 'trigger',
+        name: 'trigger',
+        fields: [field({ id: 'email' }), field({ id: 'name' })],
+      }),
+      step({
+        id: 'set_1',
+        name: 'set_1',
+        fields: [field({ id: 'email' }), field({ id: 'phone' })],
+      }),
+    ],
+  };
+
+  it('matches by field label, path and step name — "email" finds both steps', () => {
+    open(CATALOG);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search fields' }), {
+      target: { value: 'email' },
+    });
+    expect(within(screen.getByRole('group', { name: 'trigger' })).getByText('email')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'set_1' })).getByText('email')).toBeInTheDocument();
+    expect(screen.queryByText('phone')).not.toBeInTheDocument();
+    expect(screen.queryByText('name')).not.toBeInTheDocument();
+  });
+
+  it('matching the step name surfaces every one of its fields', () => {
+    open(CATALOG);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search fields' }), {
+      target: { value: 'set_1' },
+    });
+    expect(screen.queryByRole('group', { name: 'trigger' })).not.toBeInTheDocument();
+    const group = screen.getByRole('group', { name: 'set_1' });
+    expect(within(group).getByText('email')).toBeInTheDocument();
+    expect(within(group).getByText('phone')).toBeInTheDocument();
+  });
+
+  it('says so, and names the query, when nothing matches', () => {
+    open(CATALOG);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search fields' }), {
+      target: { value: 'nonexistent' },
+    });
+    expect(screen.getByText('No matches for “nonexistent”.')).toBeInTheDocument();
+  });
+
+  it('expands every group while searching, even a collapsed one', () => {
+    const BIG: Catalog = {
+      steps: [
+        step({
+          id: 'trigger',
+          name: 'trigger',
+          fields: Array.from({ length: 8 }, (_, i) => field({ id: `f${i}` })),
+        }),
+      ],
+    };
+    open(BIG);
+    // Over the default auto-collapse threshold (5): starts collapsed.
+    expect(screen.queryByText('f0')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search fields' }), {
+      target: { value: 'f' },
+    });
+    // A search that hides a match behind a collapsed group is a search that
+    // lies (design spec §A3) — so it always expands.
+    expect(screen.getByText('f0')).toBeInTheDocument();
+    expect(screen.getByText('f7')).toBeInTheDocument();
+  });
+});
+
+describe('InsertPicker — tabs', () => {
+  const CATALOG: Catalog = {
+    steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'email' }), field({ id: 'name' })] })],
+  };
+
+  it('counts All correctly and starts with nothing in Recent or Saved', () => {
+    open(CATALOG);
+    expect(screen.getByRole('tab', { name: 'All 2' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Recent 0' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '★ Saved 0' })).toBeInTheDocument();
+  });
+
+  it('says how to fill Recent and Saved before either has anything', () => {
+    open(CATALOG);
+    selectTab(screen.getByRole('tab', { name: 'Recent 0' }));
+    expect(screen.getByText('Fields you insert show up here.')).toBeInTheDocument();
+    selectTab(screen.getByRole('tab', { name: '★ Saved 0' }));
+    expect(screen.getByText('Tap the star on any field to pin it.')).toBeInTheDocument();
+  });
+
+  it('an insert lands the field in Recent', () => {
+    const { onInsert } = open(CATALOG);
+    fireEvent.click(screen.getByRole('button', { name: /^email/ }));
+    expect(onInsert).toHaveBeenCalledWith('trigger["email"]');
+
+    // Reopen — the popover closed itself after the insert.
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    selectTab(screen.getByRole('tab', { name: 'Recent 1' }));
+    expect(screen.getByText('email')).toBeInTheDocument();
+  });
+
+  it('the star toggle saves a field, and Saved reflects it', () => {
+    open(CATALOG);
+    fireEvent.click(screen.getByRole('button', { name: 'Save email' }));
+    selectTab(screen.getByRole('tab', { name: '★ Saved 1' }));
+    expect(screen.getByText('email')).toBeInTheDocument();
+    expect(screen.queryByText('name')).not.toBeInTheDocument();
+  });
+
+  it('un-starring removes it from Saved', () => {
+    open(CATALOG);
+    fireEvent.click(screen.getByRole('button', { name: 'Save email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove email from Saved' }));
+    selectTab(screen.getByRole('tab', { name: '★ Saved 0' }));
+    expect(screen.getByText('Tap the star on any field to pin it.')).toBeInTheDocument();
+  });
+
+  it('stars persist across a remount, scoped to the flow (field-prefs.ts)', () => {
+    const { unmount } = render(
+      <InsertPicker flowId="flow-1" catalog={CATALOG} strategy={STRATEGY} onInsert={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save email' }));
+    unmount();
+
+    render(<InsertPicker flowId="flow-1" catalog={CATALOG} strategy={STRATEGY} onInsert={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    expect(screen.getByRole('tab', { name: '★ Saved 1' })).toBeInTheDocument();
+  });
+});
+
+describe('InsertPicker — auto-collapse', () => {
+  it('collapses a step over the threshold and expands one at or under it', () => {
+    const CATALOG: Catalog = {
+      steps: [
+        step({ id: 'small', name: 'small', fields: Array.from({ length: 5 }, (_, i) => field({ id: `s${i}` })) }),
+        step({ id: 'big', name: 'big', fields: Array.from({ length: 6 }, (_, i) => field({ id: `b${i}` })) }),
+      ],
+    };
+    open(CATALOG);
+    expect(screen.getByText('s0')).toBeInTheDocument();
+    expect(screen.queryByText('b0')).not.toBeInTheDocument();
+  });
+
+  it('the honest count still lets a reader expand it by hand', () => {
+    const CATALOG: Catalog = {
+      steps: [
+        step({ id: 'big', name: 'big', fields: Array.from({ length: 6 }, (_, i) => field({ id: `b${i}` })) }),
+      ],
+    };
+    open(CATALOG);
+    expect(screen.queryByText('b0')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /big/ }));
+    expect(screen.getByText('b0')).toBeInTheDocument();
+  });
+
+  it('the mock’s own default is overridable via autoCollapseOver', () => {
+    const CATALOG: Catalog = {
+      steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'a' }), field({ id: 'b' })] })],
+    };
+    open(CATALOG, { autoCollapseOver: 1 });
+    expect(screen.queryByText('a')).not.toBeInTheDocument();
+  });
+});
+
+describe('InsertPicker — keyboard contract (§A4)', () => {
+  const CATALOG: Catalog = {
+    steps: [
+      step({
+        id: 'trigger',
+        name: 'trigger',
+        fields: [field({ id: 'email' }), field({ id: 'name' }), field({ id: 'phone' })],
+      }),
+    ],
+  };
+
+  it('opens with the first row already highlighted, and ↑/↓ move it across the flattened rows', () => {
+    open(CATALOG);
+    const listbox = screen.getByRole('listbox', { name: 'Insertable fields' });
+    // The mock's own default: the top row is highlighted the moment the
+    // picker opens, with no key pressed yet.
+    const initial = listbox.getAttribute('aria-activedescendant');
+    expect(initial).toBe('insert-picker-row-trigger::email');
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    expect(listbox.getAttribute('aria-activedescendant')).toBe('insert-picker-row-trigger::name');
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    expect(listbox.getAttribute('aria-activedescendant')).toBe('insert-picker-row-trigger::phone');
+    fireEvent.keyDown(listbox, { key: 'ArrowUp' });
+    expect(listbox.getAttribute('aria-activedescendant')).toBe('insert-picker-row-trigger::name');
+  });
+
+  it('⏎ inserts the highlighted row and closes', () => {
+    const { onInsert } = open(CATALOG);
+    const listbox = screen.getByRole('listbox', { name: 'Insertable fields' });
+    fireEvent.keyDown(listbox, { key: 'Enter' });
+    expect(onInsert).toHaveBeenCalledWith('trigger["email"]');
+    expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
+  });
+
+  it('⌘/Ctrl-⏎ inserts and keeps the picker open', () => {
+    const { onInsert } = open(CATALOG);
+    const listbox = screen.getByRole('listbox', { name: 'Insertable fields' });
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    fireEvent.keyDown(listbox, { key: 'Enter', metaKey: true });
+    expect(onInsert).toHaveBeenCalledWith('trigger["name"]');
+    expect(screen.getByText(STRATEGY.verb)).toBeInTheDocument();
+  });
+
+  it('the highlight resets to the top on every filter change', () => {
+    open(CATALOG);
+    const listbox = screen.getByRole('listbox', { name: 'Insertable fields' });
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    const beforeSearch = listbox.getAttribute('aria-activedescendant');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search fields' }), {
+      target: { value: 'email' },
+    });
+    fireEvent.keyDown(listbox, { key: 'ArrowDown' });
+    expect(listbox.getAttribute('aria-activedescendant')).not.toBe(beforeSearch);
+  });
+
+  it('`/` focuses the search box from elsewhere in the picker', () => {
+    open(CATALOG);
+    const listbox = screen.getByRole('listbox', { name: 'Insertable fields' });
+    fireEvent.keyDown(listbox, { key: '/' });
+    expect(screen.getByRole('textbox', { name: 'Search fields' })).toHaveFocus();
+  });
+});
+
+describe('InsertPicker — D-CN1 option 2: indirect steps', () => {
+  const CATALOG: Catalog = {
+    steps: [
+      step({ id: 'fetch_user', name: 'fetch_user', direct: true, fields: [] }),
+      step({
+        id: 'trigger',
+        name: 'trigger',
+        direct: false,
+        live: false,
+        fields: [field({ id: 'email' })],
+      }),
+    ],
+  };
+
+  it('marks a step the sandbox cannot read directly as "needs a row"', () => {
+    open(CATALOG);
+    expect(within(screen.getByRole('group', { name: 'trigger' })).getByText('needs a row')).toBeInTheDocument();
+    expect(screen.queryByText('needs a row', { selector: '[role=group][aria-label="fetch_user"] *' })).toBeNull();
+  });
+
+  it('picking an indirect field inserts through spellIndirect and asks the caller to create the row', () => {
+    const { onInsert, onIndirectInsert } = open(CATALOG);
+    fireEvent.click(screen.getByRole('button', { name: /^email/ }));
+    expect(onInsert).toHaveBeenCalledWith('inputs["email"]');
+    expect(onIndirectInsert).toHaveBeenCalledWith({
+      field: expect.objectContaining({ id: 'email' }),
+      step: expect.objectContaining({ id: 'trigger' }),
+      sideEffect: {
+        kind: 'add-input-row',
+        name: 'email',
+        expression: '{{ $node("trigger").json["email"] }}',
+      },
+    });
+  });
+});
+
+describe('InsertPicker — empty catalogue and empty steps', () => {
+  it('warns, and says why, rather than showing nothing', () => {
+    open({ steps: [] });
+    expect(screen.getByText('Nothing is wired into this step yet, so it receives no items.')).toBeInTheDocument();
+    // No search box over an empty catalogue — nothing to search.
+    expect(screen.queryByRole('textbox', { name: 'Search fields' })).not.toBeInTheDocument();
+  });
+
+  it('a step with nothing known still gets a row, with the way to fix it', () => {
+    const CATALOG: Catalog = {
+      steps: [step({ id: 'mystery', name: 'mystery', live: false, fields: [] })],
+    };
+    render(<InsertPicker flowId="flow-1" catalog={CATALOG} strategy={STRATEGY} onInsert={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    expect(screen.getByRole('group', { name: 'mystery' })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Nothing is known about mystery's output yet/),
+    ).toBeInTheDocument();
+  });
+});
+
+describe('InsertPicker — footer snippets', () => {
+  it('offers the strategy’s snippet, and inserts it verbatim', () => {
+    const CATALOG: Catalog = {
+      steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'email' })] })],
+      snippets: [{ id: 'loop-over-items', label: 'Loop over every item instead of just the first', text: 'LOOP_TEXT' }],
+    };
+    const { onInsert } = open(CATALOG);
+    fireEvent.click(screen.getByRole('button', { name: /Loop over every item/ }));
+    expect(onInsert).toHaveBeenCalledWith('LOOP_TEXT');
+  });
+});
+
+describe('InsertPicker — accessibility (§A5)', () => {
+  const CATALOG: Catalog = {
+    steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'email', sample: 'ada@example.com' })] })],
+  };
+
+  it('rows sit in a listbox, grouped under a named group', () => {
+    open(CATALOG);
+    expect(screen.getByRole('listbox', { name: 'Insertable fields' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'trigger' })).toBeInTheDocument();
+    expect(screen.getByRole('option')).toBeInTheDocument();
+  });
+
+  it('a sample is rendered as text, never markup', () => {
+    open(CATALOG);
+    expect(screen.getByText('ada@example.com').tagName).not.toBe('SCRIPT');
+    expect(screen.getByText('ada@example.com').innerHTML).toBe('ada@example.com');
+  });
+});

@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Credential, CredentialTypeSpec } from '../lib/credentials';
-import type { TriggerHealth } from '../lib/flows';
+import type { StepContract, TriggerHealth } from '../lib/flows';
 import { isFieldVisible, ParamPanel, parseJsonParam } from './ParamPanel';
 import type { NodeRunState } from './run';
 import {
@@ -36,6 +36,11 @@ interface PanelOptions {
   settings?: Partial<NodeSettings>;
   /** W4: the instance's existing note, if any. */
   note?: string | null;
+  /** T3.8 contracts (`GET …/steps/{id}/contract`), by node id — served to
+   *  whichever upstream step the panel asks the network for once its own
+   *  `wantsContracts` gate opens (the insert picker's `onWantData`, T3.8's
+   *  own trigger). */
+  contracts?: Record<string, StepContract>;
   /** Extra props under test — the footer actions, the settings editor, and
    *  the header's last-run line all appear only when their prop is supplied. */
   props?: Partial<Parameters<typeof ParamPanel>[0]>;
@@ -91,6 +96,12 @@ function panel(
           return Promise.resolve(new Response('nope', { status: 500 }));
         }
         return json({ items: options.knowledgeBases ?? [] });
+      }
+      const contractMatch = url.match(/\/steps\/([^/?]+)\/contract/);
+      if (contractMatch) {
+        const nodeId = decodeURIComponent(contractMatch[1]!);
+        const contract = options.contracts?.[nodeId];
+        if (contract) return json(contract);
       }
       return json({ items: [] });
     }),
@@ -257,28 +268,62 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
   });
 
-  it('mounts the data picker on the Code node (B3)', () => {
+  it('mounts the insert picker on the Code node (design spec §A/§B2)', () => {
     panel([FIELDS.code], { input_data: [{ key: 'api key', value: '1' }] }, [], {
       name: 'tamtree.code',
     });
     // The snapshot above pins the *negative* — a `code` param on a node that is
     // not the Code node has no sandbox to describe and gets neither. This is
     // the positive, and it is the one that would break silently: the picker
-    // hangs off `codeData`, which only the Code node threads.
-    expect(
-      screen.getByRole('button', { name: 'Insert data your code can read' }),
-    ).toBeInTheDocument();
+    // hangs off `codeCatalog`, which only the Code node threads.
+    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
     expect(screen.getByText('inputs["api key"]')).toBeInTheDocument();
     expect(screen.queryByText('items = [...]')).not.toBeInTheDocument();
   });
 
-  it('adds an Input row from the picker’s empty state (B3)', async () => {
-    const { onChange } = panel([FIELDS.code], {}, [], { name: 'tamtree.code' });
-    fireEvent.click(screen.getByRole('button', { name: 'Insert data your code can read' }));
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add' }));
-    // It writes through the ordinary param `onChange`, so it is one undo entry
-    // and the author lands on a control they can see rather than a direction.
-    expect(onChange).toHaveBeenLastCalledWith('input_data', [{ key: '', value: '' }]);
+  it('creates a visible Input Data row from an indirect pick (D-CN1 option 2)', async () => {
+    const { onChange } = panel([FIELDS.code], {}, [], {
+      name: 'tamtree.code',
+      contracts: {
+        trigger: {
+          node_id: 'trigger',
+          port: 'main',
+          provenance: null,
+          json_schema: {},
+          fields: [
+            {
+              name: 'email',
+              path: 'body.email',
+              expression: '["body"]["email"]',
+              type: 'string',
+              required: false,
+              sample: 'ada@example.com',
+              children: [],
+              description: null,
+            },
+          ],
+          drift: [],
+          sources: [],
+          sample_source: 'run',
+          run_id: null,
+        },
+      },
+      props: {
+        flowId: 'flow-1',
+        upstreamSteps: [
+          { id: 'fetch_user', name: 'fetch_user' },
+          { id: 'trigger', name: 'trigger', isTrigger: true },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    // `trigger` is the earlier, indirect step (D-CN1) — reachable from the
+    // picker, dimmed, under "needs a row". Picking one of its fields inserts
+    // `inputs['...']` and, visibly, creates the row that makes the read real.
+    fireEvent.click(await screen.findByRole('button', { name: /^body\.email/ }));
+    expect(onChange).toHaveBeenCalledWith('input_data', [
+      { key: 'body.email', value: '{{ $node("trigger").json["body"]["email"] }}' },
+    ]);
   });
 
   it('does not render an Inputs card or an Incoming items card on a Code step', () => {

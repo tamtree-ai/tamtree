@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { CODE_DEFAULT_PX, CODE_MAX_PX } from './code-layout';
 import { CodePane, caretLabel } from './CodePane';
+import type { CodeDataSources } from './code-data';
 
 function pane(props: Partial<Parameters<typeof CodePane>[0]> = {}) {
   return render(
@@ -89,39 +90,100 @@ describe('CodePane', () => {
   });
 });
 
-describe('CodePane — the variables picker (B2)', () => {
-  const VARS = [
-    { name: 'retries', type: 'number' as const, default: 3, description: 'Attempts left' },
-  ];
+describe('CodePane — the data picker (B3)', () => {
+  const DATA: CodeDataSources = {
+    itemFields: [
+      { path: 'email', chain: '["email"]', type: 'string', sample: 'ada@example.com' },
+    ],
+    live: true,
+    sourceName: 'Webhook',
+    inputs: ['api key'],
+    variables: [{ name: 'retries', type: 'number', default: 3, description: 'Attempts left' }],
+  };
+  const EMPTY: CodeDataSources = { itemFields: [], live: false, inputs: [], variables: [] };
 
-  it('inserts the accessor at the caret, through the editor handle', async () => {
+  const open = async (data: CodeDataSources, props = {}) => {
     const onChange = vi.fn();
     render(
-      <CodePane language="python" value="" onChange={onChange} variables={VARS} />,
+      <CodePane language="python" value="" onChange={onChange} data={data} {...props} />,
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Insert a flow variable' }));
-    fireEvent.click(await screen.findByRole('button', { name: /retries/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data your code can read' }));
+    await screen.findByText('Flow');
+    return onChange;
+  };
+
+  it('names this-step arguments under the editor, not a bindings line', () => {
+    render(<CodePane language="python" value="" onChange={() => {}} data={DATA} />);
+    expect(screen.getByText('This step')).toBeInTheDocument();
+    expect(screen.getByText('inputs["api key"]')).toBeInTheDocument();
+    expect(screen.queryByText('Your code reads')).not.toBeInTheDocument();
+    expect(screen.queryByText('items = [...]')).not.toBeInTheDocument();
+  });
+
+  it('offers all three bindings, and inserts code that runs', async () => {
+    const onChange = await open(DATA);
+    expect(screen.getByText('Flow')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^email/ }));
     // The point of the whole batch: what lands is runnable code, not a name the
-    // author still has to wrap by hand.
+    // author still has to wrap by hand — and `items`, the binding that had no
+    // affordance anywhere in the product before this.
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["email"]');
+  });
+
+  it('inserts the loop form too, in the step’s own language', async () => {
+    const onChange = await open(DATA);
+    fireEvent.click(screen.getByRole('button', { name: /Loop over every item/ }));
+    // `items[0]` is right while you are writing and wrong on the second item,
+    // silently. Offering only the convenient half is how a product teaches a bug.
+    expect(onChange).toHaveBeenCalledWith('for item in items:\n    item["json"]["email"]');
+  });
+
+  it('brackets an input key a property accessor could not carry', async () => {
+    const onChange = await open(DATA);
+    fireEvent.click(screen.getByRole('button', { name: /^api key/ }));
+    expect(onChange).toHaveBeenCalledWith('inputs["api key"]');
+  });
+
+  it('inserts a variable accessor, as B2 did', async () => {
+    const onChange = await open(DATA);
+    fireEvent.click(screen.getByRole('button', { name: /retries/ }));
     expect(onChange).toHaveBeenCalledWith('variables["retries"]');
   });
 
-  it('shows the picker for a flow with no variables, and offers the way to declare one', async () => {
+  it('shows every empty group, and the way out of each', async () => {
     const onEditVariables = vi.fn();
-    render(
-      <CodePane
-        language="python"
-        value=""
-        onChange={() => {}}
-        variables={[]}
-        onEditVariables={onEditVariables}
-      />,
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Insert a flow variable' }));
-    // Hiding it here is what makes the feature undiscoverable — the empty state
-    // is the only thing that teaches a first-time author variables exist.
-    expect(await screen.findByText(/This flow has no variables/)).toBeInTheDocument();
+    const onAddInput = vi.fn();
+    await open(EMPTY, { onEditVariables, onAddInput });
+    // Warn, don't hide: hiding a group here is what makes the binding
+    // undiscoverable, and the empty state is the only thing that teaches a
+    // first-time author it exists at all.
+    expect(screen.getByText(/Nothing is wired into this step yet/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+ Add' })).toBeInTheDocument();
+    // Picking closes the popover, so the two ways out are exercised one per
+    // render rather than both from one open.
     fireEvent.click(screen.getByRole('button', { name: 'Add one in Flow settings' }));
     expect(onEditVariables).toHaveBeenCalled();
+    expect(onAddInput).not.toHaveBeenCalled();
+  });
+
+  it('adds an Input row from the empty state, without leaving the editor', async () => {
+    const onAddInput = vi.fn();
+    await open(EMPTY, { onAddInput });
+    fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
+    expect(onAddInput).toHaveBeenCalled();
+  });
+
+  it('says a declared shape is a promise, not a reading', async () => {
+    await open({ ...DATA, live: false });
+    expect(screen.getByText(/Webhook says it sends/)).toBeInTheDocument();
+  });
+
+  it('has neither picker nor argument chips without a step to describe', () => {
+    pane();
+    expect(
+      screen.queryByRole('button', { name: 'Insert data your code can read' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText('This step')).not.toBeInTheDocument();
   });
 });

@@ -54,14 +54,14 @@ import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
 import { BranchesCard } from './steppanel/BranchesCard';
-import { planCards } from './steppanel/card-inventory';
+import { planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane } from './steppanel/CodePane';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { DataStrip } from './steppanel/DataStrip';
 import { InsertTargetProvider } from './steppanel/insert-target';
-import { CompactEmpty, StepCard } from './steppanel/StepCard';
+import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
@@ -74,6 +74,7 @@ import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
 import { keyValueParam } from './key-value-params';
+import { useCodeData, type CodeDataSources } from './steppanel/code-data';
 import { useStepContracts } from './use-step-contract';
 import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
 import type { NodeRunState } from './run';
@@ -139,6 +140,12 @@ interface FieldControlProps {
   codeLastRun?: string;
   /** C3: `⌘E` — hand the whole editor to this step's code. */
   codeOnOpenWorkspace?: () => void;
+  /** B3: what this step's code can see (`useCodeData`) — the `@` popup's
+   *  completions, the data picker's three groups, and the bindings line above
+   *  the editor. Only the Code node threads this. */
+  codeData?: CodeDataSources;
+  /** B3: appends an empty Input row, from the picker's Inputs empty state. */
+  codeOnAddInput?: () => void;
 }
 
 /** The params that hold a schema (§17.12) and render as the typed-row builder
@@ -254,10 +261,14 @@ function FieldControl(props: FieldControlProps) {
           onRun={props.codeOnRun}
           lastRun={props.codeLastRun}
           onOpenWorkspace={props.codeOnOpenWorkspace}
-          // B2: the same two props the pill menu already gets. The code body
-          // was the one field in the panel that could not insert a reference.
-          variables={props.variables}
+          // B3: what the sandbox can see. The code body was the one field in
+          // the panel that could not insert a reference at all, and the one
+          // binding an author reaches for on every step (`items`) had no
+          // affordance anywhere in the product.
+          data={props.codeData}
           onEditVariables={props.onEditVariables}
+          onAddInput={props.codeOnAddInput}
+          onWantData={props.onWantContracts}
         />
       );
 
@@ -1328,6 +1339,35 @@ export function ParamPanel({
   // unconditional. Inert for every node but the Code node — it only calls the
   // endpoint when `run` fires.
   const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {});
+
+  /* B3 — what this step's code can see, as one answer for three consumers: the
+     `@` popup, the editor's data picker, and the workspace's panes. Computed
+     here rather than inside each surface for the reason `useStepInput` was
+     extracted in the first place — two components asking "what arrives here"
+     two ways are two answers, disagreeing exactly when it matters.
+
+     Declared before the early return so hook order stays unconditional, and
+     inert for every node but the Code node: `useStepInput`'s query is the one
+     the Input card already issues, and the rest is memoized arithmetic over
+     props the panel is holding anyway. */
+  const codeData = useCodeData({
+    upstreamSteps,
+    runId,
+    pinnedData,
+    // The nearest ancestor's contract — the same step `useStepInput` reads
+    // items from, so the declared shape and the observed one describe the one
+    // thing that actually arrives. Lazy: `undefined` until the picker asks.
+    contract: contracts[upstreamSteps[0]?.id ?? ''],
+    inputData: instance?.params?.input_data,
+    variables,
+  });
+  /* Appends an empty Input row, from Insert → This step. It writes through
+     the ordinary param `onChange`, so it is one undo entry and the rows appear
+     under the editor — the author lands on a control they can see. */
+  const addInputRow = useCallback(() => {
+    const rows = instance?.params?.input_data;
+    onChange('input_data', [...(Array.isArray(rows) ? rows : []), { key: '', value: '' }]);
+  }, [instance?.params?.input_data, onChange]);
   // T3.10's AI half, same shape and same reason: inert until `infer` fires.
   const schemaInfer = useSchemaInfer(flowId, instance?.id ?? '', instance?.params ?? {});
   // CN7 codegen. Apply writes through the ordinary param `onChange`, so an
@@ -1433,15 +1473,32 @@ export function ParamPanel({
   // a name test here, so a step cannot be KB-bound on the canvas and not in the
   // inspector.
   const isKnowledgeBoundNode = isKnowledgeBound(manifest.name);
+  /* B5 Phase 5a — the Code node's `output_schema`, pulled out for the same
+     reason and moved the same way.
+
+     Its label — *"What this step produces"* — read as a second thing to fill
+     in, and it rendered in the loose rows *after* every card, six sections from
+     the editor that produces the items it describes. P3 made exactly this move
+     for the trigger's `input_schema` (folded into `DataStrip`'s Fields tab);
+     this is the node that still had the problem. It becomes a collapsed
+     disclosure inside the Code card, directly under the editor.
+
+     **Not** merged with the runtime output. D-U1(a) stands: the panel shows
+     data you write against, the drawer shows data you read back. This is a
+     declaration, which is neither — it is a promise about the items, and it
+     belongs beside the code that makes them. */
+  const codeShapeField = isCodeNode
+    ? manifest.params.find((field) => field.name === 'output_schema')
+    : undefined;
   /* C1 — on a trigger, the declaration is not one of the fields you scroll
      past on the way to the payload. It is pulled out here and rendered as its
      own collapsed card *below* Test data, so the order on screen is data, then
-     the shape derived from it. Everywhere else (a Code node's `output_schema`)
-     it renders exactly as it did. */
+     the shape derived from it. */
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'))
-    .filter((field) => !(isTrigger && field.name === 'input_schema'));
+    .filter((field) => !(isTrigger && field.name === 'input_schema'))
+    .filter((field) => !(codeShapeField && field.name === 'output_schema'));
   // Conditional visibility runs first and is untouched (`isFieldVisible`); the
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
@@ -1553,6 +1610,14 @@ export function ParamPanel({
               // textarea, which is why "Insert data" was missing from Set
               // Fields, an HTTP body and a Code step's inputs: the promise of
               // T3.8 reached exactly one control path and these were not it.
+              //
+              // On a Code step, empty `input_data` is not a surface — Insert
+              // is how you add one. A row that already exists still edits here,
+              // under the editor, so the expression control is not lost.
+              isCodeNode &&
+              field.name === 'input_data' &&
+              (!Array.isArray(values.input_data) || values.input_data.length === 0) &&
+              visible.some((row) => row.name === 'code') ? null : (
               <div
                 key={`${instance.id}:${field.name}`}
                 // Text inside the rows updates the draft per keystroke and
@@ -1562,8 +1627,10 @@ export function ParamPanel({
               >
                 <KeyValueEditor
                   {...keyValueParam(manifest.name, field.name)!}
-                  label={field.label}
-                  description={field.description}
+                  label={isCodeNode && field.name === 'input_data' ? 'This step' : field.label}
+                  description={
+                    isCodeNode && field.name === 'input_data' ? undefined : field.description
+                  }
                   required={field.required}
                   value={values[field.name] ?? field.default ?? null}
                   onChange={(next) => (onInput ?? onChange)(field.name, next)}
@@ -1578,6 +1645,7 @@ export function ParamPanel({
                   onWantContracts={() => setWantsContracts(true)}
                 />
               </div>
+              )
             ) : (
               <FieldRow
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */
@@ -1602,6 +1670,8 @@ export function ParamPanel({
                 }
                 codeLastRun={isCodeNode ? codeRunSummary(codeRun) : undefined}
                 codeOnOpenWorkspace={isCodeNode ? () => setWorkspaceOpen(true) : undefined}
+                codeData={isCodeNode ? codeData : undefined}
+                codeOnAddInput={isCodeNode ? addInputRow : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -1688,7 +1758,10 @@ export function ParamPanel({
 
           {/* C1 — what this step is about to receive, above the fields that read
               it. First in the body after the banner, because the input is the
-              thing you are writing *against*. */}
+              thing you are writing *against*. A Code step skips it: Insert is
+              the catalogue, and the workspace Input pane is the table you click
+              while writing. A third copy above the editor was a table you could
+              not insert code from without scrolling past it. */}
           {isTrigger ? (
             <DataStrip
               items={pinnedData?.[instance.id]}
@@ -1715,7 +1788,7 @@ export function ParamPanel({
               runId={runId}
               runState={runState}
             />
-          ) : (
+          ) : isCodeNode ? null : (
             <InputCard
               upstreamSteps={upstreamSteps}
               runId={runId}
@@ -1775,6 +1848,14 @@ export function ParamPanel({
             // Each card partitions its own: a boolean or a number is still a
             // compact settings row, inside the card it belongs to.
             const held = partitionSettingsFields(fields, manifest.name);
+            /* C-B4 — the whole of "shorten the panel without tabs". A collapsed
+               card costs one line instead of a section, and that trade is only
+               honest if its header says what is behind it: a count for "is
+               there anything in there", a dot for "do I owe this step
+               something". Without them the panel is not shorter, it is the same
+               panel with the information moved behind a click — which is the
+               charge the tab bar was removed for. */
+            const summary = summarizeCard(fields, values);
             return (
               <StepCard
                 key={`${instance.id}:card:${spec.title}`}
@@ -1782,6 +1863,8 @@ export function ParamPanel({
                 icon={spec.icon}
                 description={spec.description}
                 collapsible={spec.collapsible}
+                defaultOpen={Boolean(spec.openWhenFilled) && (summary.count ?? 0) > 0}
+                accessory={spec.collapsible ? <CardBadge {...summary} /> : undefined}
               >
                 {orderSetup(held.primary).map((row) => (
                   <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
@@ -1790,6 +1873,24 @@ export function ParamPanel({
                 ))}
                 {held.settings.length > 0 && (
                   <CompactSettingsList>{held.settings.map(renderSettingField)}</CompactSettingsList>
+                )}
+                {/* B5 Phase 5a — the shape, under the editor that produces it.
+                    Shut by default: it is a promise about the items, not a
+                    field you owe the step, and "Use this shape" fills it in
+                    from a real run anyway (`CodeRunSection`, untouched). */}
+                {codeShapeField && spec.fields?.includes('code') && (
+                  <InlineDisclosure
+                    title="Returned items → expected shape"
+                    description="What later steps can offer from this one, before it has run."
+                  >
+                    <SchemaBuilder
+                      key={`${instance.id}:${codeShapeField.name}`}
+                      label="Fields"
+                      required={codeShapeField.required}
+                      value={values[codeShapeField.name] ?? codeShapeField.default ?? null}
+                      onChange={(next) => onChange(codeShapeField.name, next)}
+                    />
+                  </InlineDisclosure>
                 )}
               </StepCard>
             );
@@ -1927,8 +2028,10 @@ export function ParamPanel({
           upstreamSteps={upstreamSteps}
           runId={runId}
           pinnedData={pinnedData}
-          variables={variables}
+          data={codeData}
           onEditVariables={onEditVariables}
+          onAddInput={addInputRow}
+          onWantData={() => setWantsContracts(true)}
           onClose={() => setWorkspaceOpen(false)}
           host={overlayHost}
         />

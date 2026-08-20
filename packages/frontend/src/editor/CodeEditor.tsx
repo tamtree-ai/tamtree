@@ -39,8 +39,11 @@ import {
 import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef, type MutableRefObject } from 'react';
 
-import { variableCompletion } from './steppanel/variable-completion';
-import type { VariableSpec } from './types';
+import {
+  codeCompletion,
+  itemFieldCompletion,
+  type CodeCompletionSources,
+} from './steppanel/variable-completion';
 
 export type CodeLanguage = 'python' | 'javascript';
 
@@ -70,10 +73,15 @@ interface CodeEditorProps {
    *  sizes the surface — a fixed height in the panel, the column in the
    *  workspace. */
   className?: string;
-  /** B2: the flow's declared variables, for the `@` popup. Live-swapped through
-   *  a compartment like `language`, because declaring one in Flow settings
-   *  should make it completable without remounting the editor. */
-  variables?: readonly VariableSpec[];
+  /** What `@` completes: the incoming items' fields, this step's inputs, and
+   *  the flow's variables. Live-swapped through a compartment like `language`,
+   *  because declaring a variable in Flow settings — or running the step once —
+   *  should make its names completable without remounting the editor.
+   *
+   *  One prop rather than three: the three groups are one answer to one
+   *  question ("what can this code see"), computed once by `useCodeData` and
+   *  handed to the popup and the picker together so they cannot disagree. */
+  completion?: CodeCompletionSources;
   /** B2: filled with the imperative handle on mount and nulled on unmount, so
    *  the Code card's picker can write at the caret.
    *
@@ -90,6 +98,16 @@ export interface CodeEditorHandle {
    *  caret after it with focus in the editor — a picker click has to end with
    *  you able to keep typing, or the affordance costs more than it saves. */
   insertAtCursor: (text: string) => void;
+}
+
+/** The editor's two completion sources, in the order CodeMirror consults them.
+ *
+ *  Two rather than one because they answer different questions at different
+ *  moments: `@` asks *what can I read*, and `items[0]['` asks *what is in it* —
+ *  by which point the binding is already chosen. Each declines (returns `null`)
+ *  wherever the other applies, so they never both open. */
+function completionSources(sources: CodeCompletionSources | undefined) {
+  return [codeCompletion(sources ?? {}), itemFieldCompletion(sources?.itemFields)];
 }
 
 const languageExtension = (language: CodeLanguage) =>
@@ -173,7 +191,7 @@ export function CodeEditor({
   wrap = false,
   onCaret,
   className,
-  variables,
+  completion,
   handleRef,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -220,7 +238,7 @@ export function CodeEditor({
         bracketMatching(),
         closeBrackets(),
         completionCompartment.current.of(
-          autocompletion({ override: [variableCompletion(variables)] }),
+          autocompletion({ override: completionSources(completion) }),
         ),
         search({ top: true }),
         indentUnit.of('  '),
@@ -297,18 +315,19 @@ export function CodeEditor({
     });
   }, [wrap]);
 
-  // Rebuilt on every `variables` identity change rather than read through a
+  // Rebuilt on every `completion` identity change rather than read through a
   // ref, because `override` is captured when the extension is constructed —
-  // a stale closure here would complete yesterday's variable list forever.
+  // a stale closure here would complete yesterday's data forever. `useCodeData`
+  // memoizes the object, so this is one reconfigure per real change.
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
     view.dispatch({
       effects: completionCompartment.current.reconfigure(
-        autocompletion({ override: [variableCompletion(variables)] }),
+        autocompletion({ override: completionSources(completion) }),
       ),
     });
-  }, [variables]);
+  }, [completion]);
 
   useEffect(() => {
     if (!handleRef) return;

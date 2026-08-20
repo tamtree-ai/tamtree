@@ -54,6 +54,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
+import { isFieldVisible } from '../components/fields/paramFields';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { Button, useToast } from '../components/ui';
@@ -139,6 +140,7 @@ import {
   loopLint,
   memberCapabilityLint,
   pipelineLint,
+  requiredParamLint,
   respondLint,
   variableLint,
   CREW_LEAD_TYPES,
@@ -2325,6 +2327,19 @@ function FlowCanvasInner({
         type: node.data.instance.type,
         kind: node.data.manifest?.kind,
         params: node.data.instance.params,
+        /* Required params the inspector is actually showing. Filtered here
+           rather than inside `requiredParamLint` because `isFieldVisible` and
+           the manifest both live on this side — the same split `param-groups`
+           uses. Without the visibility filter a field gated behind a
+           `display_options.show` clause (Allowed websites, only shown for
+           "Only these websites") would be chipped as blank while invisible. */
+        requiredParams: (node.data.manifest?.params ?? [])
+          .filter(
+            (field) =>
+              field.required &&
+              isFieldVisible(field, node.data.instance.params, node.data.manifest?.params ?? []),
+          )
+          .map((field) => ({ name: field.name, label: field.label })),
       })),
     [nodes],
   );
@@ -2473,6 +2488,13 @@ function FlowCanvasInner({
     agentCatalog.data,
   ]);
 
+  /* A required param left blank. Warning: a half-built step is a normal thing
+     to save and test through, so this must never block. Last in the list on
+     purpose — `lintByNode` takes the first issue per node, so a rule with copy
+     written for the specific param (a Crew step's unset `crew_flow_id`) keeps
+     the chip and this generic one does not displace it. */
+  const requiredParamIssues = useMemo(() => requiredParamLint(lintNodes), [lintNodes]);
+
   const lintIssues = useMemo(
     () => [
       ...topologyIssues,
@@ -2485,6 +2507,7 @@ function FlowCanvasInner({
       ...loopIssues,
       ...respondIssues,
       ...ifBranchIssues,
+      ...requiredParamIssues,
     ],
     [
       topologyIssues,
@@ -2497,6 +2520,7 @@ function FlowCanvasInner({
       loopIssues,
       respondIssues,
       ifBranchIssues,
+      requiredParamIssues,
     ],
   );
 

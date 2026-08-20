@@ -195,7 +195,15 @@ export function InputCard({ upstreamSteps, runId, pinnedData, isFirstStep }: Inp
       {fields.length === 0 ? (
         <CompactEmpty icon={Inbox}>This item has no fields on it.</CompactEmpty>
       ) : (
-        <ul className="divide-y divide-line overflow-hidden rounded-btn border border-line">
+        /* C-B4 — a hard cap and an internal scroll.
+           The card is *above* the fields it is about, so its height is charged
+           to everything below it: a step whose upstream emits forty fields put
+           the Code editor, the Inputs card and the run button off the bottom of
+           a 360px dock, and the panel read as "too long" when what was long was
+           one list inside it. Capped, the card stays a reference you glance at
+           and the fields you are actually filling in stay on screen. The list
+           scrolls; nothing is hidden behind navigation. */
+        <ul className="max-h-[220px] divide-y divide-line overflow-y-auto rounded-btn border border-line">
           {fields.map((field) => (
             <li key={field.path}>
               <button

@@ -28,6 +28,7 @@ from tamtree_sdk import (
     BinaryStore,
     ExecutionContext,
     Item,
+    NodeConfigurationError,
     NodeManifest,
     ToolLimits,
     ToolResult,
@@ -834,7 +835,7 @@ class CodeNode:
         display_name="Code",
         description=(
             "Runs your Python code in a sandbox. Your code sees `items` (the "
-            "incoming items), `inputs` (your Input Data values) and `variables` "
+            "incoming items), `inputs` (your Inputs values) and `variables` "
             "(the flow's variables, read-only). Set `items` to what the next "
             "step should receive."
         ),
@@ -851,13 +852,19 @@ class CodeNode:
                 ],
             },
             {
+                # Labelled "Inputs", matching the binding it becomes. "Input
+                # Data" collided with the *incoming* items — the editor had
+                # three labels containing "input" for three different things —
+                # and the binding's own name is the one word that cannot be
+                # ambiguous here.
                 "name": "input_data",
-                "label": "Input Data",
+                "label": "Inputs",
                 "type": "collection",
                 "default": [],
                 "description": (
-                    "Named values your code reads as `inputs`. Each value can be a "
-                    "literal or a {{ }} expression pulling from an earlier step."
+                    "Named values your code reads as `inputs['name']`. Each value "
+                    "can be a literal or a {{ }} expression pulling from an "
+                    "earlier step."
                 ),
             },
             {
@@ -910,8 +917,12 @@ class CodeNode:
                 # Descriptive, never enforced, like every other schema here: a
                 # code step whose output stops matching gets a drift badge, not
                 # a failed run.
+                # "What this step produces" read as a second thing to fill in,
+                # sitting six sections below the editor whose items it
+                # describes. It is a promise about the returned items, so it is
+                # named after them and the editor now carries it directly.
                 "name": "output_schema",
-                "label": "What this step produces",
+                "label": "Returned items — expected shape",
                 "type": "json",
                 "description": (
                     "The fields later steps can offer from this one, before it has run. "
@@ -937,6 +948,26 @@ class CodeNode:
         self._runtime = runtime or SubprocessToolRuntime()
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        # A step with an empty code box does nothing, so it *is* nothing: the
+        # items go straight out and the run carries on. Short-circuited here
+        # rather than handed to the sandbox because a step that runs no code
+        # should not need a runtime installed, a package cache, or a hosted
+        # profile that permits code at all — an empty JavaScript step failing
+        # with "needs the Deno runtime" would be absurd.
+        #
+        # Pass-through, never zero items: `emitted_ports` counts only ports
+        # that carried something (activities/pipeline.py), so emitting nothing
+        # prunes every downstream step — an empty step in the middle of a flow
+        # would silently delete the rest of it. Passing items through is also
+        # exactly what both launchers already do when `exec`/`AsyncFunction`
+        # runs an empty body, so this is the same answer by a cheaper route.
+        #
+        # The blank box is surfaced as an editor-time warning on the required
+        # `code` param, not as a run failure — a half-built step is a normal
+        # state to save and test through, and failing the run said otherwise.
+        blank = ctx.param("code")
+        if not isinstance(blank, str) or not blank.strip():
+            return {"main": list(ctx.input_items())}
         items = [item.model_dump(mode="json", by_alias=True) for item in ctx.input_items()]
         limits = ToolLimits(
             timeout_s=int(ctx.param("timeout_s") or 30),
@@ -948,15 +979,32 @@ class CodeNode:
         try:
             inputs = build_inputs(ctx.param("input_data"))
         except ValueError as error:
-            raise RuntimeError(f"Code node failed: {error}") from error
+            raise NodeConfigurationError(f"Code node failed: {error}") from error
         language = str(ctx.param("language") or "python")
+        # The author's params are checked here, before the runtime, and as
+        # `NodeConfigurationError` — the seam that says "this is the flow, not
+        # the platform". Left as a bare `RuntimeError`, a bad param was
+        # classified `platform.unexpected` and the run banner apologised for an
+        # outage ("not caused by your workflow configuration") over the one
+        # thing the author had to fix. The runtime keeps its own copies of
+        # these checks: it is a public entry point in its own right, and empty
+        # code is the one case where the two layers differ on purpose — the
+        # runtime still refuses it (give it code or don't call it), while the
+        # node above has already turned that case into a no-op.
+        code = blank
+        if language not in _LANGUAGES:
+            supported = ", ".join(sorted(_LANGUAGES))
+            raise NodeConfigurationError(
+                f"Code node failed: language {language!r} is not supported — "
+                f"choose one of: {supported}"
+            )
         # The node computes the set hash from its own params — the same function
         # the save path used — so the runtime never has to guess which closure a
         # step meant, and never queries a database itself.
         try:
             specs = build_packages(ctx.param("packages"), language=language)
         except ValueError as error:
-            raise RuntimeError(f"Code node failed: {error}") from error
+            raise NodeConfigurationError(f"Code node failed: {error}") from error
         # P14 T7: only when the step opts in does the runtime get a binary
         # handle (built off this node's own ctx — no worker-boot wiring) and the
         # materialize flags. An ordinary step passes neither.
@@ -965,7 +1013,7 @@ class CodeNode:
             ToolSpec(id=f"code:{ctx.node_id}", kind="code"),
             {
                 "language": language,
-                "code": ctx.param("code") or "",
+                "code": code,
                 "items": items,
                 "inputs": inputs,
                 # §6.7: the run's variables, forwarded rather than resolved.

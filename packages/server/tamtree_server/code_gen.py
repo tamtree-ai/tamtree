@@ -76,15 +76,17 @@ _CONTRACT = {
     "python": (
         "The code runs as a function body, not a module. Two names are already "
         "bound: `items` (a list of dicts, each shaped `{'json': {...}}`) and "
-        "`inputs` (a dict of the step's Input Data rows). Set `items` to what the "
-        "next step should receive. Do not write `def main()`, do not `return`, and "
+        "`inputs` (a dict of the step's Inputs, read as `inputs['name']`). Set "
+        "`items` to what the next step should receive. Do not write `def main()`, "
+        "do not `return`, and "
         "do not `import` a package that is not listed as available below."
     ),
     "javascript": (
         "The code runs as an async function body, not a module. Two names are "
         "already bound: `items` (an array of objects shaped `{json: {...}}`) and "
-        "`inputs` (an object of the step's Input Data rows). Assign to `items` to "
-        "set what the next step receives. Top-level `import` is a syntax error "
+        "`inputs` (an object of the step's Inputs, read as `inputs['name']`). "
+        "Assign to `items` to set what the next step receives. Top-level "
+        "`import` is a syntax error "
         "here — load an available package with "
         '`const x = (await import("npm:name")).default;`. Do not `return`.'
     ),
@@ -151,10 +153,10 @@ def build_messages(
         # Names only. Values can hold live customer data pulled through `{{ }}`,
         # and the author does not expect the editor to forward them.
         parts.append(
-            "Input Data rows available on `inputs`: " + ", ".join(sorted(input_names)) + "."
+            "Inputs available as `inputs['name']`: " + ", ".join(sorted(input_names)) + "."
         )
     else:
-        parts.append("The step has no Input Data rows.")
+        parts.append("The step has no Inputs.")
 
     if packages:
         parts.append(

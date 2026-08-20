@@ -2163,6 +2163,12 @@ async def test_code(
             "code": body.code,
             "items": sample_items,
             "inputs": inputs,
+            # The same `variables` the Input Data rows above resolved against,
+            # so `variables['x']` in the code and `{{ $vars['x'] }}` in a row
+            # cannot answer differently in the one surface built to compare
+            # them. `_code_run_scope` already computed it from the flow's
+            # declared defaults (architect §5.3).
+            "variables": variables,
         },
         workspace_id=ctx.workspace_id,
         idempotency_key=None,

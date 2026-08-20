@@ -6,7 +6,7 @@ cannot be re-enabled from inside the process (audit hooks are irremovable).
 JavaScript runs as a `deno run` subprocess whose permission flags are built up
 from nothing, so network, filesystem, subprocess, and FFI are all denied unless
 explicitly granted (D-CN2, signed off at CP-C2). Both speak the same JSON
-stdin/stdout protocol and see the same `items`/`inputs` bindings.
+stdin/stdout protocol and see the same `items`/`inputs`/`variables` bindings.
 
 Everything else — UID drop, cleared environment, per-invocation temp CWD, the
 five rlimits, process-group kill, 10 MB payload caps, network-namespace
@@ -215,7 +215,18 @@ def _deny(event, args):
 
 sys.addaudithook(_deny)
 
-scope = {"items": payload["items"], "inputs": payload.get("inputs", {})}
+# `variables` is the run's $vars as of dispatch, read-only in practice:
+# it is a copy, so assigning to it changes nothing outside this process.
+# D3(a) keeps Set Variable the single writer, and a binding that looked
+# writable would be the one way to make that rule invisible.
+# `.get` rather than `[...]`: a runtime rolled forward ahead of a worker
+# is a real deployment state, and an older payload should bind an empty
+# dict rather than KeyError on every step.
+scope = {
+    "items": payload["items"],
+    "inputs": payload.get("inputs", {}),
+    "variables": dict(payload.get("variables") or {}),
+}
 result_channel = sys.stdout
 captured = io.StringIO()
 # User print()/write goes to a buffer we return as logs — never the result
@@ -278,9 +289,9 @@ for (const name of ["listen", "listenTls", "listenDatagram", "serve"]) {
   }
 }
 
-// AsyncFunction rather than eval: it gives `items`/`inputs` as real bindings,
-// supports top-level await, and lets the code reassign `items` the same way the
-// Python launcher's exec scope does.
+// AsyncFunction rather than eval: it gives `items`/`inputs`/`variables` as
+// real bindings, supports top-level await, and lets the code reassign `items`
+// the same way the Python launcher's exec scope does.
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 try {
   // `output_files` (P14 T7) is the optional materialize manifest — a var the
@@ -289,11 +300,16 @@ try {
   const run = new AsyncFunction(
     "items",
     "inputs",
+    // The run's $vars as of dispatch. A fresh object per step, so mutating it
+    // changes nothing outside this process — D3(a) keeps Set Variable the one
+    // writer. `?? {}` for the same reason the Python launcher defaults: a
+    // runtime ahead of its worker should bind empty, not throw.
+    "variables",
     payload.code +
       "\n;const __of = typeof output_files !== 'undefined' ? output_files : [];" +
       "\n;return {items: items, output_files: __of};",
   );
-  const out = await run(payload.items, payload.inputs ?? {});
+  const out = await run(payload.items, payload.inputs ?? {}, { ...(payload.variables ?? {}) });
   await write(
     Deno.stdout,
     JSON.stringify({
@@ -732,6 +748,13 @@ class SubprocessToolRuntime:
                 "code": code,
                 "items": items,
                 "inputs": input.get("inputs", {}),
+                # §6.7 `$vars`, forwarded to the launcher's `variables` binding.
+                # This dict is rebuilt key by key rather than passed through, so
+                # a field the node sets and this list forgets reaches the
+                # sandbox as silently absent — which is how `variables` bound
+                # empty on its first run. Anything new the node sends belongs
+                # here too.
+                "variables": input.get("variables") or {},
                 "network": limits.network,
                 "egress_allowlist": limits.egress_allowlist,
                 "python_path": paths.python_path,
@@ -811,8 +834,9 @@ class CodeNode:
         display_name="Code",
         description=(
             "Runs your Python code in a sandbox. Your code sees `items` (the "
-            "incoming items) and `inputs` (your Input Data values). Set `items` "
-            "to what the next step should receive."
+            "incoming items), `inputs` (your Input Data values) and `variables` "
+            "(the flow's variables, read-only). Set `items` to what the next "
+            "step should receive."
         ),
         category="Flow",
         params=[
@@ -944,6 +968,12 @@ class CodeNode:
                 "code": ctx.param("code") or "",
                 "items": items,
                 "inputs": inputs,
+                # §6.7: the run's variables, forwarded rather than resolved.
+                # `ctx.variables()` is the snapshot fixed when this step was
+                # dispatched (SDK 1.14.0), which is the same value an expression
+                # in any other param would read as `$vars` on this step — so the
+                # binding and `{{ $vars[...] }}` cannot disagree.
+                "variables": ctx.variables(),
                 "workspace_id": ctx.workspace_id,
                 "package_set_hash": set_hash(specs, language=language) if specs else None,
                 "materialize_binaries": materialize,

@@ -3633,6 +3633,19 @@ function FlowCanvasInner({
      expression hints. `upstreamNames` stays derived from it for the code hint.
      Every ancestor, nearest first, not just the direct input: see
      `upstream-steps.ts` for why the walk matches the runtime's reach. */
+  // `nodes` gets a new array identity on every keystroke in any param field —
+  // editing the selected step's own code is exactly this, and it does not
+  // touch any ancestor's id or kind. `upstreamSteps` only reads those two
+  // fields, so keying its memo on this string rather than on `nodes` itself
+  // keeps its *value* identity stable while typing. Downstream, `useCodeData`
+  // depends on `upstreamSteps` identity to decide when to rebuild the `@`
+  // completion source (`CodeEditor`'s completion `Compartment`); without this,
+  // every keystroke reconfigured that compartment mid-query and could discard
+  // a completion result CodeMirror was about to show (found live, Phase 0).
+  const upstreamNodeSignature = useMemo(
+    () => nodes.map((node) => `${node.id}:${node.data.manifest?.kind}`).join('|'),
+    [nodes],
+  );
   const upstreamSteps = useMemo(() => {
     if (!selected) return [];
     const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -3654,7 +3667,8 @@ function FlowCanvasInner({
         },
       ];
     });
-  }, [selected, edges, nodes]);
+    // `nodes` is deliberately not a dep here — see `upstreamNodeSignature` above.
+  }, [selected, edges, upstreamNodeSignature]);
   const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);
   /** T1.3: the names already taken, so the rename box can refuse a clash in the
    *  panel rather than at save time. */

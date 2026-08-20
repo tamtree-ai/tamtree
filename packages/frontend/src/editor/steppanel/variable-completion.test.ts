@@ -1,6 +1,6 @@
 import { EditorState } from '@codemirror/state';
-import { CompletionContext } from '@codemirror/autocomplete';
-import { describe, expect, it } from 'vitest';
+import { CompletionContext, type Completion } from '@codemirror/autocomplete';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   codeCompletion,
@@ -20,6 +20,22 @@ function contextAt(doc: string, explicit = false): CompletionContext {
   const pos = doc.indexOf('|');
   const state = EditorState.create({ doc: doc.replace('|', ''), selection: { anchor: pos } });
   return new CompletionContext(state, pos, explicit);
+}
+
+/** Runs a `codeCompletion` option's `apply` (always a function — see
+ *  `applyPastAt`) against a mock view and returns the text it inserted, so
+ *  tests can assert the spelled accessor without standing up a real
+ *  `EditorView`. */
+function appliedText(option: Completion, from: number, to: number): string {
+  const dispatch = vi.fn();
+  (option.apply as (view: unknown, completion: Completion, from: number, to: number) => void)(
+    { dispatch } as unknown as never,
+    option,
+    from,
+    to,
+  );
+  const call = dispatch.mock.calls[0]?.[0] as { changes: { insert: string } };
+  return call.changes.insert;
 }
 
 describe('variableAccessor', () => {
@@ -45,12 +61,38 @@ describe('variableCompletion', () => {
     expect(result?.options.map((option) => option.label)).toEqual(['retries', 'last_seen']);
   });
 
-  it('replaces the @ and the partial name with the accessor', () => {
+  it('starts the completion range just past the @, not on it', () => {
+    // CodeMirror slices `[from, to]` as *both* the replace range on accept
+    // *and* the query it fuzzy-matches every option's label against. Starting
+    // on the `@` itself makes that query `"@"` — which no field or variable
+    // name ever contains, so CodeMirror silently discards every option before
+    // it renders. Found live: the source returned real options and the popup
+    // never appeared. `from` one past the `@` keeps the query to the partial
+    // name alone, which narrows correctly and matches everything when empty.
     const result = source(contextAt('total = @ret|'));
-    // `from` is the @ itself, so accepting leaves no stray character behind —
-    // the failure this pins is `@variables["retries"]`, which does not parse.
-    expect(result?.from).toBe('total = '.length);
-    expect(result?.options[0]?.apply).toBe('variables["retries"]');
+    expect(result?.from).toBe('total = @'.length);
+  });
+
+  it('accepting still consumes the @ along with the partial name', () => {
+    const result = source(contextAt('total = @ret|'));
+    const apply = result?.options[0]?.apply;
+    expect(typeof apply).toBe('function');
+    const dispatch = vi.fn();
+    const from = result!.from;
+    const to = from + 'ret'.length;
+    (apply as (view: unknown, completion: unknown, from: number, to: number) => void)(
+      { dispatch } as unknown as never,
+      result!.options[0]!,
+      from,
+      to,
+    );
+    // `apply` reaches one character before `from` to remove the `@` the
+    // filter range deliberately excludes.
+    expect(dispatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        changes: { from: from - 1, to, insert: 'variables["retries"]' },
+      }),
+    );
   });
 
   it('declines in decorator position, where @ is Python', () => {
@@ -106,7 +148,7 @@ describe('codeCompletion — all three bindings (B3)', () => {
   });
 
   it('applies each binding’s own accessor, from the one speller', () => {
-    const applied = source(contextAt('@x = @|'))!.options.map((option) => option.apply);
+    const applied = source(contextAt('@x = @|'))!.options.map((option) => appliedText(option, 5, 5));
     expect(applied).toEqual([
       'items[0]["json"]["email"]',
       'inputs["api key"]',

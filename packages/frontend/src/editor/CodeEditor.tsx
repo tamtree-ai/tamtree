@@ -179,6 +179,41 @@ const theme = EditorView.theme({
     border: '1px solid var(--line-2)',
   },
   '.cm-placeholder': { color: 'var(--ink-3)' },
+  // The completion popup and its side info panel: CodeMirror renders these as
+  // floating tooltips, unstyled by anything above, so without this they fall
+  // back to the library's own light-only default (a white box even in dark
+  // mode — found live, Phase 0).
+  '.cm-tooltip': {
+    backgroundColor: 'var(--surface)',
+    color: 'var(--ink)',
+    border: '1px solid var(--line-2)',
+    borderRadius: '8px',
+    boxShadow: 'var(--shadow-pop)',
+  },
+  '.cm-tooltip-autocomplete ul': {
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    maxHeight: '18em',
+  },
+  '.cm-tooltip-autocomplete ul li': { color: 'var(--ink)' },
+  '.cm-tooltip-autocomplete ul li[aria-selected]': {
+    backgroundColor: 'var(--brand-soft)',
+    color: 'var(--brand-ink)',
+  },
+  '.cm-tooltip-autocomplete ul li:hover': { backgroundColor: 'var(--surface-2)' },
+  '.cm-completionLabel': { color: 'var(--ink)' },
+  '.cm-completionDetail': { color: 'var(--ink-3)', fontStyle: 'normal' },
+  '.cm-completionMatchedText': { color: 'var(--brand)', textDecoration: 'none' },
+  '.cm-completionInfo': {
+    backgroundColor: 'var(--surface)',
+    color: 'var(--ink-2)',
+    border: '1px solid var(--line-2)',
+    borderRadius: '8px',
+    padding: '6px 8px',
+  },
+  '.cm-completionSection': {
+    color: 'var(--ink-3)',
+    borderBottom: '1px solid var(--line)',
+  },
 });
 
 export function CodeEditor({

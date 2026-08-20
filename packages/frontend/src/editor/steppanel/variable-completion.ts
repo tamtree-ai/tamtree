@@ -42,6 +42,7 @@
  */
 
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete';
+import type { EditorView } from '@codemirror/view';
 
 import type { VariableSpec } from '../types';
 import { inputAccessor, ITEM_JSON_KEY, itemAccessor, variableAccessor } from './code-accessors';
@@ -102,6 +103,28 @@ const SECTIONS = {
   variables: { name: 'Flow', rank: 3 },
 } as const;
 
+/**
+ * An `apply` that consumes the triggering `@` as well as the typed name.
+ *
+ * CodeMirror's completion range doubles as both the replace range *and* the
+ * text it fuzzy-matches option labels against — `state.sliceDoc(from, to)` is
+ * the query. `codeCompletion`'s result `from` points just past the `@` (see
+ * below), so the query is the partial name alone and CodeMirror's own filter
+ * narrows correctly as it's typed. But accepting still has to remove the `@`,
+ * which sits one character before whatever range CodeMirror hands this
+ * function — hence `from - 1` here rather than the plain string `apply` the
+ * other two-thirds of this module can use.
+ */
+function applyPastAt(spelled: string) {
+  return (view: EditorView, _completion: Completion, from: number, to: number): void => {
+    view.dispatch({
+      changes: { from: from - 1, to, insert: spelled },
+      selection: { anchor: from - 1 + spelled.length },
+      userEvent: 'input.complete',
+    });
+  };
+}
+
 /** One variable as a completion row: the name, its declared type beside it, and
  *  its starting value underneath. The type is the half that answers "can I do
  *  arithmetic on this", which is the question a wrong guess turns into a
@@ -121,7 +144,7 @@ function variableOption(spec: VariableSpec): Completion {
     info,
     type: 'variable',
     section: SECTIONS.variables,
-    apply: variableAccessor(spec.name),
+    apply: applyPastAt(variableAccessor(spec.name)),
     // Above CodeMirror's own word-scan completions, which would otherwise put
     // whatever text happens to be in the document above the declared names.
     boost: 1,
@@ -135,7 +158,7 @@ function inputOption(name: string): Completion {
     info: 'A named value on this step.',
     type: 'property',
     section: SECTIONS.inputs,
-    apply: inputAccessor(name),
+    apply: applyPastAt(inputAccessor(name)),
     boost: 1,
   };
 }
@@ -150,7 +173,7 @@ function itemFieldOption(field: ItemFieldRef): Completion {
     info: field.sample ? `e.g. ${field.sample}` : 'From the step before this one.',
     type: 'property',
     section: SECTIONS.items,
-    apply: itemAccessor(field.chain),
+    apply: applyPastAt(itemAccessor(field.chain)),
     boost: 2,
   };
 }
@@ -180,12 +203,20 @@ export function codeCompletion(sources: CodeCompletionSources) {
     if (!match) return null;
     if (inDecoratorPosition(context, match.from)) return null;
     return {
-      from: match.from,
+      // Just past the `@`, not on it. CodeMirror uses `[from, to]` as *both*
+      // the replace range on accept *and* the query it fuzzy-matches every
+      // option's label against (`state.sliceDoc(from, to)`) — starting the
+      // range on the `@` itself means that query is never empty and never
+      // matches any label, since no field or variable name contains `@`. The
+      // `@` still gets removed on accept — `applyPastAt` reaches one
+      // character back for it. (Found live: the popup's own source returned
+      // real options and CodeMirror discarded every one of them, silently.)
+      from: match.from + 1,
       options,
-      // The `@` is part of the replaced range, so re-validate against the same
-      // pattern: keep the popup open while the name is being typed, close it
-      // once the text stops looking like `@name`.
-      validFor: AT_TRIGGER,
+      // Re-validate against the name alone, matching what `from` now points
+      // at: keep the popup open while it is being typed, close it once the
+      // text stops looking like a bare name.
+      validFor: /^\w*$/,
     };
   };
 }

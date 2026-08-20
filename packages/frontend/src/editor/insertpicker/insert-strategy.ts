@@ -24,6 +24,29 @@ export interface InsertSideEffect {
   expression: string;
 }
 
+/** What committing to one field produces — text, and the side effect an
+ *  indirect pick may carry. The one place that branch (`step.direct` vs
+ *  `spellIndirect`) is decided, so every insert path (tap, `⏎`, Phase 5's
+ *  drop) reads it off the same function rather than three copies that could
+ *  drift. `null` when the field is not reachable at all (a disabled indirect
+ *  pick) — the caller no-ops, the same as a click on it always has. */
+export interface CommitResult {
+  text: string;
+  sideEffect?: InsertSideEffect;
+}
+
+export function commitField(
+  step: CatalogStep,
+  field: CatalogField,
+  strategy: InsertStrategy,
+): CommitResult | null {
+  if (step.direct || !strategy.spellIndirect) {
+    return { text: strategy.spell(field, step) };
+  }
+  const result = strategy.spellIndirect(field, step);
+  return result ? { text: result.text, sideEffect: result.sideEffect } : null;
+}
+
 export interface InsertStrategy {
   /** What lands in the target for this field of this step. */
   spell(field: CatalogField, step: CatalogStep): string;

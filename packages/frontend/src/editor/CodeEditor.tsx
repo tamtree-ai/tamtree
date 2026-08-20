@@ -37,8 +37,10 @@ import {
   placeholder as placeholderExt,
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 
+import { cn } from '../lib/utils';
+import { FIELD_DRAG_MIME } from './insertpicker/catalog';
 import {
   chipsExtension,
   type ChipContext,
@@ -101,6 +103,18 @@ interface CodeEditorProps {
    *  strings and comments — `UsesLine`'s data source. Fires on mount and on
    *  every doc change, independent of `chips`. */
   onReferences?: (chips: readonly ReferenceChip[]) => void;
+  /** Design spec §C: fired when a field dragged from `InsertPicker` (fine
+   *  pointers only) is dropped on the editor. `key` is `FIELD_DRAG_MIME`'s
+   *  payload (`stepId::fieldId`, `catalog.ts`'s `fieldDragKey`) — this
+   *  component knows nothing about `Catalog`, so resolving it and spelling
+   *  the actual text is the caller's job (`CodePane`/`CodeWorkspace`,
+   *  `insert-strategy.ts`'s `commitField` — the same function `InsertPicker`
+   *  itself commits through, so a drop and a tap can never spell differently).
+   *  `pos` is already `view.posAtCoords(drop point)` — dropping where you are
+   *  pointing, not at the caret, per the design spec. Non-field drags (a text
+   *  selection, a file) are left alone for CodeMirror's own default handling
+   *  and never reach here. */
+  onFieldDrop?: (args: { key: string; pos: number }) => void;
   /** B2: filled with the imperative handle on mount and nulled on unmount, so
    *  the Code card's picker can write at the caret.
    *
@@ -117,6 +131,10 @@ export interface CodeEditorHandle {
    *  caret after it with focus in the editor — a picker click has to end with
    *  you able to keep typing, or the affordance costs more than it saves. */
   insertAtCursor: (text: string) => void;
+  /** Design spec §C: splice text in at a specific document position rather
+   *  than the caret — a field dropped where the pointer landed, not wherever
+   *  the caret happened to be sitting. */
+  insertAt: (pos: number, text: string) => void;
   /** Puts focus back in the editor without moving the caret — what a picker's
    *  `Esc` needs (design spec §A4: "focus returns to the editor caret on
    *  close"), where there is no insert to carry the focus call along. */
@@ -253,6 +271,7 @@ export function CodeEditor({
   chips = true,
   chipContext,
   onReferences,
+  onFieldDrop,
   handleRef,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -262,15 +281,21 @@ export function CodeEditor({
   const wrapCompartment = useRef(new Compartment());
   const completionCompartment = useRef(new Compartment());
   const chipsCompartment = useRef(new Compartment());
+  // Design spec §C: the drop overlay's on/off state — not whether a drag is
+  // in progress anywhere, only whether one carrying `FIELD_DRAG_MIME` is
+  // currently over *this* editor.
+  const [dragging, setDragging] = useState(false);
   // Latest callbacks without recreating the editor when they change identity.
   const onChangeRef = useRef(onChange);
   const onRunRef = useRef(onRun);
   const onCaretRef = useRef(onCaret);
   const onReferencesRef = useRef(onReferences);
+  const onFieldDropRef = useRef(onFieldDrop);
   onChangeRef.current = onChange;
   onRunRef.current = onRun;
   onCaretRef.current = onCaret;
   onReferencesRef.current = onReferences;
+  onFieldDropRef.current = onFieldDrop;
 
   // Create the view once; the mount effect runs a single time.
   useEffect(() => {
@@ -427,6 +452,16 @@ export function CodeEditor({
         });
         view.focus();
       },
+      insertAt: (pos: number, text: string) => {
+        const view = viewRef.current;
+        if (!view) return;
+        view.dispatch({
+          changes: { from: pos, to: pos, insert: text },
+          selection: { anchor: pos + text.length },
+          userEvent: 'input.drop',
+        });
+        view.focus();
+      },
       focus: () => {
         viewRef.current?.focus();
       },
@@ -437,5 +472,69 @@ export function CodeEditor({
     };
   }, [handleRef]);
 
-  return <div ref={hostRef} data-testid="code-editor" className={className} />;
+  // Design spec §C: only a drag carrying `FIELD_DRAG_MIME` is ours — anything
+  // else (a text selection dragged within the editor, a file) is left with
+  // `preventDefault` never called, so CodeMirror's own default drop handling
+  // still runs exactly as it did before this file knew about field drags.
+  const isFieldDrag = (event: React.DragEvent) => event.dataTransfer.types.includes(FIELD_DRAG_MIME);
+
+  const onDragOver = (event: React.DragEvent) => {
+    if (!isFieldDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragEnter = (event: React.DragEvent) => {
+    if (!isFieldDrag(event)) return;
+    event.preventDefault();
+    setDragging(true);
+  };
+  const onDragLeave = (event: React.DragEvent) => {
+    // `relatedTarget` is where the pointer went — still somewhere inside this
+    // wrapper (a child element mid-drag) is not a leave, or the overlay would
+    // flicker on every pixel crossed between the host and its own children.
+    const related = event.relatedTarget;
+    if (related instanceof Node && event.currentTarget.contains(related)) return;
+    setDragging(false);
+  };
+  const onDrop = (event: React.DragEvent) => {
+    if (!isFieldDrag(event)) return;
+    event.preventDefault();
+    setDragging(false);
+    const view = viewRef.current;
+    if (!view) return;
+    const key = event.dataTransfer.getData(FIELD_DRAG_MIME);
+    // Design spec §C: dropping where you are pointing, not at the caret.
+    // `posAtCoords` both *returns* `null` (a coordinate it cannot resolve,
+    // e.g. below the last line) and, in an environment with no real layout
+    // (jsdom, `CodeEditor.test.tsx`'s own drop tests — never a real browser),
+    // *throws* trying to measure one — both fall back to the document's end
+    // rather than silently dropping the field.
+    let pos: number;
+    try {
+      pos = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.doc.length;
+    } catch {
+      pos = view.state.doc.length;
+    }
+    onFieldDropRef.current?.({ key, pos });
+  };
+
+  return (
+    <div
+      data-testid="code-editor"
+      className={cn('relative', className)}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      <div ref={hostRef} className="absolute inset-0" />
+      {dragging && (
+        <div
+          aria-hidden
+          data-testid="code-editor-drop-overlay"
+          className="pointer-events-none absolute inset-0 rounded-[8px] border-2 border-dashed border-brand-ring bg-brand-soft"
+        />
+      )}
+    </div>
+  );
 }

@@ -34,7 +34,7 @@ import { cn } from '../../lib/utils';
 import { DOCK_WIDTH_PX, FLOAT_BOTTOM_CLASS, FLOAT_TOP_CLASS } from '../inspector-layout';
 import { NodeIcon } from '../node-icons';
 import { tileFor, tileStyle } from '../tiles';
-import type { Catalog, CatalogField, CatalogStep } from './catalog';
+import { FIELD_DRAG_MIME, fieldDragKey, type Catalog, type CatalogField, type CatalogStep } from './catalog';
 import {
   pushRecentField,
   readFavoriteFields,
@@ -42,8 +42,8 @@ import {
   toggleFavoriteField,
   type FieldRef,
 } from './field-prefs';
-import { usePickerFrame } from './frame';
-import type { InsertSideEffect, InsertStrategy } from './insert-strategy';
+import { useMediaMatches, usePickerFrame } from './frame';
+import { commitField, type InsertSideEffect, type InsertStrategy } from './insert-strategy';
 
 /** Over this many fields, a step's group starts collapsed (design spec §A3's
  *  `autoCollapse` prop, the mock's own default). */
@@ -145,6 +145,7 @@ function StepGroup({
   strategy,
   onPick,
   onToggleFavorite,
+  pointerFine,
 }: {
   step: CatalogStep;
   fields: CatalogField[];
@@ -157,6 +158,7 @@ function StepGroup({
   strategy: InsertStrategy;
   onPick: (row: Row, keepOpen: boolean) => void;
   onToggleFavorite: (row: Row) => void;
+  pointerFine: boolean;
 }) {
   const tile = tileFor(step.manifest);
   return (
@@ -221,6 +223,7 @@ function StepGroup({
                 strategy={strategy}
                 onPick={() => onPick(row, false)}
                 onToggleFavorite={() => onToggleFavorite(row)}
+                pointerFine={pointerFine}
               />
             );
           })
@@ -229,8 +232,7 @@ function StepGroup({
   );
 }
 
-/** One insertable row: drag dot (fine pointers only — drag itself is Phase
- *  5, this only renders the affordance's hook), type glyph, label at
+/** One insertable row: drag dot (fine pointers only), type glyph, label at
  *  `depth × 16px`, type word, sample (only when `step.live`), star. */
 function FieldRow({
   id,
@@ -240,6 +242,7 @@ function FieldRow({
   strategy,
   onPick,
   onToggleFavorite,
+  pointerFine,
 }: {
   id: string;
   row: Row;
@@ -248,23 +251,34 @@ function FieldRow({
   strategy: InsertStrategy;
   onPick: () => void;
   onToggleFavorite: () => void;
+  pointerFine: boolean;
 }) {
   const { step, field } = row;
-  const spelled = step.direct
-    ? strategy.spell(field, step)
-    : (strategy.spellIndirect?.(field, step)?.text ?? strategy.spell(field, step));
+  const committed = commitField(step, field, strategy);
+  const spelled = committed?.text ?? strategy.spell(field, step);
+  // Design spec §C: `draggable` only under `(pointer: fine)` — no feature is
+  // drag-only, so a coarse pointer simply never sees the attribute rather
+  // than seeing a drag it cannot start. `dataTransfer` carries the same
+  // `stepId::fieldId` key `resolveFieldDragKey` reads back, plus `spelled` —
+  // the exact string `commitField` gave `onPick` too — as the `text/plain`
+  // fallback for a drop outside the editor.
+  const onDragStart = (event: React.DragEvent) => {
+    event.dataTransfer.setData(FIELD_DRAG_MIME, fieldDragKey(step.id, field.id));
+    event.dataTransfer.setData('text/plain', spelled);
+    event.dataTransfer.effectAllowed = 'copy';
+  };
   return (
     <div
       id={id}
       role="option"
       aria-selected={highlighted}
+      draggable={pointerFine}
+      onDragStart={pointerFine ? onDragStart : undefined}
       className={cn(
         'touch-row group flex w-full items-center gap-2 py-[7px] pr-1.5 pl-2.5 text-left',
         highlighted ? 'bg-brand-soft' : 'hover:bg-surface-2',
       )}
     >
-      {/* Fine-pointer-only hook for Phase 5's drag source — not wired up
-          here (§C: additive, never load-bearing). */}
       <span aria-hidden className="fine-pointer-flex size-3 shrink-0 items-center justify-center text-ink-3">
         ⠿
       </span>
@@ -320,6 +334,7 @@ function PickerBody({
   autoCollapseOver,
   searchRef,
   onRequestClose,
+  pointerFine,
 }: {
   flowId: string;
   catalog: Catalog;
@@ -329,6 +344,7 @@ function PickerBody({
   autoCollapseOver: number;
   searchRef: React.RefObject<HTMLInputElement | null>;
   onRequestClose: () => void;
+  pointerFine: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<PickerTab>('all');
@@ -405,12 +421,10 @@ function PickerBody({
   const highlightedId = highlightedRow ? rowId(highlightedRow) : null;
 
   const commit = (row: Row) => {
-    if (row.step.direct || !strategy.spellIndirect) {
-      onInsert(strategy.spell(row.field, row.step));
-    } else {
-      const result = strategy.spellIndirect(row.field, row.step);
-      if (!result) return;
-      onInsert(result.text);
+    const result = commitField(row.step, row.field, strategy);
+    if (!result) return;
+    onInsert(result.text);
+    if (result.sideEffect) {
       onIndirectInsert?.({ field: row.field, step: row.step, sideEffect: result.sideEffect });
     }
     setRecents(pushRecentField(flowId, fieldRef(row)));
@@ -540,6 +554,7 @@ function PickerBody({
               strategy={strategy}
               onPick={pick}
               onToggleFavorite={toggleFavorite}
+              pointerFine={pointerFine}
             />
           ))
         )}
@@ -617,6 +632,10 @@ export function InsertPicker({
 }: InsertPickerProps) {
   const [open, setOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  // Design spec §C: computed once here rather than per row — every
+  // `FieldRow` in the tree reads the same answer, and one `matchMedia`
+  // listener for the whole picker is cheaper than one per field.
+  const pointerFine = useMediaMatches('(pointer: fine)');
   // A `dock` frame with nowhere to portal to degrades to `popover` rather
   // than rendering unreachable (see `overlayHost`'s own doc comment) — a
   // caller can opt in with `wantsDock` before it has threaded `overlayHost`
@@ -648,6 +667,7 @@ export function InsertPicker({
       autoCollapseOver={autoCollapseOver}
       searchRef={searchRef}
       onRequestClose={() => change(false)}
+      pointerFine={pointerFine}
     />
   );
 

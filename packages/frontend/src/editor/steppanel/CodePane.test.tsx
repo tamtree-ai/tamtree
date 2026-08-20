@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Catalog } from '../insertpicker/catalog';
+import { FIELD_DRAG_MIME, type Catalog } from '../insertpicker/catalog';
 import { CODE_DEFAULT_PX, CODE_MAX_PX } from './code-layout';
 import { CodePane, caretLabel } from './CodePane';
 import type { CodeDataSources } from './code-data';
@@ -182,5 +182,60 @@ describe('CodePane — the Code card header (§B2)', () => {
     pane();
     expect(screen.queryByRole('button', { name: 'Insert data' })).not.toBeInTheDocument();
     expect(screen.queryByText('This step')).not.toBeInTheDocument();
+  });
+
+  /** Phase 5's "done when": drop produces the identical string tap/⏎ would,
+   *  through the same `commitField` — including the D-CN1 side effect for an
+   *  indirect field, so a drag cannot quietly bypass the visible-consent
+   *  contract a click already honours. */
+  describe('field drop (Phase 5)', () => {
+    it('inserts what a click on the same field would, at the drop point', () => {
+      const onChange = vi.fn();
+      render(<CodePane language="python" value="" onChange={onChange} catalog={CATALOG} flowId="flow-1" />);
+      const host = screen.getByTestId('code-editor');
+      const dataTransfer = { types: [FIELD_DRAG_MIME], getData: () => 'trigger::email' };
+      fireEvent.drop(host, { dataTransfer });
+      expect(onChange).toHaveBeenCalledWith('items[0]["json"]["email"]');
+    });
+
+    it('an indirect field drop creates the visible Input Data row too (D-CN1)', () => {
+      const onChange = vi.fn();
+      const onIndirectInsert = vi.fn();
+      const indirectCatalog: Catalog = {
+        steps: [{ ...CATALOG.steps[0], id: 'earlier', name: 'earlier', direct: false }],
+      };
+      render(
+        <CodePane
+          language="python"
+          value=""
+          onChange={onChange}
+          catalog={indirectCatalog}
+          flowId="flow-1"
+          onIndirectInsert={onIndirectInsert}
+        />,
+      );
+      const host = screen.getByTestId('code-editor');
+      const dataTransfer = { types: [FIELD_DRAG_MIME], getData: () => 'earlier::email' };
+      fireEvent.drop(host, { dataTransfer });
+      expect(onChange).toHaveBeenCalledWith('inputs["email"]');
+      expect(onIndirectInsert).toHaveBeenCalledWith({
+        field: indirectCatalog.steps[0].fields[0],
+        step: indirectCatalog.steps[0],
+        sideEffect: {
+          kind: 'add-input-row',
+          name: 'email',
+          expression: '{{ $node("earlier").json["email"] }}',
+        },
+      });
+    });
+
+    it('a key naming a step no longer in the catalogue is a no-op', () => {
+      const onChange = vi.fn();
+      render(<CodePane language="python" value="" onChange={onChange} catalog={CATALOG} flowId="flow-1" />);
+      const host = screen.getByTestId('code-editor');
+      const dataTransfer = { types: [FIELD_DRAG_MIME], getData: () => 'gone::email' };
+      fireEvent.drop(host, { dataTransfer });
+      expect(onChange).not.toHaveBeenCalled();
+    });
   });
 });

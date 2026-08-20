@@ -38,8 +38,8 @@ import { clearCodeSplit, readCodeSplit, useLayoutReset, writeCodeSplit } from '.
 import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../InsertDataMenu';
-import type { Catalog } from '../insertpicker/catalog';
-import { codeInsertStrategy } from '../insertpicker/insert-strategy';
+import { resolveFieldDragKey, type Catalog } from '../insertpicker/catalog';
+import { codeInsertStrategy, commitField } from '../insertpicker/insert-strategy';
 import { InsertPicker, type InsertPickerProps } from '../insertpicker/InsertPicker';
 import type { PinnedData, PinnedItem } from '../types';
 import { itemAccessor, subscriptKey } from './code-accessors';
@@ -218,6 +218,18 @@ export function CodeWorkspace({
     [catalog, data?.args],
   );
   const uses = useMemo(() => computeUses(references), [references]);
+  // See `CodePane`'s own `onFieldDrop` for the reasoning — identical here.
+  const onFieldDrop = ({ key, pos }: { key: string; pos: number }) => {
+    if (!catalog) return;
+    const resolved = resolveFieldDragKey(catalog, key);
+    if (!resolved) return;
+    const result = commitField(resolved.step, resolved.field, strategy);
+    if (!result) return;
+    editor.current?.insertAt(pos, result.text);
+    if (result.sideEffect) {
+      onIndirectInsert?.({ field: resolved.field, step: resolved.step, sideEffect: result.sideEffect });
+    }
+  };
   // Which pane the reader picked; until they pick one the run decides, so the
   // pane worth looking at is in front after every run — a failure opens on
   // Logs, where the traceback is, and a success on Output.
@@ -293,6 +305,7 @@ export function CodeWorkspace({
             chips={chips}
             chipContext={chipContext}
             onReferences={setReferences}
+            onFieldDrop={onFieldDrop}
             handleRef={editor}
           />
           {data && <CodeArgs data={data} onInsert={insert} />}

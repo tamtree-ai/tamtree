@@ -28,8 +28,8 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { Label } from '../../components/ui';
 import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
-import type { Catalog } from '../insertpicker/catalog';
-import { codeInsertStrategy } from '../insertpicker/insert-strategy';
+import { resolveFieldDragKey, type Catalog } from '../insertpicker/catalog';
+import { codeInsertStrategy, commitField } from '../insertpicker/insert-strategy';
 import { InsertPicker, type InsertPickerProps } from '../insertpicker/InsertPicker';
 import { AccessorChip } from './AccessorChip';
 import { inputAccessor } from './code-accessors';
@@ -216,6 +216,24 @@ export function CodePane({
   );
   const uses = useMemo(() => computeUses(references), [references]);
 
+  // Design spec §C: the drop side of drag-and-drop. `CodeEditor` resolved the
+  // drop point already (`view.posAtCoords`) and hands back the raw
+  // `stepId::fieldId` key — resolving it against the catalogue and spelling
+  // the text through `commitField` is what keeps this identical to a tap or
+  // an `⏎` on the same field, including the D-CN1 side effect for an
+  // indirect pick.
+  const onFieldDrop = ({ key, pos }: { key: string; pos: number }) => {
+    if (!catalog) return;
+    const resolved = resolveFieldDragKey(catalog, key);
+    if (!resolved) return;
+    const result = commitField(resolved.step, resolved.field, strategy);
+    if (!result) return;
+    editor.current?.insertAt(pos, result.text);
+    if (result.sideEffect) {
+      onIndirectInsert?.({ field: resolved.field, step: resolved.step, sideEffect: result.sideEffect });
+    }
+  };
+
   return (
     <div className="flex flex-col gap-1.5">
       {(label || onGenerate || catalog) && (
@@ -275,6 +293,7 @@ export function CodePane({
           chips={chips}
           chipContext={chipContext}
           onReferences={setReferences}
+          onFieldDrop={onFieldDrop}
           handleRef={editor}
         />
       </div>

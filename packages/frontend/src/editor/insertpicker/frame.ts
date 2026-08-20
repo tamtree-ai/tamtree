@@ -47,7 +47,11 @@ export function resolvePickerFrame(viewportWidth: number, wantsDock: boolean): P
  *  asked to widen the window for. Phrasing both queries as "is it cramped /
  *  is it wide enough" and defaulting unanswered to `false` is what makes that
  *  true for both at once — see `usePickerFrame`. */
-function useMediaMatches(query: string): boolean {
+/** Exported for Phase 5's `(pointer: fine)` query (`InsertPicker.tsx`'s drag
+ *  source) — the same "unanswered reads as false" contract this file's own
+ *  two queries already rely on applies there too: an environment with no
+ *  `matchMedia` should not advertise a drag it may not be able to honour. */
+export function useMediaMatches(query: string): boolean {
   const [matches, setMatches] = useState(
     () => typeof window !== 'undefined' && Boolean(window.matchMedia?.(query).matches),
   );

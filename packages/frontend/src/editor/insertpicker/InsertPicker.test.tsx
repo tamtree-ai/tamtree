@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { Catalog, CatalogField, CatalogStep } from './catalog';
+import { FIELD_DRAG_MIME, fieldDragKey, type Catalog, type CatalogField, type CatalogStep } from './catalog';
 import { InsertPicker, type InsertPickerProps } from './InsertPicker';
-import type { InsertStrategy } from './insert-strategy';
+import { commitField, type InsertStrategy } from './insert-strategy';
 
 function field(partial: Partial<CatalogField> & { id: string }): CatalogField {
   return { label: partial.id, path: `["${partial.id}"]`, type: 'string', depth: 0, ...partial };
@@ -488,5 +488,63 @@ describe('InsertPicker — frames (Phase 3)', () => {
     const dock = open(CATALOG, { wantsDock: true, overlayHost: document.body });
     expect(screen.getByText('email')).toBeInTheDocument();
     dock.unmount();
+  });
+});
+
+/* Phase 5 — drag and drop (D-CN3). `resolvePickerFrame`/`usePickerFrame` are
+ * `frame.test.ts`'s own job; what belongs here is that `FieldRow` only
+ * advertises a drag under `(pointer: fine)`, and that the payload it sets is
+ * exactly what `resolveFieldDragKey`/`commitField` (the drop side, wired in
+ * `CodePane`/`CodeWorkspace`) expect. */
+describe('InsertPicker — drag (Phase 5, D-CN3)', () => {
+  function stubPointer(fine: boolean) {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(pointer: fine)' ? fine : false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  const CATALOG: Catalog = {
+    steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'email' })] })],
+  };
+
+  it('is not draggable under a coarse-pointer match', () => {
+    stubPointer(false);
+    open(CATALOG);
+    const row = screen.getByText('email').closest('[role="option"]');
+    expect(row?.getAttribute('draggable')).not.toBe('true');
+  });
+
+  it('is draggable under a fine-pointer match, and carries the field key plus the spelled fallback', () => {
+    stubPointer(true);
+    open(CATALOG);
+    const row = screen.getByText('email').closest('[role="option"]')!;
+    expect(row.getAttribute('draggable')).toBe('true');
+
+    const setData = vi.fn();
+    fireEvent.dragStart(row, { dataTransfer: { setData, effectAllowed: '' } });
+    expect(setData).toHaveBeenCalledWith(FIELD_DRAG_MIME, fieldDragKey('trigger', 'email'));
+    expect(setData).toHaveBeenCalledWith('text/plain', STRATEGY.spell(field({ id: 'email' }), step({ id: 'trigger', name: 'trigger' })));
+  });
+
+  it('the text/plain fallback is the identical string a tap or drop would commit through the strategy', () => {
+    const indirectCatalog: Catalog = {
+      steps: [
+        step({ id: 'earlier', name: 'earlier', direct: false, fields: [field({ id: 'email' })] }),
+      ],
+    };
+    stubPointer(true);
+    open(indirectCatalog);
+    const row = screen.getByText('email').closest('[role="option"]')!;
+    const setData = vi.fn();
+    fireEvent.dragStart(row, { dataTransfer: { setData, effectAllowed: '' } });
+    const expected = commitField(indirectCatalog.steps[0], indirectCatalog.steps[0].fields[0], STRATEGY);
+    expect(setData).toHaveBeenCalledWith('text/plain', expected?.text);
   });
 });

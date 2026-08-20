@@ -51,3 +51,33 @@ export interface Catalog {
   /** Rendered as the picker's footer CTA when present. */
   snippets?: { id: string; label: string; text: string }[];
 }
+
+/** Design spec §C: what a dragged field's `dataTransfer` carries, alongside a
+ *  `text/plain` fallback of the already-spelled accessor — a drag into a
+ *  non-editor target (another app, a plain textarea) still yields correct
+ *  text, because that fallback is all a target outside Tamtree ever reads. */
+export const FIELD_DRAG_MIME = 'application/x-tamtree-field';
+
+/** `stepId::fieldId` — the one encoding both `FieldRow`'s drag source and a
+ *  drop target's resolver agree on, so the two cannot drift into two
+ *  different ideas of what the payload means. */
+export function fieldDragKey(stepId: string, fieldId: string): string {
+  return `${stepId}::${fieldId}`;
+}
+
+/** The inverse: a dropped key, resolved back against the same `Catalog` the
+ *  picker rendered from. `null` for a key from a stale catalogue (the step or
+ *  field it named is no longer there) — a drop target treats that as a no-op,
+ *  the same way a click on a row that has since vanished would be. */
+export function resolveFieldDragKey(
+  catalog: Catalog,
+  key: string,
+): { step: CatalogStep; field: CatalogField } | null {
+  const sep = key.indexOf('::');
+  if (sep < 0) return null;
+  const stepId = key.slice(0, sep);
+  const fieldId = key.slice(sep + 2);
+  const step = catalog.steps.find((s) => s.id === stepId);
+  const field = step?.fields.find((f) => f.id === fieldId);
+  return step && field ? { step, field } : null;
+}

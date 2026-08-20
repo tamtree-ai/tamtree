@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { inputAccessor, itemAccessor, itemLoopSnippet, subscriptPath } from '../steppanel/code-accessors';
 import type { CatalogField, CatalogStep } from './catalog';
-import { codeInsertStrategy, loopSnippet } from './insert-strategy';
+import { codeInsertStrategy, commitField, loopSnippet } from './insert-strategy';
 
 function field(partial: Partial<CatalogField> & { path: string; label?: string }): CatalogField {
   return {
@@ -74,6 +74,36 @@ describe('codeInsertStrategy.spellIndirect — D-CN1 option 2', () => {
     expect(result?.sideEffect.expression).toBe(
       '{{ $node("weird \\"step\\"").json["say \\"hi\\""] }}',
     );
+  });
+});
+
+/** Phase 5's "done when": every insert path (tap, `⏎`, drop) has to produce
+ *  the identical string from the strategy — `commitField` is the one branch
+ *  `PickerBody.commit` and the drop handler both call through, so this is
+ *  what actually guarantees that rather than three copies of the same `if`. */
+describe('commitField', () => {
+  const strategy = codeInsertStrategy();
+
+  it('spells a direct field the same way strategy.spell does, with no side effect', () => {
+    const f = field({ path: '["email"]', label: 'email' });
+    expect(commitField(STEP, f, strategy)).toEqual({ text: strategy.spell(f, STEP) });
+  });
+
+  it('spells an indirect field the same way strategy.spellIndirect does, side effect included', () => {
+    const indirect: CatalogStep = { ...STEP, id: 'earlier_step', direct: false };
+    const f = field({ path: '["email"]', label: 'email' });
+    const expected = strategy.spellIndirect!(f, indirect)!;
+    expect(commitField(indirect, f, strategy)).toEqual({
+      text: expected.text,
+      sideEffect: expected.sideEffect,
+    });
+  });
+
+  it('is null when the field is not reachable at all', () => {
+    const indirect: CatalogStep = { ...STEP, id: 'earlier_step', direct: false };
+    const f = field({ path: '["email"]', label: 'email' });
+    const noIndirect = { ...strategy, spellIndirect: () => null };
+    expect(commitField(indirect, f, noIndirect)).toBeNull();
   });
 });
 

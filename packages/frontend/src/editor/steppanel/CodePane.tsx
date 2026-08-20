@@ -143,6 +143,15 @@ export interface CodePaneProps {
   onIndirectInsert?: InsertPickerProps['onIndirectInsert'];
   /** Fired when the picker opens — the panel's contract fetch is lazy. */
   onWantData?: () => void;
+  /** Design spec §A3: where the picker's `dock` frame portals to — the editor
+   *  grid's own mount point (`FlowCanvas`'s `overlayHost`). The Code step is
+   *  one of the two callers the dock frame is opt-in for; omitted (a
+   *  non-canvas caller, a test) the picker degrades to `popover`. */
+  overlayHost?: HTMLElement | null;
+  /** Told when the picker's `dock` frame opens or closes, so the canvas can
+   *  reserve the width it costs (`insertPickerDockInsetPx`,
+   *  `inspector-layout.ts`) when framing a selected step. */
+  onInsertDockOpenChange?: (open: boolean) => void;
   /** The field's own label/required mark and its "Generate with AI" action —
    *  design spec §B2's Code card header (`CODE` label, the language select
    *  the caller already renders alongside this field, `✦ Generate`,
@@ -173,6 +182,8 @@ export function CodePane({
   flowId,
   onIndirectInsert,
   onWantData,
+  overlayHost,
+  onInsertDockOpenChange,
   label,
   required,
   onGenerate,
@@ -221,6 +232,13 @@ export function CodePane({
                 onIndirectInsert={onIndirectInsert}
                 onWantData={onWantData}
                 onReturnFocus={() => editor.current?.focus()}
+                // Design spec §A3: the Code step is one of the two dock
+                // callers. `overlayHost` gates whether that opt-in actually
+                // reaches a `dock` frame or degrades to `popover` — see
+                // `InsertPickerProps.overlayHost`'s own comment.
+                wantsDock
+                overlayHost={overlayHost}
+                onDockOpenChange={onInsertDockOpenChange}
               />
             )}
           </span>

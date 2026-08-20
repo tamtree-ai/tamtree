@@ -170,6 +170,7 @@ import {
   FLOAT_TOP_CLASS,
   INSPECTOR_DRAWER_CLASS,
   INSPECTOR_WIDTH_CLASS,
+  canvasFitWidthPx,
   clampInspectorWidth,
   editorGridColumns,
   hasRightDock,
@@ -501,6 +502,11 @@ export interface EditorSidePanelProps {
    *  Everything visual comes back through that property, so the panel's own box
    *  still measures itself in `INSPECTOR_WIDTH_CLASS` and never in state. */
   onInspectorWidthChange?: (width: number | null) => void;
+  /** Design spec §A3: told when the Code field's insert picker (in the panel
+   *  or in the ⌘E workspace) docks or undocks, so the canvas can reserve the
+   *  width the dock costs when framing a selected step
+   *  (`canvasFitWidthPx`/`insertPickerDockInsetPx`, `inspector-layout.ts`). */
+  onInsertDockOpenChange?: (open: boolean) => void;
 }
 
 /** `--motion-duration-short`, which is what the drawer's keyframe and its
@@ -975,6 +981,7 @@ export function EditorSidePanel({
   reopenSignal,
   onPanelOpenChange,
   onInspectorWidthChange,
+  onInsertDockOpenChange,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
@@ -1056,6 +1063,7 @@ export function EditorSidePanel({
       onClose={stepPanel ? () => setInspectorOpen(false) : undefined}
       inboundSources={inboundSources}
       overlayHost={overlayHost}
+      onInsertDockOpenChange={onInsertDockOpenChange}
     />
   );
 
@@ -1688,6 +1696,17 @@ function FlowCanvasInner({
   const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
   const inspectorWidthRef = useRef(inspectorWidth);
   inspectorWidthRef.current = inspectorWidth;
+  /** Design spec §A3: the insert picker's `dock` frame is open (Code step
+   *  panel or ⌘E workspace) — a ref alongside the state for the same reason
+   *  `inspectorWidthRef` exists above: the framing effect below reads it at
+   *  the *moment* of a selection change, not on every render the dock's own
+   *  open/close causes. A dock opening or closing does not itself reframe the
+   *  canvas (unlike a drag, this is deliberate scope: re-fitting on every
+   *  toggle would pan the canvas out from under someone mid-read of the
+   *  fields they just opened the dock to see). */
+  const [insertDockOpen, setInsertDockOpen] = useState(false);
+  const insertDockOpenRef = useRef(insertDockOpen);
+  insertDockOpenRef.current = insertDockOpen;
   const lastMove = useRef<{ id: string | null; open: boolean }>({ id: null, open: false });
   /** Where the canvas was before the panel took it over, or null while no panel
    *  visit is in progress. */
@@ -1712,12 +1731,19 @@ function FlowCanvasInner({
          rather than the workflow you left. */
       beforePanel.current ??= getViewport();
       /* The canvas column once the drawer has settled: its left edge does not
-         move, and its right edge lands where the panel begins. */
+         move, and its right edge lands where the panel begins — one
+         `insertPickerDockInsetPx` short of that when the insert-data dock is
+         also open, so the step being framed does not land half under it.
+         `canvasFitWidthPx` owns this arithmetic (`inspector-layout.ts`) so it
+         is a pure function with its own test rather than inlined here. */
       const box = el.getBoundingClientRect();
-      const width =
-        grid.getBoundingClientRect().right -
-        inspectorWidthPx(window.innerWidth, inspectorWidthRef.current) -
-        box.left;
+      const width = canvasFitWidthPx(
+        grid.getBoundingClientRect().right,
+        box.left,
+        window.innerWidth,
+        inspectorWidthRef.current,
+        insertDockOpenRef.current,
+      );
       void setViewport(
         getViewportForBounds(
           bounds,
@@ -3635,15 +3661,26 @@ function FlowCanvasInner({
      `upstream-steps.ts` for why the walk matches the runtime's reach. */
   // `nodes` gets a new array identity on every keystroke in any param field —
   // editing the selected step's own code is exactly this, and it does not
-  // touch any ancestor's id or kind. `upstreamSteps` only reads those two
-  // fields, so keying its memo on this string rather than on `nodes` itself
-  // keeps its *value* identity stable while typing. Downstream, `useCodeData`
-  // depends on `upstreamSteps` identity to decide when to rebuild the `@`
-  // completion source (`CodeEditor`'s completion `Compartment`); without this,
-  // every keystroke reconfigured that compartment mid-query and could discard
-  // a completion result CodeMirror was about to show (found live, Phase 0).
+  // touch any ancestor's id, kind, category or display name. `upstreamSteps`
+  // only reads those four fields, so keying its memo on this string rather
+  // than on `nodes` itself keeps its *value* identity stable while typing.
+  // Downstream, `useCodeData` depends on `upstreamSteps` identity to decide
+  // when to rebuild the `@` completion source (`CodeEditor`'s completion
+  // `Compartment`); without this, every keystroke reconfigured that
+  // compartment mid-query and could discard a completion result CodeMirror
+  // was about to show (found live, Phase 0). Phase 3 added category/kind/
+  // display_name to the signature alongside id/kind when `upstreamSteps`
+  // grew a `manifest` field (below) for the insert picker's step tiles —
+  // still one string, still stable across a keystroke that touches none of
+  // them.
   const upstreamNodeSignature = useMemo(
-    () => nodes.map((node) => `${node.id}:${node.data.manifest?.kind}`).join('|'),
+    () =>
+      nodes
+        .map(
+          (node) =>
+            `${node.id}:${node.data.manifest?.kind}:${node.data.manifest?.category}:${node.data.manifest?.display_name}`,
+        )
+        .join('|'),
     [nodes],
   );
   const upstreamSteps = useMemo(() => {
@@ -3664,6 +3701,18 @@ function FlowCanvasInner({
           // server resolves a trigger's declared schema and last real fire into
           // the same contract every other step gets.
           isTrigger: node.data.manifest?.kind === 'trigger',
+          // Phase 3: the insert picker's own step tiles (`code-adapter.ts`'s
+          // `toCatalogStep`) — Phase 2's documented deviation, fixed now that
+          // Phase 3 is the phase allowed to touch this file. `node.data`
+          // already carries the full manifest; only the three fields the
+          // tile actually reads travel here.
+          manifest: node.data.manifest
+            ? {
+                category: node.data.manifest.category,
+                kind: node.data.manifest.kind,
+                display_name: node.data.manifest.display_name,
+              }
+            : undefined,
         },
       ];
     });
@@ -4987,6 +5036,7 @@ function FlowCanvasInner({
         reopenSignal={inspectorReopen}
         onPanelOpenChange={setPanelOpen}
         onInspectorWidthChange={setInspectorWidth}
+        onInsertDockOpenChange={setInsertDockOpen}
       />
       </DrillInProvider>
     </div>

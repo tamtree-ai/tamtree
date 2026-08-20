@@ -6,12 +6,15 @@
  * a `Catalog` and an `InsertStrategy` of their own — nothing in here knows
  * Code exists.
  *
- * **Popover frame only.** The mock also draws a `dock` frame (≥1280px, opt-in)
- * and a `sheet` frame (<1024px, `InsertDataMenu`'s T3.11 pattern) — both are
- * later work (plan Phase 3). This component is structured so adding them is
- * additive: the header/search/tabs/body/footer anatomy below already lives in
- * `PickerBody`, independent of the `Popover` chrome around it, so a sheet or
- * dock frame is a different wrapper around the same body, not a rewrite of it.
+ * **Three frames, one body** (plan Phase 3). `usePickerFrame` (`frame.ts`)
+ * decides which, from the viewport width and the caller's own `wantsDock`
+ * opt-in: `sheet` under 1024px (`InsertDataMenu`'s T3.11 pattern, verbatim),
+ * `dock` at 1280px and above when the caller opts in (Code step, ⌘E
+ * workspace), `popover` everywhere else — including a 1280px window that
+ * never opted in, which falls back to `popover` rather than sitting one frame
+ * short of one it never asked for. All three wrap the same `PickerBody`: the
+ * header/search/tabs/body/footer anatomy, the keyboard contract and the a11y
+ * contract live there once, and only the chrome around it differs.
  *
  * D-CN1 (decided, option 2): a step the sandbox cannot read directly (`items`
  * only ever binds the immediate ancestor) still appears, dimmed, under a
@@ -24,9 +27,11 @@
 
 import { ChevronRight, Search, Star, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { Input, Popover, PopoverContent, PopoverTrigger, Tabs, TabsList, TabsTrigger } from '../../components/ui';
 import { cn } from '../../lib/utils';
+import { DOCK_WIDTH_PX, FLOAT_BOTTOM_CLASS, FLOAT_TOP_CLASS } from '../inspector-layout';
 import { NodeIcon } from '../node-icons';
 import { tileFor, tileStyle } from '../tiles';
 import type { Catalog, CatalogField, CatalogStep } from './catalog';
@@ -37,6 +42,7 @@ import {
   toggleFavoriteField,
   type FieldRef,
 } from './field-prefs';
+import { usePickerFrame } from './frame';
 import type { InsertSideEffect, InsertStrategy } from './insert-strategy';
 
 /** Over this many fields, a step's group starts collapsed (design spec §A3's
@@ -103,6 +109,24 @@ export interface InsertPickerProps {
   onReturnFocus?: () => void;
   /** The mock's `autoCollapse` prop. */
   autoCollapseOver?: number;
+  /** Design spec §A3: opt into the `dock` frame at ≥1280px — "Code step and
+   *  the ⌘E workspace only." Every other caller omits this (or passes
+   *  `false`) and stays on `popover`/`sheet` whatever the window is. Off by
+   *  default, per the plan's Risks note: shipping the popover and sheet does
+   *  not depend on this ever being `true`. */
+  wantsDock?: boolean;
+  /** Where the `dock` frame portals to — the editor grid's own mount point
+   *  (`FlowCanvas`'s `overlayHost`), so the dock inherits `--inspector-w` and
+   *  positions against the same box the inspector card floats in. Without one
+   *  the `dock` frame is unreachable: `wantsDock` is ignored and the picker
+   *  renders as a popover instead, so a caller that opts in before wiring
+   *  this up degrades rather than breaking. */
+  overlayHost?: HTMLElement | null;
+  /** Told whenever the `dock` frame's own open/closed state changes — never
+   *  fired by `popover`/`sheet`. The canvas offset the dock costs
+   *  (`insertPickerDockInsetPx`, `inspector-layout.ts`) only applies while the
+   *  dock is actually open, and only the picker knows that. */
+  onDockOpenChange?: (open: boolean) => void;
   className?: string;
 }
 
@@ -543,6 +567,40 @@ function PickerBody({
   );
 }
 
+/** The one trigger button, shared by all three frames — only what wraps it
+ *  (`PopoverTrigger`, a sheet's own `onClick`, a dock's own `onClick`)
+ *  differs. */
+function PickerTrigger({
+  open,
+  verb,
+  className,
+  onClick,
+}: {
+  open: boolean;
+  verb: string;
+  className?: string;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label="Insert data"
+      title={verb}
+      onClick={onClick}
+      className={cn(
+        'touch-target inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-xs font-semibold',
+        open
+          ? 'border-transparent bg-brand-soft text-brand-ink'
+          : 'border-line-2 text-brand-ink hover:bg-brand-soft/60',
+        className,
+      )}
+    >
+      <span aria-hidden>{'{ }'}</span>
+      Insert data
+    </button>
+  );
+}
+
 export function InsertPicker({
   flowId,
   catalog,
@@ -552,34 +610,121 @@ export function InsertPicker({
   onWantData,
   onReturnFocus,
   autoCollapseOver = AUTO_COLLAPSE_DEFAULT,
+  wantsDock = false,
+  overlayHost,
+  onDockOpenChange,
   className,
 }: InsertPickerProps) {
   const [open, setOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  // A `dock` frame with nowhere to portal to degrades to `popover` rather
+  // than rendering unreachable (see `overlayHost`'s own doc comment) — a
+  // caller can opt in with `wantsDock` before it has threaded `overlayHost`
+  // through and nothing breaks, it just doesn't dock yet.
+  const resolvedFrame = usePickerFrame(wantsDock);
+  const frame = resolvedFrame === 'dock' && !overlayHost ? 'popover' : resolvedFrame;
 
   const change = (next: boolean) => {
     if (next) onWantData?.();
     setOpen(next);
   };
 
+  // Only the `dock` frame ever fires this — `popover`/`sheet` callers never
+  // asked, and telling them "dock closed" on every mount would be a lie
+  // about a frame they are not in.
+  useEffect(() => {
+    if (frame !== 'dock') return;
+    onDockOpenChange?.(open);
+    return () => onDockOpenChange?.(false);
+  }, [frame, open, onDockOpenChange]);
+
+  const body = (
+    <PickerBody
+      flowId={flowId}
+      catalog={catalog}
+      strategy={strategy}
+      onInsert={onInsert}
+      onIndirectInsert={onIndirectInsert}
+      autoCollapseOver={autoCollapseOver}
+      searchRef={searchRef}
+      onRequestClose={() => change(false)}
+    />
+  );
+
+  if (frame === 'sheet') {
+    // `InsertDataMenu`'s T3.11 pattern, verbatim: a fixed backdrop-and-sheet
+    // pair rendered inline (not through Radix), because the frame is the only
+    // thing that differs and Radix's own anchoring is exactly what a tablet
+    // cannot use here (design spec §A3).
+    return (
+      <>
+        <PickerTrigger open={open} verb={strategy.verb} className={className} onClick={() => change(!open)} />
+        {open && (
+          <div className="fixed inset-0 z-50 flex flex-col justify-end">
+            <button
+              type="button"
+              aria-label="Close the data picker"
+              className="flex-1 bg-black/30"
+              onClick={() => change(false)}
+            />
+            <div
+              role="dialog"
+              aria-label="Insert data"
+              className="max-h-[70vh] overflow-hidden rounded-t-[16px] border-t border-line-2 bg-popover shadow-pop motion-safe:animate-[slideUp_200ms_ease-out]"
+            >
+              <div className="flex justify-center py-2">
+                <span aria-hidden className="h-1 w-10 rounded-full bg-line-2" />
+              </div>
+              {body}
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  if (frame === 'dock' && overlayHost) {
+    // Portalled into the editor grid's own mount point (`FlowCanvas`'s
+    // `overlayHost`), not `document.body`: `--inspector-w` is a custom
+    // property set on the grid, and CSS custom properties inherit down the
+    // DOM tree, not up it — a `document.body` portal would sit outside the
+    // subtree that declares it and could never read it. `right:
+    // var(--inspector-w)` lands the dock's own right edge exactly where the
+    // inspector's floating *box* begins, which already leaves that box's own
+    // `FLOAT_INSET_PX` of clear ground before the visible card starts — the
+    // same gutter the card keeps on every other side, shared rather than
+    // added to a second time (design spec §A3: "sharing the `--inspector-w`
+    // gutter logic"). `z-[60]`, one above the code workspace's own `z-50`
+    // full-grid overlay (`CodeWorkspace.tsx`): the workspace is the other
+    // opt-in caller, and while it is open its own `absolute inset-0` would
+    // otherwise sit on top of the dock rather than under it.
+    return (
+      <>
+        <PickerTrigger open={open} verb={strategy.verb} className={className} onClick={() => change(!open)} />
+        {open &&
+          createPortal(
+            <div
+              role="region"
+              aria-label="Insert data"
+              className={cn(
+                'pointer-events-auto absolute z-[60] flex flex-col overflow-hidden rounded-md border border-line-2 bg-popover shadow-pop',
+                FLOAT_TOP_CLASS,
+                FLOAT_BOTTOM_CLASS,
+              )}
+              style={{ right: 'var(--inspector-w)', width: DOCK_WIDTH_PX }}
+            >
+              {body}
+            </div>,
+            overlayHost,
+          )}
+      </>
+    );
+  }
+
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label="Insert data"
-          title={strategy.verb}
-          className={cn(
-            'touch-target inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-xs font-semibold',
-            open
-              ? 'border-transparent bg-brand-soft text-brand-ink'
-              : 'border-line-2 text-brand-ink hover:bg-brand-soft/60',
-            className,
-          )}
-        >
-          <span aria-hidden>{'{ }'}</span>
-          Insert data
-        </button>
+        <PickerTrigger open={open} verb={strategy.verb} className={className} />
       </PopoverTrigger>
       <PopoverContent
         aria-label="Insert data"
@@ -589,16 +734,7 @@ export function InsertPicker({
           onReturnFocus?.();
         }}
       >
-        <PickerBody
-          flowId={flowId}
-          catalog={catalog}
-          strategy={strategy}
-          onInsert={onInsert}
-          onIndirectInsert={onIndirectInsert}
-          autoCollapseOver={autoCollapseOver}
-          searchRef={searchRef}
-          onRequestClose={() => change(false)}
-        />
+        {body}
       </PopoverContent>
     </Popover>
   );

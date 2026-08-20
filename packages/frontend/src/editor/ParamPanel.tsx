@@ -153,6 +153,13 @@ interface FieldControlProps {
   /** D-CN1 option 2: an indirect pick asks for the visible Input Data row
    *  that makes the read real. */
   codeOnIndirectInsert?: InsertPickerProps['onIndirectInsert'];
+  /** Design spec §A3: where the insert picker's `dock` frame portals to. The
+   *  same mount point the code workspace uses (`overlayHost` above) — both
+   *  are "Code step and the ⌘E workspace only" callers of the dock. */
+  overlayHost?: HTMLElement | null;
+  /** Told when the Code field's own picker docks or undocks, so the canvas
+   *  can reserve the width it costs. */
+  codeOnInsertDockOpenChange?: (open: boolean) => void;
 }
 
 /** The params that hold a schema (§17.12) and render as the typed-row builder
@@ -277,6 +284,8 @@ function FieldControl(props: FieldControlProps) {
           flowId={props.flowId}
           onIndirectInsert={props.codeOnIndirectInsert}
           onWantData={props.onWantContracts}
+          overlayHost={props.overlayHost}
+          onInsertDockOpenChange={props.codeOnInsertDockOpenChange}
           label={field.label}
           required={field.required}
           onGenerate={props.codeOnGenerate}
@@ -1187,6 +1196,11 @@ export interface ParamPanelProps {
    *  canvas as well as this panel. Omitted by non-canvas callers, and then the
    *  workspace falls back to a fixed overlay (`CodeWorkspace`). */
   overlayHost?: HTMLElement | null;
+  /** Told when the Code field's own insert picker docks or undocks — whether
+   *  from `CodePane`'s own trigger or from the ⌘E workspace's. Both are the
+   *  same picker in different frames (design spec §A3), so one callback
+   *  covers either. */
+  onInsertDockOpenChange?: (open: boolean) => void;
   /** §20.3 soft freeze: a composer turn is editing this flow, so the user's own
    *  edits are held until it lands. `inert` (React 19) takes the whole body out
    *  of pointer *and* keyboard reach in one call — putting `disabled` on each
@@ -1237,6 +1251,7 @@ export function ParamPanel({
   onClose,
   inboundSources = [],
   overlayHost,
+  onInsertDockOpenChange,
   readOnly,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
@@ -1360,13 +1375,19 @@ export function ParamPanel({
   });
   /* Design spec §A: the insert picker's own catalogue — every upstream step,
      direct and indirect (D-CN1), built from the same `codeData`/`upstreamSteps`
-     /`contracts` the panel already holds. Manifests are not threaded from the
-     canvas today (`FlowCanvas`'s `upstreamSteps` carries only `id`/`name`/
-     `isTrigger` — see `code-adapter.ts`'s own note on `toCatalogStep`), so
-     every step falls back to `tileFor`'s default tile until that plumbing
-     exists; `buildCodeCatalog` was written to expect exactly this and still
-     renders the step correctly. Computed unconditionally, like `codeData`
-     above, so the hook order stays stable across the early return below. */
+     /`contracts` the panel already holds. Phase 2 called this with an empty
+     manifests record, since `FlowCanvas`'s `upstreamSteps` carried only
+     `id`/`name`/`isTrigger`; Phase 3 widened it to also carry `manifest`
+     (`InsertDataMenu.tsx`'s `UpstreamRef`) and this reads it straight through
+     — a step whose manifest is still unfetched keeps `undefined`, and
+     `toCatalogStep` (`code-adapter.ts`) already renders that with `tileFor`'s
+     own fallback tile rather than dropping the step. Computed unconditionally,
+     like `codeData` above, so the hook order stays stable across the early
+     return below. */
+  const upstreamManifests = useMemo(
+    () => Object.fromEntries(upstreamSteps.map((step) => [step.id, step.manifest])),
+    [upstreamSteps],
+  );
   const codeCatalog = useMemo(
     () =>
       buildCodeCatalog(
@@ -1374,9 +1395,9 @@ export function ParamPanel({
         codeData,
         upstreamSteps,
         contracts,
-        {},
+        upstreamManifests,
       ),
-    [instance?.params?.language, codeData, upstreamSteps, contracts],
+    [instance?.params?.language, codeData, upstreamSteps, contracts, upstreamManifests],
   );
   /* D-CN1 option 2: an indirect pick creates the Input Data row that makes the
      read real — visibly, through the ordinary param `onChange`, so it is one
@@ -1697,6 +1718,8 @@ export function ParamPanel({
                 codeData={isCodeNode ? codeData : undefined}
                 codeCatalog={isCodeNode ? codeCatalog : undefined}
                 codeOnIndirectInsert={isCodeNode ? handleIndirectInsert : undefined}
+                overlayHost={overlayHost}
+                codeOnInsertDockOpenChange={isCodeNode ? onInsertDockOpenChange : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -2060,6 +2083,7 @@ export function ParamPanel({
           onWantData={() => setWantsContracts(true)}
           onClose={() => setWorkspaceOpen(false)}
           host={overlayHost}
+          onInsertDockOpenChange={onInsertDockOpenChange}
         />
       )}
     </StepPanelShell>

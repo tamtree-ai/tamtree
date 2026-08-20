@@ -143,8 +143,16 @@ export interface CodeWorkspaceProps {
   onIndirectInsert?: InsertPickerProps['onIndirectInsert'];
   onWantData?: () => void;
   onClose: () => void;
-  /** Where to mount. The editor grid, in the product. */
+  /** Where to mount. The editor grid, in the product. Also the insert-data
+   *  picker's own dock frame's mount point (design spec §A3: the ⌘E
+   *  workspace is the dock's other opt-in caller) — the workspace's own
+   *  `z-50` full-grid overlay covers whatever else is portalled here, which
+   *  is why the dock renders one layer above it (`InsertPicker.tsx`'s own
+   *  comment on its `z-[60]`). */
   host?: HTMLElement | null;
+  /** Told when the picker's `dock` frame opens or closes — see
+   *  `CodePaneProps.onInsertDockOpenChange`. */
+  onInsertDockOpenChange?: (open: boolean) => void;
 }
 
 function PaneButton({
@@ -190,6 +198,7 @@ export function CodeWorkspace({
   onWantData,
   onClose,
   host,
+  onInsertDockOpenChange,
 }: CodeWorkspaceProps) {
   const { pct, resizing, startResize, reset } = useCodeSplit();
   const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
@@ -284,6 +293,9 @@ export function CodeWorkspace({
                 onIndirectInsert={onIndirectInsert}
                 onWantData={onWantData}
                 onReturnFocus={() => editor.current?.focus()}
+                wantsDock
+                overlayHost={host}
+                onDockOpenChange={onInsertDockOpenChange}
               />
             )}
           </span>

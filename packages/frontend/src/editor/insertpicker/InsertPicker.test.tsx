@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Catalog, CatalogField, CatalogStep } from './catalog';
 import { InsertPicker, type InsertPickerProps } from './InsertPicker';
@@ -47,7 +47,7 @@ function selectTab(tab: HTMLElement) {
 function open(catalog: Catalog, props: Partial<InsertPickerProps> = {}) {
   const onInsert = vi.fn();
   const onIndirectInsert = vi.fn();
-  render(
+  const { unmount } = render(
     <InsertPicker
       flowId="flow-1"
       catalog={catalog}
@@ -58,7 +58,7 @@ function open(catalog: Catalog, props: Partial<InsertPickerProps> = {}) {
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
-  return { onInsert, onIndirectInsert };
+  return { onInsert, onIndirectInsert, unmount };
 }
 
 beforeEach(() => {
@@ -392,5 +392,101 @@ describe('InsertPicker — accessibility (§A5)', () => {
     open(CATALOG);
     expect(screen.getByText('ada@example.com').tagName).not.toBe('SCRIPT');
     expect(screen.getByText('ada@example.com').innerHTML).toBe('ada@example.com');
+  });
+});
+
+/* Phase 3 — the frame decision itself is `frame.test.ts`'s job (a pure
+ * function, its own file, its own tests, per the plan's "Done when"). What
+ * belongs here is that `InsertPicker` actually renders the frame it decides
+ * on, and that all three render the *same* rows off the same `Catalog`. */
+describe('InsertPicker — frames (Phase 3)', () => {
+  /** Pins the `matchMedia` queries `frame.ts` reads to a single width,
+   *  `InsertDataMenu.test.tsx`'s own `setNarrow` generalized to answer both
+   *  the `max-width` (sheet) and `min-width` (dock) queries `usePickerFrame`
+   *  asks. */
+  function stubViewportWidth(width: number) {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn().mockImplementation((query: string) => {
+        const max = /max-width:\s*(\d+)px/.exec(query);
+        const min = /min-width:\s*(\d+)px/.exec(query);
+        const matches = max ? width <= Number(max[1]) : min ? width >= Number(min[1]) : false;
+        return { matches, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() };
+      }),
+    );
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  const CATALOG: Catalog = {
+    steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'email' })] })],
+  };
+
+  it('is a bottom sheet under 1024px — InsertDataMenu’s T3.11 pattern', () => {
+    stubViewportWidth(800);
+    open(CATALOG);
+    expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
+    expect(screen.getByText('email')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close the data picker' }));
+    expect(screen.queryByRole('dialog', { name: 'Insert data' })).toBeNull();
+  });
+
+  it('stays a popover between 1024 and 1280px, opted in or not', () => {
+    stubViewportWidth(1100);
+    open(CATALOG, { wantsDock: true, overlayHost: document.body });
+    expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Insert data' })).toBeNull();
+  });
+
+  it('stays a popover at 1280px+ without the caller opting in', () => {
+    stubViewportWidth(1600);
+    open(CATALOG);
+    expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Insert data' })).toBeNull();
+  });
+
+  it('degrades to a popover when opted in but given nowhere to dock', () => {
+    stubViewportWidth(1600);
+    open(CATALOG, { wantsDock: true });
+    expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
+  });
+
+  it('docks at 1280px+ when opted in and given a mount point', () => {
+    stubViewportWidth(1600);
+    const onDockOpenChange = vi.fn();
+    open(CATALOG, { wantsDock: true, overlayHost: document.body, onDockOpenChange });
+    const dock = screen.getByRole('region', { name: 'Insert data' });
+    expect(dock).toBeInTheDocument();
+    expect(within(dock).getByText('email')).toBeInTheDocument();
+    // Shares the inspector's own gutter arithmetic — its right edge is the
+    // inspector box's own left edge, `--inspector-w` (`InsertPicker.tsx`'s own
+    // comment explains why that already leaves the card its usual gutter).
+    expect(dock.style.right).toBe('var(--inspector-w)');
+    expect(onDockOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it('tells the caller when the dock closes, and only the dock ever calls back', () => {
+    stubViewportWidth(1600);
+    const onDockOpenChange = vi.fn();
+    open(CATALOG, { wantsDock: true, overlayHost: document.body, onDockOpenChange });
+    onDockOpenChange.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onDockOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('renders the same rows in all three frames — only the chrome differs', () => {
+    stubViewportWidth(800);
+    const sheet = open(CATALOG);
+    expect(screen.getByText('email')).toBeInTheDocument();
+    sheet.unmount();
+
+    stubViewportWidth(1100);
+    const popover = open(CATALOG);
+    expect(screen.getByText('email')).toBeInTheDocument();
+    popover.unmount();
+
+    stubViewportWidth(1600);
+    const dock = open(CATALOG, { wantsDock: true, overlayHost: document.body });
+    expect(screen.getByText('email')).toBeInTheDocument();
+    dock.unmount();
   });
 });

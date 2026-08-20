@@ -184,6 +184,20 @@ const COMMITS_ON_CHANGE = new Set<ParamField['type']>([
 /** The single control for one field, dispatched on `field.type`. */
 function FieldControl(props: FieldControlProps) {
   const { field, value, upstreamNames, onChange } = props;
+  /* Before the switch, because it crosses types: a literal-only param is a
+     plain box whatever it is declared as. Not `ExpressionControl` with the
+     affordances removed — that control still offers the `{{ }}` hint, and a
+     monospace box is itself a claim that what goes in it is code. */
+  if (field.literal_only) {
+    return (
+      <input
+        className={CONTROL_CLASS}
+        value={toText(value)}
+        aria-label={field.label}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
   switch (field.type) {
     case 'boolean':
       return (
@@ -717,7 +731,7 @@ function ExpressionControl({ value, upstreamNames, onChange, multiline }: Expres
       )}
       {upstreamNames.length > 0 && (
         <p className="mt-1.5 text-sm text-ink-3">
-          Insert data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
+          Use data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
           {upstreamNames.join(' · ')}
         </p>
       )}
@@ -900,7 +914,14 @@ function FieldControlBody(props: FieldControlProps) {
     );
   }
 
-  const isString = field.type === 'string';
+  /* A param whose value is read where no run data exists gets a plain box.
+     The affordances are the claim: a ƒx toggle and a data picker on a webhook's
+     `path` say an expression belongs there, and the author who believes them
+     writes one that is registered verbatim as the literal characters
+     `{{ $json['x'] }}`. Nothing warns them; the webhook simply answers at a URL
+     nobody meant. See `literal_only` in `types.ts` for why this is declared
+     rather than inferred from an empty picker. */
+  const isString = field.type === 'string' && !field.literal_only;
   const useSelect =
     field.type === 'options' ||
     (field.type !== 'multi_options' && Boolean(field.load_options_method));

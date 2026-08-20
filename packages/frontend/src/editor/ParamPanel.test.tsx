@@ -191,9 +191,27 @@ describe('ParamPanel field rendering', () => {
     expect(onChange).toHaveBeenCalledWith('name', 'hello');
   });
 
-  it('offers an Insert data button on string fields (P10.19)', () => {
+  it('offers the data picker on string fields (P10.19)', () => {
     panel([FIELDS.string]);
-    expect(screen.getByRole('button', { name: /insert data/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /use data from/i })).toBeInTheDocument();
+  });
+
+  /* The button drops a *reference* into the field, resolved at run time — so
+     on a param read where no run exists it can only mislead. The affordance is
+     the claim; see `literal_only`. */
+  it('offers no expression affordances on a literal-only param', () => {
+    panel([{ ...FIELDS.string, literal_only: true }]);
+    expect(screen.queryByRole('button', { name: /use data from/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /edit as expression/i })).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeInTheDocument();
+  });
+
+  it('still edits a literal-only param', () => {
+    const { onChange } = panel([{ ...FIELDS.string, literal_only: true }]);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'orders-9f2c' },
+    });
+    expect(onChange).toHaveBeenCalledWith('name', 'orders-9f2c');
   });
 
   it('renders the CodeMirror editor for code fields (CN1)', () => {
@@ -224,12 +242,12 @@ describe('ParamPanel field rendering', () => {
     ]);
   });
 
-  it('offers Insert data on an Input Data row (T3.14)', () => {
+  it('offers the data picker on an Input Data row (T3.14)', () => {
     panel([inputDataField], { input_data: [{ key: 'who', value: '' }] }, ['Fetch orders'], {
       name: 'tamtree.code',
       props: { upstreamSteps: [{ id: 'fetch', name: 'Fetch orders' }] },
     });
-    expect(screen.getByRole('button', { name: /insert data/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /use data from/i })).toBeInTheDocument();
   });
 
   it('offers Run code on the Code node (CN3)', () => {

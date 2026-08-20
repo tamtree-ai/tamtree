@@ -17,7 +17,38 @@
 import type { ContractField, StepContract } from '../lib/flows';
 import type { Segment } from './expression-pills';
 
-/** What one referenced path resolves to. `known: false` means the step has a
+/**
+ * **Where a reference's data comes from** — the one vocabulary the picker, the
+ * pills and the lookup all speak (D2(a) as amended / D-U5).
+ *
+ * It used to be a bare `nodeId: string`, which said "a reference always points
+ * at an upstream step" everywhere it appeared. Two of the things an author
+ * most needs to reference are not steps: **`$vars`**, the run's own state, and
+ * **the trigger's payload**, which a trigger's own fields read (its "Only start
+ * when" is a real expression field whose manifest example is
+ * `$json['body']['status']`, and a trigger has no upstream at all).
+ *
+ * **Three members at once, not two then three.** Widening a signature that
+ * eight call sites pass through costs the same whether it gains one member or
+ * two, and paying it twice means every one of those sites is read, changed and
+ * reviewed twice for one feature. The union arrives complete.
+ *
+ * **And it does not close over these three.** `$execution` — the run's id,
+ * trigger kind and start time — is the obvious fourth (architect analysis
+ * §5.5; n8n's equivalent is its most-used context object). Nothing here
+ * switches exhaustively on `kind` in a way that would have to be revisited to
+ * add it; a new member should be a new case, not a refactor.
+ */
+export type RefSource =
+  | { kind: 'step'; nodeId: string }
+  | { kind: 'vars' }
+  | { kind: 'trigger-payload' };
+
+/** The one source that carries an id, as a shorthand — this is most of them,
+ *  and `{ kind: 'step', nodeId }` written out at forty call sites is noise. */
+export const stepSource = (nodeId: string): RefSource => ({ kind: 'step', nodeId });
+
+/** What one referenced path resolves to. `known: false` means the source has a
  *  contract that does not mention this path — a different thing from having no
  *  contract at all, which resolves to `undefined` and says nothing. */
 export interface RefInfo {
@@ -26,7 +57,7 @@ export interface RefInfo {
   path: string;
 }
 
-export type RefLookup = (nodeId: string, expression: string) => RefInfo | undefined;
+export type RefLookup = (source: RefSource, expression: string) => RefInfo | undefined;
 
 /** Flatten the contracts into `nodeId → expression → field`, once. */
 export function fieldLookup(contracts: Record<string, StepContract | undefined>): RefLookup {
@@ -43,8 +74,13 @@ export function fieldLookup(contracts: Record<string, StepContract | undefined>)
     walk(contract.fields);
     index.set(nodeId, fields);
   }
-  return (nodeId, expression) => {
-    const fields = index.get(nodeId);
+  return (source, expression) => {
+    // Contracts describe step outputs and only those (`step_contract.py` stays
+    // about steps — D1(a)). A non-step source says nothing here rather than
+    // guessing, which is the same answer as an unknown step and the same
+    // warn-don't-block rule this file's header states.
+    if (source.kind !== 'step') return undefined;
+    const fields = index.get(source.nodeId);
     if (!fields) return undefined; // nothing known about this step — say nothing
     const field = fields.get(expression);
     if (field) return { known: true, type: field.type, path: field.path };
@@ -77,7 +113,7 @@ export function mismatchHint(
 ): string | null {
   if (segments.length !== 1 || segments[0].kind !== 'ref') return null;
   const ref = segments[0];
-  const info = lookup(ref.nodeId, ref.expression);
+  const info = lookup(stepSource(ref.nodeId), ref.expression);
   if (!info) return null;
   const step = nodeNames[ref.nodeId] ?? ref.nodeId;
   if (!info.known) {

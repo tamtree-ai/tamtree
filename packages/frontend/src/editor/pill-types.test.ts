@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseSegments } from './expression-pills';
-import { fieldLookup, mismatchHint } from './pill-types';
+import { fieldLookup, mismatchHint, stepSource } from './pill-types';
 import type { ContractField, StepContract } from '../lib/flows';
 
 function field(
@@ -52,7 +52,7 @@ function hint(
 describe('fieldLookup', () => {
   it('finds nested paths by their expression', () => {
     const lookup = fieldLookup(CONTRACTS);
-    expect(lookup('n1', '["customer"]["name"]')).toEqual({
+    expect(lookup(stepSource('n1'), '["customer"]["name"]')).toEqual({
       known: true,
       type: 'string',
       path: 'customer.name',
@@ -62,13 +62,24 @@ describe('fieldLookup', () => {
   it('says nothing at all about a step with no contract', () => {
     // Distinct from "the field is not there": before a contract arrives, an
     // editor that flagged every pill as wrong would be lying with confidence.
-    expect(fieldLookup({})('n1', '["total"]')).toBeUndefined();
-    expect(fieldLookup({ n1: undefined })('n1', '["total"]')).toBeUndefined();
+    expect(fieldLookup({})(stepSource('n1'), '["total"]')).toBeUndefined();
+    expect(fieldLookup({ n1: undefined })(stepSource('n1'), '["total"]')).toBeUndefined();
   });
 
   it('reports a field the contract does not mention', () => {
-    expect(fieldLookup(CONTRACTS)('n1', '["nope"]')).toEqual({ known: false, path: '["nope"]' });
+    expect(fieldLookup(CONTRACTS)(stepSource('n1'), '["nope"]')).toEqual({ known: false, path: '["nope"]' });
   });
+
+  /* P2b — the lookup is source-shaped, and contracts describe step outputs and
+     only those (D1(a): `step_contract.py` stays about steps). A non-step source
+     gets the same answer as an unloaded contract: nothing, rather than a guess
+     dressed as a fact. */
+  it.each([{ kind: 'vars' }, { kind: 'trigger-payload' }] as const)(
+    'says nothing about a $kind source rather than calling its fields unknown',
+    (source) => {
+      expect(fieldLookup(CONTRACTS)(source, "['retries']")).toBeUndefined();
+    },
+  );
 });
 
 describe('mismatchHint', () => {

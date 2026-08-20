@@ -3,6 +3,7 @@ import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { PillInput, type PillInputHandle } from './PillInput';
+import { stepSource, type RefLookup } from './pill-types';
 
 const REF = '{{ $node("n1").json["email_body"] }}';
 
@@ -98,7 +99,7 @@ describe('PillInput imperative + input constraints', () => {
     render(
       <PillInput ref={ref} value="Hi " onChange={onChange} ariaLabel="Prompt" nodeNames={{ n1: 'Manual Trigger' }} />,
     );
-    ref.current!.insertRef('n1', '["email_body"]');
+    ref.current!.insertRef(stepSource('n1'), '["email_body"]');
     expect(onChange).toHaveBeenCalledTimes(1);
     // no automatic surrounding spaces (invariant I3)
     expect(onChange).toHaveBeenCalledWith('Hi {{ $node("n1").json["email_body"] }}');
@@ -151,12 +152,14 @@ describe('PillInput imperative + input constraints', () => {
 });
 
 describe('typed pills (T3.9)', () => {
-  const lookup = (nodeId: string, expression: string) =>
-    nodeId === 'n1' && expression === '["email_body"]'
+  const lookup: RefLookup = (source, expression) => {
+    const nodeId = source.kind === 'step' ? source.nodeId : null;
+    return nodeId === 'n1' && expression === '["email_body"]'
       ? { known: true, type: 'string', path: 'email_body' }
       : nodeId === 'n1'
         ? { known: false, path: expression }
         : undefined;
+  };
 
   it('shows the field type on the pill', () => {
     const { container } = render(

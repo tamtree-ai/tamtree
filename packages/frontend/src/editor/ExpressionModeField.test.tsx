@@ -90,7 +90,7 @@ describe('ExpressionModeField', () => {
     const box = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
     box.focus();
     box.setSelectionRange(1, 1); // caret between A and B
-    fireEvent.click(screen.getByRole('button', { name: /Insert data/i }));
+    fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
     fireEvent.click(screen.getByRole('button', { name: /greeting/ }));
     expect(onChange).toHaveBeenCalledWith('A{{ $node("n1").json["greeting"] }}B');
   });

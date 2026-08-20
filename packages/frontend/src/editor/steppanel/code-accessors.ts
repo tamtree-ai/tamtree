@@ -26,13 +26,20 @@
 
 import type { CodeLanguage } from '../CodeEditor';
 
-/** One subscript, quoted the only way that is always correct.
+/**
+ * One subscript, quoted the only way that is always correct.
+ *
+ * Exported as well as used here, for the caller that holds a **key** rather
+ * than a path: `ItemRecords` draws the item's own top-level keys, and a key
+ * that happens to contain a dot is one key, not two. Running it through
+ * `subscriptPath` would split it and emit a read of a field that does not
+ * exist.
  *
  *  `JSON.stringify` rather than hand-rolled quoting because it escapes the
  *  quote character too — a field literally called `say "hi"` emits source that
  *  parses rather than source that ends the string early. Verified against both
  *  `python3` and `node`; JSON string syntax is a subset of both languages'. */
-function subscript(name: string): string {
+export function subscriptKey(name: string): string {
   return `[${JSON.stringify(name)}]`;
 }
 
@@ -50,7 +57,7 @@ export function subscriptPath(path: string): string {
   return path
     .split('.')
     .filter((segment) => segment !== '')
-    .map(subscript)
+    .map(subscriptKey)
     .join('');
 }
 
@@ -66,14 +73,14 @@ export function subscriptPath(path: string): string {
  * between the two surfaces reads the same shape twice.
  */
 export function variableAccessor(name: string): string {
-  return `variables${subscript(name)}`;
+  return `variables${subscriptKey(name)}`;
 }
 
 /** How an Input Data row is read in code. Same argument, same form — and an
  *  Input key is *more* likely to have a space in it than a variable name,
  *  because it is usually named after the upstream field it carries. */
 export function inputAccessor(name: string): string {
-  return `inputs${subscript(name)}`;
+  return `inputs${subscriptKey(name)}`;
 }
 
 /**

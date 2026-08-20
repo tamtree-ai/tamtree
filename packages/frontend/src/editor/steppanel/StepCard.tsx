@@ -23,6 +23,7 @@ import { ChevronDown, type LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { cn } from '../../lib/utils';
+import type { CardSummary } from './card-inventory';
 
 /** The panel's advisory tones.
  *
@@ -190,6 +191,35 @@ export function StepCard({
       </div>
       <div className={cn(BODY_CLASS, !flush && 'px-3 py-3')}>{children}</div>
     </section>
+  );
+}
+
+/**
+ * C-B4 — what a collapsed card says about itself: how much is in it, and
+ * whether it is owed anything.
+ *
+ * Rendered into `StepCard`'s `accessory` slot, which is why it is here rather
+ * than in the panel: the header is this file's, and a badge sized somewhere
+ * else would drift from it the first time the scale moves.
+ *
+ * The dot is never the only carrier of its meaning — it has a `title` and an
+ * accessible label, because "there is a small orange circle here" is not
+ * information a screen reader or a colour-blind reader can act on.
+ */
+export function CardBadge({ count, needsAttention }: CardSummary) {
+  if (count == null && !needsAttention) return null;
+  return (
+    <span className="flex items-center gap-1.5">
+      {count != null && <span className="text-xs tabular-nums text-ink-3">{count}</span>}
+      {needsAttention && (
+        <span
+          title="Something required is still empty in here"
+          className="size-1.5 rounded-full bg-warn"
+        >
+          <span className="sr-only">Something required is still empty in here</span>
+        </span>
+      )}
+    </span>
   );
 }
 

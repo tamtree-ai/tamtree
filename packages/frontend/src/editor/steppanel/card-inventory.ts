@@ -62,6 +62,15 @@ export interface CardSpec {
   /** Closed until asked for — for a card that is real but rarely the reason
    *  you opened the step. */
   collapsible?: boolean;
+  /** C-B4: collapsible, but **open once it holds something**.
+   *
+   *  The distinction Packages and Limits do not want and Inputs does. Packages
+   *  is reference material — you set it once and it is not why you opened the
+   *  step again — so it stays shut whether or not it has entries. Inputs is
+   *  something you *read while writing the code beside it*: shut when the step
+   *  has none (a heading over an empty state, costing one line), open the
+   *  moment there is a name to check your spelling against. */
+  openWhenFilled?: boolean;
 }
 
 /**
@@ -87,6 +96,8 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
          to guess the subscript, and `inputs.name` is the guess they make. */
       description: `Values your code reads as ${inputAccessor('name')}.`,
       fields: ['input_data'],
+      collapsible: true,
+      openWhenFilled: true,
     },
     { title: 'Packages', icon: Package, fields: ['packages'], collapsible: true },
     {
@@ -180,4 +191,56 @@ export function planCards(manifestName: string, fields: ParamField[]): CardPlan 
   }
 
   return { cards, rest: fields.filter((field) => !claimed.has(field.name)) };
+}
+
+/**
+ * C-B4 — what a card's header says about itself while it is shut.
+ *
+ * **The whole mechanism of "shorten the panel without tabs".** A collapsed card
+ * costs one line instead of a section, and that trade is only honest if you can
+ * see what is behind it without opening it. Otherwise the panel is not shorter,
+ * it is the same panel with the information moved somewhere you have to click
+ * for — which is the charge that removed the tab bar (`ParamPanel.tsx`, C8/D1),
+ * and reintroducing it under a twisty would be the same mistake wearing a
+ * different control.
+ *
+ * Two facts, because they answer two different questions:
+ *
+ * - **A count** answers "is there anything in there" — the reason you would
+ *   open a Packages or an Inputs card at all.
+ * - **An attention dot** answers "do I owe this step something", which a count
+ *   cannot: a required field left empty reads as `0` exactly like a card you
+ *   have not needed yet.
+ */
+export interface CardSummary {
+  /** Entries across this card's list-valued params. `null` when the card holds
+   *  no list, because "0 of nothing" is a number that means nothing. */
+  count: number | null;
+  /** A required field in this card with no value. */
+  needsAttention: boolean;
+}
+
+/** True for a value the author has not supplied. `0` and `false` are supplied —
+ *  a timeout of 0 and a switch turned off are both decisions, and marking them
+ *  as gaps would put an attention dot on a step nobody has to touch. */
+function isBlank(value: unknown): boolean {
+  if (value == null || value === '') return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === 'object') return Object.keys(value as object).length === 0;
+  return false;
+}
+
+export function summarizeCard(
+  fields: readonly ParamField[],
+  values: Record<string, unknown>,
+): CardSummary {
+  let count: number | null = null;
+  let needsAttention = false;
+  for (const field of fields) {
+    const value = values[field.name] ?? field.default ?? null;
+    if (Array.isArray(value)) count = (count ?? 0) + value.length;
+    else if (field.type === 'collection' || field.type === 'json') count ??= 0;
+    if (field.required && isBlank(value)) needsAttention = true;
+  }
+  return { count, needsAttention };
 }

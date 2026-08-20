@@ -280,6 +280,50 @@ describe('ParamPanel field rendering', () => {
     expect(onChange).toHaveBeenLastCalledWith('input_data', [{ key: '', value: '' }]);
   });
 
+  it('shuts an empty Inputs card and opens it once it holds something (B4)', () => {
+    const { unmount } = panel([inputDataField], {}, [], { name: 'tamtree.code' });
+    // Shut, it costs one line instead of a section — which is the whole trade
+    // "shorten the panel without tabs" is making.
+    const shut = screen.getByText('Inputs').closest('details');
+    expect(shut).not.toBeNull();
+    expect(shut).not.toHaveAttribute('open');
+    unmount();
+
+    panel([inputDataField], { input_data: [{ key: 'who', value: '1' }] }, [], {
+      name: 'tamtree.code',
+    });
+    // Open, because Inputs is the one collapsible card you read *while* writing
+    // the code beside it.
+    expect(screen.getByText('Inputs').closest('details')).toHaveAttribute('open');
+  });
+
+  it('says what is behind a shut card without opening it (B4)', () => {
+    panel(
+      [inputDataField, { name: 'packages', label: 'Packages', type: 'collection' }],
+      { input_data: [{ key: 'a', value: '1' }, { key: 'b', value: '2' }], packages: [] },
+      [],
+      { name: 'tamtree.code' },
+    );
+    // The trade is only honest if the header carries the count: otherwise the
+    // panel is not shorter, it is the same panel with the information moved
+    // behind a click — the charge the tab bar was removed for.
+    // "Packages" is both the card title and the field label inside it, so the
+    // header is picked by the element that is actually a card header.
+    const header = (title: string) =>
+      screen.getAllByText(title).map((node) => node.closest('summary')).find(Boolean)!;
+    expect(header('Packages')).toHaveTextContent('0');
+    expect(header('Inputs')).toHaveTextContent('2');
+  });
+
+  it('raises an attention dot on a shut card owed a required field (B4)', () => {
+    panel([{ name: 'packages', label: 'Packages', type: 'collection', required: true }], {}, [], {
+      name: 'tamtree.code',
+    });
+    // Never colour alone: the dot carries a title and a screen-reader label,
+    // because "there is a small orange circle here" is not actionable.
+    expect(screen.getByTitle('Something required is still empty in here')).toBeInTheDocument();
+  });
+
   it('flags duplicate Input Data names (CN2)', () => {
     panel(
       [inputDataField],

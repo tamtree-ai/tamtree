@@ -29,7 +29,7 @@
  *   surface still works rather than rendering inside a 360px dock.
  */
 
-import { Play, X } from 'lucide-react';
+import { MousePointerClick, Play, X } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -40,6 +40,7 @@ import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../InsertDataMenu';
 import type { PinnedData, PinnedItem } from '../types';
 import { CodeBindings } from './CodeBindings';
+import { itemAccessor, subscriptKey } from './code-accessors';
 import { DataReference } from './DataReference';
 import type { CodeDataSources } from './code-data';
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
@@ -322,10 +323,35 @@ export function CodeWorkspace({
           <div className="min-h-0 flex-1 overflow-auto">
             {active === 'input' &&
               (input.items.length > 0 ? (
-                <ItemRecords
-                  items={input.items}
-                  label={`What ${input.source?.name ?? 'the previous step'} sends this step`}
-                />
+                <div className="flex flex-col gap-1.5">
+                  {/* The destination, said before the click rather than
+                      discovered after it — `InputCard`'s rule, and the reason
+                      its rows announce where they write. A clickable row that
+                      says nothing is a click nobody makes. */}
+                  <p className="flex items-center gap-1.5 text-xs text-ink-2">
+                    <MousePointerClick className="size-3.5 shrink-0" aria-hidden />
+                    <span>Click a field to insert a read of it into your code</span>
+                  </p>
+                  {/* B3 Phase 3 — the competitive win, and it costs almost
+                      nothing because everything it needs already exists. The
+                      author is looking at the value they want; clicking it puts
+                      a read of the field holding it at the caret, spelled by
+                      the same function the picker and the `@` popup use. This
+                      is n8n's drag-a-field-into-code minus the drag, plus a
+                      spelling that survives a field name with a space in it.
+
+                      Only the Input pane. The Output pane's items are what the
+                      code *produced*, and a read of those is not a thing code
+                      can write. */}
+                  <ItemRecords
+                    items={input.items}
+                    label={`What ${input.source?.name ?? 'the previous step'} sends this step`}
+                    onInsertField={(field, index) =>
+                      insert(itemAccessor(subscriptKey(field), index))
+                    }
+                    insertLabel="Insert into your code"
+                  />
+                </div>
               ) : (
                 <p className="text-sm text-ink-3">
                   {input.source

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ParamField } from '../types';
-import { CARD_INVENTORY, planCards } from './card-inventory';
+import { CARD_INVENTORY, planCards, summarizeCard } from './card-inventory';
 
 const field = (name: string, extra: Partial<ParamField> = {}): ParamField =>
   ({ name, label: name, type: 'string', ...extra }) as ParamField;
@@ -61,5 +61,81 @@ describe('planCards', () => {
       const claimed = specs.flatMap((spec) => spec.fields ?? []);
       expect(new Set(claimed).size, `${name} names a field twice`).toBe(claimed.length);
     }
+  });
+});
+
+describe('summarizeCard — what a collapsed card says about itself (B4)', () => {
+  it('counts the entries behind the twisty', () => {
+    const fields = [field('input_data', { type: 'collection' })];
+    expect(summarizeCard(fields, { input_data: [{ key: 'a' }, { key: 'b' }] })).toEqual({
+      count: 2,
+      needsAttention: false,
+    });
+  });
+
+  it('says zero rather than nothing for a list-shaped card that is empty', () => {
+    // "0 inputs" is the fact that lets you skip the card without opening it.
+    expect(summarizeCard([field('input_data', { type: 'collection' })], {})).toEqual({
+      count: 0,
+      needsAttention: false,
+    });
+  });
+
+  it('counts nothing for a card that holds no list', () => {
+    // `null`, not `0`: "0 of nothing" is a number that means nothing, and a
+    // Limits card reading `0` beside its heading would be actively misleading.
+    expect(summarizeCard([field('timeout_s', { type: 'number' })], { timeout_s: 30 }).count).toBe(
+      null,
+    );
+  });
+
+  it('raises the dot for a required field left empty', () => {
+    // The half a count cannot carry: an unfilled requirement reads as `0`
+    // exactly like a card you have simply not needed yet.
+    expect(summarizeCard([field('code', { required: true })], {}).needsAttention).toBe(true);
+    expect(
+      summarizeCard([field('code', { required: true })], { code: 'x = 1' }).needsAttention,
+    ).toBe(false);
+  });
+
+  it('treats 0 and false as answers, not as gaps', () => {
+    // A timeout of 0 and a switch turned off are decisions. Marking them would
+    // put an attention dot on a step nobody has to touch.
+    expect(
+      summarizeCard([field('timeout_s', { type: 'number', required: true })], { timeout_s: 0 })
+        .needsAttention,
+    ).toBe(false);
+    expect(
+      summarizeCard([field('network', { type: 'boolean', required: true })], { network: false })
+        .needsAttention,
+    ).toBe(false);
+  });
+
+  it('falls back to the field default before calling it empty', () => {
+    expect(
+      summarizeCard([field('packages', { type: 'collection', required: true, default: ['x'] })], {})
+        .needsAttention,
+    ).toBe(false);
+  });
+});
+
+describe('the Code step opens on what you are writing (B4)', () => {
+  it('makes Inputs collapsible but open once it holds something', () => {
+    const inputs = CARD_INVENTORY['tamtree.code']!.find((spec) => spec.title === 'Inputs')!;
+    expect(inputs.collapsible).toBe(true);
+    expect(inputs.openWhenFilled).toBe(true);
+  });
+
+  it('leaves Packages shut whether or not it has entries', () => {
+    // Reference material you set once, not something you read while writing the
+    // code beside it — the distinction `openWhenFilled` exists to draw.
+    const packages = CARD_INVENTORY['tamtree.code']!.find((spec) => spec.title === 'Packages')!;
+    expect(packages.collapsible).toBe(true);
+    expect(packages.openWhenFilled).toBeUndefined();
+  });
+
+  it('leaves the Code card itself always open', () => {
+    const code = CARD_INVENTORY['tamtree.code']!.find((spec) => spec.title === 'Code')!;
+    expect(code.collapsible).toBeUndefined();
   });
 });

@@ -54,14 +54,14 @@ import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
 import { BranchesCard } from './steppanel/BranchesCard';
-import { planCards } from './steppanel/card-inventory';
+import { planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane } from './steppanel/CodePane';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { DataStrip } from './steppanel/DataStrip';
 import { InsertTargetProvider } from './steppanel/insert-target';
-import { CompactEmpty, StepCard } from './steppanel/StepCard';
+import { CardBadge, CompactEmpty, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
@@ -1818,6 +1818,14 @@ export function ParamPanel({
             // Each card partitions its own: a boolean or a number is still a
             // compact settings row, inside the card it belongs to.
             const held = partitionSettingsFields(fields, manifest.name);
+            /* C-B4 — the whole of "shorten the panel without tabs". A collapsed
+               card costs one line instead of a section, and that trade is only
+               honest if its header says what is behind it: a count for "is
+               there anything in there", a dot for "do I owe this step
+               something". Without them the panel is not shorter, it is the same
+               panel with the information moved behind a click — which is the
+               charge the tab bar was removed for. */
+            const summary = summarizeCard(fields, values);
             return (
               <StepCard
                 key={`${instance.id}:card:${spec.title}`}
@@ -1825,6 +1833,8 @@ export function ParamPanel({
                 icon={spec.icon}
                 description={spec.description}
                 collapsible={spec.collapsible}
+                defaultOpen={Boolean(spec.openWhenFilled) && (summary.count ?? 0) > 0}
+                accessory={spec.collapsible ? <CardBadge {...summary} /> : undefined}
               >
                 {orderSetup(held.primary).map((row) => (
                   <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>

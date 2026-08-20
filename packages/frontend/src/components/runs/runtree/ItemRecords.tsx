@@ -24,6 +24,14 @@
  * components they are separate answers to one question, drifting a field apart
  * every time someone improves one of them.
  *
+ * **B3 Phase 3 — the list can also be an insert source.** Pass `onInsertField`
+ * and every field becomes clickable, putting a read of it at the caller's
+ * caret. Opt-in, and absent everywhere but the code workspace's Input pane:
+ * the run drawer is a place you read a finished run, and rows that look like
+ * buttons there would promise an action that has nowhere to go. The output pane
+ * is excluded for the same reason from the other end — those items are what
+ * your code *produced*, and a read of them is not a thing code can write.
+ *
  * Two rules the list owes the reader, both of which look like details and are
  * not:
  *
@@ -62,6 +70,14 @@ export interface ItemRecordsProps {
    *  rather than restarting at 1 on page two, which would make "at item 34" a
    *  lie. */
   startIndex?: number;
+  /** B3: make each field clickable, handing back the field's own key and the
+   *  item's 0-based position. The key is passed raw and unquoted — the caller
+   *  owns the spelling (`code-accessors.ts`), because this component has no
+   *  business knowing what language the text it produces is going into. */
+  onInsertField?: (field: string, index: number) => void;
+  /** What clicking a field does, for the row's tooltip and the list's hint —
+   *  e.g. "Insert into your code". Only read when `onInsertField` is set. */
+  insertLabel?: string;
 }
 
 export function ItemRecords({
@@ -70,6 +86,8 @@ export function ItemRecords({
   label,
   footerHint,
   startIndex = 1,
+  onInsertField,
+  insertLabel = 'Insert',
 }: ItemRecordsProps) {
   const shown = items.slice(0, max);
   const fields = unionColumns(shown);
@@ -90,7 +108,14 @@ export function ItemRecords({
     <div className="@container/record flex flex-col gap-1.5">
       <div aria-label={label} className="flex flex-col gap-2">
         {shown.map((item, index) => (
-          <ItemRecord key={index} item={item} fields={fields} number={startIndex + index} />
+          <ItemRecord
+            key={index}
+            item={item}
+            fields={fields}
+            number={startIndex + index}
+            onInsertField={onInsertField && ((field) => onInsertField(field, index))}
+            insertLabel={insertLabel}
+          />
         ))}
       </div>
       {items.length > shown.length && (
@@ -116,10 +141,14 @@ function ItemRecord({
   item,
   fields,
   number,
+  onInsertField,
+  insertLabel,
 }: {
   item: PinnedItem;
   fields: readonly string[];
   number: number;
+  onInsertField?: (field: string) => void;
+  insertLabel: string;
 }) {
   return (
     <section
@@ -136,6 +165,8 @@ function ItemRecord({
             name={field}
             value={(item.json ?? {})[field]}
             present={hasField(item, field)}
+            onInsert={onInsertField && (() => onInsertField(field))}
+            insertLabel={insertLabel}
           />
         ))}
       </ul>
@@ -172,27 +203,57 @@ function ItemRecord({
  * keeps its allowlist empty, and Tailwind can only compile an arbitrary value
  * it has literally seen anyway.
  */
-function FieldRow({ name, value, present }: { name: string; value: unknown; present: boolean }) {
+function FieldRow({
+  name,
+  value,
+  present,
+  onInsert,
+  insertLabel,
+}: {
+  name: string;
+  value: unknown;
+  present: boolean;
+  onInsert?: () => void;
+  insertLabel: string;
+}) {
   const type = present ? valueRowType(value) : 'any';
   const typeLabel = present ? valueTypeLabel(value, type) : 'not on this item';
   const inline = !present || isInlineValue(value);
+  const insertTitle = `${insertLabel}: ${name}`;
 
   if (!inline) {
+    /* **Only the name is the control here, not the row.** The value below it is
+       a JSON block or a long string with its own Expand button, and a button
+       inside a button is invalid markup that browsers resolve by dropping one
+       of them — usually the inner one, which is the one that was doing
+       something. The name is the part you are pointing at anyway. */
     return (
       <li className="flex min-w-0 items-start gap-1.5 px-3 py-1.5">
         <span title={typeLabel} className="mt-0.5 shrink-0">
           <TypeGlyph type={type} compact accent />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <code className="font-mono text-sm text-ink">{name}</code>
+          {onInsert ? (
+            <button
+              type="button"
+              onClick={onInsert}
+              title={insertTitle}
+              aria-label={insertTitle}
+              className={cn(INSERT_NAME_CLASS, 'self-start')}
+            >
+              {name}
+            </button>
+          ) : (
+            <code className="font-mono text-sm text-ink">{name}</code>
+          )}
           <FieldValue value={value} />
         </div>
       </li>
     );
   }
 
-  return (
-    <li className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 px-3 py-1.5 @[320px]/record:grid-cols-[auto_minmax(0,8rem)_minmax(0,1fr)]">
+  const body = (
+    <>
       <span title={typeLabel} className="row-span-2 shrink-0 @[320px]/record:row-span-1">
         <TypeGlyph type={type} compact accent={present} />
       </span>
@@ -202,7 +263,7 @@ function FieldRow({ name, value, present }: { name: string; value: unknown; pres
       >
         {name}
       </code>
-      <div className="min-w-0">
+      <div className="min-w-0 text-left">
         {present ? (
           <FieldValue value={value} inline />
         ) : (
@@ -213,9 +274,43 @@ function FieldRow({ name, value, present }: { name: string; value: unknown; pres
           </span>
         )}
       </div>
-    </li>
+    </>
   );
+
+  /* The whole row is the target when the value fits on a line — which is the
+     case the demo is about: you are looking at `ada@example.com`, and the thing
+     you want is a read of the field holding it. A name-sized hit area would
+     make you aim at the label instead of the answer. */
+  if (onInsert) {
+    return (
+      <li className="min-w-0">
+        <button
+          type="button"
+          onClick={onInsert}
+          title={insertTitle}
+          /* Named explicitly rather than left to the row's own content: read
+             out, "email a@b.com" says what the row *contains* and nothing about
+             what pressing it does — and what it does is the only reason it is a
+             button. */
+          aria-label={insertTitle}
+          className={cn(ROW_GRID_CLASS, 'w-full text-left hover:bg-hover')}
+        >
+          {body}
+        </button>
+      </li>
+    );
+  }
+
+  return <li className={ROW_GRID_CLASS}>{body}</li>;
 }
+
+/** Shared by the row and the button that replaces it, so an insertable list and
+ *  a read-only one line their columns up identically. */
+const ROW_GRID_CLASS =
+  'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 px-3 py-1.5 @[320px]/record:grid-cols-[auto_minmax(0,8rem)_minmax(0,1fr)]';
+
+const INSERT_NAME_CLASS =
+  'truncate rounded-sm font-mono text-sm text-ink hover:bg-hover hover:text-brand-ink';
 
 /** Every key any shown item carries, in the order they were first met. */
 export function unionColumns(items: readonly PinnedItem[]): string[] {

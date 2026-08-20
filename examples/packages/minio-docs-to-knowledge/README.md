@@ -39,12 +39,57 @@ step timeline.
   happened to document 37": it holds the bodies' items with nothing tying one
   back to its document, and a pass that produced nothing does not appear at all.
 
+## Keeping the connector installed
+
+`plugins/*` are workspace members so the repo's gates cover them, but they are
+**not in the default install** — and `uv sync` (which `make bootstrap` runs as
+`uv sync --all-extras`) prunes them. When it happens the nodes vanish and flows
+using them stop validating with `unknown node type 'minio.list_objects'`.
+
+```bash
+uv sync --all-packages          # installs the workspace members, connector included
+```
+
+Re-run it after any `uv sync` or `make bootstrap`. (`uv run` on its own does not
+prune it — it was `uv sync` both times this bit during development.)
+
+## Installing it
+
+The CLI takes the directory as it stands — no zip, no restart, no pip:
+
+```bash
+tamtree template install examples/packages/minio-docs-to-knowledge/template \
+  --workspace <workspace-id> \
+  --credential minio=<your-minio-credential-id>
+```
+
+The `--credential` binding is not optional. `template.yaml` declares a `minio`
+slot rather than shipping a credential — a package that named one would fail the
+secret scan — and installing without binding it stops at
+`flow 'index-one-document' needs credential slot 'minio' bound`.
+
+To go through the UI instead, the import surface takes a **zip**, so build one
+from the package's contents (not the folder itself, or `template.yaml` ends up a
+level down and the archive is rejected):
+
+```bash
+cd examples/packages/minio-docs-to-knowledge/template
+zip -r ../../../../minio-docs-to-knowledge.zip . -x '.*'
+```
+
+Everything arrives as a **draft** either way (§17.9).
+
 ## Before you run it
 
-1. A **`minio` credential** named `minio` — endpoint URL, access key, secret.
+1. A **`minio` credential** — endpoint URL, access key, secret. Create it first;
+   its id is what the `--credential minio=…` binding above wants.
 2. A bucket with something in it. The flow ships pointed at `docs` /
    `handbook/`; change `bucket` and `prefix` on the list step.
-3. The knowledge base needs an **embedding model** set. It ships without one, and
+3. **Publish the body first.** A Loop resolves its body's *published* version
+   when the run is planned, so publish **Index one document** before the parent.
+   Skipping it gives `loop node 'each_document' references flow …, which has no
+   published version`.
+4. The knowledge base needs an **embedding model** set. It ships without one, and
    an upsert into a base with no embedding profile fails per item — which under
    `skip` means a green run with every document on the `failed` output. Check
    the tally, not the run status.

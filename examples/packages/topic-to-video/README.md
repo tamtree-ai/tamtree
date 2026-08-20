@@ -167,7 +167,7 @@ Two generic capabilities, both landed for this rebuild, neither vendor-specific:
 **1. Import the package** (no restart, no pip):
 
 ```bash
-tamtree template import examples/packages/topic-to-video/template
+tamtree template install examples/packages/topic-to-video/template --workspace <workspace-id>
 ```
 
 At import, bind the `fal_ai` credential slot to an **API key** credential

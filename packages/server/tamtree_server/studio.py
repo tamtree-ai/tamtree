@@ -411,6 +411,12 @@ class StudioStepOut(StepOut):
     items_in: int | None
     items_out: int | None
     ports: dict[str, int] | None
+    # §6.7: the run's `$vars` at the end of this step, as a snapshot. Same
+    # optionality rule as the counts above and for the same reason — `None` is
+    # *never captured* (a pre-P4a run, or a row still in its opening `running`
+    # state) and `{}` is a measured "this flow declares no variables". The pane
+    # renders those two differently, so the endpoint must not flatten them.
+    variables: dict[str, Any] | None
 
 
 class StudioStepPage(BaseModel):
@@ -2614,7 +2620,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                 text(
                     "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
-                    " s.iteration, s.items_in, s.items_out, s.ports,"
+                    " s.iteration, s.items_in, s.items_out, s.ports, s.variables,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
                     "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
@@ -2649,6 +2655,7 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         items_in=row.items_in,
         items_out=row.items_out,
         ports=row.ports,
+        variables=row.variables,
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(
             finished_at - timedelta(milliseconds=duration_ms)

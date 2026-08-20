@@ -12833,6 +12833,18 @@
           "step_index": {
             "title": "Step Index",
             "type": "integer"
+          },
+          "variables": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variables"
           }
         },
         "required": [
@@ -13422,6 +13434,18 @@
           "tokens_out": {
             "title": "Tokens Out",
             "type": "integer"
+          },
+          "variables": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variables"
           }
         },
         "required": [
@@ -13432,6 +13456,7 @@
           "output_ref",
           "duration_ms",
           "error",
+          "variables",
           "tokens_in",
           "tokens_out",
           "cost_usd",

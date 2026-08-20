@@ -168,7 +168,7 @@ describe('CodeWorkspace — click a field to insert it (B3 Phase 3)', () => {
     // The demo, and the thing no competitor does without a drag: the author is
     // looking at `a@b.com` and clicking it writes the code that fetches it.
     fireEvent.click(screen.getByRole('button', { name: /Insert into your code: email/ }));
-    expect(onChange).toHaveBeenCalledWith('items[0]["email"]');
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["email"]');
   });
 
   it('says the rows are clickable before you click one', () => {
@@ -189,7 +189,7 @@ describe('CodeWorkspace — click a field to insert it (B3 Phase 3)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Insert into your code: order id/ }));
     // n8n's equivalent emits `$json.order id` here, which does not parse. This
     // is the whole reason the spelling lives in one module.
-    expect(onChange).toHaveBeenCalledWith('items[0]["order id"]');
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["order id"]');
   });
 
   it('treats a dotted key as one key, not a path', () => {
@@ -204,7 +204,7 @@ describe('CodeWorkspace — click a field to insert it (B3 Phase 3)', () => {
     // `subscriptKey`, not `subscriptPath`: the item's own top-level key is one
     // name even when it contains a dot, and splitting it would emit a read of a
     // field that does not exist.
-    expect(onChange).toHaveBeenCalledWith('items[0]["a.b"]');
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["a.b"]');
   });
 
   it('numbers the item it came from, so the second item reads as the second', () => {
@@ -217,7 +217,7 @@ describe('CodeWorkspace — click a field to insert it (B3 Phase 3)', () => {
     });
     const rows = screen.getAllByRole('button', { name: /Insert into your code: sku/ });
     fireEvent.click(rows[1]!);
-    expect(onChange).toHaveBeenCalledWith('items[1]["sku"]');
+    expect(onChange).toHaveBeenCalledWith('items[1]["json"]["sku"]');
   });
 
   it('leaves the Output pane read-only — those items are not something code reads', () => {

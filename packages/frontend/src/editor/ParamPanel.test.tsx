@@ -257,44 +257,38 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
   });
 
-  it('mounts the bindings line and the data picker on the Code node (B3)', () => {
+  it('mounts the data picker on the Code node (B3)', () => {
     panel([FIELDS.code], { input_data: [{ key: 'api key', value: '1' }] }, [], {
       name: 'tamtree.code',
     });
     // The snapshot above pins the *negative* — a `code` param on a node that is
     // not the Code node has no sandbox to describe and gets neither. This is
-    // the positive, and it is the one that would break silently: the picker and
-    // the line hang off `codeData`, which only the Code node threads.
+    // the positive, and it is the one that would break silently: the picker
+    // hangs off `codeData`, which only the Code node threads.
     expect(
       screen.getByRole('button', { name: 'Insert data your code can read' }),
     ).toBeInTheDocument();
-    expect(screen.getByText('items = [...]')).toBeInTheDocument();
+    expect(screen.getByText('inputs["api key"]')).toBeInTheDocument();
+    expect(screen.queryByText('items = [...]')).not.toBeInTheDocument();
   });
 
   it('adds an Input row from the picker’s empty state (B3)', async () => {
     const { onChange } = panel([FIELDS.code], {}, [], { name: 'tamtree.code' });
     fireEvent.click(screen.getByRole('button', { name: 'Insert data your code can read' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Add one in the Inputs card' }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add' }));
     // It writes through the ordinary param `onChange`, so it is one undo entry
     // and the author lands on a control they can see rather than a direction.
     expect(onChange).toHaveBeenLastCalledWith('input_data', [{ key: '', value: '' }]);
   });
 
-  it('shuts an empty Inputs card and opens it once it holds something (B4)', () => {
-    const { unmount } = panel([inputDataField], {}, [], { name: 'tamtree.code' });
-    // Shut, it costs one line instead of a section — which is the whole trade
-    // "shorten the panel without tabs" is making.
-    const shut = screen.getByText('Inputs').closest('details');
-    expect(shut).not.toBeNull();
-    expect(shut).not.toHaveAttribute('open');
-    unmount();
-
-    panel([inputDataField], { input_data: [{ key: 'who', value: '1' }] }, [], {
-      name: 'tamtree.code',
-    });
-    // Open, because Inputs is the one collapsible card you read *while* writing
-    // the code beside it.
-    expect(screen.getByText('Inputs').closest('details')).toHaveAttribute('open');
+  it('does not render an Inputs card or an Incoming items card on a Code step', () => {
+    panel([FIELDS.code, inputDataField], {}, [], { name: 'tamtree.code' });
+    expect(screen.queryByText('Inputs')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'Nothing is wired into this step yet, so it receives no data. Connect a step before it.',
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it('says what is behind a shut card without opening it (B4)', () => {
@@ -312,7 +306,6 @@ describe('ParamPanel field rendering', () => {
     const header = (title: string) =>
       screen.getAllByText(title).map((node) => node.closest('summary')).find(Boolean)!;
     expect(header('Packages')).toHaveTextContent('0');
-    expect(header('Inputs')).toHaveTextContent('2');
   });
 
   it('raises an attention dot on a shut card owed a required field (B4)', () => {

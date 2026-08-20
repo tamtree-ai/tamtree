@@ -46,6 +46,9 @@ export interface CodeDataSources {
   sourceName?: string;
   /** The Input Data rows' keys, in the author's order. */
   inputs: string[];
+  /** The same rows, with the configured value, for the argument chips under
+   *  the editor. Omitted by a caller that only has names. */
+  args?: readonly { name: string; sample: string }[];
   variables: readonly VariableSpec[];
 }
 
@@ -97,22 +100,35 @@ export function itemFieldsFromContract(contract: StepContract | undefined): Item
 }
 
 /**
- * The Input Data rows' keys.
+ * The Input Data rows' keys, and the value sitting on each, for the chips
+ * under the editor.
  *
  * The param is a collection of `{key, value}` objects (`key-value-params.ts`
  * calls that shape `rows`), and a half-typed row with no key yet is dropped
  * rather than offered as an empty completion — you cannot read
  * `inputs[""]` and the author is mid-edit, not asking for it.
  */
-export function inputNames(value: unknown): string[] {
+export function inputArgs(value: unknown): { name: string; sample: string }[] {
   if (!Array.isArray(value)) return [];
-  return value
-    .map((row) =>
-      row && typeof row === 'object' && typeof (row as { key?: unknown }).key === 'string'
-        ? (row as { key: string }).key
-        : '',
-    )
-    .filter((key) => key.trim() !== '');
+  const out: { name: string; sample: string }[] = [];
+  for (const row of value) {
+    if (!row || typeof row !== 'object') continue;
+    const key = (row as { key?: unknown }).key;
+    if (typeof key !== 'string' || key.trim() === '') continue;
+    const raw = (row as { value?: unknown }).value;
+    const sample =
+      raw == null || raw === ''
+        ? ''
+        : typeof raw === 'string'
+          ? raw
+          : JSON.stringify(raw);
+    out.push({ name: key, sample });
+  }
+  return out;
+}
+
+export function inputNames(value: unknown): string[] {
+  return inputArgs(value).map((row) => row.name);
 }
 
 export interface CodeDataQuery {
@@ -142,11 +158,13 @@ export function useCodeData({
   const first = input.items[0];
   return useMemo(() => {
     const sampled = itemFieldsFromSample(first);
+    const args = inputArgs(inputData);
     return {
       itemFields: sampled.length > 0 ? sampled : itemFieldsFromContract(contract),
       live: sampled.length > 0,
       sourceName: input.source?.name,
-      inputs: inputNames(inputData),
+      inputs: args.map((row) => row.name),
+      args,
       variables: variables ?? [],
     };
   }, [first, contract, input.source?.name, inputData, variables]);

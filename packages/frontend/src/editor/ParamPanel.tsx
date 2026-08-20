@@ -1361,10 +1361,9 @@ export function ParamPanel({
     inputData: instance?.params?.input_data,
     variables,
   });
-  /* Appends an empty Input row, from the data picker's empty state. It writes
-     through the ordinary param `onChange`, so it is one undo entry and the
-     Inputs card re-renders with the row in it — the author lands on a control
-     they can see, rather than being told where to go and left to find it. */
+  /* Appends an empty Input row, from Insert → This step. It writes through
+     the ordinary param `onChange`, so it is one undo entry and the rows appear
+     under the editor — the author lands on a control they can see. */
   const addInputRow = useCallback(() => {
     const rows = instance?.params?.input_data;
     onChange('input_data', [...(Array.isArray(rows) ? rows : []), { key: '', value: '' }]);
@@ -1611,6 +1610,14 @@ export function ParamPanel({
               // textarea, which is why "Insert data" was missing from Set
               // Fields, an HTTP body and a Code step's inputs: the promise of
               // T3.8 reached exactly one control path and these were not it.
+              //
+              // On a Code step, empty `input_data` is not a surface — Insert
+              // is how you add one. A row that already exists still edits here,
+              // under the editor, so the expression control is not lost.
+              isCodeNode &&
+              field.name === 'input_data' &&
+              (!Array.isArray(values.input_data) || values.input_data.length === 0) &&
+              visible.some((row) => row.name === 'code') ? null : (
               <div
                 key={`${instance.id}:${field.name}`}
                 // Text inside the rows updates the draft per keystroke and
@@ -1620,8 +1627,10 @@ export function ParamPanel({
               >
                 <KeyValueEditor
                   {...keyValueParam(manifest.name, field.name)!}
-                  label={field.label}
-                  description={field.description}
+                  label={isCodeNode && field.name === 'input_data' ? 'This step' : field.label}
+                  description={
+                    isCodeNode && field.name === 'input_data' ? undefined : field.description
+                  }
                   required={field.required}
                   value={values[field.name] ?? field.default ?? null}
                   onChange={(next) => (onInput ?? onChange)(field.name, next)}
@@ -1636,6 +1645,7 @@ export function ParamPanel({
                   onWantContracts={() => setWantsContracts(true)}
                 />
               </div>
+              )
             ) : (
               <FieldRow
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */
@@ -1748,7 +1758,10 @@ export function ParamPanel({
 
           {/* C1 — what this step is about to receive, above the fields that read
               it. First in the body after the banner, because the input is the
-              thing you are writing *against*. */}
+              thing you are writing *against*. A Code step skips it: Insert is
+              the catalogue, and the workspace Input pane is the table you click
+              while writing. A third copy above the editor was a table you could
+              not insert code from without scrolling past it. */}
           {isTrigger ? (
             <DataStrip
               items={pinnedData?.[instance.id]}
@@ -1775,7 +1788,7 @@ export function ParamPanel({
               runId={runId}
               runState={runState}
             />
-          ) : (
+          ) : isCodeNode ? null : (
             <InputCard
               upstreamSteps={upstreamSteps}
               runId={runId}

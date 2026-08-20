@@ -44,7 +44,7 @@
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete';
 
 import type { VariableSpec } from '../types';
-import { inputAccessor, itemAccessor, variableAccessor } from './code-accessors';
+import { inputAccessor, ITEM_JSON_KEY, itemAccessor, variableAccessor } from './code-accessors';
 
 export { variableAccessor } from './code-accessors';
 
@@ -98,8 +98,8 @@ function inDecoratorPosition(context: CompletionContext, atPos: number): boolean
  */
 const SECTIONS = {
   items: { name: 'Incoming items', rank: 1 },
-  inputs: { name: 'Inputs', rank: 2 },
-  variables: { name: 'Variables', rank: 3 },
+  inputs: { name: 'This step', rank: 2 },
+  variables: { name: 'Flow', rank: 3 },
 } as const;
 
 /** One variable as a completion row: the name, its declared type beside it, and
@@ -132,7 +132,7 @@ function inputOption(name: string): Completion {
   return {
     label: name,
     detail: 'input',
-    info: 'A value configured on this step, in the Inputs card.',
+    info: 'A named value on this step.',
     type: 'property',
     section: SECTIONS.inputs,
     apply: inputAccessor(name),
@@ -201,7 +201,7 @@ export function variableCompletion(variables: readonly VariableSpec[] | undefine
  * ## Why this is a second source and not a third group on `@`
  *
  * `@` answers "what can I read"; this answers "…and what is *in* it". By the
- * time an author has typed `items[0]['` they have already decided which binding
+ * time an author has typed `items[0]['json']['` they have already decided which binding
  * they want and are naming a field — a popup listing variables there would be
  * offering the answer to a question they finished asking.
  *
@@ -246,7 +246,7 @@ function chainToPath(chain: string): string {
 /**
  * Fields exactly one level below `prefix`, by their own last segment.
  *
- * One level, not all of them: inside `items[0]['` the text being replaced is a
+ * One level, not all of them: inside `items[0]['json']['` the text being replaced is a
  * single subscript, so offering `customer.city` there would apply a name that
  * reads a field called `customer.city` — which does not exist. Descending is
  * what the *next* `['` is for, and it works because this runs again there.
@@ -260,19 +260,49 @@ function fieldsUnder(fields: readonly ItemFieldRef[], prefix: string): ItemField
   });
 }
 
+const ENVELOPE = Symbol('envelope');
+
+/** Where in the §17.1 envelope this subscript is.
+ *
+ *  `itemFields` are payload-relative (`email`, not `json.email`). At
+ *  `items[0]['` the only honest offer is `json`; the payload names belong one
+ *  subscript later. A path that is not under `json` (a sibling, a typo) is
+ *  silence rather than a guess. */
+function payloadPrefix(chainPath: string): string | typeof ENVELOPE | null {
+  if (chainPath === '') return ENVELOPE;
+  if (chainPath === ITEM_JSON_KEY) return '';
+  const head = `${ITEM_JSON_KEY}.`;
+  if (chainPath.startsWith(head)) return chainPath.slice(head.length);
+  return null;
+}
+
 export function itemFieldCompletion(fields: readonly ItemFieldRef[] | undefined) {
   return (context: CompletionContext): CompletionResult | null => {
     if (!fields?.length) return null;
     const match = context.matchBefore(ITEM_SUBSCRIPT);
     if (!match) return null;
     const [, chain = '', typed = ''] = ITEM_SUBSCRIPT.exec(match.text) ?? [];
-    const options = fieldsUnder(fields, chainToPath(chain)).map((field) => ({
-      label: field.path.split('.').pop()!,
-      detail: field.type,
-      info: field.sample ? `e.g. ${field.sample}` : 'From the step before this one.',
-      type: 'property',
-      boost: 1,
-    }));
+    const place = payloadPrefix(chainToPath(chain));
+    const options =
+      place === ENVELOPE
+        ? [
+            {
+              label: ITEM_JSON_KEY,
+              detail: 'object',
+              info: 'The item payload. Fields live under here.',
+              type: 'property',
+              boost: 2,
+            },
+          ]
+        : place === null
+          ? []
+          : fieldsUnder(fields, place).map((field) => ({
+              label: field.path.split('.').pop()!,
+              detail: field.type,
+              info: field.sample ? `e.g. ${field.sample}` : 'From the step before this one.',
+              type: 'property',
+              boost: 1,
+            }));
     if (options.length === 0) return null;
     return {
       // Just past the opening quote. The name alone is what gets replaced —

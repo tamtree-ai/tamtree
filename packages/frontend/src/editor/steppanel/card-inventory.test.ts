@@ -120,10 +120,9 @@ describe('summarizeCard — what a collapsed card says about itself (B4)', () =>
 });
 
 describe('the Code step opens on what you are writing (B4)', () => {
-  it('makes Inputs collapsible but open once it holds something', () => {
-    const inputs = CARD_INVENTORY['tamtree.code']!.find((spec) => spec.title === 'Inputs')!;
-    expect(inputs.collapsible).toBe(true);
-    expect(inputs.openWhenFilled).toBe(true);
+  it('does not give named values a sibling Inputs card', () => {
+    expect(CARD_INVENTORY['tamtree.code']!.some((spec) => spec.title === 'Inputs')).toBe(false);
+    expect(CARD_INVENTORY['tamtree.code']![0]!.fields).toEqual(['language', 'code', 'input_data']);
   });
 
   it('leaves Packages shut whether or not it has entries', () => {

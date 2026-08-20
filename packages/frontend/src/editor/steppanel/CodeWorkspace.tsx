@@ -39,13 +39,12 @@ import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../InsertDataMenu';
 import type { PinnedData, PinnedItem } from '../types';
-import { CodeBindings } from './CodeBindings';
 import { itemAccessor, subscriptKey } from './code-accessors';
 import { DataReference } from './DataReference';
 import type { CodeDataSources } from './code-data';
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
-import { caretLabel } from './CodePane';
+import { caretLabel, CodeArgs } from './CodePane';
 import { useStepInput } from './InputCard';
 
 type Pane = 'input' | 'output' | 'logs';
@@ -255,7 +254,6 @@ export function CodeWorkspace({
           style={{ width: `${pct}%` }}
           onBlur={onCommit}
         >
-          {data && <CodeBindings onInsert={insert} />}
           <CodeEditor
             className="min-h-0 flex-1"
             language={language}
@@ -267,6 +265,7 @@ export function CodeWorkspace({
             completion={data}
             handleRef={editor}
           />
+          {data && <CodeArgs data={data} onInsert={insert} />}
           <span className="flex shrink-0 items-center gap-1 px-0.5 text-xs text-ink-3">
             <span className="font-mono tabular-nums">{caretLabel(caret)}</span>
             {data && (

@@ -83,11 +83,22 @@ export function inputAccessor(name: string): string {
   return `inputs${subscriptKey(name)}`;
 }
 
+/** The §17.1 envelope key that holds the payload. Every field read goes
+ *  through here: `items[0]["json"]["email"]`, never `items[0]["email"]`.
+ *  Writing a sibling of `json` is dropped by `Item.model_validate`. */
+export const ITEM_JSON_KEY = 'json';
+
+function jsonChain(chain: string): string {
+  return `${subscriptKey(ITEM_JSON_KEY)}${chain}`;
+}
+
 /**
- * How one field of one incoming item is read: `items[0]["email"]`.
+ * How one field of one incoming item is read: `items[0]["json"]["email"]`.
  *
- * `chain` is a subscript chain, not a dotted path — pass `subscriptPath(path)`
- * for a sampled field or `ContractField.expression` for a declared one.
+ * `chain` is a subscript chain *inside the payload*, not a dotted path and not
+ * including `json` — pass `subscriptPath(path)` for a sampled field or
+ * `ContractField.expression` for a declared one. The envelope key is added
+ * here, once, so a picker click and an `@` accept cannot disagree about it.
  *
  * **Index 0 by default, and stated rather than hidden.** A step usually
  * receives several items and correct code loops over them; `items[0]` is the
@@ -97,12 +108,12 @@ export function inputAccessor(name: string): string {
  * you end up with a flow that silently processes one item of fifty.
  */
 export function itemAccessor(chain: string, index = 0): string {
-  return `items[${index}]${chain}`;
+  return `items[${index}]${jsonChain(chain)}`;
 }
 
-/** The same field, inside the loop body: `item["email"]`. */
+/** The same field, inside the loop body: `item["json"]["email"]`. */
 export function loopItemAccessor(chain: string): string {
-  return `item${chain}`;
+  return `item${jsonChain(chain)}`;
 }
 
 /**

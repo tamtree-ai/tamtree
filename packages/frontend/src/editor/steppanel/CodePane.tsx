@@ -27,12 +27,41 @@ import { Maximize2, WrapText } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
 import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
-import { CodeBindings } from './CodeBindings';
+import { AccessorChip } from './AccessorChip';
 import { DataReference } from './DataReference';
+import { inputAccessor } from './code-accessors';
 import type { CodeDataSources } from './code-data';
 import { clearCodeHeight, readCodeHeight, useLayoutReset, writeCodeHeight } from '../editor-prefs';
 import { cn } from '../../lib/utils';
 import { CODE_DEFAULT_PX, clampCodeHeight, codeHeightFromDrag } from './code-layout';
+
+/** Named values on this step, as chips under the editor — the function-signature
+ *  form. Insert is how you add one; this row is only what already exists. */
+export function CodeArgs({
+  data,
+  onInsert,
+}: {
+  data: CodeDataSources;
+  onInsert?: (text: string) => void;
+}) {
+  const args = data.args ?? data.inputs.map((name) => ({ name, sample: '' }));
+  if (args.length === 0) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 px-0.5 pt-2 text-xs text-ink-3">
+      <span className="text-[10.5px] font-bold tracking-[.04em] uppercase">This step</span>
+      {args.map(({ name, sample }) => (
+        <span key={name} className="inline-flex min-w-0 items-center gap-1">
+          <AccessorChip code={inputAccessor(name)} onInsert={onInsert} />
+          {sample ? (
+            <span className="max-w-[10rem] truncate font-mono text-[11.5px]" title={sample}>
+              = {sample}
+            </span>
+          ) : null}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 /** The remembered editor height, and the drag that sets it. Mirrors
  *  `useRunDrawer`'s resize down to the pointer capture — one grip, one drag,
@@ -95,17 +124,17 @@ export interface CodePaneProps {
   onOpenWorkspace?: () => void;
   /** What this step's code can see: the incoming items' fields, its inputs and
    *  the flow's variables (`useCodeData`). Omitted by a caller with no draft to
-   *  read it from — a non-canvas caller, a test — and then the data picker and
-   *  the bindings line are absent rather than empty, because both of them are
-   *  claims about a step this caller does not have.
+   *  read it from — a non-canvas caller, a test — and then the data picker is
+   *  absent rather than empty, because it is a claim about a step this caller
+   *  does not have.
    *
    *  This is also the only thing that identifies the pane as a Code *step*
-   *  rather than a `code` param, which is why the two surfaces above hang off
-   *  it rather than off a second boolean saying the same thing. */
+   *  rather than a `code` param, which is why the picker hangs off it rather
+   *  than off a second boolean saying the same thing. */
   data?: CodeDataSources;
-  /** Opens Flow settings, from the Variables group's empty state. */
+  /** Opens Flow settings, from the Flow group's empty state. */
   onEditVariables?: () => void;
-  /** Appends an empty Input row, from the Inputs group's empty state. */
+  /** Appends an empty Input row, from Insert → This step. */
   onAddInput?: () => void;
   /** Fired when the picker opens — the panel's contract fetch is lazy. */
   onWantData?: () => void;
@@ -144,9 +173,6 @@ export function CodePane({
 
   return (
     <div className="flex flex-col">
-      {/* Above the editor, not under it: it is the thing you need before the
-          first character, and a status bar is where you look after one. */}
-      {data && <CodeBindings onInsert={insert} />}
       <div style={{ height }} className={cn(!resizing && 'transition-[height] duration-short ease-standard')}>
         <CodeEditor
           className="h-full"
@@ -180,6 +206,8 @@ export function CodePane({
           'hover:before:bg-ink-3',
         )}
       />
+
+      {data && <CodeArgs data={data} onInsert={insert} />}
 
       {/* The status bar. Everything on it answers a question you have *while*
           looking at the editor, which is why it is under the editor and not in

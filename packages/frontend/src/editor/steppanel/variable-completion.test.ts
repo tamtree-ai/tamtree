@@ -108,7 +108,7 @@ describe('codeCompletion — all three bindings (B3)', () => {
   it('applies each binding’s own accessor, from the one speller', () => {
     const applied = source(contextAt('@x = @|'))!.options.map((option) => option.apply);
     expect(applied).toEqual([
-      'items[0]["email"]',
+      'items[0]["json"]["email"]',
       'inputs["api key"]',
       'variables["retries"]',
       'variables["last_seen"]',
@@ -121,7 +121,7 @@ describe('codeCompletion — all three bindings (B3)', () => {
     );
     // A reader who cannot see which is which reaches for a variable where they
     // meant a field, and gets a value that was correct on the *last* run.
-    expect(sections).toEqual(['Incoming items', 'Inputs', 'Variables', 'Variables']);
+    expect(sections).toEqual(['Incoming items', 'This step', 'Flow', 'Flow']);
   });
 
   it('still declines in decorator position, with two more groups behind it', () => {
@@ -156,8 +156,16 @@ describe('itemFieldCompletion — what is inside the items (B5 Phase 4)', () => 
   ];
   const source = itemFieldCompletion(FIELDS);
 
-  it('offers the upstream step’s top-level fields, with their types', () => {
+  it('offers json at the envelope, not the payload fields', () => {
+    // `items[0]` is the §17.1 item. The payload is one subscript in. Offering
+    // `email` here is how an author writes a sibling of `json` that validate
+    // then drops.
     const result = source(contextAt("total = items[0]['|"));
+    expect(result?.options.map((option) => option.label)).toEqual(['json']);
+  });
+
+  it('offers the upstream step’s top-level fields under json', () => {
+    const result = source(contextAt("total = items[0]['json']['|"));
     expect(result?.options.map((option) => option.label)).toEqual(['email', 'customer']);
     expect(result?.options[0]?.detail).toBe('string');
     // The half that matters before a run: `e.g.` is a value, and it comes from
@@ -169,8 +177,8 @@ describe('itemFieldCompletion — what is inside the items (B5 Phase 4)', () => 
     // CodeMirror has already inserted `']` when the author typed the quote.
     // Applying `['email']` over the top of it leaves `['email']']`, which does
     // not parse — so `from` is just past the opening quote.
-    const result = source(contextAt("items[0]['ema|']"));
-    expect(result?.from).toBe("items[0]['".length);
+    const result = source(contextAt("items[0]['json']['ema|']"));
+    expect(result?.from).toBe("items[0]['json']['".length);
     expect(result?.options[0]?.label).toBe('email');
     expect(result?.options[0]?.apply).toBeUndefined();
   });
@@ -179,20 +187,28 @@ describe('itemFieldCompletion — what is inside the items (B5 Phase 4)', () => 
     // Inside `['` the text being replaced is a *single* subscript, so offering
     // `customer.city` there would apply a name that reads a field called
     // `customer.city` — which does not exist.
-    const result = source(contextAt(`items[0]["customer"]["|`));
+    const result = source(contextAt(`items[0]["json"]["customer"]["|`));
     expect(result?.options.map((option) => option.label)).toEqual(['city', 'address']);
-    const deeper = source(contextAt(`items[0]["customer"]["address"]["|`));
+    const deeper = source(contextAt(`items[0]["json"]["customer"]["address"]["|`));
     expect(deeper?.options.map((option) => option.label)).toEqual(['zip']);
   });
 
   it('completes in the loop body too, where correct code does its reading', () => {
-    const result = source(contextAt("for item in items:\n    x = item['|"));
-    expect(result?.options.map((option) => option.label)).toEqual(['email', 'customer']);
+    expect(
+      source(contextAt("for item in items:\n    x = item['|"))?.options.map(
+        (option) => option.label,
+      ),
+    ).toEqual(['json']);
+    expect(
+      source(contextAt("for item in items:\n    x = item['json']['|"))?.options.map(
+        (option) => option.label,
+      ),
+    ).toEqual(['email', 'customer']);
   });
 
   it('takes either quote, because both languages take both', () => {
-    expect(source(contextAt('items[0]["|'))?.options).toHaveLength(2);
-    expect(source(contextAt("items[0]['|"))?.options).toHaveLength(2);
+    expect(source(contextAt('items[0]["json"]["|'))?.options).toHaveLength(2);
+    expect(source(contextAt("items[0]['json']['|"))?.options).toHaveLength(2);
   });
 
   it('says nothing where it has nothing to say', () => {
@@ -200,6 +216,7 @@ describe('itemFieldCompletion — what is inside the items (B5 Phase 4)', () => 
     expect(source(contextAt("x = other['|"))).toBeNull();
     expect(source(contextAt('items[0]|'))).toBeNull();
     expect(source(contextAt(`items[0]["nope"]["|`))).toBeNull();
+    expect(source(contextAt(`items[0]["json"]["nope"]["|`))).toBeNull();
     expect(itemFieldCompletion([])(contextAt("items[0]['|"))).toBeNull();
     expect(itemFieldCompletion(undefined)(contextAt("items[0]['|"))).toBeNull();
   });

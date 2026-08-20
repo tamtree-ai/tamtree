@@ -4,7 +4,7 @@
  * The chip exists because of a small, repeated failure: every surface in this
  * product that wants to teach an accessor prints it as prose — a manifest
  * description, a helper line under a field — and prose is read once and then
- * retyped from memory, wrongly. `items[0]["email"]` has four punctuation
+ * retyped from memory, wrongly. `items[0]["json"]["email"]` has four punctuation
  * decisions in it and the author has to get all four right before the step
  * runs at all.
  *

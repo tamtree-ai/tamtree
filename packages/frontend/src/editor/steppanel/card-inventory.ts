@@ -9,8 +9,8 @@
  * setup vs advanced — where being wrong means a field lands in the wrong half
  * and is hard to find.
  *
- * This is a different job. Grouping the Code step's seven params into
- * Code / Inputs / Packages / Limits & access is knowledge about *this*
+ * This is a different job. Grouping the Code step's params into
+ * Code / Packages / Limits & access is knowledge about *this*
  * step that nothing in the manifest carries, and the fallback for a step with
  * no entry is not "sorted badly" but "exactly what it renders today". Two
  * properties keep the earlier argument satisfied:
@@ -41,7 +41,6 @@ import {
 } from 'lucide-react';
 
 import type { ParamField } from '../types';
-import { inputAccessor } from './code-accessors';
 
 /** A data card the panel renders itself, rather than a group of fields. Named
  *  here so the inventory decides the *order* of everything on screen — a card
@@ -64,12 +63,8 @@ export interface CardSpec {
   collapsible?: boolean;
   /** C-B4: collapsible, but **open once it holds something**.
    *
-   *  The distinction Packages and Limits do not want and Inputs does. Packages
-   *  is reference material — you set it once and it is not why you opened the
-   *  step again — so it stays shut whether or not it has entries. Inputs is
-   *  something you *read while writing the code beside it*: shut when the step
-   *  has none (a heading over an empty state, costing one line), open the
-   *  moment there is a name to check your spelling against. */
+   *  Packages and Limits stay shut either way — they are reference material,
+   *  set once, not why you opened the step again. */
   openWhenFilled?: boolean;
 }
 
@@ -81,24 +76,10 @@ export interface CardSpec {
  */
 export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   'tamtree.code': [
-    { title: 'Code', icon: Code2, fields: ['language', 'code'] },
-    {
-      /* **"Inputs", not "Input data".** The Code step had three visible labels
-         with "input" in them — this card, the Input card above it, and the
-         workspace's Input pane — naming three different things: values you
-         configure here, the items arriving from the step before, and a view of
-         those items. The binding is called `inputs`, so the card is too, and
-         the incoming items keep the word "input" for themselves. */
-      title: 'Inputs',
-      icon: SlidersHorizontal,
-      /* The accessor rather than the bare binding name, and spelled by the
-         same function that inserts it: an author who reads `inputs` still has
-         to guess the subscript, and `inputs.name` is the guess they make. */
-      description: `Values your code reads as ${inputAccessor('name')}.`,
-      fields: ['input_data'],
-      collapsible: true,
-      openWhenFilled: true,
-    },
+    /* `input_data` lives on this card, not a sibling Inputs surface. Empty it
+       is added from Insert; when it holds a row the panel renders the editor
+       under the code, like a function signature, rather than a second card. */
+    { title: 'Code', icon: Code2, fields: ['language', 'code', 'input_data'] },
     { title: 'Packages', icon: Package, fields: ['packages'], collapsible: true },
     {
       title: 'Limits & access',
@@ -207,7 +188,7 @@ export function planCards(manifestName: string, fields: ParamField[]): CardPlan 
  * Two facts, because they answer two different questions:
  *
  * - **A count** answers "is there anything in there" — the reason you would
- *   open a Packages or an Inputs card at all.
+ *   open a Packages card at all.
  * - **An attention dot** answers "do I owe this step something", which a count
  *   cannot: a required field left empty reads as `0` exactly like a card you
  *   have not needed yet.

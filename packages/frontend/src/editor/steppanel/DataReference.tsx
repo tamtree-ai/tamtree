@@ -31,11 +31,14 @@
  *
  * ## The one thing this says that the mockup did not
  *
- * The Incoming items group carries the loop form beside the subscript form.
- * `items[0]["email"]` is what you want while writing — the value is on screen
+ * The incoming group carries the loop form beside the subscript form.
+ * `items[0]["json"]["email"]` is what you want while writing — the value is on screen
  * in front of you — and it is wrong for a step that receives fifty items,
  * silently, in a way that looks like success. Offering only the convenient half
  * is how a product teaches a bug.
+ *
+ * Insert is the catalogue. Incoming fields, this-step names and flow variables
+ * live here; they are not restated on cards above the editor.
  */
 
 import { ChevronRight, Database, Inbox, Repeat, SlidersHorizontal } from 'lucide-react';
@@ -58,9 +61,9 @@ export interface DataReferenceProps {
   /** Insert at the caret. The component never formats the text itself — it
    *  picks which accessor function to call and hands the result over. */
   onInsert: (text: string) => void;
-  /** Opens Flow settings, from the Variables empty state. */
+  /** Opens Flow settings, from the Flow empty state. */
   onEditVariables?: () => void;
-  /** Appends an empty Input row, from the Inputs empty state. */
+  /** Appends an empty Input row, from This step → + Add. */
   onAddInput?: () => void;
   /** Fired when the popover first opens — the panel's contract fetch is lazy
    *  (`use-step-contract.ts`), so this is what makes a never-run step's field
@@ -77,12 +80,14 @@ function Group({
   title,
   binding,
   note,
+  action,
   children,
 }: {
   icon: typeof Inbox;
   title: string;
   binding: string;
   note?: ReactNode;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -91,6 +96,7 @@ function Group({
         <Icon className="size-3.5 shrink-0 self-center text-ink-3" aria-hidden />
         <span className="text-xs font-semibold tracking-[.06em] text-ink-3 uppercase">{title}</span>
         <code className="ml-auto font-mono text-xs text-ink-3">{binding}</code>
+        {action}
       </div>
       {note && <p className="px-3 pb-1 text-xs text-ink-3">{note}</p>}
       {children}
@@ -183,23 +189,23 @@ export function DataReference({
       <PopoverTrigger asChild>
         <button
           type="button"
+          aria-label="Insert data your code can read"
           title="Insert data your code can read — or type @ in the editor"
           className={cn(
-            'touch-target rounded-sm p-1 text-ink-3 hover:bg-hover hover:text-ink-2',
-            open && 'text-brand-ink',
+            'touch-target inline-flex items-center rounded-sm px-1.5 py-0.5 text-xs font-semibold',
+            open ? 'bg-brand-soft text-brand-ink' : 'text-ink-3 hover:bg-hover hover:text-ink-2',
             className,
           )}
         >
-          <Database className="size-3.5" aria-hidden />
-          <span className="sr-only">Insert data your code can read</span>
+          Insert
         </button>
       </PopoverTrigger>
       <PopoverContent aria-label="Insert data your code can read" className="max-h-[420px] w-[340px] overflow-y-auto">
         <div className="py-1">
           <Group
             icon={Inbox}
-            title="Incoming items"
-            binding="items"
+            title={data.sourceName ?? 'Incoming items'}
+            binding={itemAccessor('')}
             note={
               data.itemFields.length > 0 && !data.live
                 ? `What ${data.sourceName ?? 'the step before this'} says it sends. Run the flow to see real values.`
@@ -234,22 +240,29 @@ export function DataReference({
             )}
           </Group>
 
-          <Group icon={SlidersHorizontal} title="Inputs" binding="inputs">
+          <Group
+            icon={SlidersHorizontal}
+            title="This step"
+            binding="inputs"
+            action={
+              onAddInput ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    onAddInput();
+                  }}
+                  className="shrink-0 text-xs font-semibold text-brand-ink hover:underline"
+                >
+                  + Add
+                </button>
+              ) : undefined
+            }
+          >
             {data.inputs.length === 0 ? (
               <Empty>
-                No inputs on this step.{' '}
-                {onAddInput && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      onAddInput();
-                    }}
-                    className="font-semibold text-brand-ink underline"
-                  >
-                    Add one in the Inputs card
-                  </button>
-                )}
+                A value this code names — a literal, or an expression that is not on the incoming
+                item.
               </Empty>
             ) : (
               data.inputs.map((name) => (
@@ -264,7 +277,7 @@ export function DataReference({
             )}
           </Group>
 
-          <Group icon={Database} title="Variables" binding="variables">
+          <Group icon={Database} title="Flow" binding="variables">
             {data.variables.length === 0 ? (
               <Empty>
                 This flow has no variables.{' '}

@@ -19,7 +19,7 @@ describe('the bracket form', () => {
   it('survives names an identifier could not', () => {
     expect(variableAccessor('retries')).toBe('variables["retries"]');
     expect(inputAccessor('api key')).toBe('inputs["api key"]');
-    expect(itemAccessor(subscriptPath('email'))).toBe('items[0]["email"]');
+    expect(itemAccessor(subscriptPath('email'))).toBe('items[0]["json"]["email"]');
   });
 
   it('escapes rather than emitting broken source, for all three bindings', () => {
@@ -29,7 +29,9 @@ describe('the bracket form', () => {
       // text through `python3` and `node`; this pins the shape that was verified.
       expect(variableAccessor(name)).toBe(`variables[${JSON.stringify(name)}]`);
       expect(inputAccessor(name)).toBe(`inputs[${JSON.stringify(name)}]`);
-      expect(itemAccessor(subscriptPath(name))).toBe(`items[0][${JSON.stringify(name)}]`);
+      expect(itemAccessor(subscriptPath(name))).toBe(
+        `items[0]["json"][${JSON.stringify(name)}]`,
+      );
     }
     expect(variableAccessor('say "hi"')).toBe('variables["say \\"hi\\""]');
   });
@@ -55,24 +57,26 @@ describe('subscriptPath', () => {
 
 describe('itemAccessor', () => {
   it('takes the index, for a picker that offers a second item', () => {
-    expect(itemAccessor('["sku"]', 2)).toBe('items[2]["sku"]');
+    expect(itemAccessor('["sku"]', 2)).toBe('items[2]["json"]["sku"]');
   });
 });
 
 describe('the loop form', () => {
   it('is the language it will be pasted into', () => {
-    expect(itemLoopSnippet('python', '["email"]')).toBe('for item in items:\n    item["email"]');
+    expect(itemLoopSnippet('python', '["email"]')).toBe(
+      'for item in items:\n    item["json"]["email"]',
+    );
     expect(itemLoopSnippet('javascript', '["email"]')).toBe(
-      'for (const item of items) {\n  item["email"]\n}',
+      'for (const item of items) {\n  item["json"]["email"]\n}',
     );
   });
 
   it('reads the item, not the list — the difference the whole affordance exists for', () => {
-    expect(loopItemAccessor('["email"]')).toBe('item["email"]');
+    expect(loopItemAccessor('["email"]')).toBe('item["json"]["email"]');
   });
 
   it('still scaffolds with no field to read', () => {
-    expect(itemLoopSnippet('python')).toBe('for item in items:\n    item');
+    expect(itemLoopSnippet('python')).toBe('for item in items:\n    item["json"]');
   });
 });
 

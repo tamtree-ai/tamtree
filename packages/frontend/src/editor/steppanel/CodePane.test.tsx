@@ -108,30 +108,27 @@ describe('CodePane — the data picker (B3)', () => {
       <CodePane language="python" value="" onChange={onChange} data={data} {...props} />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Insert data your code can read' }));
-    await screen.findByText('Incoming items');
+    await screen.findByText('Flow');
     return onChange;
   };
 
-  it('names all four bindings above the editor, including the assign form', () => {
+  it('names this-step arguments under the editor, not a bindings line', () => {
     render(<CodePane language="python" value="" onChange={() => {}} data={DATA} />);
-    // The sentence Phase 1 exists for. `items` on both sides of it: the read an
-    // author guesses wrong, and the assign they cannot discover by experiment.
-    expect(screen.getByText('items[0]["field"]')).toBeInTheDocument();
-    expect(screen.getByText('inputs["name"]')).toBeInTheDocument();
-    expect(screen.getByText('variables["name"]')).toBeInTheDocument();
-    expect(screen.getByText('items = [...]')).toBeInTheDocument();
+    expect(screen.getByText('This step')).toBeInTheDocument();
+    expect(screen.getByText('inputs["api key"]')).toBeInTheDocument();
+    expect(screen.queryByText('Your code reads')).not.toBeInTheDocument();
+    expect(screen.queryByText('items = [...]')).not.toBeInTheDocument();
   });
 
   it('offers all three bindings, and inserts code that runs', async () => {
     const onChange = await open(DATA);
-    expect(screen.getByText('Inputs')).toBeInTheDocument();
-    expect(screen.getByText('Variables')).toBeInTheDocument();
+    expect(screen.getByText('Flow')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /^email/ }));
     // The point of the whole batch: what lands is runnable code, not a name the
     // author still has to wrap by hand — and `items`, the binding that had no
     // affordance anywhere in the product before this.
-    expect(onChange).toHaveBeenCalledWith('items[0]["email"]');
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["email"]');
   });
 
   it('inserts the loop form too, in the step’s own language', async () => {
@@ -139,12 +136,12 @@ describe('CodePane — the data picker (B3)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Loop over every item/ }));
     // `items[0]` is right while you are writing and wrong on the second item,
     // silently. Offering only the convenient half is how a product teaches a bug.
-    expect(onChange).toHaveBeenCalledWith('for item in items:\n    item["email"]');
+    expect(onChange).toHaveBeenCalledWith('for item in items:\n    item["json"]["email"]');
   });
 
   it('brackets an input key a property accessor could not carry', async () => {
     const onChange = await open(DATA);
-    fireEvent.click(screen.getByRole('button', { name: /api key/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^api key/ }));
     expect(onChange).toHaveBeenCalledWith('inputs["api key"]');
   });
 
@@ -162,7 +159,7 @@ describe('CodePane — the data picker (B3)', () => {
     // undiscoverable, and the empty state is the only thing that teaches a
     // first-time author it exists at all.
     expect(screen.getByText(/Nothing is wired into this step yet/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add one in the Inputs card' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+ Add' })).toBeInTheDocument();
     // Picking closes the popover, so the two ways out are exercised one per
     // render rather than both from one open.
     fireEvent.click(screen.getByRole('button', { name: 'Add one in Flow settings' }));
@@ -173,7 +170,7 @@ describe('CodePane — the data picker (B3)', () => {
   it('adds an Input row from the empty state, without leaving the editor', async () => {
     const onAddInput = vi.fn();
     await open(EMPTY, { onAddInput });
-    fireEvent.click(screen.getByRole('button', { name: 'Add one in the Inputs card' }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Add' }));
     expect(onAddInput).toHaveBeenCalled();
   });
 
@@ -182,11 +179,11 @@ describe('CodePane — the data picker (B3)', () => {
     expect(screen.getByText(/Webhook says it sends/)).toBeInTheDocument();
   });
 
-  it('has neither picker nor bindings line without a step to describe', () => {
+  it('has neither picker nor argument chips without a step to describe', () => {
     pane();
     expect(
       screen.queryByRole('button', { name: 'Insert data your code can read' }),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText('items = [...]')).not.toBeInTheDocument();
+    expect(screen.queryByText('This step')).not.toBeInTheDocument();
   });
 });

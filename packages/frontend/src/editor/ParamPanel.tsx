@@ -74,6 +74,7 @@ import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
 import { keyValueParam } from './key-value-params';
+import { useCodeData, type CodeDataSources } from './steppanel/code-data';
 import { useStepContracts } from './use-step-contract';
 import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
 import type { NodeRunState } from './run';
@@ -139,6 +140,12 @@ interface FieldControlProps {
   codeLastRun?: string;
   /** C3: `⌘E` — hand the whole editor to this step's code. */
   codeOnOpenWorkspace?: () => void;
+  /** B3: what this step's code can see (`useCodeData`) — the `@` popup's
+   *  completions, the data picker's three groups, and the bindings line above
+   *  the editor. Only the Code node threads this. */
+  codeData?: CodeDataSources;
+  /** B3: appends an empty Input row, from the picker's Inputs empty state. */
+  codeOnAddInput?: () => void;
 }
 
 /** The params that hold a schema (§17.12) and render as the typed-row builder
@@ -254,10 +261,14 @@ function FieldControl(props: FieldControlProps) {
           onRun={props.codeOnRun}
           lastRun={props.codeLastRun}
           onOpenWorkspace={props.codeOnOpenWorkspace}
-          // B2: the same two props the pill menu already gets. The code body
-          // was the one field in the panel that could not insert a reference.
-          variables={props.variables}
+          // B3: what the sandbox can see. The code body was the one field in
+          // the panel that could not insert a reference at all, and the one
+          // binding an author reaches for on every step (`items`) had no
+          // affordance anywhere in the product.
+          data={props.codeData}
           onEditVariables={props.onEditVariables}
+          onAddInput={props.codeOnAddInput}
+          onWantData={props.onWantContracts}
         />
       );
 
@@ -1328,6 +1339,36 @@ export function ParamPanel({
   // unconditional. Inert for every node but the Code node — it only calls the
   // endpoint when `run` fires.
   const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {});
+
+  /* B3 — what this step's code can see, as one answer for three consumers: the
+     `@` popup, the editor's data picker, and the workspace's panes. Computed
+     here rather than inside each surface for the reason `useStepInput` was
+     extracted in the first place — two components asking "what arrives here"
+     two ways are two answers, disagreeing exactly when it matters.
+
+     Declared before the early return so hook order stays unconditional, and
+     inert for every node but the Code node: `useStepInput`'s query is the one
+     the Input card already issues, and the rest is memoized arithmetic over
+     props the panel is holding anyway. */
+  const codeData = useCodeData({
+    upstreamSteps,
+    runId,
+    pinnedData,
+    // The nearest ancestor's contract — the same step `useStepInput` reads
+    // items from, so the declared shape and the observed one describe the one
+    // thing that actually arrives. Lazy: `undefined` until the picker asks.
+    contract: contracts[upstreamSteps[0]?.id ?? ''],
+    inputData: instance?.params?.input_data,
+    variables,
+  });
+  /* Appends an empty Input row, from the data picker's empty state. It writes
+     through the ordinary param `onChange`, so it is one undo entry and the
+     Inputs card re-renders with the row in it — the author lands on a control
+     they can see, rather than being told where to go and left to find it. */
+  const addInputRow = useCallback(() => {
+    const rows = instance?.params?.input_data;
+    onChange('input_data', [...(Array.isArray(rows) ? rows : []), { key: '', value: '' }]);
+  }, [instance?.params?.input_data, onChange]);
   // T3.10's AI half, same shape and same reason: inert until `infer` fires.
   const schemaInfer = useSchemaInfer(flowId, instance?.id ?? '', instance?.params ?? {});
   // CN7 codegen. Apply writes through the ordinary param `onChange`, so an
@@ -1602,6 +1643,8 @@ export function ParamPanel({
                 }
                 codeLastRun={isCodeNode ? codeRunSummary(codeRun) : undefined}
                 codeOnOpenWorkspace={isCodeNode ? () => setWorkspaceOpen(true) : undefined}
+                codeData={isCodeNode ? codeData : undefined}
+                codeOnAddInput={isCodeNode ? addInputRow : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -1927,8 +1970,10 @@ export function ParamPanel({
           upstreamSteps={upstreamSteps}
           runId={runId}
           pinnedData={pinnedData}
-          variables={variables}
+          data={codeData}
           onEditVariables={onEditVariables}
+          onAddInput={addInputRow}
+          onWantData={() => setWantsContracts(true)}
           onClose={() => setWorkspaceOpen(false)}
           host={overlayHost}
         />

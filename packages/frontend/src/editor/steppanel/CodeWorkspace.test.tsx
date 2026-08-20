@@ -105,7 +105,7 @@ describe('CodeWorkspace', () => {
   it('runs the same run the panel does, and refuses when there is no flow yet', () => {
     const run = vi.fn();
     const { rerender } = workspace({ codeRun: runState({ run }) });
-    fireEvent.click(screen.getByRole('button', { name: /Run step/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Run code/ }));
     expect(run).toHaveBeenCalled();
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -122,7 +122,7 @@ describe('CodeWorkspace', () => {
         />
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('button', { name: /Run step/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Run code/ })).toBeDisabled();
   });
 
   it('closes from its own control as well as from Esc', () => {

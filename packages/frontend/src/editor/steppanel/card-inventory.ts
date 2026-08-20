@@ -10,7 +10,7 @@
  * and is hard to find.
  *
  * This is a different job. Grouping the Code step's seven params into
- * Code / Input data / Packages / Limits & access is knowledge about *this*
+ * Code / Inputs / Packages / Limits & access is knowledge about *this*
  * step that nothing in the manifest carries, and the fallback for a step with
  * no entry is not "sorted badly" but "exactly what it renders today". Two
  * properties keep the earlier argument satisfied:
@@ -41,6 +41,7 @@ import {
 } from 'lucide-react';
 
 import type { ParamField } from '../types';
+import { inputAccessor } from './code-accessors';
 
 /** A data card the panel renders itself, rather than a group of fields. Named
  *  here so the inventory decides the *order* of everything on screen — a card
@@ -73,9 +74,18 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   'tamtree.code': [
     { title: 'Code', icon: Code2, fields: ['language', 'code'] },
     {
-      title: 'Input data',
-      icon: Inbox,
-      description: 'Values your code reads as `inputs`.',
+      /* **"Inputs", not "Input data".** The Code step had three visible labels
+         with "input" in them — this card, the Input card above it, and the
+         workspace's Input pane — naming three different things: values you
+         configure here, the items arriving from the step before, and a view of
+         those items. The binding is called `inputs`, so the card is too, and
+         the incoming items keep the word "input" for themselves. */
+      title: 'Inputs',
+      icon: SlidersHorizontal,
+      /* The accessor rather than the bare binding name, and spelled by the
+         same function that inserts it: an author who reads `inputs` still has
+         to guess the subscript, and `inputs.name` is the guess they make. */
+      description: `Values your code reads as ${inputAccessor('name')}.`,
       fields: ['input_data'],
     },
     { title: 'Packages', icon: Package, fields: ['packages'], collapsible: true },

@@ -257,6 +257,29 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
   });
 
+  it('mounts the bindings line and the data picker on the Code node (B3)', () => {
+    panel([FIELDS.code], { input_data: [{ key: 'api key', value: '1' }] }, [], {
+      name: 'tamtree.code',
+    });
+    // The snapshot above pins the *negative* — a `code` param on a node that is
+    // not the Code node has no sandbox to describe and gets neither. This is
+    // the positive, and it is the one that would break silently: the picker and
+    // the line hang off `codeData`, which only the Code node threads.
+    expect(
+      screen.getByRole('button', { name: 'Insert data your code can read' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('items = [...]')).toBeInTheDocument();
+  });
+
+  it('adds an Input row from the picker’s empty state (B3)', async () => {
+    const { onChange } = panel([FIELDS.code], {}, [], { name: 'tamtree.code' });
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data your code can read' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add one in the Inputs card' }));
+    // It writes through the ordinary param `onChange`, so it is one undo entry
+    // and the author lands on a control they can see rather than a direction.
+    expect(onChange).toHaveBeenLastCalledWith('input_data', [{ key: '', value: '' }]);
+  });
+
   it('flags duplicate Input Data names (CN2)', () => {
     panel(
       [inputDataField],

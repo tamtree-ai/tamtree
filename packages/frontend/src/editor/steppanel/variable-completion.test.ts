@@ -2,7 +2,7 @@ import { EditorState } from '@codemirror/state';
 import { CompletionContext } from '@codemirror/autocomplete';
 import { describe, expect, it } from 'vitest';
 
-import { variableAccessor, variableCompletion } from './variable-completion';
+import { codeCompletion, variableAccessor, variableCompletion } from './variable-completion';
 import type { VariableSpec } from '../types';
 
 const VARS: VariableSpec[] = [
@@ -80,5 +80,63 @@ describe('variableCompletion', () => {
     // Declared with no default: the row says so rather than omitting the line,
     // because "unset" and "undeclared" are different facts.
     expect(lastSeen?.info).toBe('No starting value — this reads as null until something sets it.');
+  });
+});
+
+describe('codeCompletion — all three bindings (B3)', () => {
+  const source = codeCompletion({
+    variables: VARS,
+    inputs: ['api key'],
+    itemFields: [{ path: 'email', chain: '["email"]', type: 'string', sample: 'ada@example.com' }],
+  });
+
+  it('offers the incoming items first, because that is the read on every step', () => {
+    const result = source(contextAt('total = @|'));
+    expect(result?.options.map((option) => option.label)).toEqual([
+      'email',
+      'api key',
+      'retries',
+      'last_seen',
+    ]);
+  });
+
+  it('applies each binding’s own accessor, from the one speller', () => {
+    const applied = source(contextAt('@x = @|'))!.options.map((option) => option.apply);
+    expect(applied).toEqual([
+      'items[0]["email"]',
+      'inputs["api key"]',
+      'variables["retries"]',
+      'variables["last_seen"]',
+    ]);
+  });
+
+  it('sections them, because the three have different lifetimes', () => {
+    const sections = source(contextAt('@x = @|'))!.options.map(
+      (option) => (option.section as { name: string } | undefined)?.name,
+    );
+    // A reader who cannot see which is which reaches for a variable where they
+    // meant a field, and gets a value that was correct on the *last* run.
+    expect(sections).toEqual(['Incoming items', 'Inputs', 'Variables', 'Variables']);
+  });
+
+  it('still declines in decorator position, with two more groups behind it', () => {
+    // The rule B2 made load-bearing does not get to weaken because the popup
+    // grew: `@` at the start of a line is still Python.
+    expect(source(contextAt('@|'))).toBeNull();
+    expect(source(contextAt('class A:\n    @|'))).toBeNull();
+  });
+
+  it('says nothing when all three are empty, rather than an empty popup', () => {
+    expect(codeCompletion({})(contextAt('total = @|'))).toBeNull();
+    expect(
+      codeCompletion({ variables: [], inputs: [], itemFields: [] })(contextAt('total = @|')),
+    ).toBeNull();
+  });
+
+  it('offers the one group it has, which is the state a half-built flow is in', () => {
+    const itemsOnly = codeCompletion({
+      itemFields: [{ path: 'sku', chain: '["sku"]' }],
+    });
+    expect(itemsOnly(contextAt('total = @|'))?.options).toHaveLength(1);
   });
 });

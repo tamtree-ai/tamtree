@@ -1,11 +1,11 @@
 """In-editor Run Code helpers (CN3 / T1.4).
 
 The shared, side-effect-free plumbing behind the studio `test-code` endpoint:
-request/response shapes, log and error sanitization (MC-8), and Input Data
+request/response shapes, log and error sanitization (MC-8), and Inputs
 resolution. Credential material is **structurally** out of reach here (MC-3 /
 ST-3): the Code node has no `credential` param, and the `{{ }}` scope built
 below exposes only `$json` / `$node` — there is no credentials accessor to
-resolve, so an Input Data expression can never surface a secret.
+resolve, so an Inputs expression can never surface a secret.
 
 Keeping this out of `studio.py` lets the security tests exercise the sanitizers
 and the resolver directly, not only through the HTTP endpoint.
@@ -155,7 +155,7 @@ def resolve_inputs(
     node_items: dict[str, list[Item]],
     variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Resolve Input Data `{{ }}` values against the editor's sample scope and
+    """Resolve Inputs `{{ }}` values against the editor's sample scope and
     flatten them to the `inputs` dict the code sees — the same resolution and
     the same `build_inputs` validation a real run applies (`ctx.param`). Raises
     ValueError with a plain-language message on a bad expression or row.
@@ -168,7 +168,7 @@ def resolve_inputs(
     try:
         resolved = resolve(input_data, scope)
     except ExpressionError as error:
-        raise ValueError(f"couldn't read your Input Data: {error}") from error
+        raise ValueError(f"couldn't read your Inputs: {error}") from error
     # Call-time import (server → nodes is allowed by the layer contract; the
     # runtime image always ships tamtree-nodes — knowledge_ingest precedent).
     from tamtree_nodes.code import build_inputs

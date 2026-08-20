@@ -38,9 +38,10 @@ import { clearCodeSplit, readCodeSplit, useLayoutReset, writeCodeSplit } from '.
 import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../InsertDataMenu';
-import type { PinnedData, PinnedItem, VariableSpec } from '../types';
-import { VariablePicker } from './VariablePicker';
-import { variableAccessor } from './variable-completion';
+import type { PinnedData, PinnedItem } from '../types';
+import { CodeBindings } from './CodeBindings';
+import { DataReference } from './DataReference';
+import type { CodeDataSources } from './code-data';
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
 import { caretLabel } from './CodePane';
@@ -129,11 +130,14 @@ export interface CodeWorkspaceProps {
   upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData?: PinnedData;
-  /** B2: the flow's variables. Threaded here as well as into `CodePane` so ⌘E
-   *  is not the surface where the feature quietly disappears — the workspace
-   *  exists for the long editing session, which is exactly when you need it. */
-  variables?: readonly VariableSpec[];
+  /** What this step's code can see. Threaded here as well as into `CodePane`
+   *  so ⌘E is not the surface where the feature quietly disappears — the
+   *  workspace exists for the long editing session, which is exactly when you
+   *  need it. */
+  data?: CodeDataSources;
   onEditVariables?: () => void;
+  onAddInput?: () => void;
+  onWantData?: () => void;
   onClose: () => void;
   /** Where to mount. The editor grid, in the product. */
   host?: HTMLElement | null;
@@ -175,8 +179,10 @@ export function CodeWorkspace({
   upstreamSteps,
   runId,
   pinnedData,
-  variables,
+  data,
   onEditVariables,
+  onAddInput,
+  onWantData,
   onClose,
   host,
 }: CodeWorkspaceProps) {
@@ -184,6 +190,7 @@ export function CodeWorkspace({
   const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
   const input = useStepInput({ upstreamSteps, runId, pinnedData });
   const editor = useRef<CodeEditorHandle | null>(null);
+  const insert = (text: string) => editor.current?.insertAtCursor(text);
   // Which pane the reader picked; until they pick one the run decides, so the
   // pane worth looking at is in front after every run — a failure opens on
   // Logs, where the traceback is, and a success on Output.
@@ -218,7 +225,14 @@ export function CodeWorkspace({
           className="flex items-center gap-1.5 rounded-btn bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
         >
           <Play className="size-3.5" aria-hidden />
-          {codeRun.running ? 'Running…' : 'Run step'}
+          {/* **"Run code", not "Run step".** This button and the panel's are
+              the same `codeRun.run` — literally the same `useCodeRun`
+              instance, threaded from `ParamPanel` so they cannot diverge — and
+              they were shipping under two names. Worse, the other name is
+              taken: "Run from here" in the panel footer is a real partial run
+              through the engine, with a run id and a drawer to read. One
+              sandbox probe, one word for it; the real run keeps its own. */}
+          {codeRun.running ? 'Running…' : 'Run code'}
         </button>
         <button
           type="button"
@@ -240,6 +254,7 @@ export function CodeWorkspace({
           style={{ width: `${pct}%` }}
           onBlur={onCommit}
         >
+          {data && <CodeBindings onInsert={insert} />}
           <CodeEditor
             className="min-h-0 flex-1"
             language={language}
@@ -248,17 +263,22 @@ export function CodeWorkspace({
             onRun={codeRun.run}
             readOnly={readOnly}
             onCaret={setCaret}
-            variables={variables}
+            completion={data}
             handleRef={editor}
           />
           <span className="flex shrink-0 items-center gap-1 px-0.5 text-xs text-ink-3">
             <span className="font-mono tabular-nums">{caretLabel(caret)}</span>
-            <VariablePicker
-              className="ml-auto"
-              variables={variables}
-              onEditVariables={onEditVariables}
-              onPick={(name) => editor.current?.insertAtCursor(variableAccessor(name))}
-            />
+            {data && (
+              <DataReference
+                className="ml-auto"
+                language={language}
+                data={data}
+                onInsert={insert}
+                onEditVariables={onEditVariables}
+                onAddInput={onAddInput}
+                onWantData={onWantData}
+              />
+            )}
           </span>
         </div>
 

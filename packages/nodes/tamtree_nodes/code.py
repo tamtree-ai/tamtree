@@ -835,7 +835,7 @@ class CodeNode:
         display_name="Code",
         description=(
             "Runs your Python code in a sandbox. Your code sees `items` (the "
-            "incoming items), `inputs` (your Input Data values) and `variables` "
+            "incoming items), `inputs` (your Inputs values) and `variables` "
             "(the flow's variables, read-only). Set `items` to what the next "
             "step should receive."
         ),
@@ -852,13 +852,19 @@ class CodeNode:
                 ],
             },
             {
+                # Labelled "Inputs", matching the binding it becomes. "Input
+                # Data" collided with the *incoming* items — the editor had
+                # three labels containing "input" for three different things —
+                # and the binding's own name is the one word that cannot be
+                # ambiguous here.
                 "name": "input_data",
-                "label": "Input Data",
+                "label": "Inputs",
                 "type": "collection",
                 "default": [],
                 "description": (
-                    "Named values your code reads as `inputs`. Each value can be a "
-                    "literal or a {{ }} expression pulling from an earlier step."
+                    "Named values your code reads as `inputs['name']`. Each value "
+                    "can be a literal or a {{ }} expression pulling from an "
+                    "earlier step."
                 ),
             },
             {

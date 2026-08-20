@@ -2163,7 +2163,7 @@ async def test_code(
             "code": body.code,
             "items": sample_items,
             "inputs": inputs,
-            # The same `variables` the Input Data rows above resolved against,
+            # The same `variables` the Inputs rows above resolved against,
             # so `variables['x']` in the code and `{{ $vars['x'] }}` in a row
             # cannot answer differently in the one surface built to compare
             # them. `_code_run_scope` already computed it from the flow's
@@ -2224,7 +2224,7 @@ async def _check_code_gen_rate(request: Request, workspace_id: str) -> None:
 async def _code_node_context(
     deps: V1Deps, workspace_id: str, flow_id: str, node_id: str
 ) -> tuple[list[str], list[str]]:
-    """The node's Input Data row **names** and its declared package names, read
+    """The node's Inputs row **names** and its declared package names, read
     from the draft. Names only — a row's value can hold live customer data
     pulled through `{{ }}`, and the author does not expect the editor to
     forward it to a model provider."""

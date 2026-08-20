@@ -11,6 +11,11 @@ import {
   rowItemLabel,
   runDurationLabel,
   statusWord,
+  variableRows,
+  variableValueText,
+  changedCount,
+  DETAIL_VIEW_LABEL,
+  VARIABLE_TRUNCATED,
   type DetailContext,
 } from './run-detail';
 import type { RunNode, Siblings } from './run-tree';
@@ -319,5 +324,93 @@ describe('consequenceCaption — \u00a75', () => {
     expect(consequenceCaption(two, FINISHED, { list: [pass, two], index: 1, parent: loop })).toBe(
       'This was the last pass inside \u201cbatch\u201d.',
     );
+  });
+});
+
+describe('variableRows', () => {
+  it('keeps “never captured” and “no variables” apart', () => {
+    // The whole reason the wire keeps `null` and `{}` distinct: a pre-P4a run
+    // has nothing to say, and a flow with no variables has said it.
+    expect(variableRows(node())).toBeNull();
+    expect(variableRows(node({ variables: {} }))).toEqual([]);
+  });
+
+  it('marks only what this step changed', () => {
+    const rows = variableRows(
+      node({
+        variables: { retries: 3, cursor: 'abc', total: 10 },
+        variablesBefore: { retries: 2, cursor: 'abc', total: 10 },
+      }),
+    );
+    expect(rows?.map((row) => [row.name, row.changed])).toEqual([
+      ['retries', true],
+      ['cursor', false],
+      ['total', false],
+    ]);
+    expect(changedCount(rows ?? [])).toBe(1);
+  });
+
+  it('marks nothing on the first row of a run', () => {
+    // No previous snapshot means nothing has changed *yet* — marking every
+    // variable would make the pill mean "this is a variable".
+    const rows = variableRows(node({ variables: { retries: 0 } }));
+    expect(rows?.[0].changed).toBe(false);
+  });
+
+  it('compares by value, not by identity', () => {
+    const rows = variableRows(
+      node({
+        variables: { seen: { ids: [1, 2] }, batch: { ids: [1] } },
+        variablesBefore: { seen: { ids: [1, 2] }, batch: { ids: [1, 2] } },
+      }),
+    );
+    expect(rows?.map((row) => row.changed)).toEqual([false, true]);
+  });
+
+  it('counts a variable the previous snapshot did not have as changed', () => {
+    const rows = variableRows(
+      node({ variables: { retries: 1 }, variablesBefore: {} }),
+    );
+    expect(rows?.[0].changed).toBe(true);
+  });
+
+  it('reads unset, truncated and set as three different states', () => {
+    const rows = variableRows(
+      node({ variables: { unset: null, huge: VARIABLE_TRUNCATED, name: 'ada' } }),
+    );
+    expect(rows?.map((row) => row.state)).toEqual(['unset', 'truncated', 'value']);
+  });
+
+  it('keeps the flow’s own declaration order', () => {
+    const rows = variableRows(node({ variables: { zeta: 1, alpha: 2 } }));
+    // Not sorted: the settings screen lists them in this order, and a reader
+    // looking for `zeta` should find it where they put it.
+    expect(rows?.map((row) => row.name)).toEqual(['zeta', 'alpha']);
+  });
+});
+
+describe('variableValueText', () => {
+  it('prints a string as itself and everything else as its JSON', () => {
+    expect(variableValueText('ada')).toBe('ada');
+    expect(variableValueText(3)).toBe('3');
+    expect(variableValueText(true)).toBe('true');
+    expect(variableValueText({ a: 1 })).toBe('{\n  "a": 1\n}');
+  });
+
+  it('does not throw on a value no encoder will take', () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    expect(() => variableValueText(cyclic)).not.toThrow();
+  });
+});
+
+describe('the pane’s vocabulary', () => {
+  it('names the fourth view Values, and keeps the other three where they were', () => {
+    expect(DETAIL_VIEW_LABEL).toEqual({
+      output: 'Output',
+      input: 'Input',
+      logs: 'Logs',
+      values: 'Values',
+    });
   });
 });

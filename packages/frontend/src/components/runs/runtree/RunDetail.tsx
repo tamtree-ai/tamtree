@@ -10,11 +10,18 @@
  * some, an error block for one that failed, a line of prose for one that was
  * skipped and has nothing to show but a reason.
  *
- * Three views, and the vocabulary is fixed: **Output, Input, Logs.** Never
- * *Rows*, and never *Table* as a name for the data — a table is one way of
- * drawing items, and naming the data after its rendering is how a product ends
- * up with "the table" and "the JSON" as if they were different answers. Output
- * is always the default and always what a newly-clicked row shows.
+ * Four views, and the vocabulary is fixed: **Output, Input, Logs, Values.**
+ * Never *Rows*, and never *Table* as a name for the data — a table is one way
+ * of drawing items, and naming the data after its rendering is how a product
+ * ends up with "the table" and "the JSON" as if they were different answers.
+ * Output is always the default and always what a newly-clicked row shows.
+ *
+ * **Values** (P4b) is the odd one and last for that reason: the other three
+ * are about this step's own data, and Values is about the run's — `$vars` as
+ * of the end of the row you are on, with a marker on whatever this step
+ * changed. That marker is the feature: it turns the tree into a trace of who
+ * wrote what, so selecting a loop's last pass answers *why did it stop*
+ * without reading any step's output at all.
  *
  * The items are `ItemRecords`, the renderer the node panel's output card used
  * before that card was removed and this pane became the one place a step's
@@ -63,15 +70,18 @@ import {
   detailSentence,
   inputSourceLabel,
   inputSources,
+  changedCount,
   consequenceCaption,
   isWaitingRow,
   itemCount,
   logLines,
   statusWord,
+  variableRows,
   type DetailContext,
   type DetailView,
   type ItemShape,
   type RunOverallStatus,
+  type VariableRow,
 } from './run-detail';
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../../lib/flows';
 import { nodeName, parsePath, siblingsOf, type RunNode, type Siblings } from './run-tree';
@@ -195,7 +205,10 @@ export function RunDetail({
       Boolean(outputPath) &&
       !isRoot &&
       !neverRan &&
-      view !== 'logs' &&
+      /* Only the two views that draw items. Logs is derived from the row, and
+         Values from the row's snapshot — neither has anything to fetch, and a
+         request fired for them is a 404 the reader reads as a broken pane. */
+      (view === 'output' || view === 'input') &&
       // Nothing was written for a step that never produced anything, and asking
       // yields a 404 that reads to the user as a failure of the drawer.
       (node.status === 'succeeded' || node.status === 'failed' || node.status === 'running'),
@@ -219,7 +232,11 @@ export function RunDetail({
   const showsItems =
     !isRoot &&
     !neverRan &&
-    view !== 'logs' &&
+    /* P4b: **not widened to Values.** A variables snapshot is not a list of
+       items, and `Readable | JSON` is a choice about how to read one — pairing
+       it with a view it does not describe is how one control comes to mean two
+       things. The Values view prints each value as itself instead. */
+    (view === 'output' || view === 'input') &&
     !output.isLoading &&
     !output.isError &&
     (view === 'input'
@@ -282,7 +299,7 @@ export function RunDetail({
           )}
           {!isRoot && !neverRan && (
           <div className="flex shrink-0 items-center gap-1" role="group" aria-label="View">
-            {(['output', 'input', 'logs'] as DetailView[]).map((candidate) => (
+            {(['output', 'input', 'logs', 'values'] as DetailView[]).map((candidate) => (
               <PaneTab
                 key={candidate}
                 active={view === candidate}
@@ -300,10 +317,17 @@ export function RunDetail({
         <InsideStrip node={node} onOpenSubflow={onOpenSubflow} />
 
         {isRoot ? (
-          <p className="text-sm text-ink-3">
-            Pick any row in the tree — including steps inside sub-flows and loop iterations — to
-            see what it received and produced.
-          </p>
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-ink-3">
+              Pick any row in the tree — including steps inside sub-flows and loop iterations — to
+              see what it received and produced.
+            </p>
+            {/* P4c: where the run's variables ended up. On the run's own row
+                rather than above the tabs, because it is a run-level fact and
+                this is the run's row — the surface `main` built while the old
+                plan was still proposing new chrome for it. */}
+            <RunValues node={node} context={context} />
+          </div>
         ) : neverRan ? (
           <p className="text-sm text-ink-3">
             This step never ran, so there is nothing it received or produced. Its tile on the
@@ -311,6 +335,8 @@ export function RunDetail({
           </p>
         ) : view === 'logs' ? (
           <Logs node={node} context={context} />
+        ) : view === 'values' ? (
+          <Values node={node} />
         ) : view === 'input' ? (
           <Input
             node={node}
@@ -774,6 +800,136 @@ function Input({
         <Items items={items} shape={shape} label={`what ${node.label} received`} />
       )}
     </div>
+  );
+}
+
+/**
+ * P4b — the **Values** view: the run's `$vars` as of the end of this step.
+ *
+ * A snapshot rather than a diff, because the question a reader brings to a
+ * step is "what was true here", and a list of changes makes them reconstruct
+ * that from every row above. The diff is not lost, it is *marked*: the
+ * variables this step wrote carry a **changed** pill, which is the half that
+ * turns the tree into a trace of who wrote what.
+ *
+ * The three states a value can be in are three different facts and are drawn
+ * as three different things — a value, a variable nothing has set yet, and one
+ * that had a value too large to keep. Collapsing the last two into a shared
+ * "—" would tell a reader their 4 MB document was never written.
+ */
+function Values({ node }: { node: RunNode }) {
+  const rows = variableRows(node);
+
+  if (rows === null) {
+    /* Never captured, which is not "no variables". Either the row is still in
+       its opening `running` write, or the run predates P4a — and an old run
+       cannot be made to remember something nothing recorded. */
+    return (
+      <p className="text-sm text-ink-3">
+        {node.status === 'running'
+          ? 'This step hasn’t reported its variables yet.'
+          : 'No variables were recorded for this step. Runs from before this was kept don’t have them.'}
+      </p>
+    );
+  }
+
+  if (rows.length === 0) {
+    return (
+      <p className="text-sm text-ink-3">
+        This workflow doesn’t use any variables. You can add them in Flow settings.
+      </p>
+    );
+  }
+
+  const changed = changedCount(rows);
+  return (
+    <div className="flex flex-col gap-2">
+      {/* The lead line is the pane's own rule applied one level down: say the
+          thing, then show the data. "changed nothing" is worth saying out
+          loud — it is the answer to "was it this step?" and a reader should
+          not have to scan twenty rows for the absence of a pill. */}
+      <p className="text-sm text-ink-2">
+        {changed === 0
+          ? `${nodeName(node)} changed none of them.`
+          : `${nodeName(node)} changed ${changed} of ${rows.length}.`}
+      </p>
+      <VariableList rows={rows} label={`variables after ${nodeName(node)}`} />
+    </div>
+  );
+}
+
+/**
+ * P4c — the run root's own answer: **where its variables ended up.**
+ *
+ * The last snapshot any step recorded is the run's final state, and it belongs
+ * on the run's row rather than above the tab bar: the tabs are step-level, this
+ * is not, and `main` had already built the surface the old plan wanted to add
+ * chrome for.
+ *
+ * No **changed** markers here, and that is not an omission — a final state has
+ * no step after it to have differed from, and every row would carry a pill
+ * that meant nothing.
+ *
+ * Draws only when there is something to say. A run that recorded no snapshot
+ * and a flow that declares no variables both add a line of prose about absence
+ * to a pane whose job at this moment is to point at the tree; the per-step
+ * view is where those two facts have somewhere to land.
+ */
+function RunValues({ node, context }: { node: RunNode; context: DetailContext }) {
+  const rows = variableRows(node);
+  if (rows === null || rows.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-1.5 border-t border-line pt-3">
+      <p className="text-sm font-semibold text-ink-2">
+        {context.runFinished ? 'Where its variables ended up' : 'Its variables so far'}
+      </p>
+      <VariableList rows={rows} label="the run’s variables" />
+    </div>
+  );
+}
+
+/** One snapshot, drawn. Shared by the step view and the run root so the two
+ *  cannot drift into two ways of printing the same thing. */
+function VariableList({ rows, label }: { rows: readonly VariableRow[]; label: string }) {
+  /* A named region, the same way `ItemRecords` names each item: an `aria-label`
+     on a bare `dl` names nothing, because a description list carries no role
+     for a name to attach to. The `dl` inside is still the right element for
+     name/value pairs — this only gives the group something to be called. */
+  return (
+    <section aria-label={label}>
+      <dl className="flex flex-col gap-1.5">
+        {rows.map((row) => (
+          <div
+            key={row.name}
+            className="flex flex-col gap-0.5 rounded-btn border border-line bg-surface px-2.5 py-1.5"
+          >
+            <dt className="flex items-center gap-1.5">
+              <span className="truncate font-mono text-xs font-semibold text-ink">{row.name}</span>
+              {row.changed && (
+                <span className="shrink-0 rounded-full bg-brand-soft-2 px-1.5 py-0.5 text-xs font-semibold text-brand-ink">
+                  changed
+                </span>
+              )}
+            </dt>
+            <dd className="min-w-0">
+              {row.state === 'value' ? (
+                /* Text, never HTML — run data is hostile input, the rule
+                   `InsertDataMenu.tsx` states and this view inherits. React's
+                   own escaping is what enforces it; the `pre` is only so an
+                   object keeps its shape. */
+                <pre className="overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-2">
+                  {row.text}
+                </pre>
+              ) : (
+                <p className="text-xs text-ink-3">
+                  {row.state === 'unset' ? '\u2014' : 'too big to keep — the value isn’t stored'}
+                </p>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 

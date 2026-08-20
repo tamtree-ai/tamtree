@@ -126,6 +126,30 @@ export interface RunNode {
    *  is the one thing the row already prints. */
   startedAt?: string;
   finishedAt?: string;
+  /**
+   * P4a's `$vars` snapshot — the run's variables as of the end of this row.
+   * Absent means *never captured* (a pre-P4a run, or a row still in its
+   * opening `running` write); `{}` means the flow declares none. The Values
+   * view says those two things differently, so the distinction survives the
+   * build.
+   *
+   * On the **run root** this is the last snapshot the run recorded — where its
+   * variables ended up — which is the one fact about a run that belongs on the
+   * run's own row rather than on any step of it (P4c).
+   */
+  variables?: Record<string, unknown>;
+  /**
+   * The snapshot the step *before* this one recorded, for the Values view's
+   * **changed** marker. Absent on the first captured row of a run, where there
+   * is nothing to have changed from — and absence is why that row marks
+   * nothing rather than marking everything.
+   *
+   * Kept as the whole previous snapshot rather than a precomputed set of
+   * changed names because the comparison is the pane's, not the tree's: it is
+   * a rendering decision (what counts as different) and it belongs beside the
+   * rendering.
+   */
+  variablesBefore?: Record<string, unknown>;
   children?: RunNode[];
 }
 
@@ -309,10 +333,30 @@ export function buildRunTree(
     status: 'idle',
   });
 
+  /* P4b: what `$vars` looked like one step earlier, keyed by the row it is the
+     predecessor of. Execution order is the row order this list already arrives
+     in (`step_index`), so the walk is a single pass with one carried value —
+     and only a row that *captured* a snapshot advances it, so a pre-P4a row or
+     one still in its opening `running` write neither claims a predecessor nor
+     hides the real one from the row after it. */
+  const previousVariables = new Map<string, Record<string, unknown>>();
+  let carried: Record<string, unknown> | undefined;
+  for (const step of steps) {
+    if (step.node_id === null || step.variables === null) continue;
+    if (carried !== undefined) previousVariables.set(step.node_id, carried);
+    carried = step.variables;
+  }
+
   for (const step of steps) {
     if (step.node_id === null) continue; // a row with no coordinates cannot be placed
-    placeStep(root, step, canvasNodes, options.describe);
+    placeStep(root, step, canvasNodes, options.describe, previousVariables);
   }
+
+  /* P4c: the run's own row carries where its variables ended up. The last
+     snapshot any step recorded *is* the run's final state — nothing runs after
+     the last step — and it is a run-level fact, which is why it goes here and
+     not onto whichever step happened to be last. */
+  if (carried !== undefined) root.node.variables = carried;
 
   return finalize(root).node;
 }
@@ -365,6 +409,7 @@ function placeStep(
   step: StepOut,
   canvasNodes: ReadonlySet<string>,
   describe?: DescribeStep,
+  previousVariables?: ReadonlyMap<string, Record<string, unknown>>,
 ): void {
   const segments = parsePath(step.node_id as string);
   let parent = root;
@@ -425,7 +470,7 @@ function placeStep(
       prefix = `${selfKey}${RUN_STEP_PATH_SEP}`;
     }
 
-    if (last) fillFromStep(parent.node, step, describe);
+    if (last) fillFromStep(parent.node, step, describe, previousVariables);
   });
 }
 
@@ -467,7 +512,12 @@ function ensureChild(
 /** Copy a row's own measurements onto its node. Only the fields the row
  *  actually carries — an absent count stays absent, so the rollup below can
  *  still tell "unmeasured" from "zero". */
-function fillFromStep(node: RunNode, step: StepOut, describe?: DescribeStep): void {
+function fillFromStep(
+  node: RunNode,
+  step: StepOut,
+  describe?: DescribeStep,
+  previousVariables?: ReadonlyMap<string, Record<string, unknown>>,
+): void {
   node.status = toRunStatus(step.status);
   /* Named from the row that ran, not from the path: only a row carries a
      `node_type`, which is the key the manifest is found by. That is also why a
@@ -486,6 +536,14 @@ function fillFromStep(node: RunNode, step: StepOut, describe?: DescribeStep): vo
   if (step.output_ref !== null) node.outputRef = step.output_ref;
   if (step.started_at !== null) node.startedAt = step.started_at;
   if (step.finished_at !== null) node.finishedAt = step.finished_at;
+  /* Absent stays absent, like the counts above: `null` is *never captured* and
+     `{}` is a flow with no variables, and the Values view has a different
+     sentence for each. */
+  if (step.variables !== null) {
+    node.variables = step.variables;
+    const before = previousVariables?.get(step.node_id as string);
+    if (before !== undefined) node.variablesBefore = before;
+  }
 }
 
 /**

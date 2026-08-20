@@ -56,6 +56,7 @@ import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { isFieldVisible } from '../components/fields/paramFields';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
+import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { Button, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
@@ -73,6 +74,7 @@ import {
   type TriggerHealth,
 } from '../lib/flows';
 import { pendingApproval } from '../lib/run-approval';
+import { parseRunFailure } from '../lib/run-errors';
 import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './InsertDataMenu';
@@ -2107,6 +2109,20 @@ function FlowCanvasInner({
     [pinnedRun.data, runEvents.data],
   );
 
+  /* Bucket 4 — the run-level verdict, off the record the drawer already holds.
+     No new fetch: `pinnedRun` is the same `['run', id]` query `/runs/:id` uses,
+     and `error` / `error_details` are fields it has always returned and this
+     surface has never read.
+
+     Gated on `failed` exactly as the page gates it: a *cancelled* run puts its
+     reason in the same `error` column, and a cancel is a decision somebody
+     made, not a fault to assign blame for. */
+  const pinnedFailure = useMemo(
+    () =>
+      pinnedRun.data?.status === 'failed' ? parseRunFailure(pinnedRun.data.error) : null,
+    [pinnedRun.data],
+  );
+
   /* A7 — the canvas is the draft, and a pinned run may not be. `flow_version`
      is 0 for a manual test (the draft is exactly what it ran, so there is
      nothing to say) and the published version otherwise — which the canvas is
@@ -2841,6 +2857,16 @@ function FlowCanvasInner({
     if (runDrawer.mode === 'collapsed') runDrawer.setMode('docked');
     if (stepId) jumpToNode(stepId);
   }, [runTree, runDrawer, jumpToNode]);
+
+  /* Bucket 4's loop-ramp hint: how many items the step that threw was working
+     through, read off that node's own error bag — the run record says which
+     node failed, never how much it was carrying. A run from before the field
+     has none, which must read as "no hint" rather than as "zero items", so the
+     guard is `Number.isFinite` on a value that is `NaN` when absent. */
+  const itemsLostToFailure = useMemo(() => {
+    const count = Number(runTree.failure?.error?.input_items);
+    return Number.isFinite(count) ? count : undefined;
+  }, [runTree.failure]);
 
   /* A3/A4 — the parked run's two moves.
 
@@ -4294,6 +4320,36 @@ function FlowCanvasInner({
                   onFocusStep={focusGateStep}
                 />
               </div>
+            ) : undefined
+          }
+          /* Bucket 4 — the run-level "whose fault was this", which the drawer
+             has never shown. The tree already opens itself on the step that
+             threw and the pane prints that step's trace, so what is missing is
+             never *where*: it is the classification, the support ref, and the
+             `error_details` capture an operator debugging someone else's
+             workflow actually wants.
+
+             `dense`, and `onFocusStep` instead of `flowId` — in here the link
+             "Open the step that failed" is a navigation to the page you are
+             already on. `jumpToFailure` is the ⚑ action E3 already built, which
+             reveals the row (possibly inside a sub-flow, where the canvas has
+             no tile) *and* pans to the outermost tile standing in for it. One
+             behaviour, two entry points, rather than a second dialect of it.
+
+             `inputItems` comes off the tree's **deepest** failure, where the
+             page reads the first flat `failed` row. For a failure inside a loop
+             body they are different rows, and the deep one is the correct one:
+             `input_items` is recorded by the step that was actually iterating. */
+          failure={
+            pinnedFailure ? (
+              <RunFailureBanner
+                dense
+                failure={pinnedFailure}
+                runId={pinnedRunId}
+                details={pinnedRun.data?.error_details}
+                inputItems={itemsLostToFailure}
+                onFocusStep={jumpToFailure}
+              />
             ) : undefined
           }
           /* A nested row's "Open sub-flow" is the same navigation an expanded

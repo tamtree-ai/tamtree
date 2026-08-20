@@ -38,6 +38,8 @@ export function RunFailureBanner({
   runId,
   details,
   inputItems,
+  onFocusStep,
+  dense,
 }: {
   failure: RunFailure;
   /** Enables the "Open the step" link — omit where there is no canvas to open. */
@@ -63,6 +65,17 @@ export function RunFailureBanner({
    * field, or a failure with no step behind it.
    */
   inputItems?: number;
+  /**
+   * Bucket 4: reveal the failed step *here*, for a surface that already has the
+   * canvas — the editor's drawer. Takes precedence over the `flowId` link,
+   * because in the editor that link is a navigation to the page you are on: it
+   * would rewrite `?node=` under the reader and reload the canvas to show a
+   * tile already on screen. `ApprovalBanner.onFocusStep` set this precedent in
+   * A3 and this is deliberately the same prop under the same name.
+   */
+  onFocusStep?: () => void;
+  /** The run drawer's scale — the precedent `ApprovalBanner dense` set. */
+  dense?: boolean;
 }) {
   const copy = failureCopy(failure);
   const tone = TONE[copy.tone];
@@ -71,43 +84,65 @@ export function RunFailureBanner({
       role="alert"
       data-testid="run-failure-banner"
       data-category={failure.category}
-      className={cn('mt-6 rounded border px-6 py-3.5', tone.box)}
+      className={cn('rounded border', dense ? 'p-3' : 'mt-6 px-6 py-3.5', tone.box)}
     >
-      <h2 className={cn('text-base font-[650]', tone.title)}>{copy.title}</h2>
-      <p className={cn('mt-1 text-sm', tone.body)}>{copy.lead}</p>
+      <h2 className={cn('font-[650]', dense ? 'text-sm' : 'text-base', tone.title)}>
+        {copy.title}
+      </h2>
+      <p className={cn('mt-1', dense ? 'text-xs' : 'text-sm', tone.body)}>{copy.lead}</p>
       {/* Shown only where the worker's own sentence is domain language the
           tenant can act on — never for a platform fault, whose message is the
           fixed template and repeats the ref below. */}
       {copy.showMessage && (
-        <p className="mt-2 text-sm text-ink" data-testid="run-failure-message">
+        <p
+          className={cn('mt-2 text-ink', dense ? 'text-xs' : 'text-sm')}
+          data-testid="run-failure-message"
+        >
           {failure.message}
         </p>
       )}
-      <BatchLoss inputItems={inputItems} />
-      <div className="mt-2.5 flex flex-wrap items-center gap-3 text-sm">
+      <BatchLoss inputItems={inputItems} dense={dense} />
+      <div
+        className={cn(
+          'mt-2.5 flex flex-wrap items-center gap-3',
+          dense ? 'text-xs' : 'text-sm',
+        )}
+      >
         {failure.ref && (
           <span className="text-ink-3">
             Reference{' '}
             {/* Selectable on its own: this is what gets pasted into a support
                 ticket, and a ref half-copied out of a sentence is worse than
                 none. */}
-            <span className="select-all font-mono text-sm text-ink-2">{failure.ref}</span>
+            <span className="select-all font-mono text-ink-2">{failure.ref}</span>
           </span>
         )}
-        {flowId && failure.nodeId && (
-          <Link
-            to={
-              `/flows/${flowId}/edit?node=${encodeURIComponent(failure.nodeId)}` +
-              (runId ? `&run=${encodeURIComponent(runId)}` : '')
-            }
-            className="font-semibold text-brand hover:underline"
-          >
-            Open the step that failed
-          </Link>
-        )}
-        <span className="font-mono text-sm text-ink-3">{failure.code}</span>
+        {/* One affordance, never two: a surface that owns the canvas reveals the
+            step in place, and only a surface without one navigates to it. */}
+        {failure.nodeId &&
+          (onFocusStep ? (
+            <button
+              type="button"
+              className="font-semibold text-brand hover:underline"
+              onClick={onFocusStep}
+              data-testid="run-failure-focus-step"
+            >
+              Show me the step that failed
+            </button>
+          ) : flowId ? (
+            <Link
+              to={
+                `/flows/${flowId}/edit?node=${encodeURIComponent(failure.nodeId)}` +
+                (runId ? `&run=${encodeURIComponent(runId)}` : '')
+              }
+              className="font-semibold text-brand hover:underline"
+            >
+              Open the step that failed
+            </Link>
+          ) : null)}
+        <span className="font-mono text-ink-3">{failure.code}</span>
       </div>
-      {details && <TechnicalDetails details={details} />}
+      {details && <TechnicalDetails details={details} dense={dense} />}
     </div>
   );
 }
@@ -138,10 +173,13 @@ export function RunFailureBanner({
  * does not — and naming the button puts the fix one click from the "Open the
  * step that failed" link directly beneath this sentence.
  */
-function BatchLoss({ inputItems }: { inputItems?: number }) {
+function BatchLoss({ inputItems, dense }: { inputItems?: number; dense?: boolean }) {
   if (inputItems === undefined || inputItems < 2) return null;
   return (
-    <p className="mt-2 text-sm text-ink-2" data-testid="run-failure-batch-loss">
+    <p
+      className={cn('mt-2 text-ink-2', dense ? 'text-xs' : 'text-sm')}
+      data-testid="run-failure-batch-loss"
+    >
       This step was working through {inputItems} items, and all {inputItems} were lost — a step
       fails as a whole, however far through it got. To keep the ones that worked, select these
       steps on the canvas and choose <strong className="font-semibold">Move into a loop</strong>:
@@ -158,13 +196,14 @@ function BatchLoss({ inputItems }: { inputItems?: number }) {
  * not "show everyone a traceback first". `<details>` rather than state: it is
  * one open/closed bit that the browser already knows how to keep.
  */
-function TechnicalDetails({ details }: { details: RunErrorDetails }) {
+function TechnicalDetails({ details, dense }: { details: RunErrorDetails; dense?: boolean }) {
+  const size = dense ? 'text-xs' : 'text-sm';
   return (
     <details className="mt-3 border-t border-line-2 pt-2.5" data-testid="run-failure-details">
-      <summary className="cursor-pointer text-sm font-semibold text-ink-2">
+      <summary className={cn('cursor-pointer font-semibold text-ink-2', size)}>
         Technical details
       </summary>
-      <dl className="mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-sm">
+      <dl className={cn('mt-2 grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1', size)}>
         <dt className="text-ink-3">Exception</dt>
         <dd className="font-mono text-ink-2">{details.exception_class}</dd>
         {details.activity && (
@@ -178,8 +217,8 @@ function TechnicalDetails({ details }: { details: RunErrorDetails }) {
         <dt className="text-ink-3">Captured</dt>
         <dd className="text-ink-2">{details.captured_at}</dd>
       </dl>
-      <p className="mt-2 font-mono text-sm break-words text-ink-2">{details.message}</p>
-      <LogBlock wrap className="mt-2 max-h-96 overflow-auto">
+      <p className={cn('mt-2 font-mono break-words text-ink-2', size)}>{details.message}</p>
+      <LogBlock wrap className={cn('mt-2 overflow-auto', dense ? 'max-h-56' : 'max-h-96')}>
         {details.traceback}
       </LogBlock>
     </details>

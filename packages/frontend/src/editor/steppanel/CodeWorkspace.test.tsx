@@ -131,9 +131,11 @@ describe('CodeWorkspace', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('says so plainly when the step starts the flow', () => {
+  /* A Code node is never a trigger, so "this step starts the flow" was never
+     true here — it can only be a step nothing is wired into (P3). */
+  it('says so plainly when nothing is wired into the step', () => {
     workspace({ upstreamSteps: [], pinnedData: {} });
-    expect(screen.getByText(/starts the flow/)).toBeInTheDocument();
+    expect(screen.getByText(/nothing is wired into this step yet/i)).toBeInTheDocument();
   });
 
   it('forgets the divider position on a double-click', () => {

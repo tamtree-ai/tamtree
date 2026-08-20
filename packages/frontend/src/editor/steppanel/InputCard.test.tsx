@@ -46,9 +46,13 @@ describe('InputCard', () => {
     expect(screen.getByText(/from trigger/)).toBeInTheDocument();
   });
 
-  it('says the first step has no input rather than showing an empty table', () => {
+  /* P3: this card no longer mounts on triggers — the trigger's own `DataStrip`
+     took that slot — so `isFirstStep` here means "nothing wired into it", not
+     "what starts the flow". The old sentence was true of neither. */
+  it('tells an unconnected step it is unconnected, not that it starts the flow', () => {
     card({ isFirstStep: true, upstreamSteps: [] });
-    expect(screen.getByText(/starts the flow — it has no input/i)).toBeInTheDocument();
+    expect(screen.getByText(/nothing is wired into this step yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/starts the flow/i)).not.toBeInTheDocument();
   });
 
   it('lists the fields of the sampled item, nested paths included', () => {

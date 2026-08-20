@@ -132,7 +132,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -311,7 +311,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -607,7 +607,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -771,7 +771,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -974,7 +974,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -1138,7 +1138,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -1325,7 +1325,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -1500,7 +1500,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -1654,7 +1654,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -1824,7 +1824,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -2011,7 +2011,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>
@@ -2212,7 +2212,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
             <span
               class="min-w-0 flex-1 text-xs leading-snug text-ink-2"
             >
-              This step starts the flow — it has no input.
+              Nothing is wired into this step yet, so it receives no data. Connect a step before it.
             </span>
           </div>
         </div>

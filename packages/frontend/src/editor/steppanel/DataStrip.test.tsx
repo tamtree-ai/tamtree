@@ -1,23 +1,32 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { TestDataCard } from './TestDataCard';
+import { DataStrip } from './DataStrip';
 
 const box = () => screen.getByLabelText('Test data');
 /** Hand entry records itself as the source, with the moment it was recorded. */
 const BY_HAND = { kind: 'manual', at: expect.any(String) };
+/** P3: with a fixture set, the strip rests **collapsed** — a trigger's payload
+ *  is not written against by the trigger's own fields — so the sources menu is
+ *  behind the disclosure. Empty rests open, and there is nothing to expand. */
+function expand() {
+  const summary = document.querySelector('summary');
+  if (summary) fireEvent.click(summary);
+}
+
 /** The sources menu, then hand entry. Radix opens on pointerdown, not click. */
 async function openEditor(item: RegExp = /Enter it by hand/) {
-  fireEvent.pointerDown(screen.getByRole('button', { name: /Add test data|Change/ }), {
+  expand();
+  fireEvent.pointerDown(screen.getByRole('button', { name: /Add sample data|Change/ }), {
     button: 0,
     pointerType: 'mouse',
   });
   fireEvent.click(await screen.findByRole('menuitem', { name: item }));
 }
 
-describe('TestDataCard', () => {
+describe('DataStrip', () => {
   it('states what a run with no data means, rather than only that none is set', async () => {
-    render(<TestDataCard onChange={vi.fn()} />);
+    render(<DataStrip onChange={vi.fn()} />);
 
     expect(screen.getByText(/starts with no data/i)).toBeInTheDocument();
     expect(screen.getByText('Not set')).toBeInTheDocument();
@@ -25,7 +34,7 @@ describe('TestDataCard', () => {
 
   it('saves the typed payload as one pinned item', async () => {
     const onChange = vi.fn();
-    render(<TestDataCard onChange={onChange} />);
+    render(<DataStrip onChange={onChange} />);
 
     await openEditor();
     fireEvent.change(box(), { target: { value: '{"topic": "the water cycle"}' } });
@@ -35,7 +44,7 @@ describe('TestDataCard', () => {
   });
 
   it('opens the editor on the stored fixture, so Change edits rather than retypes', async () => {
-    render(<TestDataCard items={[{ json: { topic: 'erosion' } }]} onChange={vi.fn()} />);
+    render(<DataStrip items={[{ json: { topic: 'erosion' } }]} onChange={vi.fn()} />);
 
     await openEditor();
     expect(box()).toHaveValue('{\n  "topic": "erosion"\n}');
@@ -43,7 +52,7 @@ describe('TestDataCard', () => {
 
   it('blocks save on broken JSON and names the problem', async () => {
     const onChange = vi.fn();
-    render(<TestDataCard onChange={onChange} />);
+    render(<DataStrip onChange={onChange} />);
 
     await openEditor();
     fireEvent.change(box(), { target: { value: '{"topic":' } });
@@ -56,7 +65,7 @@ describe('TestDataCard', () => {
   });
 
   it('refuses a top-level list, and says where several items come from', async () => {
-    render(<TestDataCard onChange={vi.fn()} />);
+    render(<DataStrip onChange={vi.fn()} />);
 
     await openEditor();
     fireEvent.change(box(), { target: { value: '[{"topic": "x"}]' } });
@@ -67,7 +76,7 @@ describe('TestDataCard', () => {
 
   it('saving an empty box clears the fixture — "run with no data" is a choice', async () => {
     const onChange = vi.fn();
-    render(<TestDataCard items={[{ json: { topic: 'erosion' } }]} onChange={onChange} />);
+    render(<DataStrip items={[{ json: { topic: 'erosion' } }]} onChange={onChange} />);
 
     await openEditor();
     fireEvent.change(box(), { target: { value: '' } });
@@ -78,7 +87,7 @@ describe('TestDataCard', () => {
 
   it('shows the stored payload’s fields and its provenance without opening anything', async () => {
     render(
-      <TestDataCard items={[{ json: { topic: 'erosion', seats: 3 } }]} onChange={vi.fn()} />,
+      <DataStrip items={[{ json: { topic: 'erosion', seats: 3 } }]} onChange={vi.fn()} />,
     );
 
     expect(screen.getByText('topic')).toBeInTheDocument();
@@ -90,23 +99,27 @@ describe('TestDataCard', () => {
 
   it('clears the fixture', async () => {
     const onChange = vi.fn();
-    render(<TestDataCard items={[{ json: { topic: 'erosion' } }]} onChange={onChange} />);
+    render(<DataStrip items={[{ json: { topic: 'erosion' } }]} onChange={onChange} />);
 
     fireEvent.click(screen.getByRole('button', { name: /Clear/ }));
     expect(onChange).toHaveBeenCalledWith(null);
   });
 
   it('offers no edit controls when the panel cannot persist an edit', async () => {
-    render(<TestDataCard items={[{ json: { topic: 'erosion' } }]} />);
+    render(<DataStrip items={[{ json: { topic: 'erosion' } }]} />);
 
     expect(screen.queryByRole('button', { name: /Change/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Clear/ })).not.toBeInTheDocument();
-    expect(screen.getByText('topic')).toBeInTheDocument();
+    // P3: the name appears twice now — once in the collapsed summary and once
+    // in the value list behind it, which is the strip's whole rule (names
+    // collapsed, values expanded). `getAllByText` rather than loosening it to a
+    // regex, so a third copy appearing would still fail here.
+    expect(screen.getAllByText('topic')).toHaveLength(2);
   });
 
   it('says a multi-item fixture only sends its first item, rather than dropping the rest silently', async () => {
     render(
-      <TestDataCard
+      <DataStrip
         items={[{ json: { n: 1 } }, { json: { n: 2 } }]}
         onChange={vi.fn()}
       />,
@@ -129,7 +142,7 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
   };
 
   const openRich = async (items?: { json: Record<string, unknown> }[]) => {
-    render(<TestDataCard items={items} schema={RICH} onChange={vi.fn()} />);
+    render(<DataStrip items={items} schema={RICH} onChange={vi.fn()} />);
     await openEditor();
   };
 
@@ -146,7 +159,7 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
 
   it('builds the payload from the controls, typed', async () => {
     const onChange = vi.fn();
-    render(<TestDataCard schema={RICH} onChange={onChange} />);
+    render(<DataStrip schema={RICH} onChange={onChange} />);
     await openEditor();
 
     fireEvent.change(screen.getByLabelText('topic'), { target: { value: 'erosion' } });
@@ -178,7 +191,7 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
     // it promises, and editing a declared field must not drop the rest.
     const onChange = vi.fn();
     render(
-      <TestDataCard
+      <DataStrip
         items={[{ json: { topic: 'erosion', trace_id: 'abc' } }]}
         schema={RICH}
         onChange={onChange}
@@ -205,7 +218,7 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
 
   it('takes an object field as JSON', async () => {
     const onChange = vi.fn();
-    render(<TestDataCard schema={RICH} onChange={onChange} />);
+    render(<DataStrip schema={RICH} onChange={onChange} />);
     await openEditor();
 
     fireEvent.change(screen.getByLabelText('meta'), { target: { value: '{"source":"api"}' } });
@@ -215,7 +228,7 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
   });
 
   it('says why there is a box and not a form when nothing is declared', async () => {
-    render(<TestDataCard onChange={vi.fn()} />);
+    render(<DataStrip onChange={vi.fn()} />);
     await openEditor();
 
     expect(screen.getByText(/hasn’t described its fields yet/i)).toBeInTheDocument();
@@ -225,14 +238,14 @@ describe('the typed test-data form (T3.6, moved from the dialog)', () => {
 
 describe('the source chip and the sources menu', () => {
   const openMenu = () =>
-    fireEvent.pointerDown(screen.getByRole('button', { name: /Add test data|Change/ }), {
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Add sample data|Change/ }), {
       button: 0,
       pointerType: 'mouse',
     });
 
   it('names the run a fixture was taken from', () => {
     render(
-      <TestDataCard
+      <DataStrip
         items={[{ json: { n: 1 } }]}
         source={{ kind: 'previous_run', run_id: 'run-01a00f', at: new Date().toISOString() }}
         onChange={vi.fn()}
@@ -243,13 +256,13 @@ describe('the source chip and the sources menu', () => {
   });
 
   it('reads a fixture with no recorded source as hand entry', () => {
-    render(<TestDataCard items={[{ json: { n: 1 } }]} onChange={vi.fn()} />);
+    render(<DataStrip items={[{ json: { n: 1 } }]} onChange={vi.fn()} />);
     expect(screen.getByText('Entered by hand')).toBeInTheDocument();
   });
 
   it('offers "catch a real one" only where there is a real sender', async () => {
     const { unmount } = render(
-      <TestDataCard onChange={vi.fn()} flowId="flow-1" nodeId="start" nodeType="tamtree.manual_trigger" />,
+      <DataStrip onChange={vi.fn()} flowId="flow-1" nodeId="start" nodeType="tamtree.manual_trigger" />,
     );
     openMenu();
     expect(await screen.findByRole('menuitem', { name: /previous run/i })).toBeInTheDocument();
@@ -257,18 +270,120 @@ describe('the source chip and the sources menu', () => {
     unmount();
 
     render(
-      <TestDataCard onChange={vi.fn()} flowId="flow-1" nodeId="hook" nodeType="tamtree.webhook_trigger" />,
+      <DataStrip onChange={vi.fn()} flowId="flow-1" nodeId="hook" nodeType="tamtree.webhook_trigger" />,
     );
     openMenu();
     expect(await screen.findByRole('menuitem', { name: /Catch a real one/ })).toBeInTheDocument();
   });
 
   it('cannot offer a past run without a flow to read runs from', async () => {
-    render(<TestDataCard onChange={vi.fn()} />);
+    render(<DataStrip onChange={vi.fn()} />);
     openMenu();
     expect(await screen.findByRole('menuitem', { name: /previous run/i })).toHaveAttribute(
       'aria-disabled',
       'true',
     );
+  });
+});
+
+/* P3 — the strip's own rule: collapsed shows **names**, expanded shows
+   **values**. Names are bounded by field count (a 5 MB payload still has about
+   twenty) and are what an author needs to write `$json['email']`; values are
+   the unbounded half and go behind a click and a scroll container. */
+describe('the strip’s collapse rule', () => {
+  const WIDE = [
+    {
+      json: {
+        email: 'a@b.com',
+        roles: ['admin'],
+        user_id: 7,
+        metadata: { plan: 'pro' },
+        username: 'ada',
+        locale: 'en',
+        timezone: 'UTC',
+      },
+    },
+  ];
+
+  it('rests collapsed, and names the fields without showing their values', () => {
+    render(<DataStrip items={WIDE} onChange={vi.fn()} />);
+    const details = document.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details).not.toHaveAttribute('open');
+    // The summary counts and names.
+    expect(screen.getByText(/starts with \d+ fields/i)).toBeInTheDocument();
+    expect(screen.getByText(/email · roles · user_id/)).toBeInTheDocument();
+  });
+
+  it('caps the names line rather than letting it wrap', () => {
+    render(<DataStrip items={WIDE} onChange={vi.fn()} />);
+    // Six shown, the rest counted — a 360px dock has no room for more.
+    const line = screen.getByText(/email · roles · user_id/);
+    expect(line.textContent).toContain('+');
+    expect(line.textContent).not.toContain('timezone');
+  });
+
+  it('keeps the values in a container that scrolls rather than growing', () => {
+    render(<DataStrip items={WIDE} onChange={vi.fn()} />);
+    expand();
+    const list = document.querySelector('ul');
+    expect(list?.className).toContain('max-h-[180px]');
+    expect(list?.className).toContain('overflow-y-auto');
+  });
+
+  /* Empty inverts the rule: the strip is not showing something to glance past,
+     it is asking for something, and a request behind a twisty goes unanswered. */
+  it('rests open when there is nothing yet, and asks', () => {
+    render(<DataStrip onChange={vi.fn()} />);
+    expect(document.querySelector('details')).toBeNull();
+    expect(screen.getByText(/starts with — nothing yet/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /add sample data/i })).toBeInTheDocument();
+  });
+
+  it('says a fixture is testing-only whenever the strip is open', () => {
+    render(<DataStrip items={WIDE} onChange={vi.fn()} />);
+    expand();
+    expect(screen.getByText(/testing only, never a live run/i)).toBeInTheDocument();
+  });
+});
+
+/* P3 — data before shape survives as a **tab** boundary. Two stacked cards said
+   "here is your payload, and separately here is its shape", and the shape card
+   being below is what made it read as a second thing to fill in. */
+describe('the Data | Fields tabs', () => {
+  const ITEMS = [{ json: { topic: 'erosion' } }];
+  const SCHEMA_FIELD = {
+    label: 'Fields',
+    description: null,
+    required: false,
+    value: { type: 'object', properties: { topic: { type: 'string' } } },
+  };
+
+  it('shows no tabs at all when the manifest declares no schema param', () => {
+    render(<DataStrip items={ITEMS} onChange={vi.fn()} />);
+    expand();
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+  });
+
+  it('opens on Data, because data comes before shape', () => {
+    render(<DataStrip items={ITEMS} schemaField={SCHEMA_FIELD} onChange={vi.fn()} />);
+    expand();
+    expect(screen.getByRole('tab', { name: 'Data' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('carries the coverage count onto the Fields tab, not just a field count', () => {
+    // The one comparison between the two halves, and the drift the two stacked
+    // cards existed to surface — merging them must not lose it.
+    render(<DataStrip items={ITEMS} schemaField={SCHEMA_FIELD} onChange={vi.fn()} />);
+    expand();
+    fireEvent.click(screen.getByRole('tab', { name: 'Fields' }));
+    expect(screen.getByText(/every one is in your test data/i)).toBeInTheDocument();
+  });
+
+  it('says a described field is not a supplied one', () => {
+    render(<DataStrip items={ITEMS} schemaField={SCHEMA_FIELD} onChange={vi.fn()} />);
+    expand();
+    fireEvent.click(screen.getByRole('tab', { name: 'Fields' }));
+    expect(screen.getByText(/does not supply it — that is the Data tab/i)).toBeInTheDocument();
   });
 });

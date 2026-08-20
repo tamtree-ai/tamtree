@@ -254,6 +254,10 @@ function FieldControl(props: FieldControlProps) {
           onRun={props.codeOnRun}
           lastRun={props.codeLastRun}
           onOpenWorkspace={props.codeOnOpenWorkspace}
+          // B2: the same two props the pill menu already gets. The code body
+          // was the one field in the panel that could not insert a reference.
+          variables={props.variables}
+          onEditVariables={props.onEditVariables}
         />
       );
 
@@ -1923,6 +1927,8 @@ export function ParamPanel({
           upstreamSteps={upstreamSteps}
           runId={runId}
           pinnedData={pinnedData}
+          variables={variables}
+          onEditVariables={onEditVariables}
           onClose={() => setWorkspaceOpen(false)}
           host={overlayHost}
         />

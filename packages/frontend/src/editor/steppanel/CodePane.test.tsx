@@ -88,3 +88,40 @@ describe('CodePane', () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe('CodePane — the variables picker (B2)', () => {
+  const VARS = [
+    { name: 'retries', type: 'number' as const, default: 3, description: 'Attempts left' },
+  ];
+
+  it('inserts the accessor at the caret, through the editor handle', async () => {
+    const onChange = vi.fn();
+    render(
+      <CodePane language="python" value="" onChange={onChange} variables={VARS} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Insert a flow variable' }));
+    fireEvent.click(await screen.findByRole('button', { name: /retries/ }));
+    // The point of the whole batch: what lands is runnable code, not a name the
+    // author still has to wrap by hand.
+    expect(onChange).toHaveBeenCalledWith('variables["retries"]');
+  });
+
+  it('shows the picker for a flow with no variables, and offers the way to declare one', async () => {
+    const onEditVariables = vi.fn();
+    render(
+      <CodePane
+        language="python"
+        value=""
+        onChange={() => {}}
+        variables={[]}
+        onEditVariables={onEditVariables}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Insert a flow variable' }));
+    // Hiding it here is what makes the feature undiscoverable — the empty state
+    // is the only thing that teaches a first-time author variables exist.
+    expect(await screen.findByText(/This flow has no variables/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add one in Flow settings' }));
+    expect(onEditVariables).toHaveBeenCalled();
+  });
+});

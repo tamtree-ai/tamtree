@@ -73,10 +73,19 @@ export function RunBody({
   const framed = (body: React.ReactNode) =>
     banners ? (
       <div className="flex h-full min-h-0 flex-col">
-        {/* `max-h` + `overflow-auto`: a failure banner carrying a traceback can
-            outgrow the drawer, and a banner that pushes the tree off the bottom
-            answers "whose fault" by hiding "where". The tree keeps its room. */}
-        <div className="max-h-[55%] shrink-0 space-y-2 overflow-auto border-b border-line p-2">
+        {/* `max-h` + `overflow-auto`: a failure banner carrying an unfolded
+            traceback can outgrow the drawer, and a banner that pushes the tree
+            off the bottom answers "whose fault" by hiding "where".
+
+            50%, from measuring rather than taste. The docked drawer opens at
+            270px (`DRAWER_DEFAULT_PX`), which is 229px of body; a dense failure
+            banner at its fullest — verdict, lead, blast radius, ref and code —
+            measures ~98px, and 8px of strip padding above and below puts it at
+            ~114px. The cap is set just clear of that, so it **binds only once
+            the reader unfolds the traceback** and never clips a banner that is
+            merely doing its job. A first pass at 45% clipped exactly that
+            banner and made it scroll to read, which is worse than either. */}
+        <div className="max-h-[50%] shrink-0 space-y-2 overflow-auto border-b border-line p-2">
           {approval}
           {failure}
         </div>

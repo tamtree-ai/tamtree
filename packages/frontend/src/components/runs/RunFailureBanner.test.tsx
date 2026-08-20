@@ -93,9 +93,23 @@ describe('RunFailureBanner', () => {
     expect(screen.getByText('HTTPStatusError')).toBeTruthy();
   });
 
-  it('still names the blast radius in the drawer', () => {
+  /* The browser found this one: the full sentence is three lines of prose, and
+     in a 229px dock it took the banner from 89px to 126px and left a six-row
+     tree 75px. The fact survives at both scales; the instruction does not. */
+  it('keeps the blast-radius fact in the drawer and drops the how-to', () => {
     draw({ dense: true, inputItems: 50 });
 
-    expect(screen.getByTestId('run-failure-batch-loss').textContent).toContain('50');
+    const hint = screen.getByTestId('run-failure-batch-loss').textContent!;
+    expect(hint).toContain('50');
+    // "select these steps on the canvas" — the reader is already on it.
+    expect(hint).not.toMatch(/Move into a loop/);
+  });
+
+  it('keeps the whole sentence where there is room for it', () => {
+    draw({ inputItems: 50 });
+
+    expect(screen.getByTestId('run-failure-batch-loss').textContent).toMatch(
+      /Move into a loop/,
+    );
   });
 });

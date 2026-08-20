@@ -84,18 +84,18 @@ export function RunFailureBanner({
       role="alert"
       data-testid="run-failure-banner"
       data-category={failure.category}
-      className={cn('rounded border', dense ? 'p-3' : 'mt-6 px-6 py-3.5', tone.box)}
+      className={cn('rounded border', dense ? 'px-3 py-2' : 'mt-6 px-6 py-3.5', tone.box)}
     >
       <h2 className={cn('font-[650]', dense ? 'text-sm' : 'text-base', tone.title)}>
         {copy.title}
       </h2>
-      <p className={cn('mt-1', dense ? 'text-xs' : 'text-sm', tone.body)}>{copy.lead}</p>
+      <p className={cn('mt-0.5', dense ? 'text-xs' : 'text-sm', tone.body)}>{copy.lead}</p>
       {/* Shown only where the worker's own sentence is domain language the
           tenant can act on — never for a platform fault, whose message is the
           fixed template and repeats the ref below. */}
       {copy.showMessage && (
         <p
-          className={cn('mt-2 text-ink', dense ? 'text-xs' : 'text-sm')}
+          className={cn('text-ink', dense ? 'mt-1 text-xs' : 'mt-2 text-sm')}
           data-testid="run-failure-message"
         >
           {failure.message}
@@ -104,8 +104,8 @@ export function RunFailureBanner({
       <BatchLoss inputItems={inputItems} dense={dense} />
       <div
         className={cn(
-          'mt-2.5 flex flex-wrap items-center gap-3',
-          dense ? 'text-xs' : 'text-sm',
+          'flex flex-wrap items-center',
+          dense ? 'mt-1.5 gap-x-3 gap-y-0.5 text-xs' : 'mt-2.5 gap-3 text-sm',
         )}
       >
         {failure.ref && (
@@ -172,18 +172,37 @@ export function RunFailureBanner({
  * page, for the plain reason that the action exists and a published docs site
  * does not — and naming the button puts the fix one click from the "Open the
  * step that failed" link directly beneath this sentence.
+ *
+ * **`dense` keeps the fact and drops the instruction**, and the reason is not
+ * only that a 229px dock has no room for three lines of prose (measured: this
+ * paragraph alone took the banner from 89px to 126px and left the tree 75px of
+ * a six-row run). It is that the instruction says *"select these steps on the
+ * canvas"* — and `dense` is only ever the editor's drawer, where the reader is
+ * already on that canvas, with that action in reach and the failed tile
+ * ringed. The advice is least needed exactly where it costs most. The *fact* is
+ * not advice and stays: blast radius is the thing a reader cannot infer from
+ * anywhere else on the screen.
  */
 function BatchLoss({ inputItems, dense }: { inputItems?: number; dense?: boolean }) {
   if (inputItems === undefined || inputItems < 2) return null;
   return (
     <p
-      className={cn('mt-2 text-ink-2', dense ? 'text-xs' : 'text-sm')}
+      className={cn('text-ink-2', dense ? 'mt-1 text-xs' : 'mt-2 text-sm')}
       data-testid="run-failure-batch-loss"
     >
-      This step was working through {inputItems} items, and all {inputItems} were lost — a step
-      fails as a whole, however far through it got. To keep the ones that worked, select these
-      steps on the canvas and choose <strong className="font-semibold">Move into a loop</strong>:
-      they then run once per item, and a failure costs one item instead of all {inputItems}.
+      {dense ? (
+        <>
+          All {inputItems} items were lost — a step fails as a whole, however far through it got.
+        </>
+      ) : (
+        <>
+          This step was working through {inputItems} items, and all {inputItems} were lost — a step
+          fails as a whole, however far through it got. To keep the ones that worked, select these
+          steps on the canvas and choose{' '}
+          <strong className="font-semibold">Move into a loop</strong>: they then run once per item,
+          and a failure costs one item instead of all {inputItems}.
+        </>
+      )}
     </p>
   );
 }
@@ -199,7 +218,10 @@ function BatchLoss({ inputItems, dense }: { inputItems?: number; dense?: boolean
 function TechnicalDetails({ details, dense }: { details: RunErrorDetails; dense?: boolean }) {
   const size = dense ? 'text-xs' : 'text-sm';
   return (
-    <details className="mt-3 border-t border-line-2 pt-2.5" data-testid="run-failure-details">
+    <details
+      className={cn('border-t border-line-2', dense ? 'mt-2 pt-1.5' : 'mt-3 pt-2.5')}
+      data-testid="run-failure-details"
+    >
       <summary className={cn('cursor-pointer font-semibold text-ink-2', size)}>
         Technical details
       </summary>

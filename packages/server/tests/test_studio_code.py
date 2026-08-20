@@ -432,3 +432,26 @@ async def test_a_flow_without_packages_creates_no_sets(
     )
     assert resp.status_code == 201, resp.text
     assert await _sets(api, admin_engine) == []
+
+
+async def test_run_code_binds_vars_directly_as_the_variables_name(
+    api: httpx.AsyncClient,
+) -> None:
+    """The editor's Run Code sees the same `variables` binding a real run does.
+
+    Without this the one surface built for "try it and see" would answer
+    `NameError` for code that works in production — the exact divergence
+    `build_editor_scope` exists to prevent, one endpoint further along."""
+    flow_id = await _vars_flow(api)
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = [{'json': {'n': variables['retries']}}]",
+        sample_items=[{"json": {}}],
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True, body
+    # No Input Data row anywhere: the name came from the declaration.
+    assert body["items"] == [{"json": {"n": 3}}]

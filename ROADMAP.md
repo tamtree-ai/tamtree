@@ -517,6 +517,51 @@
 
 ## Session notes
 
+**2026-08-20 (b) — an empty Code step is a no-op, not a failed run.** Follow-up
+product call on the fix below: a blank code box should pass its items through
+and let the flow carry on, with the blank surfaced in the editor rather than at
+run time. A half-built step is a normal thing to save and test through — you
+drop a Code step, wire it up, run the flow to see what reaches it, and *then*
+write the code — and failing the run said otherwise.
+
+Pass-through, deliberately not zero items. `emitted_ports` counts only ports
+that carried something (`activities/pipeline.py`), so a step emitting nothing
+emits no ports and `ExecutionPlan.should_run` prunes everything downstream — an
+empty step mid-flow would have silently deleted the rest of it, which is the
+opposite of "carry on". It is also what both launchers already do: the Python
+one binds `scope["items"]` and reads it back, the JS one returns `items` from
+an `AsyncFunction` body, so running an *empty* body returns the input
+unchanged. The node short-circuits above the sandbox rather than executing "",
+because a step that runs no code should not need a language runtime installed
+(a blank JavaScript step failing with "needs the Deno runtime" would be
+absurd), a package cache, or a hosted profile that permits code at all. The
+`SubprocessToolRuntime` keeps its own refusal — the two layers differ on
+purpose there: give the runtime code or don't call it, while the node above has
+already turned that case into a no-op.
+
+The warning went to the editor, where `FlowLintIssue` already had `severity` and
+`blockingLint` already excluded warnings from Publish — so `requiredParamLint`
+is a new pure rule in `flow-lint.ts` and no schema, server or run-time change.
+It chips any manifest param declared `required` that the node left blank
+(unset, whitespace-only, or an empty list; `0` and `false` are values). The
+required + *visible* filtering happens in `FlowCanvas` where `isFieldVisible`
+and the manifest are both at hand — the same split `param-groups.ts` uses, and
+what keeps a second copy of the `display_options.show` rule out of the lint.
+Appended last so `lintByNode`'s first-wins keeps a rule with param-specific
+copy (a Crew step's unset `crew_flow_id`) in the chip.
+
+Note the visible consequence: a freshly dropped Code or HTTP step carries a
+warning chip until its required box is filled. That is honest and clears itself,
+but it is new on-canvas noise and worth watching.
+
+Still open, unchanged: nothing validates required params at *publish* — this is
+the editor half only, and `validate_flow` remains shared by save, publish and
+run, so the server side still needs the severity split before it can gate.
+Gates: ruff/format/mypy clean; pnpm lint/typecheck/test/build green (3909 + 50
+tests); nodes+engine 1160 passed. Full `pytest packages` 4911 passed with the
+same 7 pre-existing failures (minio/qdrant distributions not installed here).
+
+
 **2026-08-20 — an empty Code step banners as our outage, not their blank
 box.** Same shape as the 2026-08-10 expression bug, one bucket over: the step
 card read `Code node failed: input['code'] must be a non-empty string` while

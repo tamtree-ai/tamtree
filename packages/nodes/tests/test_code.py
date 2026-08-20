@@ -91,14 +91,31 @@ async def test_code_rejects_non_dict_input_rows() -> None:
         await CodeNode().execute(_ctx("items = []", input_data=[123]))
 
 
-async def test_code_without_code_says_so_instead_of_blaming_the_platform() -> None:
-    """The reported bug: an empty Code step failed deep in the sandbox runtime
-    as an unclassified `RuntimeError`, and the run banner told the author "an
-    internal error occurred — this is not caused by your workflow
-    configuration" about a required box they had left blank."""
-    for blank in ("", "   ", None):
-        with pytest.raises(NodeConfigurationError, match="no code to run"):
-            await CodeNode().execute(_ctx(blank))
+async def test_empty_code_passes_items_through_instead_of_failing() -> None:
+    """A half-built step is a normal thing to save and test through, so an empty
+    code box is a no-op, not a failed run.
+
+    Pass-through and not zero items: a step that emits nothing emits no ports,
+    which prunes everything downstream — an empty step mid-flow would silently
+    delete the rest of it.
+    """
+    incoming: list[dict[str, object]] = [{"json": {"n": 1}}, {"json": {"n": 2}}]
+    for blank in ("", "   ", "\n\t ", None):
+        outputs = await CodeNode().execute(_ctx(blank, items=incoming))
+        assert [item.json_ for item in outputs["main"]] == [{"n": 1}, {"n": 2}]
+
+
+async def test_empty_code_needs_no_runtime_at_all() -> None:
+    """The short-circuit is above the sandbox, so a blank step does not need a
+    language runtime installed — a blank JavaScript step failing with "needs
+    the Deno runtime" would be absurd."""
+    outputs = await CodeNode().execute(_ctx("", language="javascript", items=[{"json": {"a": 1}}]))
+    assert [item.json_ for item in outputs["main"]] == [{"a": 1}]
+
+
+async def test_empty_code_with_no_input_emits_nothing_but_does_not_fail() -> None:
+    outputs = await CodeNode().execute(_ctx(""))
+    assert outputs["main"] == []
 
 
 async def test_code_rejects_duplicate_input_names() -> None:

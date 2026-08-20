@@ -938,6 +938,26 @@ class CodeNode:
         self._runtime = runtime or SubprocessToolRuntime()
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        # A step with an empty code box does nothing, so it *is* nothing: the
+        # items go straight out and the run carries on. Short-circuited here
+        # rather than handed to the sandbox because a step that runs no code
+        # should not need a runtime installed, a package cache, or a hosted
+        # profile that permits code at all — an empty JavaScript step failing
+        # with "needs the Deno runtime" would be absurd.
+        #
+        # Pass-through, never zero items: `emitted_ports` counts only ports
+        # that carried something (activities/pipeline.py), so emitting nothing
+        # prunes every downstream step — an empty step in the middle of a flow
+        # would silently delete the rest of it. Passing items through is also
+        # exactly what both launchers already do when `exec`/`AsyncFunction`
+        # runs an empty body, so this is the same answer by a cheaper route.
+        #
+        # The blank box is surfaced as an editor-time warning on the required
+        # `code` param, not as a run failure — a half-built step is a normal
+        # state to save and test through, and failing the run said otherwise.
+        blank = ctx.param("code")
+        if not isinstance(blank, str) or not blank.strip():
+            return {"main": list(ctx.input_items())}
         items = [item.model_dump(mode="json", by_alias=True) for item in ctx.input_items()]
         limits = ToolLimits(
             timeout_s=int(ctx.param("timeout_s") or 30),
@@ -953,17 +973,15 @@ class CodeNode:
         language = str(ctx.param("language") or "python")
         # The author's params are checked here, before the runtime, and as
         # `NodeConfigurationError` — the seam that says "this is the flow, not
-        # the platform". Left as a bare `RuntimeError`, an empty code box was
+        # the platform". Left as a bare `RuntimeError`, a bad param was
         # classified `platform.unexpected` and the run banner apologised for an
         # outage ("not caused by your workflow configuration") over the one
         # thing the author had to fix. The runtime keeps its own copies of
-        # these checks: it is a public entry point in its own right.
-        code = ctx.param("code")
-        if not isinstance(code, str) or not code.strip():
-            raise NodeConfigurationError(
-                "This Code step has no code to run — write the code it should run, "
-                "or remove the step."
-            )
+        # these checks: it is a public entry point in its own right, and empty
+        # code is the one case where the two layers differ on purpose — the
+        # runtime still refuses it (give it code or don't call it), while the
+        # node above has already turned that case into a no-op.
+        code = blank
         if language not in _LANGUAGES:
             supported = ", ".join(sorted(_LANGUAGES))
             raise NodeConfigurationError(

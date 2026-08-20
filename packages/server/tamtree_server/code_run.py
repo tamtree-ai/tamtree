@@ -18,14 +18,16 @@ from typing import Any
 
 from pydantic import BaseModel
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve
-from tamtree_sdk import Item
+from tamtree_sdk import FlowDefinition, Item
 
 __all__ = [
     "CodeTestIn",
     "CodeTestOut",
+    "build_editor_scope",
     "resolve_inputs",
     "sanitize_error",
     "strip_control",
+    "variable_defaults",
 ]
 
 # ANSI escape sequences plus C0/C1 control characters. Logs are already split
@@ -75,6 +77,75 @@ class CodeTestOut(BaseModel):
     error: str | None = None
     detail: str | None = None
     duration_ms: int = 0
+    # §6.7: the `$vars` this test resolved against, name -> starting value. The
+    # result pane prints it so "this ran against the flow's starting values,
+    # not a live run" is stated rather than left to be assumed. Empty when the
+    # flow declares none, which the pane reads as "say nothing".
+    variables: dict[str, Any] = {}
+
+
+def variable_defaults(definition: FlowDefinition | None) -> dict[str, Any]:
+    """§6.7: a flow's declared variables as `name -> starting value`.
+
+    The same comprehension `load_execution_plan` uses to seed a real run's
+    state (`activities/pipeline.py`, `variable_defaults=`), so the editor and
+    the run agree on where a variable starts by construction rather than by
+    two similar lines staying similar. Takes the draft `FlowDefinition` or
+    `None` — the editor routinely has no parseable draft, and a scope with no
+    variables is the correct answer there, not an error.
+
+    A default of `None` is kept, not dropped: a variable declared without one
+    starts as `None` in a real run too, and omitting the key would make
+    `$vars['x']` read as *undeclared* when it is merely *unset*."""
+    if definition is None:
+        return {}
+    return {spec.name: spec.default for spec in definition.variables}
+
+
+def build_editor_scope(
+    *,
+    sample_items: list[dict[str, Any]],
+    node_items: dict[str, list[Item]],
+    variables: dict[str, Any] | None = None,
+) -> ExpressionScope:
+    """**The editor's one approximation of a real run's scope.**
+
+    A run resolves a param against `ExpressionScope` assembled in `ctx.param`
+    (`activities/pipeline.py`) with the item, the upstream items, the run's
+    ids, the node's params and `$vars`. The editor has no run, so it
+    approximates: pinned data stands in for the items and the flow's declared
+    defaults stand in for `$vars` — what the **first** step of a real run would
+    see, which is the closest a test can get (D5(a)).
+
+    It exists because the approximation was silently wrong and the *class* of
+    bug outlives the fix. `resolve_inputs` built its scope inline and left
+    `variables` at its empty default, so a row reading `{{ $vars['x'] }}`
+    resolved to `None` in Run Code and to the real value in a real run —
+    the same expression, two answers, no error either way. `VariableSpec`'s own
+    docstring says variables are declared "so a typo fails in the editor
+    instead of resolving to `None` at 3am"; the editor was the one surface
+    doing exactly that. Every editor-side resolution builds its scope here, so
+    the next field added to `ExpressionScope` is forgotten in one place instead
+    of once per endpoint (architect analysis §5.3).
+
+    What is deliberately still absent, because the editor cannot know it:
+    `workflow_id` / `execution_id` (no run) and `params` (the node's own params
+    are what is being edited). `env` stays empty — `$env()` is gated by an
+    allowlist the API host's environment would answer differently from a
+    worker's, and a test that reads the wrong environment is worse than one
+    that reads none.
+
+    **No new reachability.** Everything here is flow-declared data: pinned
+    samples, upstream items, and variables an author typed into Flow settings.
+    There is still no credentials accessor to resolve (MC-3 / ST-3), which is
+    the structural argument the module docstring makes and this does not weaken.
+    """
+    first = sample_items[0] if sample_items else {"json": {}}
+    return ExpressionScope(
+        item=Item.model_validate(first),
+        node_items=node_items,
+        variables=variables or {},
+    )
 
 
 def resolve_inputs(
@@ -82,13 +153,18 @@ def resolve_inputs(
     *,
     sample_items: list[dict[str, Any]],
     node_items: dict[str, list[Item]],
+    variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve Input Data `{{ }}` values against the editor's sample scope and
     flatten them to the `inputs` dict the code sees — the same resolution and
     the same `build_inputs` validation a real run applies (`ctx.param`). Raises
-    ValueError with a plain-language message on a bad expression or row."""
-    first = sample_items[0] if sample_items else {"json": {}}
-    scope = ExpressionScope(item=Item.model_validate(first), node_items=node_items)
+    ValueError with a plain-language message on a bad expression or row.
+
+    `variables` is §6.7's `$vars` (the flow's declared defaults); omitted, it
+    is empty, which is what every caller predating P1 got implicitly."""
+    scope = build_editor_scope(
+        sample_items=sample_items, node_items=node_items, variables=variables
+    )
     try:
         resolved = resolve(input_data, scope)
     except ExpressionError as error:

@@ -28,6 +28,12 @@ export interface CodeTestResult {
   error?: string | null;
   detail?: string | null;
   duration_ms: number;
+  /** §6.7 `$vars` as this test resolved them — the flow's *declared starting
+   *  values*, since Run Code has no run to read live state from. Reported on
+   *  every outcome, failures included. Absent on a response from a server
+   *  predating P1; `{}` when the flow declares no variables, and the pane
+   *  reads both as "say nothing". */
+  variables?: Record<string, unknown>;
 }
 
 export const runCode = (flowId: string, nodeId: string, body: CodeTestRequest) =>

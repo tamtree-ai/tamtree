@@ -1332,6 +1332,13 @@ export interface components {
             logs?: string[] | null;
             /** Ok */
             ok: boolean;
+            /**
+             * Variables
+             * @default {}
+             */
+            variables: {
+                [key: string]: unknown;
+            };
         };
         /** ComponentStateOut */
         ComponentStateOut: {
@@ -2454,6 +2461,10 @@ export interface components {
         FlowSettings: {
             /** Error Flow Id */
             error_flow_id?: string | null;
+            /** Test Data Sources */
+            test_data_sources?: {
+                [key: string]: components["schemas"]["TestDataSource"];
+            };
         };
         /** FlowTagOut */
         FlowTagOut: {
@@ -5966,6 +5977,30 @@ export interface components {
             reason?: string | null;
             /** Sent */
             sent: boolean;
+        };
+        /**
+         * TestDataSource
+         * @description Where a trigger's test fixture came from, so the editor can say so.
+         *
+         *     The fixture itself is `pinned_data[triggerId]` — items and nothing else, by
+         *     the §17.1 item contract. Provenance is *about* the fixture rather than part
+         *     of it, so it is recorded beside it here rather than by widening the item
+         *     shape, which the engine, the API and every pinned step would then carry.
+         *
+         *     Draft-only, exactly like the fixture: both are emptied at publish and at
+         *     git-sync, and the two must be emptied together or a published definition
+         *     would claim a source for a fixture that is no longer there.
+         */
+        TestDataSource: {
+            /** At */
+            at?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "manual" | "previous_run" | "captured" | "last_delivery";
+            /** Run Id */
+            run_id?: string | null;
         };
         /**
          * TestTraceResult

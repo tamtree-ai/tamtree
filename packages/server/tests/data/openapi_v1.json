@@ -2069,6 +2069,12 @@
           "ok": {
             "title": "Ok",
             "type": "boolean"
+          },
+          "variables": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Variables",
+            "type": "object"
           }
         },
         "required": [

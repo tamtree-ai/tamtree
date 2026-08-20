@@ -58,6 +58,62 @@ describe('CodeRunSection', () => {
     expect(screen.getByText(/traceback/i)).toBeInTheDocument();
   });
 
+  /* P1 — Run Code has no run, so `$vars` is the flow's declared starting
+     values. Everything else in this pane is what a real run would do; this is
+     the one approximation, so it is stated rather than left to be inferred. */
+  describe('the $vars note', () => {
+    it('names the starting values the test resolved against', () => {
+      const result: CodeTestResult = {
+        ok: true,
+        items: [],
+        duration_ms: 5,
+        variables: { retries: 3, label: 'draft' },
+      };
+      render(<CodeRunSection {...idle} result={result} />);
+      const note = screen.getByText(/starting values, not a live run/i);
+      expect(note).toBeInTheDocument();
+      expect(note.textContent).toContain('retries 3');
+      expect(note.textContent).toContain('label "draft"');
+    });
+
+    it('shows a declared-but-unset variable as — rather than omitting it', () => {
+      // "unset" and "not declared at all" are different facts and only the
+      // first appears here, which is why the server keeps the null key.
+      const result: CodeTestResult = {
+        ok: true,
+        items: [],
+        duration_ms: 5,
+        variables: { unset: null },
+      };
+      render(<CodeRunSection {...idle} result={result} />);
+      expect(screen.getByText(/starting values/i).textContent).toContain('unset —');
+    });
+
+    it('says it on a failed run too', () => {
+      // The tab a failure opens on, and where the question is asked hardest.
+      const result: CodeTestResult = {
+        ok: false,
+        error: 'ValueError: boom',
+        duration_ms: 4,
+        variables: { retries: 3 },
+      };
+      render(<CodeRunSection {...idle} result={result} />);
+      expect(screen.getByText(/starting values, not a live run/i)).toBeInTheDocument();
+    });
+
+    it('says nothing when the flow declares no variables', () => {
+      const result: CodeTestResult = { ok: true, items: [], duration_ms: 5, variables: {} };
+      render(<CodeRunSection {...idle} result={result} />);
+      expect(screen.queryByText(/starting values/i)).not.toBeInTheDocument();
+    });
+
+    it('says nothing when the server predates the field', () => {
+      const result: CodeTestResult = { ok: true, items: [], duration_ms: 5 };
+      render(<CodeRunSection {...idle} result={result} />);
+      expect(screen.queryByText(/starting values/i)).not.toBeInTheDocument();
+    });
+  });
+
   it('runs on click', () => {
     const run = vi.fn();
     render(<CodeRunSection {...idle} run={run} />);

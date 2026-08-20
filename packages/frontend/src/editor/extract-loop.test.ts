@@ -9,6 +9,7 @@ import {
   nodeReferences,
   replaceChainWithLoop,
   LOOP_TYPE,
+  RETURN_TYPE,
   SUBWORKFLOW_TRIGGER_TYPE,
 } from './extract-loop';
 import { DEFAULT_NODE_SETTINGS, type NodeManifest } from './types';
@@ -41,6 +42,7 @@ const MANIFESTS = new Map<string, NodeManifest>(
       manifest({ name: 'tamtree.set', display_name: 'Set Fields' }),
       manifest({ name: 'tamtree.save_asset', display_name: 'Save Asset' }),
       manifest({ name: 'tamtree.split_out', display_name: 'Split Out' }),
+      manifest({ name: 'tamtree.return', display_name: 'Return' }),
       manifest({
         name: 'tamtree.if',
         display_name: 'If',
@@ -319,14 +321,18 @@ describe('loopBodyDefinition', () => {
     const { nodes, chain } = showcase();
     const body = loopBodyDefinition(nodes, chain, MANIFESTS)!;
 
+    const ret = body.nodes[body.nodes.length - 1];
     expect(body.flow_type).toBe('pipeline');
     expect(body.nodes[0].type).toBe(SUBWORKFLOW_TRIGGER_TYPE);
-    expect(body.nodes.slice(1).map((entry) => entry.id)).toEqual(chain);
-    expect(body.nodes_in_order).toEqual([body.nodes[0].id, ...chain]);
+    // Trigger, the chain with its ids intact, then a Return to close it.
+    expect(ret.type).toBe(RETURN_TYPE);
+    expect(body.nodes.slice(1, -1).map((entry) => entry.id)).toEqual(chain);
+    expect(body.nodes_in_order).toEqual([body.nodes[0].id, ...chain, ret.id]);
     expect(body.connections).toEqual([
       { from_node: body.nodes[0].id, from_port: 'main', to_node: 'generate_image', to_port: 'main' },
       { from_node: 'generate_image', from_port: 'main', to_node: 'fetch_image', to_port: 'main' },
       { from_node: 'fetch_image', from_port: 'main', to_node: 'save_image', to_port: 'main' },
+      { from_node: 'save_image', from_port: 'main', to_node: ret.id, to_port: 'main' },
     ]);
     // Params come across intact — that is the whole point of the move.
     expect(body.nodes[1].params).toEqual({ url: "{{ $json['visual_prompt'] }}" });
@@ -342,11 +348,13 @@ describe('loopBodyDefinition', () => {
   it('lays the body out as a left-to-right row', () => {
     const { nodes, chain } = showcase();
     const body = loopBodyDefinition(nodes, chain, MANIFESTS)!;
+    // Trigger, three copied steps, then the Return that closes the body.
     expect(body.nodes.map((entry) => entry.position)).toEqual([
       [40, 160],
       [280, 160],
       [520, 160],
       [760, 160],
+      [1000, 160],
     ]);
   });
 

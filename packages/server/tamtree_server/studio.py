@@ -82,6 +82,7 @@ from tamtree_server.code_run import (
     resolve_inputs,
     sanitize_error,
     strip_control,
+    variable_defaults,
 )
 from tamtree_server.events import run_sse_frames
 from tamtree_server.publishing import dispatch_promotion, stage_publish
@@ -410,6 +411,12 @@ class StudioStepOut(StepOut):
     items_in: int | None
     items_out: int | None
     ports: dict[str, int] | None
+    # §6.7: the run's `$vars` at the end of this step, as a snapshot. Same
+    # optionality rule as the counts above and for the same reason — `None` is
+    # *never captured* (a pre-P4a run, or a row still in its opening `running`
+    # state) and `{}` is a measured "this flow declares no variables". The pane
+    # renders those two differently, so the endpoint must not flatten them.
+    variables: dict[str, Any] | None
 
 
 class StudioStepPage(BaseModel):
@@ -1730,11 +1737,12 @@ async def _code_run_scope(
     flow_id: str,
     node_id: str,
     override: list[dict[str, Any]] | None,
-) -> tuple[dict[str, list[Item]], list[dict[str, Any]]]:
+) -> tuple[dict[str, list[Item]], list[dict[str, Any]], dict[str, Any]]:
     """Assemble the editor's sample scope from the draft's pinned data (P3.4):
-    `node_items` (id → items, for `{{ }}` upstream refs) and the sample fed to
+    `node_items` (id → items, for `{{ }}` upstream refs), the sample fed to
     the code — the caller's `sample_items`, else the node's pinned upstream
-    output, else a single empty item."""
+    output, else a single empty item — and §6.7's `$vars` as the flow declares
+    them (P1), which is what the first step of a real run would see."""
     async with _tx(deps, workspace_id) as conn:
         flow = await _fetch_flow(conn, workspace_id, flow_id)
     node_items: dict[str, list[Item]] = {}
@@ -1753,7 +1761,7 @@ async def _code_run_scope(
                 upstream_sample = [it.model_dump(mode="json", by_alias=True) for it in pinned[up]]
                 break
     sample = override if override is not None else (upstream_sample or [{"json": {}}])
-    return node_items, sample
+    return node_items, sample, variable_defaults(definition)
 
 
 class PackageOut(BaseModel):
@@ -2110,14 +2118,19 @@ async def test_code(
         await check_budget(conn, ctx.workspace_id)  # P4.9: 402 before executing
     await _check_code_run_rate(request, ctx.workspace_id)  # TI-6: 429 at the cap
 
-    node_items, sample_items = await _code_run_scope(
+    node_items, sample_items, variables = await _code_run_scope(
         deps, ctx.workspace_id, flow_id, node_id, body.sample_items
     )
     try:
-        inputs = resolve_inputs(body.input_data, sample_items=sample_items, node_items=node_items)
+        inputs = resolve_inputs(
+            body.input_data,
+            sample_items=sample_items,
+            node_items=node_items,
+            variables=variables,
+        )
     except ValueError as error:  # bad expression / row — plain-language, no leak
         message = sanitize_error(str(error))
-        return CodeTestOut(ok=False, error=message, detail=message)
+        return CodeTestOut(ok=False, error=message, detail=message, variables=variables)
 
     runtime = await _studio_tool_runtime(request, deps)
     # Same helpers the node uses, so the editor and a real run resolve an egress
@@ -2150,6 +2163,12 @@ async def test_code(
             "code": body.code,
             "items": sample_items,
             "inputs": inputs,
+            # The same `variables` the Inputs rows above resolved against,
+            # so `variables['x']` in the code and `{{ $vars['x'] }}` in a row
+            # cannot answer differently in the one surface built to compare
+            # them. `_code_run_scope` already computed it from the flow's
+            # declared defaults (architect §5.3).
+            "variables": variables,
         },
         workspace_id=ctx.workspace_id,
         idempotency_key=None,
@@ -2167,7 +2186,13 @@ async def test_code(
 
     if not result.ok:
         message = sanitize_error(result.error or "code failed")
-        return CodeTestOut(ok=False, error=message, detail=message, duration_ms=result.duration_ms)
+        return CodeTestOut(
+            ok=False,
+            error=message,
+            detail=message,
+            duration_ms=result.duration_ms,
+            variables=variables,
+        )
     output = result.output or {}
     raw_logs = output.get("logs", []) or []
     return CodeTestOut(
@@ -2175,6 +2200,9 @@ async def test_code(
         items=output.get("items", []),
         logs=[strip_control(str(line)) for line in raw_logs],  # MC-8 before render
         duration_ms=result.duration_ms,
+        # Reported on every outcome, failures included: "which starting values
+        # did this run against" is asked hardest when the code did not work.
+        variables=variables,
     )
 
 
@@ -2196,7 +2224,7 @@ async def _check_code_gen_rate(request: Request, workspace_id: str) -> None:
 async def _code_node_context(
     deps: V1Deps, workspace_id: str, flow_id: str, node_id: str
 ) -> tuple[list[str], list[str]]:
-    """The node's Input Data row **names** and its declared package names, read
+    """The node's Inputs row **names** and its declared package names, read
     from the draft. Names only — a row's value can hold live customer data
     pulled through `{{ }}`, and the author does not expect the editor to
     forward it to a model provider."""
@@ -2271,7 +2299,7 @@ async def generate_code(
         )
 
     input_names, packages = await _code_node_context(deps, ctx.workspace_id, flow_id, node_id)
-    _, sample_items = await _code_run_scope(deps, ctx.workspace_id, flow_id, node_id, None)
+    _, sample_items, _ = await _code_run_scope(deps, ctx.workspace_id, flow_id, node_id, None)
     # MC-7: sample values are redacted before they leave the deployment, and the
     # slot is dropped entirely when no PII detector is wired (fail closed).
     sample = await apply_redactor(
@@ -2374,7 +2402,7 @@ async def infer_output_schema(
         )
 
     input_names, _packages = await _code_node_context(deps, ctx.workspace_id, flow_id, node_id)
-    _, sample_items = await _code_run_scope(deps, ctx.workspace_id, flow_id, node_id, None)
+    _, sample_items, _ = await _code_run_scope(deps, ctx.workspace_id, flow_id, node_id, None)
     # MC-7, exactly as codegen: the sample is redacted before it leaves the
     # deployment, and the slot is dropped entirely when no PII detector is wired.
     sample = await apply_redactor(
@@ -2598,7 +2626,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                 text(
                     "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
-                    " s.iteration, s.items_in, s.items_out, s.ports,"
+                    " s.iteration, s.items_in, s.items_out, s.ports, s.variables,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
                     "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
@@ -2633,6 +2661,7 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         items_in=row.items_in,
         items_out=row.items_out,
         ports=row.ports,
+        variables=row.variables,
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(
             finished_at - timedelta(milliseconds=duration_ms)

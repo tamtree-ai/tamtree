@@ -6,12 +6,12 @@ import time
 import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.testing import ToolRuntimeContract
 
 
 def _ctx(
-    code: str, *, items: list[dict[str, object]] | None = None, **params: object
+    code: str | None, *, items: list[dict[str, object]] | None = None, **params: object
 ) -> NodeTestContext:
     return NodeTestContext(
         inputs={"main": [Item.model_validate(item) for item in (items or [])]},
@@ -84,12 +84,42 @@ async def test_code_empty_input_data_is_fine() -> None:
 
 
 async def test_code_rejects_non_dict_input_rows() -> None:
-    with pytest.raises(RuntimeError, match="row needs a name and a value"):
+    # `NodeConfigurationError`, not a bare RuntimeError: a bad Input Data row is
+    # the author's to fix, and the category is what stops the run banner from
+    # calling it an internal error.
+    with pytest.raises(NodeConfigurationError, match="row needs a name and a value"):
         await CodeNode().execute(_ctx("items = []", input_data=[123]))
 
 
+async def test_empty_code_passes_items_through_instead_of_failing() -> None:
+    """A half-built step is a normal thing to save and test through, so an empty
+    code box is a no-op, not a failed run.
+
+    Pass-through and not zero items: a step that emits nothing emits no ports,
+    which prunes everything downstream — an empty step mid-flow would silently
+    delete the rest of it.
+    """
+    incoming: list[dict[str, object]] = [{"json": {"n": 1}}, {"json": {"n": 2}}]
+    for blank in ("", "   ", "\n\t ", None):
+        outputs = await CodeNode().execute(_ctx(blank, items=incoming))
+        assert [item.json_ for item in outputs["main"]] == [{"n": 1}, {"n": 2}]
+
+
+async def test_empty_code_needs_no_runtime_at_all() -> None:
+    """The short-circuit is above the sandbox, so a blank step does not need a
+    language runtime installed — a blank JavaScript step failing with "needs
+    the Deno runtime" would be absurd."""
+    outputs = await CodeNode().execute(_ctx("", language="javascript", items=[{"json": {"a": 1}}]))
+    assert [item.json_ for item in outputs["main"]] == [{"a": 1}]
+
+
+async def test_empty_code_with_no_input_emits_nothing_but_does_not_fail() -> None:
+    outputs = await CodeNode().execute(_ctx(""))
+    assert outputs["main"] == []
+
+
 async def test_code_rejects_duplicate_input_names() -> None:
-    with pytest.raises(RuntimeError, match="can't share the name"):
+    with pytest.raises(NodeConfigurationError, match="can't share the name"):
         await CodeNode().execute(
             _ctx(
                 "items = []",
@@ -178,3 +208,52 @@ async def test_a_bare_type_error_keeps_its_own_message() -> None:
     result = await _run_code("items = 1 + 'two'")
     assert result.error is not None
     assert result.error.startswith("TypeError")
+
+
+async def test_code_reads_flow_variables_by_name() -> None:
+    """§6.7: `variables` is a real binding, not a detour through Input Data.
+
+    The reported failure this closes is an author writing `variables['x']`
+    against a name they had to declare in Flow settings, an Input Data row, and
+    the code — three places to disagree. One binding, one name."""
+    ctx = NodeTestContext(
+        inputs={"main": []},
+        params={"language": "python", "code": "items = [{'n': variables['retries']}]"},
+        variables={"retries": 3},
+    )
+    outputs = await CodeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"n": 3}]
+
+
+async def test_code_variables_binding_is_a_copy_not_a_write_channel() -> None:
+    """D3(a): `Set Variable` stays the single writer.
+
+    Assigning into the binding is legal Python and has to be — refusing it would
+    need a proxy object whose failure mode is worse than the confusion. What
+    must hold is that the write goes nowhere: no `variable_updates`, so the
+    engine has nothing to lift onto the step."""
+    ctx = NodeTestContext(
+        inputs={"main": []},
+        params={
+            "language": "python",
+            "code": "variables['retries'] = 99\nitems = [{'n': variables['retries']}]",
+        },
+        variables={"retries": 3},
+    )
+    outputs = await CodeNode().execute(ctx)
+    # The mutation is visible inside the process...
+    assert [item.json_ for item in outputs["main"]] == [{"n": 99}]
+    # ...and reaches nothing outside it.
+    assert ctx.variable_updates == {}
+    assert ctx.variables() == {"retries": 3}
+
+
+async def test_code_binds_empty_variables_when_the_flow_declares_none() -> None:
+    """A flow with no variables binds `{}`, not a NameError. The empty case is
+    the common one and it should read as "nothing here", not as a broken step."""
+    ctx = NodeTestContext(
+        inputs={"main": []},
+        params={"language": "python", "code": "items = [{'n': len(variables)}]"},
+    )
+    outputs = await CodeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"n": 0}]

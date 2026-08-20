@@ -9,6 +9,7 @@ from dateutil.parser import isoparse
 if TYPE_CHECKING:
     from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
     from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
+    from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
 
 T = TypeVar("T", bound="StudioStepOut")
@@ -66,6 +67,7 @@ class StudioStepOut:
             step_index (int):
             tokens_in (int):
             tokens_out (int):
+            variables (Union['StudioStepOutVariablesType0', None]):
     """
 
     cost_usd: float
@@ -86,11 +88,13 @@ class StudioStepOut:
     step_index: int
     tokens_in: int
     tokens_out: int
+    variables: Union["StudioStepOutVariablesType0", None]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
         from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
+        from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
         cost_usd = self.cost_usd
 
@@ -152,6 +156,12 @@ class StudioStepOut:
 
         tokens_out = self.tokens_out
 
+        variables: Union[None, dict[str, Any]]
+        if isinstance(self.variables, StudioStepOutVariablesType0):
+            variables = self.variables.to_dict()
+        else:
+            variables = self.variables
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -174,6 +184,7 @@ class StudioStepOut:
                 "step_index": step_index,
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
+                "variables": variables,
             }
         )
 
@@ -183,6 +194,7 @@ class StudioStepOut:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
         from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
+        from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
         d = dict(src_dict)
         cost_usd = d.pop("cost_usd")
@@ -313,6 +325,21 @@ class StudioStepOut:
 
         tokens_out = d.pop("tokens_out")
 
+        def _parse_variables(data: object) -> Union["StudioStepOutVariablesType0", None]:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                variables_type_0 = StudioStepOutVariablesType0.from_dict(data)
+
+                return variables_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["StudioStepOutVariablesType0", None], data)
+
+        variables = _parse_variables(d.pop("variables"))
+
         studio_step_out = cls(
             cost_usd=cost_usd,
             duration_ms=duration_ms,
@@ -332,6 +359,7 @@ class StudioStepOut:
             step_index=step_index,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
+            variables=variables,
         )
 
         studio_step_out.additional_properties = d

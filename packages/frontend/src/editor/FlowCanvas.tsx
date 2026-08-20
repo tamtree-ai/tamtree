@@ -54,6 +54,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
+import { isFieldVisible } from '../components/fields/paramFields';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { Button, useToast } from '../components/ui';
@@ -139,6 +140,7 @@ import {
   loopLint,
   memberCapabilityLint,
   pipelineLint,
+  requiredParamLint,
   respondLint,
   variableLint,
   CREW_LEAD_TYPES,
@@ -202,7 +204,9 @@ import type {
   NodeSettings,
   PinnedData,
   PinnedItem,
+  TestDataSource,
   PortType,
+  VariableSpec,
 } from './types';
 import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
@@ -419,6 +423,11 @@ export interface EditorSidePanelProps {
   upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData: PinnedData;
+  /** Writes the selected node's pinned items (`null` clears) and where they
+   *  came from — what the trigger's Test data card saves. */
+  onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
+  /** The selected node's fixture provenance, when it has one. */
+  testDataSource?: TestDataSource;
   onParamChange: (name: string, value: unknown) => void;
   /** Live (per-keystroke) update for text/expression params — no history entry.
    *  Defaults to `onParamChange` when omitted (tests / non-canvas callers). */
@@ -438,6 +447,10 @@ export interface EditorSidePanelProps {
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
+  /** P2c: the draft's §6.7 variables, for the step panel's "This run" group,
+   *  and the way to Flow settings from its empty state. */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
   /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
   stepOrderIds?: string[];
   /** C8: select another step from the inspector's nav. */
@@ -458,6 +471,9 @@ export interface EditorSidePanelProps {
   onNoteCommit?: () => void;
   /** The selected step's state in the current run, for the inspector header. */
   selectedRunState?: NodeRunState;
+  /** P0.3: whether the run `selectedRunState` came from has finished. Undefined
+   *  when no run is in view, which is what the chip reads as "not run yet". */
+  selectedRunFinished?: boolean;
   onDuplicateNode?: () => void;
   onDeleteNode?: () => void;
   /** T1.3: rename the selected step. Undefined when there is nothing selected
@@ -926,6 +942,8 @@ export function EditorSidePanel({
   upstreamSteps,
   runId,
   pinnedData,
+  onPinnedChange,
+  testDataSource,
   onParamChange,
   onParamInput,
   onParamCommit,
@@ -937,6 +955,8 @@ export function EditorSidePanel({
   memberFocus,
   onRunFrom,
   runPending,
+  variables,
+  onEditVariables,
   stepOrderIds,
   onSelectStep,
   otherRunningStep,
@@ -947,6 +967,7 @@ export function EditorSidePanel({
   onNoteInput,
   onNoteCommit,
   selectedRunState,
+  selectedRunFinished,
   onDuplicateNode,
   onDeleteNode,
   onRenameNode,
@@ -1003,6 +1024,8 @@ export function EditorSidePanel({
       upstreamSteps={upstreamSteps}
       runId={runId}
       pinnedData={pinnedData}
+      onPinnedChange={onPinnedChange}
+      testDataSource={testDataSource}
       onChange={onParamChange}
       onInput={onParamInput}
       onCommit={onParamCommit}
@@ -1015,7 +1038,10 @@ export function EditorSidePanel({
       onSettingsChange={onSettingsChange}
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
+      variables={variables}
+      onEditVariables={onEditVariables}
       runState={selectedRunState}
+      runFinished={selectedRunFinished}
       onDuplicate={onDuplicateNode}
       onDelete={onDeleteNode}
       onRename={onRenameNode}
@@ -1183,6 +1209,10 @@ export interface FlowCanvasProps {
   onLintChange?: (issues: FlowLintIssue[]) => void;
   /** Live test-run progress: drives the node rings + the output drawer. */
   run?: RunProgress | null;
+  /** P2c: the draft's §6.7 variables, for the step panel's "This run" group,
+   *  and the way to Flow settings from its empty state. */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
   /** Partial execution (P3.4): start a test run from the given step. */
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
@@ -1234,6 +1264,8 @@ function FlowCanvasInner({
   onDefinitionChange,
   onLintChange,
   run,
+  variables,
+  onEditVariables,
   onRunFrom,
   runPending,
   onStopAndRun,
@@ -1250,6 +1282,14 @@ function FlowCanvasInner({
   const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [pinnedData, setPinnedData] = useState<PinnedData>(definition.pinned_data ?? {});
+  /* Where each trigger's fixture came from. Canvas state rather than a param,
+     because it moves with the pin: the two are written in one gesture, undone
+     in one entry, and a source that outlived its fixture would be a chip about
+     nothing. It rides out in `settings.test_data_sources` (§17.10 draft-only,
+     stripped wherever pins are). */
+  const [testDataSources, setTestDataSources] = useState<Record<string, TestDataSource>>(
+    definition.settings?.test_data_sources ?? {},
+  );
   const { screenToFlowPosition, fitView, getViewport, setViewport } = useReactFlow();
   /* The canvas's own zoom floor, read from the store rather than repeated as a
      literal: the framing below must not zoom past what a user could reach with
@@ -1326,7 +1366,15 @@ function FlowCanvasInner({
     if (!onDefinitionChange) return;
     let draft: FlowDefinition;
     try {
-      draft = graphToFlow(nodes, edges, definition, pinnedData, (dropped) => {
+      /* Provenance travels in the definition's settings, so the emitted draft
+         carries the canvas's copy rather than the one the flow was loaded
+         with — otherwise a source recorded here would be dropped by the next
+         node drag. */
+      const previous: FlowDefinition = {
+        ...definition,
+        settings: { ...definition.settings, test_data_sources: testDataSources },
+      };
+      draft = graphToFlow(nodes, edges, previous, pinnedData, (dropped) => {
         // Belt-and-braces (R3-F-001): a connection referencing a node that
         // isn't on the canvas would otherwise fail Save server-side with no
         // way to recover short of reloading. Drop it here and say so, rather
@@ -1351,7 +1399,7 @@ function FlowCanvasInner({
       pendingCommit.current = false;
       dispatchHistory({ type: 'commit', definition: draft });
     }
-  }, [nodes, edges, definition, pinnedData, onDefinitionChange, toast]);
+  }, [nodes, edges, definition, pinnedData, testDataSources, onDefinitionChange, toast]);
 
   /* Restore a snapshot onto the canvas. Runs through the same state as a live
      edit (which re-emits it via onDefinitionChange → the normal save path), and
@@ -1362,6 +1410,7 @@ function FlowCanvasInner({
       setNodes(graph.nodes);
       setEdges(graph.edges);
       setPinnedData(snapshot.pinned_data ?? {});
+      setTestDataSources(snapshot.settings?.test_data_sources ?? {});
       /* Reconcile the inspector: if the restored graph no longer contains the
          selected node (undo of an add, redo of a delete), drop the selection so
          the panel never points at a node that isn't on the canvas. Synthetic
@@ -1872,9 +1921,19 @@ function FlowCanvasInner({
   /* `pinned_data` is part of the definition (`graphToFlow` folds it in), so
      pin/unpin is an edit like any other and the soft freeze (§20.3) holds it. */
   const pinNode = useCallback(
-    (nodeId: string, items: PinnedItem[]) => {
+    (nodeId: string, items: PinnedItem[], source?: TestDataSource) => {
       if (composerBusy) return;
       setPinnedData((current) => ({ ...current, [nodeId]: items }));
+      /* Written in the same gesture as the pin, so the card can never show a
+         payload whose stated source belongs to the one before it. A pin with
+         no source given (every non-trigger pin) drops any stale entry rather
+         than keeping one. */
+      setTestDataSources((current) => {
+        const next = { ...current };
+        if (source) next[nodeId] = source;
+        else delete next[nodeId];
+        return next;
+      });
       pendingCommit.current = true; // pin is its own discrete undo entry
     },
     [composerBusy],
@@ -1884,6 +1943,9 @@ function FlowCanvasInner({
     (nodeId: string) => {
       if (composerBusy) return;
       setPinnedData((current) =>
+        Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
+      );
+      setTestDataSources((current) =>
         Object.fromEntries(Object.entries(current).filter(([id]) => id !== nodeId)),
       );
       pendingCommit.current = true; // unpin is its own discrete undo entry
@@ -2265,6 +2327,19 @@ function FlowCanvasInner({
         type: node.data.instance.type,
         kind: node.data.manifest?.kind,
         params: node.data.instance.params,
+        /* Required params the inspector is actually showing. Filtered here
+           rather than inside `requiredParamLint` because `isFieldVisible` and
+           the manifest both live on this side — the same split `param-groups`
+           uses. Without the visibility filter a field gated behind a
+           `display_options.show` clause (Allowed websites, only shown for
+           "Only these websites") would be chipped as blank while invisible. */
+        requiredParams: (node.data.manifest?.params ?? [])
+          .filter(
+            (field) =>
+              field.required &&
+              isFieldVisible(field, node.data.instance.params, node.data.manifest?.params ?? []),
+          )
+          .map((field) => ({ name: field.name, label: field.label })),
       })),
     [nodes],
   );
@@ -2343,7 +2418,19 @@ function FlowCanvasInner({
      flow being edited (self-recursion dies at the depth guard on level 3).
      Warnings both — `validate_flow` owns the unambiguous defects, and a loop
      pointed at a body still being written is a reasonable half-finished state. */
-  const loopIssues = useMemo(() => loopLint(lintNodes, flowId), [lintNodes, flowId]);
+  const loopWatchedPorts = useMemo(
+    () =>
+      new Set(
+        definition.connections
+          .filter((c) => c.from_port === 'failed' || c.from_port === 'status')
+          .map((c) => c.from_node),
+      ),
+    [definition.connections],
+  );
+  const loopIssues = useMemo(
+    () => loopLint(lintNodes, flowId, undefined, loopWatchedPorts),
+    [lintNodes, flowId, loopWatchedPorts],
+  );
 
   /* Phase 5 task 5.3: a Respond to Webhook step nothing will ever read — no
      Webhook Trigger in the flow, or one that answers its caller right away.
@@ -2401,6 +2488,13 @@ function FlowCanvasInner({
     agentCatalog.data,
   ]);
 
+  /* A required param left blank. Warning: a half-built step is a normal thing
+     to save and test through, so this must never block. Last in the list on
+     purpose — `lintByNode` takes the first issue per node, so a rule with copy
+     written for the specific param (a Crew step's unset `crew_flow_id`) keeps
+     the chip and this generic one does not displace it. */
+  const requiredParamIssues = useMemo(() => requiredParamLint(lintNodes), [lintNodes]);
+
   const lintIssues = useMemo(
     () => [
       ...topologyIssues,
@@ -2413,6 +2507,7 @@ function FlowCanvasInner({
       ...loopIssues,
       ...respondIssues,
       ...ifBranchIssues,
+      ...requiredParamIssues,
     ],
     [
       topologyIssues,
@@ -2425,6 +2520,7 @@ function FlowCanvasInner({
       loopIssues,
       respondIssues,
       ifBranchIssues,
+      requiredParamIssues,
     ],
   );
 
@@ -4835,6 +4931,13 @@ function FlowCanvasInner({
         upstreamSteps={upstreamSteps}
         runId={pinnedRunId ?? undefined}
         pinnedData={pinnedData}
+        onPinnedChange={
+          selectedId
+            ? (items, source) =>
+                items ? pinNode(selectedId, items, source) : unpinNode(selectedId)
+            : undefined
+        }
+        testDataSource={selectedId ? testDataSources[selectedId] : undefined}
         onParamChange={onParamChange}
         onParamInput={onParamInput}
         onParamCommit={onParamCommit}
@@ -4846,6 +4949,8 @@ function FlowCanvasInner({
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         runPending={runPending}
+        variables={variables}
+        onEditVariables={onEditVariables}
         stepOrderIds={stepOrderIds}
         onSelectStep={selectNodeById}
         otherRunningStep={otherRunningStep}
@@ -4858,6 +4963,9 @@ function FlowCanvasInner({
         onNoteInput={onNoteInput}
         onNoteCommit={onNoteCommit}
         selectedRunState={selectedId ? live?.nodes[selectedId] : undefined}
+        /* P0.3: `undefined` while no run is in view — the chip's "not run yet".
+           Once one is, §6.2's terminal statuses are the ones that mean over. */
+        selectedRunFinished={live ? !isRunInFlight(live.status) : undefined}
         onDuplicateNode={selectedId ? onDuplicateNode : undefined}
         onDeleteNode={selectedId ? onDeleteNode : undefined}
         onRenameNode={selectedId ? onRenameNode : undefined}

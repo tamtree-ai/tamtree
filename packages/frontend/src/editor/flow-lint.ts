@@ -62,6 +62,17 @@ export const PIPELINE_LINT_COPY = {
  *  `crew_lead_types` default (the server injects the same). */
 export const CREW_LEAD_TYPES: ReadonlySet<string> = new Set(['tamtree.agent']);
 
+/** One manifest param the required-param lint should check, already narrowed
+ *  to the fields that are both `required` and *visible* under the node's
+ *  current `display_options.show` state. The filtering happens at the caller,
+ *  where `isFieldVisible` and the manifest are both at hand — the same split
+ *  `param-groups.ts` uses, and what keeps this module free of a second copy of
+ *  the visibility rule to drift against. */
+export interface RequiredParam {
+  name: string;
+  label: string;
+}
+
 export interface LintNode {
   id: string;
   type: string;
@@ -69,6 +80,10 @@ export interface LintNode {
   /** The node's params, for the rules that read one (`agentReferenceLint`).
    *  Optional: the topology rules only look at type and kind. */
   params?: Record<string, unknown>;
+  /** Required + currently-visible manifest params (`requiredParamLint`).
+   *  Absent means "nothing to check" — every existing caller and fixture keeps
+   *  its behaviour without naming the field. */
+  requiredParams?: readonly RequiredParam[];
 }
 
 /**
@@ -214,6 +229,54 @@ export function agentToolLint(
         message: PIPELINE_LINT_COPY.agentSideEffectingTools,
         severity: 'warning',
       });
+    }
+  }
+  return issues;
+}
+
+/** Plain-language copy for the blank-required-param warning. */
+export const REQUIRED_PARAM_LINT_COPY = {
+  empty: (label: string) => `${label} is empty — this step needs it`,
+} as const;
+
+/**
+ * A manifest param declared `required` that the node has left blank.
+ *
+ * **Warning severity, and deliberately not an error.** A half-built step is a
+ * normal thing to have in a draft: you drop a Code step, wire it up, run the
+ * flow to see the shape of what reaches it, and *then* write the code. Blocking
+ * save on that would make the editor unusable, and blocking Publish is a
+ * separate call the server has to make anyway — the browser is not a gate
+ * (`validate_flow` owns the unambiguous defects).
+ *
+ * This exists because a blank required box used to have no early surface at
+ * all. The Code node in particular now passes its items straight through when
+ * the box is empty rather than failing the run, which is the friendlier
+ * behaviour but also a silent one — so the chip on the canvas *is* the signal.
+ *
+ * Blank means unset, an empty or whitespace-only string, or an empty list. `0`
+ * and `false` are values, not blanks. A node with no `requiredParams` is
+ * skipped, as is one whose manifest never loaded (`kind === undefined`) — the
+ * server reports the unknown type and two chips for one mistake help nobody.
+ */
+export function requiredParamLint(nodes: LintNode[]): FlowLintIssue[] {
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind === undefined) continue; // unknown manifest — server's issue
+    for (const field of node.requiredParams ?? []) {
+      const value = node.params?.[field.name];
+      const blank =
+        value === undefined ||
+        value === null ||
+        (typeof value === 'string' && value.trim() === '') ||
+        (Array.isArray(value) && value.length === 0);
+      if (blank) {
+        issues.push({
+          nodeId: node.id,
+          message: REQUIRED_PARAM_LINT_COPY.empty(field.label),
+          severity: 'warning',
+        });
+      }
     }
   }
   return issues;
@@ -634,6 +697,9 @@ export const LOOP_LINT_COPY = {
     ' pass or run until the maximum',
   selfReference:
     'this loop runs the flow it is in — nesting stops at three levels, so it will fail part way',
+  unwatchedFailures:
+    "this loop skips items that fail but nothing reads its 'failed' or 'status' output —" +
+    ' connect one, or a skipped item leaves no trace',
 } as const;
 
 /**
@@ -654,6 +720,11 @@ export function loopLint(
   nodes: LintNode[],
   currentFlowId: string | null | undefined,
   loopTypes: ReadonlySet<string> = LOOP_TYPES,
+  /** Ids of loop nodes with a `failed` or `status` edge already wired out of
+   *  them. Empty by default, so a caller that has not been updated simply does
+   *  not raise the `unwatchedFailures` warning rather than raising it wrongly
+   *  on every loop. */
+  watchedPorts: ReadonlySet<string> = new Set(),
 ): FlowLintIssue[] {
   const issues: FlowLintIssue[] = [];
   for (const node of nodes) {
@@ -680,6 +751,16 @@ export function loopLint(
       // Self-recursion dies at the depth guard on pass 1 of nesting level 3.
       // Telling the author now beats telling them at 3am.
       warn(LOOP_LINT_COPY.selfReference);
+    }
+    // `skip` routes a failed pass to `failed`/`status`. With neither wired, the
+    // run goes green and the only record of the loss is the step list — exactly
+    // the trap the MinIO verification hit, where five upserts failed underneath
+    // a succeeded run. Deliberately NOT paired with a warning about the default
+    // 25-pass cap: that would chip every freshly dropped Loop, and the engine
+    // already refuses an over-long list before pass 0 with a message naming the
+    // real numbers, which a static guess cannot match.
+    if (params.mode !== 'while' && params.on_item_error === 'skip' && !watchedPorts.has(node.id)) {
+      warn(LOOP_LINT_COPY.unwatchedFailures);
     }
   }
   return issues;

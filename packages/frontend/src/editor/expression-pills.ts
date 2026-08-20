@@ -22,6 +22,15 @@ export type Segment =
    *  subscript chain verbatim, which is what a contract's `ContractField`
    *  carries and what `makePathRef` takes back. */
   | { kind: 'ref'; nodeId: string; field: string; expression: string; raw: string }
+  /** `{{ $vars['retries'] }}` — §6.7 run state, by name. No path: a variable is
+   *  whole, and a subscript into one is an expression like any other, so it
+   *  falls to `expr` rather than pretending to be a named thing (P2c). */
+  | { kind: 'vars'; name: string; raw: string }
+  /** `{{ $json["body"]["status"] }}` — the item *this* step receives, which on
+   *  a **trigger** is the payload the run starts with. That is the only form
+   *  available there: a trigger has no upstream, so `$node("…")` has nothing to
+   *  name, and its own "Only start when" reads `$json` (P2d). */
+  | { kind: 'json'; field: string; expression: string; raw: string }
   | { kind: 'expr'; raw: string }; // any other {{ … }}
 
 /** Index just past the string literal opening at `text[start]`. Mirrors
@@ -72,8 +81,28 @@ function findClose(text: string, start: number): number {
  *  can show — the engine has always evaluated them. */
 const REF_RE = /^\s*\$node\("((?:[^"\\]|\\.)+)"\)\.json((?:\[(?:"(?:[^"\\]|\\.)+"|\d+)\])+)\s*$/;
 
-/** Every `["key"]` / `[0]` step of a subscript chain, in order. */
-const STEP_RE = /\[(?:"((?:[^"\\]|\\.)+)"|(\d+))\]/g;
+/** The subscript-chain half of a reference, shared by `REF_RE` and `JSON_RE`:
+ *  one or more `["key"]` / `['key']` / `[0]` steps and nothing else. */
+const CHAIN = `(?:\\[(?:"(?:[^"\\\\]|\\\\.)+"|'(?:[^'\\\\]|\\\\.)+'|\\d+)\\])+`;
+
+/** `{{ $vars['name'] }}` — exactly one subscript, a bare name, nothing else.
+ *  A variable's name is `^[A-Za-z_][A-Za-z0-9_]*$` by `VariableSpec`, so it can
+ *  never carry a quote or backslash; anything that does is not a variable
+ *  reference and belongs in `expr`. */
+const VARS_RE = /^\s*\$vars\[(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)")\]\s*$/;
+
+/** `{{ $json["a"]["b"][0] }}` — the current item and a path into it. */
+const JSON_RE = new RegExp(`^\\s*\\$json(${CHAIN})\\s*$`);
+
+/** Every `["key"]` / `['key']` / `[0]` step of a subscript chain, in order.
+ *
+ *  Single quotes are read but never written. The chains this module *emits*
+ *  come from `ContractField.expression`, which `contract.py` builds with
+ *  `json.dumps` — always double-quoted. Chains a person **types** follow the
+ *  product's own examples, which are single-quoted throughout (a manifest's
+ *  filter reads `$json['body']['status']`), and §6.7 accepts either. Reading
+ *  only one style would leave every hand-typed path unlabelled. */
+const STEP_RE = /\[(?:"((?:[^"\\]|\\.)+)"|'((?:[^'\\]|\\.)+)'|(\d+))\]/g;
 
 /** A subscript chain as a person reads it: `["a"]["b"][0]` → `a.b[0]`. A chain
  *  of one key is just that key, which is what every pill showed before nested
@@ -81,11 +110,12 @@ const STEP_RE = /\[(?:"((?:[^"\\]|\\.)+)"|(\d+))\]/g;
 export function readablePath(expression: string): string {
   let out = '';
   for (const match of expression.matchAll(STEP_RE)) {
-    if (match[1] !== undefined) {
-      const key = unescapeLiteral(match[1]);
+    const quoted = match[1] ?? match[2];
+    if (quoted !== undefined) {
+      const key = unescapeLiteral(quoted);
       out += out === '' ? key : `.${key}`;
     } else {
-      out += `[${match[2]}]`;
+      out += `[${match[3]}]`;
     }
   }
   return out;
@@ -129,6 +159,8 @@ export function parseSegments(value: string): Segment[] {
     const raw = value.slice(opening, closing + 2);
     const inner = value.slice(opening + 2, closing);
     const match = REF_RE.exec(inner);
+    const vars = match ? null : VARS_RE.exec(inner);
+    const json = match || vars ? null : JSON_RE.exec(inner);
     if (match) {
       segments.push({
         kind: 'ref',
@@ -137,6 +169,10 @@ export function parseSegments(value: string): Segment[] {
         expression: match[2],
         raw,
       });
+    } else if (vars) {
+      segments.push({ kind: 'vars', name: vars[1] ?? vars[2], raw });
+    } else if (json) {
+      segments.push({ kind: 'json', field: readablePath(json[1]), expression: json[1], raw });
     } else {
       segments.push({ kind: 'expr', raw });
     }
@@ -183,4 +219,31 @@ export function makePathRef(
 ): Extract<Segment, { kind: 'ref' }> {
   const raw = `{{ $node("${escapeLiteral(nodeId)}").json${expression} }}`;
   return { kind: 'ref', nodeId, field: readablePath(expression), expression, raw };
+}
+
+/** The canonical form for a newly inserted `$vars` pill (P2c).
+ *
+ *  **Single quotes, unlike every other emitter here**, and deliberately: this
+ *  is the form the product's own documentation and every manifest example use
+ *  (`$json['body']['status']`), and it is what an author reading the docs will
+ *  type. The double-quoted chains elsewhere are not a style choice — they come
+ *  verbatim out of `contract.py`'s `json.dumps` and are left alone rather than
+ *  re-escaped. A variable name cannot contain a quote (`VariableSpec` pins the
+ *  identifier shape), so there is nothing here to escape either way. */
+export function makeVarsRef(name: string): Extract<Segment, { kind: 'vars' }> {
+  return { kind: 'vars', name, raw: `{{ $vars['${name}'] }}` };
+}
+
+/** The canonical form for a newly inserted `$json` pill — the item this step
+ *  receives (P2d). Takes a subscript chain a contract already wrote, and emits
+ *  it verbatim for the same reason `makePathRef` does: it came from
+ *  `contract.py`'s `json.dumps`, so it is already valid and already escaped,
+ *  and re-escaping would double every backslash. */
+export function makeJsonRef(expression: string): Extract<Segment, { kind: 'json' }> {
+  return {
+    kind: 'json',
+    field: readablePath(expression),
+    expression,
+    raw: `{{ $json${expression} }}`,
+  };
 }

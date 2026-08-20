@@ -6,7 +6,7 @@ cannot be re-enabled from inside the process (audit hooks are irremovable).
 JavaScript runs as a `deno run` subprocess whose permission flags are built up
 from nothing, so network, filesystem, subprocess, and FFI are all denied unless
 explicitly granted (D-CN2, signed off at CP-C2). Both speak the same JSON
-stdin/stdout protocol and see the same `items`/`inputs` bindings.
+stdin/stdout protocol and see the same `items`/`inputs`/`variables` bindings.
 
 Everything else — UID drop, cleared environment, per-invocation temp CWD, the
 five rlimits, process-group kill, 10 MB payload caps, network-namespace
@@ -28,6 +28,7 @@ from tamtree_sdk import (
     BinaryStore,
     ExecutionContext,
     Item,
+    NodeConfigurationError,
     NodeManifest,
     ToolLimits,
     ToolResult,
@@ -215,7 +216,18 @@ def _deny(event, args):
 
 sys.addaudithook(_deny)
 
-scope = {"items": payload["items"], "inputs": payload.get("inputs", {})}
+# `variables` is the run's $vars as of dispatch, read-only in practice:
+# it is a copy, so assigning to it changes nothing outside this process.
+# D3(a) keeps Set Variable the single writer, and a binding that looked
+# writable would be the one way to make that rule invisible.
+# `.get` rather than `[...]`: a runtime rolled forward ahead of a worker
+# is a real deployment state, and an older payload should bind an empty
+# dict rather than KeyError on every step.
+scope = {
+    "items": payload["items"],
+    "inputs": payload.get("inputs", {}),
+    "variables": dict(payload.get("variables") or {}),
+}
 result_channel = sys.stdout
 captured = io.StringIO()
 # User print()/write goes to a buffer we return as logs — never the result
@@ -278,9 +290,9 @@ for (const name of ["listen", "listenTls", "listenDatagram", "serve"]) {
   }
 }
 
-// AsyncFunction rather than eval: it gives `items`/`inputs` as real bindings,
-// supports top-level await, and lets the code reassign `items` the same way the
-// Python launcher's exec scope does.
+// AsyncFunction rather than eval: it gives `items`/`inputs`/`variables` as
+// real bindings, supports top-level await, and lets the code reassign `items`
+// the same way the Python launcher's exec scope does.
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 try {
   // `output_files` (P14 T7) is the optional materialize manifest — a var the
@@ -289,11 +301,16 @@ try {
   const run = new AsyncFunction(
     "items",
     "inputs",
+    // The run's $vars as of dispatch. A fresh object per step, so mutating it
+    // changes nothing outside this process — D3(a) keeps Set Variable the one
+    // writer. `?? {}` for the same reason the Python launcher defaults: a
+    // runtime ahead of its worker should bind empty, not throw.
+    "variables",
     payload.code +
       "\n;const __of = typeof output_files !== 'undefined' ? output_files : [];" +
       "\n;return {items: items, output_files: __of};",
   );
-  const out = await run(payload.items, payload.inputs ?? {});
+  const out = await run(payload.items, payload.inputs ?? {}, { ...(payload.variables ?? {}) });
   await write(
     Deno.stdout,
     JSON.stringify({
@@ -732,6 +749,13 @@ class SubprocessToolRuntime:
                 "code": code,
                 "items": items,
                 "inputs": input.get("inputs", {}),
+                # §6.7 `$vars`, forwarded to the launcher's `variables` binding.
+                # This dict is rebuilt key by key rather than passed through, so
+                # a field the node sets and this list forgets reaches the
+                # sandbox as silently absent — which is how `variables` bound
+                # empty on its first run. Anything new the node sends belongs
+                # here too.
+                "variables": input.get("variables") or {},
                 "network": limits.network,
                 "egress_allowlist": limits.egress_allowlist,
                 "python_path": paths.python_path,
@@ -811,8 +835,9 @@ class CodeNode:
         display_name="Code",
         description=(
             "Runs your Python code in a sandbox. Your code sees `items` (the "
-            "incoming items) and `inputs` (your Input Data values). Set `items` "
-            "to what the next step should receive."
+            "incoming items), `inputs` (your Inputs values) and `variables` "
+            "(the flow's variables, read-only). Set `items` to what the next "
+            "step should receive."
         ),
         category="Flow",
         params=[
@@ -827,13 +852,19 @@ class CodeNode:
                 ],
             },
             {
+                # Labelled "Inputs", matching the binding it becomes. "Input
+                # Data" collided with the *incoming* items — the editor had
+                # three labels containing "input" for three different things —
+                # and the binding's own name is the one word that cannot be
+                # ambiguous here.
                 "name": "input_data",
-                "label": "Input Data",
+                "label": "Inputs",
                 "type": "collection",
                 "default": [],
                 "description": (
-                    "Named values your code reads as `inputs`. Each value can be a "
-                    "literal or a {{ }} expression pulling from an earlier step."
+                    "Named values your code reads as `inputs['name']`. Each value "
+                    "can be a literal or a {{ }} expression pulling from an "
+                    "earlier step."
                 ),
             },
             {
@@ -886,8 +917,12 @@ class CodeNode:
                 # Descriptive, never enforced, like every other schema here: a
                 # code step whose output stops matching gets a drift badge, not
                 # a failed run.
+                # "What this step produces" read as a second thing to fill in,
+                # sitting six sections below the editor whose items it
+                # describes. It is a promise about the returned items, so it is
+                # named after them and the editor now carries it directly.
                 "name": "output_schema",
-                "label": "What this step produces",
+                "label": "Returned items — expected shape",
                 "type": "json",
                 "description": (
                     "The fields later steps can offer from this one, before it has run. "
@@ -913,6 +948,26 @@ class CodeNode:
         self._runtime = runtime or SubprocessToolRuntime()
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        # A step with an empty code box does nothing, so it *is* nothing: the
+        # items go straight out and the run carries on. Short-circuited here
+        # rather than handed to the sandbox because a step that runs no code
+        # should not need a runtime installed, a package cache, or a hosted
+        # profile that permits code at all — an empty JavaScript step failing
+        # with "needs the Deno runtime" would be absurd.
+        #
+        # Pass-through, never zero items: `emitted_ports` counts only ports
+        # that carried something (activities/pipeline.py), so emitting nothing
+        # prunes every downstream step — an empty step in the middle of a flow
+        # would silently delete the rest of it. Passing items through is also
+        # exactly what both launchers already do when `exec`/`AsyncFunction`
+        # runs an empty body, so this is the same answer by a cheaper route.
+        #
+        # The blank box is surfaced as an editor-time warning on the required
+        # `code` param, not as a run failure — a half-built step is a normal
+        # state to save and test through, and failing the run said otherwise.
+        blank = ctx.param("code")
+        if not isinstance(blank, str) or not blank.strip():
+            return {"main": list(ctx.input_items())}
         items = [item.model_dump(mode="json", by_alias=True) for item in ctx.input_items()]
         limits = ToolLimits(
             timeout_s=int(ctx.param("timeout_s") or 30),
@@ -924,15 +979,32 @@ class CodeNode:
         try:
             inputs = build_inputs(ctx.param("input_data"))
         except ValueError as error:
-            raise RuntimeError(f"Code node failed: {error}") from error
+            raise NodeConfigurationError(f"Code node failed: {error}") from error
         language = str(ctx.param("language") or "python")
+        # The author's params are checked here, before the runtime, and as
+        # `NodeConfigurationError` — the seam that says "this is the flow, not
+        # the platform". Left as a bare `RuntimeError`, a bad param was
+        # classified `platform.unexpected` and the run banner apologised for an
+        # outage ("not caused by your workflow configuration") over the one
+        # thing the author had to fix. The runtime keeps its own copies of
+        # these checks: it is a public entry point in its own right, and empty
+        # code is the one case where the two layers differ on purpose — the
+        # runtime still refuses it (give it code or don't call it), while the
+        # node above has already turned that case into a no-op.
+        code = blank
+        if language not in _LANGUAGES:
+            supported = ", ".join(sorted(_LANGUAGES))
+            raise NodeConfigurationError(
+                f"Code node failed: language {language!r} is not supported — "
+                f"choose one of: {supported}"
+            )
         # The node computes the set hash from its own params — the same function
         # the save path used — so the runtime never has to guess which closure a
         # step meant, and never queries a database itself.
         try:
             specs = build_packages(ctx.param("packages"), language=language)
         except ValueError as error:
-            raise RuntimeError(f"Code node failed: {error}") from error
+            raise NodeConfigurationError(f"Code node failed: {error}") from error
         # P14 T7: only when the step opts in does the runtime get a binary
         # handle (built off this node's own ctx — no worker-boot wiring) and the
         # materialize flags. An ordinary step passes neither.
@@ -941,9 +1013,15 @@ class CodeNode:
             ToolSpec(id=f"code:{ctx.node_id}", kind="code"),
             {
                 "language": language,
-                "code": ctx.param("code") or "",
+                "code": code,
                 "items": items,
                 "inputs": inputs,
+                # §6.7: the run's variables, forwarded rather than resolved.
+                # `ctx.variables()` is the snapshot fixed when this step was
+                # dispatched (SDK 1.14.0), which is the same value an expression
+                # in any other param would read as `$vars` on this step — so the
+                # binding and `{{ $vars[...] }}` cannot disagree.
+                "variables": ctx.variables(),
                 "workspace_id": ctx.workspace_id,
                 "package_set_hash": set_hash(specs, language=language) if specs else None,
                 "materialize_binaries": materialize,

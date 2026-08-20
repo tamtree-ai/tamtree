@@ -1,0 +1,581 @@
+/**
+ * DataStrip — what this run starts with, on the trigger, as one strip.
+ *
+ * ## The gap it closes
+ *
+ * A trigger's panel used to open with an Input card saying "This step starts
+ * the flow — it has no input", which is false: a test run starts with whatever
+ * payload the author supplied, and supplying it was a separate errand behind
+ * the run control's menu. Meanwhile `input_schema` sat in the body asking for a
+ * *shape*, one line under where a payload would go, so authors described their
+ * payload and watched the run emit `{}`.
+ *
+ * Four properties carried over from the card this grew out of:
+ *
+ * - **Data before shape.** You provide a payload; the declared field list is a
+ *   by-product and never a place values are typed. It survives here as a **tab
+ *   boundary** rather than a vertical one, and the `Fields` tab says so.
+ * - **A fixture is draft state.** It is the trigger's `pinned_data`, so it
+ *   survives a reload, is one undo entry, versions with the flow and is
+ *   stripped at publish — the footer line says all of that in one sentence.
+ * - **Never two truths.** There is one stored value; nothing can outrank
+ *   anything, so no screen can show a payload a run does not use.
+ * - **Every fixture states where it came from.** Four ways in, one chip that
+ *   names which of them was used and when (`settings.test_data_sources`).
+ *
+ * ## Why a strip and not two cards (P3)
+ *
+ * `TestDataCard` and a "Fields it sends to later steps" card were two adjacent
+ * mounts showing **one payload and its derived shape** — the last piece of the
+ * original one-payload-three-copies complaint still standing once the trigger
+ * card landed. They are now one strip with two tabs.
+ *
+ * **Collapsed shows names; expanded shows values.** That is the whole answer to
+ * "a large payload must not sit open in every side panel". Names are bounded by
+ * field count — a 5 MB payload still has about twenty — and names are what an
+ * author needs in order to write `$json['email']`. Values are the unbounded
+ * half, so they go behind a click *and* a scroll container that caps itself
+ * rather than growing the panel.
+ *
+ * **Open by role, not by taste.** A trigger's payload is not written *against*
+ * by the trigger's own fields, so it rests collapsed. An empty one rests
+ * **open**, because there the card is not showing data, it is asking for some,
+ * and a closed request is a request nobody answers. (`InputCard`, on a
+ * non-trigger, stays open for the mirror reason: its fields *are* what you
+ * write against.)
+ *
+ * **The sources menu is in the body, not the header.** The design put `Edit ▾`
+ * on the summary row, and `StepCard`'s collapsible shape renders its header
+ * inside a `<summary>` — where any click toggles the disclosure, so a menu
+ * there would open and close the strip instead of opening itself. The chip
+ * (inert) stays in the header; the control moved one row down.
+ */
+
+import { Check, ChevronDown, Pencil, Radio, Rewind, Trash2, Type, Zap } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+
+import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui';
+import { cn } from '../../lib/utils';
+import { SchemaBuilder } from '../SchemaBuilder';
+import { relativeTime } from '../../lib/format';
+import { PreviousRunPicker } from '../PreviousRunPicker';
+import { TestDataForm } from '../TestDataForm';
+import { WebhookCaptureSection } from '../WebhookCaptureSection';
+import type { NodeRunState } from '../run';
+import {
+  oversize,
+  parseTestData,
+  testDataFieldCount,
+  testDataItemsDropped,
+  testDataToText,
+} from '../test-data';
+import type { PinnedItem, TestDataSource } from '../types';
+import { CompactEmpty, StepCard } from './StepCard';
+import { flattenItem, sampleText } from './InputCard';
+
+/** The chip's words. A fixture with no recorded source predates the field and
+ *  reads as hand entry, which is what every fixture was before there was
+ *  anywhere else to get one from. */
+export function sourceLabel(source: TestDataSource | undefined): string {
+  if (!source) return 'Entered by hand';
+  const when = source.at ? ` · ${relativeTime(source.at)}` : '';
+  switch (source.kind) {
+    case 'previous_run':
+      return `From run #${(source.run_id ?? '').slice(-6)}${when}`;
+    case 'captured':
+      return `Caught from a real request${when}`;
+    case 'last_delivery':
+      return `From the last real delivery${when}`;
+    default:
+      return `Entered by hand${when}`;
+  }
+}
+
+/** Which way in the author picked. `paste` is hand entry that opens on the JSON
+ *  view — the same document, the other door. */
+type Editor = 'closed' | 'manual' | 'paste' | 'previous-run' | 'capture';
+
+export interface DataStripProps {
+  /** The trigger's fixture — its `pinned_data` entry. */
+  items?: PinnedItem[];
+  /** The trigger's declared `input_schema`, which turns hand entry into a form. */
+  schema?: Record<string, unknown>;
+  /** The `input_schema` param itself (P3). Absorbing the "Fields it sends to
+   *  later steps" card is what makes this a strip rather than a card: it was a
+   *  second mount describing the *same* payload, one below the other, which is
+   *  how a shape came to read as a second thing to fill in. Omitted when the
+   *  manifest has no such param, and then there is no `Fields` tab at all. */
+  schemaField?: SchemaFieldSpec;
+  onSchemaChange?: (next: unknown) => void;
+  /** Write the fixture and where it came from; `null` clears both. Omitted when
+   *  the panel is read-only, and then the card is a display. */
+  onChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
+  source?: TestDataSource;
+  /** The flow and node, for the sources that ask the server for a payload. */
+  flowId?: string;
+  nodeId?: string;
+  nodeType?: string;
+  /** Adopt a caught payload's shape as `input_schema`, the way the capture
+   *  section always has — one gesture, both outcomes. */
+  onUseFields?: (schema: unknown) => void;
+  /** The run this step took part in, for the "used by" line. */
+  runId?: string;
+  runState?: NodeRunState;
+}
+
+/** A schema param's value read as an object, or undefined when it is blank or
+ *  half-typed — the same tolerance `ParamPanel`'s `schemaParam` applies. */
+function schemaFor(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** The `input_schema` param, as the strip needs it. A narrow shape rather than
+ *  the whole `ParamField`: the strip renders one control, and taking the field
+ *  type would make it a party to the manifest's evolution for no gain. */
+export interface SchemaFieldSpec {
+  label: string;
+  description?: string | null;
+  required?: boolean;
+  value: unknown;
+}
+
+export function DataStrip({
+  items,
+  schema,
+  schemaField,
+  onSchemaChange,
+  onChange,
+  source,
+  flowId,
+  nodeId,
+  nodeType,
+  onUseFields,
+  runId,
+  runState,
+}: DataStripProps) {
+  const has = (items?.length ?? 0) > 0;
+  const [editor, setEditor] = useState<Editor>('closed');
+  const [text, setText] = useState('');
+  /* A refusal from one of the *data* sources, which do not go through the
+     parser and so have nowhere else to say it. Cleared whenever another source
+     is opened — an old complaint beside a new payload is a lie. */
+  const [refused, setRefused] = useState<string | null>(null);
+
+  /** Save a fixture that came from data rather than from text, unless it is
+   *  over the cap. Whole object or nothing: a payload sliced at a byte boundary
+   *  is a broken object, not a smaller one. */
+  const useItems = (picked: PinnedItem[], recorded: TestDataSource) => {
+    const tooBig = oversize(picked);
+    if (tooBig) {
+      setRefused(tooBig.problem);
+      return;
+    }
+    setRefused(null);
+    onChange?.(picked, recorded);
+    setEditor('closed');
+  };
+
+  const openManual = (mode: 'manual' | 'paste') => {
+    setText(testDataToText(items));
+    setRefused(null);
+    setEditor(mode);
+  };
+
+  const parsed = parseTestData(text);
+  const save = () => {
+    if (!parsed.ok) return;
+    onChange?.(
+      parsed.items.length > 0 ? parsed.items : null,
+      parsed.items.length > 0 ? { kind: 'manual', at: new Date().toISOString() } : undefined,
+    );
+    setEditor('closed');
+  };
+
+  const accessory = has ? (
+    <span className="flex items-center gap-1.5 rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-2">
+      <span className="size-1.5 rounded-full bg-brand" aria-hidden />
+      {sourceLabel(source)}
+    </span>
+  ) : (
+    <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-3">Not set</span>
+  );
+
+  /* A manual trigger has no real sender, so "catch a real one" is *omitted*
+     rather than shown disabled — a menu item that can never do anything is a
+     dead end with a tooltip. */
+  const canCapture = nodeType === 'tamtree.webhook_trigger' && Boolean(flowId && nodeId);
+
+  const sourcesMenu = (label: string) => (
+    <Menu>
+      <MenuTrigger asChild>
+        <Button variant={has ? 'ghost' : 'secondary'} size="sm">
+          {label}
+          <ChevronDown className="ml-1 size-3.5" aria-hidden />
+        </Button>
+      </MenuTrigger>
+      <MenuContent className="min-w-[240px]">
+        <MenuItem icon={<Type className="size-4" />} onSelect={() => openManual('manual')}>
+          Enter it by hand
+        </MenuItem>
+        <MenuItem
+          icon={<Rewind className="size-4" />}
+          disabled={!flowId || !nodeId}
+          onSelect={() => setEditor('previous-run')}
+        >
+          Use data from a previous run
+        </MenuItem>
+        {canCapture && (
+          <MenuItem icon={<Radio className="size-4" />} onSelect={() => setEditor('capture')}>
+            Catch a real one
+          </MenuItem>
+        )}
+        <MenuItem icon={<Pencil className="size-4" />} onSelect={() => openManual('paste')}>
+          Paste JSON
+        </MenuItem>
+      </MenuContent>
+    </Menu>
+  );
+
+  if (editor === 'manual' || editor === 'paste') {
+    return (
+      <StepCard title="Test data" icon={Zap} accessory={accessory}>
+        <TestDataForm
+          text={text}
+          onChange={setText}
+          schema={schema}
+          initialView={editor === 'paste' ? 'json' : undefined}
+          autoFocus
+        />
+        <div className="flex items-center justify-end gap-1.5">
+          <Button variant="ghost" size="sm" onClick={() => setEditor('closed')}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={!parsed.ok}
+            icon={<Check className="size-3.5" aria-hidden />}
+            onClick={save}
+          >
+            Save
+          </Button>
+        </div>
+        <p className="text-xs leading-snug text-ink-3">
+          Steps read it with <code className="font-mono">{"{{ $json['field'] }}"}</code>. Leave it
+          empty to run with no data.
+        </p>
+      </StepCard>
+    );
+  }
+
+  if (editor === 'previous-run' && flowId && nodeId) {
+    return (
+      <StepCard title="Test data" icon={Zap} accessory={accessory}>
+        {refused && <p className="text-xs leading-snug text-warn-ink">{refused}</p>}
+        <PreviousRunPicker
+          flowId={flowId}
+          nodeId={nodeId}
+          onCancel={() => setEditor('closed')}
+          onUse={(picked, run) =>
+            /* Straight in as items: `ports.main` is already `list[Item]`, so a
+               run that emitted twelve items yields a twelve-item fixture with
+               nothing parsed and no boundary to guess. */
+            useItems(picked, {
+              kind: 'previous_run',
+              run_id: run.id,
+              at: new Date().toISOString(),
+            })
+          }
+        />
+      </StepCard>
+    );
+  }
+
+  if (editor === 'capture' && flowId && nodeId) {
+    return (
+      <StepCard title="Test data" icon={Zap} accessory={accessory}>
+        {refused && <p className="text-xs leading-snug text-warn-ink">{refused}</p>}
+        <WebhookCaptureSection
+          flowId={flowId}
+          nodeId={nodeId}
+          onUseFields={(next) => onUseFields?.(next)}
+          onUsePayload={(payload) =>
+            useItems([{ json: payload }], { kind: 'captured', at: new Date().toISOString() })
+          }
+        />
+        <div className="flex items-center justify-end">
+          <Button variant="ghost" size="sm" onClick={() => setEditor('closed')}>
+            Done
+          </Button>
+        </div>
+      </StepCard>
+    );
+  }
+
+  /* **Empty rests open**, and that is the one place the collapse rule inverts.
+     Collapsed is right when the strip is *showing* something an author can
+     glance past; here it is *asking* for something, and a request behind a
+     twisty is a request nobody answers. Not collapsible at all rather than
+     open-by-default: there is nothing to collapse to — the summary line would
+     be the empty state, said twice. */
+  if (!has) {
+    return (
+      <StepCard title="Starts with — nothing yet" icon={Zap} accessory={accessory}>
+        {/* Honest about the consequence, not just the absence — and "run with
+            no data" is a real choice, said out loud, so the card never reads as
+            an unfinished form. */}
+        <CompactEmpty icon={Zap}>
+          This run starts with no data. Steps that read{' '}
+          <code className="font-mono">{"{{ $json['…'] }}"}</code> will find nothing.
+        </CompactEmpty>
+        {onChange && (
+          <div className="flex items-center gap-2">
+            {sourcesMenu('Add sample data')}
+            <span className="text-xs text-ink-3">or run with no data</span>
+          </div>
+        )}
+      </StepCard>
+    );
+  }
+
+  const fields = flattenItem(items![0]?.json);
+  const count = testDataFieldCount(items);
+
+  /* Names, not values — the collapsed half of the strip's rule. Bounded by
+     field count rather than payload size, so this line is the same length for a
+     5 MB fixture as for a 500-byte one. Six then a count: past that the line
+     wraps in a 360px dock and stops being a glance. */
+  const NAMES_SHOWN = 6;
+  const shownNames = fields.slice(0, NAMES_SHOWN).map((field) => field.path);
+  const moreNames = fields.length - shownNames.length;
+
+  return (
+    <StepCard
+      title={`Starts with ${count === 1 ? '1 field' : `${count} fields`}`}
+      icon={Zap}
+      accessory={accessory}
+      collapsible
+      /* Collapsed by role: a trigger's payload is not written *against* by the
+         trigger's own fields, so it rests shut. What stays visible is the part
+         an author needs at a glance — the names. */
+      defaultOpen={false}
+      description={
+        shownNames.length > 0 ? (
+          <span className="font-mono">
+            {shownNames.join(' · ')}
+            {moreNames > 0 && ` · +${moreNames}`}
+          </span>
+        ) : (
+          'This payload is an object with no fields on it.'
+        )
+      }
+    >
+      <DataStripBody
+        items={items!}
+        fields={fields}
+        count={count}
+        schemaField={schemaField}
+        onSchemaChange={onSchemaChange}
+        onChange={onChange}
+        sourcesMenu={sourcesMenu}
+        runId={runId}
+        runState={runState}
+      />
+    </StepCard>
+  );
+}
+
+/**
+ * The `Fields` tab's line: how many fields are described, and how many of them
+ * the payload beside it actually carries.
+ *
+ * Moved here from `ParamPanel` with the card it belonged to (P3), and kept
+ * rather than replaced by a generic sentence, because **the coverage half is
+ * the whole point**: "2 fields · derived from your test data" is a different
+ * claim from "2 fields", and it is the one that stops the tab reading as a
+ * second place to type values. It is also the only place the two halves of this
+ * strip are compared — a shape that describes fields the payload does not have
+ * is the drift the two stacked cards existed to surface, and merging them must
+ * not lose it.
+ */
+export function schemaSummary(
+  schema: Record<string, unknown> | undefined,
+  items: PinnedItem[] | undefined,
+): string {
+  const properties = schema?.['properties'];
+  const declared =
+    properties && typeof properties === 'object' && !Array.isArray(properties)
+      ? Object.keys(properties as Record<string, unknown>)
+      : [];
+  if (declared.length === 0) {
+    return 'Nothing described yet — later steps can still read whatever arrives.';
+  }
+  const fixture = items?.[0]?.json ?? {};
+  const covered = declared.filter((name) => name in fixture).length;
+  const count = `${declared.length} field${declared.length === 1 ? '' : 's'}`;
+  if (covered === 0) return `${count} · what later steps can offer before this runs`;
+  if (covered === declared.length) return `${count} · every one is in your test data`;
+  return `${count} · ${covered} of them in your test data`;
+}
+
+/** Rows past this and the strip earns a search box: a contract with sixty
+ *  fields is a scroll, not a list, and `InsertDataMenu` draws the same line. */
+const SEARCH_ABOVE = 12;
+
+/**
+ * The open half: the payload's values, the declared shape, and the sentence
+ * that says what a fixture is.
+ *
+ * **`Data | Fields` is the tab boundary that used to be a vertical one.** Two
+ * cards stacked said "here is your payload, and separately here is its shape",
+ * and the shape card being *below* the payload is what made it read as a second
+ * thing to fill in. Side by side as tabs they read as two views of one payload,
+ * which is what they are — and `Data` is the default, because data comes before
+ * shape and the whole card exists to make that the easier path.
+ */
+function DataStripBody({
+  items,
+  fields,
+  count,
+  schemaField,
+  onSchemaChange,
+  onChange,
+  sourcesMenu,
+  runId,
+  runState,
+}: {
+  items: PinnedItem[];
+  fields: { path: string; value: unknown }[];
+  count: number;
+  schemaField?: SchemaFieldSpec;
+  onSchemaChange?: (next: unknown) => void;
+  onChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
+  sourcesMenu: (label: string) => ReactNode;
+  runId?: string;
+  runState?: NodeRunState;
+}) {
+  const [tab, setTab] = useState<'data' | 'fields'>('data');
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLowerCase();
+  const shown = needle
+    ? fields.filter(
+        (field) =>
+          field.path.toLowerCase().includes(needle) ||
+          sampleText(field.value).toLowerCase().includes(needle),
+      )
+    : fields;
+
+  return (
+    <>
+      {schemaField && (
+        <div role="tablist" className="flex items-center gap-1">
+          {(['data', 'fields'] as const).map((name) => (
+            <button
+              key={name}
+              type="button"
+              role="tab"
+              aria-selected={tab === name}
+              onClick={() => setTab(name)}
+              className={cn(
+                'touch-target rounded-sm px-2 py-1 text-sm font-semibold',
+                tab === name ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2',
+              )}
+            >
+              {name === 'data' ? 'Data' : 'Fields'}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {tab === 'data' ? (
+        <>
+          {fields.length > SEARCH_ABOVE && (
+            <Input
+              aria-label="Search this payload"
+              placeholder="Search this payload"
+              className="touch-target text-sm"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          )}
+          {fields.length === 0 ? (
+            <CompactEmpty icon={Zap}>This payload is an object with no fields on it.</CompactEmpty>
+          ) : shown.length === 0 ? (
+            <p className="text-sm text-ink-3">No field matches “{query}”.</p>
+          ) : (
+            /* **The cap, and why it scrolls inside itself.** A fixture with two
+               hundred fields would otherwise push every control below it off
+               the panel — the sources menu, the footer sentence, and every
+               field of the step being configured. ~180px is about seven rows,
+               which is enough to read a payload's shape without the strip
+               becoming the panel. */
+            <ul className="max-h-[180px] divide-y divide-line overflow-y-auto overflow-x-hidden rounded-btn border border-line">
+              {shown.map((field) => (
+                <li key={field.path} className="flex min-w-0 items-center gap-2 px-2.5 py-1.5">
+                  <code className="min-w-0 shrink-0 truncate font-mono text-xs text-ink">
+                    {field.path}
+                  </code>
+                  <span className="min-w-0 flex-1 truncate text-right font-mono text-xs text-ink-3">
+                    {sampleText(field.value)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {testDataItemsDropped(items) && (
+            <p className="text-xs leading-snug text-warn-ink">
+              This fixture holds {items.length} items. A test run currently starts with the first
+              one.
+            </p>
+          )}
+
+          {onChange && (
+            <div className="flex items-center gap-1.5">
+              {sourcesMenu('Change')}
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Trash2 className="size-3.5" aria-hidden />}
+                onClick={() => onChange(null)}
+              >
+                Clear
+              </Button>
+            </div>
+          )}
+        </>
+      ) : (
+        schemaField && (
+          <>
+            {/* Data before shape, said out loud on the side that is not data,
+                and with the coverage count that is the only comparison between
+                the two tabs. */}
+            <p className="text-xs leading-snug text-ink-3">
+              {schemaSummary(schemaFor(schemaField.value), items)} Describing a field here does not
+              supply it — that is the Data tab.
+            </p>
+            <SchemaBuilder
+              label={schemaField.label}
+              description={schemaField.description}
+              required={schemaField.required}
+              value={schemaField.value}
+              onChange={(next) => onSchemaChange?.(next)}
+              fixtureValues={items[0]?.json as Record<string, unknown> | undefined}
+            />
+          </>
+        )
+      )}
+
+      {/* Lifetime and safety in one sentence — the sentence the old modal
+          buried at its foot and the panel never said at all. Outside the tabs,
+          because it is true of the fixture and not of either view of it, and so
+          it is visible whenever the strip is open. */}
+      <p className="text-xs leading-snug text-ink-3">
+        {count === 1 ? '1 field' : `${count} fields`} · saved with this draft · testing only, never a
+        live run
+        {runId && runState?.status === 'succeeded' && <> · used by run #{runId.slice(-6)}</>}
+      </p>
+    </>
+  );
+}

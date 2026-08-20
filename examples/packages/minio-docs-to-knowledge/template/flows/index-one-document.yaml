@@ -1,0 +1,109 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: index-one-document
+  display_name: Index one document
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # The loop body's way in. The schema is the contract with the parent: the
+    # staging activity checks every incoming item against it BEFORE this flow
+    # starts, so a malformed row fails at the boundary rather than half way
+    # through the work. Under the parent's `on_item_error: skip` a violation
+    # goes to the loop's `failed` output and the other documents carry on.
+    - id: trigger
+      type: tamtree.subworkflow_trigger
+      position: [60.0, 160.0]
+      params:
+        input_schema:
+          type: object
+          required: [bucket, key]
+          properties:
+            bucket: { type: string }
+            key: { type: string }
+
+    # One object, read as text AND bytes. `extract_text` is what makes a PDF
+    # usable here: real PDF bytes go in, plain text comes out, no Code step.
+    - id: read
+      type: minio.read_object
+      position: [300.0, 160.0]
+      params:
+        bucket: "{{ $json['bucket'] }}"
+        key: "{{ $json['key'] }}"
+        extract_text: true
+      # The slot, not a credential id: `template.yaml` declares `minio` under
+      # `requires.credentials`, and the installer rewrites this to whichever
+      # credential the importer binds it to.
+      credentials:
+        minio: minio
+
+    # A one-paragraph summary of the whole document, kept as chunk metadata
+    # rather than indexed in place of the text. Retrieval still searches the
+    # real content; the summary is what makes a hit readable to a person, and
+    # what a "what is this document?" query can match on.
+    #
+    # Note this step REPLACES the item's json with its own reply — which is why
+    # everything downstream reaches back with $node('read') rather than $json.
+    - id: summarize
+      type: tamtree.llm_chat
+      position: [540.0, 160.0]
+      params:
+        system_prompt: >-
+          Summarise the document in at most three sentences. State what it is
+          and what it covers. No preamble, no bullet points.
+        prompt: "{{ $node('read').items[0].json['text'] }}"
+
+    # Split the FULL text, not the summary. Each piece carries `is_chunk: true`,
+    # which is what tells the index step not to split it again.
+    - id: split
+      type: tamtree.knowledge_chunk
+      position: [780.0, 160.0]
+      params:
+        text: "{{ $node('read').items[0].json['text'] }}"
+        strategy: fixed
+        target_tokens: 800
+        overlap_pct: 15
+
+    # Index into the base. `doc_key` is the object's key, so re-running replaces
+    # the document instead of adding a second copy of it — which is what makes
+    # this workflow safe to put on a schedule.
+    - id: index
+      type: tamtree.knowledge_upsert
+      position: [1020.0, 160.0]
+      params:
+        kb_id: minio-docs
+        text: "{{ $json['text'] }}"
+        doc_key: "{{ $node('read').items[0].json['key'] }}"
+        metadata:
+          source: minio
+          bucket: "{{ $node('read').items[0].json['bucket'] }}"
+          key: "{{ $node('read').items[0].json['key'] }}"
+          summary: "{{ $node('summarize').items[0].json['text'] }}"
+
+    # What the parent's `status` output reports for this pass. Without it the
+    # loop reads back "whichever step sorted last with a non-empty output",
+    # which here would be the index step's raw result — true, but not an answer
+    # to "how did this document go?".
+    - id: done
+      type: tamtree.return
+      position: [1260.0, 160.0]
+      params:
+        status: succeeded
+        message: "{{ $node('read').items[0].json['key'] }}"
+        source: json
+        data:
+          key: "{{ $node('read').items[0].json['key'] }}"
+          chunks: "{{ $json['chunk_count'] }}"
+          summary: "{{ $node('summarize').items[0].json['text'] }}"
+
+  connections:
+    - { from_node: trigger, to_node: read }
+    - { from_node: read, to_node: summarize }
+    - { from_node: summarize, to_node: split }
+    - { from_node: split, to_node: index }
+    - { from_node: index, to_node: done }
+
+  nodes_in_order: [trigger, read, summarize, split, index, done]
+  settings: {}
+  variables: []

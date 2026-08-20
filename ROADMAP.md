@@ -517,6 +517,98 @@
 
 ## Session notes
 
+**2026-08-20 (b) — an empty Code step is a no-op, not a failed run.** Follow-up
+product call on the fix below: a blank code box should pass its items through
+and let the flow carry on, with the blank surfaced in the editor rather than at
+run time. A half-built step is a normal thing to save and test through — you
+drop a Code step, wire it up, run the flow to see what reaches it, and *then*
+write the code — and failing the run said otherwise.
+
+Pass-through, deliberately not zero items. `emitted_ports` counts only ports
+that carried something (`activities/pipeline.py`), so a step emitting nothing
+emits no ports and `ExecutionPlan.should_run` prunes everything downstream — an
+empty step mid-flow would have silently deleted the rest of it, which is the
+opposite of "carry on". It is also what both launchers already do: the Python
+one binds `scope["items"]` and reads it back, the JS one returns `items` from
+an `AsyncFunction` body, so running an *empty* body returns the input
+unchanged. The node short-circuits above the sandbox rather than executing "",
+because a step that runs no code should not need a language runtime installed
+(a blank JavaScript step failing with "needs the Deno runtime" would be
+absurd), a package cache, or a hosted profile that permits code at all. The
+`SubprocessToolRuntime` keeps its own refusal — the two layers differ on
+purpose there: give the runtime code or don't call it, while the node above has
+already turned that case into a no-op.
+
+The warning went to the editor, where `FlowLintIssue` already had `severity` and
+`blockingLint` already excluded warnings from Publish — so `requiredParamLint`
+is a new pure rule in `flow-lint.ts` and no schema, server or run-time change.
+It chips any manifest param declared `required` that the node left blank
+(unset, whitespace-only, or an empty list; `0` and `false` are values). The
+required + *visible* filtering happens in `FlowCanvas` where `isFieldVisible`
+and the manifest are both at hand — the same split `param-groups.ts` uses, and
+what keeps a second copy of the `display_options.show` rule out of the lint.
+Appended last so `lintByNode`'s first-wins keeps a rule with param-specific
+copy (a Crew step's unset `crew_flow_id`) in the chip.
+
+Note the visible consequence: a freshly dropped Code or HTTP step carries a
+warning chip until its required box is filled. That is honest and clears itself,
+but it is new on-canvas noise and worth watching.
+
+Still open, unchanged: nothing validates required params at *publish* — this is
+the editor half only, and `validate_flow` remains shared by save, publish and
+run, so the server side still needs the severity split before it can gate.
+Gates: ruff/format/mypy clean; pnpm lint/typecheck/test/build green (3909 + 50
+tests); nodes+engine 1160 passed. Full `pytest packages` 4911 passed with the
+same 7 pre-existing failures (minio/qdrant distributions not installed here).
+
+
+**2026-08-20 — an empty Code step banners as our outage, not their blank
+box.** Same shape as the 2026-08-10 expression bug, one bucket over: the step
+card read `Code node failed: input['code'] must be a non-empty string` while
+the banner above it said "an internal error occurred — this is not caused by
+your workflow configuration. Ref: ERR-…". Two defects stacked. The Code node
+re-raised the sandbox runtime's refusal as a bare `RuntimeError`, carrying no
+signal about whose fault it was; and the step envelope attached a classified
+`RunError` only for `ExpressionError`, so everything else reached the workflow
+unclassified and `_run_error` fell through to its `platform.unexpected`
+default — which is *sanitized* by design, replacing the node's sentence with
+the apology and a support ref pointing at nothing.
+
+Fix: the Code node now checks the author's params *before* the runtime and
+raises `NodeConfigurationError` — the existing §20.2 seam for "this is the
+flow, not the platform" — for empty code, an unsupported language, bad Input
+Data rows and bad package specs. Empty code reads "This Code step has no code
+to run — write the code it should run, or remove the step." The runtime keeps
+its own copies of those checks; it is a public entry point in its own right.
+`_expression_run_error` became `_authoring_run_error` and now covers
+`NodeConfigurationError` too, classifying it `workflow.invalid_definition`
+with the node's own sentence — which fixes the banner for *every* misconfigured
+node, not only Code (a RAG step with no knowledge base chosen had it too).
+
+Behavior change worth naming: a misconfigured node now *completes* the workflow
+instead of failing it in Temporal. That is D-E9 working as designed — a tenant
+fault is a reported business outcome, not a workflow failure, or a blank
+parameter and our own schema drift become indistinguishable in the metrics you
+would alert on. `test_a_misconfigured_node_fails_non_retryably` updated
+accordingly; it still asserts the point that mattered (one attempt, not the
+retry budget) and now asserts the classification as well.
+
+Known gaps, deliberately not taken (both are product decisions, not bug
+fixes): a Code step whose *Python* raises still banners as an internal error —
+a user traceback is not a misconfiguration and there is no category for "the
+tenant's code threw"; closing it means blame on `ToolResult` (the node cannot
+tell which bucket `result.error` is in without string-matching) plus a
+retryable `workflow.step_failed` sibling, i.e. a CONTRACTS_VERSION bump.
+Separately, nothing validates `required: True` node *params* at publish —
+`_check_node` already enforces `required` for credential slots and simply has
+no equivalent loop over `manifest.params`. That one is blocked on severity:
+`validate_flow` is shared by save, publish and run, so a hard rule there would
+refuse to save a half-built draft.
+Gates: ruff/format/mypy clean; nodes+engine suites green (626 + 573). Full
+`pytest packages` 4908 passed — 7 failures pre-existing on a clean tree
+(minio/qdrant plugin distributions not installed in this venv), which is also
+what `make lint`/`lint-imports` trips on.
+
 **2026-08-10 — expression failures told the author nothing they could act
 on.** A run failed with `'NoneType' object is not subscriptable` in the step
 card and, in the banner above it, "an internal error occurred — this is not

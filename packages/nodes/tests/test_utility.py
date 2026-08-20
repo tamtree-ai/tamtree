@@ -15,6 +15,7 @@ from tamtree_nodes import (
     MergeNode,
     NoOpNode,
     RespondToWebhookNode,
+    ScheduleTriggerNode,
     SetNode,
     SwitchNode,
     WaitNode,
@@ -156,6 +157,7 @@ def test_every_utility_node_declares_a_valid_manifest() -> None:
         "tamtree.loop",
         "tamtree.subworkflow",
         "tamtree.subworkflow_trigger",
+        "tamtree.return",
         "tamtree.error_trigger",
         "tamtree.code",
         "tamtree.http_request",
@@ -302,3 +304,31 @@ async def test_respond_with_no_items_still_authors_a_response() -> None:
 async def test_respond_refuses_headers_that_are_not_an_object() -> None:
     with pytest.raises(ValueError, match="'headers' must resolve to an object"):
         await _respond(_items({"a": 1}), headers=["content-type", "application/json"])
+
+
+def test_a_param_read_before_any_run_takes_no_expression() -> None:
+    """`literal_only`, pinned where a node author meets it.
+
+    A webhook's path goes into the webhook registry at activation and a
+    schedule's cron goes to Temporal; there is no run and nothing for `$json`
+    to mean, so an expression there is registered as the literal characters
+    `{{ … }}` and the webhook answers at a URL nobody meant.
+    """
+    webhook = {param.name: param for param in WebhookTriggerNode.manifest.params}
+    assert webhook["path"].literal_only is True
+    assert webhook["idempotency_header"].literal_only is True
+
+    schedule = {param.name: param for param in ScheduleTriggerNode.manifest.params}
+    assert schedule["cron"].literal_only is True
+    assert schedule["timezone"].literal_only is True
+
+
+def test_only_start_when_is_left_an_expression_field() -> None:
+    """The distinction the flag turns on: "read before the run" is not the same
+    as "has no data". The filter is evaluated against each *incoming* item, and
+    the manifest's own example is an expression over it — flagging it would take
+    the affordances away from the one trigger field that genuinely needs them.
+    """
+    webhook = {param.name: param for param in WebhookTriggerNode.manifest.params}
+    assert webhook["filter"].literal_only is False
+    assert "$json['body']['status']" in (webhook["filter"].description or "")

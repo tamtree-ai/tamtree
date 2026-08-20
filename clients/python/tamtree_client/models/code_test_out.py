@@ -8,6 +8,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.code_test_out_items_type_0_item import CodeTestOutItemsType0Item
+    from ..models.code_test_out_variables import CodeTestOutVariables
 
 
 T = TypeVar("T", bound="CodeTestOut")
@@ -23,6 +24,7 @@ class CodeTestOut:
         error (Union[None, Unset, str]):
         items (Union[None, Unset, list['CodeTestOutItemsType0Item']]):
         logs (Union[None, Unset, list[str]]):
+        variables (Union[Unset, CodeTestOutVariables]):
     """
 
     ok: bool
@@ -31,6 +33,7 @@ class CodeTestOut:
     error: Union[None, Unset, str] = UNSET
     items: Union[None, Unset, list["CodeTestOutItemsType0Item"]] = UNSET
     logs: Union[None, Unset, list[str]] = UNSET
+    variables: Union[Unset, "CodeTestOutVariables"] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -71,6 +74,10 @@ class CodeTestOut:
         else:
             logs = self.logs
 
+        variables: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.variables, Unset):
+            variables = self.variables.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -88,12 +95,15 @@ class CodeTestOut:
             field_dict["items"] = items
         if logs is not UNSET:
             field_dict["logs"] = logs
+        if variables is not UNSET:
+            field_dict["variables"] = variables
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.code_test_out_items_type_0_item import CodeTestOutItemsType0Item
+        from ..models.code_test_out_variables import CodeTestOutVariables
 
         d = dict(src_dict)
         ok = d.pop("ok")
@@ -157,6 +167,13 @@ class CodeTestOut:
 
         logs = _parse_logs(d.pop("logs", UNSET))
 
+        _variables = d.pop("variables", UNSET)
+        variables: Union[Unset, CodeTestOutVariables]
+        if isinstance(_variables, Unset):
+            variables = UNSET
+        else:
+            variables = CodeTestOutVariables.from_dict(_variables)
+
         code_test_out = cls(
             ok=ok,
             detail=detail,
@@ -164,6 +181,7 @@ class CodeTestOut:
             error=error,
             items=items,
             logs=logs,
+            variables=variables,
         )
 
         code_test_out.additional_properties = d

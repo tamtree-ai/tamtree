@@ -150,7 +150,15 @@ async def stage_publish(
     await _check_skill_attachments(conn, definition, registry)
     # Pinned data is a draft-only authoring aid — stripped on publish
     # (§17.10), so triggered runs always execute every node for real.
-    definition = definition.model_copy(update={"pinned_data": {}})
+    definition = definition.model_copy(
+        update={
+            "pinned_data": {},
+            # Provenance describes the fixture, so it leaves with it — a
+            # published definition claiming "from run #x" for a fixture that is
+            # no longer there would be a statement about nothing.
+            "settings": definition.settings.model_copy(update={"test_data_sources": {}}),
+        }
+    )
 
     gates = await gate_suites(conn, workspace_id, flow_id)
     if gates:  # eval runs spend real tokens (P4.9)

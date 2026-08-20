@@ -17,6 +17,8 @@ import {
   pipelineLint,
   PIPELINE_LINT_COPY,
   respondLint,
+  requiredParamLint,
+  REQUIRED_PARAM_LINT_COPY,
   RESPOND_LINT_COPY,
   variableLint,
   VARIABLE_LINT_COPY,
@@ -598,6 +600,23 @@ describe('loopLint (§WS2 Loop)', () => {
     expect(loopLint([n('a', 'tamtree.set', 'action')], 'flow-1')).toEqual([]);
   });
 
+  it('warns when skipped failures have nowhere to be reported', () => {
+    const issues = loopLint(
+      [loop('lp', { mode: 'for_each', on_item_error: 'skip' })],
+      'flow-1',
+    );
+    expect(issues.map((i) => i.message)).toEqual([LOOP_LINT_COPY.unwatchedFailures]);
+  });
+
+  it('stays quiet when either failed or status is wired somewhere', () => {
+    const node = loop('lp', { mode: 'for_each', on_item_error: 'skip' });
+    expect(loopLint([node], 'flow-1', undefined, new Set(['lp']))).toEqual([]);
+  });
+
+  it('says nothing about skipping when the loop stops on a failure instead', () => {
+    expect(loopLint([loop('lp', { mode: 'for_each' })], 'flow-1')).toEqual([]);
+  });
+
   it('accepts a while-condition that reads the pass or the run', () => {
     expect(
       loopLint([loop('lp', { mode: 'while', condition: "{{ $json['done'] != 'YES' }}" })], 'flow-1'),
@@ -730,5 +749,77 @@ describe('respondLint (§WS2 Respond to Webhook)', () => {
 
   it('chips every respond step, since each one is separately dead', () => {
     expect(respondLint([hook('immediately'), respond('r1'), respond('r2')])).toHaveLength(2);
+  });
+});
+
+describe('requiredParamLint (a required param left blank)', () => {
+  /* A Code step: `code` is required, `language` is not. */
+  const CODE = (params: Record<string, unknown>): LintNode => ({
+    id: 'code_1',
+    type: 'tamtree.code',
+    kind: 'action',
+    params,
+    requiredParams: [{ name: 'code', label: 'Code' }],
+  });
+
+  it('chips a blank required param as a warning, never an error', () => {
+    const issues = requiredParamLint([CODE({ code: '' })]);
+    expect(issues).toEqual([
+      {
+        nodeId: 'code_1',
+        message: REQUIRED_PARAM_LINT_COPY.empty('Code'),
+        severity: 'warning',
+      },
+    ]);
+    /* The whole point: a half-built step must stay publishable. */
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('treats unset, whitespace and an empty list as blank', () => {
+    expect(requiredParamLint([CODE({})])).toHaveLength(1);
+    expect(requiredParamLint([CODE({ code: null })])).toHaveLength(1);
+    expect(requiredParamLint([CODE({ code: '   \n\t' })])).toHaveLength(1);
+    expect(requiredParamLint([CODE({ code: [] })])).toHaveLength(1);
+  });
+
+  it('treats 0 and false as values, not blanks', () => {
+    expect(requiredParamLint([CODE({ code: 0 })])).toEqual([]);
+    expect(requiredParamLint([CODE({ code: false })])).toEqual([]);
+  });
+
+  it('says nothing about a param that is filled in', () => {
+    expect(requiredParamLint([CODE({ code: 'items = []' })])).toEqual([]);
+  });
+
+  it('says nothing about params the manifest does not require', () => {
+    /* `requiredParams` is the already-filtered list, so a node that declares
+       none is silent however empty its params are. */
+    expect(
+      requiredParamLint([{ id: 'a', type: 'tamtree.set', kind: 'action', params: { value: '' } }]),
+    ).toEqual([]);
+  });
+
+  it('leaves a node whose manifest never loaded to the server', () => {
+    expect(
+      requiredParamLint([
+        { id: 'a', type: 'acme.unknown', kind: undefined, params: {}, requiredParams: [{ name: 'x', label: 'X' }] },
+      ]),
+    ).toEqual([]);
+  });
+
+  it('reports each blank required param on a node with several', () => {
+    const issues = requiredParamLint([
+      {
+        id: 'http_1',
+        type: 'tamtree.http',
+        kind: 'action',
+        params: { url: '', method: 'GET' },
+        requiredParams: [
+          { name: 'url', label: 'URL' },
+          { name: 'method', label: 'Method' },
+        ],
+      },
+    ]);
+    expect(issues.map((issue) => issue.message)).toEqual([REQUIRED_PARAM_LINT_COPY.empty('URL')]);
   });
 });

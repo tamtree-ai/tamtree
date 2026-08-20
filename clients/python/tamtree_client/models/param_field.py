@@ -25,6 +25,7 @@ class ParamField:
         default (Union[Unset, Any]):
         description (Union[None, Unset, str]):
         display_options (Union['ParamFieldDisplayOptionsType0', None, Unset]):
+        literal_only (Union[Unset, bool]):  Default: False.
         load_options (Union['LoadOptionsSpec', None, Unset]):
         load_options_method (Union[None, Unset, str]):
         options (Union[None, Unset, list['ParamOption']]):
@@ -37,6 +38,7 @@ class ParamField:
     default: Union[Unset, Any] = UNSET
     description: Union[None, Unset, str] = UNSET
     display_options: Union["ParamFieldDisplayOptionsType0", None, Unset] = UNSET
+    literal_only: Union[Unset, bool] = False
     load_options: Union["LoadOptionsSpec", None, Unset] = UNSET
     load_options_method: Union[None, Unset, str] = UNSET
     options: Union[None, Unset, list["ParamOption"]] = UNSET
@@ -67,6 +69,8 @@ class ParamField:
             display_options = self.display_options.to_dict()
         else:
             display_options = self.display_options
+
+        literal_only = self.literal_only
 
         load_options: Union[None, Unset, dict[str, Any]]
         if isinstance(self.load_options, Unset):
@@ -111,6 +115,8 @@ class ParamField:
             field_dict["description"] = description
         if display_options is not UNSET:
             field_dict["display_options"] = display_options
+        if literal_only is not UNSET:
+            field_dict["literal_only"] = literal_only
         if load_options is not UNSET:
             field_dict["load_options"] = load_options
         if load_options_method is not UNSET:
@@ -162,6 +168,8 @@ class ParamField:
             return cast(Union["ParamFieldDisplayOptionsType0", None, Unset], data)
 
         display_options = _parse_display_options(d.pop("display_options", UNSET))
+
+        literal_only = d.pop("literal_only", UNSET)
 
         def _parse_load_options(data: object) -> Union["LoadOptionsSpec", None, Unset]:
             if data is None:
@@ -220,6 +228,7 @@ class ParamField:
             default=default,
             description=description,
             display_options=display_options,
+            literal_only=literal_only,
             load_options=load_options,
             load_options_method=load_options_method,
             options=options,

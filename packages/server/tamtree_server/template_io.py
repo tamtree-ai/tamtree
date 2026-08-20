@@ -748,6 +748,7 @@ async def export_flow_package(
     async def _rewrite_definition(definition: FlowDefinition) -> FlowDefinition:
         data = definition.model_dump()
         data["pinned_data"] = {}  # draft-only editor pins never travel (§17.10)
+        data["settings"]["test_data_sources"] = {}  # nor what they came from
         if definition.settings.error_flow_id:
             data["settings"]["error_flow_id"] = flow_slugs[definition.settings.error_flow_id]
         for node in data["nodes"]:
@@ -1266,6 +1267,7 @@ async def _install_template_package(
             ) from error
         data = definition.model_dump()
         data["pinned_data"] = {}
+        data["settings"]["test_data_sources"] = {}
         error_ref = data["settings"].get("error_flow_id")
         if error_ref:
             data["settings"]["error_flow_id"] = _resolve_flow_ref(

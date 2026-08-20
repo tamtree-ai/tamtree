@@ -13,10 +13,17 @@
  * quietly wrong. So they live here, pure, with a test each, and the components
  * are left with only layout to get wrong.
  *
- * The vocabulary is fixed and small: **Output, Input, Logs**. Never *Rows*, and
- * never *Table* as a name for the data — a table is a way of drawing items, and
- * naming the data after one of its renderings is how a product ends up with
- * "the table" and "the JSON" as though they were two different answers.
+ * The vocabulary is fixed and small: **Output, Input, Logs**, and since P4b
+ * **Values**. Never *Rows*, and never *Table* as a name for the data — a table
+ * is a way of drawing items, and naming the data after one of its renderings is
+ * how a product ends up with "the table" and "the JSON" as though they were two
+ * different answers.
+ *
+ * *Values* is fixed on the same terms as the other three, and it names the
+ * run's `$vars` — not *State*, which is what an engine calls it, and not
+ * *Variables*, which is what the flow's settings call the **declarations**. The
+ * declaration is a name and a type; the value is what one run put in it, and
+ * the tab shows the second.
  */
 
 import { formatDuration } from '../../../lib/format';
@@ -25,9 +32,11 @@ import { formatStepDuration } from '../../../editor/last-run';
 import type { RunStatus } from '../../../editor/types';
 import { nodeName, type RunNode, type Siblings } from './run-tree';
 
-/** Which of the detail pane's three views is showing. `output` is always the
- *  default: the first question about a step that ran is what came out of it. */
-export type DetailView = 'output' | 'input' | 'logs';
+/** Which of the detail pane's four views is showing. `output` is always the
+ *  default: the first question about a step that ran is what came out of it.
+ *  `values` is last because it is the only one that is not about this step's
+ *  own data — it is the run's, seen from here. */
+export type DetailView = 'output' | 'input' | 'logs' | 'values';
 
 /** A run's own status. `cancelled` and `awaiting_human` are run-level outcomes
  *  with no per-step equivalent — no step is "cancelled", the run stopped and
@@ -40,6 +49,7 @@ export const DETAIL_VIEW_LABEL: Record<DetailView, string> = {
   output: 'Output',
   input: 'Input',
   logs: 'Logs',
+  values: 'Values',
 };
 
 /** How the Output and Input views draw the items they are showing: as records
@@ -417,6 +427,111 @@ export function inputSourceLabel(
       return source.port ? `${name} · ${source.port}` : name;
     })
     .join(' + ');
+}
+
+/**
+ * P4a's marker for a value the engine judged too large to persist.
+ *
+ * Mirrors `TRUNCATION_MARKER` in `engine/models.py`, and is a **string
+ * sentinel** rather than a flag on the wire because the alternative was a
+ * second shape for every value. The cost is stated rather than hidden: a
+ * variable whose real value is literally this string renders as truncated. It
+ * is one character long in the ellipsis and reads as prose in the middle of a
+ * JSON snapshot, which is about as unlikely as a sentinel gets — and the
+ * failure mode is a slightly wrong label on a value the reader can still see
+ * the name of, not lost data.
+ */
+export const VARIABLE_TRUNCATED = '\u2026truncated';
+
+/**
+ * One row of the **Values** view: a variable, what it held, and whether this
+ * step is the one that changed it.
+ */
+export interface VariableRow {
+  name: string;
+  /**
+   * Which of the three things this value is. `unset` is a variable the flow
+   * declares and nothing has put a value in yet; `truncated` is one that had a
+   * value too big to keep. They render differently on purpose — P4a stores
+   * both, and reading "—" for a variable holding a 4 MB document would be
+   * the more misleading of the two mistakes.
+   */
+  state: 'value' | 'unset' | 'truncated';
+  /** The value as text, for `state === 'value'`. Never HTML: run data is
+   *  hostile input, the rule `InsertDataMenu.tsx` already states. */
+  text: string;
+  /**
+   * This step wrote it — it differs from what the step before had.
+   *
+   * **The whole point of the view.** A snapshot on its own answers "what was
+   * `retries` here"; the marker turns the tree into a trace of *who wrote
+   * what*, which is how a `while` loop's last pass answers "why did it stop".
+   */
+  changed: boolean;
+}
+
+/** A variable's value as the pane prints it. Strings go through unquoted —
+ *  they are the common case and quoting them would make every row look like
+ *  JSON — and everything else is its JSON, indented, because the shape is the
+ *  answer for an object and a one-line dump hides it. */
+export function variableValueText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  try {
+    return JSON.stringify(value, null, 2) ?? String(value);
+  } catch {
+    /* A cycle, or a value no JSON encoder will take. The engine caps and
+       serializes before storing, so this is a belt — but a pane that throws
+       while rendering a run is a worse answer than a pane that says it cannot
+       read one value. */
+    return String(value);
+  }
+}
+
+/**
+ * The **Values** view's rows: every variable in this row's snapshot, in the
+ * order the snapshot has them.
+ *
+ * Order is the snapshot's own, which is the flow's declaration order — the
+ * engine seeds `$vars` from `variable_defaults` and nothing reorders a dict
+ * afterwards. Sorting alphabetically here would make a reader scan for a
+ * variable in a place their own settings screen does not put it.
+ *
+ * Returns `null` for a row that never captured a snapshot, which is a
+ * different fact from a row that captured an empty one — the caller has a
+ * sentence for each, and this function refuses to flatten them.
+ */
+export function variableRows(node: RunNode): VariableRow[] | null {
+  const snapshot = node.variables;
+  if (snapshot === undefined) return null;
+  const before = node.variablesBefore;
+  return Object.entries(snapshot).map(([name, value]) => ({
+    name,
+    state: value === null ? 'unset' : value === VARIABLE_TRUNCATED ? 'truncated' : 'value',
+    text: variableValueText(value),
+    /* No previous snapshot, nothing changed: on the first row of a run every
+       variable is at its declared starting value, and marking all of them
+       would make the marker mean "this is a variable" rather than "this step
+       wrote it". A name the previous snapshot did not have counts as changed —
+       it appeared. */
+    changed: before !== undefined && !sameValue(before[name], value, name in before),
+  }));
+}
+
+/** Whether two snapshot values are the same value. By their JSON, because that
+ *  is what the snapshot is: two dicts with the same keys in the same order are
+ *  the same state, and the engine writes them in a stable order (it copies one
+ *  dict forward and assigns into it). */
+function sameValue(before: unknown, now: unknown, present: boolean): boolean {
+  if (!present) return false;
+  if (before === now) return true;
+  return variableValueText(before) === variableValueText(now);
+}
+
+/** How many of a row's variables this step wrote — the summary above the
+ *  rows, so a reader with twenty variables knows whether to look before they
+ *  start looking. */
+export function changedCount(rows: readonly VariableRow[]): number {
+  return rows.filter((row) => row.changed).length;
 }
 
 export interface LogLine {

@@ -11,7 +11,7 @@ The SSE contract for a live run, generated from the `RunEvent` discriminated uni
 |---|---|---|
 | `token` | `TokenEvent` | `step_id`, `delta`, `member` |
 | `step_start` | `StepStartEvent` | `step_id`, `node_id`, `node_type`, `iteration`, `step_path` |
-| `step_complete` | `StepCompleteEvent` | `step_id`, `status`, `duration_ms`, `output_ref`, `tokens_in`, `tokens_out`, `cost_usd`, `node_id`, `iteration`, `step_path`, `items_in`, `items_out`, `ports` |
+| `step_complete` | `StepCompleteEvent` | `step_id`, `status`, `duration_ms`, `output_ref`, `tokens_in`, `tokens_out`, `cost_usd`, `node_id`, `iteration`, `step_path`, `items_in`, `items_out`, `ports`, `variables` |
 | `think` | `ThinkEvent` | `iteration`, `summary`, `member` |
 | `act` | `ActEvent` | `iteration`, `act_type`, `target` |
 | `observe` | `ObserveEvent` | `iteration`, `summary`, `member` |
@@ -68,6 +68,7 @@ The SSE contract for a live run, generated from the `RunEvent` discriminated uni
 | `items_in` | `int \| None` | no |
 | `items_out` | `int \| None` | no |
 | `ports` | `dict[str, int] \| None` | no |
+| `variables` | `dict[str, Any] \| None` | no |
 
 ### `think`
 

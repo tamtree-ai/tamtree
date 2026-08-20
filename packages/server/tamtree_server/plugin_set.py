@@ -79,6 +79,7 @@ FIRST_PARTY_DISTRIBUTIONS: frozenset[str] = frozenset(
     {
         "tamtree-ai",
         "tamtree-authoring",
+        "tamtree-connector-minio",
         "tamtree-embeddings-fastembed",
         "tamtree-engine",
         "tamtree-evals",

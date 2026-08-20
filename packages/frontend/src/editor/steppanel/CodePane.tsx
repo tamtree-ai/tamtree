@@ -26,10 +26,42 @@
 import { Maximize2, WrapText } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
-import { CodeEditor, type CodeCaret, type CodeLanguage } from '../CodeEditor';
+import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
+import { AccessorChip } from './AccessorChip';
+import { DataReference } from './DataReference';
+import { inputAccessor } from './code-accessors';
+import type { CodeDataSources } from './code-data';
 import { clearCodeHeight, readCodeHeight, useLayoutReset, writeCodeHeight } from '../editor-prefs';
 import { cn } from '../../lib/utils';
 import { CODE_DEFAULT_PX, clampCodeHeight, codeHeightFromDrag } from './code-layout';
+
+/** Named values on this step, as chips under the editor — the function-signature
+ *  form. Insert is how you add one; this row is only what already exists. */
+export function CodeArgs({
+  data,
+  onInsert,
+}: {
+  data: CodeDataSources;
+  onInsert?: (text: string) => void;
+}) {
+  const args = data.args ?? data.inputs.map((name) => ({ name, sample: '' }));
+  if (args.length === 0) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 px-0.5 pt-2 text-xs text-ink-3">
+      <span className="text-[10.5px] font-bold tracking-[.04em] uppercase">This step</span>
+      {args.map(({ name, sample }) => (
+        <span key={name} className="inline-flex min-w-0 items-center gap-1">
+          <AccessorChip code={inputAccessor(name)} onInsert={onInsert} />
+          {sample ? (
+            <span className="max-w-[10rem] truncate font-mono text-[11.5px]" title={sample}>
+              = {sample}
+            </span>
+          ) : null}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 /** The remembered editor height, and the drag that sets it. Mirrors
  *  `useRunDrawer`'s resize down to the pointer capture — one grip, one drag,
@@ -90,6 +122,22 @@ export interface CodePaneProps {
    *  — a non-canvas caller — and then the button is not rendered rather than
    *  rendered dead. */
   onOpenWorkspace?: () => void;
+  /** What this step's code can see: the incoming items' fields, its inputs and
+   *  the flow's variables (`useCodeData`). Omitted by a caller with no draft to
+   *  read it from — a non-canvas caller, a test — and then the data picker is
+   *  absent rather than empty, because it is a claim about a step this caller
+   *  does not have.
+   *
+   *  This is also the only thing that identifies the pane as a Code *step*
+   *  rather than a `code` param, which is why the picker hangs off it rather
+   *  than off a second boolean saying the same thing. */
+  data?: CodeDataSources;
+  /** Opens Flow settings, from the Flow group's empty state. */
+  onEditVariables?: () => void;
+  /** Appends an empty Input row, from Insert → This step. */
+  onAddInput?: () => void;
+  /** Fired when the picker opens — the panel's contract fetch is lazy. */
+  onWantData?: () => void;
 }
 
 /** `Ln 4, Col 12` — one space-free readout so the bar does not reflow as the
@@ -107,6 +155,10 @@ export function CodePane({
   placeholder,
   lastRun,
   onOpenWorkspace,
+  data,
+  onEditVariables,
+  onAddInput,
+  onWantData,
 }: CodePaneProps) {
   const { height, resizing, startResize, reset } = useCodeHeight();
   // Wrap is per surface and per session, not a stored preference: it is a thing
@@ -115,6 +167,9 @@ export function CodePane({
   // with its traceback for reasons nobody could see.
   const [wrap, setWrap] = useState(false);
   const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
+  const editor = useRef<CodeEditorHandle | null>(null);
+
+  const insert = (text: string) => editor.current?.insertAtCursor(text);
 
   return (
     <div className="flex flex-col">
@@ -129,6 +184,8 @@ export function CodePane({
           placeholder={placeholder}
           wrap={wrap}
           onCaret={setCaret}
+          completion={data}
+          handleRef={editor}
         />
       </div>
 
@@ -150,6 +207,8 @@ export function CodePane({
         )}
       />
 
+      {data && <CodeArgs data={data} onInsert={insert} />}
+
       {/* The status bar. Everything on it answers a question you have *while*
           looking at the editor, which is why it is under the editor and not in
           the card header. */}
@@ -164,6 +223,18 @@ export function CodePane({
           </span>
         )}
         <span className={cn('flex shrink-0 items-center gap-0.5', !lastRun && 'ml-auto')}>
+          {/* First in the cluster: it is the only one of the three that writes
+              anything, and the two beside it are view toggles. */}
+          {data && (
+            <DataReference
+              language={language}
+              data={data}
+              onInsert={insert}
+              onEditVariables={onEditVariables}
+              onAddInput={onAddInput}
+              onWantData={onWantData}
+            />
+          )}
           <button
             type="button"
             onClick={() => setWrap((current) => !current)}

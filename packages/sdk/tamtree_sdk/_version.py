@@ -323,4 +323,16 @@ from typing import Final
 # Membership only — *order*, and therefore which model a collection tries first,
 # stays writable exclusively through `PUT /api/model-collections/{id}/members`.
 # `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.30.0"
+# 1.31.0 (loop-item-status, phases B+C): additive — `tamtree.loop` gains a third
+# output port, `status`, and a new node type `tamtree.return` gains a `_return`
+# envelope on its items. Additive for readers: `main` and `failed` keep their
+# exact meaning and shape, so every saved loop flow and every expression written
+# against one behaves as before; a reader that does not know `status` simply
+# never connects it. The Return envelope is read by the loop and sub-workflow
+# collectors, which fall back to the previous "last node with a non-empty main"
+# rule whenever a body carries no Return — with one correction that is a
+# behaviour change rather than an addition: the Sub-workflow Trigger is no
+# longer a candidate for that fallback, so a body whose steps all emitted
+# nothing now returns nothing instead of the pass's own input echoed back as
+# though it were output. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.31.0"

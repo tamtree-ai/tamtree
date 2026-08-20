@@ -4,6 +4,7 @@ history (refs-not-payloads). Item payloads live in the object store behind
 fields.
 """
 
+import json
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any, Literal
@@ -14,6 +15,9 @@ from tamtree_sdk.items import BinaryRef
 
 __all__ = [
     "MAX_NESTING_DEPTH",
+    "MAX_VARIABLES_BYTES",
+    "MAX_VARIABLE_VALUE_BYTES",
+    "TRUNCATION_MARKER",
     "ApprovalPark",
     "AsyncGuardrailInput",
     "AttachmentRef",
@@ -94,6 +98,7 @@ __all__ = [
     "TriggeredRun",
     "UsageTotals",
     "WorkflowPlan",
+    "capped_variables",
 ]
 
 RunStatus = Literal["succeeded", "failed", "cancelled"]
@@ -507,13 +512,28 @@ class StageLoopIterationInput(BaseModel):
 
 
 class LoopStage(BaseModel):
-    """`stage_loop_iteration` outcome. `error` names a contract violation, so
-    the node fails through its on_error matrix without starting the child;
-    `exhausted` means `for_each` ran out of input items — the loop stops
-    cleanly, which is not a failure."""
+    """`stage_loop_iteration` outcome. `error` names a refusal, so the node
+    fails through its on_error matrix without starting the child; `exhausted`
+    means `for_each` ran out of input items — the loop stops cleanly, which is
+    not a failure.
+
+    `contract_violation` separates the two kinds of `error`. A batch that does
+    not match the body trigger's `input_schema` is *bad data*, and an author who
+    chose `on_item_error: skip` asked for bad data to bounce to the `failed`
+    port rather than end the run — one malformed row must not cost the other
+    nine hundred and ninety-nine. Everything else (no Sub-workflow Trigger, the
+    body is a crew) is an authoring defect that no per-item policy should
+    swallow, so it stays fatal.
+
+    `total_items` is reported on pass 0 of a `for_each` only, and is what makes
+    the truncation refusal possible: the count is known before any pass runs,
+    so a list too long for `max_iterations` fails with nothing half-done
+    instead of processing a prefix of itself and reporting success."""
 
     error: str | None = None
     exhausted: bool = False
+    contract_violation: bool = False
+    total_items: int | None = None
 
 
 class CollectLoopIterationInput(BaseModel):
@@ -531,10 +551,17 @@ class CollectLoopIterationInput(BaseModel):
 
 
 class LoopCollected(BaseModel):
-    """What a collected pass produced, for the workflow's history."""
+    """What a collected pass produced, for the workflow's history.
+
+    `status`/`message` are the body's own account of itself, read off a
+    `tamtree.return` step's `_return` envelope when the body ran one. Absent
+    means the body never said, and the pass is `succeeded` because it did not
+    crash — the only thing the engine can honestly infer on its own."""
 
     items_count: int = 0
     output_ref: str = ""
+    status: str | None = None
+    message: str | None = None
 
 
 class EvaluateLoopConditionInput(BaseModel):
@@ -557,6 +584,27 @@ class LoopFailure(BaseModel):
     error: str
 
 
+class LoopPassRecord(BaseModel):
+    """One pass of a loop, whatever became of it — the `status` port's source.
+
+    Every pass produces exactly one of these, which is the whole point: `main`
+    concatenates the passes' *items*, so a pass that emitted none disappears
+    from it entirely, and `failed` only ever holds the ones that broke. Neither
+    port can answer "what happened to item 37", and a downstream `Merge` cannot
+    zip them back together because it only appends.
+
+    `status` is `succeeded` or `failed` by default; a body that ran a
+    `tamtree.return` step may name its own outcome (`skipped`, or anything an
+    author finds useful), which is what lets "correctly did nothing" read
+    differently from "did the work"."""
+
+    iteration: int
+    status: str
+    error: str | None = None
+    message: str | None = None
+    duration_ms: int = 0
+
+
 class FinalizeLoopOutputInput(BaseModel):
     """§WS2 Loop: assemble the loop node's own output doc from the passes that
     ran and record its single step. `for_each` concatenates every pass's items
@@ -568,6 +616,10 @@ class FinalizeLoopOutputInput(BaseModel):
     mode: str
     iterations: int
     failures: list[LoopFailure] = Field(default_factory=list)
+    # Additive with a default, and `failures` stays: an activity input that
+    # gains an optional field still replays against histories written before it
+    # existed, whereas removing or renaming one does not.
+    passes: list[LoopPassRecord] = Field(default_factory=list)
 
 
 class ParkForApprovalInput(BaseModel):
@@ -796,6 +848,16 @@ class StepRecord(BaseModel):
     # `node_id`'s prefix (`batch:3.send`), but grouping iterations should not
     # require parsing an id.
     iteration: int | None = None
+    # §6.7 `$vars`: the run's variables as of the end of this step, as a full
+    # snapshot. Same `None`-means-never-captured rule as `items_in` above, and
+    # the same COALESCE treatment in `record_step`, so the opening `running`
+    # upsert does not have to know them and the terminal write cannot clear
+    # what an earlier one stored.
+    #
+    # Capped by `capped_variables` before it gets here (D4). What is stored is
+    # for *watching* a run; a payload that needs to survive intact has the
+    # object store, and the live run is unaffected either way.
+    variables: dict[str, Any] | None = None
 
 
 class UsageTotals(BaseModel):
@@ -1472,3 +1534,73 @@ class OnlineEvalTickResult(BaseModel):
     sampled: int = 0
     judged: int = 0
     drift_alerts: int = 0
+
+
+# §6.7 / D4 — what a persisted `$vars` snapshot may cost.
+#
+# **Storage-time, and only storage-time.** The live run is untouched: a value
+# trimmed here is still whole in the workflow's state, still resolves whole in
+# the next step's `{{ $vars['x'] }}`, and still arrives whole at whatever reads
+# it. What is capped is the copy kept so a person can *watch* the run — and a
+# payload that needs to survive intact has the object store, which is the
+# argument that lets these numbers be small.
+#
+# The per-value half is deliberately generous rather than exact: the architect
+# analysis §3.1 prefers truncating at render time, and it is right that a reader
+# is the one who knows how much they want to see. The reason a storage-time
+# floor exists at all is that a snapshot is written **per step**, so an
+# untrimmed 2 MB variable is 2 MB on every step of every run — a cost the
+# renderer cannot undo. So: trim generously here to bound the multiplication,
+# and let the pane trim again for the reader.
+MAX_VARIABLES_BYTES = 32 * 1024
+MAX_VARIABLE_VALUE_BYTES = 1024
+TRUNCATION_MARKER = "…truncated"
+
+
+def _too_big(value: Any, limit: int) -> bool:
+    """Whether `value` is too large — or too strange — to persist.
+
+    **No `default=`.** A fallback encoder would let a value the *store* cannot
+    serialize pass this check and fail later, inside the transaction that
+    records a step which has already run. `$vars` should be JSON-native by the
+    time it reaches here (it crosses Temporal history and is coerced against the
+    flow's declared types), so this branch is a belt rather than a route — but
+    it is the belt that keeps one odd value from costing the whole write.
+    """
+    try:
+        return len(json.dumps(value).encode()) > limit
+    except (TypeError, ValueError):
+        return True
+
+
+def capped_variables(variables: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """One step's `$vars` snapshot, trimmed to what is worth persisting (D4).
+
+    Two passes, because the two caps answer different questions. **Per value**
+    (1 KB): a single variable holding a whole API response is the common way a
+    snapshot gets large, and replacing that one value keeps every other
+    variable readable. **Per snapshot** (32 KB): the backstop for many small
+    variables, where no single one is the culprit.
+
+    A trimmed value becomes the marker string rather than a shortened version of
+    itself. A JSON object cut at a byte boundary is not a smaller object, it is
+    a broken one, and a reader who cannot tell the difference will trust it —
+    the same whole-or-nothing rule the test-data fixture applies. The name and
+    the fact that *something* was there both survive, which is what makes the
+    pane able to say "this existed and was too big to keep" instead of implying
+    the variable was unset.
+
+    `None` in, `None` out: never captured stays never captured.
+    """
+    if variables is None:
+        return None
+    capped = {
+        name: TRUNCATION_MARKER if _too_big(value, MAX_VARIABLE_VALUE_BYTES) else value
+        for name, value in variables.items()
+    }
+    if not _too_big(capped, MAX_VARIABLES_BYTES):
+        return capped
+    # Still over after the per-value pass: many small variables rather than one
+    # large one. Drop values, keep every name — which of them existed is the
+    # half a reader can still act on, and it is the half that stays small.
+    return dict.fromkeys(capped, TRUNCATION_MARKER)

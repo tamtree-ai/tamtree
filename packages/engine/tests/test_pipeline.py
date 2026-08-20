@@ -20,7 +20,7 @@ from tamtree_engine import (
     step_output_key,
 )
 from tamtree_engine.activities.pipeline import (
-    _expression_run_error,
+    _authoring_run_error,
     _step_error_bag,
     _wait_until,
 )
@@ -483,7 +483,7 @@ class TestExpressionFailureReachesTheAuthor:
         # workflow rehydrates and writes to `runs.error`.
         raised = ApplicationError(
             "irrelevant",
-            *_expression_run_error(self.error(), "fetch"),
+            *_authoring_run_error(self.error(), "fetch"),
             type="ExpressionError",
         )
         failure = _run_error(raised)
@@ -498,7 +498,28 @@ class TestExpressionFailureReachesTheAuthor:
         assert "NoneType" not in failure.message
 
     def test_a_plain_node_error_is_left_to_the_boundary(self) -> None:
-        assert _expression_run_error(RuntimeError("boom"), "fetch") == ()
+        assert _authoring_run_error(RuntimeError("boom"), "fetch") == ()
+
+    def test_a_misconfigured_node_blames_the_workflow_too(self) -> None:
+        """An empty Code step used to banner as `platform.unexpected` — "not
+        caused by your workflow configuration" over a blank required box."""
+        from tamtree_sdk import NodeConfigurationError
+
+        raised = ApplicationError(
+            "irrelevant",
+            *_authoring_run_error(
+                NodeConfigurationError("This Code step has no code to run"), "code_1"
+            ),
+            type="NodeConfigurationError",
+        )
+        failure = _run_error(raised)
+        assert failure.code == "workflow.invalid_definition"
+        assert failure.category is ErrorCategory.WORKFLOW
+        assert failure.retryable is False
+        assert failure.node_id == "code_1"
+        # `workflow` keeps the node's own sentence; `platform` would have
+        # replaced it with the apology.
+        assert failure.message == "This Code step has no code to run"
 
     async def test_a_real_run_carries_it_all_the_way_out(self, client: Client) -> None:
         """The reported bug, run for real: a path whose middle step is absent.
@@ -896,7 +917,9 @@ async def _start_draft_run(
 
 
 async def test_pinned_node_is_precompleted_not_executed(client: Client) -> None:
-    definition = LINEAR_FLOW.model_copy(update={"pinned_data": {"emit": _pin({"value": "Pinned"})}})
+    definition = LINEAR_FLOW.model_copy(
+        update={"pinned_data": {"template": _pin({"text": "Pinned"})}}
+    )
     ctx, store = _runtime(definition)
     async with create_worker(client, ctx, TQ_DEFAULT):
         result = await client.execute_workflow(
@@ -906,11 +929,31 @@ async def test_pinned_node_is_precompleted_not_executed(client: Client) -> None:
             task_queue=TQ_DEFAULT,
         )
     assert result == RunOutput(run_id="run-pinned", status="succeeded")
-    # The output doc is the pin — had the node executed it would say "Ada".
-    doc = await store.get_json(step_output_key("ws-1", "run-pinned", "emit"))
-    assert doc == {"main": [{"json": {"value": "Pinned"}, "binary": None}]}
+    # The output doc is the pin — had the node executed it would say "Hello Ada (Ada)".
+    doc = await store.get_json(step_output_key("ws-1", "run-pinned", "template"))
+    assert doc == {"main": [{"json": {"text": "Pinned"}, "binary": None}]}
     captured = CaptureNode.received["capture"]
-    assert [item.json_ for item in captured] == [{"text": "Hello Pinned (Pinned)"}]
+    assert [item.json_ for item in captured] == [{"text": "Pinned"}]
+
+
+async def test_a_pinned_trigger_still_runs_on_a_whole_flow_run(client: Client) -> None:
+    """The trigger's pin is the editor's *test data*, delivered as the run's
+    input — so on a whole-flow run the trigger executes and passes that input
+    through, rather than being precompleted from the pin as well. Two routes
+    carrying the same bytes is two answers to "how did the payload get in", and
+    a precompleted step reports `duration_ms=0` with no `items_in`."""
+    definition = LINEAR_FLOW.model_copy(update={"pinned_data": {"emit": _pin({"value": "Pinned"})}})
+    ctx, store = _runtime(definition)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-pinned-trigger"),
+            id="wf-run-pinned-trigger",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result.status == "succeeded"
+    doc = await store.get_json(step_output_key("ws-1", "run-pinned-trigger", "emit"))
+    assert doc == {"main": [{"json": {"value": "Ada"}, "binary": None}]}
 
 
 async def test_partial_run_injects_pins_and_skips_upstream(client: Client) -> None:

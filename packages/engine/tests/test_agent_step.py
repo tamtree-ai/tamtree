@@ -29,12 +29,13 @@ from tamtree_sdk import (
     NodeManifest,
     PluginRegistry,
 )
+from tamtree_sdk.errors import ErrorCategory
 from tamtree_sdk.events import RunEvent, TokenEvent
 from tamtree_sdk.groups import GROUP_NODES
 from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
-from temporalio.client import Client, WorkflowFailureError
+from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.exceptions import ActivityError, ApplicationError
+from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 
 PROFILE: dict[str, Any] = {
@@ -489,30 +490,35 @@ async def test_a_misconfigured_node_fails_non_retryably(client: Client) -> None:
     activity failure the workflow sees, not of the exception the node threw: a
     retryable one would burn the budget and surface as
     RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED, hiding the message the author needs.
+
+    The workflow *completes* (D-E9): the step envelope now classifies a
+    misconfiguration as `workflow.invalid_definition`, and a tenant fault is a
+    reported business outcome, not a Temporal workflow failure — otherwise a
+    blank parameter and our own schema drift look identical in the metrics you
+    would want to alert on.
     """
     MisconfiguredNode.attempts = 0
     ctx, _, _ = _runtime(MISCONFIGURED_FLOW)
     async with create_worker(client, ctx, TQ_DEFAULT):
-        with pytest.raises(WorkflowFailureError) as caught:
-            await client.execute_workflow(
-                PipelineWorkflow.run,
-                RUN,
-                id="wf-run-ai-misconfigured-1",
-                task_queue=TQ_DEFAULT,
-            )
+        out = await client.execute_workflow(
+            PipelineWorkflow.run,
+            RUN,
+            id="wf-run-ai-misconfigured-1",
+            task_queue=TQ_DEFAULT,
+        )
 
     # The whole point: one attempt, not the retry budget.
     assert MisconfiguredNode.attempts == 1
-    # And the node's own copy reaches the failure, rather than being buried
-    # under RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED. (WorkflowFailureError wraps
-    # the ActivityError, which wraps the ApplicationError the envelope raised.)
-    activity_error = caught.value.cause
-    assert isinstance(activity_error, ActivityError)
-    application_error = activity_error.cause
-    assert isinstance(application_error, ApplicationError)
-    assert application_error.non_retryable is True
-    assert "pick a crew for this step" in str(application_error)
-    assert application_error.type == "NodeConfigurationError"
+    assert out.status == "failed"
+    assert out.failed_node_id == "chat"
+    failure = out.run_error
+    assert failure is not None
+    # And the node's own copy reaches the author, rather than being buried under
+    # RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED — or replaced by the platform apology.
+    assert failure.code == "workflow.invalid_definition"
+    assert failure.category is ErrorCategory.WORKFLOW
+    assert failure.retryable is False
+    assert "pick a crew for this step" in failure.message
 
 
 def test_node_configuration_error_is_a_value_error() -> None:

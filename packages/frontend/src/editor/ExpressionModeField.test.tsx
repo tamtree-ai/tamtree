@@ -74,10 +74,21 @@ describe('ExpressionModeField', () => {
     expect(onChange).toHaveBeenCalledWith('  spaced {{ raw }}  ');
   });
 
-  it('pill mode renders refs as pills and exprs as ƒx chips', () => {
+  it('pill mode renders refs as pills, and $json as the step\u2019s own input', () => {
     const { container } = renderField({ fxMode: false, nodeNames: { n1: 'Trigger' } });
     expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe('Trigger · x');
-    expect(container.querySelector('[data-kind="expr"]')?.textContent).toBe('ƒx $json["y"]');
+    // P2d: `$json["y"]` was an ƒx chip; it is the item this step receives, and
+    // reads as such. `Input` is the panel's own word for it.
+    expect(container.querySelector('[data-kind="json"]')?.textContent).toBe('Input · y');
+  });
+
+  it('still draws a real expression as an ƒx chip', () => {
+    const { container } = renderField({
+      fxMode: false,
+      value: '{{ $json["a"] + 1 }}',
+      nodeNames: {},
+    });
+    expect(container.querySelector('[data-kind="expr"]')?.textContent).toBe('ƒx $json["a"] + 1');
   });
 
   it('4. insert-data in ƒx mode splices the canonical ref at the caret', async () => {
@@ -90,7 +101,7 @@ describe('ExpressionModeField', () => {
     const box = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
     box.focus();
     box.setSelectionRange(1, 1); // caret between A and B
-    fireEvent.click(screen.getByRole('button', { name: /Insert data/i }));
+    fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
     fireEvent.click(screen.getByRole('button', { name: /greeting/ }));
     expect(onChange).toHaveBeenCalledWith('A{{ $node("n1").json["greeting"] }}B');
   });

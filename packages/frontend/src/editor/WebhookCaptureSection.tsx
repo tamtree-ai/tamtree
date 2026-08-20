@@ -49,12 +49,17 @@ export interface WebhookCaptureSectionProps {
    *  `input_schema` the Schema Builder edits, written through the ordinary
    *  param change so it is one undo entry. */
   onUseFields: (schema: unknown) => void;
+  /** Take the caught delivery as the trigger's **test data**, not only as its
+   *  shape. Arm-and-catch and "what does this run start with" used to be two
+   *  places asking one question; when this is given, one press answers both. */
+  onUsePayload?: (payload: Record<string, unknown>) => void;
 }
 
 export function WebhookCaptureSection({
   flowId,
   nodeId,
   onUseFields,
+  onUsePayload,
 }: WebhookCaptureSectionProps) {
   const client = useQueryClient();
   const [copied, setCopied] = useState(false);
@@ -185,9 +190,13 @@ export function WebhookCaptureSection({
                 // caught payload and a pasted one produce the identical rows —
                 // nulls become untyped fields, nothing is auto-required.
                 onUseFields(schemaFromRows(rowsFromSample(state?.payload)));
+                const payload = state?.payload;
+                if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+                  onUsePayload?.(payload as Record<string, unknown>);
+                }
               }}
             >
-              Use these fields
+              {onUsePayload ? 'Use this delivery' : 'Use these fields'}
             </Button>
             <Button
               className="pointer-coarse:h-11"

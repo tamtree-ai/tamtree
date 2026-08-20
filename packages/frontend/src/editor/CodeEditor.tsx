@@ -37,7 +37,13 @@ import {
   placeholder as placeholderExt,
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
+
+import {
+  codeCompletion,
+  itemFieldCompletion,
+  type CodeCompletionSources,
+} from './steppanel/variable-completion';
 
 export type CodeLanguage = 'python' | 'javascript';
 
@@ -67,6 +73,41 @@ interface CodeEditorProps {
    *  sizes the surface — a fixed height in the panel, the column in the
    *  workspace. */
   className?: string;
+  /** What `@` completes: the incoming items' fields, this step's inputs, and
+   *  the flow's variables. Live-swapped through a compartment like `language`,
+   *  because declaring a variable in Flow settings — or running the step once —
+   *  should make its names completable without remounting the editor.
+   *
+   *  One prop rather than three: the three groups are one answer to one
+   *  question ("what can this code see"), computed once by `useCodeData` and
+   *  handed to the popup and the picker together so they cannot disagree. */
+  completion?: CodeCompletionSources;
+  /** B2: filled with the imperative handle on mount and nulled on unmount, so
+   *  the Code card's picker can write at the caret.
+   *
+   *  A ref the caller owns rather than `forwardRef`: the editor already manages
+   *  its `EditorView` imperatively and has no DOM node worth forwarding, and a
+   *  named prop keeps the one escape hatch visible at every call site instead
+   *  of hidden in a wrapper's second argument. */
+  handleRef?: MutableRefObject<CodeEditorHandle | null>;
+}
+
+/** The one imperative affordance the editor exposes. */
+export interface CodeEditorHandle {
+  /** Splice text in at the cursor, replacing any selection, and leave the
+   *  caret after it with focus in the editor — a picker click has to end with
+   *  you able to keep typing, or the affordance costs more than it saves. */
+  insertAtCursor: (text: string) => void;
+}
+
+/** The editor's two completion sources, in the order CodeMirror consults them.
+ *
+ *  Two rather than one because they answer different questions at different
+ *  moments: `@` asks *what can I read*, and `items[0]['` asks *what is in it* —
+ *  by which point the binding is already chosen. Each declines (returns `null`)
+ *  wherever the other applies, so they never both open. */
+function completionSources(sources: CodeCompletionSources | undefined) {
+  return [codeCompletion(sources ?? {}), itemFieldCompletion(sources?.itemFields)];
 }
 
 const languageExtension = (language: CodeLanguage) =>
@@ -150,12 +191,15 @@ export function CodeEditor({
   wrap = false,
   onCaret,
   className,
+  completion,
+  handleRef,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const languageCompartment = useRef(new Compartment());
   const readOnlyCompartment = useRef(new Compartment());
   const wrapCompartment = useRef(new Compartment());
+  const completionCompartment = useRef(new Compartment());
   // Latest callbacks without recreating the editor when they change identity.
   const onChangeRef = useRef(onChange);
   const onRunRef = useRef(onRun);
@@ -193,7 +237,9 @@ export function CodeEditor({
         drawSelection(),
         bracketMatching(),
         closeBrackets(),
-        autocompletion(),
+        completionCompartment.current.of(
+          autocompletion({ override: completionSources(completion) }),
+        ),
         search({ top: true }),
         indentUnit.of('  '),
         EditorState.tabSize.of(2),
@@ -268,6 +314,44 @@ export function CodeEditor({
       effects: wrapCompartment.current.reconfigure(wrap ? EditorView.lineWrapping : []),
     });
   }, [wrap]);
+
+  // Rebuilt on every `completion` identity change rather than read through a
+  // ref, because `override` is captured when the extension is constructed —
+  // a stale closure here would complete yesterday's data forever. `useCodeData`
+  // memoizes the object, so this is one reconfigure per real change.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: completionCompartment.current.reconfigure(
+        autocompletion({ override: completionSources(completion) }),
+      ),
+    });
+  }, [completion]);
+
+  useEffect(() => {
+    if (!handleRef) return;
+    handleRef.current = {
+      insertAtCursor: (text: string) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const { from, to } = view.state.selection.main;
+        view.dispatch({
+          changes: { from, to, insert: text },
+          selection: { anchor: from + text.length },
+          // The insert is one undo entry of its own rather than merging into
+          // the surrounding typing: a click is a discrete act, and undoing it
+          // should not also swallow the line you typed before it.
+          userEvent: 'input.paste',
+        });
+        view.focus();
+      },
+    };
+    const ref = handleRef;
+    return () => {
+      ref.current = null;
+    };
+  }, [handleRef]);
 
   return <div ref={hostRef} data-testid="code-editor" className={className} />;
 }

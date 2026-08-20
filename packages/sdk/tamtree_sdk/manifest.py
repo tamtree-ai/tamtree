@@ -314,6 +314,24 @@ class ParamField(BaseModel):
     # `load_options_method`; the registry is **not** deprecated by this, it is
     # the right tool for a first-party lookup against Tamtree's own API.
     load_options: LoadOptionsSpec | None = None
+    # An expression here can never resolve, so the editor does not offer one.
+    #
+    # The rule is **"no run data is in scope for this value"**, which is not the
+    # same as "read early". A webhook's `path` is copied into the webhook
+    # registry at activation and a schedule's `cron` goes to Temporal; there is
+    # no run, no item, nothing for `$json` to mean. But "Only start when" and a
+    # poll's `items_path` are *also* read before any run exists and are genuine
+    # expression fields — they have their own data (the incoming payload, the
+    # fetched response). So this is declared per param, by the author who knows
+    # what the value is measured against, rather than inferred from the node's
+    # kind.
+    #
+    # Declared rather than detected on the editor's side, where the obvious
+    # cheap test is "is the insert menu empty?". That test is true on a trigger
+    # today and stops being true the moment run-scoped variables land, which
+    # would silently switch expressions back on for `path` — a gate with an
+    # expiry date is not a cheaper version of a flag, it is a worse one.
+    literal_only: bool = False
 
     @model_validator(mode="after")
     def _choice_types_need_options(self) -> "ParamField":

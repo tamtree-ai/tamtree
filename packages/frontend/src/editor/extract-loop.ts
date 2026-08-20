@@ -27,6 +27,7 @@ import type { FlowDefinition, NodeInstance, NodeManifest, PortSpec } from './typ
 
 export const LOOP_TYPE = 'tamtree.loop';
 export const SUBWORKFLOW_TRIGGER_TYPE = 'tamtree.subworkflow_trigger';
+export const RETURN_TYPE = 'tamtree.return';
 
 /** Steps that are themselves a child workflow. `tamtree.loop` is caught by the
  *  port rules too (main + failed), but Sub-workflow and Crew each have one data
@@ -264,12 +265,18 @@ export function extractionEligibility(
 }
 
 /**
- * The loop body: a Sub-workflow Trigger followed by deep copies of the chain,
- * in order. Node **ids are preserved** — that is what keeps `$node('…')`
- * references between the copied steps working, and it makes the body diffable
- * against the steps it came from.
+ * The loop body: a Sub-workflow Trigger, deep copies of the chain in order, and
+ * a Return step to close it. Node **ids are preserved** — that is what keeps
+ * `$node('…')` references between the copied steps working, and it makes the
+ * body diffable against the steps it came from.
  *
- * Returns `null` when the Sub-workflow Trigger manifest is not loaded yet.
+ * The Return is not decoration. Without one the caller reads back "whichever
+ * node sorts last with a non-empty main", which is a guess: a chain ending in a
+ * Slack post hands the loop the Slack API's reply. Appending it here means the
+ * affordance teaches the shape, and the pass's outcome shows up on the loop's
+ * `status` port from the first run rather than after someone reads the docs.
+ *
+ * Returns `null` when either manifest is not loaded yet.
  */
 export function loopBodyDefinition(
   nodes: CanvasNode[],
@@ -278,6 +285,12 @@ export function loopBodyDefinition(
 ): FlowDefinition | null {
   const triggerManifest = manifests.get(SUBWORKFLOW_TRIGGER_TYPE);
   if (!triggerManifest) return null;
+  // The Return is an improvement, not a requirement: without the trigger there
+  // is no body at all, but without the Return there is still a working one that
+  // falls back to the old last-node rule. Degrading rather than refusing keeps
+  // the action from becoming a silent no-op on an instance whose manifests have
+  // not finished loading.
+  const returnManifest = manifests.get(RETURN_TYPE);
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const steps = chain.map((id) => byId.get(id)).filter((node): node is CanvasNode => Boolean(node));
   if (steps.length !== chain.length) return null;
@@ -287,7 +300,14 @@ export function loopBodyDefinition(
     ...structuredClone(node.data.instance),
     position: [BODY_ORIGIN.x + BODY_STEP_X * (index + 1), BODY_ORIGIN.y],
   }));
-  const ordered = [trigger, ...copies];
+  const ret = returnManifest
+    ? newNodeInstance(
+        returnManifest,
+        { x: BODY_ORIGIN.x + BODY_STEP_X * (copies.length + 1), y: BODY_ORIGIN.y },
+        new Set([...chain, trigger.id]),
+      )
+    : null;
+  const ordered = ret ? [trigger, ...copies, ret] : [trigger, ...copies];
 
   return {
     api_version: 'tamtree.dev/v1',

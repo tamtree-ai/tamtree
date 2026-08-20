@@ -395,3 +395,107 @@ describe('RunDetail — the way back, on a narrow pane (§4.10)', () => {
     expect(onBack).toHaveBeenCalled();
   });
 })
+
+describe('the Values view', () => {
+  it('offers Values fourth, after the three that are about this step', () => {
+    mount();
+    const group = screen.getByRole('group', { name: 'View' });
+    expect(within(group).getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Output',
+      'Input',
+      'Logs',
+      'Values',
+    ]);
+  });
+
+  it('shows the snapshot and marks what this step changed', () => {
+    mount({
+      view: 'values',
+      node: node({
+        displayName: 'Format',
+        variables: { retries: 3, cursor: 'abc' },
+        variablesBefore: { retries: 2, cursor: 'abc' },
+      }),
+    });
+    expect(screen.getByText('Format changed 1 of 2.')).toBeInTheDocument();
+    const list = screen.getByRole('region', { name: 'variables after Format' });
+    expect(within(list).getByText('retries')).toBeInTheDocument();
+    expect(within(list).getByText('3')).toBeInTheDocument();
+    // One marker, on the one variable this step wrote — that marker is the
+    // whole point of the view.
+    expect(within(list).getAllByText('changed')).toHaveLength(1);
+  });
+
+  it('says out loud when a step changed nothing', () => {
+    mount({
+      view: 'values',
+      node: node({ variables: { retries: 3 }, variablesBefore: { retries: 3 } }),
+    });
+    expect(screen.getByText('format changed none of them.')).toBeInTheDocument();
+    expect(screen.queryByText('changed')).not.toBeInTheDocument();
+  });
+
+  it('draws unset and too-big as the different facts they are', () => {
+    mount({
+      view: 'values',
+      node: node({ variables: { unset: null, huge: '\u2026truncated' } }),
+    });
+    expect(screen.getByText('—')).toBeInTheDocument();
+    expect(screen.getByText('too big to keep — the value isn’t stored')).toBeInTheDocument();
+  });
+
+  it('tells a run that recorded nothing apart from a flow with no variables', () => {
+    const { unmount } = mount({ view: 'values', node: node() });
+    expect(screen.getByText(/No variables were recorded for this step/)).toBeInTheDocument();
+    unmount();
+    mount({ view: 'values', node: node({ variables: {} }) });
+    expect(screen.getByText(/doesn’t use any variables/)).toBeInTheDocument();
+  });
+
+  it('does not offer Readable | JSON over a snapshot', () => {
+    // The pair is a choice about how to read a list of items, and this is not
+    // one — widening it here is how one control comes to mean two things.
+    mount({ view: 'values', node: node({ variables: { retries: 1 } }) });
+    expect(screen.queryByRole('group', { name: 'Item view' })).not.toBeInTheDocument();
+  });
+
+  it('fetches nothing for a view with nothing to fetch', () => {
+    mount({ view: 'values', node: node({ variables: { retries: 1 } }) });
+    expect(getNodeOutput).not.toHaveBeenCalled();
+  });
+
+  it('renders a hostile value as text, never as markup', () => {
+    mount({
+      view: 'values',
+      node: node({ variables: { note: '<img src=x onerror=alert(1)>' } }),
+    });
+    expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeInTheDocument();
+    expect(document.querySelector('img')).toBeNull();
+  });
+
+  it('puts the run’s final values on the run’s own row', () => {
+    const root: RunNode = {
+      id: '',
+      kind: 'run',
+      label: 'run-1',
+      path: '',
+      status: 'succeeded',
+      variables: { retries: 4 },
+    };
+    mount({ node: root });
+    expect(screen.getByText('Where its variables ended up')).toBeInTheDocument();
+    const list = screen.getByRole('region', { name: 'the run’s variables' });
+    expect(within(list).getByText('retries')).toBeInTheDocument();
+    expect(within(list).getByText('4')).toBeInTheDocument();
+    // No markers: a final state has no step after it to have differed from.
+    expect(within(list).queryByText('changed')).not.toBeInTheDocument();
+  });
+
+  it('leaves the root pane alone when the run recorded no variables', () => {
+    const root: RunNode = { id: '', kind: 'run', label: 'run-1', path: '', status: 'succeeded' };
+    mount({ node: root });
+    expect(screen.queryByText(/variables/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Pick any row in the tree/)).toBeInTheDocument();
+  });
+});
+

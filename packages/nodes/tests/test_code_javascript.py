@@ -12,7 +12,7 @@ import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.code import MissingRuntime, _deno_binary
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, ToolLimits, ToolSpec
+from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolSpec
 
 needs_deno = pytest.mark.skipif(
     shutil.which("deno") is None and not os.environ.get("TAMTREE_DENO_BIN"),
@@ -126,7 +126,7 @@ async def test_javascript_times_out_and_is_killed() -> None:
 
 
 async def test_unknown_language_names_the_supported_ones() -> None:
-    with pytest.raises(RuntimeError, match="choose one of: javascript, python"):
+    with pytest.raises(NodeConfigurationError, match="choose one of: javascript, python"):
         await CodeNode().execute(_ctx("items = []", language="ruby"))
 
 
@@ -147,3 +147,45 @@ async def test_python_is_unchanged_by_the_javascript_path() -> None:
     )
     outputs = await CodeNode().execute(ctx)
     assert [item.json_ for item in outputs["main"]] == [{"n": 2}]
+
+
+@needs_deno
+async def test_javascript_reads_flow_variables_by_name() -> None:
+    """CN4: the `variables` binding is the same contract in both languages — a
+    feature that works in Python and not in JavaScript is a worse answer than
+    one that exists in neither."""
+    ctx = NodeTestContext(
+        inputs={"main": []},
+        params={
+            "language": "javascript",
+            "code": "items = [{ json: { n: variables.retries } }];",
+        },
+        variables={"retries": 3},
+    )
+    outputs = await CodeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"n": 3}]
+
+
+@needs_deno
+async def test_javascript_variables_binding_is_a_copy() -> None:
+    """D3(a) in JavaScript: assigning into the object is legal and goes
+    nowhere. `Set Variable` remains the single writer."""
+    ctx = NodeTestContext(
+        inputs={"main": []},
+        params={
+            "language": "javascript",
+            "code": "variables.retries = 99;\nitems = [{ json: { n: variables.retries } }];",
+        },
+        variables={"retries": 3},
+    )
+    outputs = await CodeNode().execute(ctx)
+    assert [item.json_ for item in outputs["main"]] == [{"n": 99}]
+    assert ctx.variable_updates == {}
+    assert ctx.variables() == {"retries": 3}
+
+
+@needs_deno
+async def test_javascript_binds_empty_variables_when_the_flow_declares_none() -> None:
+    code = "items = [{ json: { n: Object.keys(variables).length } }];"
+    outputs = await CodeNode().execute(_ctx(code))
+    assert [item.json_ for item in outputs["main"]] == [{"n": 0}]

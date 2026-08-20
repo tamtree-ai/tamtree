@@ -2,6 +2,7 @@ import { Copy, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Button, Input } from '../components/ui';
+import { statusWord } from '../components/runs/runtree/run-detail';
 import { cn } from '../lib/utils';
 import { nodeIdProblem } from './node-rename';
 import { NodeIcon } from './node-icons';
@@ -19,24 +20,44 @@ import type { NodeManifest } from './types';
  * How this step did, last time it ran — from the run's own record and nothing
  * else. Rendered as an opaque pill beside the title so it lifts off the
  * category wash behind it.
+ *
+ * **The word comes from `statusWord`, not from here.** This chip used to carry
+ * its own four-case ladder — `running` / `failed` / `idle`, else *Done* — under
+ * a comment promising "the same word the run surfaces use". `RunStatus` has
+ * five members, so both of the two that ladder did not name fell through to
+ * *Done*: a **skipped** step and a **stale** one each read as having succeeded.
+ * `statusWord` handles all five and is what `/runs/:id` and the run drawer
+ * already print, so borrowing it is what makes that promise true (P0.3).
+ *
+ * `runFinished` is the context `statusWord` needs and a status-to-word map
+ * cannot carry: an unreached step is *Queued* while the run is in flight and
+ * *Didn't run* once it is over. Omitted means **no run is in view at all** —
+ * the editor's resting state, where neither word applies and the honest answer
+ * is that this step has not been run yet.
  */
-export function RunStatusChip({ state }: { state?: NodeRunState }) {
+export function RunStatusChip({
+  state,
+  runFinished,
+}: {
+  state?: NodeRunState;
+  runFinished?: boolean;
+}) {
   const status = state?.status ?? 'idle';
   const label =
-    status === 'running'
-      ? 'Running'
-      : status === 'failed'
-        ? 'Failed'
-        : status === 'idle'
-          ? 'Not run yet'
-          : // D-V1: the same word the run surfaces use for this state.
-            'Done';
+    status === 'idle' && runFinished === undefined
+      ? 'Not run yet'
+      : statusWord(status, runFinished ?? true);
   const ink =
     status === 'failed'
       ? 'text-danger-ink'
       : status === 'running'
         ? 'text-running-ink'
-        : status === 'idle'
+        : // `skipped` and `stale` join `idle` in the muted tokens rather than
+          // the green one. The colour ladder stays this file's own — `statusWord`
+          // owns words, not tokens — but leaving them in the `else` branch would
+          // have printed "Skipped" against a success dot, which is the same
+          // untruth the word fix just removed, restated in colour.
+          status === 'idle' || status === 'skipped' || status === 'stale'
           ? 'text-ink-2'
           : // `good`, not `positive` — there is no `positive-*` token, so this
             // chip rendered its succeeded state with no colour at all (C4).
@@ -46,7 +67,7 @@ export function RunStatusChip({ state }: { state?: NodeRunState }) {
       ? 'bg-danger'
       : status === 'running'
         ? 'bg-running-ink'
-        : status === 'idle'
+        : status === 'idle' || status === 'skipped' || status === 'stale'
           ? 'bg-ink-3'
           : 'bg-good-ink';
   return (
@@ -167,6 +188,9 @@ export interface StepPanelHeaderProps {
   instanceId: string;
   nodeIds: string[];
   runState?: NodeRunState;
+  /** P0.3: whether the run `runState` came from has finished, so the chip can
+   *  tell *Queued* from *Didn't run*. Omitted when no run is in view. */
+  runFinished?: boolean;
   onRename?: (next: string) => void;
   onClose?: () => void;
   /** C8 — `◂ parity` / `step 3 of 6` / `combine ▸`. Omitted for callers with no
@@ -193,6 +217,7 @@ export function StepPanelHeader({
   instanceId,
   nodeIds,
   runState,
+  runFinished,
   onRename,
   onClose,
   nav,
@@ -247,7 +272,7 @@ export function StepPanelHeader({
               printings of one error is how a reader learns to skim past both. */}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 self-start">
-          <RunStatusChip state={runState} />
+          <RunStatusChip state={runState} runFinished={runFinished} />
           {onClose && (
             <Button
               variant="icon"

@@ -1,0 +1,28 @@
+[plugin]
+name = "tamtree-connector-minio"
+version = "0.1.0"
+# All three families this distribution contributes to. An undeclared kind is a
+# boot refusal, not a silent skip — `KIND_BY_GROUP` maps every entry-point group
+# to the string that must appear here.
+kinds = ["node", "knowledge_source", "credential_type"]
+license = "Apache-2.0"
+publisher = "tamtree-community"
+
+[capabilities]
+# `network` for the object store, `secrets` for the credential the nodes and the
+# source both resolve.
+permissions = ["network", "secrets"]
+# No `egress_allowlist`, deliberately. The endpoint is user-configured — that is
+# the entire point of an S3-*compatible* connector — so a fixed list would be
+# wrong rather than merely restrictive. Note also that boto3 does not go through
+# `SafeHttpClient`, so egress policy never mediates these calls in the first
+# place: the controls are credential gating, the declared `network` permission,
+# and (on the node path only) an explicit `ctx.validate_egress` before connect.
+
+[contracts]
+sdk = "^1.0"
+
+[entry_points]
+"tamtree.nodes" = "tamtree_connector_minio:NODES"
+"tamtree.knowledge_sources" = "tamtree_connector_minio:MinioKnowledgeSource"
+"tamtree.credential_types" = "tamtree_connector_minio:MINIO_CREDENTIAL_TYPE"

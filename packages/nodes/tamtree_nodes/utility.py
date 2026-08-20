@@ -78,12 +78,18 @@ def _item(json: dict[str, Any], source: Item | None = None) -> Item:
 def _payload_schema_param(shape_note: str = "") -> dict[str, Any]:
     return {
         "name": "input_schema",
-        "label": "Fields this trigger sends",
+        "label": "Fields it sends to later steps",
         "type": "json",
         "description": (
-            "Optional JSON Schema describing the data this trigger produces, so "
-            "later steps can offer its fields before it has ever run. Nothing is "
-            "rejected for not matching." + shape_note
+            # The sentence leads with what this is *not*, because that is the
+            # mistake authors actually make: a shape one line under a box that
+            # wants JSON reads as the place to put the payload, and a flow
+            # described but never supplied runs with `{}`. Said at the source,
+            # so every surface that renders the manifest says it too.
+            "This does not change what a test run starts with — set that under "
+            "Test data. Optional JSON Schema describing the data this trigger "
+            "produces, so later steps can offer its fields before it has ever "
+            "run. Nothing is rejected for not matching." + shape_note
         ),
     }
 
@@ -118,7 +124,10 @@ class ManualTriggerNode:
     manifest: ClassVar[NodeManifest] = _manifest(
         name="tamtree.manual_trigger",
         display_name="Manual Trigger",
-        description="Starts the flow when you run it from the editor or CLI.",
+        description=(
+            "Starts the flow when you run it from the editor or CLI. "
+            "Runs it with the test data you set on this step."
+        ),
         category="Triggers",
         kind="trigger",
         inputs=[],
@@ -153,6 +162,9 @@ class WebhookTriggerNode:
                 "label": "Path",
                 "type": "string",
                 "required": True,
+                # Copied into the `webhooks` registry at activation, before any
+                # run exists — there is nothing for an expression to read.
+                "literal_only": True,
                 "description": "The URL is /webhook/<path>; keep it long and unguessable.",
             },
             {
@@ -169,6 +181,9 @@ class WebhookTriggerNode:
                 "name": "idempotency_header",
                 "label": "Idempotency header",
                 "type": "string",
+                # Names a header on the *inbound* request, read by the ingress
+                # before the run it might start.
+                "literal_only": True,
                 "description": (
                     "Optional request header (e.g. X-Idempotency-Key) whose value "
                     "makes redeliveries safe: a repeat with the same value returns "
@@ -216,6 +231,9 @@ class ScheduleTriggerNode:
                 "label": "Cron expression",
                 "type": "string",
                 "required": True,
+                # Handed to Temporal at activation. The schedule outlives every
+                # run it starts, so no run's data is in scope here.
+                "literal_only": True,
                 "description": "Five fields: minute hour day-of-month month day-of-week.",
             },
             {
@@ -223,6 +241,7 @@ class ScheduleTriggerNode:
                 "label": "Time zone",
                 "type": "string",
                 "default": "UTC",
+                "literal_only": True,  # read with `cron`, at the same moment
                 "description": "IANA name, e.g. Europe/Berlin.",
             },
             {
@@ -651,7 +670,15 @@ class LoopNode:
     `while` feeds each pass's output back in as the next pass's input and
     emits only the last one, repeating while the condition holds. `execute()`
     never runs (the workflow intercepts the "loop" role), but fails loudly if
-    it somehow does."""
+    it somehow does.
+
+    Three output ports, and the third is the one that answers "what happened to
+    item 37". `main` concatenates the passes' *items*, so a pass that emitted
+    none vanishes from it; `failed` holds only the passes that broke, and only
+    under `on_item_error: skip`. `status` emits exactly one item per pass
+    regardless — its iteration, its outcome, the input it was given and the
+    output it produced — because the correlation between the two is not
+    recoverable downstream (`Merge` appends, it does not zip)."""
 
     name: ClassVar[str] = "tamtree.loop"
     manifest: ClassVar[NodeManifest] = _manifest(
@@ -662,7 +689,7 @@ class LoopNode:
             "or again and again until a condition stops being true."
         ),
         category="Flow",
-        outputs=[{"name": "main"}, {"name": "failed"}],
+        outputs=[{"name": "main"}, {"name": "failed"}, {"name": "status"}],
         params=[
             {
                 "name": "flow_id",
@@ -721,12 +748,18 @@ class LoopNode:
                 "default": "fail",
                 "options": [
                     {"value": "fail", "label": "Fail the run"},
-                    {"value": "continue", "label": "Carry on with the last output"},
+                    {"value": "continue", "label": "Carry on with what fits"},
                 ],
-                "display_options": {"show": {"mode": ["while"]}},
+                # Shown for both modes. It used to be gated on `while`, which
+                # left `for_each` with no policy at all — so a list longer than
+                # the cap was silently cut short and the run went green. Both
+                # modes now answer the same question; only the reason differs.
                 "description": (
-                    "Fail says the condition never came true and that is a defect; "
-                    'carry on is the deliberate "at most N rounds" pattern.'
+                    "Once per batch: fail if the list needs more passes than the cap allows — "
+                    "checked before the first pass, so nothing is half-processed; carry on is "
+                    'the deliberate "just the first N" pattern. While a condition holds: fail '
+                    "says the condition never came true and that is a defect; carry on is the "
+                    'deliberate "at most N rounds" pattern.'
                 ),
             },
             {
@@ -749,6 +782,133 @@ class LoopNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         raise AssertionError("loop nodes run as child workflows, not activities")
+
+
+#: The key a Return step stamps its envelope under, read back by
+#: `collect_loop_iteration` and `persist_subflow_node_output`. Same underscore
+#: convention as `_response`, `_check` and `_approval`.
+RETURN_KEY = "_return"
+
+#: The outcomes a Return step offers by name. `failed` is deliberately one of
+#: them: a body that decides its work did not succeed should fail its pass
+#: through the caller's `on_item_error` exactly as a crash would, rather than
+#: reporting success with a sad message attached.
+RETURN_STATUSES = ("succeeded", "skipped", "failed")
+
+
+class ReturnNode:
+    """Ends a sub-workflow or loop body by saying what it produced, and how it went.
+
+    Without it the caller guesses: the pass's output is whichever node sorts
+    last in `nodes_in_order` with a non-empty `main`, which is wrong in two
+    ordinary shapes. A body that ends in a notification returns the Slack API's
+    reply; a body whose worker legitimately emits nothing falls back further
+    still and returns the **trigger's** items, so the caller is handed the
+    pass's own input dressed up as its output. Neither is visible from the
+    caller, and the tie-break in `nodes_in_order` is the editor's node list
+    order, so which tail wins can change when an unrelated step is dropped on
+    the canvas.
+
+    It also carries the thing no engine can infer: whether the body *meant* to
+    do nothing. "Skipped — already indexed" and "processed 42 chunks" both look
+    like success from outside, and only the body knows the difference.
+
+    A shaping node, like Respond to Webhook — an ordinary activity, no engine
+    role. `status` and `message` resolve against the FIRST input item, because
+    one pass has one outcome; `data` is per item, because a pass may legitimately
+    return many."""
+
+    name: ClassVar[str] = "tamtree.return"
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="tamtree.return",
+        display_name="Return",
+        description="Ends a sub-workflow or loop body with the result and outcome it chooses.",
+        category="Flow",
+        params=[
+            {
+                "name": "status",
+                "label": "Outcome",
+                "type": "string",
+                "default": "succeeded",
+                "description": (
+                    "How this pass went: succeeded, skipped, or failed — or a word of your "
+                    "own. It lands on the caller's status output. An expression works, e.g. "
+                    "{{ 'skipped' if $json['already_done'] else 'succeeded' }}."
+                ),
+            },
+            {
+                "name": "message",
+                "label": "Note",
+                "type": "string",
+                "default": "",
+                "description": (
+                    "A short human-readable reason, shown beside the outcome — "
+                    '"already indexed", "no rows matched".'
+                ),
+            },
+            {
+                "name": "source",
+                "label": "Return",
+                "type": "options",
+                "default": "items",
+                "options": [
+                    {"value": "items", "label": "The items reaching this step"},
+                    {"value": "json", "label": "JSON you write below"},
+                    {"value": "none", "label": "Nothing"},
+                ],
+            },
+            {
+                "name": "data",
+                "label": "Result",
+                "type": "json",
+                "default": {},
+                "display_options": {"show": {"source": ["json"]}},
+                "description": "Resolved per item, so one pass can return many results.",
+            },
+        ],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        items = ctx.input_items()
+        first = items[0] if items else Item()
+        status = str(ctx.param("status", item=first) or "succeeded").strip() or "succeeded"
+        message = str(ctx.param("message", item=first) or "").strip()
+        source = str(ctx.param("source", item=first) or "items")
+        envelope: dict[str, Any] = {"status": status}
+        if message:
+            envelope["message"] = message
+
+        if source == "none":
+            # An explicit empty return still has to leave *something* behind, or
+            # the caller's fallback walks back up the body and echoes the input
+            # — the exact defect this node exists to remove. One envelope-only
+            # item says "nothing, deliberately" in a way an empty list cannot.
+            return {"main": [Item.model_validate({"json": {RETURN_KEY: envelope}})]}
+
+        if source == "json":
+            return {
+                "main": [
+                    Item.model_validate(
+                        {
+                            "json": {
+                                **_as_json_object(ctx.param("data", item=item)),
+                                RETURN_KEY: envelope,
+                            },
+                            "binary": item.binary,
+                        }
+                    )
+                    for item in (items or [Item()])
+                ]
+            }
+
+        return {
+            "main": [
+                Item.model_validate(
+                    {"json": {**item.json_, RETURN_KEY: envelope}, "binary": item.binary}
+                )
+                for item in (items or [Item()])
+            ]
+        }
 
 
 #: The key the respond node stamps its envelope under, and the key the webhook
@@ -879,6 +1039,24 @@ class RespondToWebhookNode:
         if not items:
             return {"main": [_item({RESPONSE_KEY: envelope})]}
         return {"main": [_item({**items[0].json_, RESPONSE_KEY: envelope}, items[0]), *items[1:]]}
+
+
+def _as_json_object(value: Any) -> dict[str, Any]:
+    """A `json` param as the mapping a Return step merges onto its item.
+
+    Empty rather than fatal for anything that is not an object, matching how
+    `knowledge_upsert` treats a broken metadata param: a malformed Result costs
+    that pass its payload, while raising would cost the whole run — and the
+    envelope, which is the part the caller reads, survives either way."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return {}
+        try:
+            value = json.loads(text)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
 
 
 def _as_text(value: Any) -> str:

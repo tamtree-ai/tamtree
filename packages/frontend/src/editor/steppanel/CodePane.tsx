@@ -26,7 +26,10 @@
 import { Maximize2, WrapText } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 
-import { CodeEditor, type CodeCaret, type CodeLanguage } from '../CodeEditor';
+import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
+import { VariablePicker } from './VariablePicker';
+import { variableAccessor } from './variable-completion';
+import type { VariableSpec } from '../types';
 import { clearCodeHeight, readCodeHeight, useLayoutReset, writeCodeHeight } from '../editor-prefs';
 import { cn } from '../../lib/utils';
 import { CODE_DEFAULT_PX, clampCodeHeight, codeHeightFromDrag } from './code-layout';
@@ -90,6 +93,12 @@ export interface CodePaneProps {
    *  — a non-canvas caller — and then the button is not rendered rather than
    *  rendered dead. */
   onOpenWorkspace?: () => void;
+  /** B2: the flow's declared variables — the `@` popup's list and the picker's.
+   *  Omitted by a caller that has no draft to read them from, and then the
+   *  picker is absent rather than empty. */
+  variables?: readonly VariableSpec[];
+  /** B2: opens Flow settings, from the picker's empty state. */
+  onEditVariables?: () => void;
 }
 
 /** `Ln 4, Col 12` — one space-free readout so the bar does not reflow as the
@@ -107,6 +116,8 @@ export function CodePane({
   placeholder,
   lastRun,
   onOpenWorkspace,
+  variables,
+  onEditVariables,
 }: CodePaneProps) {
   const { height, resizing, startResize, reset } = useCodeHeight();
   // Wrap is per surface and per session, not a stored preference: it is a thing
@@ -115,6 +126,7 @@ export function CodePane({
   // with its traceback for reasons nobody could see.
   const [wrap, setWrap] = useState(false);
   const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
+  const editor = useRef<CodeEditorHandle | null>(null);
 
   return (
     <div className="flex flex-col">
@@ -129,6 +141,8 @@ export function CodePane({
           placeholder={placeholder}
           wrap={wrap}
           onCaret={setCaret}
+          variables={variables}
+          handleRef={editor}
         />
       </div>
 
@@ -164,6 +178,13 @@ export function CodePane({
           </span>
         )}
         <span className={cn('flex shrink-0 items-center gap-0.5', !lastRun && 'ml-auto')}>
+          {/* First in the cluster: it is the only one of the three that writes
+              anything, and the two beside it are view toggles. */}
+          <VariablePicker
+            variables={variables}
+            onEditVariables={onEditVariables}
+            onPick={(name) => editor.current?.insertAtCursor(variableAccessor(name))}
+          />
           <button
             type="button"
             onClick={() => setWrap((current) => !current)}

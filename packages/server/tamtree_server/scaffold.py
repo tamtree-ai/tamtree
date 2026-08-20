@@ -379,6 +379,7 @@ spec:
   pinned_data: {}
   settings:
     error_flow_id: null
+    test_data_sources: {}
   variables: []
 """
 

@@ -12,14 +12,16 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 
 import { cn } from '../lib/utils';
 import { CONTROL_CLASS } from './controls';
-import { makePathRef, parseSegments, type Segment } from './expression-pills';
-import type { RefLookup } from './pill-types';
+import { parseSegments, type Segment } from './expression-pills';
+import { segmentFor, stepSource, type RefLookup, type RefSource } from './pill-types';
 
 export interface PillInputHandle {
   /** Insert a reference pill at the caret (or append if the caret is elsewhere).
    *  Inserts exactly the pill — no surrounding spaces (invariant I3). `expression`
    *  is the §6.7 subscript path a contract carries: `["customer"]["name"]`. */
-  insertRef: (nodeId: string, expression: string) => void;
+  /** Source-shaped (`RefSource`), not a node id — the handle is what the
+   *  picker's chosen row lands through, and not every source is a step. */
+  insertRef: (source: RefSource, expression: string) => void;
   focus: () => void;
 }
 
@@ -77,7 +79,7 @@ function paintRef(
 ): void {
   const name = nodeNames[seg.nodeId];
   const stepKnown = name !== undefined;
-  const info = lookup?.(seg.nodeId, seg.expression);
+  const info = lookup?.(stepSource(seg.nodeId), seg.expression);
   const fieldMissing = info?.known === false;
   span.className = stepKnown && !fieldMissing ? REF_PILL : REF_PILL_UNKNOWN;
   const type = info?.known ? info.type : undefined;
@@ -89,13 +91,62 @@ function paintRef(
       : seg.raw;
 }
 
-/** Build the atomic pill element for a ref/expr segment. Labels are set via
+/** Paint one `$vars` pill (P2c).
+ *
+ *  Same two-state rule as a ref, one state shorter: there is no "unknown
+ *  source" case, because `$vars` always exists. **Known** is a name the flow
+ *  declares, and carries its type; **unknown** is a name it does not, which is
+ *  a typo rather than a variable — a flow cannot write an undeclared name
+ *  (D-V7 refuses that at save), so nothing else could have put it there.
+ *  Warned, never blocked, like everything else in `pill-types`. */
+function paintVars(
+  span: HTMLSpanElement,
+  seg: Extract<Segment, { kind: 'vars' }>,
+  lookup?: RefLookup,
+): void {
+  const info = lookup?.({ kind: 'vars' }, seg.name);
+  const missing = info?.known === false;
+  // `REF_PILL`, not a colour of its own. Every one of these is a reference
+  // resolved at run time, and a third pill colour would be claiming a
+  // distinction the reader does not need to act on — the *label* already
+  // carries it (a bare variable name, against a step pill's `Step · field`).
+  // The tokens that would have been available are spoken for: `compose-*` is
+  // the Composer's violet and would read as "AI", and there is no neutral
+  // accent ramp to take.
+  span.className = missing ? REF_PILL_UNKNOWN : REF_PILL;
+  const type = info?.known ? info.type : undefined;
+  span.textContent = `${seg.name}${type ? ` · ${type}` : ''}`;
+  span.title = missing
+    ? `This flow declares no variable called "${seg.name}" — ${seg.raw}`
+    : seg.raw;
+}
+
+/** Paint one `$json` pill — the item this step receives (P2d).
+ *
+ *  Labelled **Input**, the same word the panel's own card uses, because that is
+ *  what `$json` is on every step. On a trigger it is the payload the run starts
+ *  with, and there it is the only reference form available: a trigger has no
+ *  upstream, so `$node("…")` has nothing to name. */
+function paintJson(
+  span: HTMLSpanElement,
+  seg: Extract<Segment, { kind: 'json' }>,
+  lookup?: RefLookup,
+): void {
+  const info = lookup?.({ kind: 'trigger-payload' }, seg.expression);
+  const missing = info?.known === false;
+  span.className = missing ? REF_PILL_UNKNOWN : REF_PILL;
+  const type = info?.known ? info.type : undefined;
+  span.textContent = `Input · ${seg.field}${type ? ` · ${type}` : ''}`;
+  span.title = missing ? `Nothing here produces ${seg.field} — ${seg.raw}` : seg.raw;
+}
+
+/** Build the atomic pill element for any non-text segment. Labels are set via
  *  `textContent` (never innerHTML): step/field names come from user + run data
  *  and are treated as hostile. `data-raw` carries the verbatim source so
  *  serialization never reconstructs from the (possibly renamed) label. */
 function buildPill(
   doc: Document,
-  seg: Extract<Segment, { kind: 'ref' | 'expr' }>,
+  seg: Exclude<Segment, { kind: 'text' }>,
   nodeNames: Record<string, string>,
   lookup?: RefLookup,
 ): HTMLSpanElement {
@@ -105,6 +156,10 @@ function buildPill(
   span.setAttribute('data-kind', seg.kind);
   if (seg.kind === 'ref') {
     paintRef(span, seg, nodeNames, lookup);
+  } else if (seg.kind === 'vars') {
+    paintVars(span, seg, lookup);
+  } else if (seg.kind === 'json') {
+    paintJson(span, seg, lookup);
   } else {
     span.className = EXPR_PILL;
     span.textContent = `ƒx ${exprInner(seg.raw)}`;
@@ -139,11 +194,15 @@ function relabelPills(
   nodeNames: Record<string, string>,
   lookup?: RefLookup,
 ): void {
-  el.querySelectorAll<HTMLSpanElement>('span[data-kind="ref"]').forEach((span) => {
+  el.querySelectorAll<HTMLSpanElement>(
+    'span[data-kind="ref"], span[data-kind="vars"], span[data-kind="json"]',
+  ).forEach((span) => {
     const raw = span.getAttribute('data-raw') ?? '';
     const seg = parseSegments(raw)[0];
-    if (!seg || seg.kind !== 'ref') return;
-    paintRef(span, seg, nodeNames, lookup);
+    if (!seg) return;
+    if (seg.kind === 'ref') paintRef(span, seg, nodeNames, lookup);
+    else if (seg.kind === 'vars') paintVars(span, seg, lookup);
+    else if (seg.kind === 'json') paintJson(span, seg, lookup);
   });
 }
 
@@ -245,12 +304,12 @@ export function PillInput({
   useImperativeHandle(
     ref,
     (): PillInputHandle => ({
-      insertRef: (nodeId, expression) => {
+      insertRef: (source, expression) => {
         const el = editorRef.current;
         if (!el) return;
         const pill = buildPill(
           el.ownerDocument,
-          makePathRef(nodeId, expression),
+          segmentFor(source, expression),
           nodeNamesRef.current,
           lookupRef.current,
         );

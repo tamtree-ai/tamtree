@@ -140,6 +140,22 @@ export interface StepOut {
   items_in: number | null;
   items_out: number | null;
   ports: Record<string, number> | null;
+  /**
+   * P4a: the run's §6.7 `$vars` as of the end of this step — a **snapshot**,
+   * not a delta, so a reader that joined mid-run or replayed from a cursor can
+   * answer "what was true when this step ran" without folding every row before
+   * it.
+   *
+   * `null` is *never captured* — a run recorded before P4a, or a row still in
+   * its opening `running` upsert — and `{}` is a measured "this flow declares
+   * no variables". The Values view renders those two differently, so nothing
+   * between here and it may flatten them into each other.
+   *
+   * A value the engine judged too large to keep is the string `…truncated`
+   * (`MAX_VARIABLE_VALUE_BYTES`), never a shortened copy of itself: JSON cut at
+   * a byte boundary is not a smaller object, it is a broken one.
+   */
+  variables: Record<string, unknown> | null;
 }
 
 /**

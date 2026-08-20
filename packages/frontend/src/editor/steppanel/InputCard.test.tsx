@@ -8,8 +8,10 @@ import { InsertTargetProvider, useInsertTargetClaim } from './insert-target';
 /** A stand-in for `ExpressionModeField`: it claims the insert target on focus
  *  and records what gets written into it. */
 function FakeField({ label, onInsert }: { label: string; onInsert: (ref: string) => void }) {
-  const claim = useInsertTargetClaim(label, label, (nodeId, expression) =>
-    onInsert(`${nodeId}:${expression}`),
+  const claim = useInsertTargetClaim(label, label, (source, expression) =>
+    // P2b: the target is source-shaped. These fixtures only ever claim a step,
+    // so flattening back to the id keeps the assertions reading as they did.
+    onInsert(`${source.kind === 'step' ? source.nodeId : source.kind}:${expression}`),
   );
   return <input aria-label={label} onFocus={claim.onFocus} />;
 }
@@ -44,9 +46,13 @@ describe('InputCard', () => {
     expect(screen.getByText(/from trigger/)).toBeInTheDocument();
   });
 
-  it('says the first step has no input rather than showing an empty table', () => {
+  /* P3: this card no longer mounts on triggers — the trigger's own `DataStrip`
+     took that slot — so `isFirstStep` here means "nothing wired into it", not
+     "what starts the flow". The old sentence was true of neither. */
+  it('tells an unconnected step it is unconnected, not that it starts the flow', () => {
     card({ isFirstStep: true, upstreamSteps: [] });
-    expect(screen.getByText(/starts the flow — it has no input/i)).toBeInTheDocument();
+    expect(screen.getByText(/nothing is wired into this step yet/i)).toBeInTheDocument();
+    expect(screen.queryByText(/starts the flow/i)).not.toBeInTheDocument();
   });
 
   it('lists the fields of the sampled item, nested paths included', () => {

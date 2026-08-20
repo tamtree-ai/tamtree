@@ -109,6 +109,7 @@ from tamtree_engine.models import (
     TraceRetentionResult,
     TriggeredRun,
     WorkflowPlan,
+    capped_variables,
 )
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
 from tamtree_engine.runtime import TQ_DEFAULT, RuntimeContext
@@ -529,6 +530,25 @@ def _port_counts(outputs: Mapping[str, Sequence[Any]]) -> dict[str, int]:
     return {port: len(items) for port, items in outputs.items()}
 
 
+def _state_snapshot(
+    dispatched: Mapping[str, Any], updates: Mapping[str, Any] | None = None
+) -> dict[str, Any] | None:
+    """§6.7: the run's `$vars` as of the **end of this step**, capped for storage.
+
+    `dispatched` is what the step was handed (`inp.variables`, fixed when the
+    activity was dispatched) and `updates` is what it wrote. Their union is the
+    state the *next* step will see, which is the same thing as the state at the
+    end of this one — so one expression serves both the succeeded and the failed
+    write, with the failed one simply passing no updates. That is not a
+    shortcut: D-V4 makes "a failed node writes nothing" true by construction, so
+    a failure's snapshot *is* what it was dispatched with, and recording it is
+    what lets a reader answer "what was `$vars` when it broke" (architect §3.2).
+
+    Capped here rather than at each call site so no write path can forget it.
+    """
+    return capped_variables({**dispatched, **(updates or {})})
+
+
 def _step_complete_event(
     run_id: str,
     step_id: str,
@@ -544,6 +564,7 @@ def _step_complete_event(
     items_in: int | None = None,
     items_out: int | None = None,
     ports: dict[str, int] | None = None,
+    variables: dict[str, Any] | None = None,
 ) -> StepCompleteEvent:
     return StepCompleteEvent(
         run_id=run_id,
@@ -568,6 +589,7 @@ def _step_complete_event(
         items_in=items_in,
         items_out=items_out,
         ports=ports,
+        variables=variables,
     )
 
 
@@ -915,6 +937,23 @@ class PipelineActivities:
             included = included | boundary
 
         def _is_pinned(node: NodeInstance) -> bool:
+            # A trigger's pin is the run's *input*, not a faked output. The
+            # editor sends the same bytes as the request's `input`, which is the
+            # path the API, the CLI, the webhook ingress and the poller already
+            # use — so precompleting it as well would produce identical data by
+            # a second route, with `duration_ms=0` and no `items_in`, and leave
+            # two answers to "how did the payload get in". Running the trigger
+            # leaves exactly one, and loses nothing: a trigger's `execute` is a
+            # pass-through for every kind, and a webhook's `filter` is evaluated
+            # at ingress, before a run exists.
+            #
+            # Only for a whole-flow run. A partial run ("run from here") has no
+            # ingress and injects nothing — its upstream pins *are* the data,
+            # which is the contract `studio.py` checks before it will start one,
+            # so a trigger on that boundary must still be precompleted or the
+            # `$node('trigger')` references below it resolve to nothing.
+            if start_node_id is None and manifests[node.type].kind == "trigger":
+                return False
             return node.id != start_node_id and bool(definition.pinned_data.get(node.id))
 
         # Precomplete every pinned node (not only the partial-run boundary).
@@ -1258,6 +1297,12 @@ class PipelineActivities:
                     items_in=items_in,
                     items_out=0,
                     ports={},
+                    # Architect §3.2: capture state on a failure too. "What was
+                    # `$vars` when it broke" is the question a failure is asked,
+                    # and a success-only write cannot answer it. No updates:
+                    # D-V4 means a failed node wrote nothing, so this is exactly
+                    # what the step was dispatched with.
+                    variables=_state_snapshot(inp.variables),
                     error={
                         **_step_error_bag(error),
                         # T3.2: how many items went down with this step. A step
@@ -1290,6 +1335,7 @@ class PipelineActivities:
                     items_in=items_in,
                     items_out=0,
                     ports={},
+                    variables=_state_snapshot(inp.variables),
                 ),
                 workspace_id=inp.run.workspace_id,
             )
@@ -1346,6 +1392,10 @@ class PipelineActivities:
         # can never disagree about what this step emitted.
         ports = _port_counts(outputs)
         items_out = sum(ports.values())
+        # §6.7: what the run remembers now this step is done — dispatched state
+        # plus this step's own writes, which are already type-checked against
+        # the declarations above.
+        state = _state_snapshot(inp.variables, exec_ctx.variable_updates)
         await self._record_step(
             StepRecord(
                 run_id=inp.run.run_id,
@@ -1364,6 +1414,7 @@ class PipelineActivities:
                 items_in=items_in,
                 items_out=items_out,
                 ports=ports,
+                variables=state,
             )
         )
         await self._publish(
@@ -1380,6 +1431,7 @@ class PipelineActivities:
                 items_in=items_in,
                 items_out=items_out,
                 ports=ports,
+                variables=state,
             ),
             workspace_id=inp.run.workspace_id,
         )

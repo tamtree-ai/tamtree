@@ -367,6 +367,7 @@ async def export_workspace(conn: AsyncConnection, registry: PluginRegistry) -> W
         definition = FlowDefinition.model_validate(flow.draft_definition)
         data = definition.model_dump()
         data["pinned_data"] = {}  # editor pins never travel (§17.10)
+        data["settings"]["test_data_sources"] = {}  # nor what they came from
         error_ref = data["settings"].get("error_flow_id")
         if error_ref and str(error_ref) in flow_name:
             data["settings"]["error_flow_id"] = flow_name[str(error_ref)]
@@ -955,6 +956,7 @@ async def _upsert_flow(
         raise TemplateError("sync_invalid", f"flow {name!r}: {error}") from error
     data = definition.model_dump()
     data["pinned_data"] = {}
+    data["settings"]["test_data_sources"] = {}
     manifests = _node_manifests(registry)
 
     error_ref = data["settings"].get("error_flow_id")

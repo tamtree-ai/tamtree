@@ -35,6 +35,7 @@ function step(node_id: string, overrides: Partial<StepOut> = {}): StepOut {
     items_in: null,
     items_out: null,
     ports: null,
+    variables: null,
     ...overrides,
   };
 }
@@ -449,3 +450,70 @@ describe('siblingsOf — §4.7’s walk', () => {
     expect(siblingsOf(root, { ...at('fetch'), id: 'gone' })).toBeNull();
   });
 });
+
+describe('the $vars snapshot on a row', () => {
+  it('carries the snapshot, and the one before it, onto each row', () => {
+    const root = buildRunTree(
+      [
+        step('fetch', { step_index: 0, variables: { retries: 0 } }),
+        step('enrich', { step_index: 1, variables: { retries: 1 } }),
+      ],
+      FLOW,
+    );
+    const [fetch, enrich] = root.children as RunNode[];
+    expect(fetch.variables).toEqual({ retries: 0 });
+    // Nothing ran before the first row, so it has no predecessor — which is
+    // what stops the pane marking every variable as changed there.
+    expect(fetch.variablesBefore).toBeUndefined();
+    expect(enrich.variables).toEqual({ retries: 1 });
+    expect(enrich.variablesBefore).toEqual({ retries: 0 });
+  });
+
+  it('lets a row that captured nothing hand the real predecessor on', () => {
+    /* A row still in its opening `running` write has no snapshot. It must not
+       claim to be the predecessor of the row after it — that would compare a
+       step against nothing and mark every variable as changed. */
+    const root = buildRunTree(
+      [
+        step('fetch', { step_index: 0, variables: { retries: 0 } }),
+        step('enrich', { step_index: 1, status: 'running', variables: null }),
+        step('batch', { step_index: 2, variables: { retries: 0 } }),
+      ],
+      FLOW,
+    );
+    const [, enrich, batch] = root.children as RunNode[];
+    expect(enrich.variables).toBeUndefined();
+    expect(enrich.variablesBefore).toBeUndefined();
+    expect(batch.variablesBefore).toEqual({ retries: 0 });
+  });
+
+  it('gives the run root where its variables ended up', () => {
+    const root = buildRunTree(
+      [
+        step('fetch', { step_index: 0, variables: { retries: 0 } }),
+        step('enrich', { step_index: 1, variables: { retries: 2 } }),
+      ],
+      FLOW,
+    );
+    // The last snapshot any step recorded *is* the run's final state — nothing
+    // runs after the last step (P4c).
+    expect(root.variables).toEqual({ retries: 2 });
+    // No predecessor on the root: a final state has nothing after it to differ
+    // from, so the pane draws no changed markers there.
+    expect(root.variablesBefore).toBeUndefined();
+  });
+
+  it('leaves the root alone when no step recorded anything', () => {
+    const root = buildRunTree([step('fetch', { step_index: 0 })], FLOW);
+    expect(root.variables).toBeUndefined();
+  });
+
+  it('keeps an empty snapshot rather than reading it as absent', () => {
+    // `{}` is "this flow declares no variables" and `undefined` is "nobody
+    // measured" — the pane has a different sentence for each.
+    const root = buildRunTree([step('fetch', { step_index: 0, variables: {} })], FLOW);
+    expect((root.children as RunNode[])[0].variables).toEqual({});
+    expect(root.variables).toEqual({});
+  });
+});
+

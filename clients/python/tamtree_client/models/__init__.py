@@ -49,6 +49,7 @@ from .code_test_in_input_data_item import CodeTestInInputDataItem
 from .code_test_in_sample_items_type_0_item import CodeTestInSampleItemsType0Item
 from .code_test_out import CodeTestOut
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
+from .code_test_out_variables import CodeTestOutVariables
 from .component_state_out import ComponentStateOut
 from .composer_chat_turn import ComposerChatTurn
 from .composer_chat_turn_role import ComposerChatTurnRole
@@ -137,6 +138,7 @@ from .flow_rollup import FlowRollup
 from .flow_rollup_entry import FlowRollupEntry
 from .flow_rollup_totals import FlowRollupTotals
 from .flow_settings import FlowSettings
+from .flow_settings_test_data_sources import FlowSettingsTestDataSources
 from .flow_tag_out import FlowTagOut
 from .flow_update import FlowUpdate
 from .flow_version_detail_out import FlowVersionDetailOut
@@ -424,6 +426,7 @@ from .step_contract_out_sample_source_type_0 import StepContractOutSampleSourceT
 from .step_contract_out_sources_item import StepContractOutSourcesItem
 from .step_out import StepOut
 from .step_out_error_type_0 import StepOutErrorType0
+from .step_out_variables_type_0 import StepOutVariablesType0
 from .step_page import StepPage
 from .studio_flow_create import StudioFlowCreate
 from .studio_flow_create_flow_type import StudioFlowCreateFlowType
@@ -438,6 +441,7 @@ from .studio_run_page import StudioRunPage
 from .studio_step_out import StudioStepOut
 from .studio_step_out_error_type_0 import StudioStepOutErrorType0
 from .studio_step_out_ports_type_0 import StudioStepOutPortsType0
+from .studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 from .studio_step_page import StudioStepPage
 from .studio_test_run_in import StudioTestRunIn
 from .studio_test_run_in_input_type_0 import StudioTestRunInInputType0
@@ -452,6 +456,8 @@ from .tag_list import TagList
 from .tag_out import TagOut
 from .test_connection_result import TestConnectionResult
 from .test_connector_result import TestConnectorResult
+from .test_data_source import TestDataSource
+from .test_data_source_kind import TestDataSourceKind
 from .test_trace_result import TestTraceResult
 from .tool_attach_options import ToolAttachOptions
 from .tool_out import ToolOut
@@ -558,6 +564,7 @@ __all__ = (
     "CodeTestInSampleItemsType0Item",
     "CodeTestOut",
     "CodeTestOutItemsType0Item",
+    "CodeTestOutVariables",
     "ComponentStateOut",
     "ComposerChatTurn",
     "ComposerChatTurnRole",
@@ -646,6 +653,7 @@ __all__ = (
     "FlowRollupEntry",
     "FlowRollupTotals",
     "FlowSettings",
+    "FlowSettingsTestDataSources",
     "FlowTagOut",
     "FlowUpdate",
     "FlowVersionDetailOut",
@@ -933,6 +941,7 @@ __all__ = (
     "StepContractOutSourcesItem",
     "StepOut",
     "StepOutErrorType0",
+    "StepOutVariablesType0",
     "StepPage",
     "StudioFlowCreate",
     "StudioFlowCreateFlowType",
@@ -947,6 +956,7 @@ __all__ = (
     "StudioStepOut",
     "StudioStepOutErrorType0",
     "StudioStepOutPortsType0",
+    "StudioStepOutVariablesType0",
     "StudioStepPage",
     "StudioTestRunIn",
     "StudioTestRunInInputType0",
@@ -961,6 +971,8 @@ __all__ = (
     "TagOut",
     "TestConnectionResult",
     "TestConnectorResult",
+    "TestDataSource",
+    "TestDataSourceKind",
     "TestTraceResult",
     "ToolAttachOptions",
     "ToolOut",

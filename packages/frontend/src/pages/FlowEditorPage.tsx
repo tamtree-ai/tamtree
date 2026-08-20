@@ -22,6 +22,7 @@ import {
   Save,
   Settings,
   Sun,
+  Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
@@ -66,8 +67,7 @@ import { FlowIssuesBanner } from '../editor/FlowIssuesBanner';
 import { applyRunEvent, newRunProgress, type RunProgress } from '../editor/run';
 import { RunChip } from '../editor/RunChip';
 import { runAffordance } from '../editor/run-affordance';
-import { TestInputDialog } from '../editor/TestInputDialog';
-import { parseTestInput, triggerInputSchema } from '../editor/test-input';
+import { testRunInput, triggerFixture } from '../editor/test-data';
 import { isRunInFlight, useEditorRun } from '../editor/use-editor-run';
 import type {
   FlowDefinition,
@@ -325,19 +325,16 @@ export function FlowEditorPage() {
   /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */
   const [chatFocusSignal, setChatFocusSignal] = useState(0);
-  /* The trigger payload for the next test run, as typed. Run state, so it is
-     deliberately not persisted: it lives as long as the editor is open and
-     never enters the draft (`pinned_data` is the saved-with-the-flow one). */
-  const [testInput, setTestInput] = useState('');
-  const [testInputOpen, setTestInputOpen] = useState(false);
-  /* Composing navigates editor→editor on the same route, which does NOT
-     remount this page (see the arrival-toast effect above) — so a payload
-     typed for one workflow has to be cleared by hand, or the next workflow's
-     trigger silently receives it. */
-  useEffect(() => {
-    setTestInput('');
-    setTestInputOpen(false);
-  }, [id]);
+  /* The trigger payload is no longer state here. It is the **trigger's own
+     fixture** (`pinned_data[triggerId]`), read off the draft at run time — so
+     it survives a reload, versions with the flow, and cannot disagree with what
+     the trigger's Test data card shows. A payload the run control kept a copy
+     of was one of the three competing channels this replaced; keeping none is
+     what makes "one question, one place, one stored value" true.
+
+     It also removes a bug the copy carried: composing navigates editor→editor
+     on the same route without remounting this page, so a payload typed for one
+     workflow silently rode along to the next. A fixture belongs to its flow. */
   /* Crew lint issues from the canvas (Task 1.2) — block Publish, and surface
      flow-level ones (e.g. "add an Agent") that have no node to chip. */
   const [lintIssues, setLintIssues] = useState<FlowLintIssue[]>([]);
@@ -493,11 +490,12 @@ export function FlowEditorPage() {
           override_managed: flowQuery.data?.managed_by === 'code',
         });
       }
-      // The payload is run state, so it rides the request and never the draft.
-      // A box left mid-edit (invalid JSON) runs with no payload rather than
-      // failing the click — the dialog is where the problem is named.
-      const payload = parseTestInput(testInput);
-      return startTestRun(id, startNodeId, payload.ok ? payload.value : undefined);
+      /* The payload is the trigger's fixture, read off the draft that was just
+         saved. It travels as the request's `input` — the same channel the API,
+         the CLI, the webhook ingress and the poller already use — so a test run
+         and a real one reach the first step by one path. */
+      const fixture = triggerFixture(draft.current ?? editorDefinition, manifests);
+      return startTestRun(id, startNodeId, testRunInput(fixture?.items));
     },
     onSuccess: (started) => {
       // `draft.current` is only populated once the canvas has emitted a
@@ -667,8 +665,12 @@ export function FlowEditorPage() {
      has no test run, the backend 409s). Keeping the mutation behind this helper
      is what guarantees a crew editor can never reach `startTestRun` (DoD-2). */
   const affordance = runAffordance(flow!.flow_type, { running, pending: run.isPending });
-  const parsedTestInput = parseTestInput(testInput);
-  const hasTestInput = parsedTestInput.ok && parsedTestInput.value !== undefined;
+  /* What the next run will actually start with, read from the trigger's
+     fixture. The run control states it rather than hiding it behind a menu: a
+     6px dot answered "is a payload set?" only for whoever had already learned
+     what the dot meant, and answered "which payload, from where?" never. */
+  const fixture = triggerFixture(draft.current ?? editorDefinition, manifests);
+  const hasTestData = (fixture?.items.length ?? 0) > 0;
   /* Flow-level lint (no node to chip, e.g. "add an Agent") surfaces in the
      header; error-severity lint blocks Publish until it is fixed (DoD-1).
      Warnings (CW-MC 1.4: a member pointing at a deleted tool) still chip the
@@ -855,20 +857,38 @@ export function FlowEditorPage() {
                 </MenuTrigger>
               </Tooltip>
               <MenuContent className="min-w-[260px]">
+                {/* One home, and this is a shortcut to it rather than a second
+                    door: it selects the trigger and opens its panel, where the
+                    Test data card is. The modal this replaced was a competing
+                    surface whose value a reload threw away. */}
                 <MenuItem
                   icon={<Braces className="h-4 w-4" />}
-                  onSelect={() => setTestInputOpen(true)}
+                  disabled={!fixture}
+                  onSelect={() => {
+                    if (fixture) setIssueFocusNodeId(fixture.nodeId);
+                  }}
                 >
-                  <span className="flex-1">Set test input…</span>
-                  {/* The dot is the whole point of leaving this discoverable:
-                      "will this run see a payload?" has to be answerable
-                      without opening the dialog to look. */}
-                  {hasTestInput && (
-                    <span className="size-1.5 rounded-full bg-brand" aria-label="set" role="img" />
-                  )}
+                  <span className="flex-1">
+                    {fixture ? 'Test data…' : 'Test data — this flow has no trigger'}
+                  </span>
                 </MenuItem>
               </MenuContent>
             </Menu>
+          )}
+          {/* The fixture, named beside the button that will use it. Provenance
+              answerable without opening anything — which is what the 6px dot
+              was reaching for and could not say. Pressing it goes to the one
+              place the payload lives. */}
+          {affordance.kind === 'test_run' && hasTestData && fixture && (
+            <button
+              type="button"
+              onClick={() => setIssueFocusNodeId(fixture.nodeId)}
+              title="Show the test data this run will start with"
+              className="ml-2 flex shrink-0 items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-xs font-semibold text-brand-ink hover:bg-brand-soft-2"
+            >
+              <Zap className="size-3 shrink-0" aria-hidden />
+              Test data
+            </button>
           )}
         </div>
         {/* T4.2: History, Settings and the app header's theme/Help all land
@@ -1031,6 +1051,15 @@ export function FlowEditorPage() {
           flowName={flow!.name}
           publishedVersion={flow!.published_version}
           definition={editorDefinition}
+          /* P2c: the draft's §6.7 variables, for the step panel's "This run"
+             group. Read the same way the settings dialog reads them — the live
+             draft when there is one, the loaded definition otherwise — because
+             the canvas seeds `definition` once at mount and a variable declared
+             this session would otherwise be missing from the menu that offers
+             it. Saving settings closes the dialog, which re-renders this page,
+             which is what carries the new list down. */
+          variables={(draft.current ?? editorDefinition)?.variables}
+          onEditVariables={() => setSettingsOpen(true)}
           manifests={manifests}
           chatFocusSignal={chatFocusSignal}
           onDefinitionChange={onDefinitionChange}
@@ -1082,17 +1111,6 @@ export function FlowEditorPage() {
           currentDraft={draft.current ?? editorDefinition}
           onClose={() => setHistoryOpen(false)}
           onRolledBack={onRolledBack}
-        />
-      )}
-      {testInputOpen && (
-        <TestInputDialog
-          value={testInput}
-          schema={triggerInputSchema(draft.current ?? editorDefinition, manifests)}
-          onClose={() => setTestInputOpen(false)}
-          onSave={(text) => {
-            setTestInput(text);
-            setTestInputOpen(false);
-          }}
         />
       )}
       {settingsOpen && (

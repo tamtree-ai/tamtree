@@ -86,6 +86,20 @@ class StepCompleteEvent(_Base):
     items_in: int | None = None
     items_out: int | None = None
     ports: dict[str, int] | None = None
+    # Additive (§6.7 `$vars`): the run's variables as of the **end of this
+    # step** — a full snapshot, not a delta.
+    #
+    # A snapshot because the question asked of a step is "what was true when
+    # this ran", and answering it from deltas puts a fold over every preceding
+    # event on every reader, including the ones that joined mid-run or replayed
+    # from a cursor. The cost is that an unchanging variable is repeated on
+    # every step, which the size cap bounds and which is the cheaper of the two
+    # mistakes.
+    #
+    # `None` — not `{}` — from a pre-P4a worker, the same rule `items_in` and
+    # `items_out` state: state that was never captured must not read as "this
+    # run had no variables".
+    variables: dict[str, Any] | None = None
 
 
 class ThinkEvent(_Base):

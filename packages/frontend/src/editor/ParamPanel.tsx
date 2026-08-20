@@ -59,6 +59,7 @@ import { CodePane } from './steppanel/CodePane';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
+import { DataStrip } from './steppanel/DataStrip';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CompactEmpty, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
@@ -69,7 +70,6 @@ import { StepRunBanner } from './steppanel/StepRunBanner';
 import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
-import { WebhookCaptureSection } from './WebhookCaptureSection';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
@@ -84,10 +84,24 @@ import type {
   NodeSettings,
   ParamField,
   PinnedData,
+  PinnedItem,
+  TestDataSource,
+  VariableSpec,
 } from './types';
 
 
 export { isFieldVisible, parseJsonParam };
+
+
+/** A param value read as a JSON Schema object, or undefined when it is blank,
+ *  a string that never parsed, or anything else. The trigger's `input_schema`
+ *  is what turns hand entry into a form, and a half-typed one has to yield the
+ *  JSON box rather than a broken form. */
+function schemaParam(value: unknown): Record<string, unknown> | undefined {
+  const parsed = typeof value === 'string' ? parseJsonParam(value) : value;
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+  return parsed as Record<string, unknown>;
+}
 
 interface FieldControlProps {
   field: ParamField;
@@ -108,6 +122,10 @@ interface FieldControlProps {
    *  pill menu offers and what a pill's type is checked against. */
   contracts?: Record<string, StepContract | undefined>;
   contractsLoading?: boolean;
+  /** P2c/P2d: the two non-step sources the pill menu can also offer. */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
+  payload?: StepContract;
   /** Told when a data surface opens, so the panel fetches then. */
   onWantContracts?: () => void;
   /** CN1: language for a `code` param, read from the node's sibling `language`
@@ -148,6 +166,20 @@ const COMMITS_ON_CHANGE = new Set<ParamField['type']>([
 /** The single control for one field, dispatched on `field.type`. */
 function FieldControl(props: FieldControlProps) {
   const { field, value, upstreamNames, onChange } = props;
+  /* Before the switch, because it crosses types: a literal-only param is a
+     plain box whatever it is declared as. Not `ExpressionControl` with the
+     affordances removed — that control still offers the `{{ }}` hint, and a
+     monospace box is itself a claim that what goes in it is code. */
+  if (field.literal_only) {
+    return (
+      <input
+        className={CONTROL_CLASS}
+        value={toText(value)}
+        aria-label={field.label}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    );
+  }
   switch (field.type) {
     case 'boolean':
       return (
@@ -222,6 +254,10 @@ function FieldControl(props: FieldControlProps) {
           onRun={props.codeOnRun}
           lastRun={props.codeLastRun}
           onOpenWorkspace={props.codeOnOpenWorkspace}
+          // B2: the same two props the pill menu already gets. The code body
+          // was the one field in the panel that could not insert a reference.
+          variables={props.variables}
+          onEditVariables={props.onEditVariables}
         />
       );
 
@@ -681,7 +717,7 @@ function ExpressionControl({ value, upstreamNames, onChange, multiline }: Expres
       )}
       {upstreamNames.length > 0 && (
         <p className="mt-1.5 text-sm text-ink-3">
-          Insert data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
+          Use data with <code className="font-mono text-ink-2">{'{{ }}'}</code> from{' '}
           {upstreamNames.join(' · ')}
         </p>
       )}
@@ -864,7 +900,14 @@ function FieldControlBody(props: FieldControlProps) {
     );
   }
 
-  const isString = field.type === 'string';
+  /* A param whose value is read where no run data exists gets a plain box.
+     The affordances are the claim: a ƒx toggle and a data picker on a webhook's
+     `path` say an expression belongs there, and the author who believes them
+     writes one that is registered verbatim as the literal characters
+     `{{ $json['x'] }}`. Nothing warns them; the webhook simply answers at a URL
+     nobody meant. See `literal_only` in `types.ts` for why this is declared
+     rather than inferred from an empty picker. */
+  const isString = field.type === 'string' && !field.literal_only;
   const useSelect =
     field.type === 'options' ||
     (field.type !== 'multi_options' && Boolean(field.load_options_method));
@@ -883,6 +926,9 @@ function FieldControlBody(props: FieldControlProps) {
       upstreamNames={props.upstreamNames}
       contracts={props.contracts}
       contractsLoading={props.contractsLoading}
+      variables={props.variables}
+      onEditVariables={props.onEditVariables}
+      payload={props.payload}
       onWantContracts={props.onWantContracts}
     />
   ) : (
@@ -1045,10 +1091,23 @@ export interface ParamPanelProps {
   /** P10.19: upstream steps (id + name) feeding this node — the "Insert data"
    *  source for string params, and the pill-label lookup. */
   upstreamSteps?: UpstreamRef[];
+  /** P2c: the flow's §6.7 variables, straight off the draft (D1(a)) — the
+   *  editor already holds them, so the "This run" group needs no endpoint.
+   *  Undefined for a caller with no draft (the crew inspector, tests), which
+   *  is not the same as `[]` and renders differently. */
+  variables?: readonly VariableSpec[];
+  /** P2c: open Flow settings, from the variables group's empty state. */
+  onEditVariables?: () => void;
   /** Last test run id, if any — the fallback data source for pills. */
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
   pinnedData?: PinnedData;
+  /** Writes this node's pinned items, `null` to clear, with where they came
+   *  from — what the trigger's Test data card saves. Omitted by callers that
+   *  cannot persist an edit, and then the card is a read-only display. */
+  onPinnedChange?: (items: PinnedItem[] | null, source?: TestDataSource) => void;
+  /** This node's fixture provenance, when one was recorded. */
+  testDataSource?: TestDataSource;
   onChange: (name: string, value: unknown) => void;
   /** P10.22: live (per-keystroke) update for text/expression params — no undo
    *  entry. Defaults to `onChange` when omitted (non-canvas callers / tests). */
@@ -1077,6 +1136,10 @@ export interface ParamPanelProps {
   /** This step's state in the last/current run, for the header's summary line.
    *  Undefined when the step has never run. */
   runState?: NodeRunState;
+  /** P0.3: whether the run `runState` describes has finished. Handed to the
+   *  header's status chip so an unreached step reads *Queued* mid-run and
+   *  *Didn't run* afterwards. Omitted when no run is in view at all. */
+  runFinished?: boolean;
   /** Duplicate / delete this step. Rendered in the header's ⋯ menu. */
   onDuplicate?: () => void;
   onDelete?: () => void;
@@ -1137,6 +1200,8 @@ export function ParamPanel({
   upstreamSteps = [],
   runId,
   pinnedData,
+  onPinnedChange,
+  testDataSource,
   onChange,
   onInput,
   onCommit,
@@ -1148,6 +1213,9 @@ export function ParamPanel({
   onNoteInput,
   onNoteCommit,
   runState,
+  runFinished,
+  variables,
+  onEditVariables,
   onDuplicate,
   onDelete,
   onRename,
@@ -1183,14 +1251,27 @@ export function ParamPanel({
       ),
     [instance?.params],
   );
-  const contractQueries = useStepContracts(
-    upstreamSteps.map((step) => ({
+  /* P2d: a trigger's own contract, asked for alongside the upstream set.
+     A trigger has no upstream — which is why its fields had no source in the
+     picker at all — and its own contract describes the payload `$json` reads,
+     built from the very `pinned_data` `DataStrip` supplies. Appended rather
+     than fetched separately so it shares the one `useStepContracts` call and
+     the same laziness: nothing is requested until the author reaches for data. */
+  const wantsPayload = manifest?.kind === 'trigger';
+  const contractQueries = useStepContracts([
+    ...upstreamSteps.map((step) => ({
       flowId,
       nodeId: step.id,
       runId,
       enabled: wantsContracts || needsValidation,
     })),
-  );
+    {
+      flowId,
+      nodeId: instance?.id,
+      runId,
+      enabled: wantsPayload && (wantsContracts || needsValidation),
+    },
+  ]);
   const contracts = useMemo(() => {
     const byNode: Record<string, StepContract | undefined> = {};
     upstreamSteps.forEach((step, index) => {
@@ -1198,6 +1279,13 @@ export function ParamPanel({
     });
     return byNode;
   }, [upstreamSteps, contractQueries]);
+  /** The trigger's payload contract — the last query, and only when this step
+   *  is one. Not "the first step": a non-trigger with nothing upstream is still
+   *  not what starts the flow, and reads its input through `$node("upstream")`
+   *  like any other step, which the step groups already offer. */
+  const payloadContract = wantsPayload
+    ? contractQueries[upstreamSteps.length]?.data
+    : undefined;
   const contractsLoading = contractQueries.some((query) => query.isFetching);
 
   /* C8/D1/D5 — **the tab bar is gone.** Configure / Test / Advanced were three
@@ -1322,11 +1410,16 @@ export function ParamPanel({
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
-  // T3.7: only a webhook trigger can catch a test delivery — it is the one
-  // step whose output nothing else in the system can know (no manifest can
-  // declare it, no inference can guess it, and there is no run until the flow
-  // is published and something fires it).
-  const isWebhookTrigger = manifest.name === 'tamtree.webhook_trigger';
+  /* A trigger opens with its Test data instead of an Input card. The Input card
+     told a trigger "this step starts the flow — it has no input", which is
+     false the moment a test run carries a payload, and it took the slot the one
+     honest answer belongs in. */
+  const isTrigger = manifest.kind === 'trigger';
+  /* Pulled out of the field list above and rendered as its own card below Test
+     data — undefined for a trigger kind that declares no shape param at all. */
+  const triggerSchemaField = isTrigger
+    ? manifest.params.find((field) => field.name === 'input_schema')
+    : undefined;
   // P2.2: the RAG node's `alpha` renders as the shared Keywords ↔ Meaning
   // slider. Keyed on the node as well as the field name because `alpha` is a
   // common enough parameter name that a future node could mean something else
@@ -1340,9 +1433,15 @@ export function ParamPanel({
   // a name test here, so a step cannot be KB-bound on the canvas and not in the
   // inspector.
   const isKnowledgeBoundNode = isKnowledgeBound(manifest.name);
+  /* C1 — on a trigger, the declaration is not one of the fields you scroll
+     past on the way to the payload. It is pulled out here and rendered as its
+     own collapsed card *below* Test data, so the order on screen is data, then
+     the shape derived from it. Everywhere else (a Code node's `output_schema`)
+     it renders exactly as it did. */
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
-    .filter((field) => !(hasModelTier && field.name === 'model_tier'));
+    .filter((field) => !(hasModelTier && field.name === 'model_tier'))
+    .filter((field) => !(isTrigger && field.name === 'input_schema'));
   // Conditional visibility runs first and is untouched (`isFieldVisible`); the
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
@@ -1473,6 +1572,9 @@ export function ParamPanel({
                   upstreamNames={upstreamNames}
                   contracts={contracts}
                   contractsLoading={contractsLoading}
+                  variables={variables}
+                  onEditVariables={onEditVariables}
+                  payload={payloadContract}
                   onWantContracts={() => setWantsContracts(true)}
                 />
               </div>
@@ -1489,6 +1591,9 @@ export function ParamPanel({
                 pinnedData={pinnedData}
                 contracts={contracts}
                 contractsLoading={contractsLoading}
+                variables={variables}
+                onEditVariables={onEditVariables}
+                payload={payloadContract}
                 onWantContracts={() => setWantsContracts(true)}
                 codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
                 codeOnRun={isCodeNode ? codeRun.run : undefined}
@@ -1530,6 +1635,7 @@ export function ParamPanel({
         instanceId={instance.id}
         nodeIds={nodeIds}
         runState={runState}
+        runFinished={runFinished}
         onRename={onRename}
         onClose={onClose}
         nav={
@@ -1583,12 +1689,40 @@ export function ParamPanel({
           {/* C1 — what this step is about to receive, above the fields that read
               it. First in the body after the banner, because the input is the
               thing you are writing *against*. */}
-          <InputCard
-            upstreamSteps={upstreamSteps}
-            runId={runId}
-            pinnedData={pinnedData}
-            isFirstStep={upstreamSteps.length === 0}
-          />
+          {isTrigger ? (
+            <DataStrip
+              items={pinnedData?.[instance.id]}
+              schema={schemaParam(values['input_schema'])}
+              /* P3: the "Fields it sends to later steps" card used to mount
+                 separately, below this one, describing the same payload — which
+                 is how a shape came to read as a second thing to fill in. It is
+                 now this strip's `Fields` tab. */
+              schemaField={
+                triggerSchemaField && {
+                  label: triggerSchemaField.label,
+                  description: triggerSchemaField.description,
+                  required: triggerSchemaField.required,
+                  value: values['input_schema'] ?? triggerSchemaField.default ?? null,
+                }
+              }
+              onSchemaChange={(next) => onChange('input_schema', next)}
+              onChange={onPinnedChange}
+              source={testDataSource}
+              flowId={flowId}
+              nodeId={instance.id}
+              nodeType={manifest.name}
+              onUseFields={(next) => onChange('input_schema', next)}
+              runId={runId}
+              runState={runState}
+            />
+          ) : (
+            <InputCard
+              upstreamSteps={upstreamSteps}
+              runId={runId}
+              pinnedData={pinnedData}
+              isFirstStep={upstreamSteps.length === 0}
+            />
+          )}
 
           {slots.map((requirement) => (
             <CredentialSlotRow
@@ -1686,15 +1820,15 @@ export function ParamPanel({
           )}
           {isCodeNode && <CodeGenSection gen={codeGen} />}
 
-          {/* D1 — what the Test tab was for, in the body. The tab is gone; the
-              answer is not, and since the run drawer it now lives in it. */}
-          {isWebhookTrigger && flowId && (
-            <WebhookCaptureSection
-              flowId={flowId}
-              nodeId={instance.id}
-              onUseFields={(schema) => onChange('input_schema', schema)}
-            />
-          )}
+          {/* D1's two cards used to sit here, at the foot: the webhook capture
+              section and "What this step produced". Both are gone now, to two
+              different homes. Capture lives inside the Test data card as one
+              of that card's four sources, so arm-and-catch and fixture are one
+              place. The output preview's home is the run drawer's detail
+              pane — it was drawing the same items, with the same renderer,
+              from the same query as the pane a keystroke below it, and one
+              answer printed twice on one screen is two answers as soon as
+              either moves. */}
           {isCodeNode && (
             <CodeRunSection
               {...codeRun}
@@ -1793,6 +1927,8 @@ export function ParamPanel({
           upstreamSteps={upstreamSteps}
           runId={runId}
           pinnedData={pinnedData}
+          variables={variables}
+          onEditVariables={onEditVariables}
           onClose={() => setWorkspaceOpen(false)}
           host={overlayHost}
         />

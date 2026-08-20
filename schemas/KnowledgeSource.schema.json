@@ -341,6 +341,11 @@
           "title": "Label",
           "type": "string"
         },
+        "literal_only": {
+          "default": false,
+          "title": "Literal Only",
+          "type": "boolean"
+        },
         "load_options": {
           "anyOf": [
             {

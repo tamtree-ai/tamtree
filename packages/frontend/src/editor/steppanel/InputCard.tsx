@@ -30,6 +30,7 @@ import type { UpstreamRef } from '../InsertDataMenu';
 import type { PinnedItem } from '../types';
 import { CompactEmpty, StepCard } from './StepCard';
 import { useInsertTarget } from './insert-target';
+import { stepSource } from '../pill-types';
 
 export interface InputCardProps {
   /** Ancestors of the selected step, nearest first (`upstream-steps.ts`). */
@@ -128,11 +129,19 @@ export function InputCard({ upstreamSteps, runId, pinnedData, isFirstStep }: Inp
 
   const target = useInsertTarget();
 
+  /* **This branch no longer means "the trigger".** Since the trigger's own
+     `DataStrip` took that slot, `InputCard` mounts only on non-triggers — so
+     `isFirstStep` here is a step with nothing wired into it, which is a
+     different fact and used to be told the same untrue sentence. Such a step
+     does not start the flow; it is simply not connected yet, and saying so
+     names something the author can act on (P3). */
   if (isFirstStep || !source) {
     return (
       <StepCard title="Input" icon={Inbox}>
         <CompactEmpty icon={CornerDownLeft}>
-          This step starts the flow — it has no input.
+          {isFirstStep
+            ? 'Nothing is wired into this step yet, so it receives no data. Connect a step before it.'
+            : 'Nothing upstream has produced data for this step yet.'}
         </CompactEmpty>
       </StepCard>
     );
@@ -192,7 +201,7 @@ export function InputCard({ upstreamSteps, runId, pinnedData, isFirstStep }: Inp
               <button
                 type="button"
                 disabled={!target}
-                onClick={() => target?.insert(source.id, field.path)}
+                onClick={() => target?.insert(stepSource(source.id), field.path)}
                 title={
                   target
                     ? `Insert ${field.path} into ${target.label}`

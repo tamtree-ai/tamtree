@@ -8,6 +8,11 @@
  * (captured `print`), and Error (a plain first line with the detail behind a
  * disclosure). Logs are rendered as text, never HTML — the server already
  * strips control characters (MC-8), and this keeps them inert on the way in.
+ *
+ * Under the tabs, `VarsNote` names the §6.7 `$vars` the test resolved against.
+ * Run Code has no run, so those are the flow's *declared starting values* —
+ * what the first step of a real run would see — and the difference is the kind
+ * a reader has to be told rather than left to infer (P1).
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -42,6 +47,51 @@ export function codeRunSummary(state: CodeRunState): string | undefined {
   if (!result.ok) return `Failed after ${result.duration_ms} ms`;
   const count = result.items?.length ?? 0;
   return `Ran in ${result.duration_ms} ms · ${count} item${count === 1 ? '' : 's'}`;
+}
+
+/** One `$vars` value, short enough to sit in a sentence.
+ *
+ *  `null` renders as an em dash — the same rule the run surfaces use for a
+ *  value that exists but holds nothing, and the reason `variable_defaults`
+ *  keeps a `None` default rather than dropping the key: *declared but unset*
+ *  and *not declared at all* are different facts, and only the first appears
+ *  here. Everything else goes through `JSON.stringify` so a string is visibly
+ *  a string, and a long one is clipped rather than pushing the line to wrap. */
+function varValue(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+  const text = JSON.stringify(value);
+  if (text === undefined) return '—'; // a function or a symbol; not reachable from JSON
+  return text.length > 40 ? `${text.slice(0, 39)}…` : text;
+}
+
+/**
+ * What this test resolved `$vars` to, and why those values and not others.
+ *
+ * The pane it sits under runs the same sandbox a real run uses, which is what
+ * makes it trustworthy and also what makes this line necessary: everything
+ * else here *is* what a run would do, and `$vars` is the one thing that is an
+ * approximation. Before P1 the approximation was `None` for every variable,
+ * silently — the same expression answering differently in the editor and in a
+ * run, with nothing on screen admitting it.
+ *
+ * Renders nothing when the flow declares no variables. A line saying "no
+ * variables" would be true of most flows most of the time, which is the same
+ * furniture argument `codeRunSummary` makes about "Not run yet".
+ */
+function VarsNote({ variables }: { variables?: Record<string, unknown> }) {
+  const names = Object.keys(variables ?? {});
+  if (names.length === 0) return null;
+  return (
+    <p className="text-sm text-ink-3">
+      Ran with this flow’s starting values, not a live run —{' '}
+      {names.map((name, i) => (
+        <span key={name}>
+          {i > 0 && ' · '}
+          <code className="font-mono text-ink-2">{name}</code> {varValue(variables?.[name])}
+        </span>
+      ))}
+    </p>
+  );
 }
 
 /** Runs the selected Code node against sample input. Reads the node's params
@@ -318,6 +368,11 @@ export function CodeRunSection({
               )}
             </div>
           )}
+
+          {/* Under every tab, not just Output: the question "which starting
+              values did this run against" is asked hardest when the code
+              failed, which is the tab it fails on. */}
+          <VarsNote variables={result.variables} />
         </>
       )}
 

@@ -1,19 +1,19 @@
 /**
- * test-input — the trigger payload for a draft test run (§6.2).
+ * test-input — reading and writing the payload *document* a form edits.
  *
- * This is *run* state, not flow state: it is sent with one POST …/test-run and
- * never enters the draft definition. Sample data that should be saved with the
- * flow is `pinned_data`, which is a different feature with a different
- * lifetime (it survives a reload and is stripped at publish).
+ * What this module is no longer: the payload's home. That used to be React
+ * state on the editor page, thrown away on every reload and outranked without
+ * warning by a pin on the trigger. The payload now lives in exactly one place —
+ * the trigger's `pinned_data`, see `test-data.ts` — and what survives here is
+ * the half that was always about *text*: parse one object, seed a box from a
+ * declared shape, set one field without disturbing the keys around it.
  *
  * The payload is one JSON object, matching what `/v1 …/run` accepts — the
  * engine wraps it as the trigger's single item, so `{{ $json['topic'] }}`
  * resolves in the editor exactly as it does on a triggered run.
  *
- * Pure, so the parse rules are unit-testable without the dialog.
+ * Pure, so the parse rules are unit-testable without the form.
  */
-
-import type { FlowDefinition, NodeManifest } from './types';
 
 export type TestInputParse =
   | { ok: true; value: Record<string, unknown> | undefined }
@@ -41,21 +41,6 @@ export function parseTestInput(text: string): TestInputParse {
     };
   }
   return { ok: true, value: parsed as Record<string, unknown> };
-}
-
-/**
- * The `input_schema` the flow's trigger declares, if it declares one. The node
- * owns the payload's *shape*; the run control supplies its *value*. Returns
- * undefined for a flow with no trigger, or a trigger that left it blank.
- */
-export function triggerInputSchema(
-  definition: FlowDefinition | null | undefined,
-  manifests: ReadonlyMap<string, NodeManifest>,
-): Record<string, unknown> | undefined {
-  const trigger = definition?.nodes.find((node) => manifests.get(node.type)?.kind === 'trigger');
-  const schema = trigger?.params['input_schema'];
-  if (schema === null || typeof schema !== 'object' || Array.isArray(schema)) return undefined;
-  return schema as Record<string, unknown>;
 }
 
 /**

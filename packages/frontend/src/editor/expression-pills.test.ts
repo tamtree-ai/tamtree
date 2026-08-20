@@ -33,9 +33,50 @@ describe('parseSegments — classification', () => {
     expect(segs).toEqual([{ kind: 'ref', nodeId: 'n1', field: 'x', expression: '["x"]', raw }]);
   });
 
-  it('3. $json["field"] is an expr chip, not a ref', () => {
+  /* P2d changed this one. `$json["field"]` used to be an `expr` chip on the
+     argument that a *reference* meant `$node("…")` — which was true while that
+     was the only reference form there was. It now has a kind of its own: it is
+     the item this step receives, and on a trigger it is the payload the run
+     starts with, which is the only reference a trigger's own fields can make. */
+  it('3. $json["field"] is its own kind — the item this step receives', () => {
     const raw = '{{ $json["field"] }}';
-    expect(parseSegments(raw)).toEqual([{ kind: 'expr', raw }]);
+    expect(parseSegments(raw)).toEqual([
+      { kind: 'json', field: 'field', expression: '["field"]', raw },
+    ]);
+  });
+
+  it('3b. anything doing more than reading a path stays an expr', () => {
+    // The rule is unchanged for everything else: a `json` segment is exactly a
+    // `$json` and a subscript chain. Arithmetic, comparison and attribute
+    // access are expressions, and a pill would be claiming to name a field.
+    for (const raw of [
+      '{{ $json["a"] + 1 }}',
+      '{{ $json["a"] == "b" }}',
+      '{{ $json }}',
+      '{{ $json.a }}',
+    ]) {
+      expect(parseSegments(raw)).toEqual([{ kind: 'expr', raw }]);
+    }
+  });
+
+  it('3c. a single-quoted path is read, because that is what the docs show', () => {
+    // Every manifest example is single-quoted (`$json['body']['status']`), so
+    // a hand-typed path must render as the pill it is rather than as ƒx text.
+    const raw = "{{ $json['body']['status'] }}";
+    expect(parseSegments(raw)).toEqual([
+      { kind: 'json', field: 'body.status', expression: "['body']['status']", raw },
+    ]);
+  });
+
+  it('3d. $vars is its own kind, in either quote style', () => {
+    for (const raw of ["{{ $vars['retries'] }}", '{{ $vars["retries"] }}']) {
+      expect(parseSegments(raw)).toEqual([{ kind: 'vars', name: 'retries', raw }]);
+    }
+    // A subscript into a variable is an expression: this layer knows nothing
+    // about paths within one, and a `vars` pill claims to name the whole thing.
+    expect(parseSegments("{{ $vars['a']['b'] }}")).toEqual([
+      { kind: 'expr', raw: "{{ $vars['a']['b'] }}" },
+    ]);
   });
 
   it("4. $node('id') single quotes is an expr chip", () => {

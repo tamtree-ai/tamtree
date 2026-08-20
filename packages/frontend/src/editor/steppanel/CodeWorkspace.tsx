@@ -33,12 +33,14 @@ import { Play, X } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { CodeEditor, type CodeCaret, type CodeLanguage } from '../CodeEditor';
+import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
 import { clearCodeSplit, readCodeSplit, useLayoutReset, writeCodeSplit } from '../editor-prefs';
 import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../InsertDataMenu';
-import type { PinnedData, PinnedItem } from '../types';
+import type { PinnedData, PinnedItem, VariableSpec } from '../types';
+import { VariablePicker } from './VariablePicker';
+import { variableAccessor } from './variable-completion';
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
 import { caretLabel } from './CodePane';
@@ -127,6 +129,11 @@ export interface CodeWorkspaceProps {
   upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData?: PinnedData;
+  /** B2: the flow's variables. Threaded here as well as into `CodePane` so ⌘E
+   *  is not the surface where the feature quietly disappears — the workspace
+   *  exists for the long editing session, which is exactly when you need it. */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
   onClose: () => void;
   /** Where to mount. The editor grid, in the product. */
   host?: HTMLElement | null;
@@ -168,12 +175,15 @@ export function CodeWorkspace({
   upstreamSteps,
   runId,
   pinnedData,
+  variables,
+  onEditVariables,
   onClose,
   host,
 }: CodeWorkspaceProps) {
   const { pct, resizing, startResize, reset } = useCodeSplit();
   const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
   const input = useStepInput({ upstreamSteps, runId, pinnedData });
+  const editor = useRef<CodeEditorHandle | null>(null);
   // Which pane the reader picked; until they pick one the run decides, so the
   // pane worth looking at is in front after every run — a failure opens on
   // Logs, where the traceback is, and a success on Output.
@@ -238,9 +248,17 @@ export function CodeWorkspace({
             onRun={codeRun.run}
             readOnly={readOnly}
             onCaret={setCaret}
+            variables={variables}
+            handleRef={editor}
           />
-          <span className="shrink-0 px-0.5 font-mono text-xs tabular-nums text-ink-3">
-            {caretLabel(caret)}
+          <span className="flex shrink-0 items-center gap-1 px-0.5 text-xs text-ink-3">
+            <span className="font-mono tabular-nums">{caretLabel(caret)}</span>
+            <VariablePicker
+              className="ml-auto"
+              variables={variables}
+              onEditVariables={onEditVariables}
+              onPick={(name) => editor.current?.insertAtCursor(variableAccessor(name))}
+            />
           </span>
         </div>
 
@@ -292,7 +310,10 @@ export function CodeWorkspace({
                 <p className="text-sm text-ink-3">
                   {input.source
                     ? `Run the flow to see what ${input.source.name} sends this step.`
-                    : 'This step starts the flow — it has no input.'}
+                    : // A Code node is never a trigger, so this can only be a
+                      // step with nothing wired into it — the same correction
+                      // `InputCard` takes in P3.
+                      'Nothing is wired into this step yet, so it receives no data.'}
                 </p>
               ))}
 

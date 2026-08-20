@@ -3,6 +3,7 @@ import { createRef } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { PillInput, type PillInputHandle } from './PillInput';
+import { stepSource, type RefLookup } from './pill-types';
 
 const REF = '{{ $node("n1").json["email_body"] }}';
 
@@ -98,7 +99,7 @@ describe('PillInput imperative + input constraints', () => {
     render(
       <PillInput ref={ref} value="Hi " onChange={onChange} ariaLabel="Prompt" nodeNames={{ n1: 'Manual Trigger' }} />,
     );
-    ref.current!.insertRef('n1', '["email_body"]');
+    ref.current!.insertRef(stepSource('n1'), '["email_body"]');
     expect(onChange).toHaveBeenCalledTimes(1);
     // no automatic surrounding spaces (invariant I3)
     expect(onChange).toHaveBeenCalledWith('Hi {{ $node("n1").json["email_body"] }}');
@@ -151,12 +152,14 @@ describe('PillInput imperative + input constraints', () => {
 });
 
 describe('typed pills (T3.9)', () => {
-  const lookup = (nodeId: string, expression: string) =>
-    nodeId === 'n1' && expression === '["email_body"]'
+  const lookup: RefLookup = (source, expression) => {
+    const nodeId = source.kind === 'step' ? source.nodeId : null;
+    return nodeId === 'n1' && expression === '["email_body"]'
       ? { known: true, type: 'string', path: 'email_body' }
       : nodeId === 'n1'
         ? { known: false, path: expression }
         : undefined;
+  };
 
   it('shows the field type on the pill', () => {
     const { container } = render(
@@ -236,5 +239,84 @@ describe('typed pills (T3.9)', () => {
     expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe(
       'Webhook · customer.name',
     );
+  });
+});
+
+/* P2c/P2d — the two reference forms that are not a step's field. */
+describe('$vars and $json pills', () => {
+  const varsLookup: RefLookup = (source, expression) =>
+    source.kind === 'vars'
+      ? expression === 'retries'
+        ? { known: true, type: 'number', path: 'retries' }
+        : { known: false, path: expression }
+      : undefined;
+
+  it('labels a $vars pill with the variable and its type', () => {
+    const { container } = render(
+      <PillInput
+        value="{{ $vars['retries'] }}"
+        onChange={() => {}}
+        ariaLabel="Prompt"
+        nodeNames={{}}
+        lookup={varsLookup}
+      />,
+    );
+    expect(container.querySelector('[data-kind="vars"]')?.textContent).toBe('retries · number');
+  });
+
+  /* A flow cannot *write* an undeclared name — D-V7 refuses that at save — so
+     a name the flow does not declare is a typo and nothing else could have put
+     it there. Warned, never blocked. */
+  it('warns on a name the flow does not declare, and says so', () => {
+    const { container } = render(
+      <PillInput
+        value="{{ $vars['typo'] }}"
+        onChange={() => {}}
+        ariaLabel="Prompt"
+        nodeNames={{}}
+        lookup={varsLookup}
+      />,
+    );
+    const pill = container.querySelector('[data-kind="vars"]') as HTMLElement;
+    expect(pill.className).toContain('warn');
+    expect(pill.title).toContain('declares no variable called "typo"');
+  });
+
+  it('stays plain while nothing is known about the flow’s variables', () => {
+    // A pill must not turn red because the draft has not been threaded in.
+    const { container } = render(
+      <PillInput value="{{ $vars['retries'] }}" onChange={() => {}} ariaLabel="Prompt" nodeNames={{}} />,
+    );
+    const pill = container.querySelector('[data-kind="vars"]') as HTMLElement;
+    expect(pill.className).not.toContain('warn');
+    expect(pill.textContent).toBe('retries');
+  });
+
+  it('labels a $json pill as the step’s Input', () => {
+    const { container } = render(
+      <PillInput
+        value={'{{ $json["body"]["status"] }}'}
+        onChange={() => {}}
+        ariaLabel="Prompt"
+        nodeNames={{}}
+      />,
+    );
+    expect(container.querySelector('[data-kind="json"]')?.textContent).toBe('Input · body.status');
+  });
+
+  it('inserts each source in its own written form', () => {
+    for (const [source, expression, expected] of [
+      [{ kind: 'vars' } as const, 'retries', "{{ $vars['retries'] }}"],
+      [{ kind: 'trigger-payload' } as const, '["email"]', '{{ $json["email"] }}'],
+      [stepSource('n1'), '["email"]', '{{ $node("n1").json["email"] }}'],
+    ] as const) {
+      const onChange = vi.fn();
+      const ref = createRef<PillInputHandle>();
+      render(
+        <PillInput ref={ref} value="" onChange={onChange} ariaLabel="Prompt" nodeNames={{}} />,
+      );
+      ref.current!.insertRef(source, expression);
+      expect(onChange).toHaveBeenCalledWith(expected);
+    }
   });
 });

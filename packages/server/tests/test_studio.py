@@ -1226,6 +1226,43 @@ async def test_publish_strips_pinned_data(
     assert definition["pinned_data"] == {}
 
 
+async def test_publish_strips_test_data_provenance_with_the_fixture(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """A source is a statement *about* a fixture, so it leaves with it.
+
+    Left behind, a published definition would claim "from run #x" for a payload
+    that publishing has already removed — which is worse than saying nothing,
+    because it reads as a payload the published flow still uses."""
+    definition = dict(
+        DRAFT_DEFINITION,
+        pinned_data={"start": PINNED_START},
+        settings={
+            "test_data_sources": {
+                "start": {"kind": "previous_run", "run_id": "r1", "at": "2026-08-18T00:00:00Z"}
+            }
+        },
+    )
+    created = await api.post(
+        "/api/flows", json={"name": "sourced flow", "definition": definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    flow = created.json()
+    assert flow["definition"]["settings"]["test_data_sources"]["start"]["run_id"] == "r1"
+
+    published = await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    async with admin_engine.begin() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT definition FROM flow_versions WHERE flow_id = :id"),
+                {"id": flow["id"]},
+            )
+        ).scalar_one()
+    assert stored["pinned_data"] == {}
+    assert stored["settings"]["test_data_sources"] == {}
+
+
 async def test_run_from_node_uses_pinned_upstream(api: httpx.AsyncClient) -> None:
     flow = await _create_pinned_flow(api)
     started = await api.post(
@@ -1355,7 +1392,8 @@ async def test_steps_carry_the_item_counts_and_nesting_the_run_tree_is_built_fro
         await conn.execute(
             text(
                 "UPDATE run_steps SET items_in = 5, items_out = 5,"
-                ' ports = CAST(\'{"true": 2, "false": 3}\' AS jsonb)'
+                ' ports = CAST(\'{"true": 2, "false": 3}\' AS jsonb),'
+                " variables = CAST('{\"retries\": 3}' AS jsonb)"
                 " WHERE run_id = :run AND node_id = 'greet'"
             ),
             {"run": finished["id"]},
@@ -1381,11 +1419,18 @@ async def test_steps_carry_the_item_counts_and_nesting_the_run_tree_is_built_fro
     assert (greet["items_in"], greet["items_out"]) == (5, 5)
     assert greet["ports"] == {"true": 2, "false": 3}
 
+    # §6.7: the run's state at the end of the step, served by the same endpoint
+    # — no second fetch, and no new route (P4a).
+    assert greet["variables"] == {"retries": 3}
+
     nested = by_id["enrich.format"]
     assert (nested["items_in"], nested["items_out"]) == (5, 5)
     # Unmeasured stays unmeasured all the way to the client — the one place a
     # `0` here would make a pre-S2 run indistinguishable from an empty one.
     assert nested["ports"] is None
+    # And the same rule for state: a row written before P4a has none, and `{}`
+    # would claim the flow declared no variables.
+    assert nested["variables"] is None
     assert nested["iteration"] is None
 
     a_pass = by_id["batch:3.send"]

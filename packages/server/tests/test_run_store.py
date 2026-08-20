@@ -197,6 +197,99 @@ async def test_an_unmeasured_count_stays_null_rather_than_becoming_zero(
     assert (row.items_in, row.items_out, row.ports) == (None, None, None)
 
 
+async def test_a_state_snapshot_survives_the_terminal_write(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """§6.7: `variables` coalesces like the counts, and for the same reason —
+    the opening `running` upsert has no state to report, and it must not be able
+    to blank what the terminal write stored (or the reverse, on a store that
+    ordered them differently)."""
+    ws_id, run_id = seeded_run
+    opening = StepRecord(
+        run_id=run_id,
+        workspace_id=ws_id,
+        node_id="tally",
+        node_type="tamtree.set_variable",
+        step_index=0,
+        status="running",
+    )
+    await store.record_step(opening)
+    await store.record_step(
+        opening.model_copy(
+            update={"status": "succeeded", "duration_ms": 4, "variables": {"retries": 3}}
+        )
+    )
+    # A third write that says nothing about state — a later `running` upsert of
+    # the same row must not erase what was captured.
+    await store.record_step(opening.model_copy(update={"duration_ms": 5}))
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT variables FROM run_steps WHERE run_id = :r AND node_id = 'tally'"),
+                {"r": run_id},
+            )
+        ).one()
+    assert row.variables == {"retries": 3}
+
+
+async def test_state_never_captured_stays_null_rather_than_becoming_empty(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """§6.7: "never captured" and "this flow declares no variables" are
+    different answers — a pre-P4a row against a flow with none — and every
+    layer above renders them differently. Nothing may coerce NULL to `{}`."""
+    ws_id, run_id = seeded_run
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="legacy-state",
+            node_type="tamtree.set",
+            step_index=0,
+            status="succeeded",
+            duration_ms=3,
+        )
+    )
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT variables FROM run_steps WHERE run_id = :r AND node_id = 'legacy-state'"
+                ),
+                {"r": run_id},
+            )
+        ).one()
+    assert row.variables is None
+
+
+async def test_an_empty_snapshot_is_stored_as_a_measured_nothing(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """The other side of the same rule: a flow that declares no variables
+    records `{}`, which is a fact the pane can state, not an absence."""
+    ws_id, run_id = seeded_run
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="no-vars",
+            node_type="tamtree.set",
+            step_index=0,
+            status="succeeded",
+            duration_ms=3,
+            variables={},
+        )
+    )
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT variables FROM run_steps WHERE run_id = :r AND node_id = 'no-vars'"),
+                {"r": run_id},
+            )
+        ).one()
+    assert row.variables == {}
+
+
 async def test_succeeded_transition_assembles_output_ref_from_last_step(
     store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
 ) -> None:

@@ -1,7 +1,9 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { StepPanelHeader } from './StepPanelHeader';
+import { RunStatusChip, StepPanelHeader } from './StepPanelHeader';
+import type { NodeRunState } from './run';
+import type { RunStatus } from './types';
 import { tileFor, tileWash } from './tiles';
 import type { NodeManifest } from './types';
 
@@ -50,5 +52,62 @@ describe('StepPanelHeader', () => {
     // band applies the construction rule to whatever ink it got, which is what
     // keeps it matching the canvas tile for plugin nodes too.
     expect(band.style.background).toBe(tileWash(tileFor(node).ink));
+  });
+});
+
+function runState(status: RunStatus): NodeRunState {
+  return {
+    status,
+    outputRef: null,
+    durationMs: null,
+    stepStatus: null,
+    error: null,
+    startedAt: null,
+  };
+}
+
+/* P0.3 — the chip's own ladder named three of `RunStatus`'s five members and
+   sent the rest to *Done*, under a comment claiming it printed "the same word
+   the run surfaces use". These are that claim, as tests: every word here is
+   `run-detail.ts`'s `statusWord`, which is what `/runs/:id` and the run drawer
+   print for the same status. */
+describe('RunStatusChip', () => {
+  it.each([
+    ['succeeded', 'Done'],
+    ['running', 'Running'],
+    ['failed', 'Failed'],
+    // The two that used to read "Done". A skipped step did not succeed, and a
+    // stale one is a step the run has since moved past.
+    ['skipped', 'Skipped'],
+    ['stale', 'Stale'],
+  ] as const)('says %s is “%s”', (status, word) => {
+    render(<RunStatusChip state={runState(status)} runFinished />);
+    expect(screen.getByText(word)).toBeInTheDocument();
+  });
+
+  /* The distinction a status-to-word map cannot carry: the same absence of a
+     row means two different things either side of the run ending. */
+  it('calls an unreached step Queued while the run is in flight', () => {
+    render(<RunStatusChip runFinished={false} />);
+    expect(screen.getByText('Queued')).toBeInTheDocument();
+  });
+
+  it('calls an unreached step “Didn’t run” once the run is over', () => {
+    render(<RunStatusChip runFinished />);
+    expect(screen.getByText('Didn’t run')).toBeInTheDocument();
+  });
+
+  /* The editor's resting state: no run in view, so neither word applies and
+     the chip answers the question actually being asked. */
+  it('says “Not run yet” when there is no run in view', () => {
+    render(<RunStatusChip />);
+    expect(screen.getByText('Not run yet')).toBeInTheDocument();
+  });
+
+  /* A skipped step used to print its (wrong) word against the success dot.
+     Fixing the word alone would have left the same untruth in colour. */
+  it('does not colour a skipped step as a success', () => {
+    const { container } = render(<RunStatusChip state={runState('skipped')} runFinished />);
+    expect(container.firstElementChild?.className).not.toContain('good-ink');
   });
 });

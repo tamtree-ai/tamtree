@@ -22,7 +22,8 @@
         "options": null,
         "display_options": null,
         "load_options_method": null,
-        "load_options": null
+        "load_options": null,
+        "literal_only": false
       },
       {
         "name": "project",
@@ -34,7 +35,8 @@
         "options": null,
         "display_options": null,
         "load_options_method": null,
-        "load_options": null
+        "load_options": null,
+        "literal_only": false
       }
     ],
     "credentials": [

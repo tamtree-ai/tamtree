@@ -49,6 +49,7 @@ from .code_test_in_input_data_item import CodeTestInInputDataItem
 from .code_test_in_sample_items_type_0_item import CodeTestInSampleItemsType0Item
 from .code_test_out import CodeTestOut
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
+from .code_test_out_variables import CodeTestOutVariables
 from .component_state_out import ComponentStateOut
 from .composer_chat_turn import ComposerChatTurn
 from .composer_chat_turn_role import ComposerChatTurnRole
@@ -561,6 +562,7 @@ __all__ = (
     "CodeTestInSampleItemsType0Item",
     "CodeTestOut",
     "CodeTestOutItemsType0Item",
+    "CodeTestOutVariables",
     "ComponentStateOut",
     "ComposerChatTurn",
     "ComposerChatTurnRole",

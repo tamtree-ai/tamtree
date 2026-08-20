@@ -1332,6 +1332,13 @@ export interface components {
             logs?: string[] | null;
             /** Ok */
             ok: boolean;
+            /**
+             * Variables
+             * @default {}
+             */
+            variables: {
+                [key: string]: unknown;
+            };
         };
         /** ComponentStateOut */
         ComponentStateOut: {

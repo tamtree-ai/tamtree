@@ -110,6 +110,74 @@ async def test_run_code_returns_output_and_captured_logs(api: httpx.AsyncClient)
     assert body["logs"] == ["hi"]
 
 
+# P1 — §6.7 `$vars` reaches the editor's scope, end to end over HTTP.
+#
+# The endpoint reads the *draft*, so this needs no run and no request field:
+# what the author declared in Flow settings is what Run Code resolves against,
+# which is what the first step of a real run would see (D5(a)).
+VARS_FLOW: dict[str, Any] = {
+    **CODE_FLOW,
+    "variables": [
+        {"name": "retries", "type": "number", "default": 3},
+        {"name": "unset", "type": "string"},
+    ],
+}
+
+
+async def _vars_flow(api: httpx.AsyncClient) -> str:
+    resp = await api.post(
+        "/api/flows", json={"name": "vars flow", "definition": VARS_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    return str(resp.json()["id"])
+
+
+async def test_run_code_resolves_vars_from_the_drafts_declared_defaults(
+    api: httpx.AsyncClient,
+) -> None:
+    flow_id = await _vars_flow(api)
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = [{'json': {'n': inputs['attempts']}}]",
+        input_data=[{"key": "attempts", "value": "{{ $vars['retries'] }}"}],
+        sample_items=[{"json": {}}],
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # The bug: this used to be `None`, silently, while a real run gave 3.
+    assert body["ok"] is True, body
+    assert body["items"] == [{"json": {"n": 3}}]
+
+
+async def test_run_code_reports_which_starting_values_it_used(api: httpx.AsyncClient) -> None:
+    flow_id = await _vars_flow(api)
+    resp = await _run(api, flow_id, language="python", code="items = []")
+    assert resp.status_code == 200, resp.text
+    # A declared variable with no default is reported as `None`, not omitted:
+    # "unset" and "undeclared" are different facts and the pane says which.
+    assert resp.json()["variables"] == {"retries": 3, "unset": None}
+
+
+async def test_a_failed_run_still_reports_the_starting_values(api: httpx.AsyncClient) -> None:
+    # This is when the question is asked hardest — the code did not work, and
+    # "what was $vars" is the first thing to check.
+    flow_id = await _vars_flow(api)
+    resp = await _run(api, flow_id, language="python", code="raise ValueError('boom')")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["variables"] == {"retries": 3, "unset": None}
+
+
+async def test_a_flow_declaring_no_variables_reports_none(api: httpx.AsyncClient) -> None:
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="python", code="items = []")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["variables"] == {}
+
+
 async def test_run_code_reports_sanitized_error(api: httpx.AsyncClient) -> None:
     flow_id = await _code_flow(api)
     resp = await _run(api, flow_id, language="python", code="raise ValueError('boom')")

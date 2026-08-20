@@ -71,15 +71,49 @@ describe('fieldLookup', () => {
   });
 
   /* P2b — the lookup is source-shaped, and contracts describe step outputs and
-     only those (D1(a): `step_contract.py` stays about steps). A non-step source
-     gets the same answer as an unloaded contract: nothing, rather than a guess
-     dressed as a fact. */
+     only those (D1(a): `step_contract.py` stays about steps). A source the
+     caller has told it nothing about gets the same answer as an unloaded
+     contract: nothing, rather than a guess dressed as a fact. */
   it.each([{ kind: 'vars' }, { kind: 'trigger-payload' }] as const)(
-    'says nothing about a $kind source rather than calling its fields unknown',
+    'says nothing about a $kind source it was given no data for',
     (source) => {
       expect(fieldLookup(CONTRACTS)(source, "['retries']")).toBeUndefined();
     },
   );
+
+  /* P2c — variables come from the draft, not from a contract (D1(a)). */
+  it('types a declared variable, and flags one the flow does not declare', () => {
+    const lookup = fieldLookup(CONTRACTS, {
+      variables: [{ name: 'retries', type: 'number' }],
+    });
+    expect(lookup({ kind: 'vars' }, 'retries')).toEqual({
+      known: true,
+      type: 'number',
+      path: 'retries',
+    });
+    expect(lookup({ kind: 'vars' }, 'typo')).toEqual({ known: false, path: 'typo' });
+  });
+
+  it('says nothing about variables while none have been threaded in', () => {
+    // Distinct from "the flow declares none": a pill must not turn red because
+    // the draft has not reached this layer yet.
+    expect(fieldLookup(CONTRACTS)({ kind: 'vars' }, 'retries')).toBeUndefined();
+  });
+
+  /* P2d — the trigger's payload has a contract like any other source; it just
+     is not reached by a node id, because a trigger has no upstream. */
+  it('resolves the trigger payload against its own contract', () => {
+    const lookup = fieldLookup({}, { payload: CONTRACTS.n1 });
+    expect(lookup({ kind: 'trigger-payload' }, '["customer"]["name"]')).toEqual({
+      known: true,
+      type: 'string',
+      path: 'customer.name',
+    });
+    expect(lookup({ kind: 'trigger-payload' }, '["nope"]')).toEqual({
+      known: false,
+      path: '["nope"]',
+    });
+  });
 });
 
 describe('mismatchHint', () => {

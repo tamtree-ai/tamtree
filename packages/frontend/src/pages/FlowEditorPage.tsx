@@ -1051,6 +1051,15 @@ export function FlowEditorPage() {
           flowName={flow!.name}
           publishedVersion={flow!.published_version}
           definition={editorDefinition}
+          /* P2c: the draft's §6.7 variables, for the step panel's "This run"
+             group. Read the same way the settings dialog reads them — the live
+             draft when there is one, the loaded definition otherwise — because
+             the canvas seeds `definition` once at mount and a variable declared
+             this session would otherwise be missing from the menu that offers
+             it. Saving settings closes the dialog, which re-renders this page,
+             which is what carries the new list down. */
+          variables={(draft.current ?? editorDefinition)?.variables}
+          onEditVariables={() => setSettingsOpen(true)}
           manifests={manifests}
           chatFocusSignal={chatFocusSignal}
           onDefinitionChange={onDefinitionChange}

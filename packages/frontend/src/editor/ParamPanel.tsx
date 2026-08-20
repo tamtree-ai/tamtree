@@ -86,6 +86,7 @@ import type {
   PinnedData,
   PinnedItem,
   TestDataSource,
+  VariableSpec,
 } from './types';
 
 
@@ -144,6 +145,10 @@ interface FieldControlProps {
    *  pill menu offers and what a pill's type is checked against. */
   contracts?: Record<string, StepContract | undefined>;
   contractsLoading?: boolean;
+  /** P2c/P2d: the two non-step sources the pill menu can also offer. */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
+  payload?: StepContract;
   /** Told when a data surface opens, so the panel fetches then. */
   onWantContracts?: () => void;
   /** CN1: language for a `code` param, read from the node's sibling `language`
@@ -940,6 +945,9 @@ function FieldControlBody(props: FieldControlProps) {
       upstreamNames={props.upstreamNames}
       contracts={props.contracts}
       contractsLoading={props.contractsLoading}
+      variables={props.variables}
+      onEditVariables={props.onEditVariables}
+      payload={props.payload}
       onWantContracts={props.onWantContracts}
     />
   ) : (
@@ -1102,6 +1110,13 @@ export interface ParamPanelProps {
   /** P10.19: upstream steps (id + name) feeding this node — the "Insert data"
    *  source for string params, and the pill-label lookup. */
   upstreamSteps?: UpstreamRef[];
+  /** P2c: the flow's §6.7 variables, straight off the draft (D1(a)) — the
+   *  editor already holds them, so the "This run" group needs no endpoint.
+   *  Undefined for a caller with no draft (the crew inspector, tests), which
+   *  is not the same as `[]` and renders differently. */
+  variables?: readonly VariableSpec[];
+  /** P2c: open Flow settings, from the variables group's empty state. */
+  onEditVariables?: () => void;
   /** Last test run id, if any — the fallback data source for pills. */
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
@@ -1218,6 +1233,8 @@ export function ParamPanel({
   onNoteCommit,
   runState,
   runFinished,
+  variables,
+  onEditVariables,
   onDuplicate,
   onDelete,
   onRename,
@@ -1253,14 +1270,27 @@ export function ParamPanel({
       ),
     [instance?.params],
   );
-  const contractQueries = useStepContracts(
-    upstreamSteps.map((step) => ({
+  /* P2d: a trigger's own contract, asked for alongside the upstream set.
+     A trigger has no upstream — which is why its fields had no source in the
+     picker at all — and its own contract describes the payload `$json` reads,
+     built from the very `pinned_data` `TestDataCard` supplies. Appended rather
+     than fetched separately so it shares the one `useStepContracts` call and
+     the same laziness: nothing is requested until the author reaches for data. */
+  const wantsPayload = manifest?.kind === 'trigger';
+  const contractQueries = useStepContracts([
+    ...upstreamSteps.map((step) => ({
       flowId,
       nodeId: step.id,
       runId,
       enabled: wantsContracts || needsValidation,
     })),
-  );
+    {
+      flowId,
+      nodeId: instance?.id,
+      runId,
+      enabled: wantsPayload && (wantsContracts || needsValidation),
+    },
+  ]);
   const contracts = useMemo(() => {
     const byNode: Record<string, StepContract | undefined> = {};
     upstreamSteps.forEach((step, index) => {
@@ -1268,6 +1298,13 @@ export function ParamPanel({
     });
     return byNode;
   }, [upstreamSteps, contractQueries]);
+  /** The trigger's payload contract — the last query, and only when this step
+   *  is one. Not "the first step": a non-trigger with nothing upstream is still
+   *  not what starts the flow, and reads its input through `$node("upstream")`
+   *  like any other step, which the step groups already offer. */
+  const payloadContract = wantsPayload
+    ? contractQueries[upstreamSteps.length]?.data
+    : undefined;
   const contractsLoading = contractQueries.some((query) => query.isFetching);
 
   /* C8/D1/D5 — **the tab bar is gone.** Configure / Test / Advanced were three
@@ -1554,6 +1591,9 @@ export function ParamPanel({
                   upstreamNames={upstreamNames}
                   contracts={contracts}
                   contractsLoading={contractsLoading}
+                  variables={variables}
+                  onEditVariables={onEditVariables}
+                  payload={payloadContract}
                   onWantContracts={() => setWantsContracts(true)}
                 />
               </div>
@@ -1570,6 +1610,9 @@ export function ParamPanel({
                 pinnedData={pinnedData}
                 contracts={contracts}
                 contractsLoading={contractsLoading}
+                variables={variables}
+                onEditVariables={onEditVariables}
+                payload={payloadContract}
                 onWantContracts={() => setWantsContracts(true)}
                 codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
                 codeOnRun={isCodeNode ? codeRun.run : undefined}

@@ -15,7 +15,13 @@
  */
 
 import type { ContractField, StepContract } from '../lib/flows';
-import type { Segment } from './expression-pills';
+import {
+  makeJsonRef,
+  makePathRef,
+  makeVarsRef,
+  type Segment,
+} from './expression-pills';
+import type { VariableSpec } from './types';
 
 /**
  * **Where a reference's data comes from** — the one vocabulary the picker, the
@@ -57,31 +63,68 @@ export interface RefInfo {
   path: string;
 }
 
+/**
+ * What a reference resolves to, given where it points and the path within it.
+ *
+ * "The path within it" is source-shaped too: a subscript chain for a step or
+ * the trigger's payload (`["customer"]["name"]`), and for `vars` the variable's
+ * **name**, because a variable is whole — there is no path into one that this
+ * layer knows anything about.
+ */
 export type RefLookup = (source: RefSource, expression: string) => RefInfo | undefined;
 
-/** Flatten the contracts into `nodeId → expression → field`, once. */
-export function fieldLookup(contracts: Record<string, StepContract | undefined>): RefLookup {
+/** The non-contract sources `fieldLookup` can also answer for (P2c/P2d). */
+export interface LookupExtras {
+  /** The flow's declared variables, from the draft (D1(a) — client-side, no
+   *  endpoint; `step_contract.py` stays about step outputs). */
+  variables?: readonly VariableSpec[];
+  /** The trigger's own payload contract, for a trigger field reading `$json`. */
+  payload?: StepContract;
+}
+
+/** One contract's fields, nested rows included, keyed by the subscript chain
+ *  a pill carries. */
+function flatten(contract: StepContract): Map<string, ContractField> {
+  const fields = new Map<string, ContractField>();
+  const walk = (rows: ContractField[]) => {
+    for (const row of rows) {
+      fields.set(row.expression, row);
+      walk(row.children);
+    }
+  };
+  walk(contract.fields);
+  return fields;
+}
+
+/** Flatten the contracts into `nodeId → expression → field`, once — plus the
+ *  two non-contract sources, which are answered from the draft rather than
+ *  from a fetched contract. */
+export function fieldLookup(
+  contracts: Record<string, StepContract | undefined>,
+  extras: LookupExtras = {},
+): RefLookup {
   const index = new Map<string, Map<string, ContractField>>();
   for (const [nodeId, contract] of Object.entries(contracts)) {
     if (!contract) continue;
-    const fields = new Map<string, ContractField>();
-    const walk = (rows: ContractField[]) => {
-      for (const row of rows) {
-        fields.set(row.expression, row);
-        walk(row.children);
-      }
-    };
-    walk(contract.fields);
-    index.set(nodeId, fields);
+    index.set(nodeId, flatten(contract));
   }
+  const declared = new Map((extras.variables ?? []).map((spec) => [spec.name, spec]));
+  const payload = extras.payload ? flatten(extras.payload) : undefined;
   return (source, expression) => {
-    // Contracts describe step outputs and only those (`step_contract.py` stays
-    // about steps — D1(a)). A non-step source says nothing here rather than
-    // guessing, which is the same answer as an unknown step and the same
-    // warn-don't-block rule this file's header states.
-    if (source.kind !== 'step') return undefined;
-    const fields = index.get(source.nodeId);
-    if (!fields) return undefined; // nothing known about this step — say nothing
+    if (source.kind === 'vars') {
+      // Declared variables are the whole vocabulary — a flow cannot write one
+      // it did not declare (D-V7 refuses that at save), so an undeclared *read*
+      // is genuinely a typo and worth the warning. Still a warning and not a
+      // block: this file's header rule holds, and a lint that stopped a save
+      // would make a flow unsaveable mid-edit.
+      if (declared.size === 0) return undefined; // no declarations loaded — say nothing
+      const spec = declared.get(expression);
+      return spec
+        ? { known: true, type: spec.type, path: spec.name }
+        : { known: false, path: expression };
+    }
+    const fields = source.kind === 'trigger-payload' ? payload : index.get(source.nodeId);
+    if (!fields) return undefined; // nothing known about this source — say nothing
     const field = fields.get(expression);
     if (field) return { known: true, type: field.type, path: field.path };
     return { known: false, path: expression };
@@ -126,4 +169,34 @@ export function mismatchHint(
   const arms = info.type.split('|').map((name) => name.trim());
   if (arms.some((arm) => accepts.has(arm))) return null;
   return `${ref.field} is ${info.type}, and this field takes a ${paramType}.`;
+}
+
+/**
+ * The written form of a picked source — the one place a `RefSource` becomes an
+ * actual `{{ … }}` reference (P2c/P2d).
+ *
+ * Shared because there were two insert paths (`PillInput`'s handle and
+ * `ExpressionModeField`'s textarea) each building the reference themselves, so
+ * a source with no form had to be refused twice and would have to be taught
+ * twice. Now the mapping is stated once.
+ *
+ * **The switch is exhaustive on purpose, and that is not the closing-over
+ * §5.5 warns against.** Adding a member to `RefSource` should fail to compile
+ * *here* — a source the picker can offer but nothing can write is a row that
+ * does nothing when tapped, which is worse than a build error. Every other
+ * consumer treats an unrecognized `kind` as "say nothing" and needs no change.
+ */
+export function segmentFor(
+  source: RefSource,
+  expression: string,
+): Exclude<Segment, { kind: 'text' }> {
+  switch (source.kind) {
+    case 'step':
+      return makePathRef(source.nodeId, expression);
+    case 'vars':
+      // A variable is named, not pathed — `expression` is its name.
+      return makeVarsRef(expression);
+    case 'trigger-payload':
+      return makeJsonRef(expression);
+  }
 }

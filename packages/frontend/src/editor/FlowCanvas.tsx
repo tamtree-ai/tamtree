@@ -204,6 +204,7 @@ import type {
   PinnedItem,
   TestDataSource,
   PortType,
+  VariableSpec,
 } from './types';
 import type { AgentFacet } from '../components/attachments/agent-anchors';
 import { listAgents } from '../lib/agents';
@@ -444,6 +445,10 @@ export interface EditorSidePanelProps {
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
   runPending?: boolean;
+  /** P2c: the draft's §6.7 variables, for the step panel's "This run" group,
+   *  and the way to Flow settings from its empty state. */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
   /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
   stepOrderIds?: string[];
   /** C8: select another step from the inspector's nav. */
@@ -948,6 +953,8 @@ export function EditorSidePanel({
   memberFocus,
   onRunFrom,
   runPending,
+  variables,
+  onEditVariables,
   stepOrderIds,
   onSelectStep,
   otherRunningStep,
@@ -1029,6 +1036,8 @@ export function EditorSidePanel({
       onSettingsChange={onSettingsChange}
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
+      variables={variables}
+      onEditVariables={onEditVariables}
       runState={selectedRunState}
       runFinished={selectedRunFinished}
       onDuplicate={onDuplicateNode}
@@ -1198,6 +1207,10 @@ export interface FlowCanvasProps {
   onLintChange?: (issues: FlowLintIssue[]) => void;
   /** Live test-run progress: drives the node rings + the output drawer. */
   run?: RunProgress | null;
+  /** P2c: the draft's §6.7 variables, for the step panel's "This run" group,
+   *  and the way to Flow settings from its empty state. */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
   /** Partial execution (P3.4): start a test run from the given step. */
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
@@ -1249,6 +1262,8 @@ function FlowCanvasInner({
   onDefinitionChange,
   onLintChange,
   run,
+  variables,
+  onEditVariables,
   onRunFrom,
   runPending,
   onStopAndRun,
@@ -4910,6 +4925,8 @@ function FlowCanvasInner({
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         runPending={runPending}
+        variables={variables}
+        onEditVariables={onEditVariables}
         stepOrderIds={stepOrderIds}
         onSelectStep={selectNodeById}
         otherRunningStep={otherRunningStep}

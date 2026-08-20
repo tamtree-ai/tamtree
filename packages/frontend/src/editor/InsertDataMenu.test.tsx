@@ -333,3 +333,84 @@ describe('the tablet frame (T3.11)', () => {
     expect(screen.getByText('email')).toBeInTheDocument();
   });
 });
+
+/* P2c/P2d — the two sources this menu never had. Before them, a trigger's
+   fields opened a picker that said "connect a step before this one", which on a
+   trigger is advice nobody can take. */
+describe('the sources that are not steps', () => {
+  const PAYLOAD = contract({
+    fields: [field({ name: 'email_body', sample: 'Hi there' })],
+  });
+  const VARIABLES = [
+    { name: 'retries', type: 'number' as const, default: 3, description: 'How many attempts' },
+    { name: 'label', type: 'string' as const, default: 'draft' },
+    { name: 'unset', type: 'boolean' as const },
+  ];
+
+  async function openMenu(props: Partial<Parameters<typeof InsertDataMenu>[0]>) {
+    const onPick = vi.fn();
+    render(<InsertDataMenu steps={[]} contracts={{}} onPick={onPick} {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
+    return onPick;
+  }
+
+  it('offers each declared variable with its type and starting value', async () => {
+    await openMenu({ variables: VARIABLES });
+    expect(await screen.findByText('This run')).toBeInTheDocument();
+    expect(screen.getByText('retries')).toBeInTheDocument();
+    expect(screen.getByText('How many attempts')).toBeInTheDocument();
+    // The starting value sits in the sample's slot, because that is what it is.
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getByText('"draft"')).toBeInTheDocument();
+  });
+
+  it('inserts a vars source, not a step', async () => {
+    const onPick = await openMenu({ variables: VARIABLES });
+    fireEvent.click(await screen.findByText('retries'));
+    expect(onPick).toHaveBeenCalledWith({ kind: 'vars' }, 'retries');
+  });
+
+  /* The whole feature is discoverability, so the group that teaches variables
+     exist must not vanish for the flows that have none — which is every flow
+     before someone declares one. */
+  it('shows the empty state rather than hiding the group', async () => {
+    await openMenu({ variables: [] });
+    expect(await screen.findByText('This run')).toBeInTheDocument();
+    expect(screen.getByText(/this flow has no variables/i)).toBeInTheDocument();
+  });
+
+  it('offers Flow settings from the empty state', async () => {
+    const onEditVariables = vi.fn();
+    render(
+      <InsertDataMenu steps={[]} contracts={{}} variables={[]} onPick={vi.fn()} onEditVariables={onEditVariables} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /add one in flow settings/i }));
+    expect(onEditVariables).toHaveBeenCalledTimes(1);
+  });
+
+  it('says nothing about variables when the caller has no draft', async () => {
+    await openMenu({});
+    expect(screen.queryByText('This run')).not.toBeInTheDocument();
+  });
+
+  it('offers the trigger’s payload, and picks it as its own source', async () => {
+    const onPick = await openMenu({ payload: PAYLOAD });
+    expect(await screen.findByText('This trigger')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('email_body'));
+    expect(onPick).toHaveBeenCalledWith({ kind: 'trigger-payload' }, '["email_body"]');
+  });
+
+  /* The old copy was "connect a step before this one to insert its data",
+     printed on a trigger, where there is no step to connect. */
+  it('stops telling a trigger to connect an upstream step', async () => {
+    await openMenu({ payload: PAYLOAD, variables: [] });
+    expect(await screen.findByText('This trigger')).toBeInTheDocument();
+    expect(screen.queryByText(/connect a step before this one/i)).not.toBeInTheDocument();
+  });
+
+  it('still says so when there genuinely is nothing', async () => {
+    await openMenu({});
+    expect(await screen.findByText(/connect a step before this one/i)).toBeInTheDocument();
+  });
+});

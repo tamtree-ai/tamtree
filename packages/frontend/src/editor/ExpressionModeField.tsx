@@ -19,10 +19,17 @@ import { Textarea } from '../components/ui';
 import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { toText } from './controls';
-import { makePathRef, parseSegments } from './expression-pills';
+import { parseSegments } from './expression-pills';
 import { InsertDataMenu, type UpstreamRef } from './InsertDataMenu';
+import type { VariableSpec } from './types';
 import { PillInput, type PillInputHandle } from './PillInput';
-import { fieldLookup, mismatchHint, type RefLookup, type RefSource } from './pill-types';
+import {
+  fieldLookup,
+  mismatchHint,
+  segmentFor,
+  type RefLookup,
+  type RefSource,
+} from './pill-types';
 import { useInsertTargetClaim } from './steppanel/insert-target';
 
 interface ExpressionModeFieldProps {
@@ -44,6 +51,15 @@ interface ExpressionModeFieldProps {
   /** T3.8: resolved contracts by node id (the panel fetches them once). */
   contracts?: Record<string, StepContract | undefined>;
   contractsLoading?: boolean;
+  /** P2c: the flow's §6.7 variables, from the draft. Undefined for a caller
+   *  with no draft in hand (tests, the crew inspector) — which is not the same
+   *  as `[]`, and the menu renders the two differently. */
+  variables?: readonly VariableSpec[];
+  /** P2c: open Flow settings from the menu's empty state. */
+  onEditVariables?: () => void;
+  /** P2d: this step's own payload contract, offered when the step is a trigger
+   *  and its fields are what `$json` reads. */
+  payload?: StepContract;
   onWantContracts?: () => void;
   /** Shorter box for inline contexts (Key/Value rows). Default keeps the
    *  agent-prompt height. */
@@ -70,6 +86,9 @@ export function ExpressionModeField({
   upstreamNames,
   contracts = {},
   contractsLoading = false,
+  variables,
+  onEditVariables,
+  payload,
   onWantContracts,
   compact = false,
   toolbarPlacement = 'bottom',
@@ -80,7 +99,10 @@ export function ExpressionModeField({
   const firstRender = useRef(true);
   const [focused, setFocused] = useState(false);
   const text = toText(value);
-  const lookup: RefLookup = useMemo(() => fieldLookup(contracts), [contracts]);
+  const lookup: RefLookup = useMemo(
+    () => fieldLookup(contracts, { variables, payload }),
+    [contracts, variables, payload],
+  );
   const hint = useMemo(
     () => mismatchHint(parseSegments(text), lookup, paramType, nodeNames),
     [text, lookup, paramType, nodeNames],
@@ -111,13 +133,8 @@ export function ExpressionModeField({
       pillRef.current?.insertRef(source, expression);
       return;
     }
-    // Same rule the pill path states: only a step has a written form today,
-    // and writing a non-step source as `$node("…")` would be a malformed
-    // reference rather than an unsupported one. P2c gives the other two
-    // theirs.
-    if (source.kind !== 'step') return;
     const el = textareaRef.current;
-    const raw = makePathRef(source.nodeId, expression).raw;
+    const raw = segmentFor(source, expression).raw;
     if (!el) {
       onChange(text + raw);
       return;
@@ -149,6 +166,9 @@ export function ExpressionModeField({
           upstreamSteps={upstreamSteps}
           contracts={contracts}
           contractsLoading={contractsLoading}
+          variables={variables}
+          onEditVariables={onEditVariables}
+          payload={payload}
           onWantContracts={onWantContracts}
           onPick={insertRef}
           iconOnly
@@ -170,6 +190,9 @@ export function ExpressionModeField({
           upstreamSteps={upstreamSteps}
           contracts={contracts}
           contractsLoading={contractsLoading}
+          variables={variables}
+          onEditVariables={onEditVariables}
+          payload={payload}
           onWantContracts={onWantContracts}
           onPick={insertRef}
         />
@@ -251,6 +274,9 @@ function ToolbarButtons({
   upstreamSteps,
   contracts,
   contractsLoading,
+  variables,
+  onEditVariables,
+  payload,
   onWantContracts,
   onPick,
   iconOnly = false,
@@ -260,6 +286,9 @@ function ToolbarButtons({
   upstreamSteps: UpstreamRef[];
   contracts: Record<string, StepContract | undefined>;
   contractsLoading: boolean;
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
+  payload?: StepContract;
   onWantContracts?: () => void;
   onPick: (source: RefSource, expression: string) => void;
   iconOnly?: boolean;
@@ -280,10 +309,17 @@ function ToolbarButtons({
       >
         ƒx
       </button>
-      {upstreamSteps.length > 0 || !iconOnly ? (
+      {/* P2c/P2d: `upstreamSteps.length > 0` used to be the whole test, and on a
+          trigger it is always false — which is exactly where the two new
+          sources live. The menu is worth showing when *any* source has
+          something to offer. */}
+      {upstreamSteps.length > 0 || variables !== undefined || payload || !iconOnly ? (
         <InsertDataMenu
           steps={upstreamSteps}
           contracts={contracts}
+          variables={variables}
+          onEditVariables={onEditVariables}
+          payload={payload}
           loading={contractsLoading}
           onOpen={onWantContracts}
           onPick={onPick}

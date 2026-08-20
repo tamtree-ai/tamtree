@@ -35,6 +35,7 @@ import { CountChip, Input, Label, Menu, MenuCheckboxItem, MenuContent, MenuItem,
 import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { ExpressionModeField } from './ExpressionModeField';
+import type { VariableSpec } from './types';
 import type { UpstreamRef } from './InsertDataMenu';
 import { SCHEMA_GHOST_INPUT_CLASS } from './schema-types';
 import {
@@ -73,6 +74,12 @@ export interface KeyValueEditorProps {
   upstreamNames: string[];
   contracts?: Record<string, StepContract | undefined>;
   contractsLoading?: boolean;
+  /** P2c/P2d: the two non-step sources. Passed straight through — this editor
+   *  is the Code node's Input Data rows, which is the reported case for
+   *  "$vars is not offered anywhere". */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
+  payload?: StepContract;
   onWantContracts?: () => void;
 }
 
@@ -90,6 +97,9 @@ export function KeyValueEditor({
   upstreamNames,
   contracts,
   contractsLoading,
+  variables,
+  onEditVariables,
+  payload,
   onWantContracts,
 }: KeyValueEditorProps) {
   const editable = isKvEditable(value, shape);
@@ -207,6 +217,9 @@ export function KeyValueEditor({
                     upstreamNames={upstreamNames}
                     contracts={contracts}
                     contractsLoading={contractsLoading}
+                    variables={variables}
+                    onEditVariables={onEditVariables}
+                    payload={payload}
                     onWantContracts={onWantContracts}
                   />
                 ))}
@@ -263,6 +276,9 @@ function PairRow({
   upstreamNames,
   contracts,
   contractsLoading,
+  variables,
+  onEditVariables,
+  payload,
   onWantContracts,
 }: {
   row: KvRow;
@@ -282,6 +298,12 @@ function PairRow({
   upstreamNames: string[];
   contracts?: Record<string, StepContract | undefined>;
   contractsLoading?: boolean;
+  /** P2c/P2d: the two non-step sources. Passed straight through — this editor
+   *  is the Code node's Input Data rows, which is the reported case for
+   *  "$vars is not offered anywhere". */
+  variables?: readonly VariableSpec[];
+  onEditVariables?: () => void;
+  payload?: StepContract;
   onWantContracts?: () => void;
 }) {
   // ƒx (raw-expression) mode, transient and per row — never persisted, exactly
@@ -359,6 +381,9 @@ function PairRow({
           upstreamNames={upstreamNames}
           contracts={contracts}
           contractsLoading={contractsLoading}
+          variables={variables}
+          onEditVariables={onEditVariables}
+          payload={payload}
           onWantContracts={onWantContracts}
         />
       )}

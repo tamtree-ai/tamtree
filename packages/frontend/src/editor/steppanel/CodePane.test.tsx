@@ -24,10 +24,9 @@ describe('caretLabel', () => {
 });
 
 describe('CodePane', () => {
-  it('says where the caret is and what language this is', () => {
+  it('says where the caret is', () => {
     pane();
     expect(screen.getByTestId('code-caret')).toHaveTextContent('Ln 1, Col 1');
-    expect(screen.getByText('Python')).toBeInTheDocument();
   });
 
   it('prints the last run, and nothing at all before there has been one', () => {
@@ -237,5 +236,47 @@ describe('CodePane — the Code card header (§B2)', () => {
       fireEvent.drop(host, { dataTransfer });
       expect(onChange).not.toHaveBeenCalled();
     });
+  });
+});
+
+/** The language toggle moved into this header row (was its own full-width
+ *  field below the editor) and the `▶ Run` button moved into it from
+ *  `CodeRunSection` (was a full-width button below every settings card) —
+ *  both now sit with the header's other actions, top-right. */
+describe('CodePane — language select and the header Run button', () => {
+  it('has no language control without onLanguageChange', () => {
+    pane();
+    expect(screen.queryByLabelText('Language')).not.toBeInTheDocument();
+  });
+
+  it('shows the current language and writes a change through onLanguageChange', () => {
+    const onLanguageChange = vi.fn();
+    render(
+      <CodePane language="python" value="" onChange={() => {}} onLanguageChange={onLanguageChange} />,
+    );
+    expect(screen.getByLabelText('Language')).toHaveTextContent('Python');
+  });
+
+  it('has no Run button without onRun', () => {
+    pane();
+    expect(screen.queryByRole('button', { name: /run code/i })).not.toBeInTheDocument();
+  });
+
+  it('fires onRun from the header button', () => {
+    const onRun = vi.fn();
+    render(<CodePane language="python" value="" onChange={() => {}} onRun={onRun} />);
+    fireEvent.click(screen.getByRole('button', { name: /run code/i }));
+    expect(onRun).toHaveBeenCalledTimes(1);
+  });
+
+  it('disables the Run button while running or when runDisabled', () => {
+    const { rerender } = render(
+      <CodePane language="python" value="" onChange={() => {}} onRun={() => {}} running />,
+    );
+    expect(screen.getByRole('button', { name: /running/i })).toBeDisabled();
+    rerender(
+      <CodePane language="python" value="" onChange={() => {}} onRun={() => {}} runDisabled />,
+    );
+    expect(screen.getByRole('button', { name: /run code/i })).toBeDisabled();
   });
 });

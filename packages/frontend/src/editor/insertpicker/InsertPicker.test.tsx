@@ -133,6 +133,11 @@ describe('InsertPicker — search across steps', () => {
           name: 'trigger',
           fields: Array.from({ length: 8 }, (_, i) => field({ id: `f${i}` })),
         }),
+        // A second, small step so `trigger` collapses on its own field
+        // count — with only one step in the catalogue, the "never opens
+        // fully shut" fallback (its own describe block below) would open
+        // `trigger` anyway, which is not what this test is pinning.
+        step({ id: 'small', name: 'small', fields: [field({ id: 'z' })] }),
       ],
     };
     open(BIG);
@@ -222,24 +227,68 @@ describe('InsertPicker — auto-collapse', () => {
     expect(screen.queryByText('b0')).not.toBeInTheDocument();
   });
 
-  it('the honest count still lets a reader expand it by hand', () => {
-    const CATALOG: Catalog = {
-      steps: [
-        step({ id: 'big', name: 'big', fields: Array.from({ length: 6 }, (_, i) => field({ id: `b${i}` })) }),
-      ],
-    };
-    open(CATALOG);
-    expect(screen.queryByText('b0')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /big/ }));
-    expect(screen.getByText('b0')).toBeInTheDocument();
-  });
-
   it('the mock’s own default is overridable via autoCollapseOver', () => {
     const CATALOG: Catalog = {
-      steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'a' }), field({ id: 'b' })] })],
+      steps: [
+        step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'a' }), field({ id: 'b' })] }),
+        // A second step that qualifies under the lowered threshold, so the
+        // "never opens fully shut" fallback has nothing to do here — this
+        // test is pinning the threshold override, not the fallback.
+        step({ id: 'small', name: 'small', fields: [field({ id: 'z' })] }),
+      ],
     };
     open(CATALOG, { autoCollapseOver: 1 });
     expect(screen.queryByText('a')).not.toBeInTheDocument();
+  });
+
+  /* A picker that opens fully shut reads as empty rather than organized —
+   * real API responses routinely carry more than `autoCollapseOver` fields
+   * on every step, and a reader should never have to click just to find out
+   * the picker has anything in it at all. */
+  describe('never opens fully shut', () => {
+    it('opens the sole step anyway when it alone is over the threshold', () => {
+      const CATALOG: Catalog = {
+        steps: [
+          step({ id: 'big', name: 'big', fields: Array.from({ length: 6 }, (_, i) => field({ id: `b${i}` })) }),
+        ],
+      };
+      open(CATALOG);
+      expect(screen.getByText('b0')).toBeInTheDocument();
+    });
+
+    it('opens the first step when every step is over the threshold, and a reader can still expand another by hand', () => {
+      const CATALOG: Catalog = {
+        steps: [
+          step({ id: 'first', name: 'first', fields: Array.from({ length: 6 }, (_, i) => field({ id: `f${i}` })) }),
+          step({ id: 'second', name: 'second', fields: Array.from({ length: 6 }, (_, i) => field({ id: `g${i}` })) }),
+        ],
+      };
+      open(CATALOG);
+      expect(screen.getByText('f0')).toBeInTheDocument();
+      expect(screen.queryByText('g0')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /second/ }));
+      expect(screen.getByText('g0')).toBeInTheDocument();
+      // The fallback-opened step can still be shut by hand — it is today's
+      // ordinary manual-toggle state, not a floor nothing can go below.
+      fireEvent.click(screen.getByRole('button', { name: /first/ }));
+      expect(screen.queryByText('f0')).not.toBeInTheDocument();
+    });
+
+    it('does not force anything open once a step already qualifies by field count', () => {
+      // Covered by the auto-collapse describe's own first test too, but
+      // pinned here against the fallback specifically: `small` already
+      // satisfies `anyAutoExpanded`, so `big` gets no special treatment for
+      // merely being first.
+      const CATALOG: Catalog = {
+        steps: [
+          step({ id: 'big', name: 'big', fields: Array.from({ length: 6 }, (_, i) => field({ id: `b${i}` })) }),
+          step({ id: 'small', name: 'small', fields: [field({ id: 'a' })] }),
+        ],
+      };
+      open(CATALOG);
+      expect(screen.queryByText('b0')).not.toBeInTheDocument();
+      expect(screen.getByText('a')).toBeInTheDocument();
+    });
   });
 });
 

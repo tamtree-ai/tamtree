@@ -135,8 +135,21 @@ interface FieldControlProps {
   /** CN1: language for a `code` param, read from the node's sibling `language`
    *  value (defaults to python). Only the Code node threads this. */
   codeLanguage?: CodeLanguage;
-  /** CN3: `Cmd/Ctrl-Enter` inside the editor runs the code (T1.5). */
+  /** Design spec §B2: the Code card header's own language toggle. Only the
+   *  Code node threads this — every other field type's onChange stays
+   *  scoped to its own field name, and this one deliberately writes to
+   *  `language` from inside the `code` field's own render branch. */
+  codeOnLanguageChange?: (language: CodeLanguage) => void;
+  /** CN3: `Cmd/Ctrl-Enter` inside the editor runs the code (T1.5), and the
+   *  Code card header's own `▶ Run` button (moved up from `CodeRunSection`,
+   *  which used to draw it below every settings card). */
   codeOnRun?: () => void;
+  /** Button state for `codeOnRun`'s trigger in the header. */
+  codeRunning?: boolean;
+  codeRunDisabled?: boolean;
+  /** So a Fix-with-AI apply can move focus to the run button (CP-C4 decision
+   *  3) — now `CodePane`'s own, not `CodeRunSection`'s. */
+  codeRunButtonRef?: React.Ref<HTMLButtonElement>;
   /** CN7: opens the "Generate with AI" prompt bar (T4.2). */
   codeOnGenerate?: () => void;
   /** C3: the last run of this code, for the editor's status bar. */
@@ -277,6 +290,9 @@ function FieldControl(props: FieldControlProps) {
           value={toText(value)}
           onChange={onChange}
           onRun={props.codeOnRun}
+          running={props.codeRunning}
+          runDisabled={props.codeRunDisabled}
+          runButtonRef={props.codeRunButtonRef}
           lastRun={props.codeLastRun}
           onOpenWorkspace={props.codeOnOpenWorkspace}
           // B3: what the sandbox can see, for the argument chips and the `@`
@@ -294,6 +310,7 @@ function FieldControl(props: FieldControlProps) {
           required={field.required}
           onGenerate={props.codeOnGenerate}
           onSelectStep={props.codeOnSelectStep}
+          onLanguageChange={props.codeOnLanguageChange}
         />
       );
 
@@ -1602,6 +1619,12 @@ export function ParamPanel({
                 value={values.asset_id ?? ''}
                 onChange={onChange}
               />
+            ) : isCodeNode && field.name === 'language' ? (
+              // Design spec §B2: rendered inline in the Code card's own
+              // header (`CodePane`'s `onLanguageChange`), not as an ordinary
+              // field below the editor — see `CodePane`'s own comment on why
+              // that used to be a second row wearing the header's clothes.
+              null
             ) : isCodeNode && field.name === 'network_hosts' ? null : isCodeNode && // rendered inside the network section
               field.name === 'network' ? (
               <NetworkControl
@@ -1697,6 +1720,9 @@ export function ParamPanel({
                 onWantContracts={() => setWantsContracts(true)}
                 codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
                 codeOnRun={isCodeNode ? codeRun.run : undefined}
+                codeRunning={isCodeNode ? codeRun.running : undefined}
+                codeRunDisabled={isCodeNode ? codeRun.disabled : undefined}
+                codeRunButtonRef={isCodeNode ? runButtonRef : undefined}
                 codeOnGenerate={
                   isCodeNode && !codeGen.disabled ? () => codeGen.start('write') : undefined
                 }
@@ -1708,6 +1734,7 @@ export function ParamPanel({
                 overlayHost={overlayHost}
                 codeOnInsertDockOpenChange={isCodeNode ? onInsertDockOpenChange : undefined}
                 codeOnSelectStep={isCodeNode ? onSelectStep : undefined}
+                codeOnLanguageChange={isCodeNode ? (lang) => onChange('language', lang) : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -1977,7 +2004,6 @@ export function ParamPanel({
           {isCodeNode && (
             <CodeRunSection
               {...codeRun}
-              runButtonRef={runButtonRef}
               onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
               onAdoptShape={(schema) => onChange('output_schema', schema)}
               schemaInfer={readOnly ? undefined : schemaInfer}

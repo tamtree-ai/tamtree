@@ -115,6 +115,12 @@ interface CodeEditorProps {
    *  selection, a file) are left alone for CodeMirror's own default handling
    *  and never reach here. */
   onFieldDrop?: (args: { key: string; pos: number }) => void;
+  /** Whether the editor draws its own border and rounded corners. **Default
+   *  true.** `CodePane` passes `false` — its own `StepCard` already frames
+   *  the Code card as one continuous box, and the editor drawing a second,
+   *  nested border inside it is the "boxes inside boxes" mismatch the design
+   *  doesn't have. `CodeWorkspace` (no outer card) keeps the default. */
+  bordered?: boolean;
   /** B2: filled with the imperative handle on mount and nulled on unmount, so
    *  the Code card's picker can write at the caret.
    *
@@ -171,14 +177,24 @@ const highlightStyle = HighlightStyle.define([
   { tag: [t.invalid], color: 'var(--danger-ink)' },
 ]);
 
-/** Editor chrome bound to tamtree tokens (surface / ink / brand / hairline). */
-const theme = EditorView.theme({
+/** Editor chrome bound to tamtree tokens (surface / ink / brand / hairline).
+ *
+ *  `bordered` is a function argument, not a compartment: no caller flips it
+ *  at runtime today, so it is read once at mount rather than threaded
+ *  through a reconfigure like `wrap`/`language` are. **Off** for `CodePane`
+ *  — its own `StepCard` already draws the frame the mock's Code card is one
+ *  continuous box, and the editor drawing a *second*, nested border/radius
+ *  inside that frame is exactly the "boxes inside boxes" the design does not
+ *  have. **On** (the default) for `CodeWorkspace` and any bare caller, which
+ *  have no outer card of their own to lean on. */
+function buildTheme(bordered: boolean) {
+  return EditorView.theme({
   '&': {
     fontSize: '12.5px',
     backgroundColor: 'var(--surface)',
     color: 'var(--ink)',
-    borderRadius: '8px',
-    border: '1px solid var(--line-2)',
+    borderRadius: bordered ? '8px' : '0px',
+    border: bordered ? '1px solid var(--line-2)' : 'none',
     // C3: the editor fills whatever the host is sized to, and the scroller
     // scrolls inside it. It used to cap itself at 340px of scroller no matter
     // what surrounded it, which is why the editor could not be dragged taller
@@ -255,7 +271,8 @@ const theme = EditorView.theme({
     color: 'var(--ink-3)',
     borderBottom: '1px solid var(--line)',
   },
-});
+  });
+}
 
 export function CodeEditor({
   language,
@@ -272,6 +289,7 @@ export function CodeEditor({
   chipContext,
   onReferences,
   onFieldDrop,
+  bordered = true,
   handleRef,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -341,7 +359,7 @@ export function CodeEditor({
           EditorView.editable.of(!readOnly),
         ]),
         syntaxHighlighting(highlightStyle),
-        theme,
+        buildTheme(bordered),
         placeholder ? placeholderExt(placeholder) : [],
         runKeymap,
         keymap.of([...standardKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),

@@ -15,12 +15,10 @@
  * a reader has to be told rather than left to infer (P1).
  */
 
-import { Play } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { runCode, type CodeInputRow, type CodeTestResult } from '../lib/code';
 import { inferOutputSchema, type SchemaInferResult } from '../lib/codegen';
-import { Button } from '../components/ui';
 import { schemaFromItems } from './schema-rows';
 import { cn } from '../lib/utils';
 
@@ -225,18 +223,13 @@ function TabButton({
 }
 
 export function CodeRunSection({
-  run,
   running,
   result,
-  disabled,
   onFixWithAi,
-  runButtonRef,
   onAdoptShape,
   schemaInfer,
 }: CodeRunState & {
   onFixWithAi?: () => void;
-  /** So a Fix-with-AI apply can move focus here (CP-C4 decision 3). */
-  runButtonRef?: React.Ref<HTMLButtonElement>;
   /** T3.10: write this run's shape into the step's output contract. */
   onAdoptShape?: (schema: unknown) => void;
   /** T3.10's AI fallback, for a step with no run to adopt a shape from. */
@@ -266,42 +259,13 @@ export function CodeRunSection({
   return (
     <section ref={strip} className="flex flex-col gap-2">
       <hr className="border-line" />
-      <div className="flex flex-col items-start gap-2">
-        {/* Design spec §B6: the one primary action here, full width and 44px
-         *  on a coarse pointer — `run` rather than `primary` because that
-         *  outlined brand-ink style is already this product's own "run"
-         *  affordance everywhere else (the header, the footer's "Run from
-         *  here").
-         *
-         *  **Label stays "Run code", not the mock's "Run this step".** T1.5's
-         *  own comment (`CodeWorkspace.tsx`, its Run button) settled this: this
-         *  button and the workspace's are the *same* `codeRun.run` — the
-         *  sandbox probe — and "Run from here" in the sticky footer is a real
-         *  partial run through the engine, with its own run id and drawer.
-         *  Renaming this one to "Run this step" would put two names on one
-         *  action while leaving the workspace's button on the old one, which
-         *  is the exact two-names problem that comment exists to prevent — and
-         *  "step" would additionally collide with the real, different act the
-         *  footer already owns that word for. */}
-        <Button
-          ref={runButtonRef}
-          variant="run"
-          fullWidth
-          icon={<Play className="size-3.5" aria-hidden />}
-          onClick={() => {
-            setPicked(null);
-            run();
-          }}
-          disabled={running || disabled}
-          title={disabled ? 'Save this workflow first' : 'Run this step’s code (Cmd/Ctrl-Enter)'}
-          className="pointer-coarse:h-11"
-        >
-          {running ? 'Running…' : 'Run code'}
-        </Button>
-        {result && !running && (
-          <span className="text-sm text-ink-3">Finished in {result.duration_ms} ms</span>
-        )}
-      </div>
+      {/* The `▶ Run code` trigger itself moved to the Code card's own header
+       *  (`CodePane`, top-right) — this section is the results, not the
+       *  button, so the one line worth keeping here is when the last run
+       *  finished. */}
+      {result && !running && (
+        <p className="text-sm text-ink-3">Finished in {result.duration_ms} ms</p>
+      )}
 
       {!result && !running && (
         <p className="text-sm text-ink-3">Run your code to see its output here.</p>

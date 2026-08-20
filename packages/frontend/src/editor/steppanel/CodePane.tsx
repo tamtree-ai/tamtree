@@ -23,10 +23,18 @@
  * never reverts a canvas change.
  */
 
-import { Braces, Maximize2, WrapText } from 'lucide-react';
+import { Braces, Maximize2, Play, WrapText } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
-import { Label } from '../../components/ui';
+import {
+  Button,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui';
 import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
 import { resolveFieldDragKey, type Catalog } from '../insertpicker/catalog';
 import { codeInsertStrategy, commitField } from '../insertpicker/insert-strategy';
@@ -116,8 +124,21 @@ export interface CodePaneProps {
   language: CodeLanguage;
   value: string;
   onChange: (value: string) => void;
-  /** `Cmd/Ctrl-Enter` — the same run the button below the editor fires. */
+  /** `Cmd/Ctrl-Enter`, and the header's own `▶ Run` button — the same
+   *  sandbox probe (`CodeRunSection`'s old primary button, moved up here so
+   *  it sits with the card's other actions rather than below every settings
+   *  card). Omitted, no `▶ Run` button renders in the header at all. */
   onRun?: () => void;
+  /** Button state while `onRun`'s call is in flight — "Running…", disabled. */
+  running?: boolean;
+  /** Disables the header's `▶ Run` button (an unsaved flow has no run to
+   *  fire). Distinct from `readOnly`, which disables editing the code
+   *  itself. */
+  runDisabled?: boolean;
+  /** So a Fix-with-AI apply can move focus to the run button (CP-C4 decision
+   *  3) — this button, now that it lives here rather than in
+   *  `CodeRunSection`. */
+  runButtonRef?: React.Ref<HTMLButtonElement>;
   readOnly?: boolean;
   placeholder?: string;
   /** The last run of *this code*, in a few words. Rendered at the right of the
@@ -155,13 +176,20 @@ export interface CodePaneProps {
    *  `inspector-layout.ts`) when framing a selected step. */
   onInsertDockOpenChange?: (open: boolean) => void;
   /** The field's own label/required mark and its "Generate with AI" action —
-   *  design spec §B2's Code card header (`CODE` label, the language select
-   *  the caller already renders alongside this field, `✦ Generate`,
-   *  `{ } Insert data`). Rendered here, not by the caller, because the
-   *  picker's insert has to reach this pane's own editor ref. */
+   *  design spec §B2's Code card header (`CODE` label, the language select,
+   *  `✦ Generate`, `{ } Insert data`, all one row). Rendered here, not by the
+   *  caller, because the picker's insert has to reach this pane's own editor
+   *  ref, and because the header is one row: a language control drawn by the
+   *  caller as an ordinary field (its own label, full width, below the
+   *  editor) is a second row wearing the first row's clothes, not the same
+   *  control moved. */
   label?: string;
   required?: boolean;
   onGenerate?: () => void;
+  /** Design spec §B2: the compact language toggle in the card header.
+   *  Omitted, the header has no language control at all — a non-Code caller,
+   *  a test — rather than one that does nothing. */
+  onLanguageChange?: (language: CodeLanguage) => void;
   /** Design spec §B4: clicking a name on the `Uses` line selects that step on
    *  the canvas. Omitted, the names render as plain text — the same
    *  degrade `StepPanelNav`'s own `onSelectStep` takes. */
@@ -179,6 +207,9 @@ export function CodePane({
   value,
   onChange,
   onRun,
+  running,
+  runDisabled,
+  runButtonRef,
   readOnly,
   placeholder,
   lastRun,
@@ -193,6 +224,7 @@ export function CodePane({
   label,
   required,
   onGenerate,
+  onLanguageChange,
   onSelectStep,
 }: CodePaneProps) {
   const { height, resizing, startResize, reset } = useCodeHeight();
@@ -236,13 +268,41 @@ export function CodePane({
 
   return (
     <div className="flex flex-col gap-1.5">
-      {(label || onGenerate || catalog) && (
-        <div className="flex items-center justify-between gap-2">
+      {(label || onGenerate || catalog || onLanguageChange || onRun) && (
+        // `flex-wrap`: at the inspector's narrow end (360px) four controls —
+        // the label, the language toggle, Generate and Insert data — do not
+        // fit one row without clipping. The trailing `ml-auto` group (Generate
+        // + Insert data) is what wraps, staying right-aligned on its own line
+        // rather than the row simply running past the card's edge.
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+
           {label && (
             <Label>
               {label}
               {required && <span className="ml-0.5 text-danger-ink">*</span>}
             </Label>
+          )}
+          {/* Design spec §B2: the language toggle sits in this same header
+           *  row, right after the label — not as its own full-width field
+           *  below the editor, which is where it rendered before this and
+           *  read as an unrelated setting rather than what the editor above
+           *  it is written in. */}
+          {onLanguageChange && (
+            <Select
+              value={language}
+              onValueChange={(next) => onLanguageChange(next === 'javascript' ? 'javascript' : 'python')}
+            >
+              <SelectTrigger
+                aria-label="Language"
+                className="h-auto w-auto shrink-0 gap-1 rounded-sm border-line-2 px-2 py-1 text-xs font-semibold"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="python">Python</SelectItem>
+                <SelectItem value="javascript">JavaScript</SelectItem>
+              </SelectContent>
+            </Select>
           )}
           <span className="ml-auto flex shrink-0 items-center gap-1">
             {onGenerate && (
@@ -275,6 +335,19 @@ export function CodePane({
                 onDockOpenChange={onInsertDockOpenChange}
               />
             )}
+            {onRun && (
+              <Button
+                ref={runButtonRef}
+                variant="run"
+                size="sm"
+                icon={<Play className="size-3" aria-hidden />}
+                onClick={onRun}
+                disabled={running || runDisabled}
+                title={runDisabled ? 'Save this workflow first' : 'Run this step’s code (Cmd/Ctrl-Enter)'}
+              >
+                {running ? 'Running…' : 'Run code'}
+              </Button>
+            )}
           </span>
         </div>
       )}
@@ -294,6 +367,10 @@ export function CodePane({
           chipContext={chipContext}
           onReferences={setReferences}
           onFieldDrop={onFieldDrop}
+          // The mock's Code card is one continuous box — a hairline between
+          // its header/editor/status-bar rows, never a second border nested
+          // inside the card's own. `StepCard` already draws the outer frame.
+          bordered={false}
           handleRef={editor}
         />
       </div>
@@ -320,12 +397,15 @@ export function CodePane({
 
       {/* The status bar. Everything on it answers a question you have *while*
           looking at the editor, which is why it is under the editor and not in
-          the card header. */}
-      <div className="flex items-center gap-2 px-0.5 text-xs text-ink-3">
+          the card header. A hairline above it, matching the mock's own — the
+          editor itself draws no border (`bordered={false}` above), so this is
+          what still tells the reader "the editor ended, this is new". Language
+          doesn't repeat here: the header's own select (§B2) is now the one
+          place it's said. */}
+      <div className="flex items-center gap-2 border-t border-line px-0.5 pt-1.5 text-xs text-ink-3">
         <span className="shrink-0 font-mono tabular-nums" data-testid="code-caret">
           {caretLabel(caret)}
         </span>
-        <span className="shrink-0">{language === 'javascript' ? 'JavaScript' : 'Python'}</span>
         {/* Design spec §B4: what this step's code depends on, in the same
          *  breath as where the caret is — the answer today requires reading
          *  the code. Takes the flexible middle slot `lastRun` used to have

@@ -251,9 +251,6 @@ export function CodeWorkspace({
       )}
     >
       <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-sm font-[650] text-ink">
-          {stepName} — code
-        </span>
         <button
           type="button"
           onClick={codeRun.run}
@@ -273,6 +270,9 @@ export function CodeWorkspace({
               sandbox probe, one word for it; the real run keeps its own. */}
           {codeRun.running ? 'Running…' : 'Run code'}
         </button>
+        <span className="min-w-0 flex-1 truncate text-sm font-[650] text-ink">
+          {stepName} — code
+        </span>
         <button
           type="button"
           onClick={onClose}

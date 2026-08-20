@@ -397,9 +397,24 @@ function PickerBody({
     return catalog.steps.filter((step) => present.has(step.id) || (tab === 'all' && !searching));
   }, [catalog.steps, filteredRows, tab, searching]);
 
+  // A picker that opens with every group shut reads as empty, not organized
+  // — the failure mode is real once a step's fields outnumber
+  // `autoCollapseOver` for *every* step in the tab (a flow talking to real
+  // APIs, not the toy fixtures `autoCollapseOver` was sized against). When
+  // that happens, the first step opens anyway: one group visible is the
+  // floor, not just the common case the per-step field-count rule usually
+  // lands on by itself.
+  const anyAutoExpanded = useMemo(
+    () =>
+      stepsForTab.some((step) => (fieldsByStep.get(step.id) ?? []).length <= autoCollapseOver),
+    [stepsForTab, fieldsByStep, autoCollapseOver],
+  );
+
   const isExpanded = (step: CatalogStep, fieldCount: number): boolean => {
     if (searching) return true;
-    return manualExpanded[step.id] ?? fieldCount <= autoCollapseOver;
+    if (manualExpanded[step.id] !== undefined) return manualExpanded[step.id]!;
+    if (fieldCount <= autoCollapseOver) return true;
+    return !anyAutoExpanded && step.id === stepsForTab[0]?.id;
   };
 
   const visibleRows = useMemo(() => {

@@ -39,8 +39,12 @@ import {
   type ReactNode,
 } from 'react';
 
-/** Writes a canonical `{{ … }}` reference into one specific field. */
-export type InsertRef = (nodeId: string, expression: string) => void;
+import type { RefSource } from '../pill-types';
+
+/** Writes a canonical `{{ … }}` reference into one specific field. Takes a
+ *  `RefSource` rather than a node id: what an author clicks to insert is not
+ *  always a step's field. */
+export type InsertRef = (source: RefSource, expression: string) => void;
 
 export interface InsertTarget {
   /** A stable id for the claiming field, so it can release its own claim

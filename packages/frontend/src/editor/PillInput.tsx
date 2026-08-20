@@ -13,13 +13,15 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { cn } from '../lib/utils';
 import { CONTROL_CLASS } from './controls';
 import { makePathRef, parseSegments, type Segment } from './expression-pills';
-import type { RefLookup } from './pill-types';
+import { stepSource, type RefLookup, type RefSource } from './pill-types';
 
 export interface PillInputHandle {
   /** Insert a reference pill at the caret (or append if the caret is elsewhere).
    *  Inserts exactly the pill — no surrounding spaces (invariant I3). `expression`
    *  is the §6.7 subscript path a contract carries: `["customer"]["name"]`. */
-  insertRef: (nodeId: string, expression: string) => void;
+  /** Source-shaped (`RefSource`), not a node id — the handle is what the
+   *  picker's chosen row lands through, and not every source is a step. */
+  insertRef: (source: RefSource, expression: string) => void;
   focus: () => void;
 }
 
@@ -77,7 +79,7 @@ function paintRef(
 ): void {
   const name = nodeNames[seg.nodeId];
   const stepKnown = name !== undefined;
-  const info = lookup?.(seg.nodeId, seg.expression);
+  const info = lookup?.(stepSource(seg.nodeId), seg.expression);
   const fieldMissing = info?.known === false;
   span.className = stepKnown && !fieldMissing ? REF_PILL : REF_PILL_UNKNOWN;
   const type = info?.known ? info.type : undefined;
@@ -245,12 +247,18 @@ export function PillInput({
   useImperativeHandle(
     ref,
     (): PillInputHandle => ({
-      insertRef: (nodeId, expression) => {
+      insertRef: (source, expression) => {
         const el = editorRef.current;
         if (!el) return;
+        // Only a step has a pill shape today: `makePathRef` writes
+        // `$node("id").json…`, and the `$vars` / trigger-payload forms arrive
+        // with their own segment kinds in P2c. Ignoring the others here is
+        // deliberate — a source with no pill form must not be written as a
+        // malformed step reference.
+        if (source.kind !== 'step') return;
         const pill = buildPill(
           el.ownerDocument,
-          makePathRef(nodeId, expression),
+          makePathRef(source.nodeId, expression),
           nodeNamesRef.current,
           lookupRef.current,
         );

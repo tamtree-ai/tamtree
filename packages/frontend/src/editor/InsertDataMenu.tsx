@@ -43,6 +43,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { Input, Popover, PopoverContent, PopoverTrigger, Skeleton } from '../components/ui';
 import type { ContractField, StepContract } from '../lib/flows';
+import { stepSource, type RefSource } from './pill-types';
 import { cn } from '../lib/utils';
 
 export interface UpstreamRef {
@@ -59,8 +60,10 @@ interface InsertDataMenuProps {
   contracts: Record<string, StepContract | undefined>;
   /** True while the contracts are in flight (the popover fetches on open). */
   loading?: boolean;
-  /** Called with the step and the §6.7 subscript path of the chosen field. */
-  onPick: (nodeId: string, expression: string) => void;
+  /** Called with the **source** the field came from and the §6.7 subscript
+   *  path of the chosen field. Source-shaped rather than a node id because not
+   *  every offerable source is a step — see `RefSource`. */
+  onPick: (source: RefSource, expression: string) => void;
   /** Told when the popover opens, so the caller can start fetching then and
    *  not on every node select. */
   onOpen?: () => void;
@@ -148,8 +151,8 @@ export function InsertDataMenu({
       loading={loading}
       query={query}
       onQuery={setQuery}
-      onPick={(nodeId, expression) => {
-        onPick(nodeId, expression);
+      onPick={(source, expression) => {
+        onPick(source, expression);
         change(false);
       }}
     />
@@ -229,7 +232,7 @@ function MenuBody({
   loading: boolean;
   query: string;
   onQuery: (query: string) => void;
-  onPick: (nodeId: string, expression: string) => void;
+  onPick: (source: RefSource, expression: string) => void;
 }) {
   const anyFields = steps.some((step) => (contracts[step.id]?.fields.length ?? 0) > 0);
   const filtered = useMemo(
@@ -311,7 +314,7 @@ function MenuBody({
                 <FieldRows
                   fields={fields}
                   depth={0}
-                  onPick={(expression) => onPick(step.id, expression)}
+                  onPick={(expression) => onPick(stepSource(step.id), expression)}
                 />
               )}
             </div>

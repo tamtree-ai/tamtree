@@ -30,6 +30,7 @@ import type { UpstreamRef } from '../InsertDataMenu';
 import type { PinnedItem } from '../types';
 import { CompactEmpty, StepCard } from './StepCard';
 import { useInsertTarget } from './insert-target';
+import { stepSource } from '../pill-types';
 
 export interface InputCardProps {
   /** Ancestors of the selected step, nearest first (`upstream-steps.ts`). */
@@ -192,7 +193,7 @@ export function InputCard({ upstreamSteps, runId, pinnedData, isFirstStep }: Inp
               <button
                 type="button"
                 disabled={!target}
-                onClick={() => target?.insert(source.id, field.path)}
+                onClick={() => target?.insert(stepSource(source.id), field.path)}
                 title={
                   target
                     ? `Insert ${field.path} into ${target.label}`

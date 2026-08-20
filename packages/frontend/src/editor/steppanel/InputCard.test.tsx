@@ -8,8 +8,10 @@ import { InsertTargetProvider, useInsertTargetClaim } from './insert-target';
 /** A stand-in for `ExpressionModeField`: it claims the insert target on focus
  *  and records what gets written into it. */
 function FakeField({ label, onInsert }: { label: string; onInsert: (ref: string) => void }) {
-  const claim = useInsertTargetClaim(label, label, (nodeId, expression) =>
-    onInsert(`${nodeId}:${expression}`),
+  const claim = useInsertTargetClaim(label, label, (source, expression) =>
+    // P2b: the target is source-shaped. These fixtures only ever claim a step,
+    // so flattening back to the id keeps the assertions reading as they did.
+    onInsert(`${source.kind === 'step' ? source.nodeId : source.kind}:${expression}`),
   );
   return <input aria-label={label} onFocus={claim.onFocus} />;
 }

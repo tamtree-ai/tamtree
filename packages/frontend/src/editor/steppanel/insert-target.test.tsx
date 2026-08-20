@@ -8,10 +8,13 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { InsertTargetProvider, useInsertTarget, useInsertTargetClaim } from './insert-target';
+import { stepSource } from '../pill-types';
 
 function Field({ label, onInsert }: { label: string; onInsert?: (ref: string) => void }) {
-  const claim = useInsertTargetClaim(label, label, (nodeId, expression) =>
-    onInsert?.(`${nodeId}:${expression}`),
+  const claim = useInsertTargetClaim(label, label, (source, expression) =>
+    // P2b: source-shaped. These fixtures only ever claim a step, so flattening
+    // back to the id keeps the assertions reading as they did.
+    onInsert?.(`${source.kind === 'step' ? source.nodeId : source.kind}:${expression}`),
   );
   return <input aria-label={label} onFocus={claim.onFocus} />;
 }
@@ -22,7 +25,7 @@ function Readout() {
   return (
     <div>
       <span data-testid="target">{target ? target.label : 'none'}</span>
-      <button type="button" onClick={() => target?.insert('trigger', 'email')}>
+      <button type="button" onClick={() => target?.insert(stepSource('trigger'), 'email')}>
         insert
       </button>
     </div>

@@ -22,7 +22,7 @@ import { toText } from './controls';
 import { makePathRef, parseSegments } from './expression-pills';
 import { InsertDataMenu, type UpstreamRef } from './InsertDataMenu';
 import { PillInput, type PillInputHandle } from './PillInput';
-import { fieldLookup, mismatchHint, type RefLookup } from './pill-types';
+import { fieldLookup, mismatchHint, type RefLookup, type RefSource } from './pill-types';
 import { useInsertTargetClaim } from './steppanel/insert-target';
 
 interface ExpressionModeFieldProps {
@@ -106,13 +106,18 @@ export function ExpressionModeField({
   /** Insert a canonical reference. In pill mode the PillInput handles the caret;
    *  in ƒx mode splice the raw `{{ … }}` at the textarea selection (I3: exactly
    *  the ref, no surrounding spaces) and return focus after it. */
-  const insertRef = (nodeId: string, expression: string) => {
+  const insertRef = (source: RefSource, expression: string) => {
     if (!fxMode) {
-      pillRef.current?.insertRef(nodeId, expression);
+      pillRef.current?.insertRef(source, expression);
       return;
     }
+    // Same rule the pill path states: only a step has a written form today,
+    // and writing a non-step source as `$node("…")` would be a malformed
+    // reference rather than an unsupported one. P2c gives the other two
+    // theirs.
+    if (source.kind !== 'step') return;
     const el = textareaRef.current;
-    const raw = makePathRef(nodeId, expression).raw;
+    const raw = makePathRef(source.nodeId, expression).raw;
     if (!el) {
       onChange(text + raw);
       return;
@@ -256,7 +261,7 @@ function ToolbarButtons({
   contracts: Record<string, StepContract | undefined>;
   contractsLoading: boolean;
   onWantContracts?: () => void;
-  onPick: (nodeId: string, expression: string) => void;
+  onPick: (source: RefSource, expression: string) => void;
   iconOnly?: boolean;
 }) {
   return (

@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { filterFields, InsertDataMenu } from './InsertDataMenu';
+import { stepSource } from './pill-types';
 import type { ContractField, StepContract } from '../lib/flows';
 
 // Radix Popover positions against real layout jsdom lacks — standard shims.
@@ -88,7 +89,7 @@ describe('InsertDataMenu (T3.8)', () => {
     expect(screen.getByText('Manual Trigger')).toBeInTheDocument();
     expect(screen.getByText('Hi there')).toBeInTheDocument(); // sample, as text
     fireEvent.click(screen.getByText('email_body'));
-    expect(onPick).toHaveBeenCalledWith('n1', '["email_body"]');
+    expect(onPick).toHaveBeenCalledWith(stepSource('n1'), '["email_body"]');
   });
 
   it('offers nested fields, each with the path a pill needs', () => {
@@ -123,7 +124,7 @@ describe('InsertDataMenu (T3.8)', () => {
       />,
     );
     fireEvent.click(screen.getByText('name'));
-    expect(onPick).toHaveBeenCalledWith('n1', '["customer"]["name"]');
+    expect(onPick).toHaveBeenCalledWith(stepSource('n1'), '["customer"]["name"]');
   });
 
   it('offers fields before anything has run, and says where they came from', () => {

@@ -29,6 +29,18 @@ from tamtree_engine.expressions.interpolate import resolve
 from tamtree_engine.graph import validate_flow
 from tamtree_sdk import FlowDefinition, Item, PluginRegistry
 
+# The example is built on the MinIO connector, which is a plugin — a workspace
+# member so the repo's gates cover it, but deliberately NOT in the default
+# install. `uv run` re-syncs to that default set and removes it, so without this
+# guard the file passes on a machine that happens to have it and fails on CI.
+# Skipping is right rather than installing it here: the point of `plugins/*`
+# being optional is that the product works without them, and a test that forced
+# one present would quietly assert the opposite.
+pytest.importorskip(
+    "tamtree_connector_minio",
+    reason="the MinIO connector is an optional plugin; install it to cover this example",
+)
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 PACKAGE = REPO_ROOT / "examples" / "packages" / "minio-docs-to-knowledge" / "template"
 FLOWS = PACKAGE / "flows"

@@ -55,7 +55,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Copy, Download, GitBranch } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button } from '../../ui';
+import { Button, Tooltip } from '../../ui';
 import { downloadJson, fileSlug } from '../../../lib/download';
 import { getNodeOutput } from '../../../lib/flows';
 import { parseStepFailure } from '../../../lib/run-errors';
@@ -191,6 +191,16 @@ export function RunDetail({
      execution, and there was not one. The sentence above is the whole answer. */
   const neverRan = node.kind === 'never-ran';
   const sources = inputSources(node, connections);
+  /* §4.3 for the step a row *received from*, which is the one name on this pane
+     the reader did not choose. Read off the tree rather than through a new prop:
+     `root` is already here, its top-level children are exactly what a source can
+     be (`inputSources` only answers for a row that has a canvas node), and
+     taking the name from the same rows the tree draws is what makes the two
+     surfaces agree by construction rather than by convention. */
+  const sourceName = (stepId: string) => {
+    const found = (root?.children ?? []).find((child) => child.path === stepId);
+    return found ? nodeName(found) : undefined;
+  };
   /* Which step's items the body is showing: its own on Output, its single
      upstream's on Input. Two upstreams have two orders and two shapes, and
      stacking them into one table would invent a dataset that never existed —
@@ -314,7 +324,7 @@ export function RunDetail({
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
-        <InsideStrip node={node} onOpenSubflow={onOpenSubflow} />
+        <InsideStrip node={node} onOpenSubflow={onOpenSubflow} onReveal={onReveal} />
 
         {isRoot ? (
           <div className="flex flex-col gap-3">
@@ -341,6 +351,7 @@ export function RunDetail({
           <Input
             node={node}
             sources={sources}
+          sourceName={sourceName}
             items={items}
             shape={shape}
             loading={output.isLoading}
@@ -422,18 +433,25 @@ function DetailHeader({
         {onBack && (
           /* First in the row, where a back arrow is on every phone screen
              anyone has used — and before the tile, so it is not read as
-             something to do with the step's type. */
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Back to all steps"
-            className={cn(
-              'grid h-7 w-7 shrink-0 place-items-center rounded-btn text-ink-2 hover:bg-surface-2 hover:text-ink',
-              backClassName,
-            )}
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden />
-          </button>
+             something to do with the step's type.
+
+             Icon-only, so it wears a tooltip like every other icon-only action
+             (`ui/tooltip.tsx`). The `aria-label` stays: the tooltip is the
+             sighted reader's label and the two are the same words, which is the
+             convention's shape everywhere else it is applied. */
+          <Tooltip content="Back to all steps">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back to all steps"
+              className={cn(
+                'grid h-7 w-7 shrink-0 place-items-center rounded-btn text-ink-2 hover:bg-surface-2 hover:text-ink',
+                backClassName,
+              )}
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden />
+            </button>
+          </Tooltip>
         )}
         <RunNodeTile node={node} manifestOf={manifestOf} />
         <div className="min-w-0 flex-1">
@@ -585,6 +603,10 @@ function DetailFooter({
             label="Copy the error"
             /* The trace as the pane draws it, not the raw bag: what a person
                pastes into a ticket should be what they were reading. */
+            /* `node.label`, not the human name, and deliberately: this is the
+               line someone pastes into a ticket or greps a log for, and the log
+               is written with the id. §4.3's rule is about prose a reader reads,
+               and a stack-shaped line is not that. */
             value={[failure.message, `    at step "${node.label}"`, failure.hint]
               .filter(Boolean)
               .join('\n')}
@@ -726,7 +748,7 @@ function Output({
   return (
     <div className="flex flex-col gap-3">
       {items.length > 0 && (
-        <Items items={items} shape={shape} label={`${node.label}’s output items`} />
+        <Items items={items} shape={shape} label={`${nodeName(node)}’s output items`} />
       )}
       {/* A branch's other ports, each named: "2 went true, 3 went false" is the
           question a branch exists to answer, and one merged table cannot. */}
@@ -735,7 +757,7 @@ function Output({
           <p className="text-sm font-semibold text-ink-2">
             {port} → {itemCount(portItems.length)}
           </p>
-          <Items items={portItems} shape={shape} label={`${node.label}’s ${port} items`} />
+          <Items items={portItems} shape={shape} label={`${nodeName(node)}’s ${port} items`} />
         </div>
       ))}
     </div>
@@ -745,6 +767,7 @@ function Output({
 function Input({
   node,
   sources,
+  sourceName,
   items,
   shape,
   loading,
@@ -752,6 +775,7 @@ function Input({
 }: {
   node: RunNode;
   sources: ReturnType<typeof inputSources>;
+  sourceName?: (stepId: string) => string | undefined;
   items: PinnedItem[];
   shape: ItemShape;
   loading: boolean;
@@ -760,8 +784,8 @@ function Input({
   const received =
     node.itemsIn === undefined
       ? null
-      : `${node.label} received ${itemCount(node.itemsIn)}${
-          sources.length > 0 ? ` from ${inputSourceLabel(sources)}` : ''
+      : `${nodeName(node)} received ${itemCount(node.itemsIn)}${
+          sources.length > 0 ? ` from ${inputSourceLabel(sources, sourceName)}` : ''
         }.`;
 
   if (!node.stepId) {
@@ -772,7 +796,7 @@ function Input({
         <p className="text-sm text-ink-2">
           {node.itemsIn === undefined
             ? 'This row ran inside another flow, so its input is not on this canvas.'
-            : `${node.label} received ${itemCount(node.itemsIn)} inside its own flow.`}
+            : `${nodeName(node)} received ${itemCount(node.itemsIn)} inside its own flow.`}
         </p>
       </div>
     );
@@ -787,8 +811,8 @@ function Input({
       {received && <p className="text-sm text-ink-2">{received}</p>}
       {sources.length > 1 ? (
         <p className="text-sm text-ink-3">
-          It joins {sources.length} branches — open {inputSourceLabel(sources)} to see what each
-          one sent.
+          It joins {sources.length} branches — open {inputSourceLabel(sources, sourceName)} to see
+          what each one sent.
         </p>
       ) : loading ? (
         <p className="text-sm text-ink-3">Loading what it received…</p>
@@ -797,7 +821,7 @@ function Input({
       ) : items.length === 0 ? (
         <p className="text-sm text-ink-3">Nothing arrived at this step.</p>
       ) : (
-        <Items items={items} shape={shape} label={`what ${node.label} received`} />
+        <Items items={items} shape={shape} label={`what ${nodeName(node)} received`} />
       )}
     </div>
   );
@@ -1052,13 +1076,27 @@ function PinControl({
 
 /** The tinted strip on a row with no canvas counterpart. It answers the
  *  question such a row always raises — *where is this on my canvas?* — with the
- *  truthful "it isn't; it ran in here", and offers the way there. */
+ *  truthful "it isn't; it ran in here", and offers the way there.
+ *
+ *  §8.6: **two ways there, because the two surfaces can reach different
+ *  places.** The editor can project the child flow onto its own canvas, which
+ *  is `onOpenSubflow` and the better answer where it exists. `/runs/:id` cannot
+ *  — resolving a step's child flow means fetching the executed definition, F2's
+ *  job in the phase that draws the run map — but the step that *ran* the
+ *  sub-flow or the loop is a node of this workflow, and it is one the page can
+ *  already navigate to. So a nested row on the page offers the way out rather
+ *  than the way further in, instead of the dead end it was: this strip only
+ *  ever draws for a row two or more segments deep, and such a row has no
+ *  canvas node of its own, so the footer's **See this step in the workflow**
+ *  is absent and there is nothing here to duplicate. */
 function InsideStrip({
   node,
   onOpenSubflow,
+  onReveal,
 }: {
   node: RunNode;
   onOpenSubflow?: (stepId: string, childNodeId: string) => void;
+  onReveal?: (nodeId: string) => void;
 }) {
   if (node.stepId || node.kind === 'run') return null;
   const segments = node.path.split(RUN_STEP_PATH_SEP);
@@ -1072,7 +1110,7 @@ function InsideStrip({
       <span className="truncate">
         ↳ Ran inside {isLoopPass ? 'the loop' : 'sub-flow'} <b className="font-semibold">{owner}</b>
       </span>
-      {!isLoopPass && onOpenSubflow && (
+      {!isLoopPass && onOpenSubflow ? (
         <button
           type="button"
           onClick={() => onOpenSubflow(owner, childNodeId)}
@@ -1080,7 +1118,20 @@ function InsideStrip({
         >
           Open sub-flow
         </button>
-      )}
+      ) : onReveal ? (
+        /* Named after what it lands on, not after where it came from: the
+           reader is looking at a step that has no place on the workflow, and
+           the honest offer is the step that does. Drawn for a loop pass's
+           children too — `revisions:0.revise` has no canvas node either, and
+           its loop does. */
+        <button
+          type="button"
+          onClick={() => onReveal(owner)}
+          className="ml-auto shrink-0 rounded-btn px-2 py-0.5 text-xs font-semibold text-brand-ink hover:bg-surface"
+        >
+          See the step that ran it
+        </button>
+      ) : null}
     </div>
   );
 }

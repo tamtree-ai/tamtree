@@ -48,12 +48,12 @@ export function CodeArgs({
   if (args.length === 0) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5 px-0.5 pt-2 text-xs text-ink-3">
-      <span className="text-[10.5px] font-bold tracking-[.04em] uppercase">This step</span>
+      <span className="text-xs font-bold tracking-[.04em] uppercase">This step</span>
       {args.map(({ name, sample }) => (
         <span key={name} className="inline-flex min-w-0 items-center gap-1">
           <AccessorChip code={inputAccessor(name)} onInsert={onInsert} />
           {sample ? (
-            <span className="max-w-[10rem] truncate font-mono text-[11.5px]" title={sample}>
+            <span className="max-w-[10rem] truncate font-mono" title={sample}>
               = {sample}
             </span>
           ) : null}

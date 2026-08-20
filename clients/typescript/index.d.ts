@@ -4488,6 +4488,11 @@ export interface components {
             } | null;
             /** Label */
             label: string;
+            /**
+             * Literal Only
+             * @default false
+             */
+            literal_only: boolean;
             load_options?: components["schemas"]["LoadOptionsSpec"] | null;
             /** Load Options Method */
             load_options_method?: string | null;

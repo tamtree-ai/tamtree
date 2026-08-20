@@ -55,6 +55,37 @@ describe('StepPanelHeader', () => {
   });
 });
 
+/** Design spec §B1: "Code · Runs your Python in a sandbox" replaces the
+ *  generic manifest description, but only for the caller that opts in — every
+ *  other step keeps reading `manifest.display_name`/`description` exactly as
+ *  it always has. */
+describe('StepPanelHeader — subtitle (§B1)', () => {
+  const node = manifest({
+    name: 'tamtree.set',
+    display_name: 'Set Fields',
+    description: 'Add or change values on each item.',
+  });
+
+  it('prints the manifest description by default', () => {
+    render(<StepPanelHeader tile={tileFor(node)} manifest={node} instanceId="s1" nodeIds={['s1']} />);
+    expect(screen.getByText('Set Fields · Add or change values on each item.')).toBeInTheDocument();
+  });
+
+  it('an explicit subtitle overrides the manifest description', () => {
+    render(
+      <StepPanelHeader
+        tile={tileFor(node)}
+        manifest={node}
+        instanceId="s1"
+        nodeIds={['s1']}
+        subtitle="Code · Runs your Python in a sandbox"
+      />,
+    );
+    expect(screen.getByText('Code · Runs your Python in a sandbox')).toBeInTheDocument();
+    expect(screen.queryByText(/Add or change values/)).not.toBeInTheDocument();
+  });
+});
+
 function runState(status: RunStatus): NodeRunState {
   return {
     status,

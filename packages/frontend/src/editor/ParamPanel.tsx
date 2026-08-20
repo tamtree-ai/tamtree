@@ -61,7 +61,7 @@ import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { DataStrip } from './steppanel/DataStrip';
 import { InsertTargetProvider } from './steppanel/insert-target';
-import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
+import { CardBadge, CompactEmpty, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
@@ -1523,23 +1523,6 @@ export function ParamPanel({
   // a name test here, so a step cannot be KB-bound on the canvas and not in the
   // inspector.
   const isKnowledgeBoundNode = isKnowledgeBound(manifest.name);
-  /* B5 Phase 5a — the Code node's `output_schema`, pulled out for the same
-     reason and moved the same way.
-
-     Its label — *"What this step produces"* — read as a second thing to fill
-     in, and it rendered in the loose rows *after* every card, six sections from
-     the editor that produces the items it describes. P3 made exactly this move
-     for the trigger's `input_schema` (folded into `DataStrip`'s Fields tab);
-     this is the node that still had the problem. It becomes a collapsed
-     disclosure inside the Code card, directly under the editor.
-
-     **Not** merged with the runtime output. D-U1(a) stands: the panel shows
-     data you write against, the drawer shows data you read back. This is a
-     declaration, which is neither — it is a promise about the items, and it
-     belongs beside the code that makes them. */
-  const codeShapeField = isCodeNode
-    ? manifest.params.find((field) => field.name === 'output_schema')
-    : undefined;
   /* C1 — on a trigger, the declaration is not one of the fields you scroll
      past on the way to the payload. It is pulled out here and rendered as its
      own collapsed card *below* Test data, so the order on screen is data, then
@@ -1547,8 +1530,7 @@ export function ParamPanel({
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'))
-    .filter((field) => !(isTrigger && field.name === 'input_schema'))
-    .filter((field) => !(codeShapeField && field.name === 'output_schema'));
+    .filter((field) => !(isTrigger && field.name === 'input_schema'));
   // Conditional visibility runs first and is untouched (`isFieldVisible`); the
   // split is applied to what survives it, so a field that isn't shown at all
   // can't land in a section and leave it looking half-empty.
@@ -1762,6 +1744,17 @@ export function ParamPanel({
         runFinished={runFinished}
         onRename={onRename}
         onClose={onClose}
+        // Design spec §B1: "Code · Runs your Python in a sandbox" — the
+        // manifest's own title plus a clause naming the thing that actually
+        // varies here (the language toggle), replacing the generic
+        // manifest description only for this one node type.
+        subtitle={
+          isCodeNode
+            ? `${manifest.display_name} · Runs your ${
+                values.language === 'javascript' ? 'JavaScript' : 'Python'
+              } in a sandbox`
+            : undefined
+        }
         nav={
           onSelectStep && (
             <StepPanelNav neighbours={neighbours} onSelectStep={onSelectStep} />
@@ -1910,15 +1903,30 @@ export function ParamPanel({
                panel with the information moved behind a click — which is the
                charge the tab bar was removed for. */
             const summary = summarizeCard(fields, values);
+            // Design spec §B5: a per-card value summary — "math (stdlib)",
+            // "10s · no network" — replaces the static `description` line
+            // when the card has one; the count drops out of `CardBadge` at
+            // the same time, since the summary text already answers "is
+            // there anything in here" with more than a number. A card with
+            // no `summary` (every non-Code entry, today) keeps exactly the
+            // count-and-dot behaviour this had before.
+            const valueSummary = spec.summary?.(values) ?? null;
             return (
               <StepCard
                 key={`${instance.id}:card:${spec.title}`}
                 title={spec.title}
                 icon={spec.icon}
-                description={spec.description}
+                description={valueSummary ?? spec.description}
                 collapsible={spec.collapsible}
                 defaultOpen={Boolean(spec.openWhenFilled) && (summary.count ?? 0) > 0}
-                accessory={spec.collapsible ? <CardBadge {...summary} /> : undefined}
+                accessory={
+                  spec.collapsible ? (
+                    <CardBadge
+                      count={valueSummary != null ? null : summary.count}
+                      needsAttention={summary.needsAttention}
+                    />
+                  ) : undefined
+                }
               >
                 {orderSetup(held.primary).map((row) => (
                   <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
@@ -1927,24 +1935,6 @@ export function ParamPanel({
                 ))}
                 {held.settings.length > 0 && (
                   <CompactSettingsList>{held.settings.map(renderSettingField)}</CompactSettingsList>
-                )}
-                {/* B5 Phase 5a — the shape, under the editor that produces it.
-                    Shut by default: it is a promise about the items, not a
-                    field you owe the step, and "Use this shape" fills it in
-                    from a real run anyway (`CodeRunSection`, untouched). */}
-                {codeShapeField && spec.fields?.includes('code') && (
-                  <InlineDisclosure
-                    title="Returned items → expected shape"
-                    description="What later steps can offer from this one, before it has run."
-                  >
-                    <SchemaBuilder
-                      key={`${instance.id}:${codeShapeField.name}`}
-                      label="Fields"
-                      required={codeShapeField.required}
-                      value={values[codeShapeField.name] ?? codeShapeField.default ?? null}
-                      onChange={(next) => onChange(codeShapeField.name, next)}
-                    />
-                  </InlineDisclosure>
                 )}
               </StepCard>
             );

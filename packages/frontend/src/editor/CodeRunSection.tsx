@@ -15,10 +15,12 @@
  * a reader has to be told rather than left to infer (P1).
  */
 
+import { Play } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { runCode, type CodeInputRow, type CodeTestResult } from '../lib/code';
 import { inferOutputSchema, type SchemaInferResult } from '../lib/codegen';
+import { Button } from '../components/ui';
 import { schemaFromItems } from './schema-rows';
 import { cn } from '../lib/utils';
 
@@ -264,20 +266,38 @@ export function CodeRunSection({
   return (
     <section ref={strip} className="flex flex-col gap-2">
       <hr className="border-line" />
-      <div className="flex items-center gap-2">
-        <button
+      <div className="flex flex-col items-start gap-2">
+        {/* Design spec §B6: the one primary action here, full width and 44px
+         *  on a coarse pointer — `run` rather than `primary` because that
+         *  outlined brand-ink style is already this product's own "run"
+         *  affordance everywhere else (the header, the footer's "Run from
+         *  here").
+         *
+         *  **Label stays "Run code", not the mock's "Run this step".** T1.5's
+         *  own comment (`CodeWorkspace.tsx`, its Run button) settled this: this
+         *  button and the workspace's are the *same* `codeRun.run` — the
+         *  sandbox probe — and "Run from here" in the sticky footer is a real
+         *  partial run through the engine, with its own run id and drawer.
+         *  Renaming this one to "Run this step" would put two names on one
+         *  action while leaving the workspace's button on the old one, which
+         *  is the exact two-names problem that comment exists to prevent — and
+         *  "step" would additionally collide with the real, different act the
+         *  footer already owns that word for. */}
+        <Button
           ref={runButtonRef}
-          type="button"
+          variant="run"
+          fullWidth
+          icon={<Play className="size-3.5" aria-hidden />}
           onClick={() => {
             setPicked(null);
             run();
           }}
           disabled={running || disabled}
           title={disabled ? 'Save this workflow first' : 'Run this step’s code (Cmd/Ctrl-Enter)'}
-          className="rounded-btn bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
+          className="pointer-coarse:h-11"
         >
-          {running ? 'Running…' : '▶ Run code'}
-        </button>
+          {running ? 'Running…' : 'Run code'}
+        </Button>
         {result && !running && (
           <span className="text-sm text-ink-3">Finished in {result.duration_ms} ms</span>
         )}

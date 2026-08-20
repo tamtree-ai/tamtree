@@ -343,14 +343,18 @@ describe('ParamPanel field rendering', () => {
       [],
       { name: 'tamtree.code' },
     );
-    // The trade is only honest if the header carries the count: otherwise the
+    // The trade is only honest if the header carries something: otherwise the
     // panel is not shorter, it is the same panel with the information moved
-    // behind a click — the charge the tab bar was removed for.
+    // behind a click — the charge the tab bar was removed for. Phase 6 (§B5)
+    // gave Packages a real value summary in place of the bare count this
+    // pinned before — "Standard library only" says more than "0" ever did,
+    // and it is the exact wording the design spec's own mock uses for "no
+    // packages declared".
     // "Packages" is both the card title and the field label inside it, so the
     // header is picked by the element that is actually a card header.
     const header = (title: string) =>
       screen.getAllByText(title).map((node) => node.closest('summary')).find(Boolean)!;
-    expect(header('Packages')).toHaveTextContent('0');
+    expect(header('Packages')).toHaveTextContent('Standard library only');
   });
 
   it('raises an attention dot on a shut card owed a required field (B4)', () => {
@@ -368,21 +372,23 @@ describe('ParamPanel field rendering', () => {
     type: 'json' as const,
   };
 
-  it('puts the expected shape under the editor that produces it (B5)', () => {
+  it('gives the expected shape its own card, out of the Code card (B5 Phase 6)', () => {
     panel([FIELDS.code, shapeField], {}, [], { name: 'tamtree.code' });
-    // It used to render in the loose rows *after* every card, six sections from
-    // the editor whose items it describes, under a label that read as a second
-    // thing to fill in.
-    const disclosure = screen.getByText('Returned items → expected shape').closest('details')!;
-    expect(disclosure).not.toHaveAttribute('open');
-    // Inside the Code card, not beside it: a promise about the items belongs
-    // next to the code that makes them.
-    expect(disclosure.closest('section')).toHaveTextContent('Code');
+    // Phase 6: re-homed again, out of the Code card's own disclosure and into
+    // its own row — design spec §B5's four-card layout (Output shape ·
+    // Packages · Limits & access · Errors & retries).
+    const card = screen.getByText('Output shape').closest('details')!;
+    expect(card).not.toHaveAttribute('open');
+    expect(within(card).getByText(shapeField.label)).toBeInTheDocument();
+    // Not inside the Code card any more — two separate cards.
+    const codeCard = screen.getByText('Code', { selector: 'span.block' }).closest('section')!;
+    expect(codeCard).not.toBe(card);
+    expect(within(codeCard).queryByText(shapeField.label)).not.toBeInTheDocument();
   });
 
   it('still writes through the ordinary param onChange (B5)', () => {
     const { onChange } = panel([FIELDS.code, shapeField], {}, [], { name: 'tamtree.code' });
-    fireEvent.click(screen.getByText('Returned items → expected shape'));
+    fireEvent.click(screen.getByText('Output shape'));
     // "Use this shape" in CodeRunSection writes the same param the same way —
     // D-U1(a) stands and nothing about the adopt path moved.
     expect(onChange).not.toHaveBeenCalledWith('output_schema', expect.anything());
@@ -395,9 +401,27 @@ describe('ParamPanel field rendering', () => {
   it('leaves a node that is not the Code node alone (B5)', () => {
     panel([shapeField], {}, [], { name: 'tamtree.demo' });
     // Opt-in by node type, like every other re-homing in this panel: a plugin
-    // node with an `output_schema` renders exactly what it rendered before.
-    expect(screen.queryByText('Returned items → expected shape')).not.toBeInTheDocument();
+    // node with an `output_schema` renders exactly what it rendered before —
+    // no "Output shape" card, because `CARD_INVENTORY` has no entry for
+    // `tamtree.demo`.
+    expect(screen.queryByText('Output shape')).not.toBeInTheDocument();
     expect(screen.getByText('Returned items — expected shape')).toBeInTheDocument();
+  });
+
+  it('summarizes the shape card by its field count, per the mock (B5 Phase 6)', () => {
+    panel([FIELDS.code, shapeField], {}, [], { name: 'tamtree.code' });
+    // Empty: "Not defined yet", the spec's own wording.
+    expect(screen.getByText('Not defined yet')).toBeInTheDocument();
+  });
+
+  it('counts declared fields once a shape exists (B5 Phase 6)', () => {
+    panel(
+      [FIELDS.code, shapeField],
+      { output_schema: { type: 'object', properties: { email: { type: 'string' } } } },
+      [],
+      { name: 'tamtree.code' },
+    );
+    expect(screen.getByText('1 field')).toBeInTheDocument();
   });
 
   it('flags duplicate Input Data names (CN2)', () => {

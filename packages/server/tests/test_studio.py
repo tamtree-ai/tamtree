@@ -1392,7 +1392,8 @@ async def test_steps_carry_the_item_counts_and_nesting_the_run_tree_is_built_fro
         await conn.execute(
             text(
                 "UPDATE run_steps SET items_in = 5, items_out = 5,"
-                ' ports = CAST(\'{"true": 2, "false": 3}\' AS jsonb)'
+                ' ports = CAST(\'{"true": 2, "false": 3}\' AS jsonb),'
+                " variables = CAST('{\"retries\": 3}' AS jsonb)"
                 " WHERE run_id = :run AND node_id = 'greet'"
             ),
             {"run": finished["id"]},
@@ -1418,11 +1419,18 @@ async def test_steps_carry_the_item_counts_and_nesting_the_run_tree_is_built_fro
     assert (greet["items_in"], greet["items_out"]) == (5, 5)
     assert greet["ports"] == {"true": 2, "false": 3}
 
+    # §6.7: the run's state at the end of the step, served by the same endpoint
+    # — no second fetch, and no new route (P4a).
+    assert greet["variables"] == {"retries": 3}
+
     nested = by_id["enrich.format"]
     assert (nested["items_in"], nested["items_out"]) == (5, 5)
     # Unmeasured stays unmeasured all the way to the client — the one place a
     # `0` here would make a pre-S2 run indistinguishable from an empty one.
     assert nested["ports"] is None
+    # And the same rule for state: a row written before P4a has none, and `{}`
+    # would claim the flow declared no variables.
+    assert nested["variables"] is None
     assert nested["iteration"] is None
 
     a_pass = by_id["batch:3.send"]

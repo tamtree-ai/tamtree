@@ -392,6 +392,13 @@ class StepOut(BaseModel):
     output_ref: str | None
     duration_ms: int | None
     error: dict[str, Any] | None
+    # §6.7: the run's `$vars` at the end of this step, as a snapshot. Additive
+    # and defaulted, so an integration written against the pre-P4a shape keeps
+    # parsing this unchanged. `None` is *never captured* — a run recorded before
+    # this shipped, or a row still in its opening `running` state — and `{}` is
+    # a measured "this flow declares no variables"; the two are different facts
+    # and this surface does not flatten them.
+    variables: dict[str, Any] | None = None
 
 
 class StepPage(BaseModel):
@@ -792,7 +799,7 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
             await conn.execute(
                 text(
                     "SELECT step_index, node_id, node_type, status, output_ref,"
-                    " duration_ms, error FROM run_steps WHERE run_id = :id"
+                    " duration_ms, error, variables FROM run_steps WHERE run_id = :id"
                     " ORDER BY step_index"
                 ),
                 {"id": run_id},

@@ -426,6 +426,7 @@ from .step_contract_out_sample_source_type_0 import StepContractOutSampleSourceT
 from .step_contract_out_sources_item import StepContractOutSourcesItem
 from .step_out import StepOut
 from .step_out_error_type_0 import StepOutErrorType0
+from .step_out_variables_type_0 import StepOutVariablesType0
 from .step_page import StepPage
 from .studio_flow_create import StudioFlowCreate
 from .studio_flow_create_flow_type import StudioFlowCreateFlowType
@@ -440,6 +441,7 @@ from .studio_run_page import StudioRunPage
 from .studio_step_out import StudioStepOut
 from .studio_step_out_error_type_0 import StudioStepOutErrorType0
 from .studio_step_out_ports_type_0 import StudioStepOutPortsType0
+from .studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 from .studio_step_page import StudioStepPage
 from .studio_test_run_in import StudioTestRunIn
 from .studio_test_run_in_input_type_0 import StudioTestRunInInputType0
@@ -939,6 +941,7 @@ __all__ = (
     "StepContractOutSourcesItem",
     "StepOut",
     "StepOutErrorType0",
+    "StepOutVariablesType0",
     "StepPage",
     "StudioFlowCreate",
     "StudioFlowCreateFlowType",
@@ -953,6 +956,7 @@ __all__ = (
     "StudioStepOut",
     "StudioStepOutErrorType0",
     "StudioStepOutPortsType0",
+    "StudioStepOutVariablesType0",
     "StudioStepPage",
     "StudioTestRunIn",
     "StudioTestRunInInputType0",

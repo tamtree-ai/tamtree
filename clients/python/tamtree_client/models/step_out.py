@@ -4,8 +4,11 @@ from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.step_out_error_type_0 import StepOutErrorType0
+    from ..models.step_out_variables_type_0 import StepOutVariablesType0
 
 
 T = TypeVar("T", bound="StepOut")
@@ -22,6 +25,7 @@ class StepOut:
         output_ref (Union[None, str]):
         status (str):
         step_index (int):
+        variables (Union['StepOutVariablesType0', None, Unset]):
     """
 
     duration_ms: Union[None, int]
@@ -31,10 +35,12 @@ class StepOut:
     output_ref: Union[None, str]
     status: str
     step_index: int
+    variables: Union["StepOutVariablesType0", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.step_out_error_type_0 import StepOutErrorType0
+        from ..models.step_out_variables_type_0 import StepOutVariablesType0
 
         duration_ms: Union[None, int]
         duration_ms = self.duration_ms
@@ -57,6 +63,14 @@ class StepOut:
 
         step_index = self.step_index
 
+        variables: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.variables, Unset):
+            variables = UNSET
+        elif isinstance(self.variables, StepOutVariablesType0):
+            variables = self.variables.to_dict()
+        else:
+            variables = self.variables
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -70,12 +84,15 @@ class StepOut:
                 "step_index": step_index,
             }
         )
+        if variables is not UNSET:
+            field_dict["variables"] = variables
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.step_out_error_type_0 import StepOutErrorType0
+        from ..models.step_out_variables_type_0 import StepOutVariablesType0
 
         d = dict(src_dict)
 
@@ -121,6 +138,23 @@ class StepOut:
 
         step_index = d.pop("step_index")
 
+        def _parse_variables(data: object) -> Union["StepOutVariablesType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                variables_type_0 = StepOutVariablesType0.from_dict(data)
+
+                return variables_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["StepOutVariablesType0", None, Unset], data)
+
+        variables = _parse_variables(d.pop("variables", UNSET))
+
         step_out = cls(
             duration_ms=duration_ms,
             error=error,
@@ -129,6 +163,7 @@ class StepOut:
             output_ref=output_ref,
             status=status,
             step_index=step_index,
+            variables=variables,
         )
 
         step_out.additional_properties = d

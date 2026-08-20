@@ -302,6 +302,10 @@ class PostgresRunStore:
                 "items_out": record.items_out,
                 "ports": _as_json(record.ports) if record.ports is not None else None,
                 "iteration": record.iteration,
+                # §6.7: same rule as the counts above — unset on the opening
+                # `running` write, and on every caller that has no state to
+                # report.
+                "variables": (_as_json(record.variables) if record.variables is not None else None),
             }
             updated = await conn.execute(
                 text(
@@ -320,6 +324,7 @@ class PostgresRunStore:
                     " items_in = COALESCE(:items_in, items_in),"
                     " items_out = COALESCE(:items_out, items_out),"
                     " ports = COALESCE(CAST(:ports AS jsonb), ports),"
+                    " variables = COALESCE(CAST(:variables AS jsonb), variables),"
                     " iteration = COALESCE(:iteration, iteration), updated_at = now()"
                     " WHERE run_id = :run_id AND node_id = :node_id"
                 ),
@@ -331,11 +336,12 @@ class PostgresRunStore:
                         "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                         " node_type, status, output_ref, duration_ms, error,"
                         " tokens_in, tokens_out, cost_usd,"
-                        " items_in, items_out, ports, iteration)"
+                        " items_in, items_out, ports, variables, iteration)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
                         " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
-                        " :items_in, :items_out, CAST(:ports AS jsonb), :iteration)"
+                        " :items_in, :items_out, CAST(:ports AS jsonb),"
+                        " CAST(:variables AS jsonb), :iteration)"
                     ),
                     params,
                 )

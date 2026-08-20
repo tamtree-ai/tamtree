@@ -5636,6 +5636,10 @@ export interface components {
             status: string;
             /** Step Index */
             step_index: number;
+            /** Variables */
+            variables?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** StepPage */
         StepPage: {
@@ -5874,6 +5878,10 @@ export interface components {
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+            /** Variables */
+            variables: {
+                [key: string]: unknown;
+            } | null;
         };
         /** StudioStepPage */
         StudioStepPage: {

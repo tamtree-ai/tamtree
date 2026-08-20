@@ -23,8 +23,8 @@
  * never reverts a canvas change.
  */
 
-import { Maximize2, WrapText } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { Braces, Maximize2, WrapText } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { Label } from '../../components/ui';
 import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
@@ -37,6 +37,8 @@ import type { CodeDataSources } from './code-data';
 import { clearCodeHeight, readCodeHeight, useLayoutReset, writeCodeHeight } from '../editor-prefs';
 import { cn } from '../../lib/utils';
 import { CODE_DEFAULT_PX, clampCodeHeight, codeHeightFromDrag } from './code-layout';
+import { chipContextFromCatalog, computeUses, type ReferenceChip } from './reference-chips';
+import { UsesLine } from './UsesLine';
 
 /** Named values on this step, as chips under the editor — the function-signature
  *  form. Insert is how you add one; this row is only what already exists. */
@@ -160,6 +162,10 @@ export interface CodePaneProps {
   label?: string;
   required?: boolean;
   onGenerate?: () => void;
+  /** Design spec §B4: clicking a name on the `Uses` line selects that step on
+   *  the canvas. Omitted, the names render as plain text — the same
+   *  degrade `StepPanelNav`'s own `onSelectStep` takes. */
+  onSelectStep?: (id: string) => void;
 }
 
 /** `Ln 4, Col 12` — one space-free readout so the bar does not reflow as the
@@ -187,6 +193,7 @@ export function CodePane({
   label,
   required,
   onGenerate,
+  onSelectStep,
 }: CodePaneProps) {
   const { height, resizing, startResize, reset } = useCodeHeight();
   // Wrap is per surface and per session, not a stored preference: it is a thing
@@ -194,11 +201,20 @@ export function CodePane({
   // would hand the next step an editor whose line numbers no longer line up
   // with its traceback for reasons nobody could see.
   const [wrap, setWrap] = useState(false);
+  // Design spec §B3 rule 5: chips are on everywhere by default; this is the
+  // same per-surface-per-session toggle as `wrap`, not a stored preference.
+  const [chips, setChips] = useState(true);
   const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
+  const [references, setReferences] = useState<readonly ReferenceChip[]>([]);
   const editor = useRef<CodeEditorHandle | null>(null);
 
   const insert = (text: string) => editor.current?.insertAtCursor(text);
   const strategy = codeInsertStrategy();
+  const chipContext = useMemo(
+    () => chipContextFromCatalog(catalog, data?.args),
+    [catalog, data?.args],
+  );
+  const uses = useMemo(() => computeUses(references), [references]);
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -256,6 +272,9 @@ export function CodePane({
           wrap={wrap}
           onCaret={setCaret}
           completion={data}
+          chips={chips}
+          chipContext={chipContext}
+          onReferences={setReferences}
           handleRef={editor}
         />
       </div>
@@ -288,12 +307,19 @@ export function CodePane({
           {caretLabel(caret)}
         </span>
         <span className="shrink-0">{language === 'javascript' ? 'JavaScript' : 'Python'}</span>
-        {lastRun && (
-          <span className="min-w-0 flex-1 truncate" title={lastRun}>
-            {lastRun}
-          </span>
-        )}
-        <span className={cn('flex shrink-0 items-center gap-0.5', !lastRun && 'ml-auto')}>
+        {/* Design spec §B4: what this step's code depends on, in the same
+         *  breath as where the caret is — the answer today requires reading
+         *  the code. Takes the flexible middle slot `lastRun` used to have
+         *  alone; `lastRun` still shows when there is nothing to report,
+         *  rather than the two fighting for one line. */}
+        <span className="min-w-0 flex-1 truncate" data-testid="code-uses">
+          {uses.length > 0 ? (
+            <UsesLine steps={uses} onSelectStep={onSelectStep} />
+          ) : lastRun ? (
+            <span title={lastRun}>{lastRun}</span>
+          ) : null}
+        </span>
+        <span className={cn('flex shrink-0 items-center gap-0.5', !lastRun && uses.length === 0 && 'ml-auto')}>
           <button
             type="button"
             onClick={() => setWrap((current) => !current)}
@@ -306,6 +332,19 @@ export function CodePane({
           >
             <WrapText className="size-3.5" aria-hidden />
             <span className="sr-only">Soft wrap</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setChips((current) => !current)}
+            aria-pressed={chips}
+            title={chips ? 'Show the literal accessor text' : 'Show reference chips'}
+            className={cn(
+              'touch-target rounded-sm p-1 hover:bg-hover',
+              chips ? 'text-brand-ink' : 'text-ink-3',
+            )}
+          >
+            <Braces className="size-3.5" aria-hidden />
+            <span className="sr-only">Reference chips</span>
           </button>
           {onOpenWorkspace && (
             <button

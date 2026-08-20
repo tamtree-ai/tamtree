@@ -40,6 +40,11 @@ import { tags as t } from '@lezer/highlight';
 import { useEffect, useRef, type MutableRefObject } from 'react';
 
 import {
+  chipsExtension,
+  type ChipContext,
+  type ReferenceChip,
+} from './steppanel/reference-chips';
+import {
   codeCompletion,
   itemFieldCompletion,
   type CodeCompletionSources,
@@ -82,6 +87,20 @@ interface CodeEditorProps {
    *  question ("what can this code see"), computed once by `useCodeData` and
    *  handed to the popup and the picker together so they cannot disagree. */
   completion?: CodeCompletionSources;
+  /** Design spec §B3 rule 5: whether a matched accessor is drawn as a chip.
+   *  **Default true** — chips are on everywhere, including read-only
+   *  surfaces; this is the per-surface-per-session toggle the status bar
+   *  offers, the same shape as `wrap`. Matches are still found and reported
+   *  to `onReferences` when this is `false` — only the decoration is gated. */
+  chips?: boolean;
+  /** What a chipped accessor is attributed to — the direct step for
+   *  `items`/`item` reads, the resolved origin step for `inputs` reads. See
+   *  `reference-chips.ts`'s `chipContextFromCatalog`. */
+  chipContext?: ChipContext;
+  /** Every accessor `reference-chips.ts` found in the current doc, outside
+   *  strings and comments — `UsesLine`'s data source. Fires on mount and on
+   *  every doc change, independent of `chips`. */
+  onReferences?: (chips: readonly ReferenceChip[]) => void;
   /** B2: filled with the imperative handle on mount and nulled on unmount, so
    *  the Code card's picker can write at the caret.
    *
@@ -231,6 +250,9 @@ export function CodeEditor({
   onCaret,
   className,
   completion,
+  chips = true,
+  chipContext,
+  onReferences,
   handleRef,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -239,13 +261,16 @@ export function CodeEditor({
   const readOnlyCompartment = useRef(new Compartment());
   const wrapCompartment = useRef(new Compartment());
   const completionCompartment = useRef(new Compartment());
+  const chipsCompartment = useRef(new Compartment());
   // Latest callbacks without recreating the editor when they change identity.
   const onChangeRef = useRef(onChange);
   const onRunRef = useRef(onRun);
   const onCaretRef = useRef(onCaret);
+  const onReferencesRef = useRef(onReferences);
   onChangeRef.current = onChange;
   onRunRef.current = onRun;
   onCaretRef.current = onCaret;
+  onReferencesRef.current = onReferences;
 
   // Create the view once; the mount effect runs a single time.
   useEffect(() => {
@@ -278,6 +303,9 @@ export function CodeEditor({
         closeBrackets(),
         completionCompartment.current.of(
           autocompletion({ override: completionSources(completion) }),
+        ),
+        chipsCompartment.current.of(
+          chipsExtension(chips, chipContext ?? {}, (found) => onReferencesRef.current?.(found)),
         ),
         search({ top: true }),
         indentUnit.of('  '),
@@ -367,6 +395,20 @@ export function CodeEditor({
       ),
     });
   }, [completion]);
+
+  // Same reasoning as `completion`'s effect just above: `chipContext` is
+  // rebuilt (by the caller) only when the catalogue or the Input rows
+  // actually change, so this is one reconfigure per real change, not one per
+  // keystroke.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: chipsCompartment.current.reconfigure(
+        chipsExtension(chips, chipContext ?? {}, (found) => onReferencesRef.current?.(found)),
+      ),
+    });
+  }, [chips, chipContext]);
 
   useEffect(() => {
     if (!handleRef) return;

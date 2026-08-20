@@ -160,6 +160,10 @@ interface FieldControlProps {
   /** Told when the Code field's own picker docks or undocks, so the canvas
    *  can reserve the width it costs. */
   codeOnInsertDockOpenChange?: (open: boolean) => void;
+  /** Design spec §B4: the `Uses` line's step names select on the canvas.
+   *  Only the Code node threads this — it is `ParamPanel`'s own
+   *  `onSelectStep`, the same one `StepPanelNav` already uses. */
+  codeOnSelectStep?: (id: string) => void;
 }
 
 /** The params that hold a schema (§17.12) and render as the typed-row builder
@@ -289,6 +293,7 @@ function FieldControl(props: FieldControlProps) {
           label={field.label}
           required={field.required}
           onGenerate={props.codeOnGenerate}
+          onSelectStep={props.codeOnSelectStep}
         />
       );
 
@@ -1720,6 +1725,7 @@ export function ParamPanel({
                 codeOnIndirectInsert={isCodeNode ? handleIndirectInsert : undefined}
                 overlayHost={overlayHost}
                 codeOnInsertDockOpenChange={isCodeNode ? onInsertDockOpenChange : undefined}
+                codeOnSelectStep={isCodeNode ? onSelectStep : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -2084,6 +2090,7 @@ export function ParamPanel({
           onClose={() => setWorkspaceOpen(false)}
           host={overlayHost}
           onInsertDockOpenChange={onInsertDockOpenChange}
+          onSelectStep={onSelectStep}
         />
       )}
     </StepPanelShell>

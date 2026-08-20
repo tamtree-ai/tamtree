@@ -29,8 +29,8 @@
  *   surface still works rather than rendering inside a 360px dock.
  */
 
-import { MousePointerClick, Play, X } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { Braces, MousePointerClick, Play, X } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
@@ -48,6 +48,8 @@ import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
 import { caretLabel, CodeArgs } from './CodePane';
 import { useStepInput } from './InputCard';
+import { chipContextFromCatalog, computeUses, type ReferenceChip } from './reference-chips';
+import { UsesLine } from './UsesLine';
 
 type Pane = 'input' | 'output' | 'logs';
 
@@ -153,6 +155,8 @@ export interface CodeWorkspaceProps {
   /** Told when the picker's `dock` frame opens or closes — see
    *  `CodePaneProps.onInsertDockOpenChange`. */
   onInsertDockOpenChange?: (open: boolean) => void;
+  /** Design spec §B4: see `CodePaneProps.onSelectStep`. */
+  onSelectStep?: (id: string) => void;
 }
 
 function PaneButton({
@@ -199,13 +203,21 @@ export function CodeWorkspace({
   onClose,
   host,
   onInsertDockOpenChange,
+  onSelectStep,
 }: CodeWorkspaceProps) {
   const { pct, resizing, startResize, reset } = useCodeSplit();
   const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
+  const [chips, setChips] = useState(true);
+  const [references, setReferences] = useState<readonly ReferenceChip[]>([]);
   const input = useStepInput({ upstreamSteps, runId, pinnedData });
   const editor = useRef<CodeEditorHandle | null>(null);
   const insert = (text: string) => editor.current?.insertAtCursor(text);
   const strategy = codeInsertStrategy();
+  const chipContext = useMemo(
+    () => chipContextFromCatalog(catalog, data?.args),
+    [catalog, data?.args],
+  );
+  const uses = useMemo(() => computeUses(references), [references]);
   // Which pane the reader picked; until they pick one the run decides, so the
   // pane worth looking at is in front after every run — a failure opens on
   // Logs, where the traceback is, and a success on Output.
@@ -278,11 +290,30 @@ export function CodeWorkspace({
             readOnly={readOnly}
             onCaret={setCaret}
             completion={data}
+            chips={chips}
+            chipContext={chipContext}
+            onReferences={setReferences}
             handleRef={editor}
           />
           {data && <CodeArgs data={data} onInsert={insert} />}
           <span className="flex shrink-0 items-center gap-1 px-0.5 text-xs text-ink-3">
-            <span className="font-mono tabular-nums">{caretLabel(caret)}</span>
+            <span className="shrink-0 font-mono tabular-nums">{caretLabel(caret)}</span>
+            <span className="min-w-0 flex-1 truncate" data-testid="code-uses">
+              <UsesLine steps={uses} onSelectStep={onSelectStep} />
+            </span>
+            <button
+              type="button"
+              onClick={() => setChips((current) => !current)}
+              aria-pressed={chips}
+              title={chips ? 'Show the literal accessor text' : 'Show reference chips'}
+              className={cn(
+                'touch-target shrink-0 rounded-sm p-1 hover:bg-hover',
+                chips ? 'text-brand-ink' : 'text-ink-3',
+              )}
+            >
+              <Braces className="size-3.5" aria-hidden />
+              <span className="sr-only">Reference chips</span>
+            </button>
             {catalog && (
               <InsertPicker
                 className="ml-auto"

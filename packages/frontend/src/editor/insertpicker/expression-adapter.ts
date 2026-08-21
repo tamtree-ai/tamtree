@@ -125,6 +125,11 @@ function toVariablesGroup(variables: readonly VariableSpec[]): CatalogStep {
     manifest: { category: 'Flow', kind: 'action' },
     direct: true,
     live: false,
+    /* Stated here, not only where the Flow-settings action is added: this
+       group is read from the draft and is never fetched, so it must never
+       render the picker's loading skeleton. "Nothing yet" is a final answer
+       for it the moment the panel mounts. */
+    emptyState: { text: 'This flow declares no variables yet.' },
     fields: variables.map((spec) => ({
       id: spec.name,
       label: spec.name,
@@ -148,6 +153,7 @@ function toPayloadGroup(payload: StepContract): CatalogStep {
     manifest: { category: 'Triggers', kind: 'trigger' },
     direct: true,
     live: payload.sample_source != null,
+    emptyState: { text: 'This trigger has no payload fields yet.' },
     fields: flattenContract(payload.fields ?? []),
     source: { kind: 'trigger-payload' },
   };

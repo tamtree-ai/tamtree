@@ -381,7 +381,8 @@ function ToolbarButtons({
           ? {
               ...step,
               emptyState: {
-                text: 'This flow declares no variables yet.',
+                ...step.emptyState,
+                text: step.emptyState?.text ?? 'This flow declares no variables yet.',
                 action: { label: 'Declare one in Flow settings', onSelect: onEditVariables },
               },
             }

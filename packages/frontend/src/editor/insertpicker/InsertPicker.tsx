@@ -54,6 +54,10 @@ import { commitField, type InsertSideEffect, type InsertStrategy } from './inser
  *  `autoCollapse` prop, the mock's own default). */
 const AUTO_COLLAPSE_DEFAULT = 5;
 
+/** Three tabs in a popover's width — see the note at the `TabsList` below. */
+const PICKER_TAB_CLASS =
+  'min-w-0 flex-1 justify-center gap-1 px-1.5 py-1.5 text-xs font-semibold whitespace-nowrap';
+
 type PickerTab = 'all' | 'recent' | 'saved';
 
 interface Row {
@@ -243,7 +247,11 @@ function StepGroup({
         />
       </button>
       {expanded &&
-        (fields.length === 0 && loading ? (
+        /* A group carrying its own `emptyState` has a final answer already —
+           it is not waiting on a fetch (the flow's variables are read from the
+           draft), so a skeleton over it would be a spinner for something that
+           will never arrive. */
+        (fields.length === 0 && loading && !step.emptyState ? (
           <div className="flex flex-col gap-1.5 px-3 py-2.5" aria-label={`Loading ${step.name}'s fields`}>
             <Skeleton className="h-3 w-2/3" />
             <Skeleton className="h-3 w-1/2" />
@@ -606,10 +614,23 @@ function PickerBody({
 
       <div className="px-2 pt-2">
         <Tabs value={tab} onValueChange={(next) => setTab(next as PickerTab)}>
-          <TabsList variant="segmented">
-            <TabsTrigger value="all">All {tabCount(allRows)}</TabsTrigger>
-            <TabsTrigger value="recent">Recent {tabCount(recentRows)}</TabsTrigger>
-            <TabsTrigger value="saved">★ Saved {tabCount(savedRows)}</TabsTrigger>
+          {/* The segmented primitive is sized for a page: `min-w-[186px]` per
+              trigger, which is right for two wide pills on a settings screen
+              and impossible for three inside a 380px popover — or the 320px
+              dock. Left alone they overflow into the list's `overflow-x-auto`
+              and `★ Saved` simply is not there, with no scrollbar to suggest
+              otherwise. Overridden here rather than in the primitive: the pages
+              that want 186px are not wrong, this surface is just narrow. */}
+          <TabsList variant="segmented" className="gap-1 p-1">
+            <TabsTrigger value="all" className={PICKER_TAB_CLASS}>
+              All {tabCount(allRows)}
+            </TabsTrigger>
+            <TabsTrigger value="recent" className={PICKER_TAB_CLASS}>
+              Recent {tabCount(recentRows)}
+            </TabsTrigger>
+            <TabsTrigger value="saved" className={PICKER_TAB_CLASS}>
+              ★ Saved {tabCount(savedRows)}
+            </TabsTrigger>
           </TabsList>
         </Tabs>
       </div>

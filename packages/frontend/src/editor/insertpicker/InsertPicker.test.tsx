@@ -148,6 +148,19 @@ describe('InsertPicker — a group that is empty for its own reason', () => {
     expect(screen.queryByText(/Nothing is known about/)).not.toBeInTheDocument();
     expect(screen.getByLabelText("Loading Variables's fields")).toBeInTheDocument();
   });
+
+  /** Seen in the browser: the flow's variables are read from the draft and are
+   *  never fetched, so spinning a skeleton over that group while some *step's*
+   *  contract is in flight promises something that will never arrive. A group
+   *  carrying its own reason already has a final answer. */
+  it('never spins for a group that has its own final answer', () => {
+    open(
+      emptyGroup({ emptyState: { text: 'This flow declares no variables yet.' } }),
+      { loading: true },
+    );
+    expect(screen.queryByLabelText(/Loading/)).not.toBeInTheDocument();
+    expect(screen.getByText('This flow declares no variables yet.')).toBeInTheDocument();
+  });
 });
 
 describe('InsertPicker — search across steps', () => {

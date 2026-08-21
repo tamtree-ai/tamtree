@@ -407,6 +407,12 @@ function PairRow({
           className={cn(
             SCHEMA_GHOST_INPUT_CLASS,
             'min-w-0 flex-1 font-mono font-semibold',
+            // The row card already recolours its own border on `focus-within`,
+            // which is what the mock draws for the active row. The input's own
+            // focus frame inside it is a second box a pixel in from the first —
+            // the same nested-frame defect `CodeEditor` and `ExpressionModeField`
+            // each had. One focus mark per row.
+            'focus:border-transparent focus:shadow-none',
             accessor && 'px-1',
           )}
           value={row.name}

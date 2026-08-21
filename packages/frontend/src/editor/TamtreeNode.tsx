@@ -1107,8 +1107,9 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             Revealed on hover or selection, the same split the last-run line
             uses two blocks down — a tablet's tap selects, a mouse can hover —
             so nothing new is being taught here. */}
-        {onEditNode && !collapsed && (
-          <span className="flex items-center gap-1">
+        {onEditNode && !collapsed ? (
+          <span className="relative flex items-center justify-center">
+            {expansionPill}
             <button
               type="button"
               data-testid="node-edit"
@@ -1127,16 +1128,26 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
                 'bg-surface-2 px-[7px] py-[4px] text-ink-2 hover:bg-hover hover:text-ink',
                 'transition-opacity duration-short ease-standard',
                 'pointer-coarse:h-11 pointer-coarse:px-3',
+                /* Beside the pill, but *out of the flow* when there is one. The
+                   reveal is an opacity fade, so a hidden pencil still holds its
+                   width — in flow it pushed the Expand pill 15px off the tile's
+                   centre on every child-flow step, measured in a browser, and a
+                   pill visibly off-centre under a centred name reads as a
+                   rendering fault. Hanging it off the pill's left edge leaves
+                   the pill exactly where it has always been.
+
+                   With no pill it is the row's only child and centres itself,
+                   which is what a plain step wants. */
+                expansionPill && 'absolute right-full mr-1',
                 selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
               )}
             >
               <Pencil className="h-3 w-3" aria-hidden />
             </button>
-            {expansionPill}
           </span>
+        ) : (
+          expansionPill
         )}
-
-        {!onEditNode && expansionPill}
 
         {/* W2.5: the meta slot. One line, chosen by precedence — (1) running
             → the W2 ticking elapsed, mono + brand-ink; (2) otherwise → the W1

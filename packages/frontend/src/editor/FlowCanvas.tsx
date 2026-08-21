@@ -242,6 +242,12 @@ const REFUSAL_TEXT: Record<SubflowRefusal, string> = {
  *  auto-fit has to measure — never pays for it. */
 const CULL_THRESHOLD = 150;
 
+/** How a newly expanded sub-workflow frame is framed. `maxZoom: 1` so a small
+ *  child does not come at you — 100% is as close as this canvas ever gets by
+ *  itself — and a generous padding because the frame's neighbours are what say
+ *  where in the parent you are. */
+const FRAME_FIT = { maxZoom: 1, padding: 0.3 } as const;
+
 /** Half a tile, so a click or drop lands the step *centred* on the pointer.
  *  Was `{95, 24}` — half the old 190px card. */
 const DROP_OFFSET = { x: TILE_SIZE / 2, y: TILE_SIZE / 2 };
@@ -3278,15 +3284,46 @@ function FlowCanvasInner({
     return { frames, nodes: projected, edges: projectedEdges };
   }, [expandedChildren, childFlows, manifests, ancestors]);
 
-  /* Bring a newly expanded frame into view. Runs once the projection exists,
-     because that is the first moment the frame has a size to fit to. */
+  /* Bring a newly expanded frame into view, framed from the projection's own
+     geometry rather than from the DOM.
+
+     It was `fitView({ nodes: [{ id: stepId }] })`, and that is a race: `fitView`
+     reads the node's *measured* box out of React Flow's store, and at the moment
+     the projection first exists the store can still be holding the collapsed
+     tile's 60×60. When it does, the fit frames a tile, clamps at `maxZoom` and
+     leaves the frame hanging off the screen — caught in a browser, where a
+     40-step child opened at zoom ~0.98 and overflowed the canvas by 500px, then
+     passed on the next run. Intermittent, and invisible to any test that only
+     checks the frame appeared.
+
+     Nothing needs measuring: the projection computed the frame's size and the
+     step already carries its position, so the bounds are known exactly and
+     known *now*. `getViewportForBounds` is React Flow's own fit arithmetic —
+     the same escape the panel-focus framing above takes, for the same reason
+     ("`fitView` insists on measuring"). `minZoom` comes from the store so this
+     can never frame past what the zoom controls could reach. */
   useEffect(() => {
     const stepId = pendingFit.current;
     if (!stepId) return;
-    if (subflowGraph.frames.get(stepId)?.kind !== 'expanded') return;
+    const frame = subflowGraph.frames.get(stepId);
+    if (frame?.kind !== 'expanded') return;
+    const step = nodes.find((node) => node.id === stepId);
+    const el = wrapper.current;
+    if (!step || !el) return;
     pendingFit.current = null;
-    void fitView({ nodes: [{ id: stepId }], padding: 0.3, maxZoom: 1, duration: 200 });
-  }, [subflowGraph, fitView]);
+    const box = el.getBoundingClientRect();
+    void setViewport(
+      getViewportForBounds(
+        { x: step.position.x, y: step.position.y, width: frame.width, height: frame.height },
+        box.width,
+        box.height,
+        minZoom,
+        FRAME_FIT.maxZoom,
+        FRAME_FIT.padding,
+      ),
+      { duration: 200 },
+    );
+  }, [subflowGraph, nodes, setViewport, minZoom]);
 
   /* Task 2.2: the crew-member projection, derived from the live crew-lead node
      (empty for pipelines / lead-less crews). These synthetic nodes are merged

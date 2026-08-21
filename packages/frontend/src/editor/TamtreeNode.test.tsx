@@ -716,6 +716,27 @@ describe('the edit affordances', () => {
     expect(screen.getByTestId('node-edit').className).not.toContain('opacity-0');
   });
 
+  it('stays out of the flow when there is a pill, so the pill keeps the centre', () => {
+    /* The reveal is an opacity fade, so a hidden pencil still holds its width.
+       In flow it pushed the Expand pill 15px off the tile's centre on every
+       child-flow step — measured in a browser — and a pill visibly off-centre
+       under a centred name reads as a rendering fault. */
+    renderNode(
+      { instance: { ...nodeData().instance, params: { flow_id: 'child-1' } },
+        expansion: { expanded: false, onToggle: () => {} } },
+      false,
+      1,
+      [{ id: 'child-1', name: 'Enrich', steps: 7 }],
+      { onEditNode: vi.fn() },
+    );
+    expect(screen.getByTestId('node-edit').className).toContain('absolute');
+  });
+
+  it('sits in the flow on a step with no pill, where it is the only thing there', () => {
+    renderNode({}, false, 1, undefined, { onEditNode: vi.fn() });
+    expect(screen.getByTestId('node-edit').className).not.toContain('absolute');
+  });
+
   it('hides with every other label below the collapse zoom', () => {
     renderNode({}, true, LABEL_COLLAPSE_ZOOM - 0.05, undefined, { onEditNode: vi.fn() });
     expect(screen.queryByTestId('node-edit')).toBeNull();

@@ -189,7 +189,8 @@ export function caretLabel(caret: CodeCaret): string {
 
 /** Escape hatch off the default pills view. Pills stay on until you ask to
  *  see the code; `{ }` is Insert data's glyph, so this uses `</>`. The word is
- *  visible — a tablet has no hover title. */
+ *  visible — a tablet has no hover title. Double-clicking one chip still
+ *  expands just that accessor; this control is the whole-editor toggle. */
 export function ChipsToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
   const showingCode = !on;
   return (

@@ -10,6 +10,10 @@
  * copy/paste, codegen, and the sandbox's own read of the field all see plain
  * `items[0]["json"]["email"]` regardless of whether a chip is drawn over it.
  *
+ * Double-click on a chip is a short edit, not a second mode: that one range is
+ * left undecorated until blur, the caret leaving it, or Escape. **As code**
+ * still drops every chip; the two do not replace each other.
+ *
  * Two layers, kept separate because one is trivially testable without
  * CodeMirror and the other cannot be tested any other way:
  *
@@ -30,8 +34,16 @@
 
 import { syntaxTree } from '@codemirror/language';
 import type { EditorState, Extension } from '@codemirror/state';
-import { Compartment } from '@codemirror/state';
-import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet } from '@codemirror/view';
+import { Compartment, StateEffect, StateField } from '@codemirror/state';
+import {
+  Decoration,
+  EditorView,
+  ViewPlugin,
+  WidgetType,
+  keymap,
+  type DecorationSet,
+  type ViewUpdate,
+} from '@codemirror/view';
 
 import type { CatalogStep } from '../insertpicker/catalog';
 import { tileFor, type Tile } from '../tiles';
@@ -290,6 +302,45 @@ function tileForStep(step: ChipStepRef | undefined): Tile {
   return step?.manifest ? tileFor(step.manifest) : KIND_TILE.action;
 }
 
+/** One chip temporarily drawn as the accessor it hides, so a short edit does
+ *  not need **As code** (which drops every chip). `null` is the resting state.
+ *  Positions map through ordinary edits; the caret leaving the range, blur, or
+ *  Escape clears it — the document is never rewritten to "expand" or "collapse". */
+const expandChipEffect = StateEffect.define<{ from: number; to: number } | null>();
+
+const expandedChipField = StateField.define<{ from: number; to: number } | null>({
+  create: () => null,
+  update(value, tr) {
+    let next = value;
+    let fromEffect = false;
+    for (const effect of tr.effects) {
+      if (effect.is(expandChipEffect)) {
+        next = effect.value;
+        fromEffect = true;
+      }
+    }
+    if (next && tr.docChanged) {
+      const from = tr.changes.mapPos(next.from, -1);
+      const to = tr.changes.mapPos(next.to, 1);
+      next = from < to ? { from, to } : null;
+    }
+    // Caret leaving the range ends the short edit — same meaning as blur, but
+    // without leaving the editor. Skip this on the expand transaction itself,
+    // which places the caret at `to`.
+    if (next && tr.selection && !fromEffect) {
+      const head = tr.selection.main.head;
+      if (head < next.from || head > next.to) next = null;
+    }
+    return next;
+  },
+});
+
+function collapseExpanded(view: EditorView): boolean {
+  if (!view.state.field(expandedChipField)) return false;
+  view.dispatch({ effects: expandChipEffect.of(null) });
+  return true;
+}
+
 /** The widget itself — plain DOM, not React, because `Decoration.replace`
  *  widgets are CodeMirror's own render surface and mounting a React tree
  *  inside one buys nothing here. `eq` keyed on the fields that change what is
@@ -316,12 +367,14 @@ class ChipWidget extends WidgetType {
     const el = document.createElement('span');
     el.className =
       'tamtree-insert-pop mx-px inline-flex max-w-[12rem] items-center gap-1 rounded-sm border px-1 align-middle font-mono text-xs';
+    el.dataset.testid = 'reference-chip';
     el.style.background = tile.soft;
     el.style.borderColor = tile.line;
     el.style.color = 'var(--ink)';
-    el.title = this.chip.step
+    const base = this.chip.step
       ? `${this.accessorText} · ${this.chip.step.name}`
       : this.accessorText;
+    el.title = `${base}\nDouble-click to edit`;
 
     const dot = document.createElement('span');
     dot.className = 'size-1.5 shrink-0 rounded-full';
@@ -349,11 +402,26 @@ class ChipWidget extends WidgetType {
     });
     el.append(remove);
 
+    // Short edit: reveal this one accessor without **As code** dropping every
+    // other chip. Collapse is blur / caret-leave / Escape, not a second click.
+    el.addEventListener('dblclick', (event) => {
+      const target = event.target as Node | null;
+      const from = target instanceof Element ? target : target?.parentElement;
+      if (from?.closest('button')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      view.dispatch({
+        effects: expandChipEffect.of({ from: this.chip.from, to: this.chip.to }),
+        selection: { anchor: this.chip.to },
+      });
+      view.focus();
+    });
+
     return el;
   }
 
-  override ignoreEvent(): boolean {
-    return false;
+  override ignoreEvent(event: Event): boolean {
+    return event.type === 'dblclick';
   }
 }
 
@@ -373,13 +441,14 @@ function buildDecorations(
   const chips = resolveChips(findReferenceMatches(view.state), context);
   onReferences?.(chips);
   if (!showChips) return Decoration.none;
-  return Decoration.set(
-    chips.map((chip) => {
-      const text = view.state.doc.sliceString(chip.from, chip.to);
-      return Decoration.replace({ widget: new ChipWidget(chip, text) }).range(chip.from, chip.to);
-    }),
-    true,
-  );
+  const expanded = view.state.field(expandedChipField);
+  const ranges = [];
+  for (const chip of chips) {
+    if (expanded && chip.from < expanded.to && expanded.from < chip.to) continue;
+    const text = view.state.doc.sliceString(chip.from, chip.to);
+    ranges.push(Decoration.replace({ widget: new ChipWidget(chip, text) }).range(chip.from, chip.to));
+  }
+  return Decoration.set(ranges, true);
 }
 
 /** The extension itself. Its arguments are captured at construction, matching
@@ -399,8 +468,11 @@ function referenceChipsPlugin(
       constructor(view: EditorView) {
         this.decorations = buildDecorations(view, context, showChips, onReferences);
       }
-      update(update: { docChanged: boolean; view: EditorView }) {
-        if (update.docChanged) {
+      update(update: ViewUpdate) {
+        if (
+          update.docChanged ||
+          update.startState.field(expandedChipField) !== update.state.field(expandedChipField)
+        ) {
           this.decorations = buildDecorations(update.view, context, showChips, onReferences);
         }
       }
@@ -417,7 +489,22 @@ export function chipsExtension(
   context: ChipContext,
   onReferences?: (chips: readonly ReferenceChip[]) => void,
 ): Extension {
-  return referenceChipsPlugin(context, chips, onReferences);
+  return [
+    expandedChipField,
+    keymap.of([
+      {
+        key: 'Escape',
+        run: collapseExpanded,
+      },
+    ]),
+    EditorView.domEventHandlers({
+      blur: (_event, view) => {
+        collapseExpanded(view);
+        return false;
+      },
+    }),
+    referenceChipsPlugin(context, chips, onReferences),
+  ];
 }
 
 /** Exported so `CodeEditor` can hold one compartment for its lifetime rather

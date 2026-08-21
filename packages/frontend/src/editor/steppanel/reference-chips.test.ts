@@ -218,6 +218,55 @@ describe('the mounted plugin — rules 1, 2 and 4', () => {
     host.remove();
   });
 
+  it('double-click expands one chip to the accessor; blur chips it again', () => {
+    const accessor = itemAccessor('["email"]');
+    const doc = `x = ${accessor}`;
+    const { view, host } = mount(doc);
+    const chip = host.querySelector('[data-testid="reference-chip"]') as HTMLElement | null;
+    expect(chip).not.toBeNull();
+    chip!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(host.querySelector('[data-testid="reference-chip"]')).toBeNull();
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(host.textContent).toContain(accessor);
+    view.contentDOM.blur();
+    expect(host.querySelector('[data-testid="reference-chip"]')).not.toBeNull();
+    expect(view.state.doc.toString()).toBe(doc);
+    view.destroy();
+    host.remove();
+  });
+
+  it('moving the caret off an expanded accessor chips it again', () => {
+    const doc = `x = ${itemAccessor('["email"]')}`;
+    const { view, host } = mount(doc);
+    host.querySelector('[data-testid="reference-chip"]')!.dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true }),
+    );
+    expect(host.querySelector('[data-testid="reference-chip"]')).toBeNull();
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(host.querySelector('[data-testid="reference-chip"]')).not.toBeNull();
+    expect(view.state.doc.toString()).toBe(doc);
+    view.destroy();
+    host.remove();
+  });
+
+  it('an edit while expanded is a normal dispatch, and leaving it chips the new accessor', () => {
+    const before = itemAccessor('["email"]');
+    const after = itemAccessor('["name"]');
+    const doc = `x = ${before}`;
+    const { view, host } = mount(doc);
+    host.querySelector('[data-testid="reference-chip"]')!.dispatchEvent(
+      new MouseEvent('dblclick', { bubbles: true }),
+    );
+    const from = doc.indexOf(before);
+    view.dispatch({ changes: { from, to: from + before.length, insert: after } });
+    expect(view.state.doc.toString()).toBe(`x = ${after}`);
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(host.querySelector('[data-testid="reference-chip"]')).not.toBeNull();
+    expect(view.state.doc.toString()).toBe(`x = ${after}`);
+    view.destroy();
+    host.remove();
+  });
+
   it('is not drawn when chips is off, but the match is still reported', () => {
     const doc = `x = ${itemAccessor('["email"]')}`;
     const found: unknown[] = [];

@@ -55,6 +55,10 @@ const REF_PILL_UNKNOWN = cn(
 );
 const EXPR_PILL = cn(PILL_BASE, 'bg-neutral-soft text-ink-2 border-line-2 font-mono');
 
+function setPillTitle(span: HTMLSpanElement, title: string): void {
+  span.title = `${title}\nDouble-click to edit`;
+}
+
 /** The inner text of a `{{ … }}` expr chip, braces stripped and trimmed. */
 function exprInner(raw: string): string {
   return raw.slice(2, -2).trim();
@@ -89,6 +93,7 @@ function paintRef(
     : fieldMissing
       ? `${name} doesn't produce ${seg.field} — ${seg.raw}`
       : seg.raw;
+  setPillTitle(span, span.title);
 }
 
 /** Paint one `$vars` pill (P2c).
@@ -119,6 +124,7 @@ function paintVars(
   span.title = missing
     ? `This flow declares no variable called "${seg.name}" — ${seg.raw}`
     : seg.raw;
+  setPillTitle(span, span.title);
 }
 
 /** Paint one `$json` pill — the item this step receives (P2d).
@@ -138,6 +144,7 @@ function paintJson(
   const type = info?.known ? info.type : undefined;
   span.textContent = `Input · ${seg.field}${type ? ` · ${type}` : ''}`;
   span.title = missing ? `Nothing here produces ${seg.field} — ${seg.raw}` : seg.raw;
+  setPillTitle(span, span.title);
 }
 
 /** Build the atomic pill element for any non-text segment. Labels are set via
@@ -163,7 +170,7 @@ function buildPill(
   } else {
     span.className = EXPR_PILL;
     span.textContent = `ƒx ${exprInner(seg.raw)}`;
-    span.title = seg.raw;
+    setPillTitle(span, seg.raw);
   }
   return span;
 }
@@ -431,6 +438,27 @@ export function PillInput({
       }
     };
 
+    // Short edit while pill view is on: unwrap this one pill to its stored
+    // `{{ … }}` so it can be typed. `onBlur` above re-pills whatever still
+    // parses. Serialize is unchanged until they type, so this is not an edit.
+    const onDblClick = (event: Event) => {
+      const target = event.target as Node | null;
+      const from = target instanceof Element ? target : target?.parentElement;
+      const pill = from?.closest?.('[data-raw]');
+      if (!pill || !el.contains(pill) || pill === el) return;
+      event.preventDefault();
+      const raw = pill.getAttribute('data-raw') ?? '';
+      const text = el.ownerDocument.createTextNode(raw);
+      pill.replaceWith(text);
+      const sel = el.ownerDocument.getSelection();
+      if (!sel) return;
+      const range = el.ownerDocument.createRange();
+      range.setStart(text, raw.length);
+      range.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    };
+
     el.addEventListener('beforeinput', onBeforeInput);
     el.addEventListener('input', onInput);
     el.addEventListener('compositionstart', onCompositionStart);
@@ -438,6 +466,7 @@ export function PillInput({
     el.addEventListener('paste', onPaste);
     el.addEventListener('keydown', onKeyDown);
     el.addEventListener('blur', onBlur);
+    el.addEventListener('dblclick', onDblClick);
     return () => {
       el.removeEventListener('beforeinput', onBeforeInput);
       el.removeEventListener('input', onInput);
@@ -446,6 +475,7 @@ export function PillInput({
       el.removeEventListener('paste', onPaste);
       el.removeEventListener('keydown', onKeyDown);
       el.removeEventListener('blur', onBlur);
+      el.removeEventListener('dblclick', onDblClick);
     };
   }, []);
 

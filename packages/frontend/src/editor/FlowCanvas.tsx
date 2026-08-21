@@ -86,7 +86,13 @@ import { CanvasActionsProvider } from './canvas-actions';
 import { DrillInProvider, drillInTarget, type TrailStep } from './drill-in';
 import { SubflowGroupNode, SUBFLOW_HEADER_CLASS } from './SubflowGroupNode';
 import { childFlowId, isChildFlowStep } from './subflow-nodes';
-import { parseSubflowNodeId, projectSubflow, type SubflowRefusal } from './subflow-projection';
+import {
+  frameOriginFor,
+  parseSubflowNodeId,
+  projectSubflow,
+  type FrameOrigin,
+  type SubflowRefusal,
+} from './subflow-projection';
 import { readExpandedSteps, writeExpandedSteps } from './subflow-expansion';
 import type { SubflowGroupNodeType } from './subflow-types';
 import { useNavigate } from 'react-router';
@@ -154,9 +160,10 @@ import {
   replaceChainWithLoop,
   LOOP_TYPE,
 } from './extract-loop';
-import { canRedo, canUndo, historyReducer, initHistory } from './history';
+import { buildRegistry, EMPTY_REGISTRY, type DocRegistry } from './canvas-docs';
+import { canRedo, canUndo, docSnapshot, historyReducer, initHistory } from './history';
 import { memberToolIds } from './member-capabilities';
-import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
+import { mergeMemberDims, partitionCanvasChanges, type MemberDims } from './member-dims';
 import { addMember, applyMemberEdit, removeMember, type MemberRecord } from './members-projection';
 import { nodeIdProblem, renameRefsInParams } from './node-rename';
 import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
@@ -1360,8 +1367,25 @@ function FlowCanvasInner({
   /* P10.22 undo/redo: a bounded, FE-only stack of draft snapshots, initialized
      from the mount definition (so it resets whenever the canvas is re-mounted
      for a fresh flow load — the only outside-the-editor draft replacement in
-     this architecture, since the canvas otherwise owns the live graph). */
-  const [history, dispatchHistory] = useReducer(historyReducer, definition, initHistory);
+     this architecture, since the canvas otherwise owns the live graph).
+
+     D2 widened a snapshot to a *map* of open documents, so one stack spans the
+     parent and every child whose frame is open. Phase 4 puts only the parent in
+     it — nothing inside a frame is editable yet — but the shape is the final
+     one, so phase 5 adds documents to the map rather than changing the stack.
+     `historySnapshot` below is the single place that map is built. */
+  const [history, dispatchHistory] = useReducer(
+    historyReducer,
+    docSnapshot(flowId, definition),
+    initHistory,
+  );
+  /* Every document the undo stack should hold right now. One helper, because a
+     commit dispatched from six places must not be able to disagree with the
+     others about which documents exist. */
+  const historySnapshot = useCallback(
+    (draft: FlowDefinition) => docSnapshot(flowId, draft),
+    [flowId],
+  );
   /* The most recently emitted draft (final drag position included) — drag-end
      commits this directly rather than waiting on a further render. */
   const latestDraft = useRef<FlowDefinition>(definition);
@@ -1410,7 +1434,7 @@ function FlowCanvasInner({
     latestDraft.current = draft;
     if (pendingCommit.current) {
       pendingCommit.current = false;
-      dispatchHistory({ type: 'commit', definition: draft });
+      dispatchHistory({ type: 'commit', snapshot: historySnapshot(draft) });
     }
   }, [nodes, edges, definition, pinnedData, testDataSources, onDefinitionChange, toast]);
 
@@ -1450,7 +1474,7 @@ function FlowCanvasInner({
     (definition: FlowDefinition) => {
       applyDraft(definition);
       latestDraft.current = definition;
-      dispatchHistory({ type: 'commit', definition });
+      dispatchHistory({ type: 'commit', snapshot: historySnapshot(definition) });
     },
     [applyDraft],
   );
@@ -1463,13 +1487,13 @@ function FlowCanvasInner({
      line. */
   const undo = useCallback(() => {
     if (composerBusy || !canUndo(history)) return;
-    applyDraft(history.past[history.past.length - 1]!);
+    applyDraft(history.past[history.past.length - 1]![flowId]!);
     dispatchHistory({ type: 'undo' });
   }, [history, applyDraft, composerBusy]);
 
   const redo = useCallback(() => {
     if (composerBusy || !canRedo(history)) return;
-    applyDraft(history.future[0]!);
+    applyDraft(history.future[0]![flowId]!);
     dispatchHistory({ type: 'redo' });
   }, [history, applyDraft, composerBusy]);
 
@@ -3124,11 +3148,15 @@ function FlowCanvasInner({
      visible — see the memberDims comment above. */
   const handleNodesChange = useCallback(
     (changes: Parameters<typeof onNodesChange>[0]) => {
+      /* `partitionCanvasChanges` also returns `subflowChanges` — the changes
+         bound for an open child's own document. Deliberately not read yet:
+         projected nodes are still inert, so there is nothing to apply them to.
+         Phase 5 picks it up here. */
       const {
         realChanges,
         memberDims: measured,
         memberSelection,
-      } = partitionMemberChanges(changes);
+      } = partitionCanvasChanges(changes);
       if (Object.keys(measured).length > 0) {
         setMemberDims((prev) => mergeMemberDims(prev, measured));
       }
@@ -3182,11 +3210,30 @@ function FlowCanvasInner({
      framed. */
   const pendingFit = useRef<string | null>(null);
 
+  /* The child coordinate pinned to each open frame's top-left, for as long as
+     that frame is open (`subflow-projection.ts` explains why it cannot be
+     derived per render once the contents are draggable). Captured lazily rather
+     than in `toggleExpanded`, because at the moment a step expands its child has
+     not been fetched yet — there is nothing to take a minimum of. The first
+     projection captures it; every projection after that is handed it back.
+
+     A ref, not state: it is an input to the projection, never something the UI
+     reads, and making it state would re-render the canvas on the very render
+     that filled it in. The child id rides along so that repointing a step at a
+     different flow while it is open recaptures instead of framing the new child
+     against the old one's origin. */
+  const frameOrigins = useRef(new Map<string, { childId: string; origin: FrameOrigin }>());
+
   const toggleExpanded = useCallback((stepId: string) => {
     setExpandedSteps((current) => {
       const next = new Set(current);
-      if (next.delete(stepId)) pendingFit.current = null;
-      else {
+      if (next.delete(stepId)) {
+        pendingFit.current = null;
+        /* Collapsing forgets the origin, so re-expanding frames the child
+           against where it sits *now*. Without this a child laid out somewhere
+           new would keep framing loosely against a position it left. */
+        frameOrigins.current.delete(stepId);
+      } else {
         next.add(stepId);
         pendingFit.current = stepId;
       }
@@ -3232,6 +3279,33 @@ function FlowCanvasInner({
     combine: (results) => results.map((result) => result.data),
   });
 
+  /* Every document the canvas is editing: the parent, plus each open child.
+     Derived from the same queries the projection reads, so there is one fetch
+     per child and one place that decides which documents exist.
+
+     Phase 4 builds it and stops there — projected nodes are still inert, so
+     nothing routes into it yet and nothing reads a child's draft back out. It
+     is here now because a registry that appears at the same moment editing does
+     is a registry whose reference-stability bugs are indistinguishable from
+     drag bugs. `canvas-docs.ts` explains why that stability is load-bearing.
+
+     A ref rather than state for the same reason: in this phase nothing renders
+     from it, so making it state would re-render the canvas for a value nobody
+     is reading. Phase 5 promotes it when the panel and the projection start
+     reading child drafts out of it. */
+  const docRegistry = useRef<DocRegistry>(EMPTY_REGISTRY);
+  docRegistry.current = buildRegistry(
+    [
+      { flowId, definition, open: true },
+      ...expandedChildren.map((entry, index) => ({
+        flowId: entry.childId,
+        definition: childFlows[index]?.definition,
+        open: true,
+      })),
+    ],
+    docRegistry.current,
+  );
+
   /* The projection, and what each frame's header should say. Refusals are kept
      rather than dropped: a step that cannot expand has to say why, or the
      affordance just looks broken. */
@@ -3255,12 +3329,22 @@ function FlowCanvasInner({
     expandedChildren.forEach((entry, index) => {
       const child = childFlows[index];
       if (!child?.definition) return; // still loading, or a child that is gone
+      /* Set-if-absent, and idempotent: computing the same minimum twice gives
+         the same answer, so a StrictMode double render is harmless. */
+      const held = frameOrigins.current.get(entry.stepId);
+      const origin =
+        held && held.childId === entry.childId
+          ? held.origin
+          : frameOriginFor(child.definition);
+      frameOrigins.current.set(entry.stepId, { childId: entry.childId, origin });
+
       const projection = projectSubflow({
         stepId: entry.stepId,
         childFlowId: entry.childId,
         child: child.definition,
         manifests,
         ancestors,
+        origin,
       });
       if (projection.kind === 'refused') {
         frames.set(entry.stepId, projection);
@@ -3822,7 +3906,7 @@ function FlowCanvasInner({
      whole edit, mirroring how JsonControl already batches to its blur boundary. */
   const onParamInput = setParam;
   const onParamCommit = useCallback(() => {
-    dispatchHistory({ type: 'commit', definition: latestDraft.current });
+    dispatchHistory({ type: 'commit', snapshot: historySnapshot(latestDraft.current) });
   }, []);
 
   /* W4: the note field. Free text, presentation-only (the engine never reads
@@ -4062,7 +4146,7 @@ function FlowCanvasInner({
      already in `latestDraft` (updated by the last drag render), so commit it
      directly rather than flagging a further render. */
   const onNodeDragStop = useCallback(() => {
-    dispatchHistory({ type: 'commit', definition: latestDraft.current });
+    dispatchHistory({ type: 'commit', snapshot: historySnapshot(latestDraft.current) });
   }, []);
 
   /* Delete key / programmatic removal: React batches the node + its edges into

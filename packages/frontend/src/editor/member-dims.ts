@@ -29,11 +29,16 @@
  *
  * Pure and React-free (IC5) so the partition/merge logic is unit-tested without
  * mounting React Flow (which jsdom can't measure anyway — U27).
+ *
+ * The partition outgrew the file's name when sub-workflow children became
+ * editable — see `partitionCanvasChanges`. The module keeps the name because
+ * the dimension side-channel above is still exactly what it says it is.
  */
 
 import type { Dimensions, Node, NodeChange } from '@xyflow/react';
 
 import { isProjectedId } from './projection-ids';
+import { parseSubflowNodeId } from './subflow-projection';
 
 /** Measured dimensions of synthetic member nodes, keyed by their synthetic id. */
 export type MemberDims = Record<string, Dimensions>;
@@ -55,21 +60,41 @@ export interface MemberSelection {
  * a click moves the selection (`select:false` on the old, `select:true` on the
  * new), and in that batch the newly clicked node is what the user meant.
  */
-/* Sub-workflow children (T2.7) travel this channel too: they are projected the
-   same way, hit the same CP-CC2 visibility trap, and have no stored layout, so
-   their position changes are dropped for the same reason members' are. The
-   name still says "member" because that is what it was built for and renaming
-   it would touch more than it explains. */
-export function partitionMemberChanges<NodeType extends Node>(
+/**
+ * Sub-workflow children (T2.7) travel this channel too: they are projected the
+ * same way and hit the same CP-CC2 visibility trap. What changes with D1 is
+ * what happens to the *rest* of their changes.
+ *
+ * Everything that was not a dimension or a selection used to be dropped on the
+ * floor here, because a projected node had no document to write to. A child's
+ * steps are now editable in place, so a `sub:` change is **routed** rather than
+ * swallowed: it comes back out under `subflowChanges`, keyed by the step whose
+ * frame it happened in and stripped back to the child's own node id, ready to
+ * apply against that child's own node array.
+ *
+ * `member:` and `delegate:` ids keep today's behaviour exactly — a crew member
+ * still has no stored layout of its own (its position is derived from the
+ * lead's), so its position changes are still dropped, and the crew projection
+ * is untouched by any of this.
+ *
+ * The name changed with the job. It has not been member-specific since the
+ * sub-workflow projection landed, and a second projection routing through
+ * something called `partitionMemberChanges` is how the next person misses it.
+ */
+export function partitionCanvasChanges<NodeType extends Node>(
   changes: NodeChange<NodeType>[],
 ): {
   realChanges: NodeChange<NodeType>[];
   memberDims: MemberDims;
   memberSelection: MemberSelection | null;
+  /** Changes bound for an open child's own document, keyed by the parent step
+   *  whose frame they happened in, de-prefixed to the child's node ids. */
+  subflowChanges: Map<string, NodeChange<NodeType>[]>;
 } {
   const realChanges: NodeChange<NodeType>[] = [];
   const memberDims: MemberDims = {};
   let memberSelection: MemberSelection | null = null;
+  const subflowChanges = new Map<string, NodeChange<NodeType>[]>();
   for (const change of changes) {
     const id = 'id' in change ? change.id : undefined;
     if (id && isProjectedId(id)) {
@@ -78,11 +103,21 @@ export function partitionMemberChanges<NodeType extends Node>(
       } else if (change.type === 'select') {
         memberSelection = { id, selected: change.selected };
       }
+      /* Dimensions and selection are *also* routed on, not instead: the side
+         map keeps the node visible and the canvas owns the selection, while the
+         child's document needs the same select to keep its own node flags in
+         step. Only a `sub:` id has a document to route to. */
+      const projected = parseSubflowNodeId(id);
+      if (projected) {
+        const forStep = subflowChanges.get(projected.stepId) ?? [];
+        forStep.push({ ...change, id: projected.childNodeId } as NodeChange<NodeType>);
+        subflowChanges.set(projected.stepId, forStep);
+      }
       continue;
     }
     realChanges.push(change);
   }
-  return { realChanges, memberDims, memberSelection };
+  return { realChanges, memberDims, memberSelection, subflowChanges };
 }
 
 /**

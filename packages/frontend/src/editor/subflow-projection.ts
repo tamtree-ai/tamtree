@@ -116,6 +116,42 @@ export type SubflowProjection =
     }
   | { readonly kind: 'refused'; readonly reason: SubflowRefusal };
 
+/** The child's own coordinate that sits at the frame's top-left. Captured when
+ *  a frame expands and held for that expansion — see `projectSubflow`. */
+export interface FrameOrigin {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Where the frame would sit if it were being opened fresh: the child's
+ *  bounding-box minimum. Called once, on expand; after that the captured value
+ *  is passed back in and this is not consulted again. */
+export function frameOriginFor(child: FlowDefinition): FrameOrigin {
+  const nodes = child.nodes ?? [];
+  if (nodes.length === 0) return { x: 0, y: 0 };
+  return {
+    x: Math.min(...nodes.map((node) => node.position[0])),
+    y: Math.min(...nodes.map((node) => node.position[1])),
+  };
+}
+
+/**
+ * The inverse of the position transform `projectSubflow` applies: a projected
+ * node's frame-relative position back to the coordinate the child stores.
+ *
+ * It lives next to the forward transform on purpose. These two are the only
+ * places the frame's coordinate system is expressed, they must stay exact
+ * inverses of each other, and a drag that saves at an offset is the kind of
+ * bug that looks like "the canvas moved my steps a bit" rather than like a
+ * broken conversion.
+ */
+export function childPositionFor(
+  relative: { x: number; y: number },
+  origin: FrameOrigin,
+): [number, number] {
+  return [relative.x + origin.x - FRAME_PADDING, relative.y + origin.y - FRAME_HEADER];
+}
+
 /**
  * Project `child` into a frame anchored on the step `stepId`.
  *
@@ -123,6 +159,24 @@ export type SubflowProjection =
  * included. A child that appears in it is refused: the engine bounds nesting
  * at three levels, but a cycle would recurse until the browser gave up, and
  * "expand" is not the moment to discover your flow references itself.
+ *
+ * ## Why `origin` is an argument and not derived here
+ *
+ * It used to be derived, every render, as the child's bounding-box minimum.
+ * That is correct exactly as long as nothing inside the frame can move. The
+ * moment a child node becomes draggable it stops being correct in the worst
+ * way: drag a node left past the current minimum and the minimum *becomes that
+ * node's position, mid-drag*. Every other node in the frame is positioned
+ * relative to it, so they all lurch sideways by the same amount — a visible
+ * jump, on a gesture, with no error anywhere.
+ *
+ * So the origin is captured when the frame expands and held for the lifetime of
+ * that expansion. Re-expanding recaptures, which is what keeps a child laid out
+ * somewhere new from framing loosely forever.
+ *
+ * The frame's **size** still grows to fit: it is the maximum extent measured
+ * *from the origin*, not the min-to-max span. A node dragged outside the
+ * original box therefore enlarges the frame rather than shifting it.
  */
 export function projectSubflow({
   stepId,
@@ -130,12 +184,16 @@ export function projectSubflow({
   child,
   manifests,
   ancestors,
+  origin,
 }: {
   stepId: string;
   childFlowId: string;
   child: FlowDefinition;
   manifests: Map<string, NodeManifest>;
   ancestors: ReadonlySet<string>;
+  /** Captured on expand. Omitted only by callers projecting a frame that is
+   *  being opened this instant, where "now" and "on expand" are the same. */
+  origin?: FrameOrigin;
 }): SubflowProjection {
   if (ancestors.has(childFlowId)) return { kind: 'refused', reason: 'cycle' };
 
@@ -147,12 +205,15 @@ export function projectSubflow({
      child reads the way its author laid it out. Nothing is re-laid-out: a
      preview that arranges the steps differently from the editor it opens is a
      preview of a flow that does not exist. */
+  const { x: originX, y: originY } = origin ?? frameOriginFor(child);
   const xs = childNodes.map((node) => node.position[0]);
   const ys = childNodes.map((node) => node.position[1]);
-  const minX = Math.min(...xs);
-  const minY = Math.min(...ys);
-  const spanX = Math.max(...xs) - minX + TILE_SIZE;
-  const spanY = Math.max(...ys) - minY + TILE_SIZE;
+  /* Extent from the pinned origin, not the min-to-max span: a node dragged
+     above or left of the origin has to make the frame *bigger*, never move it.
+     `Math.max(0, …)` because such a node's offset is negative, and a frame is
+     never smaller than the origin it is anchored at. */
+  const spanX = Math.max(0, Math.max(...xs) - originX) + TILE_SIZE;
+  const spanY = Math.max(0, Math.max(...ys) - originY) + TILE_SIZE;
 
   const nodes: CanvasNode[] = childNodes.map((instance) => ({
     id: subflowNodeId(stepId, instance.id),
@@ -161,8 +222,8 @@ export function projectSubflow({
        `extent: 'parent'` contract), which is why they are normalised rather
        than absolute. */
     position: {
-      x: instance.position[0] - minX + FRAME_PADDING,
-      y: instance.position[1] - minY + FRAME_HEADER,
+      x: instance.position[0] - originX + FRAME_PADDING,
+      y: instance.position[1] - originY + FRAME_HEADER,
     },
     parentId: stepId,
     extent: 'parent',

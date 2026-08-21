@@ -18,7 +18,7 @@
 
 import type { StepContract } from '../../lib/flows';
 import type { CodeLanguage } from '../CodeEditor';
-import type { UpstreamRef } from '../InsertDataMenu';
+import type { UpstreamRef } from '../upstream-ref';
 import { itemFieldsFromContract, type CodeDataSources } from '../steppanel/code-data';
 import type { ItemFieldRef } from '../steppanel/variable-completion';
 import type { NodeManifest } from '../types';

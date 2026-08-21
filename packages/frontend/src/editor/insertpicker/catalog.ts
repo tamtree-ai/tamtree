@@ -12,6 +12,7 @@
  * `insert-strategy.ts`, knows Code exists.
  */
 
+import type { RefSource } from '../pill-types';
 import type { NodeManifest } from '../types';
 
 export interface CatalogField {
@@ -39,17 +40,48 @@ export interface CatalogStep {
   // `NodeManifest`; this is the field `tileFor` actually consumes.
   manifest: Pick<NodeManifest, 'category' | 'kind'>;
   /** True for the step whose items arrive at `items` — the only directly
-   *  readable one. Drives the "direct" vs "needs a row" split (D-CN1). */
+   *  readable one. Drives the "direct" vs "needs a row" split (D-CN1).
+   *
+   *  An expression catalogue sets this on *every* group: `{{ $node("id") }}`
+   *  reaches any upstream step, so the split — which exists because a
+   *  **sandbox** can only bind one step's items — has no meaning there. */
   direct: boolean;
+  /** Where this group's fields come from, when that is not "the step with this
+   *  id". Only the expression adapter sets it, for the two sources that are
+   *  not steps at all — the flow's variables and a trigger's own payload — and
+   *  `pill-types.ts`'s `RefSource` is already the type that answers exactly
+   *  this question, so the picker borrows it rather than growing a second
+   *  vocabulary for the same three cases. Absent means `stepSource(step.id)`,
+   *  which is what Code's catalogue has always meant. */
+  source?: RefSource;
   /** True when the fields came off real data rather than a declaration. */
   live: boolean;
   fields: CatalogField[];
+  /** What an *empty* group says, when the default ("nothing is known about
+   *  this step's output yet — run the flow, pin some data") would be a lie.
+   *  A group that is not a step at all has a different reason for being empty
+   *  and a different way out of it: a flow that declares no variables needs
+   *  Flow settings, not a run. Warn-don't-hide is the rule either way — the
+   *  group still renders, it just says the true thing. */
+  emptyState?: {
+    text: string;
+    /** One way out, never two. Selecting it closes the picker first — the
+     *  action always leads somewhere else. */
+    action?: { label: string; onSelect: () => void };
+  };
 }
 
 export interface Catalog {
   steps: CatalogStep[];
-  /** Rendered as the picker's footer CTA when present. */
-  snippets?: { id: string; label: string; text: string }[];
+  /** Rendered as the picker's footer CTA when present. Code's loop snippet
+   *  inserts `text`; an empty Variables group's "Declare one in Flow
+   *  settings" is the same chrome with `onSelect` instead — close, then go. */
+  snippets?: {
+    id: string;
+    label: string;
+    text?: string;
+    onSelect?: () => void;
+  }[];
 }
 
 /** Design spec §C: what a dragged field's `dataTransfer` carries, alongside a

@@ -49,7 +49,7 @@ import { ExpressionModeField } from './ExpressionModeField';
 import { shortFieldHint, partitionSettingsFields } from './field-hints';
 import { ModelPickerControl } from './ModelPickerControl';
 import { PanelField } from './PanelField';
-import type { UpstreamRef } from './InsertDataMenu';
+import type { UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
@@ -60,8 +60,8 @@ import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
 import { directReadHint } from './steppanel/direct-read';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
-import { InputCard } from './steppanel/InputCard';
 import { DataStrip } from './steppanel/DataStrip';
+import { InsertDockSlotProvider } from './insertpicker/dock-slot';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
@@ -74,8 +74,9 @@ import { tileFor } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
-import { KeyValueEditor } from './KeyValueEditor';
+import { KeyValueEditor, KvModeTabs, type KvMode } from './KeyValueEditor';
 import { keyValueParam } from './key-value-params';
+import { kvRowCount } from './key-value-rows';
 import { useCodeData, type CodeDataSources } from './steppanel/code-data';
 import { buildCodeCatalog } from './insertpicker/code-adapter';
 import type { Catalog } from './insertpicker/catalog';
@@ -162,13 +163,20 @@ interface FieldControlProps {
   /** D-CN1 option 2: an indirect pick asks for the visible Input Data row
    *  that makes the read real. */
   codeOnIndirectInsert?: InsertPickerProps['onIndirectInsert'];
-  /** Design spec §A3: where the insert picker's `dock` frame portals to. The
-   *  same mount point the code workspace uses (`overlayHost` above) — both
-   *  are "Code step and the ⌘E workspace only" callers of the dock. */
+  /** Design spec §A3: where the insert picker's `dock` frame portals to — the
+   *  editor grid's own mount point, the same one the code workspace uses.
+   *
+   *  The spec scoped the dock to "Code step and the ⌘E workspace only", and
+   *  that was right while Code was the only adopter. It is not right for a
+   *  mapping row: the Set Fields mock draws the picker as a column *beside*
+   *  the panel precisely so the fields and the value they are going into are
+   *  on screen together, which is the whole point of the frame. Every
+   *  expression param gets it now, arbitrated by `dock-slot.tsx` so a card
+   *  with a trigger per row still only ever shows one. */
   overlayHost?: HTMLElement | null;
-  /** Told when the Code field's own picker docks or undocks, so the canvas
-   *  can reserve the width it costs. */
-  codeOnInsertDockOpenChange?: (open: boolean) => void;
+  /** Told when a picker docks or undocks, so the canvas can reserve the width
+   *  it costs exactly once (`insertPickerDockInsetPx`). */
+  onInsertDockOpenChange?: (open: boolean) => void;
   /** Design spec §B4: the `Uses` line's step names select on the canvas.
    *  Only the Code node threads this — it is `ParamPanel`'s own
    *  `onSelectStep`, the same one `StepPanelNav` already uses. */
@@ -366,7 +374,7 @@ function FieldControl(props: FieldControlProps) {
           onIndirectInsert={props.codeOnIndirectInsert}
           onWantData={props.onWantContracts}
           overlayHost={props.overlayHost}
-          onInsertDockOpenChange={props.codeOnInsertDockOpenChange}
+          onInsertDockOpenChange={props.onInsertDockOpenChange}
           label={field.label}
           required={field.required}
           onGenerate={props.codeOnGenerate}
@@ -1044,6 +1052,10 @@ function FieldControlBody(props: FieldControlProps) {
       onEditVariables={props.onEditVariables}
       payload={props.payload}
       onWantContracts={props.onWantContracts}
+      flowId={props.flowId}
+      wantsDock
+      overlayHost={props.overlayHost}
+      onDockOpenChange={props.onInsertDockOpenChange}
     />
   ) : (
     <FieldControl {...props} />
@@ -1054,6 +1066,16 @@ function FieldControlBody(props: FieldControlProps) {
   // wrapped in a second one the way every other field type is (`FieldRow`
   // below still skips `PanelField`'s own label for the same reason).
   return control;
+}
+
+/** "3 fields", "1 header" — the count beside a card title.
+ *
+ *  `KeyValueEditor`'s own header pluralizes (`plural()`), and a card header
+ *  that says "0 field" beside a card whose empty state says "No fields yet" is
+ *  the same noun disagreeing with itself two lines apart. Found in the browser;
+ *  every unit test in range asserts the rows, not the chip. */
+function KvCountChip({ count, noun }: { count: number; noun: string }) {
+  return <CountChip count={count} label={`${noun}${count === 1 ? '' : 's'}`} />;
 }
 
 /** One labelled field block in the panel body. */
@@ -1354,6 +1376,13 @@ export function ParamPanel({
   // reaches for data (`Insert data` opening, or a pill already needing a type
   // to validate against), so merely selecting a node costs nothing.
   const [wantsContracts, setWantsContracts] = useState(false);
+  /* Which view each key/value param is in, held at panel level so the card
+     header can draw the switch. The state has to outlive the editor's own tree
+     for exactly one reason: the mock puts the card title, the count and
+     `Fields | JSON` on one row, and the title is drawn by `StepCard`. Keyed by
+     param name; a step change remounts the panel, which resets it — the same
+     per-node lifetime ƒx mode has (invariant I1). */
+  const [kvModes, setKvModes] = useState<Record<string, KvMode>>({});
   /* §G6: the Inputs section's open state. Shut by default and **per step** —
      `ParamPanel` is keyed by node in its parent, so selecting another step
      mounts a new panel and this starts shut again, exactly like `wrap` and the
@@ -1402,7 +1431,14 @@ export function ParamPanel({
   const payloadContract = wantsPayload
     ? contractQueries[upstreamSteps.length]?.data
     : undefined;
-  const contractsLoading = contractQueries.some((query) => query.isFetching);
+  /* `isFetching && !isError`: a query that has already failed keeps *fetching*
+     while it retries, so `some(isFetching)` alone reports "still loading"
+     forever for a step whose contract 404s — and a step that has been deleted,
+     or one not yet in the saved draft, does exactly that. The picker then spins
+     a skeleton over a group that will never fill, instead of saying the true
+     thing ("nothing is known about this step's output yet"). Seen in the
+     browser; no unit test has a retrying query in it. */
+  const contractsLoading = contractQueries.some((query) => query.isFetching && !query.isError);
 
   /* C8/D1/D5 — **the tab bar is gone.** Configure / Test / Advanced were three
      places for one step's work, two of them usually empty, and the navigation
@@ -1471,7 +1507,7 @@ export function ParamPanel({
      /`contracts` the panel already holds. Phase 2 called this with an empty
      manifests record, since `FlowCanvas`'s `upstreamSteps` carried only
      `id`/`name`/`isTrigger`; Phase 3 widened it to also carry `manifest`
-     (`InsertDataMenu.tsx`'s `UpstreamRef`) and this reads it straight through
+     (`upstream-ref.ts`'s `UpstreamRef`) and this reads it straight through
      — a step whose manifest is still unfetched keeps `undefined`, and
      `toCatalogStep` (`code-adapter.ts`) already renders that with `tileFor`'s
      own fallback tile rather than dropping the step. Computed unconditionally,
@@ -1600,10 +1636,10 @@ export function ParamPanel({
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
-  /* A trigger opens with its Test data instead of an Input card. The Input card
-     told a trigger "this step starts the flow — it has no input", which is
-     false the moment a test run carries a payload, and it took the slot the one
-     honest answer belongs in. */
+  /* A trigger opens with its Test data. Other steps do not get an Input card —
+     the insert picker is how you pull upstream fields into a param, and a
+     second copy of the same payload sitting above the fields was the thing
+     you had to scroll past to reach them. */
   const isTrigger = manifest.kind === 'trigger';
   /* Pulled out of the field list above and rendered as its own card below Test
      data — undefined for a trigger kind that declares no shape param at all. */
@@ -1653,6 +1689,23 @@ export function ParamPanel({
      a switch still renders as a compact row; it just renders inside the card
      that is about it. */
   const plan = planCards(manifest.name, setup);
+  /* Which key/value params have handed their `Fields | JSON` switch to a card
+     header (design spec: one header row, not two). A card qualifies when it
+     holds exactly one such param and has not already claimed its accessory for
+     something else — today that is the Code card's Run button. Computed once
+     and read from both sides, because the card and the field have to agree:
+     the card drawing tabs the editor also draws is two controls over one piece
+     of state. */
+  const cardHostedKv = new Set(
+    plan.cards
+      .filter(
+        ({ fields }) =>
+          !(isCodeNode && fields.some((field) => field.type === 'code')) &&
+          fields.filter((field) => keyValueParam(manifest.name, field.name)).length === 1,
+      )
+      .map(({ fields }) => fields.find((field) => keyValueParam(manifest.name, field.name))!.name),
+  );
+  const kvMode = (name: string): KvMode => kvModes[name] ?? 'rows';
   const { primary: setupPrimary, settings: setupSettings } = partitionSettingsFields(
     plan.rest,
     manifest.name,
@@ -1771,7 +1824,13 @@ export function ParamPanel({
                   {...keyValueParam(manifest.name, field.name)!}
                   label={field.label}
                   description={field.description}
-                  hideLabel={isCodeNode && field.name === 'input_data'}
+                  hideLabel={(isCodeNode && field.name === 'input_data') || cardHostedKv.has(field.name)}
+                  mode={cardHostedKv.has(field.name) ? kvMode(field.name) : undefined}
+                  onModeChange={
+                    cardHostedKv.has(field.name)
+                      ? (next) => setKvModes((current) => ({ ...current, [field.name]: next }))
+                      : undefined
+                  }
                   required={field.required}
                   value={values[field.name] ?? field.default ?? null}
                   onChange={(next) => (onInput ?? onChange)(field.name, next)}
@@ -1798,6 +1857,9 @@ export function ParamPanel({
                   onEditVariables={onEditVariables}
                   payload={payloadContract}
                   onWantContracts={() => setWantsContracts(true)}
+                  wantsDock
+                  overlayHost={overlayHost}
+                  onDockOpenChange={onInsertDockOpenChange}
                 />
                 </CodeInputsFrame>
               </div>
@@ -1829,7 +1891,7 @@ export function ParamPanel({
                 codeCatalog={isCodeNode ? codeCatalog : undefined}
                 codeOnIndirectInsert={isCodeNode ? handleIndirectInsert : undefined}
                 overlayHost={overlayHost}
-                codeOnInsertDockOpenChange={isCodeNode ? onInsertDockOpenChange : undefined}
+                onInsertDockOpenChange={onInsertDockOpenChange}
                 codeOnSelectStep={isCodeNode ? onSelectStep : undefined}
                 codeOnLanguageChange={isCodeNode ? (lang) => onChange('language', lang) : undefined}
                 onChange={(value) =>
@@ -1902,6 +1964,10 @@ export function ParamPanel({
           the caret. Keyed on the step, so a target never outlives the fields
           that registered it. */}
       <InsertTargetProvider resetKey={instance.id}>
+      {/* One dock at a time. A Set card has an Insert data per row, so
+          without this a second open picker stacks a second identical column on
+          the first. Reset per step, like the insert target beside it. */}
+      <InsertDockSlotProvider resetKey={instance.id}>
         <div
           inert={readOnly || undefined}
           className={cn(
@@ -1928,13 +1994,11 @@ export function ParamPanel({
               reads. */}
           {proposedEdit && <ProposedEditCard edit={proposedEdit} />}
 
-          {/* C1 — what this step is about to receive, above the fields that read
-              it. First in the body after the banner, because the input is the
-              thing you are writing *against*. A Code step skips it: Insert is
-              the catalogue, and the workspace Input pane is the table you click
-              while writing. A third copy above the editor was a table you could
-              not insert code from without scrolling past it. */}
-          {isTrigger ? (
+          {/* The trigger's payload — what a test run starts with. Other steps
+              used to open with an Input card of the same data; the insert
+              picker is how those fields get into a param now, so the card is
+              gone everywhere except here. */}
+          {isTrigger && (
             <DataStrip
               items={pinnedData?.[instance.id]}
               schema={schemaParam(values['input_schema'])}
@@ -1959,13 +2023,6 @@ export function ParamPanel({
               onUseFields={(next) => onChange('input_schema', next)}
               runId={runId}
               runState={runState}
-            />
-          ) : isCodeNode ? null : (
-            <InputCard
-              upstreamSteps={upstreamSteps}
-              runId={runId}
-              pinnedData={pinnedData}
-              isFirstStep={upstreamSteps.length === 0}
             />
           )}
 
@@ -2036,6 +2093,12 @@ export function ParamPanel({
             // no `summary` (every non-Code entry, today) keeps exactly the
             // count-and-dot behaviour this had before.
             const valueSummary = spec.summary?.(values) ?? null;
+            const kvCardField = fields.find(
+              (field) => cardHostedKv.has(field.name) && keyValueParam(manifest.name, field.name),
+            );
+            const kvCardSpec = kvCardField
+              ? keyValueParam(manifest.name, kvCardField.name)
+              : null;
             return (
               <StepCard
                 key={`${instance.id}:card:${spec.title}`}
@@ -2052,6 +2115,28 @@ export function ParamPanel({
                       running={codeRun.running}
                       disabled={codeRun.disabled}
                     />
+                  ) : kvCardField ? (
+                    /* The mock's one header row: title, how many, and the view
+                       switch. The count comes from the same pure converter the
+                       editor's own rows do (`kvRowsFromValue`), so the number
+                       beside the title cannot disagree with the rows under it. */
+                    <span className="flex items-center gap-2">
+                      <KvCountChip
+                        count={kvRowCount(
+                          values[kvCardField.name] ?? kvCardField.default ?? null,
+                          kvCardSpec!.shape,
+                        )}
+                        noun={kvCardSpec!.noun}
+                      />
+                      <KvModeTabs
+                        mode={kvMode(kvCardField.name)}
+                        onModeChange={(next) =>
+                          setKvModes((current) => ({ ...current, [kvCardField.name]: next }))
+                        }
+                        rowsLabel={kvCardSpec!.noun === 'field' ? 'Fields' : 'Rows'}
+                        ariaLabel={`${kvCardField.label} view`}
+                      />
+                    </span>
                   ) : spec.collapsible ? (
                     <CardBadge
                       count={valueSummary != null ? null : summary.count}
@@ -2170,6 +2255,7 @@ export function ParamPanel({
             </StepCard>
           )}
         </div>
+      </InsertDockSlotProvider>
       </InsertTargetProvider>
 
       {/* C5 — the primary action, pinned. It was in the header until C8; a

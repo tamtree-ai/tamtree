@@ -21,7 +21,7 @@
 import { useMemo } from 'react';
 
 import type { ContractField, StepContract } from '../../lib/flows';
-import type { UpstreamRef } from '../InsertDataMenu';
+import type { UpstreamRef } from '../upstream-ref';
 import type { PinnedData, PinnedItem, VariableSpec } from '../types';
 import { subscriptPath } from './code-accessors';
 import type { ItemFieldRef } from './variable-completion';
@@ -78,7 +78,7 @@ function typeName(value: unknown): string {
 /** Contract → the same fields, before anything has run.
  *
  *  The tree is flattened depth-first with parents kept: a field with children is
- *  itself readable (`items[0]["customer"]` is a dict), and `InsertDataMenu`
+ *  itself readable (`items[0]["customer"]` is a dict), and the data picker
  *  makes the same call for the same reason — a parent you cannot insert is a
  *  path you cannot take. */
 export function itemFieldsFromContract(contract: StepContract | undefined): ItemFieldRef[] {

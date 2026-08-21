@@ -7,6 +7,7 @@
  */
 
 import type { CodeLanguage } from '../CodeEditor';
+import { segmentFor, stepSource } from '../pill-types';
 import { inputAccessor, itemAccessor, itemLoopSnippet } from '../steppanel/code-accessors';
 import type { CatalogField, CatalogStep } from './catalog';
 
@@ -98,6 +99,33 @@ export function codeInsertStrategy(): InsertStrategy {
           expression: nodeFieldExpression(step.id, field.path),
         },
       };
+    },
+  };
+}
+
+/**
+ * The expression speller — what an ordinary param field gets when you pick a
+ * field (`{{ $node("fetch_user").json["email"] }}`, `{{ $vars.API_KEY }}`,
+ * `{{ $json["body"]["email"] }}`).
+ *
+ * **Composition only, exactly as `codeInsertStrategy` is.** Every string this
+ * can return is one of `segmentFor`'s own outputs — that function is the one
+ * place a `RefSource` becomes a written reference, and its own header says why
+ * ("there were two insert paths each building the reference themselves, so a
+ * source with no form had to be refused twice"). A third would be the same bug
+ * a third time, and `insert-strategy.test.ts` pins the parity.
+ *
+ * No `spellIndirect`. D-CN1's direct/indirect split exists because a *sandbox*
+ * binds exactly one step's items and cannot see past it; an expression is
+ * resolved by the flow engine, which can see every step that has run. There is
+ * nothing here for an Input Data row to bridge, so every group is `direct` and
+ * no pick carries a side effect.
+ */
+export function expressionInsertStrategy(): InsertStrategy {
+  return {
+    verb: 'Tap, drag, or press ⏎ to drop a field into this value',
+    spell(field, step) {
+      return segmentFor(step.source ?? stepSource(step.id), field.path).raw;
     },
   };
 }

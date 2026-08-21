@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FIELD_DRAG_MIME, fieldDragKey, type Catalog, type CatalogField, type CatalogStep } from './catalog';
+import { InsertDockSlotProvider } from './dock-slot';
 import { InsertPicker, type InsertPickerProps } from './InsertPicker';
 import { commitField, type InsertStrategy } from './insert-strategy';
 
@@ -78,6 +80,119 @@ describe('InsertPicker — header and trigger', () => {
     open({ steps: [] });
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
+  });
+
+  /** The trigger is rendered inside Radix's `PopoverTrigger asChild`, which
+   *  clones it with a ref and a set of props. It used to name the few it
+   *  recognized and drop the rest — and the failure was quiet in the worst
+   *  way, because `onClick` was one of the named ones: the popover opened, so
+   *  nothing looked broken, while the anchor ref and every attribute telling a
+   *  screen reader this button controls a popup went nowhere. Asserted here so
+   *  a future trigger cannot regress it silently a second time. */
+  it('forwards what the popover puts on it, not only what it names', () => {
+    open({ steps: [] });
+    const trigger = screen.getByRole('button', { name: 'Insert data' });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('names the destination when the caller gives it one', () => {
+    open({ steps: [] }, { targetLabel: 'Field value 1' });
+    expect(screen.getByText('Field value 1')).toBeInTheDocument();
+    expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
+  });
+
+  it('takes the caller’s own wording for the trigger', () => {
+    render(
+      <InsertPicker
+        flowId="flow-1"
+        catalog={{ steps: [] }}
+        strategy={STRATEGY}
+        onInsert={vi.fn()}
+        triggerLabel="Pick a field"
+        triggerGlyph="↓"
+        triggerVariant="bare"
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Pick a field' })).toBeInTheDocument();
+  });
+
+  it('opens from the caller’s open prop, without a trigger click', () => {
+    render(
+      <InsertPicker
+        flowId="flow-1"
+        catalog={{ steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'email' })] })] }}
+        strategy={STRATEGY}
+        onInsert={vi.fn()}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
+    expect(screen.getByText('email')).toBeInTheDocument();
+  });
+
+  it('tells the caller when the close button fires, so a controlled field can follow', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <InsertPicker
+        flowId="flow-1"
+        catalog={{ steps: [] }}
+        strategy={STRATEGY}
+        onInsert={vi.fn()}
+        open
+        onOpenChange={onOpenChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+});
+
+describe('InsertPicker — a group that is empty for its own reason', () => {
+  const emptyGroup = (extra: Partial<Catalog['steps'][number]> = {}) => ({
+    steps: [step({ id: '$vars', name: 'Variables', fields: [], ...extra })],
+  });
+
+  it('falls back to the run-the-flow wording for a step', () => {
+    open(emptyGroup());
+    expect(screen.getByText(/Nothing is known about Variables/)).toBeInTheDocument();
+  });
+
+  it('says the group’s own reason, and offers its one way out', () => {
+    const onSelect = vi.fn();
+    open(
+      emptyGroup({
+        emptyState: {
+          text: 'This flow declares no variables yet.',
+          action: { label: 'Declare one in Flow settings', onSelect },
+        },
+      }),
+    );
+    expect(screen.getByText('This flow declares no variables yet.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Declare one in Flow settings' }));
+    expect(onSelect).toHaveBeenCalled();
+    // The action always leads somewhere else, so the picker closes first.
+    expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
+  });
+
+  it('says it is still loading rather than that nothing is known', () => {
+    open(emptyGroup(), { loading: true });
+    expect(screen.queryByText(/Nothing is known about/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Loading Variables's fields")).toBeInTheDocument();
+  });
+
+  /** Seen in the browser: the flow's variables are read from the draft and are
+   *  never fetched, so spinning a skeleton over that group while some *step's*
+   *  contract is in flight promises something that will never arrive. A group
+   *  carrying its own reason already has a final answer. */
+  it('never spins for a group that has its own final answer', () => {
+    open(
+      emptyGroup({ emptyState: { text: 'This flow declares no variables yet.' } }),
+      { loading: true },
+    );
+    expect(screen.queryByLabelText(/Loading/)).not.toBeInTheDocument();
+    expect(screen.getByText('This flow declares no variables yet.')).toBeInTheDocument();
   });
 });
 
@@ -279,7 +394,7 @@ describe('InsertPicker — auto-collapse', () => {
     it('does not force anything open once a step already qualifies by field count', () => {
       // Covered by the auto-collapse describe's own first test too, but
       // pinned here against the fallback specifically: `small` already
-      // satisfies `anyAutoExpanded`, so `big` gets no special treatment for
+      // satisfies `anySmallOpen`, so `big` gets no special treatment for
       // merely being first.
       const CATALOG: Catalog = {
         steps: [
@@ -290,6 +405,48 @@ describe('InsertPicker — auto-collapse', () => {
       open(CATALOG);
       expect(screen.queryByText('b0')).not.toBeInTheDocument();
       expect(screen.getByText('a')).toBeInTheDocument();
+    });
+
+    it('an empty group does not count as already-open, so a large sibling still opens', () => {
+      const CATALOG: Catalog = {
+        steps: [
+          step({
+            id: 'first',
+            name: 'first',
+            fields: Array.from({ length: 6 }, (_, i) => field({ id: `f${i}` })),
+          }),
+          step({
+            id: '$vars',
+            name: 'Variables',
+            fields: [],
+            emptyState: { text: 'This flow declares no variables yet.' },
+          }),
+        ],
+      };
+      open(CATALOG);
+      expect(screen.getByText('f0')).toBeInTheDocument();
+      expect(screen.getByText('This flow declares no variables yet.')).toBeInTheDocument();
+    });
+
+    it('opens the first oversized group even when an empty warn-group is listed first', () => {
+      const CATALOG: Catalog = {
+        steps: [
+          step({
+            id: '$vars',
+            name: 'Variables',
+            fields: [],
+            emptyState: { text: 'This flow declares no variables yet.' },
+          }),
+          step({
+            id: 'fetch',
+            name: 'fetch',
+            fields: Array.from({ length: 6 }, (_, i) => field({ id: `g${i}` })),
+          }),
+        ],
+      };
+      open(CATALOG);
+      expect(screen.getByText('This flow declares no variables yet.')).toBeInTheDocument();
+      expect(screen.getByText('g0')).toBeInTheDocument();
     });
   });
 });
@@ -426,6 +583,19 @@ describe('InsertPicker — footer snippets', () => {
     fireEvent.click(screen.getByRole('button', { name: /Loop over every item/ }));
     expect(onInsert).toHaveBeenCalledWith('LOOP_TEXT');
   });
+
+  it('a navigation snippet closes, then goes, and does not insert', () => {
+    const onSelect = vi.fn();
+    const CATALOG: Catalog = {
+      steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'email' })] })],
+      snippets: [{ id: 'declare-variable', label: 'Declare one in Flow settings', onSelect }],
+    };
+    const { onInsert } = open(CATALOG);
+    fireEvent.click(screen.getByRole('button', { name: 'Declare one in Flow settings' }));
+    expect(onSelect).toHaveBeenCalled();
+    expect(onInsert).not.toHaveBeenCalled();
+    expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
+  });
 });
 
 describe('InsertPicker — accessibility (§A5)', () => {
@@ -514,6 +684,84 @@ describe('InsertPicker — frames (Phase 3)', () => {
     // comment explains why that already leaves the card its usual gutter).
     expect(dock.style.right).toBe('var(--inspector-w)');
     expect(onDockOpenChange).toHaveBeenCalledWith(true);
+    // The dock is a full-height column (`top-3`/`bottom-3`). The list fills
+    // it; the 360px cap is the popover's, and leaving it on would park the
+    // snippet footer halfway down an empty panel.
+    const listbox = within(dock).getByRole('listbox', { name: 'Insertable fields' });
+    expect(listbox.className).toContain('flex-1');
+    expect(listbox.className).not.toContain('max-h-[360px]');
+  });
+
+  it('stays open inside the panel’s dock slot — a vacant slot is not eviction', async () => {
+    stubViewportWidth(1600);
+    function Controlled() {
+      const [open, setOpen] = useState(false);
+      return (
+        <InsertDockSlotProvider>
+          <InsertPicker
+            flowId="flow-1"
+            catalog={CATALOG}
+            strategy={STRATEGY}
+            onInsert={vi.fn()}
+            wantsDock
+            overlayHost={document.body}
+            targetLabel="Field value 1"
+            open={open}
+            onOpenChange={setOpen}
+          />
+        </InsertDockSlotProvider>
+      );
+    }
+    render(<Controlled />);
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    expect(screen.getByRole('region', { name: 'Insert data' })).toBeInTheDocument();
+    await act(async () => {});
+    expect(screen.getByRole('region', { name: 'Insert data' })).toBeInTheDocument();
+    expect(screen.getByText('email')).toBeInTheDocument();
+  });
+
+  it('a second trigger evicts the first rather than stacking two docks', async () => {
+    stubViewportWidth(1600);
+    render(
+      <InsertDockSlotProvider>
+        <InsertPicker
+          flowId="flow-1"
+          catalog={CATALOG}
+          strategy={STRATEGY}
+          onInsert={vi.fn()}
+          wantsDock
+          overlayHost={document.body}
+          targetLabel="Field value 1"
+        />
+        <InsertPicker
+          flowId="flow-1"
+          catalog={CATALOG}
+          strategy={STRATEGY}
+          onInsert={vi.fn()}
+          wantsDock
+          overlayHost={document.body}
+          targetLabel="Field value 2"
+        />
+      </InsertDockSlotProvider>,
+    );
+    const triggers = screen.getAllByRole('button', { name: 'Insert data' });
+    fireEvent.click(triggers[0]!);
+    await act(async () => {});
+    expect(screen.getByText('Drops into')).toBeInTheDocument();
+    expect(screen.getByText('Field value 1')).toBeInTheDocument();
+    fireEvent.click(triggers[1]!);
+    await act(async () => {});
+    expect(screen.getByText('Field value 2')).toBeInTheDocument();
+    expect(screen.queryByText('Field value 1')).toBeNull();
+    expect(screen.getAllByRole('region', { name: 'Insert data' })).toHaveLength(1);
+  });
+
+  it('keeps the popover list capped so the footer sits under the rows, not a tall empty column', () => {
+    stubViewportWidth(1100);
+    open(CATALOG);
+    const listbox = screen.getByRole('listbox', { name: 'Insertable fields' });
+    expect(listbox.className).toContain('max-h-[360px]');
+    expect(listbox.className).not.toContain('flex-1');
   });
 
   it('tells the caller when the dock closes, and only the dock ever calls back', () => {

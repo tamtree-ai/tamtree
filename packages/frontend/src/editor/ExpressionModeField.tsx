@@ -13,24 +13,22 @@
  *  contract is descriptive (P12.2 TR10e) and can be wrong or stale; refusing an
  *  expression on its word would make the editor's guess authoritative over the
  *  author's intent. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { Textarea } from '../components/ui';
+import { Label, Switch, Textarea } from '../components/ui';
 import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { toText } from './controls';
 import { parseSegments } from './expression-pills';
-import { InsertDataMenu, type UpstreamRef } from './InsertDataMenu';
+import { buildExpressionCatalog, VARIABLES_GROUP_ID } from './insertpicker/expression-adapter';
+import { expressionInsertStrategy } from './insertpicker/insert-strategy';
+import { InsertPicker } from './insertpicker/InsertPicker';
+import { mentionRange, mentionStillAt, replaceMention, type MentionRange } from './mention';
+import type { UpstreamRef } from './upstream-ref';
 import type { VariableSpec } from './types';
 import { PillInput, type PillInputHandle } from './PillInput';
-import {
-  fieldLookup,
-  mismatchHint,
-  segmentFor,
-  type RefLookup,
-  type RefSource,
-} from './pill-types';
-import { useInsertTargetClaim } from './steppanel/insert-target';
+import { fieldLookup, mismatchHint, segmentFor, type RefLookup } from './pill-types';
+import { useInsertTargetClaim, type InsertRef } from './steppanel/insert-target';
 
 interface ExpressionModeFieldProps {
   ariaLabel: string;
@@ -72,6 +70,37 @@ interface ExpressionModeFieldProps {
   /** When `inline-end`: show mapping controls only on focus, unless the value
    *  already carries an expression or ƒx mode is on. */
   toolbarReveal?: 'always' | 'focus';
+  /** `bare` drops this control's own border, radius and focus ring, for a
+   *  caller whose surrounding card is already the box — the Key/Value row.
+   *
+   *  The Code arc found the same defect live and fixed it the same way
+   *  (`CodeEditor`'s `bordered` prop, "the editor drew a box inside a box"):
+   *  a control that always frames itself is a redundant nested frame inside
+   *  anything that frames it too, and the two borders sit a pixel apart. */
+  frame?: 'boxed' | 'bare';
+  /** What an empty value says. The pill view is a `contentEditable`, which has
+   *  no native placeholder, so an empty mapping row read as a blank grey box
+   *  with no hint that a field could be dropped into it. */
+  placeholder?: string;
+  /** Scopes the picker's Recent and ★ Saved lists, which are per-flow rather
+   *  than per-user (`field-prefs.ts`). Optional so the surfaces with no flow
+   *  around them — the crew member inspector, an extension's config form —
+   *  keep working; they simply share the unscoped bucket. */
+  flowId?: string;
+  /** Design spec §A3's `dock` frame: at 1280px and above the picker becomes a
+   *  column beside the inspector instead of a popover over it, so the fields
+   *  and the value you are mapping them into are on screen together. Needs
+   *  both of these — `overlayHost` is the editor grid's own mount point, and
+   *  without one the picker degrades to a popover rather than rendering
+   *  somewhere unreachable. */
+  wantsDock?: boolean;
+  overlayHost?: HTMLElement | null;
+  /** Told when the dock opens or closes, so the canvas can subtract its width
+   *  exactly once (`insertPickerDockInsetPx`, `inspector-layout.ts`). */
+  onDockOpenChange?: (open: boolean) => void;
+  /** Per-step manifests, for the picker's group colours. `UpstreamRef` already
+   *  carries one; this is the override for a caller that resolved better ones. */
+  stepManifests?: Record<string, UpstreamRef['manifest']>;
 }
 
 export function ExpressionModeField({
@@ -93,15 +122,36 @@ export function ExpressionModeField({
   compact = false,
   toolbarPlacement = 'bottom',
   toolbarReveal = 'always',
+  flowId = '',
+  stepManifests,
+  frame = 'boxed',
+  placeholder,
+  wantsDock,
+  overlayHost,
+  onDockOpenChange,
 }: ExpressionModeFieldProps) {
   const pillRef = useRef<PillInputHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const firstRender = useRef(true);
   const [focused, setFocused] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const mentionOpenedRef = useRef(false);
+  const fxMentionRef = useRef<MentionRange | null>(null);
   const text = toText(value);
   const lookup: RefLookup = useMemo(
     () => fieldLookup(contracts, { variables, payload }),
     [contracts, variables, payload],
+  );
+  /* A resolved pill takes its step's own hue, the same one that step's tile has
+     on the canvas and its group has in the picker. Built from what the caller
+     already threads rather than a second source: `UpstreamRef.manifest` is on
+     hand wherever `upstreamSteps` is. */
+  const pillManifests = useMemo(
+    () =>
+      Object.fromEntries(
+        upstreamSteps.map((step) => [step.id, stepManifests?.[step.id] ?? step.manifest]),
+      ),
+    [upstreamSteps, stepManifests],
   );
   const hint = useMemo(
     () => mismatchHint(parseSegments(text), lookup, paramType, nodeNames),
@@ -125,16 +175,36 @@ export function ExpressionModeField({
     }
   }, [fxMode]);
 
-  /** Insert a canonical reference. In pill mode the PillInput handles the caret;
-   *  in ƒx mode splice the raw `{{ … }}` at the textarea selection (I3: exactly
-   *  the ref, no surrounding spaces) and return focus after it. */
-  const insertRef = (source: RefSource, expression: string) => {
+  /** Insert already-written text. In pill mode `PillInput` owns the caret; in
+   *  ƒx mode splice it at the textarea selection (I3: exactly the text, no
+   *  surrounding spaces) and return focus after it.
+   *
+   *  Text, not a `RefSource`, because that is the picker's contract — its
+   *  `InsertStrategy` has already spelled the reference, and teaching the
+   *  reusable picker about `RefSource` is exactly what would stop it serving a
+   *  code editor and an expression field at once.
+   *
+   *  A live `@` mention is consumed rather than left in front of the insert —
+   *  the same replace Code's `applyPastAt` does for the triggering `@`. */
+  const insertText = (raw: string) => {
     if (!fxMode) {
-      pillRef.current?.insertRef(source, expression);
+      pillRef.current?.insertRaw(raw);
       return;
     }
     const el = textareaRef.current;
-    const raw = segmentFor(source, expression).raw;
+    const current = el?.value ?? text;
+    const mention = fxMentionRef.current;
+    if (el && mention && mentionStillAt(current, mention)) {
+      const next = replaceMention(current, mention, raw);
+      fxMentionRef.current = null;
+      onChange(next);
+      const pos = mention.from + raw.length;
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      });
+      return;
+    }
     if (!el) {
       onChange(text + raw);
       return;
@@ -148,6 +218,40 @@ export function ExpressionModeField({
       el.setSelectionRange(pos, pos);
     });
   };
+
+  const onMentionChange = (active: boolean) => {
+    if (active) {
+      mentionOpenedRef.current = true;
+      setPickerOpen(true);
+      return;
+    }
+    if (mentionOpenedRef.current) {
+      mentionOpenedRef.current = false;
+      setPickerOpen(false);
+    }
+  };
+
+  const onPickerOpenChange = (open: boolean) => {
+    if (!open) {
+      mentionOpenedRef.current = false;
+      pillRef.current?.clearMention();
+      fxMentionRef.current = null;
+    }
+    setPickerOpen(open);
+  };
+
+  const syncFxMention = (el: HTMLTextAreaElement) => {
+    const next = mentionRange(el.value, el.selectionStart ?? 0);
+    fxMentionRef.current = next;
+    onMentionChange(next !== null);
+  };
+
+  /* C1's door, unchanged: the Input card writes through a `RefSource`, because
+     what it hands over is a field of a step and not a written string. It spells
+     through the same one function everything else does and lands in the same
+     place. */
+  const insertRef: InsertRef = (source, expression) =>
+    insertText(segmentFor(source, expression).raw);
 
   /* C1: while the caret is in this field, it is where the Input card's
      click-to-insert writes. `ariaLabel` is both the identity and the name the
@@ -170,7 +274,15 @@ export function ExpressionModeField({
           onEditVariables={onEditVariables}
           payload={payload}
           onWantContracts={onWantContracts}
-          onPick={insertRef}
+          onInsert={insertText}
+          targetLabel={ariaLabel}
+          flowId={flowId}
+          stepManifests={stepManifests}
+          wantsDock={wantsDock}
+          overlayHost={overlayHost}
+          onDockOpenChange={onDockOpenChange}
+          pickerOpen={pickerOpen}
+          onPickerOpenChange={onPickerOpenChange}
           iconOnly
         />
       </div>
@@ -194,7 +306,15 @@ export function ExpressionModeField({
           onEditVariables={onEditVariables}
           payload={payload}
           onWantContracts={onWantContracts}
-          onPick={insertRef}
+          onInsert={insertText}
+          targetLabel={ariaLabel}
+          flowId={flowId}
+          stepManifests={stepManifests}
+          wantsDock={wantsDock}
+          overlayHost={overlayHost}
+          onDockOpenChange={onDockOpenChange}
+          pickerOpen={pickerOpen}
+          onPickerOpenChange={onPickerOpenChange}
         />
       </div>
     ) : null;
@@ -205,7 +325,9 @@ export function ExpressionModeField({
        *  Table-like rows: value + optional inline-end icons, one line tall. */}
       <div
         className={cn(
-          'overflow-hidden rounded-btn border border-line-2 bg-surface transition-[border-color,box-shadow] focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--focus-ring)]',
+          'overflow-hidden',
+          frame === 'boxed' &&
+            'rounded-btn border border-line-2 bg-surface transition-[border-color,box-shadow] focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--focus-ring)]',
           toolbarPlacement === 'inline-end' && 'flex min-w-0 items-stretch',
         )}
         onFocus={() => {
@@ -222,11 +344,23 @@ export function ExpressionModeField({
       >
         <div
           className={cn(
-            'min-w-0 overflow-y-auto',
+            'relative min-w-0 overflow-y-auto',
             toolbarPlacement === 'inline-end' ? 'flex-1' : 'w-full',
             compact ? 'max-h-[72px] min-h-[34px]' : 'max-h-[112px] min-h-[72px]',
           )}
         >
+          {/* Not the input's own `placeholder`: the pill view is a
+              `contentEditable`, which has none. An overlay covers both modes
+              with one rule and cannot be typed over — `pointer-events-none`
+              leaves every click going to the editor underneath. */}
+          {placeholder && text === '' && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute top-2 left-2.5 font-mono text-sm text-ink-3"
+            >
+              {placeholder}
+            </span>
+          )}
           {fxMode ? (
             <Textarea
               ref={textareaRef}
@@ -238,16 +372,24 @@ export function ExpressionModeField({
               aria-label={ariaLabel}
               spellCheck={false}
               value={text}
-              onChange={(event) => onChange(event.target.value)}
+              onChange={(event) => {
+                onChange(event.target.value);
+                syncFxMention(event.target);
+              }}
+              onKeyUp={(event) => syncFxMention(event.currentTarget)}
+              onClick={(event) => syncFxMention(event.currentTarget)}
+              onSelect={(event) => syncFxMention(event.currentTarget)}
             />
           ) : (
             <PillInput
               ref={pillRef}
               value={text}
               onChange={onChange}
+              onMentionChange={onMentionChange}
               ariaLabel={ariaLabel}
               nodeNames={nodeNames}
               lookup={lookup}
+              stepManifests={pillManifests}
               bare
               compact={compact}
               multiline={!compact}
@@ -278,7 +420,15 @@ function ToolbarButtons({
   onEditVariables,
   payload,
   onWantContracts,
-  onPick,
+  onInsert,
+  targetLabel,
+  flowId,
+  stepManifests,
+  wantsDock,
+  overlayHost,
+  onDockOpenChange,
+  pickerOpen,
+  onPickerOpenChange,
   iconOnly = false,
 }: {
   fxMode: boolean;
@@ -290,9 +440,58 @@ function ToolbarButtons({
   onEditVariables?: () => void;
   payload?: StepContract;
   onWantContracts?: () => void;
-  onPick: (source: RefSource, expression: string) => void;
+  onInsert: (text: string) => void;
+  targetLabel: string;
+  flowId: string;
+  stepManifests?: Record<string, UpstreamRef['manifest']>;
+  wantsDock?: boolean;
+  overlayHost?: HTMLElement | null;
+  onDockOpenChange?: (open: boolean) => void;
+  pickerOpen: boolean;
+  onPickerOpenChange: (open: boolean) => void;
   iconOnly?: boolean;
 }) {
+  /* One catalogue per field. The inputs are the memoized objects `ParamPanel`
+     already holds, so a panel of twenty fields recomputes none of them on a
+     keystroke — and building it here rather than threading a `Catalog` prop is
+     what lets every existing caller of this component (the crew inspector, an
+     extension's config form) get the picker without being changed at all. */
+  const catalog = useMemo(
+    () =>
+      buildExpressionCatalog({
+        upstreamSteps,
+        contracts,
+        manifests: stepManifests,
+        variables,
+        payload,
+      }),
+    [upstreamSteps, contracts, stepManifests, variables, payload],
+  );
+  /* P2c: an empty Variables group says the true thing in the list (the
+     adapter already set that copy) and offers the one way out as a *footer*
+     — the same chrome Code uses for "Loop over every item…". The action is a
+     callback, so it is attached here rather than in the pure adapter. */
+  const withEmptyStates = useMemo(() => {
+    if (!onEditVariables) return catalog;
+    const varsEmpty = catalog.steps.some(
+      (step) => step.id === VARIABLES_GROUP_ID && step.fields.length === 0,
+    );
+    if (!varsEmpty) return catalog;
+    return {
+      ...catalog,
+      snippets: [
+        ...(catalog.snippets ?? []),
+        {
+          id: 'declare-variable',
+          label: 'Declare one in Flow settings',
+          onSelect: onEditVariables,
+        },
+      ],
+    };
+  }, [catalog, onEditVariables]);
+  const strategy = useMemo(() => expressionInsertStrategy(), []);
+  const fxSwitchId = useId();
+
   return (
     <>
       {/* §G1d: the word, not just the glyph. This is the control that swaps a
@@ -302,37 +501,67 @@ function ToolbarButtons({
           hover title to explain it. Same argument, same shape as `CodePane`'s
           "As code" toggle. Icon-only rows (inline-end toolbars, one line tall)
           have no room for it and keep the glyph plus its `aria-label`. */}
-      <button
-        type="button"
-        aria-pressed={fxMode}
-        aria-label="Edit as expression"
-        title="Edit as expression"
-        onClick={onToggleFx}
-        className={cn(
-          'touch-target rounded-sm font-mono text-xs font-semibold italic',
-          iconOnly ? 'flex size-7 items-center justify-center' : 'flex items-center gap-1 px-2 py-1',
-          fxMode ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2',
-        )}
-      >
-        ƒx
-        {!iconOnly && <span className="not-italic">As expression</span>}
-      </button>
-      {/* P2c/P2d: `upstreamSteps.length > 0` used to be the whole test, and on a
-          trigger it is always false — which is exactly where the two new
-          sources live. The menu is worth showing when *any* source has
-          something to offer. */}
+      {iconOnly ? (
+        <button
+          type="button"
+          aria-pressed={fxMode}
+          aria-label="Edit as expression"
+          title="Edit as expression"
+          onClick={onToggleFx}
+          className={cn(
+            'touch-target flex size-7 items-center justify-center rounded-sm font-mono text-xs font-semibold italic',
+            fxMode ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2',
+          )}
+        >
+          ƒx
+        </button>
+      ) : (
+        /* A switch, not a pressed button — this is a two-state view mode that
+           stays on until you turn it off, and the mock draws it as one. The
+           icon-only row above keeps the button: a switch needs its label to
+           mean anything, and that row is one line tall with no room for one. */
+        <span className="flex items-center gap-1.5 px-1 py-0.5">
+          <Switch
+            id={fxSwitchId}
+            checked={fxMode}
+            onCheckedChange={onToggleFx}
+            aria-label="Edit as expression"
+          />
+          {/* `Label variant="row"`, not a hand-rolled label element: the
+              words are the proposition the switch turns on, and the design
+              system has exactly one treatment for that. */}
+          <Label
+            variant="row"
+            htmlFor={fxSwitchId}
+            className={cn(
+              'cursor-pointer font-mono text-xs font-semibold',
+              fxMode ? 'text-brand-ink' : 'text-ink-2',
+            )}
+          >
+            <span className="italic">ƒx</span> As expression
+          </Label>
+        </span>
+      )}
+      {/* One picker, one name: `{ } Insert data`, the Code step's chip. The
+          retired menu said "Use data from…" so a tap would not read as
+          capturing the sample; the picker docks a catalogue of fields, which
+          is the same act as inserting into code, so the wording is the same
+          too. Icon-only rows keep the glyph and put the label in aria-label. */}
       {upstreamSteps.length > 0 || variables !== undefined || payload || !iconOnly ? (
-        <InsertDataMenu
-          steps={upstreamSteps}
-          contracts={contracts}
-          variables={variables}
-          onEditVariables={onEditVariables}
-          payload={payload}
+        <InsertPicker
+          flowId={flowId}
+          catalog={withEmptyStates}
+          strategy={strategy}
+          onInsert={onInsert}
+          onWantData={onWantContracts}
           loading={contractsLoading}
-          onOpen={onWantContracts}
-          onPick={onPick}
-          bare
-          iconOnly={iconOnly}
+          targetLabel={targetLabel}
+          triggerVariant={iconOnly ? 'icon' : 'chip'}
+          wantsDock={wantsDock}
+          overlayHost={overlayHost}
+          onDockOpenChange={onDockOpenChange}
+          open={pickerOpen}
+          onOpenChange={onPickerOpenChange}
         />
       ) : null}
     </>

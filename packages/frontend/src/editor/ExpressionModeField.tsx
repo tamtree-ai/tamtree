@@ -13,15 +13,20 @@
  *  contract is descriptive (P12.2 TR10e) and can be wrong or stale; refusing an
  *  expression on its word would make the editor's guess authoritative over the
  *  author's intent. */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 
 import { Label, Switch, Textarea } from '../components/ui';
 import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { toText } from './controls';
 import { parseSegments } from './expression-pills';
+import { FIELD_DRAG_MIME, resolveFieldDragKey, type Catalog } from './insertpicker/catalog';
 import { buildExpressionCatalog, VARIABLES_GROUP_ID } from './insertpicker/expression-adapter';
-import { expressionInsertStrategy } from './insertpicker/insert-strategy';
+import {
+  commitField,
+  expressionInsertStrategy,
+  type InsertStrategy,
+} from './insertpicker/insert-strategy';
 import { InsertPicker } from './insertpicker/InsertPicker';
 import { mentionRange, mentionStillAt, replaceMention, type MentionRange } from './mention';
 import type { UpstreamRef } from './upstream-ref';
@@ -135,6 +140,9 @@ export function ExpressionModeField({
   const firstRender = useRef(true);
   const [focused, setFocused] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  /* Not "is a drag happening" — only whether one carrying a field is over
+     *this* value, which is what the dashed outline is telling the author. */
+  const [dropping, setDropping] = useState(false);
   const mentionOpenedRef = useRef(false);
   const fxMentionRef = useRef<MentionRange | null>(null);
   const text = toText(value);
@@ -157,6 +165,55 @@ export function ExpressionModeField({
     () => mismatchHint(parseSegments(text), lookup, paramType, nodeNames),
     [text, lookup, paramType, nodeNames],
   );
+  /* One catalogue per field, built here rather than in the toolbar because
+     two things now read it: the picker, and the value's own drop target. A
+     dropped `stepId::fieldId` key resolved against a *second* catalogue is
+     how a drop and a tap start spelling different things. The inputs are the
+     memoized objects `ParamPanel` already holds, so a panel of twenty fields
+     recomputes none of them on a keystroke — and building it here rather than
+     threading a `Catalog` prop is what lets every existing caller of this
+     component (the crew inspector, an extension's config form) get the picker
+     without being changed at all. */
+  const catalog = useMemo(
+    () =>
+      buildExpressionCatalog({
+        upstreamSteps,
+        contracts,
+        manifests: stepManifests,
+        variables,
+        payload,
+      }),
+    [upstreamSteps, contracts, stepManifests, variables, payload],
+  );
+  /* P2c: an empty Variables group says the true thing in the list (the
+     adapter already set that copy) and offers the one way out as a *footer*
+     — the same chrome Code uses for "Loop over every item…". The action is a
+     callback, so it is attached here rather than in the pure adapter. It is
+     the picker's copy of the catalogue only: a snippet is something to click,
+     never something a drag can resolve to. */
+  const pickerCatalog = useMemo(() => {
+    if (!onEditVariables) return catalog;
+    const varsEmpty = catalog.steps.some(
+      (step) => step.id === VARIABLES_GROUP_ID && step.fields.length === 0,
+    );
+    if (!varsEmpty) return catalog;
+    return {
+      ...catalog,
+      snippets: [
+        ...(catalog.snippets ?? []),
+        {
+          id: 'declare-variable',
+          label: 'Declare one in Flow settings',
+          onSelect: onEditVariables,
+        },
+      ],
+    };
+  }, [catalog, onEditVariables]);
+  const strategy = useMemo(() => expressionInsertStrategy(), []);
+  /* Whether the picker has anything to offer at all. An icon-only row hides
+     it when it has not; a full-width toolbar keeps the chip, because opening
+     it is also how an author finds out no upstream data exists yet. */
+  const hasPickerData = upstreamSteps.length > 0 || variables !== undefined || Boolean(payload);
 
   // On a mode switch (not initial mount), move focus into the newly shown editor.
   useEffect(() => {
@@ -219,6 +276,74 @@ export function ExpressionModeField({
     });
   };
 
+  /** Where a dropped field lands: at the caret when this value is holding it,
+   *  at the end otherwise. Deliberately not `posAtCoords` — `CodeEditor` drops
+   *  into a laid-out document where every coordinate is a position, while this
+   *  is one short value with a single honest answer once it is not focused.
+   *  The end and not the start, because dragging out of the picker takes focus
+   *  with it on mousedown, and a textarea that has not been focused since
+   *  reports `selectionStart` 0 — which would silently prepend the reference
+   *  to whatever was already written. Pill mode needs no such guard: the
+   *  handle appends when the document selection is not inside it. */
+  const insertDropped = (raw: string) => {
+    const el = textareaRef.current;
+    if (fxMode && el && el.ownerDocument.activeElement !== el) {
+      onChange(text + raw);
+      const pos = text.length + raw.length;
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      });
+      return;
+    }
+    insertText(raw);
+  };
+
+  /* Design spec §C, the expression side of it. `CodeEditor` has taken a
+     dropped field since the Code arc; this is the second target, and it
+     resolves through the same `resolveFieldDragKey` + `commitField` pair, so
+     a drop and a tap on one row can never spell differently. Additive, and
+     fine-pointer by construction (D-CN3): `FieldRow` sets `draggable` only
+     under `(pointer: fine)`, so on a touch device no drag ever starts and
+     nothing here is a gesture the author cannot perform. */
+  const isFieldDrag = (event: ReactDragEvent) => event.dataTransfer.types.includes(FIELD_DRAG_MIME);
+
+  const onDragEnter = (event: ReactDragEvent) => {
+    if (!isFieldDrag(event)) return;
+    event.preventDefault();
+    setDropping(true);
+  };
+  const onDragOver = (event: ReactDragEvent) => {
+    if (!isFieldDrag(event)) return;
+    // Both halves of this matter. `preventDefault` is what makes the box a
+    // drop target at all — and it is also what stops the browser dropping the
+    // drag's own `text/plain` fallback into the `contentEditable` (or the
+    // textarea) underneath, which would write the reference a second time,
+    // unpilled, next to the one we inserted.
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragLeave = (event: ReactDragEvent<HTMLElement>) => {
+    // Where the pointer went: still inside this box (onto a pill, the
+    // placeholder, the overlay) is not a leave, or the outline would flicker
+    // on every pixel crossed between the box and its own children.
+    const related = event.relatedTarget;
+    if (related instanceof Node && event.currentTarget.contains(related)) return;
+    setDropping(false);
+  };
+  const onDrop = (event: ReactDragEvent) => {
+    if (!isFieldDrag(event)) return;
+    event.preventDefault();
+    setDropping(false);
+    const resolved = resolveFieldDragKey(catalog, event.dataTransfer.getData(FIELD_DRAG_MIME));
+    // A key from a stale catalogue (the step or field it names is gone) is the
+    // same no-op a click on a row that has since vanished would be.
+    if (!resolved) return;
+    const result = commitField(resolved.step, resolved.field, strategy);
+    if (!result) return;
+    insertDropped(result.text);
+  };
+
   const onMentionChange = (active: boolean) => {
     if (active) {
       mentionOpenedRef.current = true;
@@ -267,17 +392,14 @@ export function ExpressionModeField({
         <ToolbarButtons
           fxMode={fxMode}
           onToggleFx={onToggleFx}
-          upstreamSteps={upstreamSteps}
-          contracts={contracts}
+          catalog={pickerCatalog}
+          strategy={strategy}
+          hasPickerData={hasPickerData}
           contractsLoading={contractsLoading}
-          variables={variables}
-          onEditVariables={onEditVariables}
-          payload={payload}
           onWantContracts={onWantContracts}
           onInsert={insertText}
           targetLabel={ariaLabel}
           flowId={flowId}
-          stepManifests={stepManifests}
           wantsDock={wantsDock}
           overlayHost={overlayHost}
           onDockOpenChange={onDockOpenChange}
@@ -299,17 +421,14 @@ export function ExpressionModeField({
         <ToolbarButtons
           fxMode={fxMode}
           onToggleFx={onToggleFx}
-          upstreamSteps={upstreamSteps}
-          contracts={contracts}
+          catalog={pickerCatalog}
+          strategy={strategy}
+          hasPickerData={hasPickerData}
           contractsLoading={contractsLoading}
-          variables={variables}
-          onEditVariables={onEditVariables}
-          payload={payload}
           onWantContracts={onWantContracts}
           onInsert={insertText}
           targetLabel={ariaLabel}
           flowId={flowId}
-          stepManifests={stepManifests}
           wantsDock={wantsDock}
           overlayHost={overlayHost}
           onDockOpenChange={onDockOpenChange}
@@ -342,12 +461,20 @@ export function ExpressionModeField({
           }
         }}
       >
+        {/* The drop target is the value, not the whole control: the toolbar
+            under it is buttons, and a field released over the ƒx switch has
+            not been dropped into anything. */}
         <div
+          data-testid="expression-value"
           className={cn(
             'relative min-w-0 overflow-y-auto',
             toolbarPlacement === 'inline-end' ? 'flex-1' : 'w-full',
             compact ? 'max-h-[72px] min-h-[34px]' : 'max-h-[112px] min-h-[72px]',
           )}
+          onDragEnter={onDragEnter}
+          onDragOver={onDragOver}
+          onDragLeave={onDragLeave}
+          onDrop={onDrop}
         >
           {/* Not the input's own `placeholder`: the pill view is a
               `contentEditable`, which has none. An overlay covers both modes
@@ -360,6 +487,15 @@ export function ExpressionModeField({
             >
               {placeholder}
             </span>
+          )}
+          {/* `pointer-events-none`, so the box under it keeps receiving the
+              dragover events that are the only thing keeping this visible. */}
+          {dropping && (
+            <div
+              aria-hidden
+              data-testid="expression-drop-target"
+              className="pointer-events-none absolute inset-0 rounded-btn border-2 border-dashed border-brand-ring bg-brand-soft"
+            />
           )}
           {fxMode ? (
             <Textarea
@@ -413,17 +549,14 @@ export function ExpressionModeField({
 function ToolbarButtons({
   fxMode,
   onToggleFx,
-  upstreamSteps,
-  contracts,
+  catalog,
+  strategy,
+  hasPickerData,
   contractsLoading,
-  variables,
-  onEditVariables,
-  payload,
   onWantContracts,
   onInsert,
   targetLabel,
   flowId,
-  stepManifests,
   wantsDock,
   overlayHost,
   onDockOpenChange,
@@ -433,17 +566,16 @@ function ToolbarButtons({
 }: {
   fxMode: boolean;
   onToggleFx: () => void;
-  upstreamSteps: UpstreamRef[];
-  contracts: Record<string, StepContract | undefined>;
+  /** Already carrying the picker's own empty-state footer — see
+   *  `pickerCatalog`. The raw one stays with the drop target. */
+  catalog: Catalog;
+  strategy: InsertStrategy;
+  hasPickerData: boolean;
   contractsLoading: boolean;
-  variables?: readonly VariableSpec[];
-  onEditVariables?: () => void;
-  payload?: StepContract;
   onWantContracts?: () => void;
   onInsert: (text: string) => void;
   targetLabel: string;
   flowId: string;
-  stepManifests?: Record<string, UpstreamRef['manifest']>;
   wantsDock?: boolean;
   overlayHost?: HTMLElement | null;
   onDockOpenChange?: (open: boolean) => void;
@@ -451,45 +583,6 @@ function ToolbarButtons({
   onPickerOpenChange: (open: boolean) => void;
   iconOnly?: boolean;
 }) {
-  /* One catalogue per field. The inputs are the memoized objects `ParamPanel`
-     already holds, so a panel of twenty fields recomputes none of them on a
-     keystroke — and building it here rather than threading a `Catalog` prop is
-     what lets every existing caller of this component (the crew inspector, an
-     extension's config form) get the picker without being changed at all. */
-  const catalog = useMemo(
-    () =>
-      buildExpressionCatalog({
-        upstreamSteps,
-        contracts,
-        manifests: stepManifests,
-        variables,
-        payload,
-      }),
-    [upstreamSteps, contracts, stepManifests, variables, payload],
-  );
-  /* P2c: an empty Variables group says the true thing in the list (the
-     adapter already set that copy) and offers the one way out as a *footer*
-     — the same chrome Code uses for "Loop over every item…". The action is a
-     callback, so it is attached here rather than in the pure adapter. */
-  const withEmptyStates = useMemo(() => {
-    if (!onEditVariables) return catalog;
-    const varsEmpty = catalog.steps.some(
-      (step) => step.id === VARIABLES_GROUP_ID && step.fields.length === 0,
-    );
-    if (!varsEmpty) return catalog;
-    return {
-      ...catalog,
-      snippets: [
-        ...(catalog.snippets ?? []),
-        {
-          id: 'declare-variable',
-          label: 'Declare one in Flow settings',
-          onSelect: onEditVariables,
-        },
-      ],
-    };
-  }, [catalog, onEditVariables]);
-  const strategy = useMemo(() => expressionInsertStrategy(), []);
   const fxSwitchId = useId();
 
   return (
@@ -547,10 +640,10 @@ function ToolbarButtons({
           capturing the sample; the picker docks a catalogue of fields, which
           is the same act as inserting into code, so the wording is the same
           too. Icon-only rows keep the glyph and put the label in aria-label. */}
-      {upstreamSteps.length > 0 || variables !== undefined || payload || !iconOnly ? (
+      {hasPickerData || !iconOnly ? (
         <InsertPicker
           flowId={flowId}
-          catalog={withEmptyStates}
+          catalog={catalog}
           strategy={strategy}
           onInsert={onInsert}
           onWantData={onWantContracts}

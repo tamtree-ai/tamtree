@@ -1191,6 +1191,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
             >
               <div
                 class="relative min-w-0 overflow-y-auto w-full max-h-[112px] min-h-[72px]"
+                data-testid="expression-value"
               >
                 <div
                   aria-label="Name"

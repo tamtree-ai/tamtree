@@ -1735,3 +1735,186 @@ describe('the trigger payload schema (T3.4)', () => {
     expect(screen.queryByRole('button', { name: 'JSON' })).not.toBeInTheDocument();
   });
 });
+
+/**
+ * Phase 5 — the sweep. The picker reached every param the moment
+ * `ExpressionModeField` mounted it, which is exactly the kind of claim that is
+ * true in the abstract and wrong on three node types. So: each of these is
+ * rendered and read — the picker opens on the param, names *that* param as its
+ * target, and what it inserts is the `{{ }}` the engine resolves.
+ *
+ * Params are transcribed from the manifests they belong to
+ * (`packages/nodes/tamtree_nodes/http.py`, `utility.py`, `connectors/launch.py`,
+ * `packages/ai/tamtree_ai/nodes.py`); `packages/nodes/tests/test_param_controls.py`
+ * pins the types this file assumes, so a manifest edit cannot quietly leave
+ * this sweep asserting something the product no longer does.
+ */
+describe('the data picker, on every node type that maps upstream data', () => {
+  const UPSTREAM = {
+    flowId: 'flow-1',
+    upstreamSteps: [{ id: 'fetch', name: 'Fetch orders' }],
+  };
+  const CONTRACTS = {
+    fetch: {
+      node_id: 'fetch',
+      port: 'main',
+      provenance: null,
+      json_schema: {},
+      fields: [
+        {
+          name: 'email',
+          path: 'email',
+          expression: '["email"]',
+          type: 'string',
+          required: false,
+          sample: 'ada@example.com',
+          children: [],
+          description: null,
+        },
+      ],
+      drift: [],
+      sources: [],
+      sample_source: 'run' as const,
+      run_id: null,
+    },
+  };
+  const REF = '{{ $node("fetch").json["email"] }}';
+
+  const str = (name: string, label: string): ParamField => ({ name, label, type: 'string' });
+  const map = (name: string, label: string): ParamField => ({ name, label, type: 'json' });
+
+  interface Case {
+    /** The node type, which is what `keyValueParam` is keyed by. */
+    node: string;
+    param: ParamField;
+    /** Existing value, for the row-shaped params — a map with no rows has no
+     *  value control to insert into, and adding one is `KeyValueEditor`'s own
+     *  test, not this one. */
+    value?: unknown;
+    /** What the picker's header must name. A row names itself by its
+     *  `key-value-params.ts` **noun** — "Header value 1", not "Headers value
+     *  1" — which is right inside one panel and is also why an HTTP body row
+     *  and a Set Fields row both say "Field value 1". */
+    target: string;
+    /** What lands in the param. */
+    expected: unknown;
+  }
+
+  const CASES: [string, Case][] = [
+    [
+      'HTTP · URL',
+      { node: 'tamtree.http_request', param: str('url', 'URL'), target: 'URL', expected: REF },
+    ],
+    [
+      'HTTP · a header value',
+      {
+        node: 'tamtree.http_request',
+        param: map('headers', 'Headers'),
+        value: { 'X-Customer': '' },
+        target: 'Header value 1',
+        expected: { 'X-Customer': REF },
+      },
+    ],
+    [
+      'HTTP · a query parameter',
+      {
+        node: 'tamtree.http_request',
+        param: map('query', 'Query parameters'),
+        value: { email: '' },
+        target: 'Parameter value 1',
+        expected: { email: REF },
+      },
+    ],
+    [
+      'HTTP · a body field',
+      {
+        node: 'tamtree.http_request',
+        param: map('body', 'JSON body'),
+        value: { to: '' },
+        target: 'Field value 1',
+        expected: { to: REF },
+      },
+    ],
+    [
+      'Code · an Input Data row (§G)',
+      {
+        node: 'tamtree.code',
+        param: { name: 'input_data', label: 'Inputs', type: 'collection' },
+        value: [{ key: 'who', value: '' }],
+        target: 'Input value 1',
+        expected: [{ key: 'who', value: REF }],
+      },
+    ],
+    [
+      'If · the condition',
+      {
+        node: 'tamtree.if',
+        param: str('condition', 'Condition'),
+        target: 'Condition',
+        expected: REF,
+      },
+    ],
+    [
+      'Filter · the condition',
+      {
+        node: 'tamtree.filter',
+        param: str('condition', 'Condition'),
+        target: 'Condition',
+        expected: REF,
+      },
+    ],
+    [
+      'Switch · the value matched against the cases',
+      { node: 'tamtree.switch', param: str('value', 'Value'), target: 'Value', expected: REF },
+    ],
+    [
+      'Agent step · the input sent to the agent',
+      {
+        node: 'tamtree.agent_step',
+        param: str('prompt', 'Input'),
+        target: 'Input',
+        expected: REF,
+      },
+    ],
+    [
+      'Chat · the prompt',
+      { node: 'tamtree.llm_chat', param: str('prompt', 'Prompt'), target: 'Prompt', expected: REF },
+    ],
+    [
+      'Gmail · the body of the mail',
+      {
+        node: 'tamtree.gmail_send',
+        param: str('body', 'Body'),
+        target: 'Body',
+        expected: REF,
+      },
+    ],
+    [
+      'Set Fields · a field value',
+      {
+        node: 'tamtree.set',
+        param: map('fields', 'Fields'),
+        value: { greeting: '' },
+        target: 'Field value 1',
+        expected: { greeting: REF },
+      },
+    ],
+  ];
+
+  it.each(CASES)('%s', async (_name, testCase) => {
+    const { onChange } = panel(
+      [testCase.param],
+      testCase.value === undefined ? {} : { [testCase.param.name]: testCase.value },
+      ['Fetch orders'],
+      { name: testCase.node, contracts: CONTRACTS, props: UPSTREAM },
+    );
+    // One param, so one trigger — the picker a row carries and the picker a
+    // whole param carries are the same control, and this is where that would
+    // stop being true.
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    const sheet = screen.getByRole('dialog', { name: 'Insert data' });
+    expect(within(sheet).getByText(testCase.target)).toBeInTheDocument();
+    fireEvent.click(await within(sheet).findByRole('button', { name: /^email/ }));
+    expect(onChange).toHaveBeenCalledWith(testCase.param.name, testCase.expected);
+  });
+});

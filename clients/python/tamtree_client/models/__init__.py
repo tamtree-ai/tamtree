@@ -48,6 +48,7 @@ from .code_test_in import CodeTestIn
 from .code_test_in_input_data_item import CodeTestInInputDataItem
 from .code_test_in_sample_items_type_0_item import CodeTestInSampleItemsType0Item
 from .code_test_out import CodeTestOut
+from .code_test_out_inputs import CodeTestOutInputs
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
 from .code_test_out_variables import CodeTestOutVariables
 from .component_state_out import ComponentStateOut
@@ -563,6 +564,7 @@ __all__ = (
     "CodeTestInInputDataItem",
     "CodeTestInSampleItemsType0Item",
     "CodeTestOut",
+    "CodeTestOutInputs",
     "CodeTestOutItemsType0Item",
     "CodeTestOutVariables",
     "ComponentStateOut",

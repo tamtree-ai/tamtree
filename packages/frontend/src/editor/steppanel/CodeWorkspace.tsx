@@ -30,7 +30,7 @@
  */
 
 import { MousePointerClick, Play, X } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } from '../CodeEditor';
@@ -38,14 +38,18 @@ import { clearCodeSplit, readCodeSplit, useLayoutReset, writeCodeSplit } from '.
 import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
 import type { UpstreamRef } from '../InsertDataMenu';
+import { resolveFieldDragKey, type Catalog } from '../insertpicker/catalog';
+import { codeInsertStrategy, commitField } from '../insertpicker/insert-strategy';
+import { InsertPicker, type InsertPickerProps } from '../insertpicker/InsertPicker';
 import type { PinnedData, PinnedItem } from '../types';
 import { itemAccessor, subscriptKey } from './code-accessors';
-import { DataReference } from './DataReference';
 import type { CodeDataSources } from './code-data';
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
-import { caretLabel, CodeArgs } from './CodePane';
+import { caretLabel, ChipsToggle, CodeArgs } from './CodePane';
 import { useStepInput } from './InputCard';
+import { chipContextFromCatalog, computeUses, type ReferenceChip } from './reference-chips';
+import { UsesLine } from './UsesLine';
 
 type Pane = 'input' | 'output' | 'logs';
 
@@ -130,17 +134,29 @@ export interface CodeWorkspaceProps {
   upstreamSteps: UpstreamRef[];
   runId?: string;
   pinnedData?: PinnedData;
-  /** What this step's code can see. Threaded here as well as into `CodePane`
-   *  so ⌘E is not the surface where the feature quietly disappears — the
-   *  workspace exists for the long editing session, which is exactly when you
-   *  need it. */
+  /** What this step's code can see: the argument chips and completion
+   *  sources. Threaded here as well as into `CodePane` so ⌘E is not the
+   *  surface where the feature quietly disappears — the workspace exists for
+   *  the long editing session, which is exactly when you need it. */
   data?: CodeDataSources;
-  onEditVariables?: () => void;
-  onAddInput?: () => void;
+  /** The picker's own data (design spec §A). See `CodePane`'s `catalog` prop. */
+  catalog?: Catalog;
+  flowId?: string;
+  onIndirectInsert?: InsertPickerProps['onIndirectInsert'];
   onWantData?: () => void;
   onClose: () => void;
-  /** Where to mount. The editor grid, in the product. */
+  /** Where to mount. The editor grid, in the product. Also the insert-data
+   *  picker's own dock frame's mount point (design spec §A3: the ⌘E
+   *  workspace is the dock's other opt-in caller) — the workspace's own
+   *  `z-50` full-grid overlay covers whatever else is portalled here, which
+   *  is why the dock renders one layer above it (`InsertPicker.tsx`'s own
+   *  comment on its `z-[60]`). */
   host?: HTMLElement | null;
+  /** Told when the picker's `dock` frame opens or closes — see
+   *  `CodePaneProps.onInsertDockOpenChange`. */
+  onInsertDockOpenChange?: (open: boolean) => void;
+  /** Design spec §B4: see `CodePaneProps.onSelectStep`. */
+  onSelectStep?: (id: string) => void;
 }
 
 function PaneButton({
@@ -180,17 +196,40 @@ export function CodeWorkspace({
   runId,
   pinnedData,
   data,
-  onEditVariables,
-  onAddInput,
+  catalog,
+  flowId,
+  onIndirectInsert,
   onWantData,
   onClose,
   host,
+  onInsertDockOpenChange,
+  onSelectStep,
 }: CodeWorkspaceProps) {
   const { pct, resizing, startResize, reset } = useCodeSplit();
   const [caret, setCaret] = useState<CodeCaret>({ line: 1, col: 1 });
+  const [chips, setChips] = useState(true);
+  const [references, setReferences] = useState<readonly ReferenceChip[]>([]);
   const input = useStepInput({ upstreamSteps, runId, pinnedData });
   const editor = useRef<CodeEditorHandle | null>(null);
   const insert = (text: string) => editor.current?.insertAtCursor(text);
+  const strategy = codeInsertStrategy();
+  const chipContext = useMemo(
+    () => chipContextFromCatalog(catalog, data?.args),
+    [catalog, data?.args],
+  );
+  const uses = useMemo(() => computeUses(references), [references]);
+  // See `CodePane`'s own `onFieldDrop` for the reasoning — identical here.
+  const onFieldDrop = ({ key, pos }: { key: string; pos: number }) => {
+    if (!catalog) return;
+    const resolved = resolveFieldDragKey(catalog, key);
+    if (!resolved) return;
+    const result = commitField(resolved.step, resolved.field, strategy);
+    if (!result) return;
+    editor.current?.insertAt(pos, result.text);
+    if (result.sideEffect) {
+      onIndirectInsert?.({ field: resolved.field, step: resolved.step, sideEffect: result.sideEffect });
+    }
+  };
   // Which pane the reader picked; until they pick one the run decides, so the
   // pane worth looking at is in front after every run — a failure opens on
   // Logs, where the traceback is, and a success on Output.
@@ -212,9 +251,6 @@ export function CodeWorkspace({
       )}
     >
       <header className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-sm font-[650] text-ink">
-          {stepName} — code
-        </span>
         <button
           type="button"
           onClick={codeRun.run}
@@ -234,6 +270,9 @@ export function CodeWorkspace({
               sandbox probe, one word for it; the real run keeps its own. */}
           {codeRun.running ? 'Running…' : 'Run code'}
         </button>
+        <span className="min-w-0 flex-1 truncate text-sm font-[650] text-ink">
+          {stepName} — code
+        </span>
         <button
           type="button"
           onClick={onClose}
@@ -263,20 +302,32 @@ export function CodeWorkspace({
             readOnly={readOnly}
             onCaret={setCaret}
             completion={data}
+            chips={chips}
+            chipContext={chipContext}
+            onReferences={setReferences}
+            onFieldDrop={onFieldDrop}
             handleRef={editor}
           />
           {data && <CodeArgs data={data} onInsert={insert} />}
           <span className="flex shrink-0 items-center gap-1 px-0.5 text-xs text-ink-3">
-            <span className="font-mono tabular-nums">{caretLabel(caret)}</span>
-            {data && (
-              <DataReference
+            <span className="shrink-0 font-mono tabular-nums">{caretLabel(caret)}</span>
+            <span className="min-w-0 flex-1 truncate" data-testid="code-uses">
+              <UsesLine steps={uses} onSelectStep={onSelectStep} />
+            </span>
+            <ChipsToggle on={chips} onToggle={() => setChips((current) => !current)} />
+            {catalog && (
+              <InsertPicker
                 className="ml-auto"
-                language={language}
-                data={data}
+                flowId={flowId ?? ''}
+                catalog={catalog}
+                strategy={strategy}
                 onInsert={insert}
-                onEditVariables={onEditVariables}
-                onAddInput={onAddInput}
+                onIndirectInsert={onIndirectInsert}
                 onWantData={onWantData}
+                onReturnFocus={() => editor.current?.focus()}
+                wantsDock
+                overlayHost={host}
+                onDockOpenChange={onInsertDockOpenChange}
               />
             )}
           </span>

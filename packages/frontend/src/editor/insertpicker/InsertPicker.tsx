@@ -1,0 +1,785 @@
+/**
+ * InsertPicker — the reusable core (design spec §A3): one popover that turns
+ * a `Catalog` and an `InsertStrategy` into a searchable, keyboard-complete,
+ * starrable field list. Today's caller is the Code step's `{ } Insert data`
+ * trigger (§B2); an expression field or a mapping table adopts it by writing
+ * a `Catalog` and an `InsertStrategy` of their own — nothing in here knows
+ * Code exists.
+ *
+ * **Three frames, one body** (plan Phase 3). `usePickerFrame` (`frame.ts`)
+ * decides which, from the viewport width and the caller's own `wantsDock`
+ * opt-in: `sheet` under 1024px (`InsertDataMenu`'s T3.11 pattern, verbatim),
+ * `dock` at 1280px and above when the caller opts in (Code step, ⌘E
+ * workspace), `popover` everywhere else — including a 1280px window that
+ * never opted in, which falls back to `popover` rather than sitting one frame
+ * short of one it never asked for. All three wrap the same `PickerBody`: the
+ * header/search/tabs/body/footer anatomy, the keyboard contract and the a11y
+ * contract live there once, and only the chrome around it differs.
+ *
+ * D-CN1 (decided, option 2): a step the sandbox cannot read directly (`items`
+ * only ever binds the immediate ancestor) still appears, dimmed, under a
+ * "needs a row" label. Picking one of its fields inserts the same way and
+ * also asks the caller (`onIndirectInsert`) to create the Input Data row that
+ * makes the read real — visibly, with an Undo, never silently (`00-overview
+ * .md`'s Route B objection is exactly a picker that writes `inputs['x']`
+ * behind the author's back).
+ */
+
+import { ChevronRight, Search, Star, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+
+import { Input, Popover, PopoverContent, PopoverTrigger, Tabs, TabsList, TabsTrigger } from '../../components/ui';
+import { cn } from '../../lib/utils';
+import { DOCK_WIDTH_PX, FLOAT_BOTTOM_CLASS, FLOAT_TOP_CLASS } from '../inspector-layout';
+import { NodeIcon } from '../node-icons';
+import { tileFor, tileStyle } from '../tiles';
+import { FIELD_DRAG_MIME, fieldDragKey, type Catalog, type CatalogField, type CatalogStep } from './catalog';
+import {
+  pushRecentField,
+  readFavoriteFields,
+  readRecentFields,
+  toggleFavoriteField,
+  type FieldRef,
+} from './field-prefs';
+import { useMediaMatches, usePickerFrame } from './frame';
+import { commitField, type InsertSideEffect, type InsertStrategy } from './insert-strategy';
+
+/** Over this many fields, a step's group starts collapsed (design spec §A3's
+ *  `autoCollapse` prop, the mock's own default). */
+const AUTO_COLLAPSE_DEFAULT = 5;
+
+type PickerTab = 'all' | 'recent' | 'saved';
+
+interface Row {
+  step: CatalogStep;
+  field: CatalogField;
+}
+
+function fieldRef(row: Row): FieldRef {
+  return { stepId: row.step.id, fieldId: row.field.id };
+}
+
+function fieldRefKey(ref: FieldRef): string {
+  return `${ref.stepId}::${ref.fieldId}`;
+}
+
+/** Every (step, field) pair in catalogue order — the "All" tab's rows before
+ *  search or collapse are applied. */
+function flattenCatalog(catalog: Catalog): Row[] {
+  const rows: Row[] = [];
+  for (const step of catalog.steps) {
+    for (const field of step.fields) rows.push({ step, field });
+  }
+  return rows;
+}
+
+/** Field label, path **and step name** — the mock's filter does all three,
+ *  and keeping it is why searching "email" finds `set_1.email` and
+ *  `trigger.body.email` together (design spec §A3, search). */
+function matchesQuery(row: Row, needle: string): boolean {
+  if (!needle) return true;
+  return (
+    row.field.label.toLowerCase().includes(needle) ||
+    row.field.path.toLowerCase().includes(needle) ||
+    row.step.name.toLowerCase().includes(needle)
+  );
+}
+
+export interface InsertPickerProps {
+  /** Scopes recents/favourites (`field-prefs.ts`) — a per-flow, not per-user,
+   *  preference. */
+  flowId: string;
+  catalog: Catalog;
+  strategy: InsertStrategy;
+  /** What lands at the caret. The picker never formats the text itself — see
+   *  `insert-strategy.ts`'s header. */
+  onInsert: (text: string) => void;
+  /** D-CN1 option 2: fired alongside `onInsert` when the picked field came
+   *  from a step the sandbox cannot read directly. The caller creates the
+   *  visible Input Data row (and its own Undo) — the picker only names what
+   *  the row should carry. */
+  onIndirectInsert?: (args: { field: CatalogField; step: CatalogStep; sideEffect: InsertSideEffect }) => void;
+  /** Fired the first time the popover opens — the panel's contract fetch is
+   *  lazy, so this is what makes an unfetched step's fields arrive at all. */
+  onWantData?: () => void;
+  /** Puts focus back in the editor caret after a pick, and on close (§A4).
+   *  `insertAtCursor` already focuses during `onInsert`, but a dock/sheet
+   *  click leaves focus on the picker row, and an indirect insert re-renders
+   *  Inputs — both would otherwise steal the caret the author is typing at. */
+  onReturnFocus?: () => void;
+  /** The mock's `autoCollapse` prop. */
+  autoCollapseOver?: number;
+  /** Design spec §A3: opt into the `dock` frame at ≥1280px — "Code step and
+   *  the ⌘E workspace only." Every other caller omits this (or passes
+   *  `false`) and stays on `popover`/`sheet` whatever the window is. Off by
+   *  default, per the plan's Risks note: shipping the popover and sheet does
+   *  not depend on this ever being `true`. */
+  wantsDock?: boolean;
+  /** Where the `dock` frame portals to — the editor grid's own mount point
+   *  (`FlowCanvas`'s `overlayHost`), so the dock inherits `--inspector-w` and
+   *  positions against the same box the inspector card floats in. Without one
+   *  the `dock` frame is unreachable: `wantsDock` is ignored and the picker
+   *  renders as a popover instead, so a caller that opts in before wiring
+   *  this up degrades rather than breaking. */
+  overlayHost?: HTMLElement | null;
+  /** Told whenever the `dock` frame's own open/closed state changes — never
+   *  fired by `popover`/`sheet`. The canvas offset the dock costs
+   *  (`insertPickerDockInsetPx`, `inspector-layout.ts`) only applies while the
+   *  dock is actually open, and only the picker knows that. */
+  onDockOpenChange?: (open: boolean) => void;
+  className?: string;
+}
+
+/** A group heading with its binding beside it, styled by category. Reused
+ *  across `PickerBody`'s three tabs — Recent/Saved are the same accordions,
+ *  just over a smaller row set. */
+function StepGroup({
+  step,
+  fields,
+  expanded,
+  onToggle,
+  searching,
+  highlightedId,
+  activeDescendantId,
+  favSet,
+  strategy,
+  onPick,
+  onToggleFavorite,
+  pointerFine,
+}: {
+  step: CatalogStep;
+  fields: CatalogField[];
+  expanded: boolean;
+  onToggle: () => void;
+  searching: boolean;
+  highlightedId: string | null;
+  activeDescendantId: (row: Row) => string;
+  favSet: Set<string>;
+  strategy: InsertStrategy;
+  onPick: (row: Row, keepOpen: boolean) => void;
+  onToggleFavorite: (row: Row) => void;
+  pointerFine: boolean;
+}) {
+  const tile = tileFor(step.manifest);
+  return (
+    <div role="group" aria-label={step.name} className="border-t border-line first:border-t-0">
+      <button
+        type="button"
+        onClick={onToggle}
+        disabled={searching}
+        title={!step.direct ? `${step.name} — needs an Input Data row to reach` : undefined}
+        style={{ borderLeftColor: tile.ink, backgroundColor: tile.soft }}
+        className={cn(
+          'touch-row flex w-full items-center gap-2 border-l-4 px-2.5 py-1.5 text-left',
+          !step.direct && 'opacity-70',
+        )}
+      >
+        <span
+          style={tileStyle(tile)}
+          className="flex size-[26px] shrink-0 items-center justify-center rounded-md"
+        >
+          {/* `CatalogStep.manifest` is `Pick<NodeManifest, 'category' | 'kind'>`
+              (catalog.ts's own documented correction) — no `name` to look up a
+              per-type icon by, so this always resolves through the category
+              fallback `NodeIcon` already has. Category is what the tile's
+              colour carries too, so the two read as one picture. */}
+          <NodeIcon type="" manifest={step.manifest} size={16} />
+        </span>
+        <span className="min-w-0 flex-1 truncate font-mono text-sm font-semibold text-ink">
+          {step.name}
+        </span>
+        {!step.direct && (
+          <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-xs font-bold tracking-wide text-ink-3 uppercase">
+            needs a row
+          </span>
+        )}
+        <span className="shrink-0 text-xs text-ink-3">{step.kindLabel}</span>
+        <span className="shrink-0 text-xs tabular-nums text-ink-3">{fields.length}</span>
+        <ChevronRight
+          aria-hidden
+          className={cn('size-3.5 shrink-0 text-ink-3 transition-transform', expanded && 'rotate-90')}
+        />
+      </button>
+      {expanded &&
+        (fields.length === 0 ? (
+          // A step with nothing to search only renders at all outside a
+          // search (`PickerBody`'s `stepsForTab`) — while searching, a step
+          // with no *matching* field is dropped rather than shown empty, so
+          // this is always the "genuinely nothing known" case.
+          <PickerEmpty>
+            {`Nothing is known about ${step.name}'s output yet. Run the flow, pin some data, or describe its shape.`}
+          </PickerEmpty>
+        ) : (
+          fields.map((field) => {
+            const row: Row = { step, field };
+            const id = activeDescendantId(row);
+            return (
+              <FieldRow
+                key={field.id}
+                id={id}
+                row={row}
+                highlighted={highlightedId === id}
+                favorite={favSet.has(fieldRefKey(fieldRef(row)))}
+                strategy={strategy}
+                onPick={() => onPick(row, false)}
+                onToggleFavorite={() => onToggleFavorite(row)}
+                pointerFine={pointerFine}
+              />
+            );
+          })
+        ))}
+    </div>
+  );
+}
+
+/** One insertable row: drag dot (fine pointers only), type glyph, label at
+ *  `depth × 16px`, type word, sample (only when `step.live`), star. */
+function FieldRow({
+  id,
+  row,
+  highlighted,
+  favorite,
+  strategy,
+  onPick,
+  onToggleFavorite,
+  pointerFine,
+}: {
+  id: string;
+  row: Row;
+  highlighted: boolean;
+  favorite: boolean;
+  strategy: InsertStrategy;
+  onPick: () => void;
+  onToggleFavorite: () => void;
+  pointerFine: boolean;
+}) {
+  const { step, field } = row;
+  const committed = commitField(step, field, strategy);
+  const spelled = committed?.text ?? strategy.spell(field, step);
+  // Design spec §C: `draggable` only under `(pointer: fine)` — no feature is
+  // drag-only, so a coarse pointer simply never sees the attribute rather
+  // than seeing a drag it cannot start. `dataTransfer` carries the same
+  // `stepId::fieldId` key `resolveFieldDragKey` reads back, plus `spelled` —
+  // the exact string `commitField` gave `onPick` too — as the `text/plain`
+  // fallback for a drop outside the editor.
+  const onDragStart = (event: React.DragEvent) => {
+    event.dataTransfer.setData(FIELD_DRAG_MIME, fieldDragKey(step.id, field.id));
+    event.dataTransfer.setData('text/plain', spelled);
+    event.dataTransfer.effectAllowed = 'copy';
+  };
+  return (
+    <div
+      id={id}
+      role="option"
+      aria-selected={highlighted}
+      draggable={pointerFine}
+      onDragStart={pointerFine ? onDragStart : undefined}
+      className={cn(
+        'touch-row group flex w-full items-center gap-2 py-[7px] pr-1.5 pl-2.5 text-left',
+        highlighted ? 'bg-brand-soft' : 'hover:bg-surface-2',
+      )}
+    >
+      <span aria-hidden className="fine-pointer-flex size-3 shrink-0 items-center justify-center text-ink-3">
+        ⠿
+      </span>
+      <button
+        type="button"
+        onClick={onPick}
+        title={`Insert ${spelled}`}
+        style={{ paddingLeft: field.depth * 16 }}
+        className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-left"
+      >
+        {/* The type glyph: decorative shorthand, `aria-hidden` per §A5 — the
+            full type word right after it is what carries the meaning. */}
+        <span aria-hidden className="shrink-0 rounded-sm bg-surface-2 px-1 text-xs font-bold text-ink-3 uppercase">
+          {field.type.slice(0, 3)}
+        </span>
+        <span className="min-w-0 truncate font-mono text-sm font-medium text-ink">{field.label}</span>
+        <span className="shrink-0 text-xs text-ink-3">{field.type}</span>
+        {step.live && field.sample != null && field.sample !== '' && (
+          <span className="ml-auto max-w-[40%] truncate font-mono text-xs text-ink-3">
+            {field.sample}
+          </span>
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggleFavorite();
+        }}
+        title={favorite ? 'Remove from Saved' : 'Save this field'}
+        aria-label={favorite ? `Remove ${field.label} from Saved` : `Save ${field.label}`}
+        aria-pressed={favorite}
+        className="touch-target shrink-0 rounded-sm p-1 text-ink-3 hover:bg-surface-2 hover:text-ink-2"
+      >
+        <Star className={cn('size-3.5', favorite && 'fill-brand-ink text-brand-ink')} aria-hidden />
+      </button>
+    </div>
+  );
+}
+
+/** Warn, don't hide (B3's rule, carried into every empty state here): each
+ *  one names the way out, never just the absence. */
+function PickerEmpty({ children }: { children: React.ReactNode }) {
+  return <p className="px-3 py-2 text-sm text-ink-3">{children}</p>;
+}
+
+function PickerBody({
+  flowId,
+  catalog,
+  strategy,
+  onInsert,
+  onIndirectInsert,
+  onReturnFocus,
+  autoCollapseOver,
+  searchRef,
+  onRequestClose,
+  pointerFine,
+}: {
+  flowId: string;
+  catalog: Catalog;
+  strategy: InsertStrategy;
+  onInsert: (text: string) => void;
+  onIndirectInsert?: InsertPickerProps['onIndirectInsert'];
+  onReturnFocus?: InsertPickerProps['onReturnFocus'];
+  autoCollapseOver: number;
+  searchRef: React.RefObject<HTMLInputElement | null>;
+  onRequestClose: () => void;
+  pointerFine: boolean;
+}) {
+  const [query, setQuery] = useState('');
+  const [tab, setTab] = useState<PickerTab>('all');
+  const [highlight, setHighlight] = useState(0);
+  const [manualExpanded, setManualExpanded] = useState<Record<string, boolean>>({});
+  const [recents, setRecents] = useState<FieldRef[]>(() => readRecentFields(flowId));
+  const [favs, setFavs] = useState<FieldRef[]>(() => readFavoriteFields(flowId));
+
+  const needle = query.trim().toLowerCase();
+  const searching = needle.length > 0;
+
+  const allRows = useMemo(() => flattenCatalog(catalog), [catalog]);
+  const favSet = useMemo(() => new Set(favs.map(fieldRefKey)), [favs]);
+  const totalFieldCount = allRows.length;
+
+  const recentRows = useMemo(
+    () =>
+      recents
+        .map((ref) => allRows.find((row) => row.step.id === ref.stepId && row.field.id === ref.fieldId))
+        .filter((row): row is Row => row !== undefined),
+    [recents, allRows],
+  );
+  const savedRows = useMemo(
+    () => allRows.filter((row) => favSet.has(fieldRefKey(fieldRef(row)))),
+    [allRows, favSet],
+  );
+
+  const rowsForTab = tab === 'recent' ? recentRows : tab === 'saved' ? savedRows : allRows;
+  const filteredRows = useMemo(
+    () => rowsForTab.filter((row) => matchesQuery(row, needle)),
+    [rowsForTab, needle],
+  );
+
+  const fieldsByStep = useMemo(() => {
+    const map = new Map<string, CatalogField[]>();
+    for (const row of filteredRows) {
+      const list = map.get(row.step.id);
+      if (list) list.push(row.field);
+      else map.set(row.step.id, [row.field]);
+    }
+    return map;
+  }, [filteredRows]);
+
+  // Step order preserved from the catalogue (recency order inside Recent is
+  // carried by the *rows* the caller resolves elsewhere if it ever needs the
+  // flat form — the accordion itself always reads top to bottom by step, the
+  // same shape as All and Saved, so one component draws all three tabs).
+  const stepsForTab = useMemo(() => {
+    const present = new Set(filteredRows.map((row) => row.step.id));
+    return catalog.steps.filter((step) => present.has(step.id) || (tab === 'all' && !searching));
+  }, [catalog.steps, filteredRows, tab, searching]);
+
+  // A picker that opens with every group shut reads as empty, not organized
+  // — the failure mode is real once a step's fields outnumber
+  // `autoCollapseOver` for *every* step in the tab (a flow talking to real
+  // APIs, not the toy fixtures `autoCollapseOver` was sized against). When
+  // that happens, the first step opens anyway: one group visible is the
+  // floor, not just the common case the per-step field-count rule usually
+  // lands on by itself.
+  const anyAutoExpanded = useMemo(
+    () =>
+      stepsForTab.some((step) => (fieldsByStep.get(step.id) ?? []).length <= autoCollapseOver),
+    [stepsForTab, fieldsByStep, autoCollapseOver],
+  );
+
+  const isExpanded = (step: CatalogStep, fieldCount: number): boolean => {
+    if (searching) return true;
+    if (manualExpanded[step.id] !== undefined) return manualExpanded[step.id]!;
+    if (fieldCount <= autoCollapseOver) return true;
+    return !anyAutoExpanded && step.id === stepsForTab[0]?.id;
+  };
+
+  const visibleRows = useMemo(() => {
+    const out: Row[] = [];
+    for (const step of stepsForTab) {
+      const fields = fieldsByStep.get(step.id) ?? [];
+      if (!isExpanded(step, fields.length)) continue;
+      out.push(...fields.map((field) => ({ step, field })));
+    }
+    return out;
+  }, [stepsForTab, fieldsByStep, manualExpanded, searching, autoCollapseOver]);
+
+  useEffect(() => {
+    setHighlight(0);
+  }, [query, tab]);
+
+  const rowId = (row: Row) => `insert-picker-row-${row.step.id}::${row.field.id}`;
+  const highlightedRow = visibleRows[highlight] ?? null;
+  const highlightedId = highlightedRow ? rowId(highlightedRow) : null;
+
+  const commit = (row: Row) => {
+    const result = commitField(row.step, row.field, strategy);
+    if (!result) return;
+    onInsert(result.text);
+    if (result.sideEffect) {
+      onIndirectInsert?.({ field: row.field, step: row.step, sideEffect: result.sideEffect });
+    }
+    setRecents(pushRecentField(flowId, fieldRef(row)));
+    // The click that committed this lived in the picker (dock, sheet, or
+    // popover), so the caret is no longer in the editor. `insertAtCursor`
+    // focuses during `onInsert`, but an indirect row then re-renders Inputs
+    // and that paint can steal it back — restore after the frame.
+    requestAnimationFrame(() => onReturnFocus?.());
+  };
+
+  const pick = (row: Row, keepOpen: boolean) => {
+    commit(row);
+    if (!keepOpen) onRequestClose();
+  };
+
+  const toggleFavorite = (row: Row) => {
+    toggleFavoriteField(flowId, fieldRef(row));
+    setFavs(readFavoriteFields(flowId));
+  };
+
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === '/' && document.activeElement !== searchRef.current) {
+      event.preventDefault();
+      searchRef.current?.focus();
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setHighlight((current) => Math.min(current + 1, Math.max(visibleRows.length - 1, 0)));
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setHighlight((current) => Math.max(current - 1, 0));
+      return;
+    }
+    if (event.key === 'Enter') {
+      if (!highlightedRow) return;
+      event.preventDefault();
+      pick(highlightedRow, event.metaKey || event.ctrlKey);
+    }
+  };
+
+  const tabCount = (rows: Row[]) => rows.length;
+
+  return (
+    <div onKeyDown={onKeyDown}>
+      <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-surface-2 font-mono text-xs font-bold text-ink-2" aria-hidden>
+          {'{ }'}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold text-ink">Insert data</p>
+          <p className="truncate text-xs text-ink-3">{strategy.verb}</p>
+        </div>
+        <button
+          type="button"
+          onClick={onRequestClose}
+          aria-label="Close"
+          className="touch-target shrink-0 rounded-sm p-1 text-ink-3 hover:bg-surface-2 hover:text-ink"
+        >
+          <X className="size-4" aria-hidden />
+        </button>
+      </div>
+
+      {totalFieldCount > 0 && (
+        <div className="border-b border-line px-2 py-2">
+          <div className="relative">
+            <Search
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-3"
+            />
+            <Input
+              ref={searchRef}
+              aria-label="Search fields"
+              placeholder="Search fields"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              className="touch-target h-11 pr-8 pl-8 text-sm"
+            />
+            <kbd
+              aria-hidden
+              className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded-sm border border-line-2 bg-surface-2 px-1 text-xs text-ink-3"
+            >
+              /
+            </kbd>
+          </div>
+        </div>
+      )}
+
+      <div className="px-2 pt-2">
+        <Tabs value={tab} onValueChange={(next) => setTab(next as PickerTab)}>
+          <TabsList variant="segmented">
+            <TabsTrigger value="all">All {tabCount(allRows)}</TabsTrigger>
+            <TabsTrigger value="recent">Recent {tabCount(recentRows)}</TabsTrigger>
+            <TabsTrigger value="saved">★ Saved {tabCount(savedRows)}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+
+      <div
+        role="listbox"
+        aria-label="Insertable fields"
+        aria-activedescendant={highlightedId ?? undefined}
+        className="max-h-[360px] overflow-y-auto py-1"
+      >
+        {tab === 'all' && catalog.steps.length === 0 ? (
+          <PickerEmpty>Nothing is wired into this step yet, so it receives no items.</PickerEmpty>
+        ) : tab === 'recent' && recentRows.length === 0 ? (
+          <PickerEmpty>Fields you insert show up here.</PickerEmpty>
+        ) : tab === 'saved' && savedRows.length === 0 ? (
+          <PickerEmpty>Tap the star on any field to pin it.</PickerEmpty>
+        ) : stepsForTab.length === 0 ? (
+          <PickerEmpty>No matches for “{query}”.</PickerEmpty>
+        ) : (
+          stepsForTab.map((step) => (
+            <StepGroup
+              key={step.id}
+              step={step}
+              fields={fieldsByStep.get(step.id) ?? []}
+              expanded={isExpanded(step, (fieldsByStep.get(step.id) ?? []).length)}
+              onToggle={() =>
+                setManualExpanded((current) => ({
+                  ...current,
+                  [step.id]: !isExpanded(step, (fieldsByStep.get(step.id) ?? []).length),
+                }))
+              }
+              searching={searching}
+              highlightedId={highlightedId}
+              activeDescendantId={rowId}
+              favSet={favSet}
+              strategy={strategy}
+              onPick={pick}
+              onToggleFavorite={toggleFavorite}
+              pointerFine={pointerFine}
+            />
+          ))
+        )}
+      </div>
+
+      {catalog.snippets && catalog.snippets.length > 0 && (
+        <div className="border-t border-line py-1">
+          {catalog.snippets.map((snippet) => (
+            <button
+              key={snippet.id}
+              type="button"
+              onClick={() => {
+                onInsert(snippet.text);
+                onRequestClose();
+              }}
+              className="touch-row flex w-full items-center gap-1.5 px-3 py-[7px] text-left text-xs font-semibold text-brand-ink hover:bg-surface-2"
+            >
+              <span className="min-w-0 flex-1 truncate">{snippet.label}</span>
+              <ChevronRight className="size-3.5 shrink-0" aria-hidden />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The one trigger button, shared by all three frames — only what wraps it
+ *  (`PopoverTrigger`, a sheet's own `onClick`, a dock's own `onClick`)
+ *  differs. */
+function PickerTrigger({
+  open,
+  verb,
+  className,
+  onClick,
+}: {
+  open: boolean;
+  verb: string;
+  className?: string;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label="Insert data"
+      title={verb}
+      onClick={onClick}
+      className={cn(
+        'touch-target inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-xs font-semibold',
+        open
+          ? 'border-transparent bg-brand-soft text-brand-ink'
+          : 'border-line-2 text-brand-ink hover:bg-brand-soft/60',
+        className,
+      )}
+    >
+      <span aria-hidden>{'{ }'}</span>
+      Insert data
+    </button>
+  );
+}
+
+export function InsertPicker({
+  flowId,
+  catalog,
+  strategy,
+  onInsert,
+  onIndirectInsert,
+  onWantData,
+  onReturnFocus,
+  autoCollapseOver = AUTO_COLLAPSE_DEFAULT,
+  wantsDock = false,
+  overlayHost,
+  onDockOpenChange,
+  className,
+}: InsertPickerProps) {
+  const [open, setOpen] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  // Design spec §C: computed once here rather than per row — every
+  // `FieldRow` in the tree reads the same answer, and one `matchMedia`
+  // listener for the whole picker is cheaper than one per field.
+  const pointerFine = useMediaMatches('(pointer: fine)');
+  // A `dock` frame with nowhere to portal to degrades to `popover` rather
+  // than rendering unreachable (see `overlayHost`'s own doc comment) — a
+  // caller can opt in with `wantsDock` before it has threaded `overlayHost`
+  // through and nothing breaks, it just doesn't dock yet.
+  const resolvedFrame = usePickerFrame(wantsDock);
+  const frame = resolvedFrame === 'dock' && !overlayHost ? 'popover' : resolvedFrame;
+
+  const change = (next: boolean) => {
+    if (next) onWantData?.();
+    setOpen(next);
+  };
+
+  // Only the `dock` frame ever fires this — `popover`/`sheet` callers never
+  // asked, and telling them "dock closed" on every mount would be a lie
+  // about a frame they are not in.
+  useEffect(() => {
+    if (frame !== 'dock') return;
+    onDockOpenChange?.(open);
+    return () => onDockOpenChange?.(false);
+  }, [frame, open, onDockOpenChange]);
+
+  const body = (
+    <PickerBody
+      flowId={flowId}
+      catalog={catalog}
+      strategy={strategy}
+      onInsert={onInsert}
+      onIndirectInsert={onIndirectInsert}
+      onReturnFocus={onReturnFocus}
+      autoCollapseOver={autoCollapseOver}
+      searchRef={searchRef}
+      onRequestClose={() => change(false)}
+      pointerFine={pointerFine}
+    />
+  );
+
+  if (frame === 'sheet') {
+    // `InsertDataMenu`'s T3.11 pattern, verbatim: a fixed backdrop-and-sheet
+    // pair rendered inline (not through Radix), because the frame is the only
+    // thing that differs and Radix's own anchoring is exactly what a tablet
+    // cannot use here (design spec §A3).
+    return (
+      <>
+        <PickerTrigger open={open} verb={strategy.verb} className={className} onClick={() => change(!open)} />
+        {open && (
+          <div className="fixed inset-0 z-50 flex flex-col justify-end">
+            <button
+              type="button"
+              aria-label="Close the data picker"
+              className="flex-1 bg-black/30"
+              onClick={() => change(false)}
+            />
+            <div
+              role="dialog"
+              aria-label="Insert data"
+              className="max-h-[70vh] overflow-hidden rounded-t-[16px] border-t border-line-2 bg-popover shadow-pop motion-safe:animate-[slideUp_200ms_ease-out]"
+            >
+              <div className="flex justify-center py-2">
+                <span aria-hidden className="h-1 w-10 rounded-full bg-line-2" />
+              </div>
+              {body}
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  if (frame === 'dock' && overlayHost) {
+    // Portalled into the editor grid's own mount point (`FlowCanvas`'s
+    // `overlayHost`), not `document.body`: `--inspector-w` is a custom
+    // property set on the grid, and CSS custom properties inherit down the
+    // DOM tree, not up it — a `document.body` portal would sit outside the
+    // subtree that declares it and could never read it. `right:
+    // var(--inspector-w)` lands the dock's own right edge exactly where the
+    // inspector's floating *box* begins, which already leaves that box's own
+    // `FLOAT_INSET_PX` of clear ground before the visible card starts — the
+    // same gutter the card keeps on every other side, shared rather than
+    // added to a second time (design spec §A3: "sharing the `--inspector-w`
+    // gutter logic"). `z-[60]`, one above the code workspace's own `z-50`
+    // full-grid overlay (`CodeWorkspace.tsx`): the workspace is the other
+    // opt-in caller, and while it is open its own `absolute inset-0` would
+    // otherwise sit on top of the dock rather than under it.
+    return (
+      <>
+        <PickerTrigger open={open} verb={strategy.verb} className={className} onClick={() => change(!open)} />
+        {open &&
+          createPortal(
+            <div
+              role="region"
+              aria-label="Insert data"
+              className={cn(
+                'pointer-events-auto absolute z-[60] flex flex-col overflow-hidden rounded-md border border-line-2 bg-popover shadow-pop',
+                FLOAT_TOP_CLASS,
+                FLOAT_BOTTOM_CLASS,
+              )}
+              style={{ right: 'var(--inspector-w)', width: DOCK_WIDTH_PX }}
+            >
+              {body}
+            </div>,
+            overlayHost,
+          )}
+      </>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={change}>
+      <PopoverTrigger asChild>
+        <PickerTrigger open={open} verb={strategy.verb} className={className} />
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="Insert data"
+        className="w-[380px] p-0"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          onReturnFocus?.();
+        }}
+      >
+        {body}
+      </PopoverContent>
+    </Popover>
+  );
+}

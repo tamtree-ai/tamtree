@@ -1,12 +1,18 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { KeyValueEditor } from './KeyValueEditor';
+import { KeyValueEditor, type KvAccessorSpec } from './KeyValueEditor';
 import type { KvShape } from './key-value-rows';
+import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
+import { directReadHint } from './steppanel/direct-read';
 
 function setup(
   value: unknown = null,
-  { shape = 'map' as KvShape, noun = 'field' } = {},
+  {
+    shape = 'map' as KvShape,
+    noun = 'field',
+    accessor,
+  }: { shape?: KvShape; noun?: string; accessor?: KvAccessorSpec } = {},
 ) {
   const onChange = vi.fn();
   const utils = render(
@@ -16,12 +22,20 @@ function setup(
       noun={noun}
       value={value}
       onChange={onChange}
+      accessor={accessor}
       upstreamNames={['Fetch orders']}
       upstreamSteps={[{ id: 'fetch', name: 'Fetch orders' }]}
     />,
   );
   return { ...utils, onChange };
 }
+
+/** What `ParamPanel` passes for the Code node's `input_data`, built the same
+ *  way — from the speller, never from a literal. */
+const INPUT_ACCESSOR: KvAccessorSpec = {
+  affix: accessorAffix(inputAccessor),
+  spell: inputAccessor,
+};
 
 /** Radix menus open on pointerdown in this environment, not click. */
 function openRowMenu(index: number) {
@@ -139,5 +153,123 @@ describe('KeyValueEditor with a value rows cannot hold', () => {
     expect(screen.queryByLabelText('Field name 1')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Fields as JSON')).toHaveValue('{{ $json["everything"] }}');
     expect(screen.getByText(/set as a whole/i)).toBeInTheDocument();
+  });
+});
+
+describe('KeyValueEditor with an accessor (§G1 — the row as a wire)', () => {
+  it('frames the name in the accessor the row produces, so the card shows the text the code must spell', () => {
+    setup({ number1: '' }, { noun: 'input', accessor: INPUT_ACCESSOR });
+    // The two halves are drawn either side of the still-editable name.
+    expect(screen.getByText('inputs["')).toBeInTheDocument();
+    expect(screen.getByText('"]')).toBeInTheDocument();
+    expect(screen.getByLabelText('Input name 1')).toHaveValue('number1');
+  });
+
+  it('does not draw a frame for a caller with no accessor — a Set field is read back by nobody', () => {
+    setup({ email: '' });
+    expect(screen.queryByText('inputs["')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^copy inputs/i })).not.toBeInTheDocument();
+  });
+
+  it('copies the exact accessor, escaping and all — the frame teaches, the copy is the truth', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    setup({ 'say "hi"': '' }, { noun: 'input', accessor: INPUT_ACCESSOR });
+    fireEvent.click(screen.getByRole('button', { name: `Copy ${inputAccessor('say "hi"')}` }));
+    expect(writeText).toHaveBeenCalledWith('inputs["say \\"hi\\""]');
+  });
+
+  it('offers no copy for a row with no name yet — there is no accessor to hand over', () => {
+    setup({}, { noun: 'input', accessor: INPUT_ACCESSOR });
+    fireEvent.click(screen.getByRole('button', { name: /add input/i }));
+    expect(screen.getByRole('button', { name: 'Copy accessor' })).toBeDisabled();
+  });
+
+  it('states the direction into the value control for a screen reader, not only as a glyph', () => {
+    setup({ number1: '' }, { noun: 'input', accessor: INPUT_ACCESSOR });
+    expect(screen.getByText('value comes from')).toBeInTheDocument();
+  });
+});
+
+describe('KeyValueEditor resolved values (§G2)', () => {
+  function withResolved(resolved?: Record<string, unknown>) {
+    return render(
+      <KeyValueEditor
+        label="Inputs"
+        shape="rows"
+        noun="input"
+        value={[{ key: 'attempts', value: "{{ $vars['retries'] }}" }]}
+        onChange={vi.fn()}
+        accessor={INPUT_ACCESSOR}
+        resolvedValues={resolved}
+        upstreamNames={[]}
+      />,
+    );
+  }
+
+  it('prints what the row actually came out as, under the expression that produced it', () => {
+    withResolved({ attempts: 3 });
+    expect(screen.getByText('= 3')).toBeInTheDocument();
+  });
+
+  it('says nothing at all before a run, rather than "= undefined"', () => {
+    withResolved(undefined);
+    expect(screen.queryByText(/^= /)).not.toBeInTheDocument();
+  });
+
+  it('says nothing for a row the last run did not carry — a row added since', () => {
+    withResolved({ somethingElse: 1 });
+    expect(screen.queryByText(/^= /)).not.toBeInTheDocument();
+  });
+
+  it('distinguishes a resolved null from an unreported row', () => {
+    // `unset` is a declared variable with no default: the run really did hand
+    // the sandbox `None`, which is a different fact from "no answer".
+    withResolved({ attempts: null });
+    expect(screen.getByText('= null')).toBeInTheDocument();
+  });
+});
+
+describe('KeyValueEditor direct-read hint (§G4)', () => {
+  it('names the row that only repeats what items already carries, and offers the accessor', () => {
+    render(
+      <KeyValueEditor
+        label="Inputs"
+        shape="rows"
+        noun="input"
+        value={[{ key: 'number1', value: '{{ $node("webhook_trigger_12").json["number1"] }}' }]}
+        onChange={vi.fn()}
+        accessor={INPUT_ACCESSOR}
+        directRead={(value) =>
+          directReadHint(value, { id: 'webhook_trigger_12', name: 'webhook_trigger_12' })
+        }
+        upstreamNames={[]}
+      />,
+    );
+    expect(screen.getByText(/runs right before this step/i)).toBeInTheDocument();
+    // Offered, not applied: the row is still here and the accessor is a chip
+    // you copy, not a button that rewrites two surfaces.
+    expect(
+      screen.getByRole('button', { name: /items\[0\]\["json"\]\["number1"\]/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Input name 1')).toHaveValue('number1');
+  });
+
+  it('stays quiet for a row reaching an earlier step — that row is the only route', () => {
+    render(
+      <KeyValueEditor
+        label="Inputs"
+        shape="rows"
+        noun="input"
+        value={[{ key: 'email', value: '{{ $node("fetch_user").json["email"] }}' }]}
+        onChange={vi.fn()}
+        accessor={INPUT_ACCESSOR}
+        directRead={(value) =>
+          directReadHint(value, { id: 'webhook_trigger_12', name: 'webhook_trigger_12' })
+        }
+        upstreamNames={[]}
+      />,
+    );
+    expect(screen.queryByText(/runs right before this step/i)).not.toBeInTheDocument();
   });
 });

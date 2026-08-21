@@ -37,8 +37,15 @@ import {
   placeholder as placeholderExt,
 } from '@codemirror/view';
 import { tags as t } from '@lezer/highlight';
-import { useEffect, useRef, type MutableRefObject } from 'react';
+import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 
+import { cn } from '../lib/utils';
+import { FIELD_DRAG_MIME } from './insertpicker/catalog';
+import {
+  chipsExtension,
+  type ChipContext,
+  type ReferenceChip,
+} from './steppanel/reference-chips';
 import {
   codeCompletion,
   itemFieldCompletion,
@@ -82,6 +89,38 @@ interface CodeEditorProps {
    *  question ("what can this code see"), computed once by `useCodeData` and
    *  handed to the popup and the picker together so they cannot disagree. */
   completion?: CodeCompletionSources;
+  /** Design spec §B3 rule 5: whether a matched accessor is drawn as a chip.
+   *  **Default true** — chips are on everywhere, including read-only
+   *  surfaces; this is the per-surface-per-session toggle the status bar
+   *  offers, the same shape as `wrap`. Matches are still found and reported
+   *  to `onReferences` when this is `false` — only the decoration is gated. */
+  chips?: boolean;
+  /** What a chipped accessor is attributed to — the direct step for
+   *  `items`/`item` reads, the resolved origin step for `inputs` reads. See
+   *  `reference-chips.ts`'s `chipContextFromCatalog`. */
+  chipContext?: ChipContext;
+  /** Every accessor `reference-chips.ts` found in the current doc, outside
+   *  strings and comments — `UsesLine`'s data source. Fires on mount and on
+   *  every doc change, independent of `chips`. */
+  onReferences?: (chips: readonly ReferenceChip[]) => void;
+  /** Design spec §C: fired when a field dragged from `InsertPicker` (fine
+   *  pointers only) is dropped on the editor. `key` is `FIELD_DRAG_MIME`'s
+   *  payload (`stepId::fieldId`, `catalog.ts`'s `fieldDragKey`) — this
+   *  component knows nothing about `Catalog`, so resolving it and spelling
+   *  the actual text is the caller's job (`CodePane`/`CodeWorkspace`,
+   *  `insert-strategy.ts`'s `commitField` — the same function `InsertPicker`
+   *  itself commits through, so a drop and a tap can never spell differently).
+   *  `pos` is already `view.posAtCoords(drop point)` — dropping where you are
+   *  pointing, not at the caret, per the design spec. Non-field drags (a text
+   *  selection, a file) are left alone for CodeMirror's own default handling
+   *  and never reach here. */
+  onFieldDrop?: (args: { key: string; pos: number }) => void;
+  /** Whether the editor draws its own border and rounded corners. **Default
+   *  true.** `CodePane` passes `false` — its own `StepCard` already frames
+   *  the Code card as one continuous box, and the editor drawing a second,
+   *  nested border inside it is the "boxes inside boxes" mismatch the design
+   *  doesn't have. `CodeWorkspace` (no outer card) keeps the default. */
+  bordered?: boolean;
   /** B2: filled with the imperative handle on mount and nulled on unmount, so
    *  the Code card's picker can write at the caret.
    *
@@ -92,12 +131,20 @@ interface CodeEditorProps {
   handleRef?: MutableRefObject<CodeEditorHandle | null>;
 }
 
-/** The one imperative affordance the editor exposes. */
+/** The imperative affordances the editor exposes. */
 export interface CodeEditorHandle {
   /** Splice text in at the cursor, replacing any selection, and leave the
    *  caret after it with focus in the editor — a picker click has to end with
    *  you able to keep typing, or the affordance costs more than it saves. */
   insertAtCursor: (text: string) => void;
+  /** Design spec §C: splice text in at a specific document position rather
+   *  than the caret — a field dropped where the pointer landed, not wherever
+   *  the caret happened to be sitting. */
+  insertAt: (pos: number, text: string) => void;
+  /** Puts focus back in the editor without moving the caret — what a picker's
+   *  `Esc` needs (design spec §A4: "focus returns to the editor caret on
+   *  close"), where there is no insert to carry the focus call along. */
+  focus: () => void;
 }
 
 /** The editor's two completion sources, in the order CodeMirror consults them.
@@ -130,14 +177,24 @@ const highlightStyle = HighlightStyle.define([
   { tag: [t.invalid], color: 'var(--danger-ink)' },
 ]);
 
-/** Editor chrome bound to tamtree tokens (surface / ink / brand / hairline). */
-const theme = EditorView.theme({
+/** Editor chrome bound to tamtree tokens (surface / ink / brand / hairline).
+ *
+ *  `bordered` is a function argument, not a compartment: no caller flips it
+ *  at runtime today, so it is read once at mount rather than threaded
+ *  through a reconfigure like `wrap`/`language` are. **Off** for `CodePane`
+ *  — its own `StepCard` already draws the frame the mock's Code card is one
+ *  continuous box, and the editor drawing a *second*, nested border/radius
+ *  inside that frame is exactly the "boxes inside boxes" the design does not
+ *  have. **On** (the default) for `CodeWorkspace` and any bare caller, which
+ *  have no outer card of their own to lean on. */
+function buildTheme(bordered: boolean) {
+  return EditorView.theme({
   '&': {
     fontSize: '12.5px',
     backgroundColor: 'var(--surface)',
     color: 'var(--ink)',
-    borderRadius: '8px',
-    border: '1px solid var(--line-2)',
+    borderRadius: bordered ? '8px' : '0px',
+    border: bordered ? '1px solid var(--line-2)' : 'none',
     // C3: the editor fills whatever the host is sized to, and the scroller
     // scrolls inside it. It used to cap itself at 340px of scroller no matter
     // what surrounded it, which is why the editor could not be dragged taller
@@ -179,7 +236,43 @@ const theme = EditorView.theme({
     border: '1px solid var(--line-2)',
   },
   '.cm-placeholder': { color: 'var(--ink-3)' },
-});
+  // The completion popup and its side info panel: CodeMirror renders these as
+  // floating tooltips, unstyled by anything above, so without this they fall
+  // back to the library's own light-only default (a white box even in dark
+  // mode — found live, Phase 0).
+  '.cm-tooltip': {
+    backgroundColor: 'var(--surface)',
+    color: 'var(--ink)',
+    border: '1px solid var(--line-2)',
+    borderRadius: '8px',
+    boxShadow: 'var(--shadow-pop)',
+  },
+  '.cm-tooltip-autocomplete ul': {
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    maxHeight: '18em',
+  },
+  '.cm-tooltip-autocomplete ul li': { color: 'var(--ink)' },
+  '.cm-tooltip-autocomplete ul li[aria-selected]': {
+    backgroundColor: 'var(--brand-soft)',
+    color: 'var(--brand-ink)',
+  },
+  '.cm-tooltip-autocomplete ul li:hover': { backgroundColor: 'var(--surface-2)' },
+  '.cm-completionLabel': { color: 'var(--ink)' },
+  '.cm-completionDetail': { color: 'var(--ink-3)', fontStyle: 'normal' },
+  '.cm-completionMatchedText': { color: 'var(--brand)', textDecoration: 'none' },
+  '.cm-completionInfo': {
+    backgroundColor: 'var(--surface)',
+    color: 'var(--ink-2)',
+    border: '1px solid var(--line-2)',
+    borderRadius: '8px',
+    padding: '6px 8px',
+  },
+  '.cm-completionSection': {
+    color: 'var(--ink-3)',
+    borderBottom: '1px solid var(--line)',
+  },
+  });
+}
 
 export function CodeEditor({
   language,
@@ -192,6 +285,11 @@ export function CodeEditor({
   onCaret,
   className,
   completion,
+  chips = true,
+  chipContext,
+  onReferences,
+  onFieldDrop,
+  bordered = true,
   handleRef,
 }: CodeEditorProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -200,13 +298,22 @@ export function CodeEditor({
   const readOnlyCompartment = useRef(new Compartment());
   const wrapCompartment = useRef(new Compartment());
   const completionCompartment = useRef(new Compartment());
+  const chipsCompartment = useRef(new Compartment());
+  // Design spec §C: the drop overlay's on/off state — not whether a drag is
+  // in progress anywhere, only whether one carrying `FIELD_DRAG_MIME` is
+  // currently over *this* editor.
+  const [dragging, setDragging] = useState(false);
   // Latest callbacks without recreating the editor when they change identity.
   const onChangeRef = useRef(onChange);
   const onRunRef = useRef(onRun);
   const onCaretRef = useRef(onCaret);
+  const onReferencesRef = useRef(onReferences);
+  const onFieldDropRef = useRef(onFieldDrop);
   onChangeRef.current = onChange;
   onRunRef.current = onRun;
   onCaretRef.current = onCaret;
+  onReferencesRef.current = onReferences;
+  onFieldDropRef.current = onFieldDrop;
 
   // Create the view once; the mount effect runs a single time.
   useEffect(() => {
@@ -240,6 +347,9 @@ export function CodeEditor({
         completionCompartment.current.of(
           autocompletion({ override: completionSources(completion) }),
         ),
+        chipsCompartment.current.of(
+          chipsExtension(chips, chipContext ?? {}, (found) => onReferencesRef.current?.(found)),
+        ),
         search({ top: true }),
         indentUnit.of('  '),
         EditorState.tabSize.of(2),
@@ -249,7 +359,7 @@ export function CodeEditor({
           EditorView.editable.of(!readOnly),
         ]),
         syntaxHighlighting(highlightStyle),
-        theme,
+        buildTheme(bordered),
         placeholder ? placeholderExt(placeholder) : [],
         runKeymap,
         keymap.of([...standardKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
@@ -329,6 +439,20 @@ export function CodeEditor({
     });
   }, [completion]);
 
+  // Same reasoning as `completion`'s effect just above: `chipContext` is
+  // rebuilt (by the caller) only when the catalogue or the Input rows
+  // actually change, so this is one reconfigure per real change, not one per
+  // keystroke.
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: chipsCompartment.current.reconfigure(
+        chipsExtension(chips, chipContext ?? {}, (found) => onReferencesRef.current?.(found)),
+      ),
+    });
+  }, [chips, chipContext]);
+
   useEffect(() => {
     if (!handleRef) return;
     handleRef.current = {
@@ -346,6 +470,19 @@ export function CodeEditor({
         });
         view.focus();
       },
+      insertAt: (pos: number, text: string) => {
+        const view = viewRef.current;
+        if (!view) return;
+        view.dispatch({
+          changes: { from: pos, to: pos, insert: text },
+          selection: { anchor: pos + text.length },
+          userEvent: 'input.drop',
+        });
+        view.focus();
+      },
+      focus: () => {
+        viewRef.current?.focus();
+      },
     };
     const ref = handleRef;
     return () => {
@@ -353,5 +490,69 @@ export function CodeEditor({
     };
   }, [handleRef]);
 
-  return <div ref={hostRef} data-testid="code-editor" className={className} />;
+  // Design spec §C: only a drag carrying `FIELD_DRAG_MIME` is ours — anything
+  // else (a text selection dragged within the editor, a file) is left with
+  // `preventDefault` never called, so CodeMirror's own default drop handling
+  // still runs exactly as it did before this file knew about field drags.
+  const isFieldDrag = (event: React.DragEvent) => event.dataTransfer.types.includes(FIELD_DRAG_MIME);
+
+  const onDragOver = (event: React.DragEvent) => {
+    if (!isFieldDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
+  const onDragEnter = (event: React.DragEvent) => {
+    if (!isFieldDrag(event)) return;
+    event.preventDefault();
+    setDragging(true);
+  };
+  const onDragLeave = (event: React.DragEvent) => {
+    // `relatedTarget` is where the pointer went — still somewhere inside this
+    // wrapper (a child element mid-drag) is not a leave, or the overlay would
+    // flicker on every pixel crossed between the host and its own children.
+    const related = event.relatedTarget;
+    if (related instanceof Node && event.currentTarget.contains(related)) return;
+    setDragging(false);
+  };
+  const onDrop = (event: React.DragEvent) => {
+    if (!isFieldDrag(event)) return;
+    event.preventDefault();
+    setDragging(false);
+    const view = viewRef.current;
+    if (!view) return;
+    const key = event.dataTransfer.getData(FIELD_DRAG_MIME);
+    // Design spec §C: dropping where you are pointing, not at the caret.
+    // `posAtCoords` both *returns* `null` (a coordinate it cannot resolve,
+    // e.g. below the last line) and, in an environment with no real layout
+    // (jsdom, `CodeEditor.test.tsx`'s own drop tests — never a real browser),
+    // *throws* trying to measure one — both fall back to the document's end
+    // rather than silently dropping the field.
+    let pos: number;
+    try {
+      pos = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.doc.length;
+    } catch {
+      pos = view.state.doc.length;
+    }
+    onFieldDropRef.current?.({ key, pos });
+  };
+
+  return (
+    <div
+      data-testid="code-editor"
+      className={cn('relative', className)}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      <div ref={hostRef} className="absolute inset-0" />
+      {dragging && (
+        <div
+          aria-hidden
+          data-testid="code-editor-drop-overlay"
+          className="pointer-events-none absolute inset-0 rounded-[8px] border-2 border-dashed border-brand-ring bg-brand-soft"
+        />
+      )}
+    </div>
+  );
 }

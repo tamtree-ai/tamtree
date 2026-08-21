@@ -169,6 +169,60 @@ export function inspectorWidthPx(viewportWidth: number, dragged?: number | null)
   return Math.min(INSPECTOR_MAX_PX, Math.max(INSPECTOR_MIN_PX, share));
 }
 
+/** The insert-data dock's own width (design spec §A3's `dock` frame): a
+ *  column to the left of the inspector, Code step/⌘E-workspace-only and only
+ *  at `usePickerFrame`'s `DOCK_AT_OR_ABOVE_PX` (1280px) floor. Sized like the
+ *  Composer's own pipeline dock (`CHAT_DOCK_PX`) rather than the narrower
+ *  380px popover: the popover is content people dismiss after one pick, the
+ *  dock is meant to sit open beside a code editor for a whole session, and
+ *  380px of that reads as cramped once the star/type/sample columns are
+ *  competing with the code for the same 1280px window `INSPECTOR_MAX_PX`
+ *  already claims a third of. */
+export const DOCK_WIDTH_PX = 320;
+
+/** What the dock costs the canvas beyond the inspector's own width — its
+ *  width plus one `FLOAT_INSET_PX` gutter, the same gutter the inspector's
+ *  card keeps from the box it floats in (`FLOAT_INSET_CLASS`). Zero when the
+ *  dock is closed, so a caller who never opens it (every caller before this
+ *  phase) computes exactly what it always computed — the "off by default"
+ *  half of the plan's Risks note. */
+export function insertPickerDockInsetPx(dockOpen: boolean): number {
+  return dockOpen ? DOCK_WIDTH_PX + FLOAT_INSET_PX : 0;
+}
+
+/**
+ * The width the canvas has to frame a selected step against — `FlowCanvas`'s
+ * own "frame the step" `getViewportForBounds` call, extracted so the
+ * arithmetic is a pure function with a test rather than four lines inlined at
+ * the call site.
+ *
+ * `gridRight`/`boxLeft` come from `getBoundingClientRect()` (the editor
+ * grid's right edge and the canvas wrapper's left edge) and already carry
+ * whatever the Composer dock and any crew palette/right dock cost — they are
+ * *measured*, not computed, which is exactly why this file's own comment
+ * above (`inspectorWidthPx`) reads the inspector's width from a pure function
+ * instead: measuring it mid-slide would answer for a layout that is a frame
+ * from being replaced. The insert-data dock is the same kind of thing the
+ * inspector is — sized by a constant, not by a rect a `ResizeObserver` is
+ * still catching up to — so it is subtracted the same way: once, here,
+ * **never** folded into `inspectorWidthPx`/`--inspector-w` itself. Doing that
+ * would move the inspector card a second time for the same reason it moved
+ * once already (`--inspector-w` is read by the card, the drawer keyframe, the
+ * furniture row and the read-through strip's right inset — see this file's
+ * header) — the "double-shifted canvas" the plan's Risks section warns about.
+ */
+export function canvasFitWidthPx(
+  gridRight: number,
+  boxLeft: number,
+  viewportWidth: number,
+  inspectorDragged: number | null,
+  dockOpen: boolean,
+): number {
+  return (
+    gridRight - inspectorWidthPx(viewportWidth, inspectorDragged) - insertPickerDockInsetPx(dockOpen) - boxLeft
+  );
+}
+
 export type SidePanelOccupant =
   /** An agent's config facet (crew), pre-empting everything. */
   | 'config'

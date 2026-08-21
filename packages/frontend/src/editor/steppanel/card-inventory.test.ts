@@ -137,4 +137,82 @@ describe('the Code step opens on what you are writing (B4)', () => {
     const code = CARD_INVENTORY['tamtree.code']!.find((spec) => spec.title === 'Code')!;
     expect(code.collapsible).toBeUndefined();
   });
+
+  it('orders the four settings cards Code, Output shape, Packages, Limits & access (§B5)', () => {
+    expect(CARD_INVENTORY['tamtree.code']!.map((spec) => spec.title)).toEqual([
+      'Code',
+      'Output shape',
+      'Packages',
+      'Limits & access',
+    ]);
+  });
+});
+
+/** Design spec §B5: a per-card value summary — "math (stdlib)", "10s · no
+ *  network" — in place of the static description/count. Only `tamtree.code`
+ *  entries carry one this phase; every other inventory entry's `summary` is
+ *  `undefined`, which `summarizeCard`'s caller (`ParamPanel.tsx`) already
+ *  treats as "keep today's behaviour". */
+describe('CARD_INVENTORY[tamtree.code] — value summaries (§B5 Phase 6)', () => {
+  const cardSummary = (title: string) =>
+    CARD_INVENTORY['tamtree.code']!.find((spec) => spec.title === title)!.summary!;
+
+  describe('Output shape', () => {
+    const summary = cardSummary('Output shape');
+
+    it('says "Not defined yet" with no schema', () => {
+      expect(summary({})).toBe('Not defined yet');
+      expect(summary({ output_schema: null })).toBe('Not defined yet');
+    });
+
+    it('counts the declared top-level fields', () => {
+      expect(
+        summary({
+          output_schema: { type: 'object', properties: { email: { type: 'string' } } },
+        }),
+      ).toBe('1 field');
+      expect(
+        summary({
+          output_schema: {
+            type: 'object',
+            properties: { email: { type: 'string' }, id: { type: 'integer' } },
+          },
+        }),
+      ).toBe('2 fields');
+    });
+  });
+
+  describe('Packages', () => {
+    const summary = cardSummary('Packages');
+
+    it('says "Standard library only" when nothing is declared', () => {
+      expect(summary({})).toBe('Standard library only');
+      expect(summary({ packages: [] })).toBe('Standard library only');
+    });
+
+    it('names the declared packages', () => {
+      expect(summary({ packages: ['requests'] })).toBe('requests');
+      expect(summary({ packages: [{ name: 'requests', version: '2.31' }, 'ujson'] })).toBe(
+        'requests, ujson',
+      );
+    });
+  });
+
+  describe('Limits & access', () => {
+    const summary = cardSummary('Limits & access');
+
+    it('matches the mock’s own example: a timeout and no network', () => {
+      expect(summary({ timeout_s: 10, network: 'off' })).toBe('10s · no network');
+    });
+
+    it('says "no limit" for an unset timeout', () => {
+      expect(summary({ network: 'off' })).toBe('no limit · no network');
+      expect(summary({ timeout_s: null, network: 'off' })).toBe('no limit · no network');
+    });
+
+    it('names full network access and an allowlist distinctly', () => {
+      expect(summary({ timeout_s: 5, network: 'full' })).toBe('5s · full network');
+      expect(summary({ timeout_s: 5, network: 'allowlist' })).toBe('5s · allowlist');
+    });
+  });
 });

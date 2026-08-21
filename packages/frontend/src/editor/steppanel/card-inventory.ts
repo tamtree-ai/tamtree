@@ -34,12 +34,14 @@ import {
   Inbox,
   Mail,
   Package,
+  Shapes,
   ShieldCheck,
   Shuffle,
   SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react';
 
+import { rowsFromSchema } from '../schema-rows';
 import type { ParamField } from '../types';
 
 /** A data card the panel renders itself, rather than a group of fields. Named
@@ -66,6 +68,27 @@ export interface CardSpec {
    *  Packages and Limits stay shut either way — they are reference material,
    *  set once, not why you opened the step again. */
   openWhenFilled?: boolean;
+  /** Design spec §B5: what this card is holding right now — `math (stdlib)`,
+   *  `10s · no network`, `Not defined yet` — replacing the static
+   *  `description` line when it returns non-null. Per-card because "what's
+   *  in here, in one line" is step-specific knowledge, the same argument this
+   *  file already makes for grouping at all. A card with no `summary`, or
+   *  one that returns `null`, keeps today's behaviour: `description` (or
+   *  nothing) plus `CardBadge`'s count. */
+  summary?: (values: Record<string, unknown>) => string | null;
+}
+
+/** A package row, as `PackagesControl` (`ParamPanel.tsx`) itself normalizes
+ *  it — a name, and an optional version. Reimplemented rather than imported:
+ *  `normalizePackageRows` is that component's own private helper, and the
+ *  shape it reads (a string, or `{name, version}`) is simple enough that a
+ *  second three-line reader here is cheaper than exporting a param-control
+ *  internal across the module boundary for one field. */
+function packageNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => (typeof entry === 'string' ? entry : (entry as { name?: unknown })?.name))
+    .filter((name): name is string => typeof name === 'string' && name.trim() !== '');
 }
 
 /**
@@ -80,13 +103,47 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
        is added from Insert; when it holds a row the panel renders the editor
        under the code, like a function signature, rather than a second card. */
     { title: 'Code', icon: Code2, fields: ['language', 'code', 'input_data'] },
-    { title: 'Packages', icon: Package, fields: ['packages'], collapsible: true },
+    /* B5 Phase 6 — re-homed out of the Code card's own `InlineDisclosure`
+       (`ParamPanel.tsx`'s B5 Phase 5a) into its own row, matching the mock.
+       The field itself is untouched — `SCHEMA_PARAMS` already routes
+       `output_schema` through `SchemaBuilder` for any card that claims it —
+       so this is a placement change, not a rendering one. `onAdoptShape`
+       (`CodeRunSection`) writes the same param either way. */
+    {
+      title: 'Output shape',
+      icon: Shapes,
+      description: 'What later steps can offer from this one, before it has run.',
+      fields: ['output_schema'],
+      collapsible: true,
+      summary: (values) => {
+        const count = rowsFromSchema(values.output_schema).length;
+        return count === 0 ? 'Not defined yet' : `${count} field${count === 1 ? '' : 's'}`;
+      },
+    },
+    {
+      title: 'Packages',
+      icon: Package,
+      fields: ['packages'],
+      collapsible: true,
+      summary: (values) => {
+        const names = packageNames(values.packages);
+        return names.length === 0 ? 'Standard library only' : names.join(', ');
+      },
+    },
     {
       title: 'Limits & access',
       icon: ShieldCheck,
       description: 'How long it may run, and what it may reach.',
       fields: ['timeout_s', 'network', 'network_hosts', 'materialize_binaries'],
       collapsible: true,
+      summary: (values) => {
+        const timeout = values.timeout_s;
+        const timeoutPart = timeout == null || timeout === '' ? 'no limit' : `${timeout}s`;
+        const network = typeof values.network === 'string' ? values.network : 'off';
+        const networkPart =
+          network === 'off' ? 'no network' : network === 'full' ? 'full network' : 'allowlist';
+        return `${timeoutPart} · ${networkPart}`;
+      },
     },
   ],
   'tamtree.if': [

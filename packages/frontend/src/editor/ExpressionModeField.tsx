@@ -295,6 +295,13 @@ function ToolbarButtons({
 }) {
   return (
     <>
+      {/* §G1d: the word, not just the glyph. This is the control that swaps a
+          labelled reference pill for the raw engine dialect
+          (`{{ $node("id").json["x"] }}`), which is exactly the text a Code
+          author then can't reconcile with `inputs["x"]` — and a tablet has no
+          hover title to explain it. Same argument, same shape as `CodePane`'s
+          "As code" toggle. Icon-only rows (inline-end toolbars, one line tall)
+          have no room for it and keep the glyph plus its `aria-label`. */}
       <button
         type="button"
         aria-pressed={fxMode}
@@ -303,11 +310,12 @@ function ToolbarButtons({
         onClick={onToggleFx}
         className={cn(
           'touch-target rounded-sm font-mono text-xs font-semibold italic',
-          iconOnly ? 'flex size-7 items-center justify-center' : 'px-2 py-1',
+          iconOnly ? 'flex size-7 items-center justify-center' : 'flex items-center gap-1 px-2 py-1',
           fxMode ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2',
         )}
       >
         ƒx
+        {!iconOnly && <span className="not-italic">As expression</span>}
       </button>
       {/* P2c/P2d: `upstreamSteps.length > 0` used to be the whole test, and on a
           trigger it is always false — which is exactly where the two new

@@ -171,6 +171,60 @@ async def test_a_failed_run_still_reports_the_starting_values(api: httpx.AsyncCl
     assert body["variables"] == {"retries": 3, "unset": None}
 
 
+# §G2 — the Inputs rows, as this test resolved them.
+#
+# The editor draws a row's `{{ }}` and the `inputs['name']` its code reads on one
+# card and never the value between them, which is the whole reported confusion.
+# The dict already existed here; it was simply never reported.
+
+
+async def test_run_code_reports_the_inputs_it_resolved(api: httpx.AsyncClient) -> None:
+    flow_id = await _vars_flow(api)
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = []",
+        input_data=[
+            {"key": "attempts", "value": "{{ $vars['retries'] }}"},
+            {"key": "who", "value": "{{ $json['name'] }}"},
+            {"key": "literal", "value": "just text"},
+        ],
+        sample_items=[{"json": {"name": "ada"}}],
+    )
+    assert resp.status_code == 200, resp.text
+    # Every kind of row resolves through the one engine the sandbox was handed:
+    # a variable, an expression over the sample item, and a plain literal.
+    assert resp.json()["inputs"] == {"attempts": 3, "who": "ada", "literal": "just text"}
+
+
+async def test_a_failed_run_still_reports_the_inputs(api: httpx.AsyncClient) -> None:
+    # "What did `inputs['x']` actually hold" is the first question a KeyError or
+    # a TypeError asks, so the answer must survive the failure that prompts it.
+    flow_id = await _code_flow(api)
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="raise ValueError('boom')",
+        input_data=[{"key": "x", "value": 5}],
+        sample_items=[{"json": {}}],
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["inputs"] == {"x": 5}
+
+
+async def test_a_node_with_no_input_rows_reports_none(api: httpx.AsyncClient) -> None:
+    # Absent and empty read the same way in the card — say nothing — exactly as
+    # `variables` already does.
+    flow_id = await _code_flow(api)
+    resp = await _run(api, flow_id, language="python", code="items = []")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["inputs"] == {}
+
+
 async def test_a_flow_declaring_no_variables_reports_none(api: httpx.AsyncClient) -> None:
     flow_id = await _code_flow(api)
     resp = await _run(api, flow_id, language="python", code="items = []")

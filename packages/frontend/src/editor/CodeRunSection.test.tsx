@@ -25,11 +25,6 @@ describe('CodeRunSection', () => {
     expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
   });
 
-  it('disables the button until the flow is saved', () => {
-    render(<CodeRunSection {...idle} disabled />);
-    expect(screen.getByRole('button', { name: /run code/i })).toBeDisabled();
-  });
-
   it('renders the returned items on the Output tab', () => {
     const result: CodeTestResult = { ok: true, items: [{ json: { n: 6 } }], duration_ms: 12 };
     render(<CodeRunSection {...idle} result={result} />);
@@ -114,16 +109,21 @@ describe('CodeRunSection', () => {
     });
   });
 
-  it('runs on click', () => {
-    const run = vi.fn();
-    render(<CodeRunSection {...idle} run={run} />);
-    fireEvent.click(screen.getByRole('button', { name: /run code/i }));
-    expect(run).toHaveBeenCalledTimes(1);
-  });
 });
 
+// The `▶ Run` trigger itself lives on the Code card title bar now (its own
+// tests cover click/disabled) — `CodeRunSection` only renders results. This
+// harness exercises `useCodeRun` the way `CodeRunButton` really does:
+// calling `run()` directly, not through a DOM button this component no
+// longer has.
 function Harness({ values }: { values: Record<string, unknown> }) {
-  return <CodeRunSection {...useCodeRun('flow-1', 'node-1', values)} />;
+  const state = useCodeRun('flow-1', 'node-1', values);
+  return (
+    <>
+      <button onClick={state.run}>trigger run</button>
+      <CodeRunSection {...state} />
+    </>
+  );
 }
 
 describe('useCodeRun', () => {
@@ -139,7 +139,7 @@ describe('useCodeRun', () => {
         }}
       />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /run code/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'trigger run' }));
 
     expect(await screen.findByText(/"n": 6/)).toBeInTheDocument();
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -158,7 +158,7 @@ describe('useCodeRun', () => {
   it('surfaces a failed request as an error result', async () => {
     stubFetch({ error: { code: 'rate_limited', message: 'too many runs — slow down' } }, 429);
     render(<Harness values={{ code: 'items = items' }} />);
-    fireEvent.click(screen.getByRole('button', { name: /run code/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'trigger run' }));
     expect(await screen.findByText(/too many runs/i)).toBeInTheDocument();
   });
 });

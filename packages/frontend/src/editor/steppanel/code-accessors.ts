@@ -140,3 +140,31 @@ export function itemLoopSnippet(language: CodeLanguage, chain = ''): string {
  * clean and passes the input straight through, which looks like success.
  */
 export const ITEMS_ASSIGN = 'items = [...]';
+
+/**
+ * The two halves of an accessor with the name taken out — `inputs["` and `"]`.
+ *
+ * For a surface that draws the accessor **around an editable name**: the Inputs
+ * card frames its name field in the accessor the row produces, so the row's
+ * identity is the exact text the author types in the editor rather than a bare
+ * key they have to reassemble. The frame has to come from the speller like
+ * every other read in this file — a hand-written `inputs["` in JSX is the fifth
+ * spelling this module exists to prevent, and it would not follow if the house
+ * bracket form ever changed.
+ *
+ * **The frame is display, and for one class of name it is approximate.** A name
+ * needing JSON escaping (`say "hi"`) spells as `inputs["say \"hi\""]`, which is
+ * not `prefix + name + suffix` — the frame would show the unescaped name
+ * between correct brackets. That is why every surface using this also offers
+ * the real `spell(name)` for copy: the frame teaches the shape, the copy hands
+ * over the text. Ordinary names — the overwhelming majority — are exact.
+ */
+export function accessorAffix(spell: (name: string) => string): {
+  prefix: string;
+  suffix: string;
+} {
+  // A sentinel JSON.stringify passes through untouched, so the split is exact.
+  const sentinel = 'NAME';
+  const [prefix, suffix] = spell(sentinel).split(sentinel);
+  return { prefix: prefix ?? '', suffix: suffix ?? '' };
+}

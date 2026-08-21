@@ -347,7 +347,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `language` | `options` | no | `python` |  |
-| `input_data` | `collection` | no | `[]` | Named values your code reads as `inputs['name']`. Each value can be a literal or a {{ }} expression pulling from an earlier step. |
+| `input_data` | `collection` | no | `[]` | Tamtree works these out before your code runs, then hands them over. Your code just reads the value — {{ }} never goes inside code. |
 | `packages` | `collection` | no | `[]` | Public PyPI or npm packages this step can import. Leave the version blank to use the newest at the time you add it — it is then locked, so later runs get the same code. |
 | `code` | `code` | yes | — |  |
 | `timeout_s` | `number` | no | `30` |  |

@@ -2192,6 +2192,10 @@ async def test_code(
             detail=message,
             duration_ms=result.duration_ms,
             variables=variables,
+            # §G2: reported on a failure too. "What did `inputs['x']` actually
+            # hold" is the first question a KeyError asks, and the row that fed
+            # it is on screen next to the error.
+            inputs=inputs,
         )
     output = result.output or {}
     raw_logs = output.get("logs", []) or []
@@ -2203,6 +2207,9 @@ async def test_code(
         # Reported on every outcome, failures included: "which starting values
         # did this run against" is asked hardest when the code did not work.
         variables=variables,
+        # §G2: the Inputs rows as resolved, so the card can print the value
+        # between a row's `{{ }}` and the `inputs['name']` its code reads.
+        inputs=inputs,
     )
 
 

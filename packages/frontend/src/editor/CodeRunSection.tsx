@@ -223,18 +223,13 @@ function TabButton({
 }
 
 export function CodeRunSection({
-  run,
   running,
   result,
-  disabled,
   onFixWithAi,
-  runButtonRef,
   onAdoptShape,
   schemaInfer,
 }: CodeRunState & {
   onFixWithAi?: () => void;
-  /** So a Fix-with-AI apply can move focus here (CP-C4 decision 3). */
-  runButtonRef?: React.Ref<HTMLButtonElement>;
   /** T3.10: write this run's shape into the step's output contract. */
   onAdoptShape?: (schema: unknown) => void;
   /** T3.10's AI fallback, for a step with no run to adopt a shape from. */
@@ -264,24 +259,13 @@ export function CodeRunSection({
   return (
     <section ref={strip} className="flex flex-col gap-2">
       <hr className="border-line" />
-      <div className="flex items-center gap-2">
-        <button
-          ref={runButtonRef}
-          type="button"
-          onClick={() => {
-            setPicked(null);
-            run();
-          }}
-          disabled={running || disabled}
-          title={disabled ? 'Save this workflow first' : 'Run this step’s code (Cmd/Ctrl-Enter)'}
-          className="rounded-btn bg-brand px-3 py-1.5 text-sm font-semibold text-white hover:bg-brand-hover disabled:opacity-50"
-        >
-          {running ? 'Running…' : '▶ Run code'}
-        </button>
-        {result && !running && (
-          <span className="text-sm text-ink-3">Finished in {result.duration_ms} ms</span>
-        )}
-      </div>
+      {/* The `▶ Run code` trigger itself moved to the Code card's title bar
+       *  (`CodeRunButton` in `ParamPanel`) — this section is the results, not
+       *  the button, so the one line worth keeping here is when the last run
+       *  finished. */}
+      {result && !running && (
+        <p className="text-sm text-ink-3">Finished in {result.duration_ms} ms</p>
+      )}
 
       {!result && !running && (
         <p className="text-sm text-ink-3">Run your code to see its output here.</p>

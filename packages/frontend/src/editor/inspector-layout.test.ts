@@ -20,11 +20,14 @@ import {
   CHAT_DOCK_CREW_PX,
   CHAT_DOCK_PX,
   CHAT_RAIL_PX,
+  DOCK_WIDTH_PX,
   PALETTE_PX,
   RIGHT_DOCK_PX,
+  canvasFitWidthPx,
   clampInspectorWidth,
   editorGridColumns,
   hasRightDock,
+  insertPickerDockInsetPx,
   inspectorDragMaxPx,
   inspectorWidthFromDrag,
   inspectorWidthPx,
@@ -240,5 +243,46 @@ describe('dragging the inspector wider (C7)', () => {
     // …and it is clamped on the way through, so a width restored from a wider
     // monitor cannot frame the step against a canvas that does not exist.
     expect(inspectorWidthPx(1024, 720)).toBe(1024 - CANVAS_MIN_PX);
+  });
+});
+
+describe('the insert-data dock (design spec §A3, plan Phase 3)', () => {
+  it('costs the canvas nothing when closed — off by default', () => {
+    expect(insertPickerDockInsetPx(false)).toBe(0);
+  });
+
+  it('costs its own width plus one gutter when open', () => {
+    expect(insertPickerDockInsetPx(true)).toBe(DOCK_WIDTH_PX + FLOAT_INSET_PX);
+  });
+
+  /* "Done when… the canvas offset is correct with dock + inspector + Composer
+     dock all open" (plan Phase 3). `gridRight`/`boxLeft` stand in for what a
+     real `getBoundingClientRect()` pair would read with the Composer dock
+     open — `canvasFitWidthPx` never measures the Composer itself, so any
+     numbers exercise the same arithmetic a live measurement would. */
+  it('subtracts the inspector and the dock once each — never double-shifted', () => {
+    const gridRight = 1920;
+    // Stands in for the Composer dock's own track (`CHAT_DOCK_PX`) having
+    // pushed the canvas wrapper's left edge over.
+    const boxLeft = CHAT_DOCK_PX;
+    const viewportWidth = 1920;
+    const inspectorW = inspectorWidthPx(viewportWidth); // never dragged
+
+    const neitherOpen = canvasFitWidthPx(gridRight, boxLeft, viewportWidth, null, false);
+    const dockOpen = canvasFitWidthPx(gridRight, boxLeft, viewportWidth, null, true);
+
+    expect(neitherOpen).toBe(gridRight - inspectorW - boxLeft);
+    // The dock costs exactly its own inset on top of the inspector-only
+    // width — not the inspector's width counted twice, and not the dock
+    // folded into `inspectorWidthPx` (which stays a pure function of the
+    // viewport and a drag, with no dock term at all — see its own signature).
+    expect(dockOpen).toBe(neitherOpen - insertPickerDockInsetPx(true));
+    expect(dockOpen).toBe(gridRight - inspectorW - (DOCK_WIDTH_PX + FLOAT_INSET_PX) - boxLeft);
+  });
+
+  it('still honours a dragged inspector width alongside the dock', () => {
+    const dragged = 520;
+    const width = canvasFitWidthPx(1920, 320, 1920, dragged, true);
+    expect(width).toBe(1920 - dragged - (DOCK_WIDTH_PX + FLOAT_INSET_PX) - 320);
   });
 });

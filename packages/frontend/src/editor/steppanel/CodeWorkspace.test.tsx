@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CodeRunState } from '../CodeRunSection';
+import { FIELD_DRAG_MIME, type Catalog } from '../insertpicker/catalog';
 import { CodeWorkspace, toItems } from './CodeWorkspace';
 import type { CodeDataSources } from './code-data';
 
@@ -231,5 +232,32 @@ describe('CodeWorkspace — click a field to insert it (B3 Phase 3)', () => {
     expect(
       screen.queryByRole('button', { name: /Insert into your code/ }),
     ).not.toBeInTheDocument();
+  });
+});
+
+/** Phase 5: the workspace's own editor is a drop target too — see
+ *  `CodePane.test.tsx`'s own suite for the full commitField/side-effect
+ *  coverage this mirrors. */
+describe('CodeWorkspace — field drop (Phase 5)', () => {
+  const CATALOG: Catalog = {
+    steps: [
+      {
+        id: 'trigger',
+        name: 'trigger',
+        kindLabel: 'Webhook',
+        manifest: { category: 'Triggers', kind: 'trigger' },
+        direct: true,
+        live: true,
+        fields: [{ id: 'email', label: 'email', path: '["email"]', type: 'string', depth: 0 }],
+      },
+    ],
+  };
+
+  it('inserts what a click on the same field would', () => {
+    const onChange = vi.fn();
+    workspace({ onChange, value: '', data: EMPTY_DATA, catalog: CATALOG, flowId: 'flow-1' });
+    const host = screen.getByTestId('code-editor');
+    fireEvent.drop(host, { dataTransfer: { types: [FIELD_DRAG_MIME], getData: () => 'trigger::email' } });
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["email"]');
   });
 });

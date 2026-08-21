@@ -3082,11 +3082,6 @@ function FlowCanvasInner({
 
   /* Handed to the tiles by context — see `canvas-actions.tsx` for why not
      through node data. */
-  const canvasActions = useMemo(
-    () => ({ onAddAfter: composerBusy ? undefined : (nodeId: string) => setAddAfterId(nodeId) }),
-    [composerBusy],
-  );
-
   const onDragOver = useCallback(
     (event: DragEvent) => {
       if (composerBusy) return; // soft freeze (§20.3): no drop cursor either
@@ -3886,14 +3881,22 @@ function FlowCanvasInner({
 
      Refused rather than silently corrected when the new name is taken or would
      break the `$node("…")` literal — `nodeIdProblem` holds that rule, and the
-     panel shows the same sentence it returns. */
-  const onRenameNode = useCallback(
-    (nextId: string) => {
-      if (!selectedId || composerBusy) return;
+     panel shows the same sentence it returns.
+
+     Two callers, one body. The panel renames *the selection* and always has;
+     the tile's inline rename (edit mode) names the step it is drawn on, because
+     a click on a name and the selection settling are two different renders and
+     a rename that reads `selectedId` would refactor whichever step won the
+     race. `renameNodeById` is the shared one so there stays a single rename
+     path and a single undo granularity. */
+  const renameNodeById = useCallback(
+    (fromId: string, nextId: string) => {
+      if (!fromId || composerBusy) return;
       const name = nextId.trim();
-      if (name === selectedId) return;
+      if (name === fromId) return;
       const existing = new Set(nodes.map((node) => node.id));
-      if (nodeIdProblem(name, existing, selectedId)) return;
+      if (nodeIdProblem(name, existing, fromId)) return;
+      const selectedId = fromId;
       setNodes((current) =>
         current.map((node) => {
           const params = renameRefsInParams(node.data.instance.params, selectedId, name);
@@ -3932,11 +3935,58 @@ function FlowCanvasInner({
       // waiting for React Flow's selection change: for one frame `selectedId`
       // would otherwise name a node that no longer exists, and the effect that
       // prunes stale selections would deselect the step being renamed.
-      setSelectedId(name);
+      setSelectedId((current) => (current === selectedId ? name : current));
       setSelectedIds((current) => current.map((id) => (id === selectedId ? name : id)));
       pendingCommit.current = true;
     },
-    [selectedId, nodes, setNodes, setEdges, setPinnedData, setSelectedIds, composerBusy],
+    [nodes, setNodes, setEdges, setPinnedData, setSelectedIds, composerBusy],
+  );
+
+  /** The panel's signature, unchanged: rename the selection. */
+  const onRenameNode = useCallback(
+    (nextId: string) => {
+      if (!selectedId) return;
+      renameNodeById(selectedId, nextId);
+    },
+    [selectedId, renameNodeById],
+  );
+
+  /* The one way into a step's panel: select it, then say so again in case it
+     was already selected and the panel had been closed. Both halves matter, and
+     having them in one place is what stops the canvas growing a second
+     panel-open path that behaves subtly differently. Three callers — the
+     double-click (D6), the tile's pencil, and edit mode's single click. */
+  const openNodePanel = useCallback(
+    (nodeId: string) => {
+      /* A projected child step still drills into the child editor — its own
+         panel arrives with the multi-document work. Guarded here rather than at
+         each caller so a fourth way into the panel cannot forget it and select
+         an id the parent's node array does not contain. */
+      if (parseSubflowNodeId(nodeId)) return;
+      selectNodeById(nodeId);
+      setInspectorReopen((n) => n + 1);
+    },
+    [selectNodeById],
+  );
+
+  /* What a *tile* can start, by context rather than through node data
+     (`canvas-actions.tsx` explains why). It sits here, below the callbacks it
+     hands out, rather than up with the other memos: every one of them has to
+     exist before this runs. */
+  const canvasActions = useMemo(
+    () => ({
+      onAddAfter: composerBusy ? undefined : (nodeId: string) => setAddAfterId(nodeId),
+      tool,
+      onEditNode: openNodePanel,
+      /* Soft freeze (§20.3): a rename is a refactor of the definition, so it is
+         frozen mid-turn exactly like a drag or a delete. Dropping the callback
+         is also what makes the tile render its name as plain text again, so the
+         freeze is visible rather than silent. */
+      onRenameNode: composerBusy ? undefined : renameNodeById,
+      renameProblem: (nodeId: string, nextId: string) =>
+        nodeIdProblem(nextId.trim(), new Set(nodes.map((node) => node.id)), nodeId),
+    }),
+    [composerBusy, tool, openNodePanel, renameNodeById, nodes],
   );
 
   /* Manifest credential slots bind like params, but into the §17.10
@@ -4073,17 +4123,25 @@ function FlowCanvasInner({
   /* Right-click opens the same action at the pointer. Right-clicking a step
      that is not part of the current selection selects it first — otherwise the
      menu would answer about whatever happened to be selected elsewhere. */
-  /* Expanding needs a deliberate gesture that is not a gesture: a double tap on
-     the tile, plus a visible pill and a menu item, because a canvas that only
-     reveals a feature to whoever guesses to double-tap has not shipped it. */
+  /* D6: double-click opens the step's panel, on **every** node type —
+     including a loop, sub-workflow or crew step, where it opens *that step's
+     own* panel rather than expanding it.
+
+     It used to expand a child-flow step and do nothing at all on anything
+     else, which made the most obvious gesture on a canvas dead on nine tiles
+     out of ten. The argument that makes giving it up safe is the one T2.9 made
+     for the pill in the first place — "a canvas that only reveals a feature to
+     whoever guesses to double-tap has not shipped it". Expansion never relied
+     on the gesture: the pill, the frame header's chevron and the context menu
+     are all still there, all still visible.
+
+     Both halves of the open matter. Selecting opens the panel through the
+     effect in `EditorSidePanel`; the reopen bump covers the case where the node
+     was *already* selected and the panel had been closed. Reusing that pair is
+     what keeps there being one way to open the panel rather than two. */
   const onNodeDoubleClick = useCallback(
-    (_event: ReactMouseEvent, node: { id: string }) => {
-      const step = nodes.find((candidate) => candidate.id === node.id);
-      if (!step || !isChildFlowStep(step.data.instance.type)) return;
-      if (!childFlowId(step.data.instance.type, step.data.instance.params)) return;
-      toggleExpanded(node.id);
-    },
-    [nodes, toggleExpanded],
+    (_event: ReactMouseEvent, node: { id: string }) => openNodePanel(node.id),
+    [openNodePanel],
   );
 
   /* The step the context menu is anchored on, when it is one that can expand.

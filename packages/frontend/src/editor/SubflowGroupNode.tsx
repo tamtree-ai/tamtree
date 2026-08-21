@@ -69,6 +69,12 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
       <div
         className={`${SUBFLOW_HEADER_CLASS} flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line bg-surface px-3`}
       >
+        {/* Read-only, including in edit mode where a *step's* name is editable
+            in place. This name is the **child flow's**, not a step's — renaming
+            it is a write to a different document, and nothing here can save one
+            yet. Making it look editable before that exists would be the worse
+            of the two options. The pencil beside it opens the child, which is
+            where it can be renamed today. */}
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink" title={subflow.childName}>
           {subflow.childName}
         </span>

@@ -28,7 +28,7 @@
  * right for it.
  */
 
-import { ArrowDown, ArrowUp, Copy, MoreHorizontal, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, Check, Copy, MoreHorizontal, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CountChip, Input, Label, Menu, MenuCheckboxItem, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Textarea, Tooltip } from '../components/ui';
@@ -52,6 +52,28 @@ import {
 
 type Mode = 'rows' | 'json';
 
+/**
+ * §G1 — how a row's name is read back by whatever consumes it.
+ *
+ * The Code node's Inputs rows become the `inputs` binding, and the report this
+ * answers is that nothing in the card ever showed the author the one string
+ * they have to type: `inputs["number1"]` lived only in the code editor, while
+ * the card showed a bare key above a `{{ }}` expression. Given this spec, the
+ * name field renders **inside** its own accessor and the row carries a copy of
+ * the exact text.
+ *
+ * Optional, and supplied by exactly one caller. A Set field or an HTTP header
+ * has no accessor — it is not read back by name anywhere — so those rows are
+ * unchanged, which is the whole reason this is a prop rather than a behaviour.
+ */
+export interface KvAccessorSpec {
+  /** The frame drawn around the editable name, from `accessorAffix`. */
+  affix: { prefix: string; suffix: string };
+  /** The exact accessor for a name — what copy hands over. Never a literal:
+   *  `code-accessors.ts` is the only module allowed to spell a read. */
+  spell: (name: string) => string;
+}
+
 export interface KeyValueEditorProps {
   label: string;
   description?: string | null;
@@ -68,6 +90,9 @@ export interface KeyValueEditorProps {
    *  yet" is not what a Code author needs to read — they need to know the rows
    *  become the `inputs` binding. */
   emptyHint?: string;
+  /** §G1: draw each row as the wire it is — the name inside the accessor it
+   *  produces, an arrow into the value that feeds it. Code node only. */
+  accessor?: KvAccessorSpec;
   /* The pill wiring, passed straight through to each row's value control. */
   nodeNames?: Record<string, string>;
   upstreamSteps?: UpstreamRef[];
@@ -92,6 +117,7 @@ export function KeyValueEditor({
   onChange,
   noun = 'field',
   emptyHint,
+  accessor,
   nodeNames,
   upstreamSteps,
   upstreamNames,
@@ -212,6 +238,7 @@ export function KeyValueEditor({
                     }}
                     isFirst={index === 0}
                     isLast={index === rows.length - 1}
+                    accessor={accessor}
                     nodeNames={nodeNames}
                     upstreamSteps={upstreamSteps}
                     upstreamNames={upstreamNames}
@@ -271,6 +298,7 @@ function PairRow({
   onMove,
   isFirst,
   isLast,
+  accessor,
   nodeNames,
   upstreamSteps,
   upstreamNames,
@@ -287,6 +315,7 @@ function PairRow({
   /** The capitalized noun, for the row's aria labels. */
   label: string;
   clash: boolean;
+  accessor?: KvAccessorSpec;
   onPatch: (next: Partial<KvRow>) => void;
   onRemove: () => void;
   onDuplicate: () => void;
@@ -313,14 +342,30 @@ function PairRow({
   return (
     <div className="flex flex-col gap-2 px-3 py-2.5">
       <div className="touch-row flex items-center gap-2">
+        {/* §G1a: the accessor's two halves sit *outside* the input, so the box
+            that highlights on hover/focus is exactly the part you can type in,
+            and the part your code must spell verbatim reads as fixed text. */}
+        {accessor && (
+          <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
+            {accessor.affix.prefix}
+          </span>
+        )}
         <Input
           aria-label={`${label} name ${index + 1}`}
           placeholder={`${noun} name`}
-          className={cn(SCHEMA_GHOST_INPUT_CLASS, 'min-w-0 flex-1')}
+          className={cn(SCHEMA_GHOST_INPUT_CLASS, 'min-w-0 flex-1', accessor && 'px-1')}
           value={row.name}
           spellCheck={false}
           onChange={(event) => onPatch({ name: event.target.value })}
         />
+        {accessor && (
+          <>
+            <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
+              {accessor.affix.suffix}
+            </span>
+            <CopyAccessor code={accessor.spell(row.name)} disabled={row.name.trim() === ''} />
+          </>
+        )}
         <Menu>
           <Tooltip content={`More actions for ${noun} ${index + 1}`}>
             <MenuTrigger asChild>
@@ -369,27 +414,85 @@ function PairRow({
           onChange={(event) => onPatch({ value: event.target.value })}
         />
       ) : (
-        <ExpressionModeField
-          ariaLabel={`${label} value ${index + 1}`}
-          paramType="string"
-          value={row.value}
-          onChange={(next) => onPatch({ value: next })}
-          fxMode={fxMode}
-          onToggleFx={() => setFxMode((m) => !m)}
-          nodeNames={nodeNames}
-          upstreamSteps={upstreamSteps}
-          upstreamNames={upstreamNames}
-          contracts={contracts}
-          contractsLoading={contractsLoading}
-          variables={variables}
-          onEditVariables={onEditVariables}
-          payload={payload}
-          onWantContracts={onWantContracts}
-        />
+        // §G1b: the arrow is the whole statement of direction — this name is
+        // *fed by* what is in the box. One glyph rather than a caption per row,
+        // because five rows of "value comes from" is a card you stop reading;
+        // the word is there for a screen reader and the card's description
+        // says the rest once.
+        <div className="flex items-start gap-1.5">
+          {accessor && (
+            <span className="shrink-0 pt-2.5 text-ink-3">
+              <ArrowLeft className="size-3.5" aria-hidden />
+              <span className="sr-only">value comes from</span>
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <ExpressionModeField
+              ariaLabel={`${label} value ${index + 1}`}
+              paramType="string"
+              value={row.value}
+              onChange={(next) => onPatch({ value: next })}
+              fxMode={fxMode}
+              onToggleFx={() => setFxMode((m) => !m)}
+              nodeNames={nodeNames}
+              upstreamSteps={upstreamSteps}
+              upstreamNames={upstreamNames}
+              contracts={contracts}
+              contractsLoading={contractsLoading}
+              variables={variables}
+              onEditVariables={onEditVariables}
+              payload={payload}
+              onWantContracts={onWantContracts}
+            />
+          </div>
+        </div>
       )}
 
       {clash && <p className="text-sm text-danger-ink">Two {noun}s can’t share a name.</p>}
     </div>
+  );
+}
+
+/**
+ * §G1c — copy the row's accessor.
+ *
+ * `AccessorChip` is the product's control for "an accessor you can put in your
+ * code" and is not reusable here: it owns its text, and this row's text is an
+ * editable input the chip would have to render *around*. So this repeats that
+ * chip's confirm-on-the-control pattern — the same inline
+ * `clipboard.writeText` + timed `Check` that nine other call sites in the
+ * frontend use — rather than inventing a toast for a 20px button.
+ *
+ * Insert-at-caret is deliberately absent. It exists one row under the editor
+ * (`CodeArgs` draws every input name as an insertable chip), and reaching
+ * `CodePane`'s editor handle from a card `ParamPanel` renders is plumbing for
+ * an affordance the author already has in front of them.
+ */
+function CopyAccessor({ code, disabled }: { code: string; disabled?: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (
+    <Tooltip content={disabled ? 'Name this input first' : `Copy ${code}`}>
+      <button
+        type="button"
+        disabled={disabled}
+        aria-label={disabled ? 'Copy accessor' : `Copy ${code}`}
+        className="touch-target flex size-7 shrink-0 items-center justify-center rounded-sm text-ink-3 hover:bg-surface-2 hover:text-ink disabled:opacity-40"
+        onClick={() => {
+          void navigator.clipboard?.writeText(code);
+          setCopied(true);
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => setCopied(false), 1200);
+        }}
+      >
+        {copied ? (
+          <Check className="size-4" aria-hidden />
+        ) : (
+          <Copy className="size-4" aria-hidden />
+        )}
+      </button>
+    </Tooltip>
   );
 }
 

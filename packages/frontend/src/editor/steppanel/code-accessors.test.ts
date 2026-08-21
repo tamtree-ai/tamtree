@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ITEMS_ASSIGN,
+  accessorAffix,
   inputAccessor,
   itemAccessor,
   itemLoopSnippet,
@@ -85,5 +86,30 @@ describe('ITEMS_ASSIGN', () => {
     // Code that reads `items` and never assigns it runs clean and passes its
     // input straight through, which looks like success rather than a bug.
     expect(ITEMS_ASSIGN).toBe('items = [...]');
+  });
+});
+
+describe('accessorAffix', () => {
+  it('is the speller with the name taken out, not a hand-written frame', () => {
+    expect(accessorAffix(inputAccessor)).toEqual({ prefix: 'inputs["', suffix: '"]' });
+    expect(accessorAffix(variableAccessor)).toEqual({ prefix: 'variables["', suffix: '"]' });
+  });
+
+  it('reassembles into the accessor itself for every name that needs no escaping', () => {
+    // The property the Inputs card's framed name field relies on: what the
+    // author reads on the row is character-for-character what they type in the
+    // editor.
+    const { prefix, suffix } = accessorAffix(inputAccessor);
+    for (const name of ['number1', 'order id', '2fa', 'class', 'Order ID']) {
+      expect(prefix + name + suffix).toBe(inputAccessor(name));
+    }
+  });
+
+  it('is approximate for a name that needs escaping — which is why copy uses the speller', () => {
+    const { prefix, suffix } = accessorAffix(inputAccessor);
+    for (const name of ['say "hi"', 'back\\slash']) {
+      expect(prefix + name + suffix).not.toBe(inputAccessor(name));
+    }
+    expect(inputAccessor('say "hi"')).toBe('inputs["say \\"hi\\""]');
   });
 });

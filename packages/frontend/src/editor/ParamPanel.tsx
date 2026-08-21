@@ -56,6 +56,7 @@ import { StepPanelShell } from './StepPanelShell';
 import { BranchesCard } from './steppanel/BranchesCard';
 import { planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane, CodeRunButton } from './steppanel/CodePane';
+import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
@@ -176,6 +177,15 @@ interface FieldControlProps {
 /** The params that hold a schema (§17.12) and render as the typed-row builder
  *  rather than a JSON textarea: what a trigger sends, and what a step produces. */
 const SCHEMA_PARAMS = new Set(['input_schema', 'output_schema']);
+
+/** §G1: the Code node's Inputs rows are read back as `inputs["name"]`, so each
+ *  row draws its name inside that accessor. Module-level and spelled by
+ *  `code-accessors` — a stable identity per render, and the frame follows the
+ *  house bracket form rather than restating it in JSX. */
+const INPUT_ACCESSOR = {
+  affix: accessorAffix(inputAccessor),
+  spell: inputAccessor,
+};
 
 /** Param types whose control fires once per user action (select / switch /
  *  checkbox, or a textarea that already batches to blur): the change is its own
@@ -1678,6 +1688,9 @@ export function ParamPanel({
                   required={field.required}
                   value={values[field.name] ?? field.default ?? null}
                   onChange={(next) => (onInput ?? onChange)(field.name, next)}
+                  accessor={
+                    isCodeNode && field.name === 'input_data' ? INPUT_ACCESSOR : undefined
+                  }
                   nodeNames={nodeNames}
                   upstreamSteps={upstreamSteps}
                   upstreamNames={upstreamNames}

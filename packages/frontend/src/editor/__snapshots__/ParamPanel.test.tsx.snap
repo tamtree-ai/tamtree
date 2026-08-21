@@ -2087,11 +2087,16 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
                 <button
                   aria-label="Edit as expression"
                   aria-pressed="false"
-                  class="touch-target rounded-sm font-mono text-xs font-semibold italic px-2 py-1 text-ink-2 hover:bg-surface-2"
+                  class="touch-target rounded-sm font-mono text-xs font-semibold italic flex items-center gap-1 px-2 py-1 text-ink-2 hover:bg-surface-2"
                   title="Edit as expression"
                   type="button"
                 >
                   ƒx
+                  <span
+                    class="not-italic"
+                  >
+                    As expression
+                  </span>
                 </button>
                 <button
                   aria-expanded="false"

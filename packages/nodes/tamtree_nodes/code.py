@@ -861,10 +861,17 @@ class CodeNode:
                 "label": "Inputs",
                 "type": "collection",
                 "default": [],
+                # Described in *time order*, not by notation. The two spellings
+                # on this card — `{{ }}` in the row, `inputs['name']` in the
+                # editor — are one wire's two ends, resolved by two different
+                # engines at two different moments, and a sentence naming both
+                # notations at once (the previous wording) explains neither.
+                # What an author needs is that the fetching has already
+                # happened by the time their code runs.
                 "description": (
-                    "Named values your code reads as `inputs['name']`. Each value "
-                    "can be a literal or a {{ }} expression pulling from an "
-                    "earlier step."
+                    "Tamtree works these out before your code runs, then hands "
+                    "them over. Your code just reads the value — {{ }} never "
+                    "goes inside code."
                 ),
             },
             {

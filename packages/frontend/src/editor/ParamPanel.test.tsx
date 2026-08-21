@@ -236,7 +236,7 @@ describe('ParamPanel field rendering', () => {
     label: 'Inputs',
     type: 'collection',
     description:
-      "Named values your code reads as `inputs['name']`. Each value can be a literal or a {{ }} expression pulling from an earlier step.",
+      'Tamtree works these out before your code runs, then hands them over. Your code just reads the value — {{ }} never goes inside code.',
   };
 
   it('adds an Input Data row and round-trips it into the param value (CN2)', () => {
@@ -349,7 +349,28 @@ describe('ParamPanel field rendering', () => {
     });
     expect(screen.getByText('Inputs')).toBeInTheDocument();
     expect(screen.queryByText('This step')).not.toBeInTheDocument();
-    expect(screen.getByText(/named values your code reads as/i)).toBeInTheDocument();
+    // §G3: the description says *when* the fetching happens, not which two
+    // notations are involved — naming both at once is the confusion itself.
+    expect(screen.getByText(/before your code runs/i)).toBeInTheDocument();
+  });
+
+  it('draws an Inputs row as the wire it is — the name inside inputs["…"] (§G1)', () => {
+    panel([FIELDS.code, inputDataField], { input_data: [{ key: 'number1', value: '1' }] }, [], {
+      name: 'tamtree.code',
+    });
+    expect(screen.getByText('inputs["')).toBeInTheDocument();
+    expect(screen.getByLabelText('Input name 1')).toHaveValue('number1');
+    expect(screen.getByRole('button', { name: 'Copy inputs["number1"]' })).toBeInTheDocument();
+  });
+
+  it('leaves a non-Code key/value param unframed — the accessor is Code-only (§G1)', () => {
+    panel(
+      [{ name: 'headers', label: 'Headers', type: 'collection' }],
+      { headers: { Accept: 'application/json' } },
+      [],
+      { name: 'tamtree.http_request' },
+    );
+    expect(screen.queryByText('inputs["')).not.toBeInTheDocument();
   });
 
   it('says what is behind a shut card without opening it (B4)', () => {

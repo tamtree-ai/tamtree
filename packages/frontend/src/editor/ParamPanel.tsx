@@ -57,6 +57,7 @@ import { BranchesCard } from './steppanel/BranchesCard';
 import { planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane, CodeRunButton } from './steppanel/CodePane';
 import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
+import { directReadHint } from './steppanel/direct-read';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
@@ -1422,6 +1423,14 @@ export function ParamPanel({
       ),
     [instance?.params?.language, codeData, upstreamSteps, contracts, upstreamManifests],
   );
+  /* §G4: the step whose items arrive here, from the catalogue that already
+     answers this for the editor's reference chips — one derivation of "which
+     step is direct", not two that could disagree. Bound into the row-level
+     question `KeyValueEditor` asks per row. */
+  const directRead = useMemo(() => {
+    const directStep = codeCatalog.steps.find((step) => step.direct);
+    return (value: string) => directReadHint(value, directStep);
+  }, [codeCatalog]);
   /* D-CN1 option 2: an indirect pick creates the Input Data row that makes the
      read real — visibly, through the ordinary param `onChange`, so it is one
      undo entry (⌘Z) and the row appears where every other Input row does,
@@ -1690,6 +1699,17 @@ export function ParamPanel({
                   onChange={(next) => (onInput ?? onChange)(field.name, next)}
                   accessor={
                     isCodeNode && field.name === 'input_data' ? INPUT_ACCESSOR : undefined
+                  }
+                  // §G2: what the last Run code resolved these rows to. The
+                  // server reports it because the server is what resolved it;
+                  // the panel only carries it across.
+                  resolvedValues={
+                    isCodeNode && field.name === 'input_data'
+                      ? codeRun.result?.inputs
+                      : undefined
+                  }
+                  directRead={
+                    isCodeNode && field.name === 'input_data' ? directRead : undefined
                   }
                   nodeNames={nodeNames}
                   upstreamSteps={upstreamSteps}

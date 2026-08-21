@@ -7,6 +7,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.code_test_out_inputs import CodeTestOutInputs
     from ..models.code_test_out_items_type_0_item import CodeTestOutItemsType0Item
     from ..models.code_test_out_variables import CodeTestOutVariables
 
@@ -22,6 +23,7 @@ class CodeTestOut:
         detail (Union[None, Unset, str]):
         duration_ms (Union[Unset, int]):  Default: 0.
         error (Union[None, Unset, str]):
+        inputs (Union[Unset, CodeTestOutInputs]):
         items (Union[None, Unset, list['CodeTestOutItemsType0Item']]):
         logs (Union[None, Unset, list[str]]):
         variables (Union[Unset, CodeTestOutVariables]):
@@ -31,6 +33,7 @@ class CodeTestOut:
     detail: Union[None, Unset, str] = UNSET
     duration_ms: Union[Unset, int] = 0
     error: Union[None, Unset, str] = UNSET
+    inputs: Union[Unset, "CodeTestOutInputs"] = UNSET
     items: Union[None, Unset, list["CodeTestOutItemsType0Item"]] = UNSET
     logs: Union[None, Unset, list[str]] = UNSET
     variables: Union[Unset, "CodeTestOutVariables"] = UNSET
@@ -52,6 +55,10 @@ class CodeTestOut:
             error = UNSET
         else:
             error = self.error
+
+        inputs: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.inputs, Unset):
+            inputs = self.inputs.to_dict()
 
         items: Union[None, Unset, list[dict[str, Any]]]
         if isinstance(self.items, Unset):
@@ -91,6 +98,8 @@ class CodeTestOut:
             field_dict["duration_ms"] = duration_ms
         if error is not UNSET:
             field_dict["error"] = error
+        if inputs is not UNSET:
+            field_dict["inputs"] = inputs
         if items is not UNSET:
             field_dict["items"] = items
         if logs is not UNSET:
@@ -102,6 +111,7 @@ class CodeTestOut:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.code_test_out_inputs import CodeTestOutInputs
         from ..models.code_test_out_items_type_0_item import CodeTestOutItemsType0Item
         from ..models.code_test_out_variables import CodeTestOutVariables
 
@@ -127,6 +137,13 @@ class CodeTestOut:
             return cast(Union[None, Unset, str], data)
 
         error = _parse_error(d.pop("error", UNSET))
+
+        _inputs = d.pop("inputs", UNSET)
+        inputs: Union[Unset, CodeTestOutInputs]
+        if isinstance(_inputs, Unset):
+            inputs = UNSET
+        else:
+            inputs = CodeTestOutInputs.from_dict(_inputs)
 
         def _parse_items(data: object) -> Union[None, Unset, list["CodeTestOutItemsType0Item"]]:
             if data is None:
@@ -179,6 +196,7 @@ class CodeTestOut:
             detail=detail,
             duration_ms=duration_ms,
             error=error,
+            inputs=inputs,
             items=items,
             logs=logs,
             variables=variables,

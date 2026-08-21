@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { KeyValueEditor, type KvAccessorSpec } from './KeyValueEditor';
 import type { KvShape } from './key-value-rows';
 import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
+import { directReadHint } from './steppanel/direct-read';
 
 function setup(
   value: unknown = null,
@@ -187,5 +188,88 @@ describe('KeyValueEditor with an accessor (§G1 — the row as a wire)', () => {
   it('states the direction into the value control for a screen reader, not only as a glyph', () => {
     setup({ number1: '' }, { noun: 'input', accessor: INPUT_ACCESSOR });
     expect(screen.getByText('value comes from')).toBeInTheDocument();
+  });
+});
+
+describe('KeyValueEditor resolved values (§G2)', () => {
+  function withResolved(resolved?: Record<string, unknown>) {
+    return render(
+      <KeyValueEditor
+        label="Inputs"
+        shape="rows"
+        noun="input"
+        value={[{ key: 'attempts', value: "{{ $vars['retries'] }}" }]}
+        onChange={vi.fn()}
+        accessor={INPUT_ACCESSOR}
+        resolvedValues={resolved}
+        upstreamNames={[]}
+      />,
+    );
+  }
+
+  it('prints what the row actually came out as, under the expression that produced it', () => {
+    withResolved({ attempts: 3 });
+    expect(screen.getByText('= 3')).toBeInTheDocument();
+  });
+
+  it('says nothing at all before a run, rather than "= undefined"', () => {
+    withResolved(undefined);
+    expect(screen.queryByText(/^= /)).not.toBeInTheDocument();
+  });
+
+  it('says nothing for a row the last run did not carry — a row added since', () => {
+    withResolved({ somethingElse: 1 });
+    expect(screen.queryByText(/^= /)).not.toBeInTheDocument();
+  });
+
+  it('distinguishes a resolved null from an unreported row', () => {
+    // `unset` is a declared variable with no default: the run really did hand
+    // the sandbox `None`, which is a different fact from "no answer".
+    withResolved({ attempts: null });
+    expect(screen.getByText('= null')).toBeInTheDocument();
+  });
+});
+
+describe('KeyValueEditor direct-read hint (§G4)', () => {
+  it('names the row that only repeats what items already carries, and offers the accessor', () => {
+    render(
+      <KeyValueEditor
+        label="Inputs"
+        shape="rows"
+        noun="input"
+        value={[{ key: 'number1', value: '{{ $node("webhook_trigger_12").json["number1"] }}' }]}
+        onChange={vi.fn()}
+        accessor={INPUT_ACCESSOR}
+        directRead={(value) =>
+          directReadHint(value, { id: 'webhook_trigger_12', name: 'webhook_trigger_12' })
+        }
+        upstreamNames={[]}
+      />,
+    );
+    expect(screen.getByText(/runs right before this step/i)).toBeInTheDocument();
+    // Offered, not applied: the row is still here and the accessor is a chip
+    // you copy, not a button that rewrites two surfaces.
+    expect(
+      screen.getByRole('button', { name: /items\[0\]\["json"\]\["number1"\]/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('Input name 1')).toHaveValue('number1');
+  });
+
+  it('stays quiet for a row reaching an earlier step — that row is the only route', () => {
+    render(
+      <KeyValueEditor
+        label="Inputs"
+        shape="rows"
+        noun="input"
+        value={[{ key: 'email', value: '{{ $node("fetch_user").json["email"] }}' }]}
+        onChange={vi.fn()}
+        accessor={INPUT_ACCESSOR}
+        directRead={(value) =>
+          directReadHint(value, { id: 'webhook_trigger_12', name: 'webhook_trigger_12' })
+        }
+        upstreamNames={[]}
+      />,
+    );
+    expect(screen.queryByText(/runs right before this step/i)).not.toBeInTheDocument();
   });
 });

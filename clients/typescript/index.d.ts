@@ -1324,6 +1324,13 @@ export interface components {
             duration_ms: number;
             /** Error */
             error?: string | null;
+            /**
+             * Inputs
+             * @default {}
+             */
+            inputs: {
+                [key: string]: unknown;
+            };
             /** Items */
             items?: {
                 [key: string]: unknown;

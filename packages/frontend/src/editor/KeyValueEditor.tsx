@@ -38,6 +38,9 @@ import { ExpressionModeField } from './ExpressionModeField';
 import type { VariableSpec } from './types';
 import type { UpstreamRef } from './InsertDataMenu';
 import { SCHEMA_GHOST_INPUT_CLASS } from './schema-types';
+import { AccessorChip } from './steppanel/AccessorChip';
+import type { DirectRead } from './steppanel/direct-read';
+import { sampleText } from './steppanel/InputCard';
 import {
   duplicateKvNames,
   emptyKvRow,
@@ -93,6 +96,16 @@ export interface KeyValueEditorProps {
   /** §G1: draw each row as the wire it is — the name inside the accessor it
    *  produces, an arrow into the value that feeds it. Code node only. */
   accessor?: KvAccessorSpec;
+  /** §G2: what each row's expression actually came out as, keyed by row name —
+   *  `CodeTestResult.inputs`, resolved by the engine that handed the same dict
+   *  to the sandbox. Absent until something has run, and a row missing from it
+   *  prints nothing rather than an empty value. */
+  resolvedValues?: Record<string, unknown>;
+  /** §G4: given a row's stored value, the direct read that makes the row
+   *  redundant — or `null`, which is nearly always. The caller owns the
+   *  question (it knows which step is upstream); the row only draws the
+   *  answer. */
+  directRead?: (value: string) => DirectRead | null;
   /* The pill wiring, passed straight through to each row's value control. */
   nodeNames?: Record<string, string>;
   upstreamSteps?: UpstreamRef[];
@@ -118,6 +131,8 @@ export function KeyValueEditor({
   noun = 'field',
   emptyHint,
   accessor,
+  resolvedValues,
+  directRead,
   nodeNames,
   upstreamSteps,
   upstreamNames,
@@ -239,6 +254,8 @@ export function KeyValueEditor({
                     isFirst={index === 0}
                     isLast={index === rows.length - 1}
                     accessor={accessor}
+                    resolvedValues={resolvedValues}
+                    directRead={directRead}
                     nodeNames={nodeNames}
                     upstreamSteps={upstreamSteps}
                     upstreamNames={upstreamNames}
@@ -299,6 +316,8 @@ function PairRow({
   isFirst,
   isLast,
   accessor,
+  resolvedValues,
+  directRead,
   nodeNames,
   upstreamSteps,
   upstreamNames,
@@ -316,6 +335,8 @@ function PairRow({
   label: string;
   clash: boolean;
   accessor?: KvAccessorSpec;
+  resolvedValues?: Record<string, unknown>;
+  directRead?: (value: string) => DirectRead | null;
   onPatch: (next: Partial<KvRow>) => void;
   onRemove: () => void;
   onDuplicate: () => void;
@@ -444,12 +465,63 @@ function PairRow({
               payload={payload}
               onWantContracts={onWantContracts}
             />
+            <ResolvedValue name={row.name} values={resolvedValues} />
+            <DirectReadHint hint={directRead?.(row.value) ?? null} />
           </div>
         </div>
       )}
 
       {clash && <p className="text-sm text-danger-ink">Two {noun}s can’t share a name.</p>}
     </div>
+  );
+}
+
+/**
+ * §G2 — what this row actually came out as, under the expression that produced
+ * it.
+ *
+ * The single highest-leverage line on the card: two notations and no data is an
+ * abstraction an author has to hold in their head, and `= 3` under the
+ * expression turns it into something they can see. The value is the server's —
+ * `resolve_inputs` handed the identical dict to the sandbox — never a
+ * client-side evaluation of `{{ }}`, which would be a second answer to a
+ * question the engine already answers, wrong exactly where it matters.
+ *
+ * Absent is silence, not `= undefined`: no run yet, a row added since the last
+ * one, or a server predating this all take the same quiet path. Rendered as
+ * text (never `innerHTML`) — run data is hostile input.
+ */
+function ResolvedValue({ name, values }: { name: string; values?: Record<string, unknown> }) {
+  const key = name.trim();
+  if (!values || key === '' || !Object.hasOwn(values, key)) return null;
+  const raw = values[key];
+  const text = sampleText(raw);
+  return (
+    <p
+      className="mt-1 truncate px-0.5 font-mono text-xs text-ink-3"
+      title={`${text} — from the last Run code`}
+    >
+      = {text}
+    </p>
+  );
+}
+
+/**
+ * §G4 — "you did not need this row", said once, next to the row.
+ *
+ * See `direct-read.ts` for when this fires and why it never fires on a guess.
+ * It offers the alternative as a copyable accessor and stops there: removing
+ * the row is the author's call, from the row's own menu.
+ */
+function DirectReadHint({ hint }: { hint: DirectRead | null }) {
+  if (!hint) return null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-x-1 gap-y-0.5 px-0.5 text-sm text-ink-3">
+      <span className="font-mono text-ink-2">{hint.stepName}</span>
+      <span>runs right before this step, so your code can read this directly as</span>
+      <AccessorChip code={hint.accessor} />
+      <span>— no input row needed.</span>
+    </p>
   );
 }
 

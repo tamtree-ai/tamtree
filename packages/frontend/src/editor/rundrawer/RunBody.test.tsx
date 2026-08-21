@@ -94,3 +94,51 @@ describe('RunBody’s approval slot', () => {
     expect(container.firstElementChild!.className).not.toContain('flex-col');
   });
 });
+
+describe('RunBody’s failure slot', () => {
+  it('renders the verdict above the split', () => {
+    mount({ failure: <p>Your workflow hit an error.</p> });
+    expect(screen.getByText('Your workflow hit an error.')).toBeTruthy();
+    expect(screen.getByText('gate')).toBeTruthy();
+  });
+
+  /* The case the slot exists for. A run whose *steps* could not be read has
+     nothing to draw a tree from — and the run record's own verdict is then the
+     only thing on screen that can explain anything at all. */
+  it('shows the verdict on a run whose steps could not be read', () => {
+    mount({
+      tree: controller({ root: null, rows: [], focused: null, failed: true }),
+      failure: <p>Your workflow hit an error.</p>,
+    });
+    expect(screen.getByText(/Couldn’t load this run’s steps/)).toBeTruthy();
+    expect(screen.getByText('Your workflow hit an error.')).toBeTruthy();
+  });
+
+  it('frames the run with no steps recorded, which is a failure shape', () => {
+    // A run that failed before its first step wrote a row: the tree is empty
+    // and the banner is the whole answer.
+    mount({
+      tree: controller({ root: null, rows: [], focused: null }),
+      failure: <p>Your workflow hit an error.</p>,
+    });
+    expect(screen.getByText(/No steps have been recorded/)).toBeTruthy();
+    expect(screen.getByText('Your workflow hit an error.')).toBeTruthy();
+  });
+
+  /* Mutually exclusive in the run model, not in this component — see the prop's
+     own note. If both ever arrive, both must be readable rather than one
+     silently winning. */
+  it('stacks both banners when handed both', () => {
+    mount({ approval: <p>Refund 40?</p>, failure: <p>Your workflow hit an error.</p> });
+    expect(screen.getByText('Refund 40?')).toBeTruthy();
+    expect(screen.getByText('Your workflow hit an error.')).toBeTruthy();
+  });
+
+  it('caps its own height so the tree keeps its room', () => {
+    // A traceback is unbounded; the drawer is not. A banner that pushes the
+    // tree off the bottom answers "whose fault" by hiding "where".
+    const { container } = mount({ failure: <p>Your workflow hit an error.</p> });
+    const strip = container.querySelector('.overflow-auto');
+    expect(strip!.className).toContain('max-h-');
+  });
+});

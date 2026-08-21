@@ -19,11 +19,15 @@ import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
+import { RunAnnouncer } from '../components/runs/RunAnnouncer';
+import { runAnnouncement } from '../components/runs/run-announcement';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
+import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
+import { loopPasses } from '../components/runs/runmap/run-map';
 import {
   Button,
   ConfirmDialog,
@@ -49,7 +53,9 @@ import { isRunInFlight } from '../editor/use-editor-run';
 import { humaniseNodeId, parsePath } from '../components/runs/runtree/run-tree';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
-import type { NodeManifest } from '../editor/types';
+import type { Connection, FlowDefinition, NodeManifest } from '../editor/types';
+import { edgeId } from '../editor/convert';
+import type { RunGraphEdge } from '../editor/run-graph';
 import { useRunStream } from '../hooks/useRunStream';
 import { api } from '../lib/api';
 import { listEvalSuites, seedCaseFromRun } from '../lib/evals';
@@ -58,6 +64,8 @@ import { downloadJson } from '../lib/download';
 import { pendingApproval } from '../lib/run-approval';
 import {
   cancelRun,
+  getFlow,
+  getFlowVersion,
   getRun,
   getRunEvents,
   getRunOutput,
@@ -75,11 +83,14 @@ import {
 } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
+import { cn } from '../lib/utils';
 
 const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
-/** Stable empties for `useRunTree`'s canvas arguments — see where it is called.
- *  Module-level so they keep their identity across renders. */
-const EMPTY_NODE_IDS: string[] = [];
+/** A stable empty for the run's wiring while it is loading, or where the
+ *  version that ran can no longer be fetched. Module-level so it keeps its
+ *  identity across renders — a fresh `[]` each render is a new prop identity,
+ *  and the tree it feeds is rebuilt on one. */
+const EMPTY_CONNECTIONS: Connection[] = [];
 const noopSelect = () => {};
 const POLL_MS = 1000;
 
@@ -448,6 +459,14 @@ export function RunDetailPage() {
   // fire-and-forget: cancelling is a request, so the badge only flips once
   // the run's own status says so.
   const [confirmingStop, setConfirmingStop] = useState(false);
+  /* §4.2's Map / Timing. Map is the default: "where in my workflow" is the
+     question a reader who did not write the workflow arrives with, and the
+     timeline answers a follow-up. */
+  const [mapView, setMapView] = useState<'map' | 'timing'>('map');
+  /* §4.2 has no narrow behaviour, so this is the same judgement §4.10 made for
+     the workspace: below the width a picture needs, offer the view that fits
+     rather than a shrunken version of the one that does not. */
+  const mapFits = useMapFits();
   const cancel = useMutation({
     mutationFn: () => cancelRun(id),
     /* Close on success only. The old inline popover could close on *settled*
@@ -525,6 +544,59 @@ export function RunDetailPage() {
     staleTime: 60_000,
   });
 
+  /**
+   * F2 — **the workflow that actually ran**, not the one it would run today.
+   *
+   * A published version's definition is immutable, so `staleTime: Infinity` is
+   * a statement about the data rather than cache tuning: there is nothing to
+   * refetch. It carries the wiring the detail pane needs to name where a step's
+   * input came from — until now the page passed `connections={[]}` and the pane
+   * degraded to not naming sources, which was honest and unhelpful.
+   *
+   * `flow_version === 0` is a manual test of the draft, which has no stored
+   * version to fetch and may have been edited since. `getFlow` is the closest
+   * thing that exists, and it is the draft *now* — so this one case can name a
+   * source the run did not have. It is the same approximation the editor makes
+   * for every run it draws, and unlike the editor this page makes it for one
+   * kind of run only.
+   */
+  const flowId = runQuery.data?.flow_id;
+  const ranVersion = runQuery.data?.flow_version ?? 0;
+  const definitionQuery = useQuery({
+    queryKey: ['run-definition', flowId, ranVersion],
+    queryFn: () =>
+      ranVersion > 0
+        ? getFlowVersion(flowId as string, ranVersion).then((found) => found.definition)
+        : getFlow(flowId as string).then((flow) => flow.definition),
+    enabled: Boolean(flowId),
+    staleTime: Infinity,
+    // A version that has been pruned, or a draft since deleted, is a 404 — and
+    // the page's job is the run, which is unaffected. It degrades to what it
+    // did before this query existed rather than reporting a failure.
+    retry: false,
+  });
+  const ranConnections = definitionQuery.data?.connections ?? EMPTY_CONNECTIONS;
+  /* The three things `useRunTree` was built to take from a canvas, taken here
+     from the version that ran instead. Memoised on the query's own data, which
+     react-query keeps referentially stable, so the tree is not rebuilt each
+     render — the tree owns the reader's expand state and selection. */
+  const ranNodeIds = useMemo(
+    () => (definitionQuery.data?.nodes ?? []).map((node) => node.id),
+    [definitionQuery.data],
+  );
+  const ranEdges = useMemo<RunGraphEdge[]>(
+    () =>
+      ranConnections.map((connection) => ({
+        id: edgeId(connection),
+        source: connection.from_node,
+        target: connection.to_node,
+        // `run-graph.ts` reads the handle, not the port, because it was written
+        // for React Flow's edges — `portOf` strips the prefix back off.
+        sourceHandle: `out-${connection.from_port}`,
+      })),
+    [ranConnections],
+  );
+
   const manifestsQuery = useQuery({
     queryKey: ['node-types'],
     queryFn: () => api<{ items: NodeManifest[] }>('/api/node-types'),
@@ -590,7 +662,24 @@ export function RunDetailPage() {
   const tree = useRunTree({
     runId: id,
     live: null,
-    canvasNodeIds: EMPTY_NODE_IDS,
+    canvasNodeIds: ranNodeIds,
+    edges: ranEdges,
+    /* F2: **true by construction here**, which is the whole reason this page
+       can afford B8's synthesised rows and the editor cannot. `versionMatches`
+       guards a claim — that the graph being read is the graph that ran — and
+       the editor's canvas *is* the draft, so it can only ever hope. This page
+       fetched the executed version, so the claim is a fact.
+
+       Except for a draft test run (`flow_version === 0`), where there is no
+       stored version and the draft may have been edited since. There the page
+       is in exactly the editor's position and says so by declining: the rows
+       the run recorded, and nothing invented around them. */
+    versionMatches: ranVersion > 0 && Boolean(definitionQuery.data),
+    /* §4.3 reaches B8's rows too, now that this page can draw them: a step the
+       run went around is a step, and `refuse` beside *Pay* is the inconsistency
+       that rule exists to remove. `humaniseNodeId` alone, because a row the run
+       never recorded has no node type to look a description up by. */
+    nameOf: humaniseNodeId,
     selectedId: null,
     onSelectStep: noopSelect,
     runLabel: runRecord ? `run_${runRecord.id.slice(0, 8)}` : undefined,
@@ -702,6 +791,16 @@ export function RunDetailPage() {
     );
     if (row?.kind === 'node') tree.select(row.node);
   };
+  /* §4.2's map needs the version that ran, so it is offered only where F2 had
+     a stored one to fetch. A draft test run keeps the timeline it always had
+     rather than being shown a map of a workflow that may have been edited since
+     — a picture of something that did not happen is worse than no picture. */
+  const canMap = mapFits && ranVersion > 0 && Boolean(definitionQuery.data?.nodes.length);
+  /* What is on screen, which is not the same as what the reader last chose: a
+     window narrowed below the map's width keeps their choice and shows the
+     timeline, and the heading has to say the timeline. The browser found this
+     one — "Where the run went" over a list of bars. */
+  const showingMap = canMap && mapView === 'map';
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
   // T3.2: null unless the run row carries a classified failure — a cancel's
   // reason lives in the same column and is not a fault to assign blame for.
@@ -808,6 +907,24 @@ export function RunDetailPage() {
   return (
     <div className={DETAIL_PAGE_FRAME}>
       <div className={DETAIL_PAGE_WRAPPER}>
+      {/* §8.3: the one thing on this page that a reader who cannot see it
+          change would otherwise miss — that the run parked, failed or
+          finished while they were reading it. First in the wrapper because a
+          live region's position in the DOM is the one thing about it a reader
+          never perceives, and the top is where it is easiest not to move. */}
+      <RunAnnouncer
+        sentence={runAnnouncement({
+          status: run.status,
+          steps: steps.map((step) => ({ label: stepLabel(step), status: step.status })),
+          waitingFor: pending?.title ?? null,
+        })}
+        /* The two queries the sentence reads besides the run row itself. The
+           page renders as soon as the run arrives, so without this the region
+           announced the steps landing and the gate's prompt resolving as though
+           they were things the run had just done — which is what the browser
+           showed on a run that had been finished for days. */
+        ready={!stepsQuery.isPending && !traceQuery.isPending}
+      />
       {/* C1. `sticky` is the whole of it: on a 40-step run **Stop run** and
           **Open workflow** used to scroll off and never come back, and Stop is
           time-sensitive in a way even Save is not.
@@ -968,17 +1085,74 @@ export function RunDetailPage() {
       <RunOutputSection output={runOutput.data ?? null} />
 
       {steps.length > 0 && (
+        /* §4.2. **Map or Timing, never both stacked** — they are two answers to
+           one question (*what happened where*) and a page that prints both
+           makes the reader choose which to trust. Map is the default because
+           "where in my workflow" is the question somebody who did not write the
+           workflow arrives with; Timing is the specialist follow-up, and it is
+           the view this page has always had.
+
+           The map needs the version that ran, so it is offered only where F2
+           had something to fetch. A draft test run keeps the timeline it always
+           had rather than being shown a map of a workflow that may have been
+           edited since — which would be a picture of something that did not
+           happen. */
         <Section
           className="mt-6"
-          title="Where the time went"
-          description="Each bar is one step, to scale."
+          title={showingMap ? 'Where the run went' : 'Where the time went'}
+          actions={
+            canMap ? (
+              /* `Section` draws `actions` *instead of* `description`, so the
+                 sentence rides along here rather than disappearing the moment
+                 this section gained a control. */
+              <div className="flex items-center gap-2">
+                <span className="hidden text-xs text-ink-3 sm:inline">
+                  {showingMap
+                    ? 'Your workflow, with what this run did to it.'
+                    : 'Each bar is one step, to scale.'}
+                </span>
+                <div className="flex items-center gap-0.5" role="group" aria-label="View">
+                  {(['map', 'timing'] as const).map((candidate) => (
+                    <button
+                      key={candidate}
+                      type="button"
+                      aria-pressed={mapView === candidate}
+                      onClick={() => setMapView(candidate)}
+                      className={cn(
+                        'rounded-btn px-2 py-0.5 text-xs font-bold',
+                        mapView === candidate
+                          ? 'bg-surface-2 text-ink'
+                          : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
+                      )}
+                    >
+                      {candidate === 'map' ? 'Map' : 'Timing'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : undefined
+          }
         >
-          <RunTimeline
-            steps={steps}
-            label={stepLabel}
-            selectedNodeId={selectedStep?.node_id ?? null}
-            onSelect={selectByNodeId}
-          />
+          {showingMap ? (
+            <RunMap
+              className="h-[clamp(240px,36vh,420px)]"
+              definition={definitionQuery.data as FlowDefinition}
+              graph={tree.graph}
+              passes={loopPasses(tree.root)}
+              manifestOf={(type) => manifests.get(type)}
+              nameOf={humaniseNodeId}
+              runFinished={terminal}
+              selectedId={tree.focused?.path ?? null}
+              onSelect={selectByNodeId}
+            />
+          ) : (
+            <RunTimeline
+              steps={steps}
+              label={stepLabel}
+              selectedNodeId={selectedStep?.node_id ?? null}
+              onSelect={selectByNodeId}
+            />
+          )}
         </Section>
       )}
 
@@ -1032,6 +1206,11 @@ export function RunDetailPage() {
       <RunWorkspace
         runId={run.id}
         tree={tree}
+        /* F2: the wiring of the version that ran, so the pane can say *where*
+           a step's input came from. Empty while it loads, and empty for good
+           if the version is gone — which is what the pane already degraded to
+           and says so at its prop. */
+        connections={ranConnections}
         /* §4.7's tile, from the same `/api/node-types` the names come from —
            one fetch, both halves of what a type knows. */
         manifestOf={(nodeType) => manifests.get(nodeType)}

@@ -197,6 +197,31 @@ describe('RunTree', () => {
       const enrich = screen.getByText('Enrich with AI').closest('[role="treeitem"]');
       expect(within(enrich as HTMLElement).getByText('Done')).toBeTruthy();
     });
+
+    it('gives a row that never ran the reason, not its own status twice', () => {
+      // `node.description || status` was written before B8 had anywhere to draw
+      // a never-ran row. On `/runs/:id` it now does, and such a row has no
+      // description and no duration — so the fallback printed *Skipped* as the
+      // second line, directly above *Skipped* in the status column.
+      const branched: RunNode = node('', {
+        kind: 'run',
+        label: 'Run #a1',
+        children: [
+          node('gate', { stepId: 'gate', displayName: 'Gate' }),
+          node('decline', {
+            kind: 'never-ran',
+            displayName: 'Decline',
+            status: 'skipped',
+            skippedBecause: ['Gate'],
+          }),
+        ],
+      });
+      mount({ rows: visibleRows(branched, { overrides: {} }), subtitles: true, wide: true });
+      const row = screen.getByText('Decline').closest('[role="treeitem"]');
+      expect(within(row as HTMLElement).getByText('Gate sent nothing this way')).toBeTruthy();
+      // Once, in the column where a status belongs.
+      expect(within(row as HTMLElement).getAllByText('Skipped')).toHaveLength(1);
+    });
   });
 
   describe('expanded columns', () => {

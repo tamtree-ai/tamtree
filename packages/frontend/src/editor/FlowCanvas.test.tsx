@@ -2042,10 +2042,15 @@ describe('FlowCanvas "Move into a loop" (T3.1)', () => {
   });
 });
 
-/* PR 1 — canvas furniture and pan/zoom conventions. These pin the *decisions*
-   (the pointer is the resting tool; the hand belongs to panning), not React
-   Flow's implementation of them, because the decisions are the part a future
-   refactor would quietly reverse. */
+/* PR 1 — canvas furniture and pan/zoom conventions. These pin the *decisions*,
+   not React Flow's implementation of them, because the decisions are the part a
+   future refactor would quietly reverse.
+
+   One of those decisions has since been reversed on purpose: "the pointer is
+   the resting tool" is now "the *hand* is the resting mode, and the pointer is
+   one keypress away" (`canvas-tool.ts`). What that reversal risked is the
+   deselect the old rule was written to protect, so that is asserted below in
+   hand mode specifically. */
 describe('canvas furniture and pan conventions', () => {
   function renderCanvas() {
     stubResizeObserver();
@@ -2115,6 +2120,87 @@ describe('canvas furniture and pan conventions', () => {
     // because the keyup lands in another window.
     fireEvent.blur(window);
     expect(container.querySelector('[data-pan-armed]')).toBeNull();
+  });
+
+  /* The pane's `draggable` class is React Flow's own read of `panOnDrag`
+     (`panOnDrag === true || panOnDrag.includes(0)`), so asserting it is
+     asserting the prop actually reached the canvas rather than that we passed
+     it. `selection` appears while a marquee is in flight, which a jsdom pointer
+     sequence cannot produce, so the marquee itself is the e2e's job. */
+  function pane(container: HTMLElement): HTMLElement {
+    return container.querySelector('.react-flow__pane') as HTMLElement;
+  }
+
+  it('rests in hand mode, with the left button bound to panning', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
+    expect(pane(container).classList.contains('draggable')).toBe(true);
+    expect(screen.getByTestId('canvas-tool-hand')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('switches modes on V/E/H, and swaps the left button between pan and marquee', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+
+    fireEvent.keyDown(document, { code: 'KeyV' });
+    await waitFor(() => expect(container.querySelector('[data-tool="select"]')).not.toBeNull());
+    // Select buys the marquee with the pan — there is only one left button.
+    expect(pane(container).classList.contains('draggable')).toBe(false);
+    expect(screen.getByTestId('canvas-tool-select')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.keyDown(document, { code: 'KeyE' });
+    await waitFor(() => expect(container.querySelector('[data-tool="edit"]')).not.toBeNull());
+    expect(pane(container).classList.contains('draggable')).toBe(true);
+
+    fireEvent.keyDown(document, { code: 'KeyH' });
+    await waitFor(() => expect(container.querySelector('[data-tool="hand"]')).not.toBeNull());
+    expect(pane(container).classList.contains('draggable')).toBe(true);
+  });
+
+  it('does not switch modes on a letter typed into a field', async () => {
+    // These are unmodified letters, so the editable-target guard is the *whole*
+    // safety mechanism: an `H` typed into a step's name must stay an `H`.
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    fireEvent.keyDown(field, { code: 'KeyV' });
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
+    field.remove();
+  });
+
+  it('leaves ⌘/Ctrl shortcuts alone', async () => {
+    // ⌘E and friends belong to the browser and to the app's own chords.
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { code: 'KeyE', metaKey: true });
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
+  });
+
+  it('switches modes from the toolbar buttons too', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('canvas-tool-select'));
+    await waitFor(() => expect(container.querySelector('[data-tool="select"]')).not.toBeNull());
+  });
+
+  it('still deselects on a plain click on blank canvas — in hand mode', async () => {
+    /* The one thing the reversal risked. React Flow fires `onPaneClick` on a
+       zero-distance drag, so a click still clears the selection even though a
+       drag now pans; Focus is the observable that depends on it, exactly as the
+       inspector's empty state does. */
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    const focus = screen.getByRole('button', { name: 'Focus' });
+    expect(focus).toBeDisabled();
+
+    fireEvent.click(container.querySelector('.react-flow__node') as HTMLElement);
+    await waitFor(() => expect(focus).toBeEnabled());
+
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
+    fireEvent.click(pane(container));
+    await waitFor(() => expect(focus).toBeDisabled());
   });
 });
 

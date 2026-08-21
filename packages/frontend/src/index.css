@@ -1136,21 +1136,29 @@ button[role='combobox']:focus-visible,
   color: var(--ink-3);
 }
 
-/* Canvas cursor: default → grab → grabbing.
-   The pointer is the resting tool (Figma, Miro, tldraw, n8n): a plain click on
-   blank canvas deselects, so no hand is shown promising a left-drag pan that
-   deliberately isn't there. The hand appears only once panning is actually
-   armed — `data-pan-armed` while space is held (FlowCanvas mirrors the key
-   state onto the wrapper for exactly this), and `.dragging` while a pan is in
-   flight, which covers the middle-drag route too.
+/* Canvas cursor: it now names the pointer mode (`canvas-tool.ts`), which is
+   the whole point of having modes — the cursor is the only thing on screen
+   that says which one you are in while your eyes are on the canvas.
    The resting rule is stated on the bare pane rather than React Flow's own
-   `.draggable`: that class only appears when `panOnDrag` is literally `true`,
-   which for us is the *armed* case — space-hold flips `panOnDrag` to true, and
-   the stock rule would then show `grab` for the right reason but by accident.
-   Both armed rules below outrank this one on source order at equal
-   specificity. */
+   `.draggable`: that class tracks whether `panOnDrag` is literally `true`,
+   which is now the case in two of the three modes *and* whenever space is
+   held, so it can no longer tell those apart.
+   `edit` keeps `default` — it is the mode where the pointer picks things, and
+   a hand there would promise a pan the left button is spending on a click.
+   Order matters: every rule below is one class deep, so source order breaks
+   the ties, and the two armed rules are last because space-hold means panning
+   regardless of mode. */
 .react-flow__pane {
   cursor: default;
+}
+[data-tool='hand'] .react-flow__pane {
+  cursor: grab;
+}
+[data-tool='select'] .react-flow__pane {
+  cursor: crosshair;
+}
+[data-tool='hand'] .react-flow__pane.dragging {
+  cursor: grabbing;
 }
 [data-pan-armed] .react-flow__pane {
   cursor: grab;

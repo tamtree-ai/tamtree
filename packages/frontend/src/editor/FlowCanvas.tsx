@@ -76,6 +76,9 @@ import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
+import { CanvasToolbar } from './CanvasToolbar';
+import { DEFAULT_CANVAS_TOOL, gesturesFor, toolForKeyCode } from './canvas-tool';
+import type { CanvasTool } from './canvas-tool';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
 import { AddStepDialog } from './AddStepDialog';
@@ -1882,6 +1885,26 @@ function FlowCanvasInner({
     targetId: string;
     name: string;
   } | null>(null);
+  /* The pointer mode. D5: hand every visit, deliberately not persisted — see
+     `canvas-tool.ts` for why this is a mode at all rather than the old fixed
+     behaviour. */
+  const [tool, setTool] = useState<CanvasTool>(DEFAULT_CANVAS_TOOL);
+  const toolGestures = gesturesFor(tool);
+  /* V/E/H, sharing the space-hold listener's guard. These are plain unmodified
+     letters, so `isEditableTarget` is the *whole* safety mechanism — an `H`
+     typed into the inspector must not switch the canvas out from under it. */
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+      if (isEditableTarget(event.target)) return;
+      const next = toolForKeyCode(event.code);
+      if (!next) return;
+      setTool(next);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const [panArmed, setPanArmed] = useState(false);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -4400,6 +4423,9 @@ function FlowCanvasInner({
           ref={wrapper}
           className="relative min-h-0 min-w-0 flex-1"
           data-pan-armed={panArmed || undefined}
+          /* The pane's cursor is CSS's to decide (index.css) — it has to react
+             to `.dragging`, which React Flow owns and does not report here. */
+          data-tool={tool}
         >
         <RunProgressBar run={live} />
         {/* The page's floating chrome stops where the step panel begins. The
@@ -4515,6 +4541,16 @@ function FlowCanvasInner({
             </>
           )}
         </div>
+        {/* Directly under the pill, on the same left gutter. Two clusters, not
+            one: undo/redo/add are *actions* and the modes are a *posture*, and
+            a mode button sitting an inch from Undo is how a mis-click costs an
+            edit. Focus mode shifts the pill to the bottom-left, so this follows
+            it and stacks upward from there. */}
+        <CanvasToolbar
+          tool={tool}
+          onToolChange={setTool}
+          className={focusMode ? 'bottom-16 left-3' : 'left-3 top-16'}
+        />
         {/* The same action at the pointer. One item, because one action is all
             the canvas has — a menu that only ever shows what it can do beats a
             list of greyed-out verbs. */}
@@ -4694,8 +4730,17 @@ function FlowCanvasInner({
              key — so `zoomActivationKeyCode` is pinned here rather than left
              to a platform default, and `zoomOnScroll` is deliberately *not*
              touched (it only gates the wheel filter, which `panOnScroll`
-             already owns). */
-          panOnDrag={[1]}
+             already owns).
+
+             Panning is now per-mode (`canvas-tool.ts`) rather than the fixed
+             `[1]`. Hand and edit bind the left button; select gives it to the
+             marquee and pushes panning back to the middle. The deselect the old
+             rule protected survives either way: React Flow fires `onPaneClick`
+             on a zero-distance drag, so a *click* on blank canvas still clears
+             the selection while a *drag* pans. Space-hold and Shift-drag are
+             overrides in every mode. */
+          panOnDrag={toolGestures.panOnDrag}
+          selectionOnDrag={toolGestures.selectionOnDrag}
           panActivationKeyCode="Space"
           panOnScroll
           zoomActivationKeyCode={['Meta', 'Control']}

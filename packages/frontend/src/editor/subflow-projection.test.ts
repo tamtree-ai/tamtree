@@ -81,16 +81,23 @@ describe('projectSubflow geometry (T2.7)', () => {
     expect(result.nodes[0].initialHeight).toBe(60);
   });
 
-  it('makes everything inside read-only', () => {
-    // Editing always drills in; a non-draggable child also means a finger
-    // inside the frame pans the canvas.
+  it('makes a child’s steps selectable and movable, but not yet structural', () => {
+    /* D1 reverses the phase-2 rule this test used to encode ("editing always
+       drills in", everything inside read-only). Selection and movement land in
+       phase 5 because they fail visibly; connection and deletion wait for phase
+       6 because they fail quietly. Rewritten rather than deleted — a test that
+       asserts a decision nobody holds any more is worse than no test, and one
+       that is simply removed leaves the new decision unchecked. */
     const result = project(child([node('a', 0, 0)]));
     if (result.kind !== 'expanded') return;
     const [a] = result.nodes;
-    expect(a.draggable).toBe(false);
-    expect(a.selectable).toBe(false);
+    expect(a.draggable).toBe(true);
+    expect(a.selectable).toBe(true);
     expect(a.connectable).toBe(false);
     expect(a.deletable).toBe(false);
+    // A step cannot leave its frame: that would be a move between documents,
+    // and there is no such gesture.
+    expect(a.extent).toBe('parent');
   });
 
   it('prefixes edges and rewires them to the projected ids', () => {

@@ -30,6 +30,7 @@
  * next.
  */
 
+import { parseSubflowNodeId } from './subflow-projection';
 import type { FlowDefinition } from './types';
 
 export interface CanvasDoc {
@@ -153,4 +154,45 @@ export function docsSnapshot(registry: DocRegistry): Readonly<Record<string, Flo
   const snapshot: Record<string, FlowDefinition> = {};
   for (const [flowId, doc] of registry) snapshot[flowId] = doc.definition;
   return snapshot;
+}
+
+/** What the step panel needs when the selected step lives in another document. */
+export interface SelectedChildContext {
+  /** The parent step whose frame the selection is inside. */
+  readonly stepId: string;
+  /** The selected step's id *within* the child. */
+  readonly childNodeId: string;
+  readonly childId: string;
+  readonly definition: FlowDefinition;
+}
+
+/**
+ * Resolve a selection to the document it belongs to, or `null` for the parent's.
+ *
+ * Pure, and separated from the canvas on purpose. Everything the step panel
+ * shows hangs off this answer, and `01-architecture.md` §6 names it the silent
+ * failure of the whole subproject: a panel fed the **parent's** variables while
+ * a child's step is selected looks entirely normal and offers the wrong list.
+ * There is no error and no empty state — you write an expression against a
+ * variable that does not exist where the step will run, and find out when it
+ * runs. A rule that fails that quietly is a rule that has to be testable
+ * without mounting a canvas.
+ */
+export function selectedChildContext(
+  selectedId: string | null,
+  childIdForStep: ReadonlyMap<string, string>,
+  registry: DocRegistry,
+): SelectedChildContext | null {
+  const projected = selectedId ? parseSubflowNodeId(selectedId) : null;
+  if (!projected) return null;
+  const childId = childIdForStep.get(projected.stepId);
+  if (!childId) return null;
+  const doc = registry.get(childId);
+  if (!doc) return null;
+  return {
+    stepId: projected.stepId,
+    childNodeId: projected.childNodeId,
+    childId,
+    definition: doc.definition,
+  };
 }

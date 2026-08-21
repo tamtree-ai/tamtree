@@ -196,6 +196,11 @@ export interface StepPanelHeaderProps {
   /** C8 — `◂ parity` / `step 3 of 6` / `combine ▸`. Omitted for callers with no
    *  flow to walk (the crew member inspector, tests). */
   nav?: ReactNode;
+  /** The flow this step belongs to, when that is **not** the flow on the canvas
+   *  — a step inside an expanded sub-workflow frame. Omitted for the ordinary
+   *  case, where saying "this step is in the flow you are looking at" would be
+   *  noise on every panel. */
+  belongsToFlow?: string;
   readOnly?: boolean;
 }
 
@@ -213,6 +218,7 @@ export interface StepPanelHeaderProps {
  */
 export function StepPanelHeader({
   tile,
+  belongsToFlow,
   manifest,
   instanceId,
   nodeIds,
@@ -266,6 +272,18 @@ export function StepPanelHeader({
             {manifest.display_name}
             {manifest.description ? ` · ${manifest.description}` : ''}
           </p>
+          {/* Which workflow this step is actually in. Only ever shown when it
+              is *not* the one on the canvas: two panels that look identical
+              while editing two different documents is how somebody changes the
+              wrong workflow and does not find out until it runs. */}
+          {belongsToFlow && (
+            <p
+              className="mt-1 truncate rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
+              title={`This step lives in ${belongsToFlow}, not in the workflow on the canvas`}
+            >
+              in {belongsToFlow}
+            </p>
+          )}
           {/* C8: the failure reason used to print here too. It now belongs to
               the body's failed banner, which says it once, in full rather than
               truncated, and carries the link to the field that caused it. Two

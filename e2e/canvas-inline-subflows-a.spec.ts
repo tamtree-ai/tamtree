@@ -28,6 +28,11 @@ const STUDIO = { 'X-Tamtree-Client': 'studio' };
  *  the subproject named as the case that must stop being refused. */
 const CHILD_STEPS = 40;
 
+/** A child that declares a variable the parent does not — the silent-failure
+ *  case `01-architecture.md` §6 names: a panel fed the parent's list looks
+ *  entirely correct. */
+const CHILD_VARIABLE = 'ticket_id';
+
 function childDefinition() {
   const nodes = [
     {
@@ -39,7 +44,10 @@ function childDefinition() {
     },
     ...Array.from({ length: CHILD_STEPS - 1 }, (_, i) => ({
       id: `shape_${i + 1}`,
-      type: 'tamtree.set',
+      /* One Code step, because its variables picker is where a flow's variables
+         are *visible* — which is what makes the silent-failure case checkable in
+         a browser rather than only in a unit test. */
+      type: i === 1 ? 'tamtree.code' : 'tamtree.set',
       type_version: 1,
       params: {},
       // A grid, so the child has real span in both axes rather than one long row.
@@ -50,8 +58,13 @@ function childDefinition() {
     api_version: 'tamtree.dev/v1',
     flow_type: 'pipeline',
     nodes,
-    connections: [],
+    // A chain through the first few, so the child has a real upstream walk.
+    connections: [
+      { from_node: 'start', from_port: 'main', to_node: 'shape_1', to_port: 'main' },
+      { from_node: 'shape_1', from_port: 'main', to_node: 'shape_2', to_port: 'main' },
+    ],
     nodes_in_order: nodes.map((node) => node.id),
+    variables: [{ name: CHILD_VARIABLE, type: 'string', default: 'abc' }],
   };
 }
 
@@ -288,5 +301,136 @@ test.describe('canvas-inline-subflows batch A', () => {
 
     await tile(page, 'each_ticket').getByTestId('subflow-expand').click();
     await expect(page.getByTestId('subflow-frame-stack')).toBeAttached();
+  });
+});
+
+/**
+ * Phase 5 — a child's steps are selected, configured and moved in the parent's
+ * canvas. Step 6 of the subproject's verification script.
+ *
+ * Its own describe because every test here starts by expanding a frame, and
+ * because the pinned-origin check is the one the plan flags as silently
+ * regressing: it passes trivially if you assert the wrong thing.
+ */
+test.describe('editing a child in place', () => {
+  test.beforeEach(async ({ page }) => {
+    await openFixture(page);
+    await tile(page, 'each_ticket').getByTestId('subflow-expand').click();
+    await expect(page.getByTestId('subflow-group')).toBeVisible();
+  });
+
+  test.afterEach(async ({ page }) => {
+    for (const id of created.splice(0).reverse()) {
+      await page.request.delete(`/api/flows/${id}`, { headers: STUDIO });
+    }
+  });
+
+  /** A projected child step, by the child's own node id. */
+  const childStep = (page: Page, id: string) =>
+    page.locator(`.react-flow__node[data-id="sub:each_ticket:${id}"]`);
+
+  /**
+   * A node's position in **flow** coordinates, read from the transform React
+   * Flow writes on it.
+   *
+   * Not `boundingBox()`. Screen coordinates move whenever the viewport does,
+   * and selecting a step opens the panel, which re-frames the canvas — so a
+   * before/after comparison in screen space reports every node as having moved
+   * and the assertion becomes noise. This is the number the document actually
+   * holds, one transform away.
+   */
+  async function flowPos(node: ReturnType<typeof childStep>): Promise<{ x: number; y: number }> {
+    const transform = await node.evaluate((el) => (el as HTMLElement).style.transform);
+    const match = /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(transform);
+    if (!match) throw new Error(`no translate in ${JSON.stringify(transform)}`);
+    return { x: Number(match[1]), y: Number(match[2]) };
+  }
+
+  test('selects a child step and opens its own panel, naming the flow it is in', async ({ page }) => {
+    await childStep(page, 'shape_2').click();
+    const panel = page.locator('aside').last();
+    await expect(panel.getByText('shape_2')).toBeVisible();
+    // A panel that looks identical whichever document you are editing is how
+    // somebody edits the wrong workflow.
+    await expect(panel.getByText(/^in .*Enrich/)).toBeVisible();
+  });
+
+  test('offers the child’s variables, not the parent’s', async ({ page }) => {
+    /* The silent failure `01-architecture.md` §6 names. The parent declares no
+       variables at all, so a panel reading the canvas's own definition would
+       show "This flow has no variables" — an answer that looks perfectly normal
+       and is about the wrong document. */
+    await childStep(page, 'shape_2').click();
+    const panel = page.locator('aside').last();
+    await expect(panel.getByText('shape_2')).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Insert a flow variable' }).first().click();
+    const picker = page.getByLabel('Insert a flow variable');
+    await expect(picker.getByText(CHILD_VARIABLE)).toBeVisible();
+    await expect(picker.getByText('This flow has no variables.')).toHaveCount(0);
+  });
+
+  test('refuses "Run from here" on a child step, and says why', async ({ page }) => {
+    await childStep(page, 'shape_2').click();
+    const panel = page.locator('aside').last();
+    const run = panel.getByRole('button', { name: /Run from here/i });
+    await expect(run).toBeDisabled();
+    // The reason is a visible warning strip above the button, not a tooltip —
+    // which is how an author finds out the rule rather than guessing at it.
+    await expect(panel.getByText(/Run the workflow that calls it/i)).toBeVisible();
+  });
+
+  test('moves a child step, and holds every other one still', async ({ page }) => {
+    /* The pinned-origin check. Dragging left past the frame's original leftmost
+       node used to make the derived origin *become* that node's position
+       mid-drag, so every other step in the frame lurched sideways by the same
+       amount. Asserted on the steps nobody touched. */
+    const anchor = childStep(page, 'shape_4');
+    const before = await flowPos(anchor);
+
+    /* Dragged left and up, which is the direction that used to move everything
+       else. How far past the origin a step can actually get is bounded by
+       `extent: 'parent'` — a step cannot leave its frame, so through the UI it
+       can only reach the frame's own padding. The *unbounded* version of this,
+       where a node goes far past the old minimum, is pinned in
+       `subflow-projection.test.ts`; what this covers is that the routing and
+       the conversion hold up under a real gesture. */
+    const target = childStep(page, 'shape_1');
+    const from = (await target.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x - 60, from.y - 40, { steps: 12 });
+    await page.mouse.up();
+
+    const movedTo = (await target.boundingBox())!;
+    expect(movedTo.x, 'the dragged step actually moved').toBeLessThan(from.x - 20);
+
+    const after = await flowPos(anchor);
+    expect(after.x, 'an untouched step did not move').toBeCloseTo(before.x, 0);
+    expect(after.y, 'an untouched step did not move').toBeCloseTo(before.y, 0);
+  });
+
+  test('keeps a child step inside its frame', async ({ page }) => {
+    // Leaving would be a move between documents, and there is no such gesture.
+    const frame = page.getByTestId('subflow-group');
+    const target = childStep(page, 'shape_3');
+    const from = (await target.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + 1400, from.y + 900, { steps: 12 });
+    await page.mouse.up();
+
+    const frameBox = (await frame.boundingBox())!;
+    const after = (await target.boundingBox())!;
+    expect(after.x + after.width).toBeLessThanOrEqual(frameBox.x + frameBox.width + 2);
+    expect(after.y + after.height).toBeLessThanOrEqual(frameBox.y + frameBox.height + 2);
+  });
+
+  test('refuses "Move into a loop" for a selection spanning two workflows', async ({ page }) => {
+    await tile(page, 'greet').click();
+    await childStep(page, 'shape_2').click({ modifiers: ['Meta'] });
+    const move = page.getByRole('button', { name: /Move into a loop/i });
+    await expect(move).toBeDisabled();
+    await expect(move).toHaveAttribute('title', /spans two workflows/i);
   });
 });

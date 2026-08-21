@@ -44,8 +44,10 @@ import { edgeId, type CanvasNode } from './convert';
 import { TILE_SIZE } from './tiles';
 import type { FlowDefinition, NodeManifest } from './types';
 
-/** Room between the child's bounding box and the frame's edge. */
-const FRAME_PADDING = 24;
+/** Room between the child's bounding box and the frame's edge. Exported because
+ *  it is half of the frame's coordinate system, and `subflow-edit.ts` has to
+ *  place a child's steps in exactly the same space this does. */
+export const FRAME_PADDING = 24;
 /** The header strip: the child's name, its step count, and the collapse and
  *  edit controls. Also the frame's only drag handle. */
 export const FRAME_HEADER = 56;
@@ -227,11 +229,27 @@ export function projectSubflow({
     },
     parentId: stepId,
     extent: 'parent',
-    /* Read-only inside, per the phase-2 decision: editing always drills in.
-       Non-draggable also means a finger landing inside the frame pans the
-       canvas instead of dragging a step nobody can save. */
-    draggable: false,
-    selectable: false,
+    /* D1 reverses the phase-2 decision this projection was built on ("editing
+       always drills in"). A child's steps are selected, configured and moved
+       **here**, in the parent's canvas; drilling in is still available from the
+       frame header's own link, but it is now the deliberate way out rather than
+       the only way to edit.
+
+       Two consequences worth stating rather than discovering:
+
+       - **A touch inside a frame now drags a step instead of panning.** That
+         was a real property of the old `draggable: false`. The frame's header
+         is still its own `dragHandle`, so dragging the *frame* is unaffected,
+         but panning from inside a frame now means the hand tool's pane or
+         space-hold.
+       - `extent: 'parent'` stays, so a step cannot be dragged out of its frame.
+         Leaving would mean moving between documents, and there is no such
+         gesture — D3 refuses even an *edge* across that boundary.
+
+       Structural editing stays off until phase 6, deliberately: selection and
+       movement fail visibly, connection and deletion semantics fail quietly. */
+    draggable: true,
+    selectable: true,
     connectable: false,
     deletable: false,
     /* CP-CC2: React Flow v12 hides a node until it has dimensions, and cannot

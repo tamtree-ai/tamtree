@@ -90,6 +90,7 @@ import {
   frameOriginFor,
   parseSubflowNodeId,
   projectSubflow,
+  subflowNodeId,
   type FrameOrigin,
   type SubflowRefusal,
 } from './subflow-projection';
@@ -160,7 +161,15 @@ import {
   replaceChainWithLoop,
   LOOP_TYPE,
 } from './extract-loop';
-import { buildRegistry, EMPTY_REGISTRY, type DocRegistry } from './canvas-docs';
+import {
+  buildRegistry,
+  docsSnapshot,
+  selectedChildContext,
+  withDocEdit,
+  EMPTY_REGISTRY,
+  type DocRegistry,
+} from './canvas-docs';
+import { applyChildChanges } from './subflow-edit';
 import { canRedo, canUndo, docSnapshot, historyReducer, initHistory } from './history';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionCanvasChanges, type MemberDims } from './member-dims';
@@ -466,6 +475,14 @@ export interface EditorSidePanelProps {
    *  (Task 3.3). */
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
   onRunFrom?: (nodeId: string) => void;
+  /** Why "Run from here" is unavailable, when it is. A child's step is run by
+   *  its parent, and saying so beats a control that is simply missing. */
+  runFromDisabledReason?: string;
+  /** The flow this step belongs to, when that is *not* the flow on the canvas —
+   *  i.e. a step inside an expanded sub-workflow frame. A step panel that looks
+   *  identical whichever document you are editing is how somebody edits the
+   *  wrong workflow. */
+  belongsToFlow?: string;
   runPending?: boolean;
   /** P2c: the draft's §6.7 variables, for the step panel's "This run" group,
    *  and the way to Flow settings from its empty state. */
@@ -974,6 +991,8 @@ export function EditorSidePanel({
   onMemberRemove,
   memberFocus,
   onRunFrom,
+  runFromDisabledReason,
+  belongsToFlow,
   runPending,
   variables,
   onEditVariables,
@@ -1053,8 +1072,14 @@ export function EditorSidePanel({
       onRunFrom={
         onRunFrom && selectedId && !showCrewChat ? () => onRunFrom(selectedId) : undefined
       }
-      runFromDisabled={runPending}
-      runFromDisabledReason={runPending ? 'A run is already in flight' : undefined}
+      /* Two reasons it can be unavailable, and the more specific one wins: a
+         run already in flight is temporary, while a step inside a sub-workflow
+         frame is never runnable from here at all. */
+      belongsToFlow={belongsToFlow}
+      runFromDisabled={runPending || Boolean(runFromDisabledReason)}
+      runFromDisabledReason={
+        runFromDisabledReason ?? (runPending ? 'A run is already in flight' : undefined)
+      }
       onSettingsChange={onSettingsChange}
       onNoteInput={onNoteInput}
       onNoteCommit={onNoteCommit}
@@ -1379,11 +1404,13 @@ function FlowCanvasInner({
     docSnapshot(flowId, definition),
     initHistory,
   );
-  /* Every document the undo stack should hold right now. One helper, because a
-     commit dispatched from six places must not be able to disagree with the
-     others about which documents exist. */
+  /* Every document the undo stack should hold right now: the parent's live
+     draft plus each open child's. One helper, because a commit dispatched from
+     six places must not be able to disagree with the others about which
+     documents exist — and because a snapshot missing a child would make ⌘Z
+     restore a canvas the child is not part of. */
   const historySnapshot = useCallback(
-    (draft: FlowDefinition) => docSnapshot(flowId, draft),
+    (draft: FlowDefinition) => ({ ...docsSnapshot(docRegistryRef.current), [flowId]: draft }),
     [flowId],
   );
   /* The most recently emitted draft (final drag position included) — drag-end
@@ -1485,17 +1512,42 @@ function FlowCanvasInner({
      the user would watch their own ⌘Z evaporate. Guarded in the callback rather
      than at the key handler so the toolbar buttons are covered by the same
      line. */
+  /* Restoring a snapshot means restoring *every* document in it, not just the
+     parent — that is the whole point of one stack spanning the canvas (D2). The
+     parent goes back through `applyDraft` (which re-emits it and carries it to
+     the server the ordinary way); each child goes back into the registry, which
+     the projection reads, so the frame repaints with it.
+
+     A restored child stays **dirty**: undo moves the draft, it does not un-make
+     the fact that this canvas has changes the server has not got. */
+  const applySnapshot = useCallback(
+    (snapshot: Readonly<Record<string, FlowDefinition>>) => {
+      const parentDraft = snapshot[flowId];
+      if (parentDraft) applyDraft(parentDraft);
+      setDocRegistry((registry) => {
+        let next = registry;
+        for (const [docId, docDraft] of Object.entries(snapshot)) {
+          if (docId === flowId) continue;
+          if (next.get(docId)?.definition === docDraft) continue;
+          next = withDocEdit(next, docId, docDraft);
+        }
+        return next;
+      });
+    },
+    [flowId, applyDraft],
+  );
+
   const undo = useCallback(() => {
     if (composerBusy || !canUndo(history)) return;
-    applyDraft(history.past[history.past.length - 1]![flowId]!);
+    applySnapshot(history.past[history.past.length - 1]!);
     dispatchHistory({ type: 'undo' });
-  }, [history, applyDraft, composerBusy]);
+  }, [history, applySnapshot, composerBusy]);
 
   const redo = useCallback(() => {
     if (composerBusy || !canRedo(history)) return;
-    applyDraft(history.future[0]![flowId]!);
+    applySnapshot(history.future[0]!);
     dispatchHistory({ type: 'redo' });
-  }, [history, applyDraft, composerBusy]);
+  }, [history, applySnapshot, composerBusy]);
 
   /* §20.3 §4: an open item names a step; clicking it lands the user on that
      step's params, which is where the credential or the missing value actually
@@ -2609,6 +2661,21 @@ function FlowCanvasInner({
   const isValidConnection: IsValidConnection = useCallback(
     (connection) => {
       if (!connection.source || !connection.target) return false;
+      /* D3: both ends must belong to the same document. One comparison covers
+         all three illegal cases — parent→child, child→parent and child A→child
+         B — because `undefined === undefined` is the parent-to-parent case and
+         two different step ids are two different children.
+
+         Armed now, ahead of phase 6 turning `connectable` on: a cross-document
+         edge cannot be *drawn* today, and a rule that arrives in the same
+         change as the ability to break it is a rule nobody can test in
+         isolation. An edge between two flows has nowhere to be stored — the
+         parent's definition cannot name a step it does not contain (IC1) — so
+         the way across is the sub-workflow step's own ports, which is exactly
+         what they are for. */
+      const sourceDoc = parseSubflowNodeId(connection.source)?.stepId;
+      const targetDoc = parseSubflowNodeId(connection.target)?.stepId;
+      if (sourceDoc !== targetDoc) return false;
       const fromType = portType(connection.source, connection.sourceHandle, 'outputs');
       const toType = portType(connection.target, connection.targetHandle, 'inputs');
       if (!fromType || !toType) return false;
@@ -3148,15 +3215,74 @@ function FlowCanvasInner({
      visible — see the memberDims comment above. */
   const handleNodesChange = useCallback(
     (changes: Parameters<typeof onNodesChange>[0]) => {
-      /* `partitionCanvasChanges` also returns `subflowChanges` — the changes
-         bound for an open child's own document. Deliberately not read yet:
-         projected nodes are still inert, so there is nothing to apply them to.
-         Phase 5 picks it up here. */
       const {
         realChanges,
         memberDims: measured,
         memberSelection,
+        subflowChanges,
       } = partitionCanvasChanges(changes);
+      /* A child's steps are edited in place now, so their changes land in that
+         child's own document rather than on the floor.
+
+         **A drag in flight does not go to the registry.** Writing every
+         intermediate position there rebuilds the whole projection on every
+         mouse move, which hands React Flow a fresh object for all forty of a
+         child's nodes mid-gesture and resets its drag baseline underneath the
+         cursor — measured in a browser, where a 900-unit drag delivered 36.
+         So an in-flight position goes to a cheap side map applied at display
+         time, exactly as `memberDims` does for measured dimensions, and the
+         document is written once when the drag stops. That is also the commit
+         granularity the parent's own drags use: one history entry per drag. */
+      const settled = new Map<string, typeof changes>();
+      let live: Record<string, { x: number; y: number }> | null = null;
+      for (const [stepId, forStep] of subflowChanges) {
+        const keep: typeof changes = [];
+        for (const change of forStep) {
+          if (change.type === 'position' && change.dragging && change.position) {
+            live ??= {};
+            live[subflowNodeId(stepId, change.id)] = change.position;
+            continue;
+          }
+          keep.push(change);
+        }
+        if (keep.length > 0) settled.set(stepId, keep);
+      }
+      if (live) setLiveChildPositions((current) => ({ ...current, ...live }));
+
+      if (settled.size > 0) {
+        /* One registry update for the whole batch: React Flow emits a change
+           per node, and a drag of three steps must not be three renders. */
+        setDocRegistry((registry) => {
+          let next = registry;
+          for (const [stepId, forStep] of settled) {
+            const held = frameOrigins.current.get(stepId);
+            if (!held) continue; // no open frame — nothing to convert against
+            const doc = next.get(held.childId);
+            if (!doc) continue;
+            const edited = applyChildChanges(doc.definition, forStep, held.origin);
+            if (edited !== doc.definition) next = withDocEdit(next, held.childId, edited);
+          }
+          return next;
+        });
+        /* The settled positions are in the document now, so the overlay must go
+           — leaving it would pin the node to where the drag ended even after an
+           undo moved the document back. */
+        setLiveChildPositions((current) => {
+          if (Object.keys(current).length === 0) return current;
+          const next = { ...current };
+          let dropped = false;
+          for (const [stepId, forStep] of settled) {
+            for (const change of forStep) {
+              const id = 'id' in change ? subflowNodeId(stepId, change.id) : null;
+              if (id && id in next) {
+                delete next[id];
+                dropped = true;
+              }
+            }
+          }
+          return dropped ? next : current;
+        });
+      }
       if (Object.keys(measured).length > 0) {
         setMemberDims((prev) => mergeMemberDims(prev, measured));
       }
@@ -3187,10 +3313,6 @@ function FlowCanvasInner({
     setSelectedIds(sel.map((node) => node.id));
   }, []);
 
-  const selected = useMemo(
-    () => nodes.find((node) => node.id === selectedId) ?? null,
-    [nodes, selectedId],
-  );
 
   /* T2.9: which child-flow steps are expanded into a frame. Component state,
      deliberately outside the history reducer — expanding is a way of looking at
@@ -3293,9 +3415,24 @@ function FlowCanvasInner({
      from it, so making it state would re-render the canvas for a value nobody
      is reading. Phase 5 promotes it when the panel and the projection start
      reading child drafts out of it. */
-  const docRegistry = useRef<DocRegistry>(EMPTY_REGISTRY);
-  docRegistry.current = buildRegistry(
-    [
+  const [docRegistry, setDocRegistry] = useState<DocRegistry>(EMPTY_REGISTRY);
+  /* A mirror for the callbacks that need the *current* registry without being
+     re-created every time a child is edited. `historySnapshot` is the reason:
+     it is a dependency of half a dozen commit sites, and rebuilding those on
+     every keystroke inside a child would churn the whole canvas. */
+  const docRegistryRef = useRef(docRegistry);
+  docRegistryRef.current = docRegistry;
+
+  /* Where a child's step is *right now*, while it is being dragged. The
+     document is the source of truth and this is a lens over it for the length
+     of one gesture — the same shape `memberDims` uses, and for the same reason:
+     a value React Flow produces per frame that must not rebuild the projection
+     to be seen. Empty except during a drag. */
+  const [liveChildPositions, setLiveChildPositions] = useState<
+    Record<string, { x: number; y: number }>
+  >({});
+  const docSources = useMemo(
+    () => [
       { flowId, definition, open: true },
       ...expandedChildren.map((entry, index) => ({
         flowId: entry.childId,
@@ -3303,7 +3440,24 @@ function FlowCanvasInner({
         open: true,
       })),
     ],
-    docRegistry.current,
+    [flowId, definition, expandedChildren, childFlows],
+  );
+  useEffect(() => {
+    /* `buildRegistry` returns the *previous* registry unchanged when nothing
+       moved, so this settles immediately rather than looping: React bails out
+       of a state update that returns the same reference. That property is the
+       reason the registry is built by a pure function rather than assembled
+       here. */
+    setDocRegistry((previous) => buildRegistry(docSources, previous));
+  }, [docSources]);
+
+  /** A child's live draft — the registry's copy, which carries edits made in
+   *  this canvas, falling back to what the query returned while the registry is
+   *  still catching up on the first render after a child loads. */
+  const childDraft = useCallback(
+    (childId: string, fetched: FlowDefinition | null | undefined) =>
+      docRegistry.get(childId)?.definition ?? fetched ?? null,
+    [docRegistry],
   );
 
   /* The projection, and what each frame's header should say. Refusals are kept
@@ -3328,20 +3482,25 @@ function FlowCanvasInner({
 
     expandedChildren.forEach((entry, index) => {
       const child = childFlows[index];
-      if (!child?.definition) return; // still loading, or a child that is gone
+      if (!child) return; // still loading, or a child that is gone
+      /* The registry's draft, not the fetched one: edits made inside this frame
+         live in the registry, and projecting the server's copy would paint them
+         away on the next render. */
+      const draft = childDraft(entry.childId, child.definition);
+      if (!draft) return;
       /* Set-if-absent, and idempotent: computing the same minimum twice gives
          the same answer, so a StrictMode double render is harmless. */
       const held = frameOrigins.current.get(entry.stepId);
       const origin =
         held && held.childId === entry.childId
           ? held.origin
-          : frameOriginFor(child.definition);
+          : frameOriginFor(draft);
       frameOrigins.current.set(entry.stepId, { childId: entry.childId, origin });
 
       const projection = projectSubflow({
         stepId: entry.stepId,
         childFlowId: entry.childId,
-        child: child.definition,
+        child: draft,
         manifests,
         ancestors,
         origin,
@@ -3356,7 +3515,7 @@ function FlowCanvasInner({
         height: projection.height,
         childFlowId: entry.childId,
         childName: child.name,
-        steps: child.definition.nodes?.length ?? 0,
+        steps: draft.nodes?.length ?? 0,
         /* The preview is the child's draft; a run would use its published
            version. Worth saying out loud on the frame. */
         unpublishedChanges: child.published_version === 0,
@@ -3366,7 +3525,47 @@ function FlowCanvasInner({
     });
 
     return { frames, nodes: projected, edges: projectedEdges };
-  }, [expandedChildren, childFlows, manifests, ancestors]);
+  }, [expandedChildren, childFlows, childDraft, manifests, ancestors]);
+
+  /* Which flow each open frame is showing, so a `sub:` id can be traced back to
+     the document it belongs to. */
+  const childIdForStep = useMemo(
+    () => new Map(expandedChildren.map((entry) => [entry.stepId, entry.childId])),
+    [expandedChildren],
+  );
+
+  /**
+   * The document the selection belongs to, or null when it is the parent's.
+   *
+   * Everything the step panel shows has to come from here rather than from the
+   * canvas's own definition. `01-architecture.md` §6 calls this out as the
+   * silent failure of the whole subproject: a panel fed the *parent's*
+   * variables while a child's step is selected looks completely normal and
+   * offers the wrong list. There is no error, no empty state, nothing to
+   * notice — you just write an expression against a variable that does not
+   * exist where it will run.
+   */
+  const selectedChild = useMemo(() => {
+    const context = selectedChildContext(selectedId, childIdForStep, docRegistry);
+    if (!context) return null;
+    const frame = subflowGraph.frames.get(context.stepId);
+    /* The frame's header already names the child; the panel borrows the same
+       string so the two cannot disagree about which flow you are in. */
+    return {
+      ...context,
+      childName: frame?.kind === 'expanded' ? frame.childName : context.childId,
+    };
+  }, [selectedId, childIdForStep, docRegistry, subflowGraph]);
+
+  const selected = useMemo(() => {
+    if (!selectedId) return null;
+    const own = nodes.find((node) => node.id === selectedId);
+    if (own) return own;
+    /* A step inside an open frame is not in the parent's array at all (IC1) —
+       its node exists only in the projection. Falling through to it here is
+       what lets one panel serve both documents. */
+    return (subflowGraph.nodes.find((node) => node.id === selectedId) as CanvasNode) ?? null;
+  }, [nodes, selectedId, subflowGraph]);
 
   /* Bring a newly expanded frame into view, framed from the projection's own
      geometry rather than from the DOM.
@@ -3507,9 +3706,22 @@ function FlowCanvasInner({
           ? { ...node, data: { ...node.data, outOfScope: true } }
           : node,
       ),
+      /* Same two flags the member projection needs below, and for the same
+         reason: React Flow cannot reconcile state for nodes that are not in
+         `useNodesState`. `selected` is the one D1 added — a projected node is
+         re-made every render with no flag, so without stamping it the tile
+         never lights up, `onSelectionChange` never reports it, and anything
+         reading `selectedIds` (⌘-click, the marquee, "Move into a loop")
+         behaves as though the child's steps were not selected at all. */
       ...subflowGraph.nodes.map((node) => {
         const dims = memberDims[node.id];
-        return dims ? { ...node, measured: dims } : node;
+        const live = liveChildPositions[node.id];
+        return {
+          ...node,
+          selected: selectedIds.includes(node.id) || node.id === selectedId,
+          ...(live ? { position: live } : {}),
+          ...(dims ? { measured: dims } : {}),
+        };
       }),
       // Own the flags React Flow can't reconcile for out-of-state synthetic
       // nodes: `selected` from `selectedId`, and `measured` fed back from the
@@ -3527,7 +3739,9 @@ function FlowCanvasInner({
     nodes,
     memberGraph,
     selectedId,
+    selectedIds,
     memberDims,
+    liveChildPositions,
     subflowGraph,
     expandedSteps,
     toggleExpanded,
@@ -3756,6 +3970,25 @@ function FlowCanvasInner({
      `upstream-steps.ts` for why the walk matches the runtime's reach. */
   const upstreamSteps = useMemo(() => {
     if (!selected) return [];
+    /* Inside a frame the walk has to happen in the *child's* graph. The parent's
+       edges do not mention a child's steps at all, so walking them would return
+       an empty list and the Insert-data menu would quietly offer nothing — the
+       same silent wrongness as the variables above, one surface along. */
+    if (selectedChild) {
+      const childNodes = selectedChild.definition.nodes ?? [];
+      const byChildId = new Map(childNodes.map((instance) => [instance.id, instance]));
+      const childEdges = (selectedChild.definition.connections ?? []).map((connection) => ({
+        source: connection.from_node,
+        target: connection.to_node,
+      }));
+      return upstreamIds(selectedChild.childNodeId, childEdges).flatMap((id) => {
+        const instance = byChildId.get(id);
+        if (!instance) return [];
+        return [
+          { id, name: id, isTrigger: manifests.get(instance.type)?.kind === 'trigger' },
+        ];
+      });
+    }
     const byId = new Map(nodes.map((node) => [node.id, node]));
     return upstreamIds(selected.id, edges).flatMap((id) => {
       const node = byId.get(id);
@@ -3775,7 +4008,7 @@ function FlowCanvasInner({
         },
       ];
     });
-  }, [selected, edges, nodes]);
+  }, [selected, selectedChild, edges, nodes, manifests]);
   const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);
   /** T1.3: the names already taken, so the rename box can refuse a clash in the
    *  panel rather than at save time. */
@@ -4145,9 +4378,12 @@ function FlowCanvasInner({
   /* Drag-end coalesces the whole move into one entry: the final position is
      already in `latestDraft` (updated by the last drag render), so commit it
      directly rather than flagging a further render. */
+  /* One history entry per drag, whichever document the dragged step belongs to:
+     the snapshot is the whole canvas, so a child step's move lands beside the
+     parent's own edits in the same stack, in the order they happened. */
   const onNodeDragStop = useCallback(() => {
     dispatchHistory({ type: 'commit', snapshot: historySnapshot(latestDraft.current) });
-  }, []);
+  }, [historySnapshot]);
 
   /* Delete key / programmatic removal: React batches the node + its edges into
      one render, so a single flagged commit captures the whole deletion. */
@@ -4162,13 +4398,29 @@ function FlowCanvasInner({
      (per-item failure isolation, per-pass retries, visible progress) — see
      docs/two-loops.md. The rule and the rewrite are pure (`extract-loop.ts`);
      everything React or server-side lives here. */
-  const extraction = useMemo(
-    () =>
-      definition.flow_type === 'pipeline'
-        ? extractionEligibility(nodes, edges, selectedIds)
-        : ({ ok: false, reason: 'Loops are a pipeline step.' } as const),
-    [definition.flow_type, nodes, edges, selectedIds],
-  );
+  const extraction = useMemo(() => {
+    if (definition.flow_type !== 'pipeline') {
+      return { ok: false, reason: 'Loops are a pipeline step.' } as const;
+    }
+    /* A marquee or a ⌘-click can now span two documents, because a child's
+       steps are selectable in place. The selection itself is allowed — refusing
+       to *highlight* things would be a strange rule — but anything that acts on
+       it has to be single-document, and this is the one such action today.
+       Extracting a run of steps that lives in two flows has no meaning: the new
+       loop body would have to be assembled out of two definitions and wired
+       back into both. */
+    /* `selectedId` as well as the list: a projected node's selection reaches the
+       canvas through the change router (`member-dims`) before React Flow
+       reports it back, so for one render the child's step is selected and the
+       list does not know yet. */
+    if ([selectedId, ...selectedIds].some((id) => id && parseSubflowNodeId(id))) {
+      return {
+        ok: false,
+        reason: 'This selection spans two workflows. Select steps from one workflow.',
+      } as const;
+    }
+    return extractionEligibility(nodes, edges, selectedIds);
+  }, [definition.flow_type, nodes, edges, selectedId, selectedIds]);
 
   const moveIntoLoop = useCallback(async () => {
     if (composerBusy || extracting || !extraction.ok) return;
@@ -4876,15 +5128,14 @@ function FlowCanvasInner({
           onSelectionContextMenu={(event) => openMenu(event)}
           onPaneContextMenu={(event) => openMenu(event as ReactMouseEvent)}
           onPaneClick={() => setMenuAt(null)}
-          onNodeClick={(_event, node) => {
+          onNodeClick={() => {
             setMenuAt(null);
-            /* T2.10: a step inside an expanded frame is a link into the child,
-               not something to select here — the preview is read-only. */
-            const projected = parseSubflowNodeId(node.id);
-            if (projected) {
-              onProjectedNodeClick(projected.stepId, projected.childNodeId);
-              return;
-            }
+            /* T2.10 used to send a click inside a frame straight to the child
+               editor, because the preview was read-only and a click had nothing
+               else it could mean. Under D1 it does: a child's steps are
+               selected and configured here. Drilling in survives as the frame
+               header's own link, which is now the deliberate way out rather
+               than the only way to edit. */
             // T1.1: clicking the lit tile is the way back into a panel you
             // closed. Re-clicking the same step changes no other prop, so the
             // click itself is the signal.
@@ -5170,8 +5421,21 @@ function FlowCanvasInner({
         onMemberRemove={onMemberRemove}
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
+        /* A child is run *by its parent*, never from here — and the call would
+           post a `sub:` id to the run API, which names no step the server has
+           ever heard of. Disabled with the reason shown, which is how an author
+           finds out the rule rather than a control that silently vanishes. */
+        runFromDisabledReason={
+          selectedChild
+            ? `This step belongs to ${selectedChild.childName}. Run the workflow that calls it.`
+            : undefined
+        }
         runPending={runPending}
-        variables={variables}
+        /* §6: the **child's** variables when a child's step is selected. This is
+           the one that fails silently — a panel offering the parent's list looks
+           entirely normal and sends you to write an expression against a
+           variable that does not exist where the step runs. */
+        variables={selectedChild ? (selectedChild.definition.variables ?? []) : variables}
         onEditVariables={onEditVariables}
         stepOrderIds={stepOrderIds}
         onSelectStep={selectNodeById}
@@ -5179,7 +5443,11 @@ function FlowCanvasInner({
         onStopAndRun={
           onStopAndRun && selectedId ? () => onStopAndRun(selectedId) : undefined
         }
-        downstreamCount={downstreamCount}
+        downstreamCount={selectedChild ? 0 : downstreamCount}
+        /* Which flow this step belongs to. A step panel that looks identical
+           whether you are editing this workflow or one nested inside it is how
+           somebody edits the wrong workflow. */
+        belongsToFlow={selectedChild?.childName}
         onRunScopeHover={onRunScopeHover}
         onSettingsChange={onSettingsChange}
         onNoteInput={onNoteInput}
@@ -5188,10 +5456,17 @@ function FlowCanvasInner({
         /* P0.3: `undefined` while no run is in view — the chip's "not run yet".
            Once one is, §6.2's terminal statuses are the ones that mean over. */
         selectedRunFinished={live ? !isRunInFlight(live.status) : undefined}
-        onDuplicateNode={selectedId ? onDuplicateNode : undefined}
-        onDeleteNode={selectedId ? onDeleteNode : undefined}
-        onRenameNode={selectedId ? onRenameNode : undefined}
-        nodeIds={nodeIdList}
+        /* Structural editing inside a frame is phase 6's, and these are exactly
+           that: duplicate and delete change the child's shape, and a rename is a
+           refactor of every `$node("…")` in the child. Dropping the callbacks
+           hides the controls rather than offering three buttons that would
+           write to the wrong document. */
+        onDuplicateNode={selectedId && !selectedChild ? onDuplicateNode : undefined}
+        onDeleteNode={selectedId && !selectedChild ? onDeleteNode : undefined}
+        onRenameNode={selectedId && !selectedChild ? onRenameNode : undefined}
+        /* The names already taken — in the document the step actually lives in,
+           so a clash is judged against the right flow. */
+        nodeIds={selectedChild ? (selectedChild.definition.nodes ?? []).map((n) => n.id) : nodeIdList}
         reopenSignal={inspectorReopen}
         onPanelOpenChange={setPanelOpen}
         onInspectorWidthChange={setInspectorWidth}

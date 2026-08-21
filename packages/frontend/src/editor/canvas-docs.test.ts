@@ -5,6 +5,7 @@ import {
   dirtyDocs,
   docsSnapshot,
   markSaved,
+  selectedChildContext,
   withDocEdit,
   EMPTY_REGISTRY,
   type DocRegistry,
@@ -149,5 +150,73 @@ describe('editing and saving', () => {
     expect(docsSnapshot(seed())).toEqual({ 'flow-1': parent, 'child-1': child });
     // By reference, so the snapshot stays shallow.
     expect(docsSnapshot(seed())['flow-1']).toBe(parent);
+  });
+});
+
+/**
+ * The silent failure, pinned.
+ *
+ * `01-architecture.md` §6 names this the one that fails without a symptom: a
+ * step panel fed the parent's variables while a child's step is selected looks
+ * completely correct. These assert the *source* of the panel's context, which
+ * is the only place the mistake can be caught before it reaches an expression.
+ */
+describe('selectedChildContext', () => {
+  const childIdForStep = new Map([['each_ticket', 'child-1']]);
+
+  /** A child that declares a variable the parent does not — the exact case the
+   *  architecture says to test with. */
+  const childWithVariable = {
+    ...definition('child'),
+    variables: [{ name: 'ticket_id', type: 'string' }],
+  } as unknown as FlowDefinition;
+
+  const registry = buildRegistry(
+    [
+      { flowId: 'flow-1', definition: parent, open: true },
+      { flowId: 'child-1', definition: childWithVariable, open: true },
+    ],
+    EMPTY_REGISTRY,
+  );
+
+  it('returns null for the parent’s own steps', () => {
+    expect(selectedChildContext('greet', childIdForStep, registry)).toBeNull();
+    expect(selectedChildContext(null, childIdForStep, registry)).toBeNull();
+  });
+
+  it('resolves a projected id to the child’s document and its own node id', () => {
+    const context = selectedChildContext('sub:each_ticket:fetch', childIdForStep, registry)!;
+    expect(context).toMatchObject({
+      stepId: 'each_ticket',
+      childNodeId: 'fetch',
+      childId: 'child-1',
+    });
+    // The variables the panel will offer come from *here*, and this is the
+    // assertion that the wrong list cannot reach it.
+    expect(context.definition.variables).toEqual([{ name: 'ticket_id', type: 'string' }]);
+    expect(parent.variables).toBeUndefined();
+  });
+
+  it('returns null when the frame is not open, rather than guessing a document', () => {
+    // No step→child mapping means no frame: better nothing than the parent's
+    // context wearing a child step's name.
+    expect(selectedChildContext('sub:other_step:fetch', childIdForStep, registry)).toBeNull();
+  });
+
+  it('returns null while the child is still loading', () => {
+    const loading = buildRegistry(
+      [{ flowId: 'flow-1', definition: parent, open: true }],
+      EMPTY_REGISTRY,
+    );
+    expect(selectedChildContext('sub:each_ticket:fetch', childIdForStep, loading)).toBeNull();
+  });
+
+  it('follows the child’s live draft, not the copy it was fetched with', () => {
+    const edited = withDocEdit(registry, 'child-1', {
+      ...childWithVariable,
+      variables: [{ name: 'renamed', type: 'string' }],
+    } as unknown as FlowDefinition);
+    const context = selectedChildContext('sub:each_ticket:fetch', childIdForStep, edited)!;
+    expect(context.definition.variables).toEqual([{ name: 'renamed', type: 'string' }]);
   });
 });

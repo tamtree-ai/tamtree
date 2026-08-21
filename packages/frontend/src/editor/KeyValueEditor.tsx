@@ -133,6 +133,12 @@ export interface KeyValueEditorProps {
   onEditVariables?: () => void;
   payload?: StepContract;
   onWantContracts?: () => void;
+  /** §A3's dock frame, passed straight through to each row's value control —
+   *  a mapping row is exactly the case it exists for: the fields and the value
+   *  they are going into, side by side rather than one over the other. */
+  wantsDock?: boolean;
+  overlayHost?: HTMLElement | null;
+  onDockOpenChange?: (open: boolean) => void;
 }
 
 export function KeyValueEditor({
@@ -159,6 +165,9 @@ export function KeyValueEditor({
   onEditVariables,
   payload,
   onWantContracts,
+  wantsDock,
+  overlayHost,
+  onDockOpenChange,
 }: KeyValueEditorProps) {
   const editable = isKvEditable(value, shape);
   const [ownMode, setOwnMode] = useState<KvMode>('rows');
@@ -296,6 +305,9 @@ export function KeyValueEditor({
                     onEditVariables={onEditVariables}
                     payload={payload}
                     onWantContracts={onWantContracts}
+                    wantsDock={wantsDock}
+                    overlayHost={overlayHost}
+                    onDockOpenChange={onDockOpenChange}
                   />
                 ))}
             </div>
@@ -357,6 +369,9 @@ function PairRow({
   onEditVariables,
   payload,
   onWantContracts,
+  wantsDock,
+  overlayHost,
+  onDockOpenChange,
 }: {
   row: KvRow;
   index: number;
@@ -385,6 +400,9 @@ function PairRow({
   onEditVariables?: () => void;
   payload?: StepContract;
   onWantContracts?: () => void;
+  wantsDock?: boolean;
+  overlayHost?: HTMLElement | null;
+  onDockOpenChange?: (open: boolean) => void;
 }) {
   // ƒx (raw-expression) mode, transient and per row — never persisted, exactly
   // as `FieldRow` treats it for a string param (invariant I1).
@@ -511,6 +529,9 @@ function PairRow({
               onEditVariables={onEditVariables}
               payload={payload}
               onWantContracts={onWantContracts}
+              wantsDock={wantsDock}
+              overlayHost={overlayHost}
+              onDockOpenChange={onDockOpenChange}
             />
             <div className="px-3 pb-1.5">
               <ResolvedValue name={row.name} values={resolvedValues} />

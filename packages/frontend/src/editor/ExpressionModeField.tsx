@@ -86,6 +86,17 @@ interface ExpressionModeFieldProps {
    *  around them — the crew member inspector, an extension's config form —
    *  keep working; they simply share the unscoped bucket. */
   flowId?: string;
+  /** Design spec §A3's `dock` frame: at 1280px and above the picker becomes a
+   *  column beside the inspector instead of a popover over it, so the fields
+   *  and the value you are mapping them into are on screen together. Needs
+   *  both of these — `overlayHost` is the editor grid's own mount point, and
+   *  without one the picker degrades to a popover rather than rendering
+   *  somewhere unreachable. */
+  wantsDock?: boolean;
+  overlayHost?: HTMLElement | null;
+  /** Told when the dock opens or closes, so the canvas can subtract its width
+   *  exactly once (`insertPickerDockInsetPx`, `inspector-layout.ts`). */
+  onDockOpenChange?: (open: boolean) => void;
   /** Per-step manifests, for the picker's group colours. `UpstreamRef` already
    *  carries one; this is the override for a caller that resolved better ones. */
   stepManifests?: Record<string, UpstreamRef['manifest']>;
@@ -114,6 +125,9 @@ export function ExpressionModeField({
   stepManifests,
   frame = 'boxed',
   placeholder,
+  wantsDock,
+  overlayHost,
+  onDockOpenChange,
 }: ExpressionModeFieldProps) {
   const pillRef = useRef<PillInputHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -123,6 +137,17 @@ export function ExpressionModeField({
   const lookup: RefLookup = useMemo(
     () => fieldLookup(contracts, { variables, payload }),
     [contracts, variables, payload],
+  );
+  /* A resolved pill takes its step's own hue, the same one that step's tile has
+     on the canvas and its group has in the picker. Built from what the caller
+     already threads rather than a second source: `UpstreamRef.manifest` is on
+     hand wherever `upstreamSteps` is. */
+  const pillManifests = useMemo(
+    () =>
+      Object.fromEntries(
+        upstreamSteps.map((step) => [step.id, stepManifests?.[step.id] ?? step.manifest]),
+      ),
+    [upstreamSteps, stepManifests],
   );
   const hint = useMemo(
     () => mismatchHint(parseSegments(text), lookup, paramType, nodeNames),
@@ -206,6 +231,9 @@ export function ExpressionModeField({
           targetLabel={ariaLabel}
           flowId={flowId}
           stepManifests={stepManifests}
+          wantsDock={wantsDock}
+          overlayHost={overlayHost}
+          onDockOpenChange={onDockOpenChange}
           iconOnly
         />
       </div>
@@ -233,6 +261,9 @@ export function ExpressionModeField({
           targetLabel={ariaLabel}
           flowId={flowId}
           stepManifests={stepManifests}
+          wantsDock={wantsDock}
+          overlayHost={overlayHost}
+          onDockOpenChange={onDockOpenChange}
         />
       </div>
     ) : null;
@@ -300,6 +331,7 @@ export function ExpressionModeField({
               ariaLabel={ariaLabel}
               nodeNames={nodeNames}
               lookup={lookup}
+              stepManifests={pillManifests}
               bare
               compact={compact}
               multiline={!compact}
@@ -334,6 +366,9 @@ function ToolbarButtons({
   targetLabel,
   flowId,
   stepManifests,
+  wantsDock,
+  overlayHost,
+  onDockOpenChange,
   iconOnly = false,
 }: {
   fxMode: boolean;
@@ -349,6 +384,9 @@ function ToolbarButtons({
   targetLabel: string;
   flowId: string;
   stepManifests?: Record<string, UpstreamRef['manifest']>;
+  wantsDock?: boolean;
+  overlayHost?: HTMLElement | null;
+  onDockOpenChange?: (open: boolean) => void;
   iconOnly?: boolean;
 }) {
   /* One catalogue per field. The inputs are the memoized objects `ParamPanel`
@@ -464,6 +502,9 @@ function ToolbarButtons({
           triggerLabel="Use data from…"
           triggerGlyph="＋"
           triggerVariant={iconOnly ? 'icon' : 'bare'}
+          wantsDock={wantsDock}
+          overlayHost={overlayHost}
+          onDockOpenChange={onDockOpenChange}
         />
       ) : null}
     </>

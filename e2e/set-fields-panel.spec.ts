@@ -125,14 +125,32 @@ test('a Set step fed by real upstream fields', async ({ page }) => {
   await page.getByRole('button', { name: /Use data from/i }).first().click();
   await page.waitForTimeout(4000);
   await page.screenshot({ path: `${SHOT}/11-picker-real.png` });
-  console.log('PICKERTEXT', (await page.getByRole('dialog').first().innerText()).replace(/\n/g, ' | '));
+  // Frame-agnostic: the popover is a `dialog`, the dock a `region`.
+  const picker = page.locator('[aria-label="Insert data"]').filter({ hasText: 'Insert data' }).first();
+  console.log('PICKERTEXT', (await picker.innerText()).replace(/\n/g, ' | '));
 
   // Insert the first offered field and look at what landed.
   // Scoped to the picker: the page has other listboxes (the run drawer's
   // output view among them), and an unscoped `option` picks one of those.
-  const row = page.getByRole('dialog').getByRole('option').first();
+  const row = picker.getByRole('option').first();
   await row.getByTitle(/^Insert /).click();
   await page.waitForTimeout(900);
   await page.screenshot({ path: `${SHOT}/12-inserted.png` });
-  console.log('ROWTEXT', (await page.getByText('Fields to set').locator('..').locator('..').innerText()).replace(/\n/g, ' | '));
+
+  // §A3's dock: at 1280px and up the picker is a column beside the inspector.
+  await page.getByRole('button', { name: /Use data from/i }).first().click();
+  await page.waitForTimeout(900);
+  await page.screenshot({ path: `${SHOT}/13-dock.png` });
+  console.log('FRAME', 'region:', await page.getByRole('region', { name: 'Insert data' }).count(),
+    'dialog:', await page.getByRole('dialog', { name: 'Insert data' }).count());
+
+  // One dock at a time: a second row's trigger evicts the first, rather than
+  // stacking a second identical column in the same place.
+  await page.getByRole('button', { name: /Add field/i }).first().click();
+  await page.waitForTimeout(400);
+  await page.getByRole('button', { name: /Use data from/i }).nth(1).click();
+  await page.waitForTimeout(700);
+  const docks = await page.getByRole('region', { name: 'Insert data' }).count();
+  console.log('DOCKS', docks);
+  await page.screenshot({ path: `${SHOT}/14-second-row.png` });
 });

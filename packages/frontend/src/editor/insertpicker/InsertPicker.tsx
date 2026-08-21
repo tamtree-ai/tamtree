@@ -47,6 +47,7 @@ import {
   toggleFavoriteField,
   type FieldRef,
 } from './field-prefs';
+import { useDockSlot } from './dock-slot';
 import { useMediaMatches, usePickerFrame } from './frame';
 import { commitField, type InsertSideEffect, type InsertStrategy } from './insert-strategy';
 
@@ -793,11 +794,30 @@ export function InsertPicker({
   // through and nothing breaks, it just doesn't dock yet.
   const resolvedFrame = usePickerFrame(wantsDock);
   const frame = resolvedFrame === 'dock' && !overlayHost ? 'popover' : resolvedFrame;
+  /* Every dock lands in the same column, so two open at once are two identical
+     panels stacked on each other. One holder at a time — see `dock-slot.tsx`.
+     Keyed by `targetLabel` where there is one, because that is already required
+     to be unique within a panel (`insert-target.tsx`: "two fields in one panel
+     cannot share a label without already being ambiguous to a screen reader"),
+     and by the flow otherwise, which is the single-trigger case. */
+  const dockSlot = useDockSlot(targetLabel ?? flowId);
 
   const change = (next: boolean) => {
-    if (next) onWantData?.();
+    if (next) {
+      onWantData?.();
+      if (frame === 'dock') dockSlot.claim();
+    } else if (frame === 'dock') {
+      dockSlot.release();
+    }
     setOpen(next);
   };
+
+  /* Evicted: another trigger claimed the dock while this one was showing. Fold
+     the local `open` back so this picker's trigger stops reading as pressed and
+     a later click reopens it rather than toggling it shut. */
+  useEffect(() => {
+    if (open && frame === 'dock' && !dockSlot.owned) setOpen(false);
+  }, [open, frame, dockSlot.owned]);
 
   // Only the `dock` frame ever fires this — `popover`/`sheet` callers never
   // asked, and telling them "dock closed" on every mount would be a lie

@@ -62,6 +62,7 @@ import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { DataStrip } from './steppanel/DataStrip';
+import { InsertDockSlotProvider } from './insertpicker/dock-slot';
 import { InsertTargetProvider } from './steppanel/insert-target';
 import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
@@ -163,13 +164,20 @@ interface FieldControlProps {
   /** D-CN1 option 2: an indirect pick asks for the visible Input Data row
    *  that makes the read real. */
   codeOnIndirectInsert?: InsertPickerProps['onIndirectInsert'];
-  /** Design spec §A3: where the insert picker's `dock` frame portals to. The
-   *  same mount point the code workspace uses (`overlayHost` above) — both
-   *  are "Code step and the ⌘E workspace only" callers of the dock. */
+  /** Design spec §A3: where the insert picker's `dock` frame portals to — the
+   *  editor grid's own mount point, the same one the code workspace uses.
+   *
+   *  The spec scoped the dock to "Code step and the ⌘E workspace only", and
+   *  that was right while Code was the only adopter. It is not right for a
+   *  mapping row: the Set Fields mock draws the picker as a column *beside*
+   *  the panel precisely so the fields and the value they are going into are
+   *  on screen together, which is the whole point of the frame. Every
+   *  expression param gets it now, arbitrated by `dock-slot.tsx` so a card
+   *  with a trigger per row still only ever shows one. */
   overlayHost?: HTMLElement | null;
-  /** Told when the Code field's own picker docks or undocks, so the canvas
-   *  can reserve the width it costs. */
-  codeOnInsertDockOpenChange?: (open: boolean) => void;
+  /** Told when a picker docks or undocks, so the canvas can reserve the width
+   *  it costs exactly once (`insertPickerDockInsetPx`). */
+  onInsertDockOpenChange?: (open: boolean) => void;
   /** Design spec §B4: the `Uses` line's step names select on the canvas.
    *  Only the Code node threads this — it is `ParamPanel`'s own
    *  `onSelectStep`, the same one `StepPanelNav` already uses. */
@@ -367,7 +375,7 @@ function FieldControl(props: FieldControlProps) {
           onIndirectInsert={props.codeOnIndirectInsert}
           onWantData={props.onWantContracts}
           overlayHost={props.overlayHost}
-          onInsertDockOpenChange={props.codeOnInsertDockOpenChange}
+          onInsertDockOpenChange={props.onInsertDockOpenChange}
           label={field.label}
           required={field.required}
           onGenerate={props.codeOnGenerate}
@@ -1045,6 +1053,10 @@ function FieldControlBody(props: FieldControlProps) {
       onEditVariables={props.onEditVariables}
       payload={props.payload}
       onWantContracts={props.onWantContracts}
+      flowId={props.flowId}
+      wantsDock
+      overlayHost={props.overlayHost}
+      onDockOpenChange={props.onInsertDockOpenChange}
     />
   ) : (
     <FieldControl {...props} />
@@ -1842,6 +1854,9 @@ export function ParamPanel({
                   onEditVariables={onEditVariables}
                   payload={payloadContract}
                   onWantContracts={() => setWantsContracts(true)}
+                  wantsDock
+                  overlayHost={overlayHost}
+                  onDockOpenChange={onInsertDockOpenChange}
                 />
                 </CodeInputsFrame>
               </div>
@@ -1873,7 +1888,7 @@ export function ParamPanel({
                 codeCatalog={isCodeNode ? codeCatalog : undefined}
                 codeOnIndirectInsert={isCodeNode ? handleIndirectInsert : undefined}
                 overlayHost={overlayHost}
-                codeOnInsertDockOpenChange={isCodeNode ? onInsertDockOpenChange : undefined}
+                onInsertDockOpenChange={onInsertDockOpenChange}
                 codeOnSelectStep={isCodeNode ? onSelectStep : undefined}
                 codeOnLanguageChange={isCodeNode ? (lang) => onChange('language', lang) : undefined}
                 onChange={(value) =>
@@ -1945,6 +1960,10 @@ export function ParamPanel({
           the caret. Keyed on the step, so a target never outlives the fields
           that registered it. */}
       <InsertTargetProvider resetKey={instance.id}>
+      {/* One dock at a time. A Set card has a "Use data from…" per row, so
+          without this a second open picker stacks a second identical column on
+          the first. Reset per step, like the insert target beside it. */}
+      <InsertDockSlotProvider resetKey={instance.id}>
         <div
           inert={readOnly || undefined}
           className={cn(
@@ -2241,6 +2260,7 @@ export function ParamPanel({
             </StepCard>
           )}
         </div>
+      </InsertDockSlotProvider>
       </InsertTargetProvider>
 
       {/* C5 — the primary action, pinned. It was in the header until C8; a

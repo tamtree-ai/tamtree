@@ -14,6 +14,8 @@ import { cn } from '../lib/utils';
 import { CONTROL_CLASS } from './controls';
 import { parseSegments, type Segment } from './expression-pills';
 import { segmentFor, stepSource, type RefLookup, type RefSource } from './pill-types';
+import { KIND_TILE, tileFor, type Tile } from './tiles';
+import type { NodeManifest } from './types';
 
 export interface PillInputHandle {
   /** Insert a reference pill at the caret (or append if the caret is elsewhere).
@@ -48,6 +50,10 @@ interface PillInputProps {
    *  (or answering `undefined`) leaves every pill in its plain state — knowing
    *  nothing must look different from knowing the field is wrong. */
   lookup?: RefLookup;
+  /** Per-step manifests, so a resolved pill can carry its step's own hue —
+   *  the same colour its tile has on the canvas and its group has in the
+   *  picker. Absent draws neutral chips. */
+  stepManifests?: StepManifests;
   /** Undecorated: no border/radius of its own. `ExpressionModeField` docks
    *  this inside a wrapper that already draws the box and the ƒx/Insert-data
    *  toolbar under it, so a second border here would nest two boxes. */
@@ -65,6 +71,14 @@ const REF_PILL_UNKNOWN = cn(
   'bg-warn-soft text-warn-ink border-warn font-semibold',
 );
 const EXPR_PILL = cn(PILL_BASE, 'bg-neutral-soft text-ink-2 border-line-2 font-mono');
+/** The resolved reference chip — the same anatomy `reference-chips.ts` draws in
+ *  the code editor, so one reference looks like itself on both surfaces. */
+const REF_CHIP =
+  'mx-px inline-flex max-w-[12rem] items-center gap-1 rounded-sm border px-1 align-middle font-mono text-xs select-none';
+
+/** Manifests by node id, for a pill's step colour. Optional everywhere: a
+ *  caller with none draws neutral chips rather than none. */
+export type StepManifests = Record<string, Pick<NodeManifest, 'category' | 'kind'> | undefined>;
 
 function setPillTitle(span: HTMLSpanElement, title: string): void {
   span.title = `${title}\nDouble-click to edit`;
@@ -91,20 +105,79 @@ function paintRef(
   seg: Extract<Segment, { kind: 'ref' }>,
   nodeNames: Record<string, string>,
   lookup?: RefLookup,
+  stepManifests?: StepManifests,
 ): void {
   const name = nodeNames[seg.nodeId];
   const stepKnown = name !== undefined;
   const info = lookup?.(stepSource(seg.nodeId), seg.expression);
   const fieldMissing = info?.known === false;
-  span.className = stepKnown && !fieldMissing ? REF_PILL : REF_PILL_UNKNOWN;
   const type = info?.known ? info.type : undefined;
-  span.textContent = `${stepKnown ? name : seg.nodeId} · ${seg.field}${type ? ` · ${type}` : ''}`;
-  span.title = !stepKnown
+  const title = !stepKnown
     ? `Unknown step "${seg.nodeId}" — ${seg.raw}`
     : fieldMissing
       ? `${name} doesn't produce ${seg.field} — ${seg.raw}`
-      : seg.raw;
-  setPillTitle(span, span.title);
+      : `${seg.field}${type ? ` · ${type}` : ''} · ${name}\n${seg.raw}`;
+
+  span.replaceChildren();
+  if (!stepKnown || fieldMissing) {
+    // Warn state keeps the flat warning pill and the *full* label. This is the
+    // one case where brevity would cost the reader the thing they need: a pill
+    // that cannot be resolved has to say which step and which field it was
+    // looking for, because that is the whole of the problem.
+    span.className = REF_PILL_UNKNOWN;
+    span.textContent = `${stepKnown ? name : seg.nodeId} · ${seg.field}${type ? ` · ${type}` : ''}`;
+    setPillTitle(span, title);
+    return;
+  }
+
+  /* Resolved: the Code editor's reference chip, in a param field. Step colour
+     as a dot, the field alone as the label, and an `×`.
+     `steppanel/reference-chips.ts` draws exactly this in CodeMirror, and the
+     two surfaces showing the same reference two different ways — a long
+     `step · field · type` here, `● field ×` there — was a difference with no
+     meaning behind it.
+     The step's *name* moves into the title. That follows D-CN4's rule
+     ("colour groups, names identify"), with one honest caveat: two steps of
+     the same category share a hue, so two same-named fields from two such
+     steps read alike until you hover. The full text is one keystroke away in
+     ƒx mode, and the alternative — a step prefix on every pill — is the long
+     label this replaces. */
+  const tile = tileForNode(seg.nodeId, stepManifests);
+  span.className = REF_CHIP;
+  span.style.background = tile.soft;
+  span.style.borderColor = tile.line;
+  span.style.color = 'var(--ink)';
+  setPillTitle(span, title);
+
+  const doc = span.ownerDocument;
+  const dot = doc.createElement('span');
+  dot.className = 'size-1.5 shrink-0 rounded-full';
+  dot.style.background = tile.ink;
+  dot.setAttribute('aria-hidden', 'true');
+  span.append(dot);
+
+  const label = doc.createElement('span');
+  label.className = 'truncate';
+  label.textContent = seg.field;
+  span.append(label);
+
+  const remove = doc.createElement('button');
+  remove.type = 'button';
+  remove.textContent = '×';
+  remove.dataset.pillRemove = '';
+  remove.className = 'shrink-0 leading-none text-ink-3 hover:text-danger-ink';
+  remove.setAttribute('aria-label', `Remove ${seg.field}`);
+  remove.title = `Remove ${seg.raw}`;
+  span.append(remove);
+}
+
+/** A step's tile, for the pill's dot and wash. Falls back exactly as
+ *  `reference-chips.ts` does — a step whose manifest this surface never
+ *  received still draws a chip, in the neutral action hue, rather than
+ *  vanishing or throwing. */
+function tileForNode(nodeId: string, manifests?: StepManifests): Tile {
+  const manifest = manifests?.[nodeId];
+  return manifest ? tileFor(manifest) : KIND_TILE.action;
 }
 
 /** Paint one `$vars` pill (P2c).
@@ -167,13 +240,14 @@ function buildPill(
   seg: Exclude<Segment, { kind: 'text' }>,
   nodeNames: Record<string, string>,
   lookup?: RefLookup,
+  stepManifests?: StepManifests,
 ): HTMLSpanElement {
   const span = doc.createElement('span');
   span.setAttribute('contenteditable', 'false');
   span.setAttribute('data-raw', seg.raw);
   span.setAttribute('data-kind', seg.kind);
   if (seg.kind === 'ref') {
-    paintRef(span, seg, nodeNames, lookup);
+    paintRef(span, seg, nodeNames, lookup, stepManifests);
   } else if (seg.kind === 'vars') {
     paintVars(span, seg, lookup);
   } else if (seg.kind === 'json') {
@@ -193,12 +267,15 @@ function buildDom(
   value: string,
   nodeNames: Record<string, string>,
   lookup?: RefLookup,
+  stepManifests?: StepManifests,
 ): void {
   const doc = el.ownerDocument;
   el.replaceChildren();
   for (const seg of parseSegments(value)) {
     el.append(
-      seg.kind === 'text' ? doc.createTextNode(seg.text) : buildPill(doc, seg, nodeNames, lookup),
+      seg.kind === 'text'
+        ? doc.createTextNode(seg.text)
+        : buildPill(doc, seg, nodeNames, lookup, stepManifests),
     );
   }
 }
@@ -211,6 +288,7 @@ function relabelPills(
   el: HTMLElement,
   nodeNames: Record<string, string>,
   lookup?: RefLookup,
+  stepManifests?: StepManifests,
 ): void {
   el.querySelectorAll<HTMLSpanElement>(
     'span[data-kind="ref"], span[data-kind="vars"], span[data-kind="json"]',
@@ -218,7 +296,7 @@ function relabelPills(
     const raw = span.getAttribute('data-raw') ?? '';
     const seg = parseSegments(raw)[0];
     if (!seg) return;
-    if (seg.kind === 'ref') paintRef(span, seg, nodeNames, lookup);
+    if (seg.kind === 'ref') paintRef(span, seg, nodeNames, lookup, stepManifests);
     else if (seg.kind === 'vars') paintVars(span, seg, lookup);
     else if (seg.kind === 'json') paintJson(span, seg, lookup);
   });
@@ -274,6 +352,7 @@ export function PillInput({
   ariaLabel,
   nodeNames,
   lookup,
+  stepManifests,
   bare,
   compact = false,
   ref,
@@ -286,10 +365,12 @@ export function PillInput({
   const multilineRef = useRef(multiline);
   const nodeNamesRef = useRef(nodeNames);
   const lookupRef = useRef(lookup);
+  const manifestsRef = useRef(stepManifests);
   onChangeRef.current = onChange;
   multilineRef.current = multiline;
   nodeNamesRef.current = nodeNames;
   lookupRef.current = lookup;
+  manifestsRef.current = stepManifests;
 
   const emitChange = () => {
     const el = editorRef.current;
@@ -306,7 +387,7 @@ export function PillInput({
     const el = editorRef.current;
     if (!el) return;
     if (value !== lastEmittedRef.current) {
-      buildDom(el, value, nodeNamesRef.current, lookupRef.current);
+      buildDom(el, value, nodeNamesRef.current, lookupRef.current, manifestsRef.current);
       lastEmittedRef.current = value;
     }
   }, [value]);
@@ -316,8 +397,8 @@ export function PillInput({
   // not cost the caret, and must not look like an edit to the parent.
   useEffect(() => {
     const el = editorRef.current;
-    if (el) relabelPills(el, nodeNames, lookup);
-  }, [nodeNames, lookup]);
+    if (el) relabelPills(el, nodeNames, lookup, stepManifests);
+  }, [nodeNames, lookup, stepManifests]);
 
   /* Insert at the caret, or append when the caret is elsewhere — exactly the
      inserted text and no surrounding spaces (invariant I3). A run of segments
@@ -333,7 +414,7 @@ export function PillInput({
       fragment.append(
         seg.kind === 'text'
           ? doc.createTextNode(seg.text)
-          : buildPill(doc, seg, nodeNamesRef.current, lookupRef.current),
+          : buildPill(doc, seg, nodeNamesRef.current, lookupRef.current, manifestsRef.current),
       );
     }
     // Held before insertion: a fragment is emptied by `insertNode`, so this is
@@ -371,6 +452,25 @@ export function PillInput({
   useEffect(() => {
     const el = editorRef.current;
     if (!el) return;
+
+    /* The chip's `×`. Delegated from the root rather than bound per pill,
+       because pills are rebuilt on every external change and a per-element
+       listener would have to be re-attached each time — and one that was
+       missed would be a dead button. `mousedown`, and `preventDefault` before
+       anything else: a `contentEditable` moves the caret on mousedown, and the
+       button is inside a `contenteditable=false` island, so letting the default
+       run would blur out of the field on the way to removing a pill in it. */
+    const onRemoveMouseDown = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      const button = target?.closest?.('[data-pill-remove]');
+      if (!button) return;
+      event.preventDefault();
+      event.stopPropagation();
+      button.closest('span[data-kind]')?.remove();
+      el.focus();
+      emitChange();
+    };
+    el.addEventListener('mousedown', onRemoveMouseDown);
 
     const onBeforeInput = (event: Event) => {
       const e = event as InputEvent;
@@ -460,7 +560,7 @@ export function PillInput({
       const parsedPills = parseSegments(s).filter((seg) => seg.kind !== 'text').length;
       const domPills = el.querySelectorAll('[data-raw]').length;
       if (parsedPills !== domPills) {
-        buildDom(el, s, nodeNamesRef.current, lookupRef.current);
+        buildDom(el, s, nodeNamesRef.current, lookupRef.current, manifestsRef.current);
         lastEmittedRef.current = s;
       }
     };
@@ -503,6 +603,7 @@ export function PillInput({
       el.removeEventListener('keydown', onKeyDown);
       el.removeEventListener('blur', onBlur);
       el.removeEventListener('dblclick', onDblClick);
+      el.removeEventListener('mousedown', onRemoveMouseDown);
     };
   }, []);
 

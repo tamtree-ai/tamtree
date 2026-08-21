@@ -11,6 +11,14 @@ function textbox(container: HTMLElement): HTMLElement {
   return container.querySelector('[role="textbox"]') as HTMLElement;
 }
 
+/** A resolved reference chip's visible label — the field alone, as
+ *  `reference-chips.ts` draws it in the code editor. `textContent` on the pill
+ *  itself would also pick up the `×` button's glyph, which is chrome, not
+ *  label. */
+function chipLabel(pill: Element | null | undefined): string | undefined {
+  return pill?.querySelector('.truncate')?.textContent ?? undefined;
+}
+
 describe('PillInput rendering', () => {
   it('1. renders pills and text from a mixed value', () => {
     const { container } = render(
@@ -23,9 +31,12 @@ describe('PillInput rendering', () => {
     );
     const box = textbox(container);
     const pill = box.querySelector('[data-kind="ref"]') as HTMLElement;
-    expect(pill.textContent).toBe('Manual Trigger · email_body');
+    // The field alone, with the step carried as the chip's hue and in its
+    // title — the code editor's chip anatomy, on a param field.
+    expect(chipLabel(pill)).toBe('email_body');
+    expect(pill.getAttribute('title')).toContain('Manual Trigger');
     expect(pill.getAttribute('data-raw')).toBe(REF);
-    expect(box.textContent).toBe('Summarize Manual Trigger · email_body now');
+    expect(box.textContent).toBe('Summarize email_body× now');
   });
 
   it('1b. unknown nodeId renders a warning pill showing the raw id', () => {
@@ -33,6 +44,8 @@ describe('PillInput rendering', () => {
       <PillInput value={REF} onChange={() => {}} ariaLabel="Prompt" nodeNames={{}} />,
     );
     const pill = textbox(container).querySelector('[data-kind="ref"]') as HTMLElement;
+    // Unknown step keeps the *long* label: a pill that cannot be resolved has
+    // to say which step and field it was looking for.
     expect(pill.textContent).toBe('n1 · email_body');
     expect(pill.className).toContain('warn');
     expect(pill.title).toContain('Unknown step');
@@ -82,12 +95,13 @@ describe('PillInput controlled sync', () => {
       <PillInput value={REF} onChange={onChange} ariaLabel="Prompt" nodeNames={{ n1: 'Old Name' }} />,
     );
     const box = textbox(container);
-    expect(box.querySelector('[data-kind="ref"]')?.textContent).toBe('Old Name · email_body');
+    expect(chipLabel(box.querySelector('[data-kind="ref"]'))).toBe('email_body');
+    expect(box.querySelector('[data-kind="ref"]')?.getAttribute('title')).toContain('Old Name');
     rerender(
       <PillInput value={REF} onChange={onChange} ariaLabel="Prompt" nodeNames={{ n1: 'New Name' }} />,
     );
     const pill = box.querySelector('[data-kind="ref"]') as HTMLElement;
-    expect(pill.textContent).toBe('New Name · email_body');
+    expect(pill.getAttribute('title')).toContain('New Name');
     expect(pill.getAttribute('data-raw')).toBe(REF); // raw untouched
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -172,8 +186,8 @@ describe('typed pills (T3.9)', () => {
         lookup={lookup}
       />,
     );
-    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe(
-      'Manual Trigger · email_body · string',
+    expect(container.querySelector('[data-kind="ref"]')?.getAttribute('title')).toContain(
+      'email_body · string',
     );
   });
 
@@ -205,7 +219,7 @@ describe('typed pills (T3.9)', () => {
     );
     const pill = container.querySelector('[data-kind="ref"]') as HTMLElement;
     expect(pill.className).not.toContain('warn');
-    expect(pill.textContent).toBe('Other · x');
+    expect(chipLabel(pill)).toBe('x');
   });
 
   it('gains the type when the contract arrives, without an onChange', () => {
@@ -217,12 +231,13 @@ describe('typed pills (T3.9)', () => {
       nodeNames: { n1: 'Manual Trigger' },
     };
     const { container, rerender } = render(<PillInput {...props} />);
-    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe(
-      'Manual Trigger · email_body',
-    );
+    expect(chipLabel(container.querySelector('[data-kind="ref"]'))).toBe('email_body');
     rerender(<PillInput {...props} lookup={lookup} />);
-    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe(
-      'Manual Trigger · email_body · string',
+    // The type moved into the title with the step name — the chip's label is
+    // the field, and its hue is the step.
+    expect(chipLabel(container.querySelector('[data-kind="ref"]'))).toBe('email_body');
+    expect(container.querySelector('[data-kind="ref"]')?.getAttribute('title')).toContain(
+      'email_body · string · Manual Trigger',
     );
     expect(onChange).not.toHaveBeenCalled();
   });
@@ -237,9 +252,7 @@ describe('typed pills (T3.9)', () => {
       />,
     );
     expect(container.querySelectorAll('[data-kind="ref"]')).toHaveLength(1);
-    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe(
-      'Webhook · customer.name',
-    );
+    expect(chipLabel(container.querySelector('[data-kind="ref"]'))).toBe('customer.name');
   });
 });
 
@@ -316,7 +329,7 @@ describe('$vars and $json pills', () => {
     expect(box.querySelector('[data-kind="ref"]')).toBeNull();
     expect(box.textContent).toBe(REF);
     box.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
-    expect(box.querySelector('[data-kind="ref"]')?.textContent).toBe('Manual Trigger · email_body');
+    expect(chipLabel(box.querySelector('[data-kind="ref"]'))).toBe('email_body');
   });
 
   it('inserts each source in its own written form', () => {

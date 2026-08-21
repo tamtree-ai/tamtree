@@ -76,7 +76,10 @@ describe('ExpressionModeField', () => {
 
   it('pill mode renders refs as pills, and $json as the step\u2019s own input', () => {
     const { container } = renderField({ fxMode: false, nodeNames: { n1: 'Trigger' } });
-    expect(container.querySelector('[data-kind="ref"]')?.textContent).toBe('Trigger · x');
+    // The chip's label is the field; the step is its hue and its title.
+    const chip = container.querySelector('[data-kind="ref"]');
+    expect(chip?.querySelector('.truncate')?.textContent).toBe('x');
+    expect(chip?.getAttribute('title')).toContain('Trigger');
     // P2d: `$json["y"]` was an ƒx chip; it is the item this step receives, and
     // reads as such. `Input` is the panel's own word for it.
     expect(container.querySelector('[data-kind="json"]')?.textContent).toBe('Input · y');

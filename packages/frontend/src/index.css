@@ -1146,6 +1146,15 @@ button[role='combobox']:focus-visible,
   background: transparent;
   color: var(--ink-3);
 }
+/* The per-node selection ring is the whole selection affordance. React Flow
+   draws its own dotted bounding box over a multi-selection on top of that, and
+   two overlapping ways of saying "these are selected" reads as a stray square
+   rather than as a group. Kept in the tree (not `display: none`) because the
+   box is also the drag handle for moving the whole selection at once. */
+.react-flow__nodesselection-rect {
+  background: transparent;
+  border: none;
+}
 
 /* Canvas cursor: it names the pointer mode (`canvas-tool.ts`), which is most
    of the point of having modes — the cursor is the only thing on screen that

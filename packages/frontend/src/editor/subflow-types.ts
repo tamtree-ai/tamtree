@@ -21,6 +21,11 @@ export interface SubflowGroupData extends TamtreeNodeData {
     /** The child has a draft ahead of its published version, so this preview
      *  and what a run would actually execute are not the same thing. */
     readonly unpublishedChanges: boolean;
+    /** D2: edited in this canvas and not yet sent to the server. A different
+     *  claim from `unpublishedChanges`, which is about the server's draft being
+     *  ahead of its published version — this is the browser being ahead of the
+     *  server, and only Save clears it. */
+    readonly dirty: boolean;
     readonly onCollapse: () => void;
   };
 }

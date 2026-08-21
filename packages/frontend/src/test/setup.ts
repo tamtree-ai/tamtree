@@ -55,3 +55,23 @@ if (!('ResizeObserver' in globalThis)) {
   }
   globalThis.ResizeObserver = NoopResizeObserver as unknown as typeof ResizeObserver;
 }
+
+// And once more for `DOMMatrixReadOnly`, which jsdom also lacks. React Flow
+// reads the viewport's zoom out of its computed `transform` when it measures a
+// node that has just appeared — which is exactly what expanding a sub-workflow
+// frame does, so without this any test that expands one dies inside
+// `updateNodeInternals` rather than in anything it was written to check.
+//
+// Only `m22` is read, and jsdom computes no styles, so the transform string is
+// always empty and the honest answer is the identity matrix. A test that needs
+// a real zoom asserts on React Flow's own state, not on this.
+if (!('DOMMatrixReadOnly' in globalThis)) {
+  class IdentityDOMMatrixReadOnly {
+    readonly m11 = 1;
+    readonly m22 = 1;
+    readonly a = 1;
+    readonly d = 1;
+  }
+  globalThis.DOMMatrixReadOnly =
+    IdentityDOMMatrixReadOnly as unknown as typeof DOMMatrixReadOnly;
+}

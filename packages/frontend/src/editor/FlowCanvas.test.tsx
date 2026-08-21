@@ -2042,10 +2042,15 @@ describe('FlowCanvas "Move into a loop" (T3.1)', () => {
   });
 });
 
-/* PR 1 — canvas furniture and pan/zoom conventions. These pin the *decisions*
-   (the pointer is the resting tool; the hand belongs to panning), not React
-   Flow's implementation of them, because the decisions are the part a future
-   refactor would quietly reverse. */
+/* PR 1 — canvas furniture and pan/zoom conventions. These pin the *decisions*,
+   not React Flow's implementation of them, because the decisions are the part a
+   future refactor would quietly reverse.
+
+   One of those decisions has since been reversed on purpose: "the pointer is
+   the resting tool" is now "the *hand* is the resting mode, and the pointer is
+   one keypress away" (`canvas-tool.ts`). What that reversal risked is the
+   deselect the old rule was written to protect, so that is asserted below in
+   hand mode specifically. */
 describe('canvas furniture and pan conventions', () => {
   function renderCanvas() {
     stubResizeObserver();
@@ -2115,6 +2120,87 @@ describe('canvas furniture and pan conventions', () => {
     // because the keyup lands in another window.
     fireEvent.blur(window);
     expect(container.querySelector('[data-pan-armed]')).toBeNull();
+  });
+
+  /* The pane's `draggable` class is React Flow's own read of `panOnDrag`
+     (`panOnDrag === true || panOnDrag.includes(0)`), so asserting it is
+     asserting the prop actually reached the canvas rather than that we passed
+     it. `selection` appears while a marquee is in flight, which a jsdom pointer
+     sequence cannot produce, so the marquee itself is the e2e's job. */
+  function pane(container: HTMLElement): HTMLElement {
+    return container.querySelector('.react-flow__pane') as HTMLElement;
+  }
+
+  it('rests in hand mode, with the left button bound to panning', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
+    expect(pane(container).classList.contains('draggable')).toBe(true);
+    expect(screen.getByTestId('canvas-tool-hand')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('switches modes on V/E/H, and swaps the left button between pan and marquee', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+
+    fireEvent.keyDown(document, { code: 'KeyV' });
+    await waitFor(() => expect(container.querySelector('[data-tool="select"]')).not.toBeNull());
+    // Select buys the marquee with the pan — there is only one left button.
+    expect(pane(container).classList.contains('draggable')).toBe(false);
+    expect(screen.getByTestId('canvas-tool-select')).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.keyDown(document, { code: 'KeyE' });
+    await waitFor(() => expect(container.querySelector('[data-tool="edit"]')).not.toBeNull());
+    expect(pane(container).classList.contains('draggable')).toBe(true);
+
+    fireEvent.keyDown(document, { code: 'KeyH' });
+    await waitFor(() => expect(container.querySelector('[data-tool="hand"]')).not.toBeNull());
+    expect(pane(container).classList.contains('draggable')).toBe(true);
+  });
+
+  it('does not switch modes on a letter typed into a field', async () => {
+    // These are unmodified letters, so the editable-target guard is the *whole*
+    // safety mechanism: an `H` typed into a step's name must stay an `H`.
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    const field = document.createElement('input');
+    document.body.appendChild(field);
+    fireEvent.keyDown(field, { code: 'KeyV' });
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
+    field.remove();
+  });
+
+  it('leaves ⌘/Ctrl shortcuts alone', async () => {
+    // ⌘E and friends belong to the browser and to the app's own chords.
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { code: 'KeyE', metaKey: true });
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
+  });
+
+  it('switches modes from the toolbar buttons too', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('canvas-tool-select'));
+    await waitFor(() => expect(container.querySelector('[data-tool="select"]')).not.toBeNull());
+  });
+
+  it('still deselects on a plain click on blank canvas — in hand mode', async () => {
+    /* The one thing the reversal risked. React Flow fires `onPaneClick` on a
+       zero-distance drag, so a click still clears the selection even though a
+       drag now pans; Focus is the observable that depends on it, exactly as the
+       inspector's empty state does. */
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    const focus = screen.getByRole('button', { name: 'Focus' });
+    expect(focus).toBeDisabled();
+
+    fireEvent.click(container.querySelector('.react-flow__node') as HTMLElement);
+    await waitFor(() => expect(focus).toBeEnabled());
+
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
+    fireEvent.click(pane(container));
+    await waitFor(() => expect(focus).toBeDisabled());
   });
 });
 
@@ -2866,5 +2952,183 @@ describe('canvas empty state and command palette', () => {
     const picker = await screen.findByRole('dialog', { name: 'Add a step' });
     expect(within(picker).getByLabelText('Search all steps')).toHaveValue('set fields');
     expect(within(picker).getByRole('button', { name: /Set fields/i })).toBeInTheDocument();
+  });
+});
+
+/* Phase 2 / D6 — double-click opens the step's panel, on every node type. It
+   used to expand a child-flow step and do *nothing at all* on anything else,
+   which made the most obvious gesture on a canvas dead on nine tiles out of
+   ten. Expansion keeps the pill, the frame header's chevron and the context
+   menu; the argument that makes giving up the gesture safe is the one T2.9 made
+   for the pill in the first place. */
+describe('double-click opens the panel (D6)', () => {
+  const LOOP: NodeManifest = {
+    name: 'tamtree.loop',
+    display_name: 'Loop',
+    description: 'Runs another flow repeatedly.',
+    category: 'Flow',
+    kind: 'action',
+    inputs: [{ name: 'main', type: 'main', required: false }],
+    outputs: [{ name: 'main', type: 'main', required: false }],
+    params: [{ name: 'flow_id', label: 'Loop body', type: 'loop_body_reference' }],
+  };
+  const SUBFLOW: NodeManifest = {
+    name: 'tamtree.subworkflow',
+    display_name: 'Run Sub-workflow',
+    description: 'Runs another flow as one step.',
+    category: 'Flow',
+    kind: 'action',
+    inputs: [{ name: 'main', type: 'main', required: false }],
+    outputs: [{ name: 'main', type: 'main', required: false }],
+    // The Loop node's picker verbatim, as the real manifest has it: both params
+    // name a published pipeline carrying a Sub-workflow Trigger.
+    params: [{ name: 'flow_id', label: 'Sub-workflow', type: 'loop_body_reference' }],
+  };
+  const MANIFESTS = new Map<string, NodeManifest>([
+    ...CANVAS_MANIFESTS,
+    [LOOP.name, LOOP],
+    [SUBFLOW.name, SUBFLOW],
+  ]);
+
+  function step(id: string, type: string, params: Record<string, unknown>, x: number) {
+    return {
+      id,
+      type,
+      type_version: 1,
+      params,
+      position: [x, 0],
+      settings: DEFAULT_NODE_SETTINGS,
+      credentials: {},
+    };
+  }
+
+  /* A plain step, a loop and a sub-workflow on one canvas — the three cases D6
+     names, and the last two are the ones that used to answer double-click with
+     something else entirely. */
+  function threeKinds(): FlowDefinition {
+    return {
+      api_version: 'tamtree.dev/v1',
+      flow_type: 'pipeline',
+      nodes: [
+        step('trigger_1', 'tamtree.manual_trigger', {}, 0),
+        step('greet', 'tamtree.set', { fields: { hi: 'there' } }, 200),
+        step('each_ticket', 'tamtree.loop', { flow_id: 'child-1' }, 400),
+        step('run_child', 'tamtree.subworkflow', { flow_id: 'child-1' }, 600),
+      ],
+      connections: [],
+      nodes_in_order: ['trigger_1', 'greet', 'each_ticket', 'run_child'],
+    } as unknown as FlowDefinition;
+  }
+
+  function renderCanvas() {
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    /* The child the two flow steps point at. Twice, because the tile and the
+       frame read it from different places: the subtitle and the pill come off
+       the flows *listing*, and the projection fetches the child's own record. */
+    const child = {
+      id: 'child-1',
+      name: 'Enrich',
+      definition: {
+        api_version: 'tamtree.dev/v1',
+        flow_type: 'pipeline',
+        nodes: [step('fetch', 'tamtree.set', {}, 0), step('shape', 'tamtree.set', {}, 200)],
+        connections: [],
+        nodes_in_order: ['fetch', 'shape'],
+      },
+    };
+    client.setQueryData(['flows'], { items: [child] });
+    client.setQueryData(['flow', 'child-1'], child);
+    return render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas flowId="flow-1" definition={threeKinds()} manifests={MANIFESTS} />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+  }
+
+  /** The tile for a step, by the name printed under it. */
+  function tileFor(container: HTMLElement, name: string): HTMLElement {
+    return [...container.querySelectorAll<HTMLElement>('.react-flow__node')].find((node) =>
+      node.textContent?.includes(name),
+    )!;
+  }
+
+  /** What the step panel is showing, if anything. */
+  function panel(container: HTMLElement): HTMLElement {
+    return [...container.querySelectorAll('aside')].at(-1) as HTMLElement;
+  }
+
+  it.each(['greet', 'each_ticket', 'run_child'])(
+    'opens %s’s own panel on a double-click',
+    async (name) => {
+      const { container } = renderCanvas();
+      await waitFor(() => expect(screen.getByText(name)).toBeInTheDocument());
+
+      fireEvent.doubleClick(tileFor(container, name));
+      // Its *own* panel — the loop and the sub-workflow are the cases D6 called
+      // out, because for them the old gesture meant "expand" instead.
+      await waitFor(() => expect(within(panel(container)).getByText(name)).toBeInTheDocument());
+    },
+  );
+
+  it('no longer expands a child-flow step, and the pill still does', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('each_ticket')).toBeInTheDocument());
+    const loop = tileFor(container, 'each_ticket');
+
+    fireEvent.doubleClick(loop);
+    await waitFor(() => expect(within(panel(container)).getByText('each_ticket')).toBeInTheDocument());
+    expect(container.querySelector('[data-testid="subflow-group"]')).toBeNull();
+
+    // The visible route is untouched — nothing is being hidden by the change.
+    fireEvent.click(within(loop).getByTestId('subflow-expand'));
+    await waitFor(() =>
+      expect(container.querySelector('[data-testid="subflow-group"]')).not.toBeNull(),
+    );
+  });
+
+  it('opens the panel from the tile’s pencil, by the same route', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+    fireEvent.click(within(tileFor(container, 'greet')).getByTestId('node-edit'));
+    await waitFor(() => expect(within(panel(container)).getByText('greet')).toBeInTheDocument());
+  });
+
+  it('renames a step in place in edit mode, refactoring the whole definition', async () => {
+    const drafts: FlowDefinition[] = [];
+    stubResizeObserver();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <ToastProvider>
+            <FlowCanvas
+              flowId="flow-1"
+              definition={threeKinds()}
+              manifests={MANIFESTS}
+              onDefinitionChange={(definition) => drafts.push(definition)}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
+
+    fireEvent.keyDown(document, { code: 'KeyE' });
+    fireEvent.click(within(tileFor(container, 'greet')).getByText('greet'));
+    const field = await screen.findByLabelText('Rename greet');
+    fireEvent.change(field, { target: { value: 'say_hello' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+
+    // A step's id *is* its name, so the rename is a refactor and it lands
+    // through the same body the panel's rename box uses.
+    await waitFor(() =>
+      expect(drafts.at(-1)!.nodes.map((node) => node.id)).toContain('say_hello'),
+    );
+    expect(drafts.at(-1)!.nodes.map((node) => node.id)).not.toContain('greet');
   });
 });

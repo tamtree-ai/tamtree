@@ -685,3 +685,196 @@ describe('ticking elapsed (W2)', () => {
     expect(screen.queryByLabelText(/^Running for/)).toBeNull();
   });
 });
+
+/* Phase 2 — the two affordances that answer "how do I open this step?" without
+   knowing about double-click, and the rename that only edit mode offers. */
+describe('the edit affordances', () => {
+  it('draws no pencil when the canvas offers no way to open a panel', () => {
+    // A tile outside a canvas — a member preview, a test — must not sprout a
+    // button that goes nowhere.
+    renderNode();
+    expect(screen.queryByTestId('node-edit')).toBeNull();
+  });
+
+  it('opens the step it is drawn on, not the selection', () => {
+    const onEditNode = vi.fn();
+    renderNode({}, false, 1, undefined, { onEditNode });
+    fireEvent.click(screen.getByTestId('node-edit'));
+    expect(onEditNode).toHaveBeenCalledWith('each_ticket');
+  });
+
+  it('is quiet until hovered, and lit while selected', () => {
+    const { unmount } = renderNode({}, false, 1, undefined, { onEditNode: vi.fn() });
+    // The same reveal the last-run line uses: a tablet's tap selects, a mouse
+    // can also just hover.
+    expect(screen.getByTestId('node-edit').className).toContain('group-hover:opacity-100');
+    expect(screen.getByTestId('node-edit').className).toContain('opacity-0');
+    unmount();
+
+    renderNode({}, true, 1, undefined, { onEditNode: vi.fn() });
+    expect(screen.getByTestId('node-edit').className).toContain('opacity-100');
+    expect(screen.getByTestId('node-edit').className).not.toContain('opacity-0');
+  });
+
+  it('stays out of the flow when there is a pill, so the pill keeps the centre', () => {
+    /* The reveal is an opacity fade, so a hidden pencil still holds its width.
+       In flow it pushed the Expand pill 15px off the tile's centre on every
+       child-flow step — measured in a browser — and a pill visibly off-centre
+       under a centred name reads as a rendering fault. */
+    renderNode(
+      { instance: { ...nodeData().instance, params: { flow_id: 'child-1' } },
+        expansion: { expanded: false, onToggle: () => {} } },
+      false,
+      1,
+      [{ id: 'child-1', name: 'Enrich', steps: 7 }],
+      { onEditNode: vi.fn() },
+    );
+    expect(screen.getByTestId('node-edit').className).toContain('absolute');
+  });
+
+  it('sits in the flow on a step with no pill, where it is the only thing there', () => {
+    renderNode({}, false, 1, undefined, { onEditNode: vi.fn() });
+    expect(screen.getByTestId('node-edit').className).not.toContain('absolute');
+  });
+
+  it('hides with every other label below the collapse zoom', () => {
+    renderNode({}, true, LABEL_COLLAPSE_ZOOM - 0.05, undefined, { onEditNode: vi.fn() });
+    expect(screen.queryByTestId('node-edit')).toBeNull();
+  });
+
+  const editing = { tool: 'edit' as const, onRenameNode: vi.fn(), renameProblem: () => null };
+
+  it('leaves the name as plain text in hand and select mode', () => {
+    for (const tool of ['hand', 'select'] as const) {
+      const { unmount } = renderNode({}, false, 1, undefined, { ...editing, tool });
+      fireEvent.click(screen.getByText('each_ticket'));
+      expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
+      unmount();
+    }
+  });
+
+  it('renames in place in edit mode, committing on Enter', () => {
+    const onRenameNode = vi.fn();
+    renderNode({}, false, 1, undefined, { ...editing, onRenameNode });
+    fireEvent.click(screen.getByText('each_ticket'));
+    const field = screen.getByLabelText('Rename each_ticket');
+    fireEvent.change(field, { target: { value: 'per_ticket' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    // Through the canvas's one rename path — a step's name is its id, so this
+    // is a refactor and a second implementation of it would miss a reference.
+    expect(onRenameNode).toHaveBeenCalledWith('each_ticket', 'per_ticket');
+    expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
+  });
+
+  it('commits on blur too, so clicking away is not a silent discard', () => {
+    const onRenameNode = vi.fn();
+    renderNode({}, false, 1, undefined, { ...editing, onRenameNode });
+    fireEvent.click(screen.getByText('each_ticket'));
+    const field = screen.getByLabelText('Rename each_ticket');
+    fireEvent.change(field, { target: { value: 'per_ticket' } });
+    fireEvent.blur(field);
+    expect(onRenameNode).toHaveBeenCalledWith('each_ticket', 'per_ticket');
+  });
+
+  it('cancels on Escape, and stands the editor\u2019s chain down', () => {
+    /* The canvas's escape chain clears the selection, and a cancel that also
+       throws away the step you were working on costs more than the thing it
+       cancels. `preventDefault` is the documented way a field claims the press
+       (`keyboard.ts`) — the chain checks `defaultPrevented` and stops. */
+    const onRenameNode = vi.fn();
+    renderNode({}, false, 1, undefined, { ...editing, onRenameNode });
+    fireEvent.click(screen.getByText('each_ticket'));
+    const field = screen.getByLabelText('Rename each_ticket');
+    fireEvent.change(field, { target: { value: 'per_ticket' } });
+    const delivered = fireEvent.keyDown(field, { key: 'Escape', cancelable: true });
+    expect(delivered).toBe(false); // preventDefault was called
+    expect(onRenameNode).not.toHaveBeenCalled();
+    expect(screen.getByText('each_ticket')).toBeInTheDocument();
+  });
+
+  it('refuses a name the canvas rejects, saying the same sentence the panel does', () => {
+    const onRenameNode = vi.fn();
+    renderNode({}, false, 1, undefined, {
+      tool: 'edit',
+      onRenameNode,
+      renameProblem: (_id, next) => (next === 'taken' ? 'A step is already called “taken”.' : null),
+    });
+    fireEvent.click(screen.getByText('each_ticket'));
+    const field = screen.getByLabelText('Rename each_ticket');
+    fireEvent.change(field, { target: { value: 'taken' } });
+    expect(screen.getByText('A step is already called “taken”.')).toBeInTheDocument();
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+
+    // Enter does not commit and does not close: the session stays open on the
+    // text that needs fixing rather than dropping it on the floor.
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(onRenameNode).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Rename each_ticket')).toBeInTheDocument();
+  });
+
+  it('abandons an open rename when the canvas leaves edit mode', () => {
+    const { unmount } = renderNode({}, false, 1, undefined, editing);
+    fireEvent.click(screen.getByText('each_ticket'));
+    expect(screen.getByLabelText('Rename each_ticket')).toBeInTheDocument();
+    unmount();
+    // Re-rendered in hand mode, the field is gone rather than stranded in a
+    // mode that no longer explains it.
+    renderNode({}, false, 1, undefined, { ...editing, tool: 'hand' });
+    expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
+  });
+});
+
+/* D7 — the layered frame. It is what a child-flow step gains in exchange for
+   double-click, which now opens its panel like every other node's: "there is a
+   workflow inside me" is said by the shape instead of by a gesture. */
+describe('the child-flow layered frame', () => {
+  const CHILD = [{ id: 'child-1', name: 'Enrich', steps: 7 }];
+
+  function withChild(type: string, params: Record<string, unknown>) {
+    return nodeData({ instance: { ...nodeData().instance, type, params } });
+  }
+
+  it.each([
+    ['tamtree.loop', { flow_id: 'child-1' }],
+    ['tamtree.subworkflow', { flow_id: 'child-1' }],
+    // Crew keeps its reference under a different param name; the rule has to
+    // fire on all three or it reads as a bug on whichever two it skips.
+    ['tamtree.crew', { crew_flow_id: 'child-1' }],
+  ])('draws the stack on a %s step', async (type, params) => {
+    renderNode(withChild(type, params), false, 1, CHILD);
+    expect(await screen.findByTestId('child-flow-stack')).toBeInTheDocument();
+  });
+
+  it('draws nothing on a plain step', () => {
+    renderNode(withChild('tamtree.set', {}), false, 1, CHILD);
+    expect(screen.queryByTestId('child-flow-stack')).toBeNull();
+  });
+
+  it('draws nothing on a step with no child chosen yet', () => {
+    renderNode(withChild('tamtree.loop', {}), false, 1, CHILD);
+    expect(screen.queryByTestId('child-flow-stack')).toBeNull();
+  });
+
+  it('draws nothing around a dangling reference', async () => {
+    /* The missing flow already speaks up in danger tone. Drawing a container
+       around nothing would contradict it. */
+    renderNode(withChild('tamtree.loop', { flow_id: 'gone' }), false, 1, CHILD);
+    expect(await screen.findByText(/missing flow/)).toBeInTheDocument();
+    expect(screen.queryByTestId('child-flow-stack')).toBeNull();
+  });
+
+  it('survives the label-collapse zoom, unlike every other adornment', async () => {
+    /* Down there you are reading the *shape* of the workflow, which is exactly
+       where a loop must not look like a plain step. */
+    renderNode(withChild('tamtree.loop', { flow_id: 'child-1' }), false, LABEL_COLLAPSE_ZOOM - 0.05, CHILD);
+    expect(await screen.findByTestId('child-flow-stack')).toBeInTheDocument();
+    expect(screen.queryByTestId('subflow-expand')).toBeNull();
+  });
+
+  it('never takes a click meant for the tile', async () => {
+    renderNode(withChild('tamtree.loop', { flow_id: 'child-1' }), false, 1, CHILD);
+    const stack = await screen.findByTestId('child-flow-stack');
+    expect(stack.className).toContain('pointer-events-none');
+    expect(stack).toHaveAttribute('aria-hidden');
+  });
+});

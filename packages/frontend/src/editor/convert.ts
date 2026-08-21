@@ -90,6 +90,10 @@ export interface TamtreeNodeData {
    *  draws a visible Expand/Collapse pill from it — the canvas owns expansion
    *  state, so the tile is told rather than asked. Undefined on every step
    *  that is not a resolvable child-flow step. */
+  /** D2: this step runs a child flow that has been edited in this canvas and not
+   *  yet saved. Matters most on a *collapsed* tile, where the edits are on
+   *  screen nowhere and this is the only evidence they exist. */
+  childDirty?: boolean;
   expansion?: {
     readonly expanded: boolean;
     readonly onToggle: () => void;

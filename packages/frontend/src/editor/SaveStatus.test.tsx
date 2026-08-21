@@ -74,3 +74,30 @@ describe('SaveStatus', () => {
     expect(screen.getByTestId('save-status')).toHaveTextContent(/^Saved · just now$/);
   });
 });
+
+/* D2 — one Save press now covers several documents, so the status has to say
+   how many are waiting. Said *before* the press: the point is that Save is
+   about to write somewhere the author cannot see. */
+describe('the pending-children count', () => {
+  it('names how many sub-workflows are waiting', () => {
+    expect(saveStatusLabel('saved', NOW, NOW, false, 1)).toBe('1 sub-workflow to save');
+    expect(saveStatusLabel('saved', NOW, NOW, false, 3)).toBe('3 sub-workflows to save');
+  });
+
+  it('says nothing on the ordinary canvas, where no frame was edited', () => {
+    // Zero is the common case, and this must not become permanent chrome.
+    expect(saveStatusLabel('saved', NOW, NOW, false, 0)).toBeNull();
+  });
+
+  it('never outranks what is happening right now', () => {
+    /* "Saving…" and "Not saved" are about the press in flight; a count of what
+       is still dirty would be answering a question nobody asked yet. */
+    expect(saveStatusLabel('saving', null, NOW, false, 2)).toBe('Saving…');
+    expect(saveStatusLabel('error', null, NOW, false, 2)).toBe('Not saved');
+  });
+
+  it('renders the count in the status slot', () => {
+    render(<SaveStatus state="saved" savedAt={NOW} pendingChildren={2} />);
+    expect(screen.getByText('2 sub-workflows to save')).toBeInTheDocument();
+  });
+});

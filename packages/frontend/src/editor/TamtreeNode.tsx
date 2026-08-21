@@ -79,14 +79,15 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
-import { Pin, StickyNote, TriangleAlert } from 'lucide-react';
+import { Pencil, Pin, StickyNote, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
+import { Input } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
-import { useCanvasActions } from './canvas-actions';
+import { useCanvasActions, useCanvasTool } from './canvas-actions';
 import { canvasTapProps, counterScaleStyle, useCanvasCounterScale } from './canvas-touch';
 import type { CanvasNode, TamtreeNodeData } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
@@ -553,6 +554,124 @@ function useTickingElapsed(startedAt: number | null | undefined): string | null 
   return active ? formatStepDuration(Math.max(0, now - startedAt)) : null;
 }
 
+/**
+ * The tile's name, editable in place while the canvas is in edit mode.
+ *
+ * A step's name **is** its id, so committing one is a refactor of the whole
+ * definition — which is why this owns no rename logic at all and hands the text
+ * to the canvas's one rename path. It owns exactly the editing session: the
+ * draft, the refusal, and the three ways out.
+ *
+ * `Escape` stops here rather than travelling on. The canvas's escape chain
+ * clears the selection, and cancelling a rename you started by mistake must not
+ * also throw away the step you were working on — a cancel that costs more than
+ * the thing it cancels is one people learn not to press.
+ */
+function InlineName({
+  name,
+  collapsedInitial,
+  editable,
+  tooltip,
+  problemFor,
+  onCommit,
+}: {
+  name: string;
+  /** Zoomed out the tile shows one letter; there is nothing to rename there. */
+  collapsedInitial: string | null;
+  editable: boolean;
+  tooltip?: string;
+  problemFor: (next: string) => string | null;
+  onCommit: (next: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+
+  // Leaving edit mode (or a soft freeze arriving) abandons an open session
+  // rather than stranding an input the mode no longer explains.
+  useEffect(() => {
+    if (!editable) setDraft(null);
+  }, [editable]);
+
+  /* Focus on mount, via the ref callback rather than an effect: the input only
+     exists while a session is open, so "mounted" and "just started editing" are
+     the same moment and there is no second signal to keep in step. Selecting
+     the text too — the common rename replaces the name rather than appends. */
+  const focusOnMount = (el: HTMLInputElement | null) => {
+    if (!el) return;
+    el.focus();
+    el.select();
+  };
+
+  if (draft === null || collapsedInitial !== null) {
+    return (
+      <span
+        title={tooltip}
+        onClick={
+          editable
+            ? (event) => {
+                // The click still selects the node underneath — this only stops
+                // it reaching the pane and clearing the selection first.
+                event.stopPropagation();
+                setDraft(name);
+              }
+            : undefined
+        }
+        className={cn(
+          'text-sm font-bold leading-none tracking-[-0.01em] text-ink',
+          collapsedInitial !== null ? '' : 'truncate',
+          editable &&
+            'nodrag nopan pointer-events-auto cursor-text rounded-sm px-1 hover:bg-surface-2',
+        )}
+      >
+        {collapsedInitial ?? name}
+      </span>
+    );
+  }
+
+  const problem = problemFor(draft);
+  const commit = () => {
+    if (problem) return; // stay open; the sentence below says why
+    if (draft.trim() !== name) onCommit(draft);
+    setDraft(null);
+  };
+
+  return (
+    <span className="flex flex-col items-center gap-[2px]">
+      {/* The app's field recipe, worn down to the tile's own type. The shared
+          `Input`, not a bare element, so the invalid state paints the same
+          danger border and glow it does in every panel — a rename refused on
+          the canvas and a rename refused in the inspector are one thing. */}
+      <Input
+        ref={focusOnMount}
+        value={draft}
+        aria-label={`Rename ${name}`}
+        aria-invalid={problem ? true : undefined}
+        onChange={(event) => setDraft(event.target.value)}
+        onClick={(event) => event.stopPropagation()}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commit();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            setDraft(null);
+          }
+        }}
+        className={cn(
+          'nodrag nopan pointer-events-auto w-[150px] px-1 py-[2px]',
+          'text-center text-sm font-bold leading-none tracking-[-0.01em]',
+        )}
+      />
+      {problem && (
+        <span className="max-w-[180px] rounded-sm bg-danger-soft px-[6px] py-[2px] text-center text-xs font-medium leading-snug text-danger-ink">
+          {problem}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodeProps<CanvasNode>) {
   const {
     instance,
@@ -566,6 +685,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
     startedAt,
     entering,
     expansion,
+    childDirty,
     proposed,
   } = data;
   const tile = manifest ? tileFor(manifest) : tileFor({ category: '', kind: 'action' });
@@ -599,7 +719,8 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   // control counter-scales; the tile does not, because the tile shrinking is
   // the whole point of zooming out.
   const counter = useCanvasCounterScale();
-  const { onAddAfter } = useCanvasActions();
+  const { onAddAfter, onEditNode, onRenameNode, renameProblem } = useCanvasActions();
+  const tool = useCanvasTool();
 
   // P12.2 TR10e: only registered triggers carry health, so the dot's presence
   // is itself the "this is live" signal.
@@ -694,6 +815,36 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   const mainConnections = useNodeConnections({ id: instance.id, handleType: 'source', handleId: 'out-main' });
   const isDeadEnd = mainConnections.length === 0;
 
+  /* T2.9: the visible way to expand a child flow in place. The context menu and
+     the frame header's chevron do the same thing; a canvas that only reveals a
+     feature to whoever guesses to double-tap has not shipped it — which is
+     exactly the argument that made it safe for D6 to take the double-click away
+     and give it to the panel.
+
+     Lifted out of the JSX because it now has two homes: beside the pencil when
+     there is one, and alone in the meta row when there is not. ≥44px on a
+     coarse pointer, and `nodrag`/`nopan` so tapping it never starts a canvas
+     gesture. */
+  const expansionPill =
+    expansion && !expansion.refused && !collapsed ? (
+      <button
+        type="button"
+        aria-expanded={expansion.expanded}
+        data-testid="subflow-expand"
+        onClick={(event) => {
+          event.stopPropagation();
+          expansion.onToggle();
+        }}
+        // F3: a tap never became a click inside the canvas — React Flow
+        // preventDefaults the touch sequence to own panning.
+        {...canvasTapProps(expansion.onToggle)}
+        style={counterScaleStyle(counter, 'top center')}
+        className="canvas-counter nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
+      >
+        {expansion.expanded ? 'Collapse ▴' : 'Expand ▾'}
+      </button>
+    ) : null;
+
   return (
     /* The wrapper is exactly the tile. Everything below it is absolutely
        positioned and so contributes nothing to React Flow's measured node
@@ -729,6 +880,62 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         >
           {PROPOSAL_TAG[proposed].text}
         </span>
+      )}
+      {/* D7 — "there is a workflow inside me", said by the shape rather than by
+          a gesture. Two dashed rounded rects standing off behind the tile, so a
+          loop, a sub-workflow and a crew step read as a *container* at a glance
+          and at any zoom. This is what a child-flow step gains in exchange for
+          double-click, which now opens its panel like every other node's.
+
+          All three child-flow types, not only loop: they all contain a
+          workflow, and a rule that fires on one of the three reads as a bug.
+
+          Only on a **resolved** child. A dangling reference already speaks up
+          in danger tone in the meta line, and drawing a container around
+          nothing would contradict it.
+
+          Kept below the label-collapse zoom, unlike every other adornment: down
+          there you are reading the *shape* of the workflow, and that is exactly
+          where a loop must not look like a plain step. Pure CSS off the tile's
+          own category hue, no new data, and `pointer-events-none` so it can
+          never eat a click meant for the tile. */}
+      {/* D2 — this step's child flow has edits that are not on the server.
+          Deliberately drawn even when the frame is *collapsed*, which is the
+          case it exists for: collapsing hides the edits, and without a mark
+          here there is nothing anywhere on screen saying unsaved work exists.
+          It sits on the layered stack's own corner rather than taking a badge
+          slot, because all four of those are spoken for. */}
+      {childDirty && (
+        <span
+          role="status"
+          aria-label={`${label} has unsaved sub-workflow changes`}
+          title="This sub-workflow has changes that aren’t saved yet."
+          data-testid="child-dirty"
+          className="pointer-events-none absolute z-[5] size-2 rounded-full bg-brand ring-2 ring-page"
+          style={{ left: -11, bottom: -11 }}
+        />
+      )}
+
+      {childFlow && subtitle?.tone === 'normal' && (
+        <div
+          aria-hidden
+          data-testid="child-flow-stack"
+          className="pointer-events-none absolute inset-0"
+          style={{ color: tile.ink }}
+        >
+          {/* Each rect keeps the tile's corner curve at its own radius, so the
+              stack reads as the same shape three times rather than as three
+              shapes. Geometry and opacity travel together inline: they are one
+              fact about how far back a layer stands. */}
+          <span
+            className="absolute border border-dashed border-current"
+            style={{ inset: -4, borderRadius: TILE_RADIUS + 4, opacity: 0.3 }}
+          />
+          <span
+            className="absolute border border-dashed border-current"
+            style={{ inset: -8, borderRadius: TILE_RADIUS + 8, opacity: 0.15 }}
+          />
+        </div>
       )}
       <div
         data-state={state}
@@ -877,17 +1084,19 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             dot used to live inside the pill next to the name; it still sits
             right after it, just without the pill around either. */}
         <span className="flex max-w-[150px] items-center gap-1">
-          <span
-            title={tooltip}
-            className={cn(
-              'text-sm font-bold leading-none tracking-[-0.01em] text-ink',
-              collapsed ? '' : 'truncate',
-            )}
-          >
-            {/* Zoomed out, the name is unreadable — so it says one letter and
-                the tiles carry the shape of the workflow on their own. */}
-            {collapsed ? label.charAt(0) : label}
-          </span>
+          {/* Zoomed out, the name is unreadable — so it says one letter and the
+              tiles carry the shape of the workflow on their own. Plain text in
+              hand and select mode; only edit mode makes it a field, because a
+              name that turns into an input under any click would make every
+              mis-aimed click on a busy canvas start a rename. */}
+          <InlineName
+            name={label}
+            collapsedInitial={collapsed ? label.charAt(0) : null}
+            editable={tool === 'edit' && Boolean(onRenameNode)}
+            tooltip={tooltip}
+            problemFor={(next) => renameProblem?.(instance.id, next) ?? null}
+            onCommit={(next) => onRenameNode?.(instance.id, next)}
+          />
           {badge && !collapsed && (
             <span
               role="status"
@@ -898,34 +1107,64 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           )}
         </span>
 
-        {/* T2.9: the visible way to expand a child flow in place. Double-tap
-            and the context menu do the same thing; a canvas that only reveals
-            a feature to whoever guesses to double-tap has not shipped it.
-            ≥44px on a coarse pointer, and `nodrag`/`nopan` so tapping it never
-            starts a canvas gesture. */}
+        {/* Why this step will not expand, in place of the pill. An affordance
+            that does nothing reads as broken, so the pill is replaced rather
+            than disabled. */}
         {expansion?.refused && !collapsed && (
           <span className="max-w-[150px] truncate rounded-sm bg-warn-soft px-[7px] py-[2px] text-xs font-medium text-warn-ink">
             {expansion.refused}
           </span>
         )}
 
-        {expansion && !expansion.refused && !collapsed && (
-          <button
-            type="button"
-            aria-expanded={expansion.expanded}
-            data-testid="subflow-expand"
-            onClick={(event) => {
-              event.stopPropagation();
-              expansion.onToggle();
-            }}
-            // F3: a tap never became a click inside the canvas — React Flow
-            // preventDefaults the touch sequence to own panning.
-            {...canvasTapProps(expansion.onToggle)}
-            style={counterScaleStyle(counter, 'top center')}
-            className="canvas-counter nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
-          >
-            {expansion.expanded ? 'Collapse ▴' : 'Expand ▾'}
-          </button>
+        {/* Ask 5 — the way into a step's panel that does not require knowing
+            about double-click. It sits in the meta row beside the Expand pill
+            rather than on the tile: all four tile corners are spoken for
+            (pinned TL, run status TR, note BL, lint BR) and that rule is worth
+            more than this button's proximity to the icon.
+
+            Revealed on hover or selection, the same split the last-run line
+            uses two blocks down — a tablet's tap selects, a mouse can hover —
+            so nothing new is being taught here. */}
+        {onEditNode && !collapsed ? (
+          <span className="relative flex items-center justify-center">
+            {expansionPill}
+            <button
+              type="button"
+              data-testid="node-edit"
+              aria-label={`Edit ${label}`}
+              title={`Edit ${label}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                onEditNode(instance.id);
+              }}
+              // F3: a tap never became a click inside the canvas — React Flow
+              // preventDefaults the touch sequence to own panning.
+              {...canvasTapProps(() => onEditNode(instance.id))}
+              style={counterScaleStyle(counter, 'top center')}
+              className={cn(
+                'canvas-counter nodrag nopan pointer-events-auto flex items-center rounded-sm',
+                'bg-surface-2 px-[7px] py-[4px] text-ink-2 hover:bg-hover hover:text-ink',
+                'transition-opacity duration-short ease-standard',
+                'pointer-coarse:h-11 pointer-coarse:px-3',
+                /* Beside the pill, but *out of the flow* when there is one. The
+                   reveal is an opacity fade, so a hidden pencil still holds its
+                   width — in flow it pushed the Expand pill 15px off the tile's
+                   centre on every child-flow step, measured in a browser, and a
+                   pill visibly off-centre under a centred name reads as a
+                   rendering fault. Hanging it off the pill's left edge leaves
+                   the pill exactly where it has always been.
+
+                   With no pill it is the row's only child and centres itself,
+                   which is what a plain step wants. */
+                expansionPill && 'absolute right-full mr-1',
+                selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+              )}
+            >
+              <Pencil className="h-3 w-3" aria-hidden />
+            </button>
+          </span>
+        ) : (
+          expansionPill
         )}
 
         {/* W2.5: the meta slot. One line, chosen by precedence — (1) running

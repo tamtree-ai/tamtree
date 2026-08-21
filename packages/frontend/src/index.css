@@ -1147,26 +1147,58 @@ button[role='combobox']:focus-visible,
   color: var(--ink-3);
 }
 
-/* Canvas cursor: default → grab → grabbing.
-   The pointer is the resting tool (Figma, Miro, tldraw, n8n): a plain click on
-   blank canvas deselects, so no hand is shown promising a left-drag pan that
-   deliberately isn't there. The hand appears only once panning is actually
-   armed — `data-pan-armed` while space is held (FlowCanvas mirrors the key
-   state onto the wrapper for exactly this), and `.dragging` while a pan is in
-   flight, which covers the middle-drag route too.
-   The resting rule is stated on the bare pane rather than React Flow's own
-   `.draggable`: that class only appears when `panOnDrag` is literally `true`,
-   which for us is the *armed* case — space-hold flips `panOnDrag` to true, and
-   the stock rule would then show `grab` for the right reason but by accident.
-   Both armed rules below outrank this one on source order at equal
-   specificity. */
+/* Canvas cursor: it names the pointer mode (`canvas-tool.ts`), which is most
+   of the point of having modes — the cursor is the only thing on screen that
+   says which one you are in while your eyes are on the canvas.
+
+   **Every rule here has to outrank React Flow's own**, and that is not a
+   theoretical concern: `base.css` ships `.react-flow__pane.draggable{cursor:
+   grab}` and `.react-flow__pane.selection{cursor:pointer}`, both two classes
+   deep. `draggable` tracks whether `panOnDrag` is literally `true` — which is
+   now the case in *two* of the three modes and whenever space is held — so it
+   can no longer tell a hand from a pointer, and a one-class rule of ours loses
+   to it outright. Caught in a browser: edit mode showed a grab hand while its
+   left button was spent on clicking and renaming, which is the exact wrong
+   promise. So each mode rule names React Flow's class too and wins on
+   specificity rather than on load order, which for a stylesheet the library
+   also injects at runtime is not ours to rely on.
+
+   Reading order below is resting state → mode → in-flight → space-armed, and
+   the armed rules are last *and* at least as specific as anything above them,
+   because space-hold means panning regardless of mode. */
 .react-flow__pane {
   cursor: default;
 }
-[data-pan-armed] .react-flow__pane {
+[data-tool='hand'] .react-flow__pane,
+[data-tool='hand'] .react-flow__pane.draggable {
   cursor: grab;
 }
+/* `edit` is the mode where the pointer picks things: a hand would promise a
+   pan the left button is not spending on panning. */
+[data-tool='edit'] .react-flow__pane,
+[data-tool='edit'] .react-flow__pane.draggable {
+  cursor: default;
+}
+/* Through the marquee drag too — React Flow switches to its own `pointer` the
+   moment a box starts, and a cursor that changes mid-gesture reads as the mode
+   having ended. */
+[data-tool='select'] .react-flow__pane,
+[data-tool='select'] .react-flow__pane.selection {
+  cursor: crosshair;
+}
+/* A pan actually in flight, whichever button started it. */
 .react-flow__pane.dragging,
+[data-tool='hand'] .react-flow__pane.dragging,
+[data-tool='edit'] .react-flow__pane.dragging,
+[data-tool='select'] .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+/* Space-hold: panning regardless of mode, so these come last and match the
+   depth of every mode rule above. */
+[data-pan-armed] .react-flow__pane,
+[data-pan-armed] .react-flow__pane.draggable {
+  cursor: grab;
+}
 [data-pan-armed] .react-flow__pane.dragging {
   cursor: grabbing;
 }

@@ -2,18 +2,69 @@ import type { NodeChange } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 
 import type { CanvasNode } from './convert';
-import { mergeMemberDims, partitionMemberChanges, type MemberDims } from './member-dims';
+import { mergeMemberDims, partitionCanvasChanges, type MemberDims } from './member-dims';
 
 type Change = NodeChange<CanvasNode>;
 
-describe('partitionMemberChanges', () => {
+describe('partitionCanvasChanges', () => {
+  /* Phase 4 — a `sub:` change is now *routed* to the child it belongs to rather
+     than dropped. The three id families each have their own rule, and mixing
+     them up is invisible until something saves to the wrong document. */
+  it('routes a child’s changes to its own step, stripped back to the child’s ids', () => {
+    const changes: Change[] = [
+      { id: 'sub:each_ticket:fetch', type: 'position', position: { x: 40, y: 10 } },
+      { id: 'sub:each_ticket:shape', type: 'remove' },
+      { id: 'sub:run_child:start', type: 'position', position: { x: 5, y: 5 } },
+    ];
+    const { realChanges, subflowChanges } = partitionCanvasChanges(changes);
+    // Never the parent's: a child's step is not in `definition.nodes` (IC1).
+    expect(realChanges).toEqual([]);
+    expect([...subflowChanges.keys()].sort()).toEqual(['each_ticket', 'run_child']);
+    expect(subflowChanges.get('each_ticket')).toEqual([
+      { id: 'fetch', type: 'position', position: { x: 40, y: 10 } },
+      { id: 'shape', type: 'remove' },
+    ]);
+    expect(subflowChanges.get('run_child')).toEqual([
+      { id: 'start', type: 'position', position: { x: 5, y: 5 } },
+    ]);
+  });
+
+  it('routes a child’s dimensions and selection on as well as capturing them', () => {
+    /* Both, not either: the side map is what keeps the node visible (CP-CC2)
+       and the canvas owns the selection, while the child's own document needs
+       the same select to keep its node flags in step. */
+    const changes: Change[] = [
+      { id: 'sub:each_ticket:fetch', type: 'dimensions', dimensions: { width: 60, height: 60 } },
+      { id: 'sub:each_ticket:fetch', type: 'select', selected: true },
+    ];
+    const { memberDims, memberSelection, subflowChanges } = partitionCanvasChanges(changes);
+    expect(memberDims['sub:each_ticket:fetch']).toEqual({ width: 60, height: 60 });
+    expect(memberSelection).toEqual({ id: 'sub:each_ticket:fetch', selected: true });
+    expect(subflowChanges.get('each_ticket')).toHaveLength(2);
+  });
+
+  it('leaves crew members exactly as they were — nothing routes for them', () => {
+    /* A member has no stored layout of its own (its position is derived from
+       the lead's), so it has no document to route to and its position change is
+       still dropped. The crew projection must be untouched by the rename. */
+    const changes: Change[] = [
+      { id: 'member:a:0', type: 'position', position: { x: 1, y: 2 } },
+      { id: 'delegate:a:0', type: 'remove' },
+      { id: 'member:a:0', type: 'select', selected: true },
+    ];
+    const { realChanges, memberSelection, subflowChanges } = partitionCanvasChanges(changes);
+    expect(realChanges).toEqual([]);
+    expect(subflowChanges.size).toBe(0);
+    expect(memberSelection).toEqual({ id: 'member:a:0', selected: true });
+  });
+
   it('forwards real-node changes untouched and captures no member dims', () => {
     const changes: Change[] = [
       { id: 'http_1', type: 'dimensions', dimensions: { width: 200, height: 80 } },
       { id: 'http_1', type: 'position', position: { x: 10, y: 20 } },
       { id: 'agent_1', type: 'select', selected: true },
     ];
-    const { realChanges, memberDims } = partitionMemberChanges(changes);
+    const { realChanges, memberDims } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual(changes);
     expect(memberDims).toEqual({});
   });
@@ -23,7 +74,7 @@ describe('partitionMemberChanges', () => {
       { id: 'agent_1', type: 'dimensions', dimensions: { width: 200, height: 80 } },
       { id: 'member:agent_1:0', type: 'dimensions', dimensions: { width: 180, height: 92 } },
     ];
-    const { realChanges, memberDims } = partitionMemberChanges(changes);
+    const { realChanges, memberDims } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual([changes[0]]);
     expect(memberDims).toEqual({ 'member:agent_1:0': { width: 180, height: 92 } });
   });
@@ -33,7 +84,7 @@ describe('partitionMemberChanges', () => {
       { id: 'member:agent_1:1', type: 'position', position: { x: 1, y: 2 } },
       { id: 'member:agent_1:0', type: 'remove' },
     ];
-    const { realChanges, memberDims, memberSelection } = partitionMemberChanges(changes);
+    const { realChanges, memberDims, memberSelection } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual([]);
     expect(memberDims).toEqual({});
     expect(memberSelection).toBeNull();
@@ -47,14 +98,14 @@ describe('partitionMemberChanges', () => {
      unreachable in a real browser (jsdom can't click a React Flow node, U27). */
   it('diverts a member select so the canvas can own selection', () => {
     const changes: Change[] = [{ id: 'member:agent_1:0', type: 'select', selected: true }];
-    const { realChanges, memberSelection } = partitionMemberChanges(changes);
+    const { realChanges, memberSelection } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual([]);
     expect(memberSelection).toEqual({ id: 'member:agent_1:0', selected: true });
   });
 
   it('reports a deselect too, so clicking away clears the inspector', () => {
     const changes: Change[] = [{ id: 'member:agent_1:0', type: 'select', selected: false }];
-    expect(partitionMemberChanges(changes).memberSelection).toEqual({
+    expect(partitionCanvasChanges(changes).memberSelection).toEqual({
       id: 'member:agent_1:0',
       selected: false,
     });
@@ -67,7 +118,7 @@ describe('partitionMemberChanges', () => {
       { id: 'member:agent_1:0', type: 'select', selected: false },
       { id: 'member:agent_1:1', type: 'select', selected: true },
     ];
-    expect(partitionMemberChanges(changes).memberSelection).toEqual({
+    expect(partitionCanvasChanges(changes).memberSelection).toEqual({
       id: 'member:agent_1:1',
       selected: true,
     });
@@ -75,7 +126,7 @@ describe('partitionMemberChanges', () => {
 
   it('leaves a real node select to useNodesState', () => {
     const changes: Change[] = [{ id: 'agent_1', type: 'select', selected: true }];
-    const { realChanges, memberSelection } = partitionMemberChanges(changes);
+    const { realChanges, memberSelection } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual(changes);
     expect(memberSelection).toBeNull();
   });
@@ -84,7 +135,7 @@ describe('partitionMemberChanges', () => {
     const changes: Change[] = [
       { id: 'member:agent_1:0', type: 'dimensions', resizing: true },
     ];
-    const { realChanges, memberDims } = partitionMemberChanges(changes);
+    const { realChanges, memberDims } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual([]);
     expect(memberDims).toEqual({});
   });

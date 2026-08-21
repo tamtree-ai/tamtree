@@ -26,8 +26,14 @@ async function signIn(page: Page) {
 }
 
 async function openSeededFlow(page: Page) {
+  /* Searched for rather than clicked off the first page. The dev DB is
+     persistent and every verification run adds to it — past ~700 workflows the
+     seeded gallery flow paginates away, and `beforeEach` starts timing out for
+     a reason that has nothing to do with the canvas. The search box is the
+     listing's own answer to "there are too many to scroll". */
   await page.goto('/flows');
-  await page.getByText('Set fields with expressions').click();
+  await page.getByLabel('Search workflows').fill('Set fields with expressions');
+  await page.getByText('Set fields with expressions').first().click();
   await page.waitForURL('**/flows/*/edit');
   await expect(page.locator('.react-flow__node').first()).toBeVisible();
   // An edge `<g>` has no box of its own, so Playwright reads it as hidden;
@@ -37,6 +43,21 @@ async function openSeededFlow(page: Page) {
 
 async function setTheme(page: Page, theme: 'light' | 'dark') {
   await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+}
+
+/**
+ * A point on the pane with no floating chrome over it.
+ *
+ * Bottom-*centre*, not the bottom-left corner this file used to reach for. The
+ * corner is only bare in the ordinary layout: focus mode moves the toolbar pill
+ * down there, and a `mouse.down` that lands on "Add step" starts no gesture at
+ * all — the drag silently does nothing and the assertion fails somewhere else
+ * entirely. The left and right edges are claimed by the pill cluster and the
+ * minimap, the top by the banners; the bottom middle is claimed by nothing in
+ * either layout.
+ */
+function blankSpot(box: { x: number; y: number; width: number; height: number }) {
+  return { x: box.x + box.width / 2, y: box.y + box.height - 40 };
 }
 
 /** The colour a token resolves to right now, as the browser sees it. */
@@ -114,23 +135,75 @@ test.describe('canvas v4 foundations', () => {
     await focus.click();
   });
 
-  test('a plain click on blank canvas deselects; space shows the pan cursor', async ({ page }) => {
+  test('a plain left-drag pans; a plain click still deselects', async ({ page }) => {
+    /* The 2026-08-05 "no hand tool" decision is reversed here: the hand is the
+       resting mode and left-drag pans. What the old decision was protecting —
+       a click on blank canvas deselecting, which the inspector's empty state
+       depends on — is asserted in the same test, because that is the thing the
+       reversal risks. */
     await page.locator('.react-flow__node').first().click();
     await expect(page.getByRole('button', { name: 'Focus' })).toBeEnabled();
 
     const pane = page.locator('.react-flow__pane');
-    // The pointer is the resting tool — no grab hand promising a left-drag pan.
-    expect(await pane.evaluate((el) => getComputedStyle(el).cursor)).toBe('default');
-    // Bottom-left: the undo/redo bar owns the top-left corner and the new
-    // furniture the bottom-right, so this is the one reliably bare corner.
-    const pane_box = (await pane.boundingBox())!;
-    await pane.click({ position: { x: 24, y: pane_box.height - 32 } });
+    const viewport = page.locator('.react-flow__viewport');
+    expect(await pane.evaluate((el) => getComputedStyle(el).cursor)).toBe('grab');
+
+    /* Measured *after* the selection, because opening the step panel narrows
+       the canvas — a point chosen against the wide box can land under the panel
+       or under the furniture that moved with it. And driven through
+       `page.mouse` rather than `locator.click`: this is a test about raw
+       pointer gestures on the pane, so it wants the coordinates it names, not
+       Playwright's actionability retry against whatever floats above them. */
+    const box = (await pane.boundingBox())!;
+    const blank = blankSpot(box);
+
+    // A zero-distance drag is a click, and a click still deselects.
+    await page.mouse.click(blank.x, blank.y);
     await expect(page.getByRole('button', { name: 'Focus' })).toBeDisabled();
 
+    // And a real drag pans, with the cursor going grab → grabbing on the way.
+    const before = await viewport.evaluate((el) => getComputedStyle(el).transform);
+    await page.mouse.move(blank.x, blank.y);
+    await page.mouse.down();
+    await page.mouse.move(blank.x + 120, blank.y - 90, { steps: 8 });
+    await expect
+      .poll(async () => pane.evaluate((el) => getComputedStyle(el).cursor))
+      .toBe('grabbing');
+    await page.mouse.up();
+    await expect
+      .poll(async () => viewport.evaluate((el) => getComputedStyle(el).transform))
+      .not.toBe(before);
+  });
+
+  test('the pointer modes swap what the left button does', async ({ page }) => {
+    const pane = page.locator('.react-flow__pane');
+    const viewport = page.locator('.react-flow__viewport');
+    const box = (await pane.boundingBox())!;
+    const blank = blankSpot(box);
+
+    // V — the marquee takes the left button, so the pan does not happen.
+    await page.getByTestId('canvas-tool-select').click();
+    await expect(page.getByTestId('canvas-tool-select')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(async () => pane.evaluate((el) => getComputedStyle(el).cursor)).toBe('crosshair');
+    const parked = await viewport.evaluate((el) => getComputedStyle(el).transform);
+    await page.mouse.move(blank.x, blank.y);
+    await page.mouse.down();
+    await page.mouse.move(blank.x + 140, blank.y - 140, { steps: 8 });
+    await expect(page.locator('.react-flow__selection')).toBeVisible();
+    await page.mouse.up();
+    expect(await viewport.evaluate((el) => getComputedStyle(el).transform)).toBe(parked);
+
+    // H returns to the hand, by keyboard this time.
+    await page.keyboard.press('KeyH');
+    await expect(page.getByTestId('canvas-tool-hand')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(async () => pane.evaluate((el) => getComputedStyle(el).cursor)).toBe('grab');
+
+    // Space still arms panning whatever the mode, in edit mode too.
+    await page.keyboard.press('KeyE');
+    await expect.poll(async () => pane.evaluate((el) => getComputedStyle(el).cursor)).toBe('default');
     await page.keyboard.down('Space');
     await expect.poll(async () => pane.evaluate((el) => getComputedStyle(el).cursor)).toBe('grab');
     await page.keyboard.up('Space');
-    await expect.poll(async () => pane.evaluate((el) => getComputedStyle(el).cursor)).toBe('default');
   });
 
   test('the minimap paints steps in their category colour', async ({ page }) => {

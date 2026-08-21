@@ -66,11 +66,46 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
       ].join(' ')}
       style={{ borderRadius: TILE_RADIUS }}
     >
+      {/* D7 — the same layered edge the collapsed tile draws, so a step and its
+          expanded frame read as one object at two sizes rather than as two
+          different things. Behind the frame and `pointer-events-none`, so it
+          never takes a click meant for the header or for a step inside.
+
+          Below the selected ring rather than over it: the ring is a state and
+          this is an identity, and a state that a decoration can hide is a state
+          nobody trusts. It sits before the header in the DOM and the ring is a
+          box-shadow on the frame itself, so the ring wins for free. */}
+      <span
+        aria-hidden
+        data-testid="subflow-frame-stack"
+        className="pointer-events-none absolute border border-dashed border-line-strong opacity-40"
+        style={{ inset: -6, borderRadius: TILE_RADIUS + 6 }}
+      />
       <div
         className={`${SUBFLOW_HEADER_CLASS} flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line bg-surface px-3`}
       >
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink" title={subflow.childName}>
-          {subflow.childName}
+        {/* Read-only, including in edit mode where a *step's* name is editable
+            in place. This name is the **child flow's**, not a step's — renaming
+            it is a write to a different document, and nothing here can save one
+            yet. Making it look editable before that exists would be the worse
+            of the two options. The pencil beside it opens the child, which is
+            where it can be renamed today. */}
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="min-w-0 truncate text-sm font-medium text-ink" title={subflow.childName}>
+            {subflow.childName}
+          </span>
+          {/* D2: edited here, not yet on the server. A dot rather than a word —
+              the header is already carrying a name, a step count and possibly a
+              Draft chip, and "unsaved" spelled out would crowd all three. */}
+          {subflow.dirty && (
+            <span
+              role="status"
+              aria-label={`${subflow.childName} has unsaved changes`}
+              title="Edited here and not saved yet. Save the workflow to keep it."
+              data-testid="subflow-dirty"
+              className="size-1.5 shrink-0 rounded-full bg-brand"
+            />
+          )}
         </span>
 
         <span className="shrink-0 rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2">
@@ -80,9 +115,16 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
         {/* The preview is the child's draft; the engine runs its published
             version. The chip is the only place that difference is visible, and
             it is worth saying out loud rather than showing a preview that
-            quietly disagrees with what a run would do. */}
+            quietly disagrees with what a run would do.
+
+            Since D1 made the frame editable this stopped being a footnote and
+            became the answer to "why didn't my change take effect?" — so it
+            carries that answer rather than leaving it to be worked out. */}
         {subflow.unpublishedChanges && (
-          <span className="shrink-0 rounded-sm bg-warn-soft px-[7px] py-[2px] text-xs font-medium text-warn-ink">
+          <span
+            title="This workflow has never been published. Runs use a published version, so edits here won’t take effect until it is published from its own editor."
+            className="shrink-0 rounded-sm bg-warn-soft px-[7px] py-[2px] text-xs font-medium text-warn-ink"
+          >
             Draft
           </span>
         )}

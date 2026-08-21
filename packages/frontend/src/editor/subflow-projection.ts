@@ -30,10 +30,12 @@
  *
  * ## Refusals
  *
- * Expansion is refused rather than attempted for a child that would not read
- * as one frame — a cycle (which would recurse forever), or a child big enough
- * that the frame would swallow the canvas it is drawn on. The refusal carries
- * its reason so the tile can say why instead of silently doing nothing.
+ * Two refusals, and both are load-bearing. A **cycle** would recurse forever,
+ * so it is a correctness rule rather than a taste one. **Empty** is a real
+ * "nothing to draw". The third — *too-large* — is now only a render-cost
+ * ceiling (`MAX_CHILD_NODES`); it used to also refuse on the child's pixel
+ * span, and that check is gone. The refusal carries its reason so the tile can
+ * say why instead of silently doing nothing.
  */
 
 import type { Edge } from '@xyflow/react';
@@ -42,18 +44,30 @@ import { edgeId, type CanvasNode } from './convert';
 import { TILE_SIZE } from './tiles';
 import type { FlowDefinition, NodeManifest } from './types';
 
-/** Room between the child's bounding box and the frame's edge. */
-const FRAME_PADDING = 24;
+/** Room between the child's bounding box and the frame's edge. Exported because
+ *  it is half of the frame's coordinate system, and `subflow-edit.ts` has to
+ *  place a child's steps in exactly the same space this does. */
+export const FRAME_PADDING = 24;
 /** The header strip: the child's name, its step count, and the collapse and
  *  edit controls. Also the frame's only drag handle. */
 export const FRAME_HEADER = 56;
 
-/** Above this the frame stops being a preview and starts being a second
- *  canvas. The cap is on the child's own size, not the parent's, so the same
- *  child reads the same way wherever it is expanded. */
-const MAX_CHILD_NODES = 12;
-const MAX_CHILD_WIDTH = 900;
-const MAX_CHILD_HEIGHT = 700;
+/**
+ * The render-cost ceiling, and nothing more than that.
+ *
+ * It used to be 12, with the reason "above this the frame stops being a preview
+ * and starts being a second canvas". Under D1 the frame **is** a second canvas,
+ * deliberately — so that reason is gone, and what is left is only how many
+ * tiles the browser should be asked to paint inside one frame. 12 refused most
+ * real workflows: a flow of twenty steps is ordinary, and a canvas that answers
+ * "expand" with "too big" on the ordinary case has not shipped the feature.
+ *
+ * The geometry caps that sat beside it (900×700px of child span) are **gone**
+ * rather than re-thresholded. A child laid out sparsely is not a child that is
+ * too big, and with auto-fit on expand the frame's pixel span stopped being a
+ * reason to refuse anything — the viewport moves to meet it.
+ */
+const MAX_CHILD_NODES = 100;
 
 /** The id of a projected child node. Real ids are minted as `{base}_{n}`
  *  (`convert.ts::newNodeInstance`) and can never collide with a prefixed
@@ -77,6 +91,20 @@ export function parseSubflowNodeId(
 
 export function subflowEdgeId(stepId: string, childEdgeId: string): string {
   return `subedge:${stepId}:${childEdgeId}`;
+}
+
+/** The inverse of `subflowEdgeId`. Split on the first `:` after the prefix, the
+ *  same rule `parseSubflowNodeId` uses and safe for the same reason: a step id
+ *  is minted `{base}_{n}` and cannot contain a colon, while a child edge id
+ *  (`{from}.{port}->{to}.{port}`) is built from node ids that cannot either. */
+export function parseSubflowEdgeId(
+  id: string,
+): { stepId: string; childEdgeId: string } | null {
+  if (!id.startsWith('subedge:')) return null;
+  const rest = id.slice('subedge:'.length);
+  const split = rest.indexOf(':');
+  if (split <= 0) return null;
+  return { stepId: rest.slice(0, split), childEdgeId: rest.slice(split + 1) };
 }
 
 /** True for anything this module projects. Defined in `projection-ids`
@@ -104,6 +132,42 @@ export type SubflowProjection =
     }
   | { readonly kind: 'refused'; readonly reason: SubflowRefusal };
 
+/** The child's own coordinate that sits at the frame's top-left. Captured when
+ *  a frame expands and held for that expansion — see `projectSubflow`. */
+export interface FrameOrigin {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Where the frame would sit if it were being opened fresh: the child's
+ *  bounding-box minimum. Called once, on expand; after that the captured value
+ *  is passed back in and this is not consulted again. */
+export function frameOriginFor(child: FlowDefinition): FrameOrigin {
+  const nodes = child.nodes ?? [];
+  if (nodes.length === 0) return { x: 0, y: 0 };
+  return {
+    x: Math.min(...nodes.map((node) => node.position[0])),
+    y: Math.min(...nodes.map((node) => node.position[1])),
+  };
+}
+
+/**
+ * The inverse of the position transform `projectSubflow` applies: a projected
+ * node's frame-relative position back to the coordinate the child stores.
+ *
+ * It lives next to the forward transform on purpose. These two are the only
+ * places the frame's coordinate system is expressed, they must stay exact
+ * inverses of each other, and a drag that saves at an offset is the kind of
+ * bug that looks like "the canvas moved my steps a bit" rather than like a
+ * broken conversion.
+ */
+export function childPositionFor(
+  relative: { x: number; y: number },
+  origin: FrameOrigin,
+): [number, number] {
+  return [relative.x + origin.x - FRAME_PADDING, relative.y + origin.y - FRAME_HEADER];
+}
+
 /**
  * Project `child` into a frame anchored on the step `stepId`.
  *
@@ -111,6 +175,24 @@ export type SubflowProjection =
  * included. A child that appears in it is refused: the engine bounds nesting
  * at three levels, but a cycle would recurse until the browser gave up, and
  * "expand" is not the moment to discover your flow references itself.
+ *
+ * ## Why `origin` is an argument and not derived here
+ *
+ * It used to be derived, every render, as the child's bounding-box minimum.
+ * That is correct exactly as long as nothing inside the frame can move. The
+ * moment a child node becomes draggable it stops being correct in the worst
+ * way: drag a node left past the current minimum and the minimum *becomes that
+ * node's position, mid-drag*. Every other node in the frame is positioned
+ * relative to it, so they all lurch sideways by the same amount — a visible
+ * jump, on a gesture, with no error anywhere.
+ *
+ * So the origin is captured when the frame expands and held for the lifetime of
+ * that expansion. Re-expanding recaptures, which is what keeps a child laid out
+ * somewhere new from framing loosely forever.
+ *
+ * The frame's **size** still grows to fit: it is the maximum extent measured
+ * *from the origin*, not the min-to-max span. A node dragged outside the
+ * original box therefore enlarges the frame rather than shifting it.
  */
 export function projectSubflow({
   stepId,
@@ -118,12 +200,16 @@ export function projectSubflow({
   child,
   manifests,
   ancestors,
+  origin,
 }: {
   stepId: string;
   childFlowId: string;
   child: FlowDefinition;
   manifests: Map<string, NodeManifest>;
   ancestors: ReadonlySet<string>;
+  /** Captured on expand. Omitted only by callers projecting a frame that is
+   *  being opened this instant, where "now" and "on expand" are the same. */
+  origin?: FrameOrigin;
 }): SubflowProjection {
   if (ancestors.has(childFlowId)) return { kind: 'refused', reason: 'cycle' };
 
@@ -135,15 +221,15 @@ export function projectSubflow({
      child reads the way its author laid it out. Nothing is re-laid-out: a
      preview that arranges the steps differently from the editor it opens is a
      preview of a flow that does not exist. */
+  const { x: originX, y: originY } = origin ?? frameOriginFor(child);
   const xs = childNodes.map((node) => node.position[0]);
   const ys = childNodes.map((node) => node.position[1]);
-  const minX = Math.min(...xs);
-  const minY = Math.min(...ys);
-  const spanX = Math.max(...xs) - minX + TILE_SIZE;
-  const spanY = Math.max(...ys) - minY + TILE_SIZE;
-  if (spanX > MAX_CHILD_WIDTH || spanY > MAX_CHILD_HEIGHT) {
-    return { kind: 'refused', reason: 'too-large' };
-  }
+  /* Extent from the pinned origin, not the min-to-max span: a node dragged
+     above or left of the origin has to make the frame *bigger*, never move it.
+     `Math.max(0, …)` because such a node's offset is negative, and a frame is
+     never smaller than the origin it is anchored at. */
+  const spanX = Math.max(0, Math.max(...xs) - originX) + TILE_SIZE;
+  const spanY = Math.max(0, Math.max(...ys) - originY) + TILE_SIZE;
 
   const nodes: CanvasNode[] = childNodes.map((instance) => ({
     id: subflowNodeId(stepId, instance.id),
@@ -152,18 +238,35 @@ export function projectSubflow({
        `extent: 'parent'` contract), which is why they are normalised rather
        than absolute. */
     position: {
-      x: instance.position[0] - minX + FRAME_PADDING,
-      y: instance.position[1] - minY + FRAME_HEADER,
+      x: instance.position[0] - originX + FRAME_PADDING,
+      y: instance.position[1] - originY + FRAME_HEADER,
     },
     parentId: stepId,
     extent: 'parent',
-    /* Read-only inside, per the phase-2 decision: editing always drills in.
-       Non-draggable also means a finger landing inside the frame pans the
-       canvas instead of dragging a step nobody can save. */
-    draggable: false,
-    selectable: false,
-    connectable: false,
-    deletable: false,
+    /* D1 reverses the phase-2 decision this projection was built on ("editing
+       always drills in"). A child's steps are selected, configured and moved
+       **here**, in the parent's canvas; drilling in is still available from the
+       frame header's own link, but it is now the deliberate way out rather than
+       the only way to edit.
+
+       Two consequences worth stating rather than discovering:
+
+       - **A touch inside a frame now drags a step instead of panning.** That
+         was a real property of the old `draggable: false`. The frame's header
+         is still its own `dragHandle`, so dragging the *frame* is unaffected,
+         but panning from inside a frame now means the hand tool's pane or
+         space-hold.
+       - `extent: 'parent'` stays, so a step cannot be dragged out of its frame.
+         Leaving would mean moving between documents, and there is no such
+         gesture — D3 refuses even an *edge* across that boundary.
+
+       Phase 6 completes it: a child's steps connect, delete and accept new
+       neighbours here too. What still cannot cross the frame is a *connection*
+       to another document — D3 refuses that, and `isValidConnection` is where. */
+    draggable: true,
+    selectable: true,
+    connectable: true,
+    deletable: true,
     /* CP-CC2: React Flow v12 hides a node until it has dimensions, and cannot
        retain *measured* dimensions across renders for re-projected objects
        (fresh references every render). Without these the whole frame would be
@@ -189,12 +292,15 @@ export function projectSubflow({
     sourceHandle: `out-${connection.from_port ?? 'main'}`,
     targetHandle: `in-${connection.to_port ?? 'main'}`,
     type: 'data',
-    selectable: false,
-    deletable: false,
-    focusable: false,
-    // The child flow's own wiring, drawn read-only inside the frame. Editing it
-    // belongs in the child, which is what the drill-in is for.
-    reconnectable: false,
+    /* The child's own wiring, and editable here like everything else inside the
+       frame (D1). It used to be drawn read-only, on the rule that editing a
+       child meant drilling into it — the rule this subproject reverses. A
+       reconnect is still bounded by `isValidConnection`, so an edge cannot be
+       re-aimed *out* of its own document any more than one can be drawn there. */
+    selectable: true,
+    deletable: true,
+    focusable: true,
+    reconnectable: true,
   }));
 
   return {

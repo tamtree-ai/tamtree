@@ -1264,6 +1264,9 @@ export interface ParamPanelProps {
   onStopAndRun?: () => void;
   /** C5: how many steps after this one a run from here would re-run. */
   downstreamCount?: number;
+  /** The flow this step belongs to, when it is not the flow on the canvas —
+   *  i.e. a step inside an expanded sub-workflow frame. */
+  belongsToFlow?: string;
   /** C5: hovering Run from here asks the canvas to dim everything outside the
    *  scope that run would touch. */
   onRunScopeHover?: (active: boolean) => void;
@@ -1330,6 +1333,7 @@ export function ParamPanel({
   otherRunningStep,
   onStopAndRun,
   downstreamCount,
+  belongsToFlow,
   onRunScopeHover,
   onClose,
   inboundSources = [],
@@ -1862,6 +1866,7 @@ export function ParamPanel({
         nodeIds={nodeIds}
         runState={runState}
         runFinished={runFinished}
+        belongsToFlow={belongsToFlow}
         onRename={onRename}
         onClose={onClose}
         // Design spec §B1: "Code · Runs your Python in a sandbox" — the

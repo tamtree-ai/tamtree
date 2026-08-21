@@ -12,6 +12,7 @@
  * `insert-strategy.ts`, knows Code exists.
  */
 
+import type { RefSource } from '../pill-types';
 import type { NodeManifest } from '../types';
 
 export interface CatalogField {
@@ -39,8 +40,20 @@ export interface CatalogStep {
   // `NodeManifest`; this is the field `tileFor` actually consumes.
   manifest: Pick<NodeManifest, 'category' | 'kind'>;
   /** True for the step whose items arrive at `items` — the only directly
-   *  readable one. Drives the "direct" vs "needs a row" split (D-CN1). */
+   *  readable one. Drives the "direct" vs "needs a row" split (D-CN1).
+   *
+   *  An expression catalogue sets this on *every* group: `{{ $node("id") }}`
+   *  reaches any upstream step, so the split — which exists because a
+   *  **sandbox** can only bind one step's items — has no meaning there. */
   direct: boolean;
+  /** Where this group's fields come from, when that is not "the step with this
+   *  id". Only the expression adapter sets it, for the two sources that are
+   *  not steps at all — the flow's variables and a trigger's own payload — and
+   *  `pill-types.ts`'s `RefSource` is already the type that answers exactly
+   *  this question, so the picker borrows it rather than growing a second
+   *  vocabulary for the same three cases. Absent means `stepSource(step.id)`,
+   *  which is what Code's catalogue has always meant. */
+  source?: RefSource;
   /** True when the fields came off real data rather than a declaration. */
   live: boolean;
   fields: CatalogField[];

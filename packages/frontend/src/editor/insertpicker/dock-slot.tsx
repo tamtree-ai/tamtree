@@ -64,6 +64,11 @@ export function InsertDockSlotProvider({
 export interface DockSlot {
   /** True when this picker may draw its dock. */
   owned: boolean;
+  /** True when no picker holds the slot. Not the same as `!owned`: the one
+   *  frame between "open" and "claim" is also `!owned`, and treating that as
+   *  eviction folds the picker shut the moment it opens — which is how
+   *  `{ } Insert data` went inert inside `InsertDockSlotProvider`. */
+  vacant: boolean;
   claim: () => void;
   release: () => void;
 }
@@ -74,6 +79,7 @@ export function useDockSlot(id: string): DockSlot {
   const release = useCallback(() => context?.release(id), [context, id]);
   return {
     owned: context === null || context.owner === id,
+    vacant: context === null || context.owner === null,
     claim,
     release,
   };

@@ -840,6 +840,14 @@ export function InsertPicker({
   const dockSlot = useDockSlot(targetLabel ?? flowId);
 
   const change = (next: boolean) => {
+    // Claim in the same click as open, so the next render has `owned` already
+    // — the original pattern, before `@` moved the claim into a layout effect.
+    // The layout effect still covers the `@` path, which sets `open` from
+    // outside without going through `change`.
+    if (frame === 'dock') {
+      if (next) dockSlot.claim();
+      else dockSlot.release();
+    }
     if (!controlled) setUncontrolledOpen(next);
     onOpenChange?.(next);
   };
@@ -876,13 +884,16 @@ export function InsertPicker({
      `open` back so this picker's trigger stops reading as pressed and a later
      click reopens it rather than toggling it shut. Controlled callers hear
      `onOpenChange(false)` — leaving `open` true would keep portalling a second
-     dock on top of the one that just claimed. */
+     dock on top of the one that just claimed.
+     Vacant is not eviction. The frame between "open" and "claim" is `!owned`
+     with nobody else holding the slot; closing on that would make every
+     `{ } Insert data` click a no-op inside the panel's dock provider. */
   useEffect(() => {
-    if (open && frame === 'dock' && !dockSlot.owned) {
+    if (open && frame === 'dock' && !dockSlot.owned && !dockSlot.vacant) {
       if (!controlled) setUncontrolledOpen(false);
       onOpenChange?.(false);
     }
-  }, [open, frame, dockSlot.owned, controlled, onOpenChange]);
+  }, [open, frame, dockSlot.owned, dockSlot.vacant, controlled, onOpenChange]);
 
   // Only the `dock` frame ever fires this — `popover`/`sheet` callers never
   // asked, and telling them "dock closed" on every mount would be a lie

@@ -1,7 +1,9 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FIELD_DRAG_MIME, fieldDragKey, type Catalog, type CatalogField, type CatalogStep } from './catalog';
+import { InsertDockSlotProvider } from './dock-slot';
 import { InsertPicker, type InsertPickerProps } from './InsertPicker';
 import { commitField, type InsertStrategy } from './insert-strategy';
 
@@ -688,6 +690,70 @@ describe('InsertPicker — frames (Phase 3)', () => {
     const listbox = within(dock).getByRole('listbox', { name: 'Insertable fields' });
     expect(listbox.className).toContain('flex-1');
     expect(listbox.className).not.toContain('max-h-[360px]');
+  });
+
+  it('stays open inside the panel’s dock slot — a vacant slot is not eviction', async () => {
+    stubViewportWidth(1600);
+    function Controlled() {
+      const [open, setOpen] = useState(false);
+      return (
+        <InsertDockSlotProvider>
+          <InsertPicker
+            flowId="flow-1"
+            catalog={CATALOG}
+            strategy={STRATEGY}
+            onInsert={vi.fn()}
+            wantsDock
+            overlayHost={document.body}
+            targetLabel="Field value 1"
+            open={open}
+            onOpenChange={setOpen}
+          />
+        </InsertDockSlotProvider>
+      );
+    }
+    render(<Controlled />);
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    expect(screen.getByRole('region', { name: 'Insert data' })).toBeInTheDocument();
+    await act(async () => {});
+    expect(screen.getByRole('region', { name: 'Insert data' })).toBeInTheDocument();
+    expect(screen.getByText('email')).toBeInTheDocument();
+  });
+
+  it('a second trigger evicts the first rather than stacking two docks', async () => {
+    stubViewportWidth(1600);
+    render(
+      <InsertDockSlotProvider>
+        <InsertPicker
+          flowId="flow-1"
+          catalog={CATALOG}
+          strategy={STRATEGY}
+          onInsert={vi.fn()}
+          wantsDock
+          overlayHost={document.body}
+          targetLabel="Field value 1"
+        />
+        <InsertPicker
+          flowId="flow-1"
+          catalog={CATALOG}
+          strategy={STRATEGY}
+          onInsert={vi.fn()}
+          wantsDock
+          overlayHost={document.body}
+          targetLabel="Field value 2"
+        />
+      </InsertDockSlotProvider>,
+    );
+    const triggers = screen.getAllByRole('button', { name: 'Insert data' });
+    fireEvent.click(triggers[0]!);
+    await act(async () => {});
+    expect(screen.getByText('Drops into')).toBeInTheDocument();
+    expect(screen.getByText('Field value 1')).toBeInTheDocument();
+    fireEvent.click(triggers[1]!);
+    await act(async () => {});
+    expect(screen.getByText('Field value 2')).toBeInTheDocument();
+    expect(screen.queryByText('Field value 1')).toBeNull();
+    expect(screen.getAllByRole('region', { name: 'Insert data' })).toHaveLength(1);
   });
 
   it('keeps the popover list capped so the footer sits under the rows, not a tall empty column', () => {

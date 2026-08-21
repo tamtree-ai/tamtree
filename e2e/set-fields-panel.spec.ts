@@ -175,14 +175,24 @@ test('@ in a field value opens Insert data, and a pick consumes the @', async ({
   await page.getByText('Fields to set').waitFor();
 
   await page.getByRole('button', { name: /Add field/i }).first().click();
+
+  const insertData = page.getByRole('button', { name: 'Insert data' }).first();
+  await insertData.click();
+  // Button and pane share the accessible name; the dock is a `region`, the
+  // chip is a `button`. Matching `[aria-label=Insert data]` caught the chip
+  // and the test passed while the pane stayed shut.
+  const dock = page.getByRole('region', { name: 'Insert data' });
+  await expect(dock).toBeVisible();
+  await page.waitForTimeout(400);
+  await expect(dock).toBeVisible();
+  await dock.getByRole('button', { name: 'Close' }).click();
+
   const value = page.getByRole('textbox', { name: /Field value 1/i });
   await value.click();
   await page.keyboard.type('@');
+  await expect(dock).toBeVisible();
 
-  const picker = page.locator('[aria-label="Insert data"]').filter({ hasText: 'Insert data' });
-  await expect(picker.first()).toBeVisible();
-
-  const insert = picker.getByTitle(/^Insert /).first();
+  const insert = dock.getByTitle(/^Insert /).first();
   if (await insert.count()) {
     await insert.click();
     await expect(value).not.toHaveText('@');

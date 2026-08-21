@@ -13,9 +13,9 @@
  *  contract is descriptive (P12.2 TR10e) and can be wrong or stale; refusing an
  *  expression on its word would make the editor's guess authoritative over the
  *  author's intent. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import { Textarea } from '../components/ui';
+import { Label, Switch, Textarea } from '../components/ui';
 import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { toText } from './controls';
@@ -69,6 +69,18 @@ interface ExpressionModeFieldProps {
   /** When `inline-end`: show mapping controls only on focus, unless the value
    *  already carries an expression or ƒx mode is on. */
   toolbarReveal?: 'always' | 'focus';
+  /** `bare` drops this control's own border, radius and focus ring, for a
+   *  caller whose surrounding card is already the box — the Key/Value row.
+   *
+   *  The Code arc found the same defect live and fixed it the same way
+   *  (`CodeEditor`'s `bordered` prop, "the editor drew a box inside a box"):
+   *  a control that always frames itself is a redundant nested frame inside
+   *  anything that frames it too, and the two borders sit a pixel apart. */
+  frame?: 'boxed' | 'bare';
+  /** What an empty value says. The pill view is a `contentEditable`, which has
+   *  no native placeholder, so an empty mapping row read as a blank grey box
+   *  with no hint that a field could be dropped into it. */
+  placeholder?: string;
   /** Scopes the picker's Recent and ★ Saved lists, which are per-flow rather
    *  than per-user (`field-prefs.ts`). Optional so the surfaces with no flow
    *  around them — the crew member inspector, an extension's config form —
@@ -100,6 +112,8 @@ export function ExpressionModeField({
   toolbarReveal = 'always',
   flowId = '',
   stepManifests,
+  frame = 'boxed',
+  placeholder,
 }: ExpressionModeFieldProps) {
   const pillRef = useRef<PillInputHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -229,7 +243,9 @@ export function ExpressionModeField({
        *  Table-like rows: value + optional inline-end icons, one line tall. */}
       <div
         className={cn(
-          'overflow-hidden rounded-btn border border-line-2 bg-surface transition-[border-color,box-shadow] focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--focus-ring)]',
+          'overflow-hidden',
+          frame === 'boxed' &&
+            'rounded-btn border border-line-2 bg-surface transition-[border-color,box-shadow] focus-within:border-focus focus-within:shadow-[0_0_0_3px_var(--focus-ring)]',
           toolbarPlacement === 'inline-end' && 'flex min-w-0 items-stretch',
         )}
         onFocus={() => {
@@ -246,11 +262,23 @@ export function ExpressionModeField({
       >
         <div
           className={cn(
-            'min-w-0 overflow-y-auto',
+            'relative min-w-0 overflow-y-auto',
             toolbarPlacement === 'inline-end' ? 'flex-1' : 'w-full',
             compact ? 'max-h-[72px] min-h-[34px]' : 'max-h-[112px] min-h-[72px]',
           )}
         >
+          {/* Not the input's own `placeholder`: the pill view is a
+              `contentEditable`, which has none. An overlay covers both modes
+              with one rule and cannot be typed over — `pointer-events-none`
+              leaves every click going to the editor underneath. */}
+          {placeholder && text === '' && (
+            <span
+              aria-hidden
+              className="pointer-events-none absolute top-2 left-2.5 font-mono text-sm text-ink-3"
+            >
+              {placeholder}
+            </span>
+          )}
           {fxMode ? (
             <Textarea
               ref={textareaRef}
@@ -362,6 +390,7 @@ function ToolbarButtons({
     };
   }, [catalog, onEditVariables]);
   const strategy = useMemo(() => expressionInsertStrategy(), []);
+  const fxSwitchId = useId();
 
   return (
     <>
@@ -372,21 +401,47 @@ function ToolbarButtons({
           hover title to explain it. Same argument, same shape as `CodePane`'s
           "As code" toggle. Icon-only rows (inline-end toolbars, one line tall)
           have no room for it and keep the glyph plus its `aria-label`. */}
-      <button
-        type="button"
-        aria-pressed={fxMode}
-        aria-label="Edit as expression"
-        title="Edit as expression"
-        onClick={onToggleFx}
-        className={cn(
-          'touch-target rounded-sm font-mono text-xs font-semibold italic',
-          iconOnly ? 'flex size-7 items-center justify-center' : 'flex items-center gap-1 px-2 py-1',
-          fxMode ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2',
-        )}
-      >
-        ƒx
-        {!iconOnly && <span className="not-italic">As expression</span>}
-      </button>
+      {iconOnly ? (
+        <button
+          type="button"
+          aria-pressed={fxMode}
+          aria-label="Edit as expression"
+          title="Edit as expression"
+          onClick={onToggleFx}
+          className={cn(
+            'touch-target flex size-7 items-center justify-center rounded-sm font-mono text-xs font-semibold italic',
+            fxMode ? 'bg-brand-soft text-brand-ink' : 'text-ink-2 hover:bg-surface-2',
+          )}
+        >
+          ƒx
+        </button>
+      ) : (
+        /* A switch, not a pressed button — this is a two-state view mode that
+           stays on until you turn it off, and the mock draws it as one. The
+           icon-only row above keeps the button: a switch needs its label to
+           mean anything, and that row is one line tall with no room for one. */
+        <span className="flex items-center gap-1.5 px-1 py-0.5">
+          <Switch
+            id={fxSwitchId}
+            checked={fxMode}
+            onCheckedChange={onToggleFx}
+            aria-label="Edit as expression"
+          />
+          {/* `Label variant="row"`, not a hand-rolled label element: the
+              words are the proposition the switch turns on, and the design
+              system has exactly one treatment for that. */}
+          <Label
+            variant="row"
+            htmlFor={fxSwitchId}
+            className={cn(
+              'cursor-pointer font-mono text-xs font-semibold',
+              fxMode ? 'text-brand-ink' : 'text-ink-2',
+            )}
+          >
+            <span className="italic">ƒx</span> As expression
+          </Label>
+        </span>
+      )}
       {/* P2c/P2d: `upstreamSteps.length > 0` used to be the whole test, and on a
           trigger it is always false — which is exactly where the two new
           sources live. The picker is worth showing when *any* source has

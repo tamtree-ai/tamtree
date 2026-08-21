@@ -213,7 +213,9 @@ describe('ParamPanel field rendering', () => {
   it('offers no expression affordances on a literal-only param', () => {
     panel([{ ...FIELDS.string, literal_only: true }]);
     expect(screen.queryByRole('button', { name: /use data from/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /edit as expression/i })).toBeNull();
+    // Role-agnostic: the control is a switch in a bottom toolbar and a button
+    // in a one-line inline-end one, and absence has to hold for both.
+    expect(screen.queryByLabelText(/edit as expression/i)).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Name' })).toBeInTheDocument();
   });
 
@@ -571,19 +573,21 @@ describe('ParamPanel field rendering', () => {
   it('ƒx toggle flips a string field between pill view and a raw textarea (P10.20)', () => {
     const { onChange } = panel([FIELDS.string], { name: '{{ $json["x"] }}' });
     // T1.6: the glyph is the visual; the accessible name says what it does.
-    const toggle = screen.getByRole('button', { name: 'Edit as expression' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    // A switch rather than a pressed button — this is a two-state view mode
+    // that stays on until it is turned off.
+    const toggle = screen.getByRole('switch', { name: 'Edit as expression' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
     // pill view first: the expression renders as a ƒx chip, not a textarea
     expect(screen.getByRole('textbox', { name: 'Name' }).tagName).not.toBe('TEXTAREA');
 
     fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
     const raw = screen.getByRole('textbox', { name: 'Name' }) as HTMLTextAreaElement;
     expect(raw.tagName).toBe('TEXTAREA');
     expect(raw.value).toBe('{{ $json["x"] }}');
 
     fireEvent.click(toggle); // back to pills
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByRole('textbox', { name: 'Name' }).tagName).not.toBe('TEXTAREA');
     // the toggle itself never edits the value
     expect(onChange).not.toHaveBeenCalled();

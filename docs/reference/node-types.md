@@ -243,7 +243,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `fields` | `json` | no | `{}` | Object of field name to value; values may use {{ }}. |
+| `fields` | `json` | no | `{}` | Each key becomes a field on every item. A value is text, or a reference to an earlier step's data. |
 | `keep_only_set` | `boolean` | no | `False` |  |
 
 ### `tamtree.set_variable`

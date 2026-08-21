@@ -81,6 +81,15 @@ export function isKvEditable(value: unknown, shape: KvShape): boolean {
   return Array.isArray(value) && value.every((entry) => entry == null || isPlainObject(entry));
 }
 
+/** How many pairs a stored value holds, for a caller that only wants the
+ *  number — a card header's count chip. Goes through the same converter the
+ *  rows do rather than counting keys itself, so the number beside a card's
+ *  title cannot disagree with the rows inside it. A value rows cannot hold
+ *  counts as none, which is what the editor shows in that case too. */
+export function kvRowCount(value: unknown, shape: KvShape): number {
+  return isKvEditable(value, shape) ? kvRowsFromValue(value, shape).length : 0;
+}
+
 export function kvRowsFromValue(value: unknown, shape: KvShape): KvRow[] {
   if (!isKvEditable(value, shape)) return [];
   if (shape === 'map') {

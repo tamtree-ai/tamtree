@@ -1,23 +1,14 @@
 /**
- * C1 — the data this step is about to receive, beside the expression that
- * reads it.
+ * C1 — what a step is about to receive, as one answer for every surface that
+ * asks.
  *
- * The single biggest authoring gap the plan names: you write
- * `{{ $node("trigger").json.email }}` with no view of what `email` actually
- * contains, or whether the upstream step emits it at all. The failure mode is
- * the `TypeError` the spec uses as its worked example, discovered at run time.
- *
- * The card is mostly a composition of things that exist — `upstream-steps.ts`
- * computes the ancestors, `getNodeOutput` fetches their items — plus two
- * behaviours it owns:
- *
- * - **Click-to-insert names its destination.** See `insert-target.tsx` for the
- *   whole of that reasoning. In short: the card is above every field, so it
- *   writes into the last one you focused, and it says which that is before you
- *   click rather than after.
- * - **The item stepper.** A step usually receives *several* items and the
- *   fields are the same on each; what differs is the values, and "is this
- *   field empty on item 3" is a question the first item cannot answer.
+ * **The card itself is no longer mounted on action steps.** The insert picker
+ * is how an author pulls an upstream field into a param; a second copy of the
+ * same payload sitting above the fields was the thing you scrolled past to
+ * reach them. Triggers keep `DataStrip`. This file still owns `flattenItem`,
+ * `sampleText`, and `useStepInput`, which DataStrip, the Code workspace, and
+ * KeyValueEditor share — two readers of "what arrives here" would otherwise
+ * disagree.
  */
 
 import { useQuery } from '@tanstack/react-query';

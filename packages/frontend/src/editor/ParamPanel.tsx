@@ -60,7 +60,6 @@ import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
 import { directReadHint } from './steppanel/direct-read';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
-import { InputCard } from './steppanel/InputCard';
 import { DataStrip } from './steppanel/DataStrip';
 import { InsertDockSlotProvider } from './insertpicker/dock-slot';
 import { InsertTargetProvider } from './steppanel/insert-target';
@@ -1633,10 +1632,10 @@ export function ParamPanel({
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
-  /* A trigger opens with its Test data instead of an Input card. The Input card
-     told a trigger "this step starts the flow — it has no input", which is
-     false the moment a test run carries a payload, and it took the slot the one
-     honest answer belongs in. */
+  /* A trigger opens with its Test data. Other steps do not get an Input card —
+     the insert picker is how you pull upstream fields into a param, and a
+     second copy of the same payload sitting above the fields was the thing
+     you had to scroll past to reach them. */
   const isTrigger = manifest.kind === 'trigger';
   /* Pulled out of the field list above and rendered as its own card below Test
      data — undefined for a trigger kind that declares no shape param at all. */
@@ -1990,13 +1989,11 @@ export function ParamPanel({
               reads. */}
           {proposedEdit && <ProposedEditCard edit={proposedEdit} />}
 
-          {/* C1 — what this step is about to receive, above the fields that read
-              it. First in the body after the banner, because the input is the
-              thing you are writing *against*. A Code step skips it: Insert is
-              the catalogue, and the workspace Input pane is the table you click
-              while writing. A third copy above the editor was a table you could
-              not insert code from without scrolling past it. */}
-          {isTrigger ? (
+          {/* The trigger's payload — what a test run starts with. Other steps
+              used to open with an Input card of the same data; the insert
+              picker is how those fields get into a param now, so the card is
+              gone everywhere except here. */}
+          {isTrigger && (
             <DataStrip
               items={pinnedData?.[instance.id]}
               schema={schemaParam(values['input_schema'])}
@@ -2021,13 +2018,6 @@ export function ParamPanel({
               onUseFields={(next) => onChange('input_schema', next)}
               runId={runId}
               runState={runState}
-            />
-          ) : isCodeNode ? null : (
-            <InputCard
-              upstreamSteps={upstreamSteps}
-              runId={runId}
-              pinnedData={pinnedData}
-              isFirstStep={upstreamSteps.length === 0}
             />
           )}
 

@@ -29,6 +29,9 @@ interface PanelOptions {
   health?: TriggerHealth;
   /** Override the manifest `name` (e.g. `tamtree.code` for the CN2 rows editor). */
   name?: string;
+  /** Override the manifest kind. Defaults to `action`; a trigger is how
+   *  DataStrip (the remaining Input-adjacent surface) is mounted. */
+  kind?: NodeManifest['kind'];
   /** P2.2: what `/api/knowledge-bases` returns for the `listKnowledgeBases`
    *  registry entry — `'error'` makes the call fail instead. */
   knowledgeBases?: { id: string; name: string }[] | 'error';
@@ -57,7 +60,7 @@ function panel(
     display_name: 'Demo Step',
     description: '',
     category: 'Core',
-    kind: 'action',
+    kind: options.kind ?? 'action',
     inputs: [],
     outputs: [],
     params,
@@ -183,6 +186,22 @@ describe('ParamPanel field rendering', () => {
       expect(container).toMatchSnapshot();
     });
   }
+
+  it('does not put an Input card on an action step', () => {
+    panel([FIELDS.string], {}, ['webhook_trigger_1']);
+    expect(screen.queryByText('Input')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'Nothing is wired into this step yet, so it receives no data. Connect a step before it.',
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the trigger Test data strip', () => {
+    panel([FIELDS.string], {}, [], { kind: 'trigger', name: 'tamtree.manual_trigger' });
+    expect(screen.getByText('Starts with — nothing yet')).toBeInTheDocument();
+    expect(screen.queryByText('Input')).not.toBeInTheDocument();
+  });
 
   it('shows the empty state when no node is selected', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

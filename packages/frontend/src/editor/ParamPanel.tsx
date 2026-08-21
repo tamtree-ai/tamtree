@@ -1959,7 +1959,7 @@ export function ParamPanel({
           the caret. Keyed on the step, so a target never outlives the fields
           that registered it. */}
       <InsertTargetProvider resetKey={instance.id}>
-      {/* One dock at a time. A Set card has a "Use data from…" per row, so
+      {/* One dock at a time. A Set card has an Insert data per row, so
           without this a second open picker stacks a second identical column on
           the first. Reset per step, like the insert target beside it. */}
       <InsertDockSlotProvider resetKey={instance.id}>

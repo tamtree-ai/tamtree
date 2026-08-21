@@ -107,12 +107,12 @@ describe('InsertPicker — header and trigger', () => {
         catalog={{ steps: [] }}
         strategy={STRATEGY}
         onInsert={vi.fn()}
-        triggerLabel="Use data from…"
-        triggerGlyph="＋"
+        triggerLabel="Pick a field"
+        triggerGlyph="↓"
         triggerVariant="bare"
       />,
     );
-    expect(screen.getByRole('button', { name: 'Use data from…' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pick a field' })).toBeInTheDocument();
   });
 });
 

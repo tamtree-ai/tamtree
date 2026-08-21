@@ -481,15 +481,11 @@ function ToolbarButtons({
           </Label>
         </span>
       )}
-      {/* P2c/P2d: `upstreamSteps.length > 0` used to be the whole test, and on a
-          trigger it is always false — which is exactly where the two new
-          sources live. The picker is worth showing when *any* source has
-          something to offer.
-
-          "Use data from…", not "Insert data": what lands here is a reference
-          resolved at run time, and the menu this replaced changed its own
-          wording for that reason after authors read the sample beside a field,
-          tapped it, and believed they had captured the value. */}
+      {/* One picker, one name: `{ } Insert data`, the Code step's chip. The
+          retired menu said "Use data from…" so a tap would not read as
+          capturing the sample; the picker docks a catalogue of fields, which
+          is the same act as inserting into code, so the wording is the same
+          too. Icon-only rows keep the glyph and put the label in aria-label. */}
       {upstreamSteps.length > 0 || variables !== undefined || payload || !iconOnly ? (
         <InsertPicker
           flowId={flowId}
@@ -499,9 +495,7 @@ function ToolbarButtons({
           onWantData={onWantContracts}
           loading={contractsLoading}
           targetLabel={targetLabel}
-          triggerLabel="Use data from…"
-          triggerGlyph="＋"
-          triggerVariant={iconOnly ? 'icon' : 'bare'}
+          triggerVariant={iconOnly ? 'icon' : 'chip'}
           wantsDock={wantsDock}
           overlayHost={overlayHost}
           onDockOpenChange={onDockOpenChange}

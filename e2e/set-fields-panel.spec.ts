@@ -52,9 +52,9 @@ test('Set Fields panel — the card and the picker', async ({ page }) => {
   }
   await page.screenshot({ path: `${SHOT}/03-named.png` });
 
-  const useData = page.getByRole('button', { name: /Use data from/i }).first();
-  if (await useData.count()) {
-    await useData.click();
+  const insertData = page.getByRole('button', { name: 'Insert data' }).first();
+  if (await insertData.count()) {
+    await insertData.click();
     await page.waitForTimeout(600);
     await page.screenshot({ path: `${SHOT}/04-picker.png` });
   }
@@ -122,7 +122,7 @@ test('a Set step fed by real upstream fields', async ({ page }) => {
   await page.waitForTimeout(9000);
   await page.screenshot({ path: `${SHOT}/10b-after-run.png` });
 
-  await page.getByRole('button', { name: /Use data from/i }).first().click();
+  await page.getByRole('button', { name: 'Insert data' }).first().click();
   await page.waitForTimeout(4000);
   await page.screenshot({ path: `${SHOT}/11-picker-real.png` });
   // Frame-agnostic: the popover is a `dialog`, the dock a `region`.
@@ -138,7 +138,7 @@ test('a Set step fed by real upstream fields', async ({ page }) => {
   await page.screenshot({ path: `${SHOT}/12-inserted.png` });
 
   // §A3's dock: at 1280px and up the picker is a column beside the inspector.
-  await page.getByRole('button', { name: /Use data from/i }).first().click();
+  await page.getByRole('button', { name: 'Insert data' }).first().click();
   await page.waitForTimeout(900);
   await page.screenshot({ path: `${SHOT}/13-dock.png` });
   console.log('FRAME', 'region:', await page.getByRole('region', { name: 'Insert data' }).count(),
@@ -148,7 +148,7 @@ test('a Set step fed by real upstream fields', async ({ page }) => {
   // stacking a second identical column in the same place.
   await page.getByRole('button', { name: /Add field/i }).first().click();
   await page.waitForTimeout(400);
-  await page.getByRole('button', { name: /Use data from/i }).nth(1).click();
+  await page.getByRole('button', { name: 'Insert data' }).nth(1).click();
   await page.waitForTimeout(700);
   const docks = await page.getByRole('region', { name: 'Insert data' }).count();
   console.log('DOCKS', docks);

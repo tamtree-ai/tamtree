@@ -118,14 +118,8 @@ export interface InsertPickerProps {
    *  click leaves focus on the picker row, and an indirect insert re-renders
    *  Inputs — both would otherwise steal the caret the author is typing at. */
   onReturnFocus?: () => void;
-  /** The trigger's own wording and shape. Defaults are the Code step's
-   *  `{ } Insert data` chip.
-   *
-   *  An expression field says **"Use data from…"**, and that is not a synonym:
-   *  what lands there is a *reference*, resolved at run time, and the menu this
-   *  replaced changed its own label to say so after authors read the sample
-   *  beside a field, tapped it, and believed they had captured the value. The
-   *  wording travels with the caller because the truth does.
+  /** The trigger's own wording and shape. Defaults are the product's one
+   *  `{ } Insert data` chip — Code and every expression field share them.
    *
    *  `bare` drops the border for a toolbar that already draws its own box;
    *  `icon` keeps the glyph alone for a one-line row, with the label in

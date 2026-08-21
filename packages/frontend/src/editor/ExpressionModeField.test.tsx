@@ -104,7 +104,7 @@ describe('ExpressionModeField', () => {
     const box = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
     box.focus();
     box.setSelectionRange(1, 1); // caret between A and B
-    fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
     // The picker's row is an `option` holding two buttons — insert, and the
     // star. Reach the insert one by its title rather than by a name substring
     // both of them match.

@@ -1237,8 +1237,8 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
                 <button
                   aria-expanded="false"
                   aria-haspopup="dialog"
-                  aria-label="Use data from…"
-                  class="touch-target inline-flex items-center gap-1 rounded-sm text-xs font-semibold px-2 py-1 text-brand-ink hover:bg-brand-soft/60"
+                  aria-label="Insert data"
+                  class="touch-target inline-flex items-center gap-1 rounded-sm text-xs font-semibold border px-1.5 py-0.5 border-line-2 text-brand-ink hover:bg-brand-soft/60"
                   data-state="closed"
                   title="Tap, drag, or press ⏎ to drop a field into this value"
                   type="button"
@@ -1246,9 +1246,9 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
                   <span
                     aria-hidden="true"
                   >
-                    ＋
+                    { }
                   </span>
-                  Use data from…
+                  Insert data
                 </button>
               </div>
             </div>

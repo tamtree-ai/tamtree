@@ -55,7 +55,7 @@ describe('KeyValueEditor rows (T3.13)', () => {
 
   it('gives every row the data picker a string param gets — the whole point', () => {
     setup({ email: '' });
-    expect(screen.getByRole('button', { name: /use data from/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
   });
 
   it('adds a row and writes the name into the param value', () => {

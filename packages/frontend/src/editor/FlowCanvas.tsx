@@ -126,6 +126,16 @@ import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
+import {
+  frameMembership,
+  inheritMembership,
+  offsetOf,
+  reflowOffsets as computeReflowOffsets,
+  toDisplay,
+  toStored,
+  type Point as ReflowPoint,
+  type ReflowMembership,
+} from './subflow-reflow';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
   crewMemberGraph,
@@ -3023,6 +3033,12 @@ function FlowCanvasInner({
         (anchor.data.manifest?.outputs ?? []).some((port) => port.name === 'main') &&
         manifest.inputs.some((port) => port.name === 'main');
       const instance = newNodeInstance(manifest, position, new Set(nodes.map((node) => node.id)));
+      /* Laid out beside the anchor in *stored* space, so it has to be pushed
+         aside by whatever pushes the anchor aside — otherwise a `+` pressed
+         while a frame is open puts the new step beside where the anchor is
+         kept rather than beside where it is seen, which on a wide frame means
+         inside the frame. */
+      inheritMembership(frameMembers.current, anchor.id, instance.id);
       setNodes((current) => [
         ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
         {
@@ -3425,6 +3441,18 @@ function FlowCanvasInner({
   );
 
 
+  /* The expand-time reflow's two halves (`subflow-reflow.ts`), both refs for the
+     same reason `frameOrigins` is one: they are inputs to a derivation, never
+     something the UI reads directly, and making either state would re-render the
+     canvas on the very render that filled it in.
+
+     `frameMembers` is which nodes each open frame pushes aside, pinned when the
+     frame expands. `reflowOffsets` is the shift that falls out of it, republished
+     every render so the change handler below can invert it without taking the
+     offsets as a dependency — it must not be rebuilt on every frame of a drag. */
+  const frameMembers = useRef(new Map<string, ReflowMembership>());
+  const reflowOffsets = useRef<ReadonlyMap<string, ReflowPoint>>(new Map());
+
   /* Divert React Flow node changes: real-node changes flow to `useNodesState`,
      while a synthetic member node's measured dimensions are captured into the
      side map (member-dims.ts) and every other synthetic change is dropped (the
@@ -3539,7 +3567,24 @@ function FlowCanvasInner({
           return next;
         });
       }
-      if (realChanges.length > 0) onNodesChange(realChanges);
+      /* Undo the reflow before anything is stored. React Flow reports the
+         position it drew — stored + offset — and writing that back would move
+         the node for real, invisibly, only showing up as a jump once the frame
+         collapsed. The exact inverse of what `displayNodes` applied, which is
+         why both live in `subflow-reflow.ts` side by side. */
+      if (realChanges.length > 0) {
+        const offsets = reflowOffsets.current;
+        onNodesChange(
+          offsets.size === 0
+            ? realChanges
+            : realChanges.map((change) => {
+                if (change.type !== 'position' || !change.position) return change;
+                const offset = offsetOf(offsets, change.id);
+                if (offset.x === 0 && offset.y === 0) return change;
+                return { ...change, position: toStored(change.position, offset) };
+              }),
+        );
+      }
     },
     [onNodesChange],
   );
@@ -3817,6 +3862,39 @@ function FlowCanvasInner({
   }, [expandedChildren, childFlows, childDraft, docRegistry, manifests, ancestors]);
 
   /**
+   * The display-only shift each of the parent's nodes carries so that an open
+   * frame has room to be open (`subflow-reflow.ts`).
+   *
+   * Membership is captured here, set-if-absent, exactly as `subflowGraph`
+   * captures each frame's origin and for the same reason — this is the render on
+   * which the frame first exists, so `nodes` still holds the layout as it was
+   * before anything made way. Entries for frames that have closed are pruned in
+   * the same pass, which is what makes re-expanding measure afresh.
+   *
+   * Depends on `nodes`, so it re-runs on every frame of a drag. That is the
+   * point: the *amount* is read off the frame's live size, so adding a step
+   * inside a child widens the frame and its neighbours move in the same frame.
+   * Only the membership is frozen.
+   */
+  const nodeOffsets = useMemo(() => {
+    const members = frameMembers.current;
+    for (const stepId of members.keys()) {
+      if (subflowGraph.frames.get(stepId)?.kind !== 'expanded') members.delete(stepId);
+    }
+    const extents = new Map<string, { width: number; height: number }>();
+    for (const [stepId, frame] of subflowGraph.frames) {
+      if (frame.kind !== 'expanded') continue;
+      extents.set(stepId, { width: frame.width, height: frame.height });
+      if (!members.has(stepId)) members.set(stepId, frameMembership(stepId, nodes));
+    }
+    const offsets = computeReflowOffsets(extents, members);
+    /* Republished for `handleNodesChange`, which inverts it and cannot depend on
+       it — see the ref's own comment. */
+    reflowOffsets.current = offsets;
+    return offsets;
+  }, [subflowGraph, nodes]);
+
+  /**
    * The open frame a flow-coordinate point falls inside, or null for the
    * parent's own ground.
    *
@@ -3831,18 +3909,23 @@ function FlowCanvasInner({
         if (frame.kind !== 'expanded') continue;
         const node = nodes.find((candidate) => candidate.id === stepId);
         if (!node) continue;
+        /* Where the frame is *drawn*, which is where the pointer was: a frame
+           to the right of another open frame is itself reflowed, and hit-testing
+           its stored position would put its box a few hundred pixels left of the
+           thing the user aimed at. */
+        const origin = toDisplay(node.position, offsetOf(nodeOffsets, stepId));
         if (
-          point.x >= node.position.x &&
-          point.x <= node.position.x + frame.width &&
-          point.y >= node.position.y &&
-          point.y <= node.position.y + frame.height
+          point.x >= origin.x &&
+          point.x <= origin.x + frame.width &&
+          point.y >= origin.y &&
+          point.y <= origin.y + frame.height
         ) {
           return stepId;
         }
       }
       return null;
     },
-    [subflowGraph, nodes],
+    [subflowGraph, nodes, nodeOffsets],
   );
 
   /** Add a step to the child `stepId`'s frame, at a point in flow coordinates,
@@ -3858,9 +3941,13 @@ function FlowCanvasInner({
       const node = nodes.find((candidate) => candidate.id === stepId);
       if (!held || !node) return;
       /* Flow coordinates → the frame's own space → the child's stored space.
-         Two subtractions rather than one because the frame's position is the
-         parent's business and the origin is the child's. */
-      const relative = { x: point.x - node.position.x, y: point.y - node.position.y };
+         Three subtractions rather than one: the reflow's offset and the frame's
+         position are both the parent's business, the origin is the child's.
+         `point` is where the frame is *drawn*, because both callers work from
+         what is on screen — a pointer for the drop, a projected node's own box
+         for the `+`. */
+      const frameOrigin = toDisplay(node.position, offsetOf(nodeOffsets, stepId));
+      const relative = { x: point.x - frameOrigin.x, y: point.y - frameOrigin.y };
       const position = childPositionFor(relative, held.origin);
       editChildDoc(stepId, (child) => {
         const { definition, instance } = addStepToChild(child, manifest, position);
@@ -3881,7 +3968,7 @@ function FlowCanvasInner({
         });
       });
     },
-    [nodes, manifests, editChildDoc],
+    [nodes, nodeOffsets, manifests, editChildDoc],
   );
 
   /* The three ways a step is added. All three now have to answer *which
@@ -3936,10 +4023,18 @@ function FlowCanvasInner({
           addStepInFrame(
             projected.stepId,
             manifest,
-            {
-              x: frameNode.position.x + node.position.x + NODE_SLOT_W,
-              y: frameNode.position.y + node.position.y,
-            },
+            /* The frame where it is drawn, plus the child step's frame-relative
+               box — `addStepInFrame` takes a point on screen and undoes both. */
+            (() => {
+              const origin = toDisplay(
+                frameNode.position,
+                offsetOf(nodeOffsets, projected.stepId),
+              );
+              return {
+                x: origin.x + node.position.x + NODE_SLOT_W,
+                y: origin.y + node.position.y,
+              };
+            })(),
             projected.childNodeId,
           );
         }
@@ -3950,7 +4045,7 @@ function FlowCanvasInner({
       if (anchor) appendAfter(anchor, manifest);
       setAddAfterId(null);
     },
-    [appendAfter, composerBusy, nodes],
+    [appendAfter, composerBusy, nodes, nodeOffsets, subflowGraph, addStepInFrame],
   );
 
   const onDrop = useCallback(
@@ -4044,7 +4139,11 @@ function FlowCanvasInner({
     const box = el.getBoundingClientRect();
     void setViewport(
       getViewportForBounds(
-        { x: step.position.x, y: step.position.y, width: frame.width, height: frame.height },
+        /* The frame's drawn box. On the render this effect runs, `nodeOffsets`
+           has already captured the step's own offset — a second open frame to
+           its left shifts this one, and fitting the stored box would leave the
+           viewport short by that much. */
+        { ...toDisplay(step.position, offsetOf(nodeOffsets, stepId)), width: frame.width, height: frame.height },
         box.width,
         box.height,
         minZoom,
@@ -4053,7 +4152,7 @@ function FlowCanvasInner({
       ),
       { duration: 200 },
     );
-  }, [subflowGraph, nodes, setViewport, minZoom]);
+  }, [subflowGraph, nodes, nodeOffsets, setViewport, minZoom]);
 
   /* Task 2.2: the crew-member projection, derived from the live crew-lead node
      (empty for pipelines / lead-less crews). These synthetic nodes are merged
@@ -4069,7 +4168,18 @@ function FlowCanvasInner({
        attached to the node and not to the tile. Real nodes stay first in the
        array, which is also React Flow's parent-before-child requirement for
        the projected children appended after them. */
-    const withFrames = nodes.map((node): DisplayNode => {
+    const withFrames = nodes.map((rawNode): DisplayNode => {
+            /* The reflow, and the only place it is applied to a parent's node:
+               everything downstream — the frame swap, the proposal marks, the
+               projected children that hang off `parentId` — reads the shifted
+               position from here. Children need no shift of their own; their
+               positions are relative to the frame they sit in, so they travel
+               with it (`projectSubflow`). */
+            const offset = offsetOf(nodeOffsets, rawNode.id);
+            const node: CanvasNode =
+              offset.x === 0 && offset.y === 0
+                ? rawNode
+                : { ...rawNode, position: toDisplay(rawNode.position, offset) };
             const expandable =
               isChildFlowStep(node.data.instance.type) &&
               Boolean(childFlowId(node.data.instance.type, node.data.instance.params));
@@ -4192,6 +4302,7 @@ function FlowCanvasInner({
     ];
   }, [
     nodes,
+    nodeOffsets,
     memberGraph,
     selectedId,
     selectedIds,
@@ -4714,6 +4825,9 @@ function FlowCanvasInner({
         settings: { ...source.data.instance.settings },
         credentials: { ...source.data.instance.credentials },
       };
+      /* The copy sits beside the original in stored space, so it moves with the
+         original when a frame is open. Same reason as `appendAfter`. */
+      inheritMembership(frameMembers.current, source.id, instance.id);
       return [
         ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
         {
@@ -5027,6 +5141,9 @@ function FlowCanvasInner({
       { x: head.position.x, y: head.position.y },
       new Set(nodes.map((node) => node.id)),
     );
+    /* The loop stands exactly where the chain's head stood, so it takes the
+       head's place in any open frame's reflow too. */
+    inheritMembership(frameMembers.current, head.id, loop.id);
     const next = replaceChainWithLoop(nodes, edges, extraction.chain, loop, loopManifest);
     setNodes(next.nodes);
     setEdges(next.edges);

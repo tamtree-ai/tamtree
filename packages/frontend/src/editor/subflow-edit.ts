@@ -30,13 +30,15 @@
 
 import { applyNodeChanges, type Node, type NodeChange } from '@xyflow/react';
 
+import { edgeId, newNodeInstance } from './convert';
+
 import {
   childPositionFor,
   FRAME_HEADER,
   FRAME_PADDING,
   type FrameOrigin,
 } from './subflow-projection';
-import type { FlowDefinition, NodeInstance } from './types';
+import type { FlowDefinition, NodeInstance, NodeManifest } from './types';
 
 /** The minimum React Flow needs to reduce a change: an id and a position. The
  *  child's real node data never comes along, because nothing in the reducer
@@ -112,5 +114,113 @@ export function applyChildChanges(
       (connection) => remaining.has(connection.from_node) && remaining.has(connection.to_node),
     ),
     nodes_in_order: (child.nodes_in_order ?? []).filter((id) => remaining.has(id)),
+  };
+}
+
+/** The port a React Flow handle id names — `out-main` / `in-failed` → `main` /
+ *  `failed`. Mirrors `handleName` in `FlowCanvas`; a child's connections are
+ *  stored in exactly the same shape as the parent's. */
+function portName(handle: string | null | undefined, prefix: 'out-' | 'in-'): string {
+  if (!handle) return 'main';
+  return handle.startsWith(prefix) ? handle.slice(prefix.length) : handle;
+}
+
+/** A connection the canvas drew, in the child's own terms. */
+export interface ChildConnection {
+  readonly fromNode: string;
+  readonly fromHandle: string | null | undefined;
+  readonly toNode: string;
+  readonly toHandle: string | null | undefined;
+}
+
+function asConnection(connection: ChildConnection) {
+  return {
+    from_node: connection.fromNode,
+    from_port: portName(connection.fromHandle, 'out-'),
+    to_node: connection.toNode,
+    to_port: portName(connection.toHandle, 'in-'),
+  };
+}
+
+/**
+ * Add a connection to a child's definition.
+ *
+ * Idempotent: drawing an edge that already exists returns the same definition,
+ * so a duplicated gesture cannot put two identical rows in `connections` — the
+ * canvas would draw one edge over the other and the flow would run the step
+ * twice.
+ */
+export function connectInChild(child: FlowDefinition, connection: ChildConnection): FlowDefinition {
+  const row = asConnection(connection);
+  const existing = child.connections ?? [];
+  if (
+    existing.some(
+      (candidate) =>
+        candidate.from_node === row.from_node &&
+        candidate.from_port === row.from_port &&
+        candidate.to_node === row.to_node &&
+        candidate.to_port === row.to_port,
+    )
+  ) {
+    return child;
+  }
+  return { ...child, connections: [...existing, row] };
+}
+
+/** Re-aim an existing connection. The old row is identified by the id the
+ *  projection minted it under (`edgeId`), which is how the canvas names it. */
+export function reconnectInChild(
+  child: FlowDefinition,
+  oldChildEdgeId: string,
+  connection: ChildConnection,
+): FlowDefinition {
+  const existing = child.connections ?? [];
+  if (!existing.some((candidate) => edgeId(candidate) === oldChildEdgeId)) return child;
+  const row = asConnection(connection);
+  const moved = edgeId(row);
+  const kept = existing.filter(
+    (candidate) =>
+      /* Whatever already sits on the id the moved edge is about to take goes
+         first — the same rule `edge-reconnect.ts` applies to the parent, and the
+         `=== oldChildEdgeId` case is dropping an endpoint back where it came
+         from, which must leave the edge alone rather than delete it. */
+      edgeId(candidate) !== moved || edgeId(candidate) === oldChildEdgeId,
+  );
+  return {
+    ...child,
+    connections: kept.map((candidate) => (edgeId(candidate) === oldChildEdgeId ? row : candidate)),
+  };
+}
+
+/** Remove connections by the ids the projection minted them under. */
+export function deleteEdgesInChild(
+  child: FlowDefinition,
+  childEdgeIds: readonly string[],
+): FlowDefinition {
+  const doomed = new Set(childEdgeIds);
+  const existing = child.connections ?? [];
+  const kept = existing.filter((candidate) => !doomed.has(edgeId(candidate)));
+  return kept.length === existing.length ? child : { ...child, connections: kept };
+}
+
+/** Add a step to a child, at a position already converted to the child's own
+ *  coordinates. Ids are minted against the **child's** existing ids: they only
+ *  have to be unique within that document, because `sub:{stepId}:` namespaces
+ *  them on the canvas. Minting against the parent's would put parent-derived
+ *  ids into somebody else's stored flow. */
+export function addStepToChild(
+  child: FlowDefinition,
+  manifest: NodeManifest,
+  position: [number, number],
+): { definition: FlowDefinition; instance: NodeInstance } {
+  const existing = new Set((child.nodes ?? []).map((instance) => instance.id));
+  const instance = newNodeInstance(manifest, { x: position[0], y: position[1] }, existing);
+  return {
+    definition: {
+      ...child,
+      nodes: [...(child.nodes ?? []), instance],
+      nodes_in_order: [...(child.nodes_in_order ?? []), instance.id],
+    },
+    instance,
   };
 }

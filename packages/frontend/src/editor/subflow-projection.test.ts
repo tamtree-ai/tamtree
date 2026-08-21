@@ -5,6 +5,8 @@ import { isProjectedId } from './projection-ids';
 import {
   childPositionFor,
   frameOriginFor,
+  parseSubflowEdgeId,
+  subflowEdgeId,
   isSubflowProjectionId,
   parseSubflowNodeId,
   projectSubflow,
@@ -81,23 +83,30 @@ describe('projectSubflow geometry (T2.7)', () => {
     expect(result.nodes[0].initialHeight).toBe(60);
   });
 
-  it('makes a child’s steps selectable and movable, but not yet structural', () => {
+  it('makes a child’s steps fully editable in place', () => {
     /* D1 reverses the phase-2 rule this test used to encode ("editing always
-       drills in", everything inside read-only). Selection and movement land in
-       phase 5 because they fail visibly; connection and deletion wait for phase
-       6 because they fail quietly. Rewritten rather than deleted — a test that
-       asserts a decision nobody holds any more is worse than no test, and one
-       that is simply removed leaves the new decision unchecked. */
-    const result = project(child([node('a', 0, 0)]));
+       drills in", everything inside read-only). Rewritten rather than deleted —
+       a test asserting a decision nobody holds is worse than no test, and one
+       simply removed leaves the new decision unchecked. */
+    const result = project(child([node('a', 0, 0), node('b', 240, 0)], [
+      { from_node: 'a', from_port: 'main', to_node: 'b', to_port: 'main' },
+    ]));
     if (result.kind !== 'expanded') return;
     const [a] = result.nodes;
     expect(a.draggable).toBe(true);
     expect(a.selectable).toBe(true);
-    expect(a.connectable).toBe(false);
-    expect(a.deletable).toBe(false);
+    expect(a.connectable).toBe(true);
+    expect(a.deletable).toBe(true);
     // A step cannot leave its frame: that would be a move between documents,
-    // and there is no such gesture.
+    // and there is no such gesture. What crosses is refused by D3, not by this.
     expect(a.extent).toBe('parent');
+
+    // The child's own wiring is editable too — it was drawn read-only on the
+    // same rule this subproject reverses.
+    const [edge] = result.edges;
+    expect(edge.selectable).toBe(true);
+    expect(edge.deletable).toBe(true);
+    expect(edge.reconnectable).toBe(true);
   });
 
   it('prefixes edges and rewires them to the projected ids', () => {
@@ -286,5 +295,32 @@ describe('the pinned frame origin', () => {
     // Including a node dragged above and left of the origin, where the
     // frame-relative position goes negative.
     expect(childPositionFor({ x: 0, y: 0 }, origin)).toEqual([100 - 24, 100 - FRAME_HEADER]);
+  });
+});
+
+describe('projected edge ids round-trip', () => {
+  it('parses back to the step and the child’s own edge id', () => {
+    /* A child edge id is `{from}.{port}->{to}.{port}`, built from node ids that
+       cannot contain a colon — which is what makes splitting on the first one
+       after the prefix safe, exactly as it is for node ids. */
+    const id = subflowEdgeId('each_ticket', 'fetch.main->shape.main');
+    expect(parseSubflowEdgeId(id)).toEqual({
+      stepId: 'each_ticket',
+      childEdgeId: 'fetch.main->shape.main',
+    });
+  });
+
+  it('refuses anything that is not one', () => {
+    expect(parseSubflowEdgeId('fetch.main->shape.main')).toBeNull();
+    expect(parseSubflowEdgeId('sub:each:fetch')).toBeNull();
+    expect(parseSubflowEdgeId('subedge:')).toBeNull();
+    expect(parseSubflowEdgeId('subedge::x')).toBeNull();
+  });
+
+  it('is stripped from a saved definition like every other projection (IC1)', () => {
+    // Re-asserted here because phase 6 is the one that mints projected ids at
+    // *runtime* — the highest-risk moment for the strip.
+    expect(isProjectedId(subflowEdgeId('each', 'a.main->b.main'))).toBe(true);
+    expect(isProjectedId(subflowNodeId('each', 'a'))).toBe(true);
   });
 });

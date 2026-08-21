@@ -93,6 +93,20 @@ export function subflowEdgeId(stepId: string, childEdgeId: string): string {
   return `subedge:${stepId}:${childEdgeId}`;
 }
 
+/** The inverse of `subflowEdgeId`. Split on the first `:` after the prefix, the
+ *  same rule `parseSubflowNodeId` uses and safe for the same reason: a step id
+ *  is minted `{base}_{n}` and cannot contain a colon, while a child edge id
+ *  (`{from}.{port}->{to}.{port}`) is built from node ids that cannot either. */
+export function parseSubflowEdgeId(
+  id: string,
+): { stepId: string; childEdgeId: string } | null {
+  if (!id.startsWith('subedge:')) return null;
+  const rest = id.slice('subedge:'.length);
+  const split = rest.indexOf(':');
+  if (split <= 0) return null;
+  return { stepId: rest.slice(0, split), childEdgeId: rest.slice(split + 1) };
+}
+
 /** True for anything this module projects. Defined in `projection-ids`
  *  alongside every other prefix `graphToFlow` strips, and wired into the same
  *  two places as its member counterpart: the strip, and `member-dims`'s
@@ -246,12 +260,13 @@ export function projectSubflow({
          Leaving would mean moving between documents, and there is no such
          gesture — D3 refuses even an *edge* across that boundary.
 
-       Structural editing stays off until phase 6, deliberately: selection and
-       movement fail visibly, connection and deletion semantics fail quietly. */
+       Phase 6 completes it: a child's steps connect, delete and accept new
+       neighbours here too. What still cannot cross the frame is a *connection*
+       to another document — D3 refuses that, and `isValidConnection` is where. */
     draggable: true,
     selectable: true,
-    connectable: false,
-    deletable: false,
+    connectable: true,
+    deletable: true,
     /* CP-CC2: React Flow v12 hides a node until it has dimensions, and cannot
        retain *measured* dimensions across renders for re-projected objects
        (fresh references every render). Without these the whole frame would be
@@ -277,12 +292,15 @@ export function projectSubflow({
     sourceHandle: `out-${connection.from_port ?? 'main'}`,
     targetHandle: `in-${connection.to_port ?? 'main'}`,
     type: 'data',
-    selectable: false,
-    deletable: false,
-    focusable: false,
-    // The child flow's own wiring, drawn read-only inside the frame. Editing it
-    // belongs in the child, which is what the drill-in is for.
-    reconnectable: false,
+    /* The child's own wiring, and editable here like everything else inside the
+       frame (D1). It used to be drawn read-only, on the rule that editing a
+       child meant drilling into it — the rule this subproject reverses. A
+       reconnect is still bounded by `isValidConnection`, so an edge cannot be
+       re-aimed *out* of its own document any more than one can be drawn there. */
+    selectable: true,
+    deletable: true,
+    focusable: true,
+    reconnectable: true,
   }));
 
   return {

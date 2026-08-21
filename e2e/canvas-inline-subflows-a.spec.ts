@@ -33,7 +33,7 @@ const CHILD_STEPS = 40;
  *  entirely correct. */
 const CHILD_VARIABLE = 'ticket_id';
 
-function childDefinition() {
+function childDefinition(steps: number = CHILD_STEPS) {
   const nodes = [
     {
       id: 'start',
@@ -42,7 +42,7 @@ function childDefinition() {
       params: {},
       position: [0, 0],
     },
-    ...Array.from({ length: CHILD_STEPS - 1 }, (_, i) => ({
+    ...Array.from({ length: steps - 1 }, (_, i) => ({
       id: `shape_${i + 1}`,
       /* One Code step, because its variables picker is where a flow's variables
          are *visible* — which is what makes the silent-failure case checkable in
@@ -93,7 +93,13 @@ function parentDefinition(childId: string) {
    nothing to do with them. Cleaning up is part of writing one. */
 const created: string[] = [];
 
-async function openFixture(page: Page): Promise<void> {
+/**
+ * `steps` is the child's size. The default is the 40 the cap test needs; the
+ * structural tests pass a small number instead, because at the zoom auto-fit
+ * lands a 40-step child on, a port handle paints at about five pixels and a
+ * connect drag is aiming at something the user could not hit either.
+ */
+async function openFixture(page: Page, steps: number = CHILD_STEPS): Promise<void> {
   await page.goto('/login');
   await page.fill('#email', EMAIL);
   await page.fill('#password', PASSWORD);
@@ -103,7 +109,7 @@ async function openFixture(page: Page): Promise<void> {
   const stamp = Date.now();
   const child = await page.request.post('/api/flows', {
     headers: STUDIO,
-    data: { name: `Enrich (inline subflow e2e ${stamp})`, definition: childDefinition() },
+    data: { name: `Enrich (inline subflow e2e ${stamp})`, definition: childDefinition(steps) },
   });
   expect(child.status(), await child.text()).toBe(201);
   const childId = (await child.json()).id as string;
@@ -120,6 +126,14 @@ async function openFixture(page: Page): Promise<void> {
 
   await page.goto(`/flows/${parentId}/edit`);
   await expect(page.locator('.react-flow__node')).toHaveCount(4);
+}
+
+/** Frame everything, so a gesture is aimed at something on screen. Selecting a
+ *  step opens the panel and re-frames the canvas, which can push the rest of a
+ *  wide frame out of the viewport. */
+async function fitAll(page: Page) {
+  await page.getByRole('button', { name: 'Fit' }).click();
+  await page.waitForTimeout(350);
 }
 
 /** The tile for a step. By React Flow's own `data-id` rather than by the name
@@ -432,5 +446,123 @@ test.describe('editing a child in place', () => {
     const move = page.getByRole('button', { name: /Move into a loop/i });
     await expect(move).toBeDisabled();
     await expect(move).toHaveAttribute('title', /spans two workflows/i);
+  });
+});
+
+/**
+ * Phase 6 — connecting, deleting and adding inside a frame, and D3's refusals.
+ *
+ * Step 7 of the subproject's verification script, plus the structural half of
+ * step 6. Everything here writes to a document that is *not* the one on the
+ * canvas, which is exactly why it is checked in a browser: a unit test can say
+ * the reducer produced the right definition, only the real thing can say the
+ * gesture reached it.
+ */
+test.describe('structural editing inside a frame', () => {
+  test.beforeEach(async ({ page }) => {
+    await openFixture(page, 5);
+    await tile(page, 'each_ticket').getByTestId('subflow-expand').click();
+    await expect(page.getByTestId('subflow-group')).toBeVisible();
+    await fitAll(page);
+  });
+
+  test.afterEach(async ({ page }) => {
+    for (const id of created.splice(0).reverse()) {
+      await page.request.delete(`/api/flows/${id}`, { headers: STUDIO });
+    }
+  });
+
+  const childStep = (page: Page, id: string) =>
+    page.locator(`.react-flow__node[data-id="sub:each_ticket:${id}"]`);
+  const childEdges = (page: Page) =>
+    page.locator('.react-flow__edge[data-id^="subedge:each_ticket:"]');
+  /** A node's source / target port. By role rather than by side: a step with an
+   *  error output has two right-hand handles, and `.first()` on a side class
+   *  can pick the wrong one. */
+  const sourcePort = (node: ReturnType<typeof childStep>) =>
+    node.locator('.react-flow__handle.source').first();
+  const targetPort = (node: ReturnType<typeof childStep>) =>
+    node.locator('.react-flow__handle.target').first();
+
+  /** Drag a connection between two ports. */
+  async function connect(page: Page, from: ReturnType<typeof sourcePort>, to: ReturnType<typeof sourcePort>) {
+    const a = (await from.boundingBox())!;
+    const b = (await to.boundingBox())!;
+    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+    await page.mouse.up();
+  }
+
+  test('connects two of a child’s steps', async ({ page }) => {
+    const before = await childEdges(page).count();
+    // `shape_3` and `shape_4` are unwired in the fixture — only the first three
+    // steps are chained.
+    await connect(page, sourcePort(childStep(page, 'shape_3')), targetPort(childStep(page, 'shape_4')));
+    await expect.poll(() => childEdges(page).count()).toBe(before + 1);
+  });
+
+  test('deletes a child step, taking its wiring with it', async ({ page }) => {
+    const stepsBefore = await page.locator('.react-flow__node[data-id^="sub:each_ticket:"]').count();
+    const edgesBefore = await childEdges(page).count();
+    await childStep(page, 'shape_1').click();
+    await page.keyboard.press('Backspace');
+    await expect
+      .poll(() => page.locator('.react-flow__node[data-id^="sub:each_ticket:"]').count())
+      .toBe(stepsBefore - 1);
+    // `shape_1` sat between `start` and `shape_2`, so both its edges go.
+    await expect.poll(() => childEdges(page).count()).toBe(edgesBefore - 2);
+  });
+
+  test('refuses a connection that would cross workflows, and says how to cross', async ({ page }) => {
+    /* D3. React Flow gives no rejected-connection callback, so the reason rides
+       on connect-end — and it has to teach the model, because a bare refusal
+       leaves the author with no next move. */
+    const before = await childEdges(page).count();
+    await connect(
+      page,
+      tile(page, 'greet').locator('.react-flow__handle.source').first(),
+      targetPort(childStep(page, 'shape_4')),
+    );
+
+    await expect(page.getByText(/connect through the sub-workflow step/i)).toBeVisible();
+    expect(await childEdges(page).count()).toBe(before);
+  });
+
+  test('refuses a delete spanning two workflows', async ({ page }) => {
+    // A delete that silently applied to half a selection would be worse than
+    // one that does nothing.
+    const stepsBefore = await page.locator('.react-flow__node').count();
+    await tile(page, 'greet').click();
+    /* Selecting opens the panel, which both re-frames the canvas and covers its
+       right-hand side. Closing the panel is *not* deselecting (T1.1) — the step
+       stays lit — so the selection survives and the second step is reachable. */
+    await page.getByRole('button', { name: 'Close the step panel' }).click();
+    await fitAll(page);
+    await childStep(page, 'shape_4').click({ modifiers: ['Meta'] });
+    await page.keyboard.press('Backspace');
+    await expect(page.getByText(/spans two workflows/i)).toBeVisible();
+    expect(await page.locator('.react-flow__node').count()).toBe(stepsBefore);
+  });
+
+  test('adds a new step into the child when a child step is selected', async ({ page }) => {
+    /* "Add a step" anchors on the selection's *document*: with a child's step
+       selected it means add it to that child, beside what you are looking at.
+       (The palette-drag route is crew-only on this canvas — a pipeline adds
+       through this dialog since T4.3 deleted the node rail.) */
+    const before = await page.locator('.react-flow__node[data-id^="sub:each_ticket:"]').count();
+    await childStep(page, 'shape_4').click();
+    await page.getByRole('button', { name: 'Add step' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add a step' });
+    const card = dialog
+      .getByRole('button', { name: /^Set Fields/ })
+      .filter({ hasNot: page.locator('nav') })
+      .first();
+    await card.click();
+    await expect
+      .poll(() => page.locator('.react-flow__node[data-id^="sub:each_ticket:"]').count())
+      .toBe(before + 1);
+    // And nothing landed in the parent.
+    expect(await tile(page, 'greet').count()).toBe(1);
   });
 });

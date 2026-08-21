@@ -683,7 +683,7 @@ describe('EditorSidePanel', () => {
     });
   });
 
-  it('re-clicking the step already selected reopens the panel (the lit tile)', () => {
+  it('asking for the panel again on the step already selected reopens it', () => {
     stubChatApi();
     const node = agentNode();
     const { rerender } = renderPanel({
@@ -695,8 +695,9 @@ describe('EditorSidePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
     expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
 
-    // Clicking the same tile changes no other prop — the canvas bumps this
-    // counter, and without it the lit tile would be a dead control.
+    // Double-clicking (or the pencil, or ⌘K) on the step already selected
+    // changes no other prop — the canvas bumps this counter, and without it
+    // those controls would be dead on the step you are already on.
     rerender(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter>
@@ -719,6 +720,48 @@ describe('EditorSidePanel', () => {
     );
 
     expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
+  });
+
+  it('a new selection on its own leaves a closed panel closed', () => {
+    /* The defect this fixes: the panel opened on *any* selection change, so a
+       single click anywhere on the canvas — picking a step out to read it,
+       ⌘-clicking a second tile, starting a marquee — threw the drawer back over
+       the workflow the user had just closed it to see. Only `reopenSignal`
+       opens the panel now, and a selection does not bump it. */
+    stubChatApi();
+    const node = agentNode();
+    const { rerender } = renderPanel({
+      showCrewChat: false,
+      selected: node,
+      selectedId: 'agent_1',
+      reopenSignal: 0,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+
+    const other: CanvasNode = { ...node, id: 'agent_2', data: { ...node.data } };
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={false}
+              flowId="flow-1"
+              selected={other}
+              selectedId="agent_2"
+              reopenSignal={0}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
   });
 
   it('holds param edits while a composer turn is in flight', () => {

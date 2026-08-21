@@ -1049,15 +1049,15 @@ export function EditorSidePanel({
   // are configuring, and losing the selection would take the readthrough strip
   // and "Move into a loop" with it.
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const lastSelectedId = useRef(selectedId);
-  useEffect(() => {
-    if (selectedId === lastSelectedId.current) return;
-    lastSelectedId.current = selectedId;
-    if (selectedId) setInspectorOpen(true);
-  }, [selectedId]);
-  // Re-clicking the step already selected changes nothing above, so the canvas
-  // says so directly. Without this, a closed panel could only be reopened from
-  // its own pill — and the lit tile, which is what people click, would be dead.
+  /* `reopenSignal` is the *only* thing that opens this panel. A selection used
+     to open it too, which meant a plain click anywhere on the canvas threw the
+     drawer over the workflow — and a closed panel could not be kept closed
+     while picking through the steps around it.
+     The canvas bumps this counter from `openNodePanel`, and only from things
+     that mean "configure this step": double-click, the tile's pencil, edit
+     mode, ⌘K's "go to step", the failed-run banner. A counter rather than a
+     boolean because re-asking for the panel on the step already selected
+     changes no other prop, and that has to still work. */
   const lastReopenSignal = useRef(reopenSignal);
   useEffect(() => {
     if (reopenSignal === lastReopenSignal.current) return;
@@ -1067,9 +1067,9 @@ export function EditorSidePanel({
 
   // The canvas moves with the drawer, so it has to be told. Reported from an
   // effect rather than from the close handler because the panel also opens
-  // without anyone pressing anything — a selection, or a re-click on the step
-  // already selected — and a canvas that only moved for one of those two would
-  // be worse than one that never moved.
+  // without anyone pressing anything on it — ⌘K's "go to step" and the
+  // failed-run banner both arrive that way — and a canvas that only moved for a
+  // press on the panel's own chrome would be worse than one that never moved.
   useEffect(() => {
     onPanelOpenChange?.(stepPanel && inspectorOpen);
   }, [stepPanel, inspectorOpen, onPanelOpenChange]);
@@ -1611,6 +1611,40 @@ function FlowCanvasInner({
     [nodes, setNodes],
   );
 
+  /* Opening the panel is a *prop change the panel can notice*, and selecting a
+     step is not one when that step is already selected. So the open is carried
+     by a counter the panel watches, not by the selection. */
+  const [inspectorReopen, setInspectorReopen] = useState(0);
+
+  /* **The only way into a step's panel.** Select the step, then say so again in
+     case it was already selected and the panel had been closed. Both halves
+     matter, and having them in one place is what stops the canvas growing a
+     second panel-open path that behaves subtly differently.
+
+     Selecting a step no longer opens its panel by itself — a single click lights
+     the tile and nothing more, so the canvas can be picked over, box-selected
+     and rearranged without a drawer opening under every click. Everything that
+     *means* "configure this step" comes through here: the double-click (D6), the
+     tile's pencil, edit mode's single click, ⌘K's "go to step", and the failed
+     run banner landing on the step that failed.
+
+     It sits this high — above `jumpToNode` and the focus effect rather than down
+     with the other tile callbacks — precisely because those two are callers. A
+     `useCallback` deps array is read at render time, so a panel opener declared
+     below them could not be one. */
+  const openNodePanel = useCallback(
+    (nodeId: string) => {
+      /* A projected child step still drills into the child editor — its own
+         panel arrives with the multi-document work. Guarded here rather than at
+         each caller so a fourth way into the panel cannot forget it and select
+         an id the parent's node array does not contain. */
+      if (parseSubflowNodeId(nodeId)) return;
+      selectNodeById(nodeId);
+      setInspectorReopen((n) => n + 1);
+    },
+    [selectNodeById],
+  );
+
   /* E6's `selection` escape layer: deselect, which closes the inspector with
      it. Both halves are cleared here rather than left to `onSelectionChange`,
      because a member node's selection never reaches React Flow at all
@@ -1902,8 +1936,11 @@ function FlowCanvasInner({
     if (!focusNodeId || focused.current === focusNodeId) return;
     if (!nodes.some((node) => node.id === focusNodeId)) return; // graph still loading
     focused.current = focusNodeId;
-    selectNodeById(focusNodeId);
-  }, [focusNodeId, nodes, selectNodeById]);
+    /* Opened, not merely selected: the banner sends you here to see why the step
+       failed, and its params are the answer. Explicit now that a selection on
+       its own leaves the panel as it found it. */
+    openNodePanel(focusNodeId);
+  }, [focusNodeId, nodes, openNodePanel]);
 
   /* T4.4: the composer/inspector dock, remembered per user. Open on a first
      visit so the composer is discoverable, then it obeys you. Declared here
@@ -3090,7 +3127,11 @@ function FlowCanvasInner({
      open are one behaviour with three doors. */
   const jumpToNode = useCallback(
     (nodeId: string) => {
-      selectNodeById(nodeId);
+      /* `openNodePanel`, not a bare select: "go to step" is a request to work on
+         that step, and the framing below is written on the assumption that the
+         panel opens (`lastMove.current.open`). A plain selection used to open it
+         as a side effect; now nothing does but this call. */
+      openNodePanel(nodeId);
       /* Claim the panel's own framing for this selection before it can happen —
          two pans for one command is one too many — but capture the viewport it
          would have captured, so closing the panel still returns to the canvas
@@ -3101,7 +3142,7 @@ function FlowCanvasInner({
       lastMove.current = { id: nodeId, open: true };
       void fitView({ nodes: [{ id: nodeId }], ...FOCUS_VIEW_OPTIONS });
     },
-    [selectNodeById, fitView, getViewport],
+    [openNodePanel, fitView, getViewport],
   );
 
   /* E3 — Follow run.
@@ -4254,10 +4295,6 @@ function FlowCanvasInner({
     selectedMember: Boolean(selectedMember),
     selectedNode: Boolean(selected),
   });
-  /* Clicking a step that is already selected changes no prop the panel could
-     notice, and that click has to be able to bring a closed panel back. */
-  const [inspectorReopen, setInspectorReopen] = useState(0);
-
   /* Commit an edit to the selected member back onto its lead Agent node's
      `params.members` (the single source of truth). Text edits pass
      `commit:false` and record one history entry on blur; discrete edits (model
@@ -4758,24 +4795,6 @@ function FlowCanvasInner({
       renameNodeById(selectedId, nextId);
     },
     [selectedId, renameNodeById],
-  );
-
-  /* The one way into a step's panel: select it, then say so again in case it
-     was already selected and the panel had been closed. Both halves matter, and
-     having them in one place is what stops the canvas growing a second
-     panel-open path that behaves subtly differently. Three callers — the
-     double-click (D6), the tile's pencil, and edit mode's single click. */
-  const openNodePanel = useCallback(
-    (nodeId: string) => {
-      /* A projected child step still drills into the child editor — its own
-         panel arrives with the multi-document work. Guarded here rather than at
-         each caller so a fourth way into the panel cannot forget it and select
-         an id the parent's node array does not contain. */
-      if (parseSubflowNodeId(nodeId)) return;
-      selectNodeById(nodeId);
-      setInspectorReopen((n) => n + 1);
-    },
-    [selectNodeById],
   );
 
   /* What a *tile* can start, by context rather than through node data
@@ -5681,19 +5700,20 @@ function FlowCanvasInner({
           onSelectionContextMenu={(event) => openMenu(event)}
           onPaneContextMenu={(event) => openMenu(event as ReactMouseEvent)}
           onPaneClick={() => setMenuAt(null)}
-          onNodeClick={() => {
-            setMenuAt(null);
-            /* T2.10 used to send a click inside a frame straight to the child
-               editor, because the preview was read-only and a click had nothing
-               else it could mean. Under D1 it does: a child's steps are
-               selected and configured here. Drilling in survives as the frame
-               header's own link, which is now the deliberate way out rather
-               than the only way to edit. */
-            // T1.1: clicking the lit tile is the way back into a panel you
-            // closed. Re-clicking the same step changes no other prop, so the
-            // click itself is the signal.
-            setInspectorReopen((n) => n + 1);
-          }}
+          /* A click selects, and that is all it does. It used to also (re)open
+             the step panel, which made every pass over the canvas — picking a
+             step out to read it, starting a marquee, ⌘-clicking a second tile —
+             throw a drawer open over the workflow being looked at. Opening is
+             now only what asks for it: double-click, the tile's pencil, edit
+             mode, ⌘K, the run banner. All of them go through `openNodePanel`.
+
+             T2.10 used to send a click inside a frame straight to the child
+             editor, because the preview was read-only and a click had nothing
+             else it could mean. Under D1 it does: a child's steps are selected
+             and configured here. Drilling in survives as the frame header's own
+             link, which is now the deliberate way out rather than the only way
+             to edit. */
+          onNodeClick={() => setMenuAt(null)}
           isValidConnection={isValidConnection}
           /* Soft freeze (§20.3): a drag mid-turn is silently thrown away —
              the composed definition carries the worker's own layout and is

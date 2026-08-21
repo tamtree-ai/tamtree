@@ -45,7 +45,8 @@ describe('PillInput rendering', () => {
     );
     const chip = textbox(container).querySelector('[data-kind="expr"]') as HTMLElement;
     expect(chip.textContent).toBe('ƒx $json["x"] + 1');
-    expect(chip.title).toBe(raw);
+    expect(chip.title).toContain(raw);
+    expect(chip.title).toContain('Double-click to edit');
   });
 
   it('never sets innerHTML — a field name with markup renders as text', () => {
@@ -302,6 +303,20 @@ describe('$vars and $json pills', () => {
       />,
     );
     expect(container.querySelector('[data-kind="json"]')?.textContent).toBe('Input · body.status');
+  });
+
+  it('double-click unwraps a pill to its stored expression; blur re-pills it', () => {
+    const { container } = render(
+      <PillInput value={REF} onChange={() => {}} ariaLabel="Prompt" nodeNames={{ n1: 'Manual Trigger' }} />,
+    );
+    const box = textbox(container);
+    const pill = box.querySelector('[data-kind="ref"]') as HTMLElement;
+    expect(pill).not.toBeNull();
+    pill.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(box.querySelector('[data-kind="ref"]')).toBeNull();
+    expect(box.textContent).toBe(REF);
+    box.dispatchEvent(new FocusEvent('blur', { bubbles: true }));
+    expect(box.querySelector('[data-kind="ref"]')?.textContent).toBe('Manual Trigger · email_body');
   });
 
   it('inserts each source in its own written form', () => {

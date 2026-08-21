@@ -1,11 +1,11 @@
 """In-editor Run Code helpers (CN3 / T1.4).
 
 The shared, side-effect-free plumbing behind the studio `test-code` endpoint:
-request/response shapes, log and error sanitization (MC-8), and Input Data
+request/response shapes, log and error sanitization (MC-8), and Inputs
 resolution. Credential material is **structurally** out of reach here (MC-3 /
 ST-3): the Code node has no `credential` param, and the `{{ }}` scope built
 below exposes only `$json` / `$node` — there is no credentials accessor to
-resolve, so an Input Data expression can never surface a secret.
+resolve, so an Inputs expression can never surface a secret.
 
 Keeping this out of `studio.py` lets the security tests exercise the sanitizers
 and the resolver directly, not only through the HTTP endpoint.
@@ -82,6 +82,24 @@ class CodeTestOut(BaseModel):
     # not a live run" is stated rather than left to be assumed. Empty when the
     # flow declares none, which the pane reads as "say nothing".
     variables: dict[str, Any] = {}
+    # §G2: the Inputs rows as this test resolved them, name -> value — exactly
+    # the `inputs` dict handed to the sandbox.
+    #
+    # **Why the server reports it rather than the editor working it out.** An
+    # Inputs row has two ends: a `{{ }}` expression the engine resolves *before*
+    # the sandbox exists, and the `inputs['name']` the code then reads. The card
+    # showed both spellings and never the value between them, which is the whole
+    # reported confusion — and the one thing the editor must not do about it is
+    # grow a second `{{ }}` evaluator, which would disagree with this one on
+    # nested paths, `$vars` and any row the engine rejects. `resolve_inputs`
+    # already computed this; it was simply never reported. Same argument, same
+    # shape and the same "absent means say nothing" contract as `variables`
+    # directly above.
+    #
+    # No new reachability: it is a subset of what the response already returns
+    # through `items`, and there is still no credentials accessor for an Inputs
+    # expression to resolve (module docstring, MC-3 / ST-3).
+    inputs: dict[str, Any] = {}
 
 
 def variable_defaults(definition: FlowDefinition | None) -> dict[str, Any]:
@@ -155,7 +173,7 @@ def resolve_inputs(
     node_items: dict[str, list[Item]],
     variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Resolve Input Data `{{ }}` values against the editor's sample scope and
+    """Resolve Inputs `{{ }}` values against the editor's sample scope and
     flatten them to the `inputs` dict the code sees — the same resolution and
     the same `build_inputs` validation a real run applies (`ctx.param`). Raises
     ValueError with a plain-language message on a bad expression or row.
@@ -168,7 +186,7 @@ def resolve_inputs(
     try:
         resolved = resolve(input_data, scope)
     except ExpressionError as error:
-        raise ValueError(f"couldn't read your Input Data: {error}") from error
+        raise ValueError(f"couldn't read your Inputs: {error}") from error
     # Call-time import (server → nodes is allowed by the layer contract; the
     # runtime image always ships tamtree-nodes — knowledge_ingest precedent).
     from tamtree_nodes.code import build_inputs

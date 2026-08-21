@@ -92,7 +92,13 @@ function flatten(contract: StepContract): Map<string, ContractField> {
       walk(row.children);
     }
   };
-  walk(contract.fields);
+  // `?? []`: a contract is fetched over the network, and a response that is
+  // not shaped like one — a proxy's error body, a rolled-back deploy, a stub —
+  // must degrade to "no fields known" rather than throw inside a `useMemo` and
+  // take the entire step panel down with it. Found by a test whose fetch stub
+  // answered a contract request with `{items: []}`; the crash it produced was
+  // a white panel, not a missing type hint.
+  walk(contract.fields ?? []);
   return fields;
 }
 

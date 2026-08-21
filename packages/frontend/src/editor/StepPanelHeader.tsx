@@ -202,6 +202,13 @@ export interface StepPanelHeaderProps {
    *  noise on every panel. */
   belongsToFlow?: string;
   readOnly?: boolean;
+  /** Design spec §B1: overrides the manifest-description subtitle with a
+   *  language-aware clause — "Code · Runs your Python in a sandbox" — for the
+   *  one node type whose description doesn't say the thing that actually
+   *  varies per instance. Only the Code node's caller ever passes this;
+   *  every other step keeps `manifest.display_name`/`manifest.description`,
+   *  unchanged. */
+  subtitle?: string;
 }
 
 /**
@@ -228,7 +235,10 @@ export function StepPanelHeader({
   onClose,
   nav,
   readOnly,
+  subtitle,
 }: StepPanelHeaderProps) {
+  const defaultSubtitle =
+    manifest.display_name + (manifest.description ? ` · ${manifest.description}` : '');
   return (
     <header
       className="flex flex-col gap-2.5 border-b border-solid px-3.5 pt-3.5 pb-3"
@@ -265,12 +275,8 @@ export function StepPanelHeader({
             onRename={onRename}
             disabled={readOnly}
           />
-          <p
-            className="truncate text-xs text-ink-3"
-            title={`${manifest.display_name}${manifest.description ? ` · ${manifest.description}` : ''}`}
-          >
-            {manifest.display_name}
-            {manifest.description ? ` · ${manifest.description}` : ''}
+          <p className="truncate text-xs text-ink-3" title={subtitle ?? defaultSubtitle}>
+            {subtitle ?? defaultSubtitle}
           </p>
           {/* Which workflow this step is actually in. Only ever shown when it
               is *not* the one on the canvas: two panels that look identical

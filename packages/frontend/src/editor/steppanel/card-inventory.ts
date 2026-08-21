@@ -9,8 +9,8 @@
  * setup vs advanced — where being wrong means a field lands in the wrong half
  * and is hard to find.
  *
- * This is a different job. Grouping the Code step's seven params into
- * Code / Input data / Packages / Limits & access is knowledge about *this*
+ * This is a different job. Grouping the Code step's params into
+ * Code / Packages / Limits & access is knowledge about *this*
  * step that nothing in the manifest carries, and the fallback for a step with
  * no entry is not "sorted badly" but "exactly what it renders today". Two
  * properties keep the earlier argument satisfied:
@@ -34,12 +34,14 @@ import {
   Inbox,
   Mail,
   Package,
+  Shapes,
   ShieldCheck,
   Shuffle,
   SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react';
 
+import { rowsFromSchema } from '../schema-rows';
 import type { ParamField } from '../types';
 
 /** A data card the panel renders itself, rather than a group of fields. Named
@@ -61,6 +63,32 @@ export interface CardSpec {
   /** Closed until asked for — for a card that is real but rarely the reason
    *  you opened the step. */
   collapsible?: boolean;
+  /** C-B4: collapsible, but **open once it holds something**.
+   *
+   *  Packages and Limits stay shut either way — they are reference material,
+   *  set once, not why you opened the step again. */
+  openWhenFilled?: boolean;
+  /** Design spec §B5: what this card is holding right now — `math (stdlib)`,
+   *  `10s · no network`, `Not defined yet` — replacing the static
+   *  `description` line when it returns non-null. Per-card because "what's
+   *  in here, in one line" is step-specific knowledge, the same argument this
+   *  file already makes for grouping at all. A card with no `summary`, or
+   *  one that returns `null`, keeps today's behaviour: `description` (or
+   *  nothing) plus `CardBadge`'s count. */
+  summary?: (values: Record<string, unknown>) => string | null;
+}
+
+/** A package row, as `PackagesControl` (`ParamPanel.tsx`) itself normalizes
+ *  it — a name, and an optional version. Reimplemented rather than imported:
+ *  `normalizePackageRows` is that component's own private helper, and the
+ *  shape it reads (a string, or `{name, version}`) is simple enough that a
+ *  second three-line reader here is cheaper than exporting a param-control
+ *  internal across the module boundary for one field. */
+function packageNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((entry) => (typeof entry === 'string' ? entry : (entry as { name?: unknown })?.name))
+    .filter((name): name is string => typeof name === 'string' && name.trim() !== '');
 }
 
 /**
@@ -71,20 +99,51 @@ export interface CardSpec {
  */
 export const CARD_INVENTORY: Record<string, CardSpec[]> = {
   'tamtree.code': [
-    { title: 'Code', icon: Code2, fields: ['language', 'code'] },
+    /* `input_data` lives on this card, not a sibling Inputs surface. Empty it
+       is added from Insert; when it holds a row the panel renders the editor
+       under the code, like a function signature, rather than a second card. */
+    { title: 'Code', icon: Code2, fields: ['language', 'code', 'input_data'] },
+    /* B5 Phase 6 — re-homed out of the Code card's own `InlineDisclosure`
+       (`ParamPanel.tsx`'s B5 Phase 5a) into its own row, matching the mock.
+       The field itself is untouched — `SCHEMA_PARAMS` already routes
+       `output_schema` through `SchemaBuilder` for any card that claims it —
+       so this is a placement change, not a rendering one. `onAdoptShape`
+       (`CodeRunSection`) writes the same param either way. */
     {
-      title: 'Input data',
-      icon: Inbox,
-      description: 'Values your code reads as `inputs`.',
-      fields: ['input_data'],
+      title: 'Output shape',
+      icon: Shapes,
+      description: 'What later steps can offer from this one, before it has run.',
+      fields: ['output_schema'],
+      collapsible: true,
+      summary: (values) => {
+        const count = rowsFromSchema(values.output_schema).length;
+        return count === 0 ? 'Not defined yet' : `${count} field${count === 1 ? '' : 's'}`;
+      },
     },
-    { title: 'Packages', icon: Package, fields: ['packages'], collapsible: true },
+    {
+      title: 'Packages',
+      icon: Package,
+      fields: ['packages'],
+      collapsible: true,
+      summary: (values) => {
+        const names = packageNames(values.packages);
+        return names.length === 0 ? 'Standard library only' : names.join(', ');
+      },
+    },
     {
       title: 'Limits & access',
       icon: ShieldCheck,
       description: 'How long it may run, and what it may reach.',
       fields: ['timeout_s', 'network', 'network_hosts', 'materialize_binaries'],
       collapsible: true,
+      summary: (values) => {
+        const timeout = values.timeout_s;
+        const timeoutPart = timeout == null || timeout === '' ? 'no limit' : `${timeout}s`;
+        const network = typeof values.network === 'string' ? values.network : 'off';
+        const networkPart =
+          network === 'off' ? 'no network' : network === 'full' ? 'full network' : 'allowlist';
+        return `${timeoutPart} · ${networkPart}`;
+      },
     },
   ],
   'tamtree.if': [
@@ -170,4 +229,56 @@ export function planCards(manifestName: string, fields: ParamField[]): CardPlan 
   }
 
   return { cards, rest: fields.filter((field) => !claimed.has(field.name)) };
+}
+
+/**
+ * C-B4 — what a card's header says about itself while it is shut.
+ *
+ * **The whole mechanism of "shorten the panel without tabs".** A collapsed card
+ * costs one line instead of a section, and that trade is only honest if you can
+ * see what is behind it without opening it. Otherwise the panel is not shorter,
+ * it is the same panel with the information moved somewhere you have to click
+ * for — which is the charge that removed the tab bar (`ParamPanel.tsx`, C8/D1),
+ * and reintroducing it under a twisty would be the same mistake wearing a
+ * different control.
+ *
+ * Two facts, because they answer two different questions:
+ *
+ * - **A count** answers "is there anything in there" — the reason you would
+ *   open a Packages card at all.
+ * - **An attention dot** answers "do I owe this step something", which a count
+ *   cannot: a required field left empty reads as `0` exactly like a card you
+ *   have not needed yet.
+ */
+export interface CardSummary {
+  /** Entries across this card's list-valued params. `null` when the card holds
+   *  no list, because "0 of nothing" is a number that means nothing. */
+  count: number | null;
+  /** A required field in this card with no value. */
+  needsAttention: boolean;
+}
+
+/** True for a value the author has not supplied. `0` and `false` are supplied —
+ *  a timeout of 0 and a switch turned off are both decisions, and marking them
+ *  as gaps would put an attention dot on a step nobody has to touch. */
+function isBlank(value: unknown): boolean {
+  if (value == null || value === '') return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === 'object') return Object.keys(value as object).length === 0;
+  return false;
+}
+
+export function summarizeCard(
+  fields: readonly ParamField[],
+  values: Record<string, unknown>,
+): CardSummary {
+  let count: number | null = null;
+  let needsAttention = false;
+  for (const field of fields) {
+    const value = values[field.name] ?? field.default ?? null;
+    if (Array.isArray(value)) count = (count ?? 0) + value.length;
+    else if (field.type === 'collection' || field.type === 'json') count ??= 0;
+    if (field.required && isBlank(value)) needsAttention = true;
+  }
+  return { count, needsAttention };
 }

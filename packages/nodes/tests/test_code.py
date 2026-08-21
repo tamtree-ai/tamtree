@@ -6,12 +6,12 @@ import time
 import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.testing import ToolRuntimeContract
 
 
 def _ctx(
-    code: str, *, items: list[dict[str, object]] | None = None, **params: object
+    code: str | None, *, items: list[dict[str, object]] | None = None, **params: object
 ) -> NodeTestContext:
     return NodeTestContext(
         inputs={"main": [Item.model_validate(item) for item in (items or [])]},
@@ -84,12 +84,42 @@ async def test_code_empty_input_data_is_fine() -> None:
 
 
 async def test_code_rejects_non_dict_input_rows() -> None:
-    with pytest.raises(RuntimeError, match="row needs a name and a value"):
+    # `NodeConfigurationError`, not a bare RuntimeError: a bad Input Data row is
+    # the author's to fix, and the category is what stops the run banner from
+    # calling it an internal error.
+    with pytest.raises(NodeConfigurationError, match="row needs a name and a value"):
         await CodeNode().execute(_ctx("items = []", input_data=[123]))
 
 
+async def test_empty_code_passes_items_through_instead_of_failing() -> None:
+    """A half-built step is a normal thing to save and test through, so an empty
+    code box is a no-op, not a failed run.
+
+    Pass-through and not zero items: a step that emits nothing emits no ports,
+    which prunes everything downstream — an empty step mid-flow would silently
+    delete the rest of it.
+    """
+    incoming: list[dict[str, object]] = [{"json": {"n": 1}}, {"json": {"n": 2}}]
+    for blank in ("", "   ", "\n\t ", None):
+        outputs = await CodeNode().execute(_ctx(blank, items=incoming))
+        assert [item.json_ for item in outputs["main"]] == [{"n": 1}, {"n": 2}]
+
+
+async def test_empty_code_needs_no_runtime_at_all() -> None:
+    """The short-circuit is above the sandbox, so a blank step does not need a
+    language runtime installed — a blank JavaScript step failing with "needs
+    the Deno runtime" would be absurd."""
+    outputs = await CodeNode().execute(_ctx("", language="javascript", items=[{"json": {"a": 1}}]))
+    assert [item.json_ for item in outputs["main"]] == [{"a": 1}]
+
+
+async def test_empty_code_with_no_input_emits_nothing_but_does_not_fail() -> None:
+    outputs = await CodeNode().execute(_ctx(""))
+    assert outputs["main"] == []
+
+
 async def test_code_rejects_duplicate_input_names() -> None:
-    with pytest.raises(RuntimeError, match="can't share the name"):
+    with pytest.raises(NodeConfigurationError, match="can't share the name"):
         await CodeNode().execute(
             _ctx(
                 "items = []",

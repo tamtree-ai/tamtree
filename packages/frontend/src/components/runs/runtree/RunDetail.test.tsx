@@ -125,6 +125,47 @@ describe('RunDetail', () => {
     expect(onOpenSubflow).toHaveBeenCalledWith('enrich', 'format');
   });
 
+  it('offers a nested row the step that ran it, where there is no sub-flow to open', () => {
+    // §8.6, the page's half: `/runs/:id` cannot resolve a step's child flow
+    // without the executed definition, but the step that ran it is a node of
+    // *this* workflow and one the page can already navigate to. Without this
+    // the strip named where the row ran and offered nothing.
+    const onReveal = vi.fn();
+    mount({
+      node: node({ id: 'enrich.format', path: 'enrich.format', stepId: undefined }),
+      onReveal,
+    });
+    expect(screen.queryByRole('button', { name: 'Open sub-flow' })).toBeNull();
+    screen.getByRole('button', { name: 'See the step that ran it' }).click();
+    expect(onReveal).toHaveBeenCalledWith('enrich');
+  });
+
+  it('offers it for a row inside a loop pass too, which has no canvas node either', () => {
+    const onReveal = vi.fn();
+    mount({
+      node: node({ id: 'revisions:0.revise', path: 'revisions:0.revise', stepId: undefined }),
+      onReveal,
+    });
+    expect(screen.getByText(/Ran inside the loop/)).toHaveTextContent('revisions');
+    screen.getByRole('button', { name: 'See the step that ran it' }).click();
+    expect(onReveal).toHaveBeenCalledWith('revisions');
+  });
+
+  it('prefers the editor’s sub-flow projection where the surface can do it', () => {
+    // Both props reach this pane only in principle — the drawer passes one and
+    // the page the other — but the rule is worth pinning: opening the sub-flow
+    // is a better answer than pointing back at the step that ran it.
+    const onOpenSubflow = vi.fn();
+    const onReveal = vi.fn();
+    mount({
+      node: node({ id: 'enrich.format', path: 'enrich.format', stepId: undefined }),
+      onOpenSubflow,
+      onReveal,
+    });
+    expect(screen.queryByRole('button', { name: 'See the step that ran it' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open sub-flow' })).toBeInTheDocument();
+  });
+
   it('keeps P3.4’s pin on the surface that replaced the one it lived on', async () => {
     const onPin = vi.fn();
     mount({ node: node({ itemsOut: 2 }), isPinned: () => false, onPin });

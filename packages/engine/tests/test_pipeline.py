@@ -20,7 +20,7 @@ from tamtree_engine import (
     step_output_key,
 )
 from tamtree_engine.activities.pipeline import (
-    _expression_run_error,
+    _authoring_run_error,
     _step_error_bag,
     _wait_until,
 )
@@ -483,7 +483,7 @@ class TestExpressionFailureReachesTheAuthor:
         # workflow rehydrates and writes to `runs.error`.
         raised = ApplicationError(
             "irrelevant",
-            *_expression_run_error(self.error(), "fetch"),
+            *_authoring_run_error(self.error(), "fetch"),
             type="ExpressionError",
         )
         failure = _run_error(raised)
@@ -498,7 +498,28 @@ class TestExpressionFailureReachesTheAuthor:
         assert "NoneType" not in failure.message
 
     def test_a_plain_node_error_is_left_to_the_boundary(self) -> None:
-        assert _expression_run_error(RuntimeError("boom"), "fetch") == ()
+        assert _authoring_run_error(RuntimeError("boom"), "fetch") == ()
+
+    def test_a_misconfigured_node_blames_the_workflow_too(self) -> None:
+        """An empty Code step used to banner as `platform.unexpected` — "not
+        caused by your workflow configuration" over a blank required box."""
+        from tamtree_sdk import NodeConfigurationError
+
+        raised = ApplicationError(
+            "irrelevant",
+            *_authoring_run_error(
+                NodeConfigurationError("This Code step has no code to run"), "code_1"
+            ),
+            type="NodeConfigurationError",
+        )
+        failure = _run_error(raised)
+        assert failure.code == "workflow.invalid_definition"
+        assert failure.category is ErrorCategory.WORKFLOW
+        assert failure.retryable is False
+        assert failure.node_id == "code_1"
+        # `workflow` keeps the node's own sentence; `platform` would have
+        # replaced it with the apology.
+        assert failure.message == "This Code step has no code to run"
 
     async def test_a_real_run_carries_it_all_the_way_out(self, client: Client) -> None:
         """The reported bug, run for real: a path whose middle step is absent.

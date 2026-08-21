@@ -54,7 +54,9 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
+import { isFieldVisible } from '../components/fields/paramFields';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
+import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { Button, useToast } from '../components/ui';
 import { ApiError } from '../lib/api';
@@ -72,6 +74,7 @@ import {
   type TriggerHealth,
 } from '../lib/flows';
 import { pendingApproval } from '../lib/run-approval';
+import { parseRunFailure } from '../lib/run-errors';
 import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './InsertDataMenu';
@@ -151,6 +154,7 @@ import {
   loopLint,
   memberCapabilityLint,
   pipelineLint,
+  requiredParamLint,
   respondLint,
   variableLint,
   CREW_LEAD_TYPES,
@@ -198,6 +202,7 @@ import {
   FLOAT_TOP_CLASS,
   INSPECTOR_DRAWER_CLASS,
   INSPECTOR_WIDTH_CLASS,
+  canvasFitWidthPx,
   clampInspectorWidth,
   editorGridColumns,
   hasRightDock,
@@ -549,6 +554,11 @@ export interface EditorSidePanelProps {
    *  Everything visual comes back through that property, so the panel's own box
    *  still measures itself in `INSPECTOR_WIDTH_CLASS` and never in state. */
   onInspectorWidthChange?: (width: number | null) => void;
+  /** Design spec §A3: told when the Code field's insert picker (in the panel
+   *  or in the ⌘E workspace) docks or undocks, so the canvas can reserve the
+   *  width the dock costs when framing a selected step
+   *  (`canvasFitWidthPx`/`insertPickerDockInsetPx`, `inspector-layout.ts`). */
+  onInsertDockOpenChange?: (open: boolean) => void;
 }
 
 /** `--motion-duration-short`, which is what the drawer's keyframe and its
@@ -1025,6 +1035,7 @@ export function EditorSidePanel({
   reopenSignal,
   onPanelOpenChange,
   onInspectorWidthChange,
+  onInsertDockOpenChange,
 }: EditorSidePanelProps) {
   const occupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
@@ -1112,6 +1123,7 @@ export function EditorSidePanel({
       onClose={stepPanel ? () => setInspectorOpen(false) : undefined}
       inboundSources={inboundSources}
       overlayHost={overlayHost}
+      onInsertDockOpenChange={onInsertDockOpenChange}
     />
   );
 
@@ -1811,6 +1823,17 @@ function FlowCanvasInner({
   const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
   const inspectorWidthRef = useRef(inspectorWidth);
   inspectorWidthRef.current = inspectorWidth;
+  /** Design spec §A3: the insert picker's `dock` frame is open (Code step
+   *  panel or ⌘E workspace) — a ref alongside the state for the same reason
+   *  `inspectorWidthRef` exists above: the framing effect below reads it at
+   *  the *moment* of a selection change, not on every render the dock's own
+   *  open/close causes. A dock opening or closing does not itself reframe the
+   *  canvas (unlike a drag, this is deliberate scope: re-fitting on every
+   *  toggle would pan the canvas out from under someone mid-read of the
+   *  fields they just opened the dock to see). */
+  const [insertDockOpen, setInsertDockOpen] = useState(false);
+  const insertDockOpenRef = useRef(insertDockOpen);
+  insertDockOpenRef.current = insertDockOpen;
   const lastMove = useRef<{ id: string | null; open: boolean }>({ id: null, open: false });
   /** Where the canvas was before the panel took it over, or null while no panel
    *  visit is in progress. */
@@ -1835,12 +1858,19 @@ function FlowCanvasInner({
          rather than the workflow you left. */
       beforePanel.current ??= getViewport();
       /* The canvas column once the drawer has settled: its left edge does not
-         move, and its right edge lands where the panel begins. */
+         move, and its right edge lands where the panel begins — one
+         `insertPickerDockInsetPx` short of that when the insert-data dock is
+         also open, so the step being framed does not land half under it.
+         `canvasFitWidthPx` owns this arithmetic (`inspector-layout.ts`) so it
+         is a pure function with its own test rather than inlined here. */
       const box = el.getBoundingClientRect();
-      const width =
-        grid.getBoundingClientRect().right -
-        inspectorWidthPx(window.innerWidth, inspectorWidthRef.current) -
-        box.left;
+      const width = canvasFitWidthPx(
+        grid.getBoundingClientRect().right,
+        box.left,
+        window.innerWidth,
+        inspectorWidthRef.current,
+        insertDockOpenRef.current,
+      );
       void setViewport(
         getViewportForBounds(
           bounds,
@@ -2250,6 +2280,20 @@ function FlowCanvasInner({
     [pinnedRun.data, runEvents.data],
   );
 
+  /* Bucket 4 — the run-level verdict, off the record the drawer already holds.
+     No new fetch: `pinnedRun` is the same `['run', id]` query `/runs/:id` uses,
+     and `error` / `error_details` are fields it has always returned and this
+     surface has never read.
+
+     Gated on `failed` exactly as the page gates it: a *cancelled* run puts its
+     reason in the same `error` column, and a cancel is a decision somebody
+     made, not a fault to assign blame for. */
+  const pinnedFailure = useMemo(
+    () =>
+      pinnedRun.data?.status === 'failed' ? parseRunFailure(pinnedRun.data.error) : null,
+    [pinnedRun.data],
+  );
+
   /* A7 — the canvas is the draft, and a pinned run may not be. `flow_version`
      is 0 for a manual test (the draft is exactly what it ran, so there is
      nothing to say) and the published version otherwise — which the canvas is
@@ -2470,6 +2514,19 @@ function FlowCanvasInner({
         type: node.data.instance.type,
         kind: node.data.manifest?.kind,
         params: node.data.instance.params,
+        /* Required params the inspector is actually showing. Filtered here
+           rather than inside `requiredParamLint` because `isFieldVisible` and
+           the manifest both live on this side — the same split `param-groups`
+           uses. Without the visibility filter a field gated behind a
+           `display_options.show` clause (Allowed websites, only shown for
+           "Only these websites") would be chipped as blank while invisible. */
+        requiredParams: (node.data.manifest?.params ?? [])
+          .filter(
+            (field) =>
+              field.required &&
+              isFieldVisible(field, node.data.instance.params, node.data.manifest?.params ?? []),
+          )
+          .map((field) => ({ name: field.name, label: field.label })),
       })),
     [nodes],
   );
@@ -2618,6 +2675,13 @@ function FlowCanvasInner({
     agentCatalog.data,
   ]);
 
+  /* A required param left blank. Warning: a half-built step is a normal thing
+     to save and test through, so this must never block. Last in the list on
+     purpose — `lintByNode` takes the first issue per node, so a rule with copy
+     written for the specific param (a Crew step's unset `crew_flow_id`) keeps
+     the chip and this generic one does not displace it. */
+  const requiredParamIssues = useMemo(() => requiredParamLint(lintNodes), [lintNodes]);
+
   const lintIssues = useMemo(
     () => [
       ...topologyIssues,
@@ -2630,6 +2694,7 @@ function FlowCanvasInner({
       ...loopIssues,
       ...respondIssues,
       ...ifBranchIssues,
+      ...requiredParamIssues,
     ],
     [
       topologyIssues,
@@ -2642,6 +2707,7 @@ function FlowCanvasInner({
       loopIssues,
       respondIssues,
       ifBranchIssues,
+      requiredParamIssues,
     ],
   );
 
@@ -3087,6 +3153,16 @@ function FlowCanvasInner({
     if (runDrawer.mode === 'collapsed') runDrawer.setMode('docked');
     if (stepId) jumpToNode(stepId);
   }, [runTree, runDrawer, jumpToNode]);
+
+  /* Bucket 4's loop-ramp hint: how many items the step that threw was working
+     through, read off that node's own error bag — the run record says which
+     node failed, never how much it was carrying. A run from before the field
+     has none, which must read as "no hint" rather than as "zero items", so the
+     guard is `Number.isFinite` on a value that is `NaN` when absent. */
+  const itemsLostToFailure = useMemo(() => {
+    const count = Number(runTree.failure?.error?.input_items);
+    return Number.isFinite(count) ? count : undefined;
+  }, [runTree.failure]);
 
   /* A3/A4 — the parked run's two moves.
 
@@ -4285,6 +4361,30 @@ function FlowCanvasInner({
      expression hints. `upstreamNames` stays derived from it for the code hint.
      Every ancestor, nearest first, not just the direct input: see
      `upstream-steps.ts` for why the walk matches the runtime's reach. */
+  // `nodes` gets a new array identity on every keystroke in any param field —
+  // editing the selected step's own code is exactly this, and it does not
+  // touch any ancestor's id, kind, category or display name. `upstreamSteps`
+  // only reads those four fields, so keying its memo on this string rather
+  // than on `nodes` itself keeps its *value* identity stable while typing.
+  // Downstream, `useCodeData` depends on `upstreamSteps` identity to decide
+  // when to rebuild the `@` completion source (`CodeEditor`'s completion
+  // `Compartment`); without this, every keystroke reconfigured that
+  // compartment mid-query and could discard a completion result CodeMirror
+  // was about to show (found live, Phase 0). Phase 3 added category/kind/
+  // display_name to the signature alongside id/kind when `upstreamSteps`
+  // grew a `manifest` field (below) for the insert picker's step tiles —
+  // still one string, still stable across a keystroke that touches none of
+  // them.
+  const upstreamNodeSignature = useMemo(
+    () =>
+      nodes
+        .map(
+          (node) =>
+            `${node.id}:${node.data.manifest?.kind}:${node.data.manifest?.category}:${node.data.manifest?.display_name}`,
+        )
+        .join('|'),
+    [nodes],
+  );
   const upstreamSteps = useMemo(() => {
     if (!selected) return [];
     /* Inside a frame the walk has to happen in the *child's* graph. The parent's
@@ -4301,8 +4401,24 @@ function FlowCanvasInner({
       return upstreamIds(selectedChild.childNodeId, childEdges).flatMap((id) => {
         const instance = byChildId.get(id);
         if (!instance) return [];
+        const manifest = manifests.get(instance.type);
         return [
-          { id, name: id, isTrigger: manifests.get(instance.type)?.kind === 'trigger' },
+          {
+            id,
+            name: id,
+            isTrigger: manifest?.kind === 'trigger',
+            /* The same three fields the parent branch below hands the insert
+               picker's step tiles. A child's step has to arrive in the picker
+               looking like every other step, or the tile inside a frame is the
+               one that renders blank. */
+            manifest: manifest
+              ? {
+                  category: manifest.category,
+                  kind: manifest.kind,
+                  display_name: manifest.display_name,
+                }
+              : undefined,
+          },
         ];
       });
     }
@@ -4322,10 +4438,26 @@ function FlowCanvasInner({
           // server resolves a trigger's declared schema and last real fire into
           // the same contract every other step gets.
           isTrigger: node.data.manifest?.kind === 'trigger',
+          // Phase 3: the insert picker's own step tiles (`code-adapter.ts`'s
+          // `toCatalogStep`) — Phase 2's documented deviation, fixed now that
+          // Phase 3 is the phase allowed to touch this file. `node.data`
+          // already carries the full manifest; only the three fields the
+          // tile actually reads travel here.
+          manifest: node.data.manifest
+            ? {
+                category: node.data.manifest.category,
+                kind: node.data.manifest.kind,
+                display_name: node.data.manifest.display_name,
+              }
+            : undefined,
         },
       ];
     });
-  }, [selected, selectedChild, edges, nodes, manifests]);
+    /* `nodes` is deliberately not a dep here — see `upstreamNodeSignature`
+       above. `selectedChild` and `manifests` are: the child branch walks a
+       different graph entirely, and neither of them is covered by a signature
+       built from the *parent's* nodes. */
+  }, [selected, selectedChild, edges, manifests, upstreamNodeSignature]);
   const upstreamNames = useMemo(() => upstreamSteps.map((step) => step.name), [upstreamSteps]);
   /** T1.3: the names already taken, so the rename box can refuse a clash in the
    *  panel rather than at save time. */
@@ -5121,6 +5253,36 @@ function FlowCanvasInner({
               </div>
             ) : undefined
           }
+          /* Bucket 4 — the run-level "whose fault was this", which the drawer
+             has never shown. The tree already opens itself on the step that
+             threw and the pane prints that step's trace, so what is missing is
+             never *where*: it is the classification, the support ref, and the
+             `error_details` capture an operator debugging someone else's
+             workflow actually wants.
+
+             `dense`, and `onFocusStep` instead of `flowId` — in here the link
+             "Open the step that failed" is a navigation to the page you are
+             already on. `jumpToFailure` is the ⚑ action E3 already built, which
+             reveals the row (possibly inside a sub-flow, where the canvas has
+             no tile) *and* pans to the outermost tile standing in for it. One
+             behaviour, two entry points, rather than a second dialect of it.
+
+             `inputItems` comes off the tree's **deepest** failure, where the
+             page reads the first flat `failed` row. For a failure inside a loop
+             body they are different rows, and the deep one is the correct one:
+             `input_items` is recorded by the step that was actually iterating. */
+          failure={
+            pinnedFailure ? (
+              <RunFailureBanner
+                dense
+                failure={pinnedFailure}
+                runId={pinnedRunId}
+                details={pinnedRun.data?.error_details}
+                inputItems={itemsLostToFailure}
+                onFocusStep={jumpToFailure}
+              />
+            ) : undefined
+          }
           /* A nested row's "Open sub-flow" is the same navigation an expanded
              frame's step already offers — one drill-in, not two that differ. */
           onOpenSubflow={onProjectedNodeClick}
@@ -5861,6 +6023,7 @@ function FlowCanvasInner({
         reopenSignal={inspectorReopen}
         onPanelOpenChange={setPanelOpen}
         onInspectorWidthChange={setInspectorWidth}
+        onInsertDockOpenChange={setInsertDockOpen}
       />
       </DrillInProvider>
     </div>

@@ -378,10 +378,17 @@ test.describe('editing a child in place', () => {
     const panel = page.locator('aside').last();
     await expect(panel.getByText('shape_2')).toBeVisible();
 
-    await panel.getByRole('button', { name: 'Insert a flow variable' }).first().click();
-    const picker = page.getByLabel('Insert a flow variable');
-    await expect(picker.getByText(CHILD_VARIABLE)).toBeVisible();
-    await expect(picker.getByText('This flow has no variables.')).toHaveCount(0);
+    /* Variables surface through the code editor's `@` completion, whose source
+       is fed the panel's `variables` prop. That prop is the thing under test:
+       fed the parent's list it would offer nothing here, because the parent
+       declares none — and an empty completion looks exactly like a flow that
+       simply has no variables. */
+    await panel.locator('.cm-content').first().click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('\nx = @');
+    const tooltip = page.locator('.cm-tooltip-autocomplete');
+    await expect(tooltip).toBeVisible();
+    await expect(tooltip).toContainText(CHILD_VARIABLE);
   });
 
   test('refuses "Run from here" on a child step, and says why', async ({ page }) => {

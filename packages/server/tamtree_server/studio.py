@@ -2163,7 +2163,7 @@ async def test_code(
             "code": body.code,
             "items": sample_items,
             "inputs": inputs,
-            # The same `variables` the Input Data rows above resolved against,
+            # The same `variables` the Inputs rows above resolved against,
             # so `variables['x']` in the code and `{{ $vars['x'] }}` in a row
             # cannot answer differently in the one surface built to compare
             # them. `_code_run_scope` already computed it from the flow's
@@ -2192,6 +2192,10 @@ async def test_code(
             detail=message,
             duration_ms=result.duration_ms,
             variables=variables,
+            # §G2: reported on a failure too. "What did `inputs['x']` actually
+            # hold" is the first question a KeyError asks, and the row that fed
+            # it is on screen next to the error.
+            inputs=inputs,
         )
     output = result.output or {}
     raw_logs = output.get("logs", []) or []
@@ -2203,6 +2207,9 @@ async def test_code(
         # Reported on every outcome, failures included: "which starting values
         # did this run against" is asked hardest when the code did not work.
         variables=variables,
+        # §G2: the Inputs rows as resolved, so the card can print the value
+        # between a row's `{{ }}` and the `inputs['name']` its code reads.
+        inputs=inputs,
     )
 
 
@@ -2224,7 +2231,7 @@ async def _check_code_gen_rate(request: Request, workspace_id: str) -> None:
 async def _code_node_context(
     deps: V1Deps, workspace_id: str, flow_id: str, node_id: str
 ) -> tuple[list[str], list[str]]:
-    """The node's Input Data row **names** and its declared package names, read
+    """The node's Inputs row **names** and its declared package names, read
     from the draft. Names only — a row's value can hold live customer data
     pulled through `{{ }}`, and the author does not expect the editor to
     forward it to a model provider."""

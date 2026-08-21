@@ -3,7 +3,14 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { CodeRunState } from '../CodeRunSection';
+import { FIELD_DRAG_MIME, type Catalog } from '../insertpicker/catalog';
 import { CodeWorkspace, toItems } from './CodeWorkspace';
+import type { CodeDataSources } from './code-data';
+
+/** The picker's sources, empty. Phase 3 is about the *pane*, not the picker —
+ *  but the pane's insert handler is only mounted on a Code step, which is what
+ *  `data` identifies. */
+const EMPTY_DATA: CodeDataSources = { itemFields: [], live: false, inputs: [], variables: [] };
 
 function runState(overrides: Partial<CodeRunState> = {}): CodeRunState {
   return { run: vi.fn(), running: false, result: null, disabled: false, ...overrides };
@@ -105,7 +112,7 @@ describe('CodeWorkspace', () => {
   it('runs the same run the panel does, and refuses when there is no flow yet', () => {
     const run = vi.fn();
     const { rerender } = workspace({ codeRun: runState({ run }) });
-    fireEvent.click(screen.getByRole('button', { name: /Run step/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Run code/ }));
     expect(run).toHaveBeenCalled();
 
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -122,7 +129,7 @@ describe('CodeWorkspace', () => {
         />
       </QueryClientProvider>,
     );
-    expect(screen.getByRole('button', { name: /Run step/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Run code/ })).toBeDisabled();
   });
 
   it('closes from its own control as well as from Esc', () => {
@@ -152,5 +159,105 @@ describe('CodeWorkspace', () => {
     document.body.append(host);
     workspace({ host });
     expect(host.querySelector('section')).not.toBeNull();
+  });
+});
+
+describe('CodeWorkspace — click a field to insert it (B3 Phase 3)', () => {
+  it('puts a read of the field at the caret, from the value you were looking at', () => {
+    const onChange = vi.fn();
+    workspace({ onChange, value: '', data: EMPTY_DATA });
+    // The demo, and the thing no competitor does without a drag: the author is
+    // looking at `a@b.com` and clicking it writes the code that fetches it.
+    fireEvent.click(screen.getByRole('button', { name: /Insert into your code: email/ }));
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["email"]');
+  });
+
+  it('says the rows are clickable before you click one', () => {
+    workspace({ data: EMPTY_DATA });
+    expect(
+      screen.getByText('Click a field to insert a read of it into your code'),
+    ).toBeInTheDocument();
+  });
+
+  it('brackets a field name a property accessor could not carry', () => {
+    const onChange = vi.fn();
+    workspace({
+      onChange,
+      value: '',
+      data: EMPTY_DATA,
+      pinnedData: { trigger: [{ json: { 'order id': 7 } }] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Insert into your code: order id/ }));
+    // n8n's equivalent emits `$json.order id` here, which does not parse. This
+    // is the whole reason the spelling lives in one module.
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["order id"]');
+  });
+
+  it('treats a dotted key as one key, not a path', () => {
+    const onChange = vi.fn();
+    workspace({
+      onChange,
+      value: '',
+      data: EMPTY_DATA,
+      pinnedData: { trigger: [{ json: { 'a.b': 1 } }] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Insert into your code: a\.b/ }));
+    // `subscriptKey`, not `subscriptPath`: the item's own top-level key is one
+    // name even when it contains a dot, and splitting it would emit a read of a
+    // field that does not exist.
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["a.b"]');
+  });
+
+  it('numbers the item it came from, so the second item reads as the second', () => {
+    const onChange = vi.fn();
+    workspace({
+      onChange,
+      value: '',
+      data: EMPTY_DATA,
+      pinnedData: { trigger: [{ json: { sku: 'a' } }, { json: { sku: 'b' } }] },
+    });
+    const rows = screen.getAllByRole('button', { name: /Insert into your code: sku/ });
+    fireEvent.click(rows[1]!);
+    expect(onChange).toHaveBeenCalledWith('items[1]["json"]["sku"]');
+  });
+
+  it('leaves the Output pane read-only — those items are not something code reads', () => {
+    workspace({
+      data: EMPTY_DATA,
+      codeRun: runState({
+        result: { ok: true, items: [{ total: 3 }], logs: [], duration_ms: 4 },
+      }),
+    });
+    expect(screen.getByRole('tab', { name: /^Output/ })).toHaveAttribute('aria-selected', 'true');
+    expect(
+      screen.queryByRole('button', { name: /Insert into your code/ }),
+    ).not.toBeInTheDocument();
+  });
+});
+
+/** Phase 5: the workspace's own editor is a drop target too — see
+ *  `CodePane.test.tsx`'s own suite for the full commitField/side-effect
+ *  coverage this mirrors. */
+describe('CodeWorkspace — field drop (Phase 5)', () => {
+  const CATALOG: Catalog = {
+    steps: [
+      {
+        id: 'trigger',
+        name: 'trigger',
+        kindLabel: 'Webhook',
+        manifest: { category: 'Triggers', kind: 'trigger' },
+        direct: true,
+        live: true,
+        fields: [{ id: 'email', label: 'email', path: '["email"]', type: 'string', depth: 0 }],
+      },
+    ],
+  };
+
+  it('inserts what a click on the same field would', () => {
+    const onChange = vi.fn();
+    workspace({ onChange, value: '', data: EMPTY_DATA, catalog: CATALOG, flowId: 'flow-1' });
+    const host = screen.getByTestId('code-editor');
+    fireEvent.drop(host, { dataTransfer: { types: [FIELD_DRAG_MIME], getData: () => 'trigger::email' } });
+    expect(onChange).toHaveBeenCalledWith('items[0]["json"]["email"]');
   });
 });

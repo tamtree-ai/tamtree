@@ -82,6 +82,13 @@ export interface UseRunTreeArgs {
    *  a selection. A string, not the array, so an unrelated edit to a node's
    *  params does not rebuild the tree. */
   canvasNodeIds: string[];
+  /**
+   * §4.3 for B8's synthesised rows — see `withSkippedSteps`. Separate from
+   * `describe` because a step the run never reached has no row and therefore no
+   * node type, so the id is the only thing to name it from. Optional, and the
+   * drawer passes nothing: it sits beside a canvas already printing the names.
+   */
+  nameOf?: (nodeId: string) => string | undefined;
   /** The editor's one selection, and how to move it. */
   selectedId: string | null;
   onSelectStep: (stepId: string) => void;
@@ -202,6 +209,7 @@ export function useRunTree({
   onSelectStep,
   runLabel,
   describe,
+  nameOf,
   finished,
   status,
   edges,
@@ -342,8 +350,8 @@ export function useRunTree({
         canvas.has(step.node_id.split(RUN_STEP_PASS_SEP)[0]),
     );
     if (!ranOnThisGraph) return measured;
-    return withSkippedSteps(measured, skippedStepRows(graph, edgeList, canvasFacts));
-  }, [measured, versionMatches, nodeIdsKey, steps.data, graph, edgeList, canvasFacts]);
+    return withSkippedSteps(measured, skippedStepRows(graph, edgeList, canvasFacts), nameOf);
+  }, [measured, versionMatches, nodeIdsKey, steps.data, graph, edgeList, canvasFacts, nameOf]);
 
   const byPath = useMemo(() => {
     const index = new Map<string, RunNode>();
@@ -458,6 +466,17 @@ export function useRunTree({
      `revealFailure` uses (`setView('output')` because the pane is now
      answering about a different row), and it stays once-per-failure, so it
      cannot pull the focus back off a row someone chose afterwards.
+
+     **`'output'` and not `'logs'`, and that is not an oversight.** B5 Phase 7
+     was written to change this line, on the premise that a failed step opens
+     "on an empty output table". It does not: `Output` branches on
+     `status === 'failed'` and renders the whole trace — message, step,
+     expression, and which item of how many (`RunDetail.tsx`, pinned by *shows
+     a failure's trace instead of an empty table*). `Logs` is the timeline —
+     started, received 2, failed after 3ms — and carries no reason at all. So
+     switching to `'logs'` would move the reader from the traceback to a
+     summary of the traceback's absence. Phase 7's goal already holds here;
+     the line stays.
 
      **Once per failure means once per failure of a run**, which is why the
      run id is in the key. A path alone said "boom" for every run that ever

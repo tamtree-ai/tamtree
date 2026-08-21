@@ -2037,6 +2037,12 @@
             ],
             "title": "Error"
           },
+          "inputs": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Inputs",
+            "type": "object"
+          },
           "items": {
             "anyOf": [
               {

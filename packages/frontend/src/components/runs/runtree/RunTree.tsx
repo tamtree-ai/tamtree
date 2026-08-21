@@ -47,6 +47,7 @@ import {
   isWaitingRow,
   itemFlow,
   rowItemLabel,
+  skippedReason,
   statusWord,
   type RunOverallStatus,
 } from './run-detail';
@@ -503,7 +504,16 @@ function TreeRow({
             worth saying in that space. The prototype does the same. */}
         {subtitles && (
           <span className="truncate text-xs leading-tight text-ink-3">
-            {node.description || status}
+            {/* A row that never ran has no description and no duration, so
+                `|| status` printed its status twice — once here and once in the
+                column beside it. What it has instead is a reason, which is the
+                only thing about such a row worth a second line. Capitalised
+                because this one starts a line; the pane's sentence uses the
+                same clause mid-sentence. */}
+            {node.description ||
+              (node.kind === 'never-ran'
+                ? upperFirst(skippedReason(node))
+                : status)}
           </span>
         )}
       </span>
@@ -550,6 +560,12 @@ function TreeRow({
       )}
     </div>
   );
+}
+
+/** `gate sent nothing this way` → `Gate sent nothing this way`. Only the first
+ *  character, so a name that is already capitalised is left alone. */
+function upperFirst(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 const STATUS_TEXT: Partial<Record<RunOverallStatus, string>> = {

@@ -13,10 +13,10 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Settings2, SlidersHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
-import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
+import { CountChip, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
@@ -54,14 +54,16 @@ import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
 import { BranchesCard } from './steppanel/BranchesCard';
-import { planCards } from './steppanel/card-inventory';
-import { CodePane } from './steppanel/CodePane';
+import { planCards, summarizeCard } from './steppanel/card-inventory';
+import { CodePane, CodeRunButton } from './steppanel/CodePane';
+import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
+import { directReadHint } from './steppanel/direct-read';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { DataStrip } from './steppanel/DataStrip';
 import { InsertTargetProvider } from './steppanel/insert-target';
-import { CompactEmpty, StepCard } from './steppanel/StepCard';
+import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
@@ -74,6 +76,10 @@ import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor } from './KeyValueEditor';
 import { keyValueParam } from './key-value-params';
+import { useCodeData, type CodeDataSources } from './steppanel/code-data';
+import { buildCodeCatalog } from './insertpicker/code-adapter';
+import type { Catalog } from './insertpicker/catalog';
+import type { InsertPickerProps } from './insertpicker/InsertPicker';
 import { useStepContracts } from './use-step-contract';
 import { groupParams, orderSetup, type FieldRowGroup } from './param-groups';
 import type { NodeRunState } from './run';
@@ -131,7 +137,14 @@ interface FieldControlProps {
   /** CN1: language for a `code` param, read from the node's sibling `language`
    *  value (defaults to python). Only the Code node threads this. */
   codeLanguage?: CodeLanguage;
-  /** CN3: `Cmd/Ctrl-Enter` inside the editor runs the code (T1.5). */
+  /** Design spec §B2: the Code card header's own language toggle. Only the
+   *  Code node threads this — every other field type's onChange stays
+   *  scoped to its own field name, and this one deliberately writes to
+   *  `language` from inside the `code` field's own render branch. */
+  codeOnLanguageChange?: (language: CodeLanguage) => void;
+  /** CN3: `Cmd/Ctrl-Enter` inside the editor runs the code (T1.5). The
+   *  visible `▶ Run code` trigger is the Code card title's accessory, not a
+   *  prop on this field. */
   codeOnRun?: () => void;
   /** CN7: opens the "Generate with AI" prompt bar (T4.2). */
   codeOnGenerate?: () => void;
@@ -139,11 +152,100 @@ interface FieldControlProps {
   codeLastRun?: string;
   /** C3: `⌘E` — hand the whole editor to this step's code. */
   codeOnOpenWorkspace?: () => void;
+  /** B3: what this step's code can see (`useCodeData`) — the `@` popup's
+   *  completions and the argument chips under the editor. Only the Code node
+   *  threads this. */
+  codeData?: CodeDataSources;
+  /** Design spec §A: the insert picker's own catalogue — every upstream
+   *  step, direct and indirect (D-CN1). Only the Code node threads this. */
+  codeCatalog?: Catalog;
+  /** D-CN1 option 2: an indirect pick asks for the visible Input Data row
+   *  that makes the read real. */
+  codeOnIndirectInsert?: InsertPickerProps['onIndirectInsert'];
+  /** Design spec §A3: where the insert picker's `dock` frame portals to. The
+   *  same mount point the code workspace uses (`overlayHost` above) — both
+   *  are "Code step and the ⌘E workspace only" callers of the dock. */
+  overlayHost?: HTMLElement | null;
+  /** Told when the Code field's own picker docks or undocks, so the canvas
+   *  can reserve the width it costs. */
+  codeOnInsertDockOpenChange?: (open: boolean) => void;
+  /** Design spec §B4: the `Uses` line's step names select on the canvas.
+   *  Only the Code node threads this — it is `ParamPanel`'s own
+   *  `onSelectStep`, the same one `StepPanelNav` already uses. */
+  codeOnSelectStep?: (id: string) => void;
 }
 
 /** The params that hold a schema (§17.12) and render as the typed-row builder
  *  rather than a JSON textarea: what a trigger sends, and what a step produces. */
 const SCHEMA_PARAMS = new Set(['input_schema', 'output_schema']);
+
+/**
+ * §G6 — the Inputs section, shut.
+ *
+ * It sits under the editor because that is where the code reading it is, and
+ * it is shut because the rows are *plumbing you set up once and then read from
+ * your code*: after the wiring is done, the thing an author returns to this
+ * step for is the code, not the rows. Open, three rows push the settings cards
+ * a screen down on a tablet for information already restated as chips directly
+ * under the editor.
+ *
+ * **Shut is only acceptable because the summary carries the count and the
+ * accessors.** The whole §G argument is that the card must show the exact text
+ * the code types; a collapsed section printing only "3 inputs" would take that
+ * back. So the summary line *is* `inputs["a"] · inputs["b"]`, with the count
+ * as the accessory — the answer to "what can I read here" is on screen
+ * whether or not anyone opens this.
+ *
+ * A picker insert that creates a row must **not** open this. The caret is in
+ * the editor; opening the rows steals it and scrolls the settings off a
+ * tablet. D-CN1's visible consent is the summary updating (count + accessor),
+ * not the section expanding. The author opens it when they want to edit a
+ * row.
+ *
+ * Every other node's key/value param is unaffected (`active` is false), and it
+ * renders exactly the bare editor it did before.
+ */
+function CodeInputsFrame({
+  active,
+  names,
+  open,
+  onOpenChange,
+  children,
+}: {
+  active: boolean;
+  names: readonly string[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  if (!active) return children;
+  return (
+    <InlineDisclosure
+      title="Inputs"
+      description={
+        names.length === 0
+          ? 'Values fetched before your code runs.'
+          : names.map((name) => inputAccessor(name)).join(' · ')
+      }
+      accessory={
+        <CountChip count={names.length} label={names.length === 1 ? 'input' : 'inputs'} />
+      }
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      {children}
+    </InlineDisclosure>
+  );
+}
+
+/** §G1: the Code node's Inputs rows are read back as `inputs["name"]`, so each
+ *  row draws its name inside that accessor. Module-level and spelled by
+ *  `code-accessors` — a stable identity per render, and the frame follows the
+ *  house bracket form rather than restating it in JSX. */
+const INPUT_ACCESSOR = {
+  affix: accessorAffix(inputAccessor),
+  spell: inputAccessor,
+};
 
 /** Param types whose control fires once per user action (select / switch /
  *  checkbox, or a textarea that already batches to blur): the change is its own
@@ -254,10 +356,22 @@ function FieldControl(props: FieldControlProps) {
           onRun={props.codeOnRun}
           lastRun={props.codeLastRun}
           onOpenWorkspace={props.codeOnOpenWorkspace}
-          // B2: the same two props the pill menu already gets. The code body
-          // was the one field in the panel that could not insert a reference.
-          variables={props.variables}
-          onEditVariables={props.onEditVariables}
+          // B3: what the sandbox can see, for the argument chips and the `@`
+          // popup's completions. Design spec §A: the picker's own catalogue
+          // is a separate prop — `InsertPicker` is the reusable core and does
+          // not know `CodeDataSources` exists.
+          data={props.codeData}
+          catalog={props.codeCatalog}
+          flowId={props.flowId}
+          onIndirectInsert={props.codeOnIndirectInsert}
+          onWantData={props.onWantContracts}
+          overlayHost={props.overlayHost}
+          onInsertDockOpenChange={props.codeOnInsertDockOpenChange}
+          label={field.label}
+          required={field.required}
+          onGenerate={props.codeOnGenerate}
+          onSelectStep={props.codeOnSelectStep}
+          onLanguageChange={props.codeOnLanguageChange}
         />
       );
 
@@ -935,30 +1049,10 @@ function FieldControlBody(props: FieldControlProps) {
     <FieldControl {...props} />
   );
 
-  if (field.type === 'code' && props.codeOnGenerate) {
-    return (
-      <div className="flex flex-col gap-1.5">
-        <div className="flex items-center justify-between gap-2">
-          <Label>
-            {field.label}
-            {field.required && <span className="ml-0.5 text-danger-ink">*</span>}
-          </Label>
-          <button
-            type="button"
-            onClick={props.codeOnGenerate}
-            className="touch-target flex items-center gap-1 rounded-sm px-1.5 py-[3px] text-sm font-semibold text-brand-ink hover:bg-brand-soft"
-          >
-            ✦ Generate with AI
-            <span className="rounded-sm bg-brand-soft px-1 text-xs font-bold tracking-wide uppercase">
-              Beta
-            </span>
-          </button>
-        </div>
-        {control}
-      </div>
-    );
-  }
-
+  // `CodePane` draws its own header (design spec §B2 — `CODE` label,
+  // `✦ Generate`, `{ } Insert data`), so a `code` field's control is not
+  // wrapped in a second one the way every other field type is (`FieldRow`
+  // below still skips `PanelField`'s own label for the same reason).
   return control;
 }
 
@@ -970,7 +1064,13 @@ function FieldRow(props: FieldControlProps) {
     return <FieldControlBody {...props} />;
   }
 
-  if (field.type === 'code' && props.codeOnGenerate) {
+  if (field.type === 'code') {
+    // `CodePane` draws its own label (design spec §B2's Code card header) —
+    // every `code`-type field is the Code node's own `code` param in
+    // practice, so this is unconditional rather than gated on `codeOnGenerate`
+    // (which is absent when codegen is disabled, and was never a signal about
+    // *labelling*). A second label from `PanelField` here would be the
+    // one this component exists to prevent duplicating.
     return (
       <div onBlur={props.onCommit}>
         <FieldControlBody {...props} />
@@ -1182,6 +1282,11 @@ export interface ParamPanelProps {
    *  canvas as well as this panel. Omitted by non-canvas callers, and then the
    *  workspace falls back to a fixed overlay (`CodeWorkspace`). */
   overlayHost?: HTMLElement | null;
+  /** Told when the Code field's own insert picker docks or undocks — whether
+   *  from `CodePane`'s own trigger or from the ⌘E workspace's. Both are the
+   *  same picker in different frames (design spec §A3), so one callback
+   *  covers either. */
+  onInsertDockOpenChange?: (open: boolean) => void;
   /** §20.3 soft freeze: a composer turn is editing this flow, so the user's own
    *  edits are held until it lands. `inert` (React 19) takes the whole body out
    *  of pointer *and* keyboard reach in one call — putting `disabled` on each
@@ -1233,6 +1338,7 @@ export function ParamPanel({
   onClose,
   inboundSources = [],
   overlayHost,
+  onInsertDockOpenChange,
   readOnly,
 }: ParamPanelProps) {
   // Stable identity so PillInput's relabel effect fires only on an actual
@@ -1248,6 +1354,12 @@ export function ParamPanel({
   // reaches for data (`Insert data` opening, or a pill already needing a type
   // to validate against), so merely selecting a node costs nothing.
   const [wantsContracts, setWantsContracts] = useState(false);
+  /* §G6: the Inputs section's open state. Shut by default and **per step** —
+     `ParamPanel` is keyed by node in its parent, so selecting another step
+     mounts a new panel and this starts shut again, exactly like `wrap` and the
+     chips toggle. A section you opened once should not follow you down the
+     flow. A picker-created row updates the summary; it does not open this. */
+  const [inputsOpen, setInputsOpen] = useState(false);
   const needsValidation = useMemo(
     () =>
       Object.values(instance?.params ?? {}).some(
@@ -1332,6 +1444,80 @@ export function ParamPanel({
   // unconditional. Inert for every node but the Code node — it only calls the
   // endpoint when `run` fires.
   const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {});
+
+  /* B3 — what this step's code can see, as one answer for three consumers: the
+     `@` popup, the editor's data picker, and the workspace's panes. Computed
+     here rather than inside each surface for the reason `useStepInput` was
+     extracted in the first place — two components asking "what arrives here"
+     two ways are two answers, disagreeing exactly when it matters.
+
+     Declared before the early return so hook order stays unconditional, and
+     inert for every node but the Code node: `useStepInput`'s query is the one
+     the Input card already issues, and the rest is memoized arithmetic over
+     props the panel is holding anyway. */
+  const codeData = useCodeData({
+    upstreamSteps,
+    runId,
+    pinnedData,
+    // The nearest ancestor's contract — the same step `useStepInput` reads
+    // items from, so the declared shape and the observed one describe the one
+    // thing that actually arrives. Lazy: `undefined` until the picker asks.
+    contract: contracts[upstreamSteps[0]?.id ?? ''],
+    inputData: instance?.params?.input_data,
+    variables,
+  });
+  /* Design spec §A: the insert picker's own catalogue — every upstream step,
+     direct and indirect (D-CN1), built from the same `codeData`/`upstreamSteps`
+     /`contracts` the panel already holds. Phase 2 called this with an empty
+     manifests record, since `FlowCanvas`'s `upstreamSteps` carried only
+     `id`/`name`/`isTrigger`; Phase 3 widened it to also carry `manifest`
+     (`InsertDataMenu.tsx`'s `UpstreamRef`) and this reads it straight through
+     — a step whose manifest is still unfetched keeps `undefined`, and
+     `toCatalogStep` (`code-adapter.ts`) already renders that with `tileFor`'s
+     own fallback tile rather than dropping the step. Computed unconditionally,
+     like `codeData` above, so the hook order stays stable across the early
+     return below. */
+  const upstreamManifests = useMemo(
+    () => Object.fromEntries(upstreamSteps.map((step) => [step.id, step.manifest])),
+    [upstreamSteps],
+  );
+  const codeCatalog = useMemo(
+    () =>
+      buildCodeCatalog(
+        instance?.params?.language === 'javascript' ? 'javascript' : 'python',
+        codeData,
+        upstreamSteps,
+        contracts,
+        upstreamManifests,
+      ),
+    [instance?.params?.language, codeData, upstreamSteps, contracts, upstreamManifests],
+  );
+  /* §G4: the step whose items arrive here, from the catalogue that already
+     answers this for the editor's reference chips — one derivation of "which
+     step is direct", not two that could disagree. Bound into the row-level
+     question `KeyValueEditor` asks per row. */
+  const directRead = useMemo(() => {
+    const directStep = codeCatalog.steps.find((step) => step.direct);
+    return (value: string) => directReadHint(value, directStep);
+  }, [codeCatalog]);
+  /* D-CN1 option 2: an indirect pick creates the Input Data row that makes the
+     read real — visibly, through the ordinary param `onChange`, so it is one
+     undo entry (⌘Z) and the row appears where every other Input row does,
+     under the editor. */
+  const handleIndirectInsert = useCallback<NonNullable<InsertPickerProps['onIndirectInsert']>>(
+    ({ sideEffect }) => {
+      const rows = instance?.params?.input_data;
+      onChange('input_data', [
+        ...(Array.isArray(rows) ? rows : []),
+        { key: sideEffect.name, value: sideEffect.expression },
+      ]);
+      // The row is created — D-CN1 still holds — but the section stays shut.
+      // Opening it would steal the caret the insert just put in the editor,
+      // which is the surface the author is looking at. The closed summary
+      // (count + `inputs["name"]`) is the visible consent.
+    },
+    [instance?.params?.input_data, onChange],
+  );
   // T3.10's AI half, same shape and same reason: inert until `infer` fires.
   const schemaInfer = useSchemaInfer(flowId, instance?.id ?? '', instance?.params ?? {});
   // CN7 codegen. Apply writes through the ordinary param `onChange`, so an
@@ -1440,8 +1626,7 @@ export function ParamPanel({
   /* C1 — on a trigger, the declaration is not one of the fields you scroll
      past on the way to the payload. It is pulled out here and rendered as its
      own collapsed card *below* Test data, so the order on screen is data, then
-     the shape derived from it. Everywhere else (a Code node's `output_schema`)
-     it renders exactly as it did. */
+     the shape derived from it. */
   const visible = manifest.params
     .filter((field) => isFieldVisible(field, values, manifest.params))
     .filter((field) => !(hasModelTier && field.name === 'model_tier'))
@@ -1517,6 +1702,12 @@ export function ParamPanel({
                 value={values.asset_id ?? ''}
                 onChange={onChange}
               />
+            ) : isCodeNode && field.name === 'language' ? (
+              // Design spec §B2: rendered inline in the Code card's own
+              // header (`CodePane`'s `onLanguageChange`), not as an ordinary
+              // field below the editor — see `CodePane`'s own comment on why
+              // that used to be a second row wearing the header's clothes.
+              null
             ) : isCodeNode && field.name === 'network_hosts' ? null : isCodeNode && // rendered inside the network section
               field.name === 'network' ? (
               <NetworkControl
@@ -1557,6 +1748,12 @@ export function ParamPanel({
               // textarea, which is why "Insert data" was missing from Set
               // Fields, an HTTP body and a Code step's inputs: the promise of
               // T3.8 reached exactly one control path and these were not it.
+              //
+              // On a Code step the Inputs disclosure is always on screen, even
+              // empty: the closed summary is the count and (once there are
+              // any) the accessors. Hiding it until the first picker insert
+              // made that insert also *create* the card, which opened it and
+              // stole the editor caret.
               <div
                 key={`${instance.id}:${field.name}`}
                 // Text inside the rows updates the draft per keystroke and
@@ -1564,13 +1761,34 @@ export function ParamPanel({
                 // every other text control in the panel keeps.
                 onBlur={onCommit}
               >
+                <CodeInputsFrame
+                  active={isCodeNode && field.name === 'input_data'}
+                  names={codeData?.inputs ?? []}
+                  open={inputsOpen}
+                  onOpenChange={setInputsOpen}
+                >
                 <KeyValueEditor
                   {...keyValueParam(manifest.name, field.name)!}
                   label={field.label}
                   description={field.description}
+                  hideLabel={isCodeNode && field.name === 'input_data'}
                   required={field.required}
                   value={values[field.name] ?? field.default ?? null}
                   onChange={(next) => (onInput ?? onChange)(field.name, next)}
+                  accessor={
+                    isCodeNode && field.name === 'input_data' ? INPUT_ACCESSOR : undefined
+                  }
+                  // §G2: what the last Run code resolved these rows to. The
+                  // server reports it because the server is what resolved it;
+                  // the panel only carries it across.
+                  resolvedValues={
+                    isCodeNode && field.name === 'input_data'
+                      ? codeRun.result?.inputs
+                      : undefined
+                  }
+                  directRead={
+                    isCodeNode && field.name === 'input_data' ? directRead : undefined
+                  }
                   nodeNames={nodeNames}
                   upstreamSteps={upstreamSteps}
                   upstreamNames={upstreamNames}
@@ -1581,6 +1799,7 @@ export function ParamPanel({
                   payload={payloadContract}
                   onWantContracts={() => setWantsContracts(true)}
                 />
+                </CodeInputsFrame>
               </div>
             ) : (
               <FieldRow
@@ -1606,6 +1825,13 @@ export function ParamPanel({
                 }
                 codeLastRun={isCodeNode ? codeRunSummary(codeRun) : undefined}
                 codeOnOpenWorkspace={isCodeNode ? () => setWorkspaceOpen(true) : undefined}
+                codeData={isCodeNode ? codeData : undefined}
+                codeCatalog={isCodeNode ? codeCatalog : undefined}
+                codeOnIndirectInsert={isCodeNode ? handleIndirectInsert : undefined}
+                overlayHost={overlayHost}
+                codeOnInsertDockOpenChange={isCodeNode ? onInsertDockOpenChange : undefined}
+                codeOnSelectStep={isCodeNode ? onSelectStep : undefined}
+                codeOnLanguageChange={isCodeNode ? (lang) => onChange('language', lang) : undefined}
                 onChange={(value) =>
                   (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(
                     field.name,
@@ -1643,6 +1869,17 @@ export function ParamPanel({
         belongsToFlow={belongsToFlow}
         onRename={onRename}
         onClose={onClose}
+        // Design spec §B1: "Code · Runs your Python in a sandbox" — the
+        // manifest's own title plus a clause naming the thing that actually
+        // varies here (the language toggle), replacing the generic
+        // manifest description only for this one node type.
+        subtitle={
+          isCodeNode
+            ? `${manifest.display_name} · Runs your ${
+                values.language === 'javascript' ? 'JavaScript' : 'Python'
+              } in a sandbox`
+            : undefined
+        }
         nav={
           onSelectStep && (
             <StepPanelNav neighbours={neighbours} onSelectStep={onSelectStep} />
@@ -1693,7 +1930,10 @@ export function ParamPanel({
 
           {/* C1 — what this step is about to receive, above the fields that read
               it. First in the body after the banner, because the input is the
-              thing you are writing *against*. */}
+              thing you are writing *against*. A Code step skips it: Insert is
+              the catalogue, and the workspace Input pane is the table you click
+              while writing. A third copy above the editor was a table you could
+              not insert code from without scrolling past it. */}
           {isTrigger ? (
             <DataStrip
               items={pinnedData?.[instance.id]}
@@ -1720,7 +1960,7 @@ export function ParamPanel({
               runId={runId}
               runState={runState}
             />
-          ) : (
+          ) : isCodeNode ? null : (
             <InputCard
               upstreamSteps={upstreamSteps}
               runId={runId}
@@ -1780,13 +2020,45 @@ export function ParamPanel({
             // Each card partitions its own: a boolean or a number is still a
             // compact settings row, inside the card it belongs to.
             const held = partitionSettingsFields(fields, manifest.name);
+            /* C-B4 — the whole of "shorten the panel without tabs". A collapsed
+               card costs one line instead of a section, and that trade is only
+               honest if its header says what is behind it: a count for "is
+               there anything in there", a dot for "do I owe this step
+               something". Without them the panel is not shorter, it is the same
+               panel with the information moved behind a click — which is the
+               charge the tab bar was removed for. */
+            const summary = summarizeCard(fields, values);
+            // Design spec §B5: a per-card value summary — "math (stdlib)",
+            // "10s · no network" — replaces the static `description` line
+            // when the card has one; the count drops out of `CardBadge` at
+            // the same time, since the summary text already answers "is
+            // there anything in here" with more than a number. A card with
+            // no `summary` (every non-Code entry, today) keeps exactly the
+            // count-and-dot behaviour this had before.
+            const valueSummary = spec.summary?.(values) ?? null;
             return (
               <StepCard
                 key={`${instance.id}:card:${spec.title}`}
                 title={spec.title}
                 icon={spec.icon}
-                description={spec.description}
+                description={valueSummary ?? spec.description}
                 collapsible={spec.collapsible}
+                defaultOpen={Boolean(spec.openWhenFilled) && (summary.count ?? 0) > 0}
+                accessory={
+                  isCodeNode && fields.some((field) => field.type === 'code') ? (
+                    <CodeRunButton
+                      ref={runButtonRef}
+                      onRun={codeRun.run}
+                      running={codeRun.running}
+                      disabled={codeRun.disabled}
+                    />
+                  ) : spec.collapsible ? (
+                    <CardBadge
+                      count={valueSummary != null ? null : summary.count}
+                      needsAttention={summary.needsAttention}
+                    />
+                  ) : undefined
+                }
               >
                 {orderSetup(held.primary).map((row) => (
                   <FieldRowGroupView key={row.map((field) => field.name).join('+')} row={row}>
@@ -1837,7 +2109,6 @@ export function ParamPanel({
           {isCodeNode && (
             <CodeRunSection
               {...codeRun}
-              runButtonRef={runButtonRef}
               onFixWithAi={codeGen.disabled ? undefined : () => codeGen.start('fix')}
               onAdoptShape={(schema) => onChange('output_schema', schema)}
               schemaInfer={readOnly ? undefined : schemaInfer}
@@ -1932,10 +2203,15 @@ export function ParamPanel({
           upstreamSteps={upstreamSteps}
           runId={runId}
           pinnedData={pinnedData}
-          variables={variables}
-          onEditVariables={onEditVariables}
+          data={codeData}
+          catalog={codeCatalog}
+          flowId={flowId}
+          onIndirectInsert={handleIndirectInsert}
+          onWantData={() => setWantsContracts(true)}
           onClose={() => setWorkspaceOpen(false)}
           host={overlayHost}
+          onInsertDockOpenChange={onInsertDockOpenChange}
+          onSelectStep={onSelectStep}
         />
       )}
     </StepPanelShell>

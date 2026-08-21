@@ -340,14 +340,14 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 ### `tamtree.code`
 
-**Code** — Runs your Python code in a sandbox. Your code sees `items` (the incoming items) and `inputs` (your Input Data values). Set `items` to what the next step should receive.
+**Code** — Runs your Python code in a sandbox. Your code sees `items` (the incoming items), `inputs` (your Inputs values) and `variables` (the flow's variables, read-only). Set `items` to what the next step should receive.
 
 `kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `language` | `options` | no | `python` |  |
-| `input_data` | `collection` | no | `[]` | Named values your code reads as `inputs`. Each value can be a literal or a {{ }} expression pulling from an earlier step. |
+| `input_data` | `collection` | no | `[]` | Tamtree works these out before your code runs, then hands them over. Your code just reads the value — {{ }} never goes inside code. |
 | `packages` | `collection` | no | `[]` | Public PyPI or npm packages this step can import. Leave the version blank to use the newest at the time you add it — it is then locked, so later runs get the same code. |
 | `code` | `code` | yes | — |  |
 | `timeout_s` | `number` | no | `30` |  |

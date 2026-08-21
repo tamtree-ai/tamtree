@@ -60,7 +60,9 @@ def test_st_3_resolve_inputs_cannot_reach_credential_material() -> None:
             node_items={},
         )
     message = str(excinfo.value)
-    assert "Input Data" in message
+    # The label is "Inputs" now (B3's vocabulary lock): one word per concept,
+    # and "input" belongs to the items arriving from the step before.
+    assert "Inputs" in message
     assert "credentials" in message  # the refusal names the unknown variable
 
 

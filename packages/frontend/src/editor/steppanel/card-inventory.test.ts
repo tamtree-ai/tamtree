@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ParamField } from '../types';
-import { CARD_INVENTORY, planCards } from './card-inventory';
+import { CARD_INVENTORY, planCards, summarizeCard } from './card-inventory';
 
 const field = (name: string, extra: Partial<ParamField> = {}): ParamField =>
   ({ name, label: name, type: 'string', ...extra }) as ParamField;
@@ -61,5 +61,158 @@ describe('planCards', () => {
       const claimed = specs.flatMap((spec) => spec.fields ?? []);
       expect(new Set(claimed).size, `${name} names a field twice`).toBe(claimed.length);
     }
+  });
+});
+
+describe('summarizeCard — what a collapsed card says about itself (B4)', () => {
+  it('counts the entries behind the twisty', () => {
+    const fields = [field('input_data', { type: 'collection' })];
+    expect(summarizeCard(fields, { input_data: [{ key: 'a' }, { key: 'b' }] })).toEqual({
+      count: 2,
+      needsAttention: false,
+    });
+  });
+
+  it('says zero rather than nothing for a list-shaped card that is empty', () => {
+    // "0 inputs" is the fact that lets you skip the card without opening it.
+    expect(summarizeCard([field('input_data', { type: 'collection' })], {})).toEqual({
+      count: 0,
+      needsAttention: false,
+    });
+  });
+
+  it('counts nothing for a card that holds no list', () => {
+    // `null`, not `0`: "0 of nothing" is a number that means nothing, and a
+    // Limits card reading `0` beside its heading would be actively misleading.
+    expect(summarizeCard([field('timeout_s', { type: 'number' })], { timeout_s: 30 }).count).toBe(
+      null,
+    );
+  });
+
+  it('raises the dot for a required field left empty', () => {
+    // The half a count cannot carry: an unfilled requirement reads as `0`
+    // exactly like a card you have simply not needed yet.
+    expect(summarizeCard([field('code', { required: true })], {}).needsAttention).toBe(true);
+    expect(
+      summarizeCard([field('code', { required: true })], { code: 'x = 1' }).needsAttention,
+    ).toBe(false);
+  });
+
+  it('treats 0 and false as answers, not as gaps', () => {
+    // A timeout of 0 and a switch turned off are decisions. Marking them would
+    // put an attention dot on a step nobody has to touch.
+    expect(
+      summarizeCard([field('timeout_s', { type: 'number', required: true })], { timeout_s: 0 })
+        .needsAttention,
+    ).toBe(false);
+    expect(
+      summarizeCard([field('network', { type: 'boolean', required: true })], { network: false })
+        .needsAttention,
+    ).toBe(false);
+  });
+
+  it('falls back to the field default before calling it empty', () => {
+    expect(
+      summarizeCard([field('packages', { type: 'collection', required: true, default: ['x'] })], {})
+        .needsAttention,
+    ).toBe(false);
+  });
+});
+
+describe('the Code step opens on what you are writing (B4)', () => {
+  it('does not give named values a sibling Inputs card', () => {
+    expect(CARD_INVENTORY['tamtree.code']!.some((spec) => spec.title === 'Inputs')).toBe(false);
+    expect(CARD_INVENTORY['tamtree.code']![0]!.fields).toEqual(['language', 'code', 'input_data']);
+  });
+
+  it('leaves Packages shut whether or not it has entries', () => {
+    // Reference material you set once, not something you read while writing the
+    // code beside it — the distinction `openWhenFilled` exists to draw.
+    const packages = CARD_INVENTORY['tamtree.code']!.find((spec) => spec.title === 'Packages')!;
+    expect(packages.collapsible).toBe(true);
+    expect(packages.openWhenFilled).toBeUndefined();
+  });
+
+  it('leaves the Code card itself always open', () => {
+    const code = CARD_INVENTORY['tamtree.code']!.find((spec) => spec.title === 'Code')!;
+    expect(code.collapsible).toBeUndefined();
+  });
+
+  it('orders the four settings cards Code, Output shape, Packages, Limits & access (§B5)', () => {
+    expect(CARD_INVENTORY['tamtree.code']!.map((spec) => spec.title)).toEqual([
+      'Code',
+      'Output shape',
+      'Packages',
+      'Limits & access',
+    ]);
+  });
+});
+
+/** Design spec §B5: a per-card value summary — "math (stdlib)", "10s · no
+ *  network" — in place of the static description/count. Only `tamtree.code`
+ *  entries carry one this phase; every other inventory entry's `summary` is
+ *  `undefined`, which `summarizeCard`'s caller (`ParamPanel.tsx`) already
+ *  treats as "keep today's behaviour". */
+describe('CARD_INVENTORY[tamtree.code] — value summaries (§B5 Phase 6)', () => {
+  const cardSummary = (title: string) =>
+    CARD_INVENTORY['tamtree.code']!.find((spec) => spec.title === title)!.summary!;
+
+  describe('Output shape', () => {
+    const summary = cardSummary('Output shape');
+
+    it('says "Not defined yet" with no schema', () => {
+      expect(summary({})).toBe('Not defined yet');
+      expect(summary({ output_schema: null })).toBe('Not defined yet');
+    });
+
+    it('counts the declared top-level fields', () => {
+      expect(
+        summary({
+          output_schema: { type: 'object', properties: { email: { type: 'string' } } },
+        }),
+      ).toBe('1 field');
+      expect(
+        summary({
+          output_schema: {
+            type: 'object',
+            properties: { email: { type: 'string' }, id: { type: 'integer' } },
+          },
+        }),
+      ).toBe('2 fields');
+    });
+  });
+
+  describe('Packages', () => {
+    const summary = cardSummary('Packages');
+
+    it('says "Standard library only" when nothing is declared', () => {
+      expect(summary({})).toBe('Standard library only');
+      expect(summary({ packages: [] })).toBe('Standard library only');
+    });
+
+    it('names the declared packages', () => {
+      expect(summary({ packages: ['requests'] })).toBe('requests');
+      expect(summary({ packages: [{ name: 'requests', version: '2.31' }, 'ujson'] })).toBe(
+        'requests, ujson',
+      );
+    });
+  });
+
+  describe('Limits & access', () => {
+    const summary = cardSummary('Limits & access');
+
+    it('matches the mock’s own example: a timeout and no network', () => {
+      expect(summary({ timeout_s: 10, network: 'off' })).toBe('10s · no network');
+    });
+
+    it('says "no limit" for an unset timeout', () => {
+      expect(summary({ network: 'off' })).toBe('no limit · no network');
+      expect(summary({ timeout_s: null, network: 'off' })).toBe('no limit · no network');
+    });
+
+    it('names full network access and an allowlist distinctly', () => {
+      expect(summary({ timeout_s: 5, network: 'full' })).toBe('5s · full network');
+      expect(summary({ timeout_s: 5, network: 'allowlist' })).toBe('5s · allowlist');
+    });
   });
 });

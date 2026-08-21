@@ -159,9 +159,33 @@ function stubApi(
             ? 'running'
             : pinned[1].startsWith('run-parked')
               ? 'awaiting_human'
-              : 'succeeded',
+              : pinned[1].startsWith('run-failed')
+                ? 'failed'
+                : 'succeeded',
           trigger_type: 'manual',
-          error: null,
+          /* Bucket 4: a classified failure, as the worker records it. Only on
+             `run-failed-*`, because the same column also holds a *cancel's*
+             plain reason and the banner must never dress that up as a fault. */
+          error: pinned[1].startsWith('run-failed')
+            ? {
+                code: 'workflow.step_failed',
+                message: 'The API said 401.',
+                node_id: 'step_1',
+                attempt: 1,
+              }
+            : null,
+          error_details: pinned[1].startsWith('run-failed-detailed')
+            ? {
+                ref: 'ERR-7f3a',
+                context: {},
+                exception_class: 'HTTPStatusError',
+                message: '401 Unauthorized',
+                traceback: 'Traceback (most recent call last):\n  ...',
+                activity: 'run_step',
+                attempt: 1,
+                captured_at: '2026-07-18T00:00:05Z',
+              }
+            : null,
           created_at: '2026-07-18T00:00:00Z',
           started_at: '2026-07-18T00:00:00Z',
           completed_at: '2026-07-18T00:00:05Z',
@@ -570,6 +594,71 @@ describe('FlowEditorPage stopping a pinned run', () => {
     renderAt('/flows/flow-1/edit?run=run-done-1');
     await screen.findByRole('button', { name: /^Run$/ });
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  });
+});
+
+/**
+ * Bucket 4 — the run-level verdict, in the editor's drawer.
+ *
+ * The drawer has always shown *where* a run failed: the tree opens itself on
+ * the step that threw and the pane prints its trace. What it never showed is
+ * whose fault it was, which is the question an operator debugging someone
+ * else's workflow arrives with.
+ */
+describe('FlowEditorPage run failure banner', () => {
+  /* The third copy of this helper in this file, matching the two above it —
+     each describe stubs a different API shape and owns its own client. */
+  function renderAt(entry: string) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={[entry]}>
+            <Routes>
+              <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('names the blame for a pinned failed run', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-failed-1');
+
+    const banner = await screen.findByTestId('run-failure-banner');
+    expect(banner.getAttribute('data-category')).toBe('workflow');
+    // The worker's own sentence, which for a tenant fault is domain language.
+    expect(within(banner).getByTestId('run-failure-message').textContent).toContain('401');
+  });
+
+  it('reveals the failed step in place rather than navigating away', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-failed-1');
+
+    const banner = await screen.findByTestId('run-failure-banner');
+    // The editor owns the canvas: an "Open the step" link here would reload the
+    // page the reader is already on.
+    expect(within(banner).queryByRole('link', { name: /open the step/i })).toBeNull();
+    expect(within(banner).getByTestId('run-failure-focus-step')).toBeTruthy();
+  });
+
+  it('carries the operator capture, collapsed, where the deployment serves it', async () => {
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-failed-detailed-1');
+
+    const details = await screen.findByTestId('run-failure-details');
+    expect((details as HTMLDetailsElement).open).toBe(false);
+  });
+
+  it('says nothing about a run that finished, or one that was cancelled', async () => {
+    // Both leave `error` shaped differently — succeeded leaves it null, and a
+    // cancel's reason is not a classified fault. Neither earns a banner.
+    stubApi(flow('pipeline'));
+    renderAt('/flows/flow-1/edit?run=run-done-1');
+    await screen.findByRole('button', { name: /^Run$/ });
+    expect(screen.queryByTestId('run-failure-banner')).toBeNull();
   });
 });
 

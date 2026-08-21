@@ -44,7 +44,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Input, Popover, PopoverContent, PopoverTrigger, Skeleton } from '../components/ui';
 import type { ContractField, StepContract } from '../lib/flows';
 import { stepSource, type RefSource } from './pill-types';
-import type { VariableSpec } from './types';
+import type { NodeManifest, VariableSpec } from './types';
 import { cn } from '../lib/utils';
 
 export interface UpstreamRef {
@@ -53,6 +53,15 @@ export interface UpstreamRef {
   /** True when this step is a trigger node — only used for the empty-state
    *  wording, which is the one place the difference is worth saying. */
   isTrigger?: boolean;
+  /** Phase 3: the fields `insertpicker/code-adapter.ts`'s `toCatalogStep`
+   *  reads to tile a step by its real category/kind rather than
+   *  `tileFor`'s fallback (empty category, `action` kind) — the deviation
+   *  Phase 2 flagged ("manifests aren't threaded from `FlowCanvas`") and
+   *  Phase 3 is the phase allowed to touch `FlowCanvas.tsx` to fix. Optional:
+   *  a step this session has never fetched a manifest for still has to
+   *  render a row rather than vanish, so its absence is handled by the same
+   *  fallback `tileFor` already has, not by dropping the step. */
+  manifest?: Pick<NodeManifest, 'category' | 'kind' | 'display_name'>;
 }
 
 interface InsertDataMenuProps {
@@ -91,8 +100,13 @@ interface InsertDataMenuProps {
 
 /** Below this the menu is a bottom sheet rather than an anchored popover.
  *  A width query, unlike the `pointer: coarse` floor on tap targets: this one
- *  is about *space*, and a narrow window on a laptop has the same problem. */
-const SHEET_BELOW_PX = 1024;
+ *  is about *space*, and a narrow window on a laptop has the same problem.
+ *
+ *  Exported so `insertpicker/frame.ts` reuses this exact number (design spec
+ *  §A3: "reuses `InsertDataMenu`'s T3.11 rule verbatim, including its
+ *  argument") rather than defining a second breakpoint that could drift from
+ *  this one. */
+export const SHEET_BELOW_PX = 1024;
 
 function useIsNarrow(): boolean {
   const [narrow, setNarrow] = useState(

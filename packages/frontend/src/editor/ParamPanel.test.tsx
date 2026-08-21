@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Credential, CredentialTypeSpec } from '../lib/credentials';
-import type { TriggerHealth } from '../lib/flows';
+import type { StepContract, TriggerHealth } from '../lib/flows';
 import { isFieldVisible, ParamPanel, parseJsonParam } from './ParamPanel';
 import type { NodeRunState } from './run';
 import {
@@ -36,6 +36,11 @@ interface PanelOptions {
   settings?: Partial<NodeSettings>;
   /** W4: the instance's existing note, if any. */
   note?: string | null;
+  /** T3.8 contracts (`GET …/steps/{id}/contract`), by node id — served to
+   *  whichever upstream step the panel asks the network for once its own
+   *  `wantsContracts` gate opens (the insert picker's `onWantData`, T3.8's
+   *  own trigger). */
+  contracts?: Record<string, StepContract>;
   /** Extra props under test — the footer actions, the settings editor, and
    *  the header's last-run line all appear only when their prop is supplied. */
   props?: Partial<Parameters<typeof ParamPanel>[0]>;
@@ -91,6 +96,12 @@ function panel(
           return Promise.resolve(new Response('nope', { status: 500 }));
         }
         return json({ items: options.knowledgeBases ?? [] });
+      }
+      const contractMatch = url.match(/\/steps\/([^/?]+)\/contract/);
+      if (contractMatch) {
+        const nodeId = decodeURIComponent(contractMatch[1]!);
+        const contract = options.contracts?.[nodeId];
+        if (contract) return json(contract);
       }
       return json({ items: [] });
     }),
@@ -222,8 +233,10 @@ describe('ParamPanel field rendering', () => {
 
   const inputDataField: ParamField = {
     name: 'input_data',
-    label: 'Input Data',
+    label: 'Inputs',
     type: 'collection',
+    description:
+      'Tamtree works these out before your code runs, then hands them over. Your code just reads the value — {{ }} never goes inside code.',
   };
 
   it('adds an Input Data row and round-trips it into the param value (CN2)', () => {
@@ -250,11 +263,294 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByRole('button', { name: /use data from/i })).toBeInTheDocument();
   });
 
-  it('offers Run code on the Code node (CN3)', () => {
+  it('offers Run code on the Code card title bar (CN3)', () => {
     panel([FIELDS.code], {}, [], { name: 'tamtree.code' });
     openTab('Test'); // T1.5: running the step is what the Test tab is for
-    expect(screen.getByRole('button', { name: /run code/i })).toBeInTheDocument();
+    const title = screen.getByText('Code', { selector: 'span.block' });
+    const header = title.closest('div');
+    expect(header).not.toBeNull();
+    expect(within(header!).getByRole('button', { name: /run code/i })).toBeInTheDocument();
     expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
+  });
+
+  it('mounts the insert picker on the Code node (design spec §A/§B2)', () => {
+    panel([FIELDS.code], { input_data: [{ key: 'api key', value: '1' }] }, [], {
+      name: 'tamtree.code',
+    });
+    // The snapshot above pins the *negative* — a `code` param on a node that is
+    // not the Code node has no sandbox to describe and gets neither. This is
+    // the positive, and it is the one that would break silently: the picker
+    // hangs off `codeCatalog`, which only the Code node threads.
+    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
+    expect(screen.getByText('inputs["api key"]')).toBeInTheDocument();
+    expect(screen.queryByText('items = [...]')).not.toBeInTheDocument();
+  });
+
+  it('creates a visible Input Data row from an indirect pick (D-CN1 option 2)', async () => {
+    const { onChange } = panel([FIELDS.code], {}, [], {
+      name: 'tamtree.code',
+      contracts: {
+        trigger: {
+          node_id: 'trigger',
+          port: 'main',
+          provenance: null,
+          json_schema: {},
+          fields: [
+            {
+              name: 'email',
+              path: 'body.email',
+              expression: '["body"]["email"]',
+              type: 'string',
+              required: false,
+              sample: 'ada@example.com',
+              children: [],
+              description: null,
+            },
+          ],
+          drift: [],
+          sources: [],
+          sample_source: 'run',
+          run_id: null,
+        },
+      },
+      props: {
+        flowId: 'flow-1',
+        upstreamSteps: [
+          { id: 'fetch_user', name: 'fetch_user' },
+          { id: 'trigger', name: 'trigger', isTrigger: true },
+        ],
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    // `trigger` is the earlier, indirect step (D-CN1) — reachable from the
+    // picker, dimmed, under "needs a row". Picking one of its fields inserts
+    // `inputs['...']` and, visibly, creates the row that makes the read real.
+    fireEvent.click(await screen.findByRole('button', { name: /^body\.email/ }));
+    expect(onChange).toHaveBeenCalledWith('input_data', [
+      { key: 'body.email', value: '{{ $node("trigger").json["body"]["email"] }}' },
+    ]);
+  });
+
+  it('starts the Inputs section shut, with the count and accessors on the summary (§G6)', () => {
+    const { container } = panel(
+      [FIELDS.code, inputDataField],
+      { input_data: [{ key: 'number1', value: '1' }, { key: 'who', value: 'ada' }] },
+      [],
+      { name: 'tamtree.code' },
+    );
+    const details = container.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details!.open).toBe(false);
+    const summary = details!.querySelector('summary')!;
+    expect(summary.textContent).toMatch(/2\s+inputs/);
+    // Shut is only acceptable because the summary keeps the answer to "what can
+    // my code read" on screen — a bare count without the accessors would take
+    // §G back.
+    expect(summary.textContent).toContain('inputs["number1"] · inputs["who"]');
+  });
+
+  it('keeps the Inputs section shut when the picker creates a row — the caret stays in the editor', async () => {
+    // One row already exists, so the section is on screen and shut — which is
+    // the state a picker-created row has to survive *without* expanding.
+    const { container } = panel(
+      [FIELDS.code, inputDataField],
+      { input_data: [{ key: 'existing', value: '1' }] },
+      [],
+      {
+        name: 'tamtree.code',
+        contracts: {
+          trigger: {
+            node_id: 'trigger',
+            port: 'main',
+            provenance: null,
+            json_schema: {},
+            fields: [
+              {
+                name: 'email',
+                path: 'body.email',
+                expression: '["body"]["email"]',
+                type: 'string',
+                required: false,
+                sample: 'ada@example.com',
+                children: [],
+                description: null,
+              },
+            ],
+            drift: [],
+            sources: [],
+            sample_source: 'run',
+            run_id: null,
+          },
+          fetch_user: {
+            node_id: 'fetch_user',
+            port: 'main',
+            provenance: null,
+            json_schema: {},
+            fields: [],
+            drift: [],
+            sources: [],
+            sample_source: 'run',
+            run_id: null,
+          },
+        },
+        props: {
+          flowId: 'flow-1',
+          upstreamSteps: [
+            { id: 'fetch_user', name: 'fetch_user' },
+            { id: 'trigger', name: 'trigger', isTrigger: true },
+          ],
+        },
+      },
+    );
+    expect(container.querySelector('details')!.open).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^body\.email/ }));
+    // The row is created (asserted by the sibling test); this test is that
+    // creating it does not expand the section and steal the editor caret.
+    expect(container.querySelector('details')!.open).toBe(false);
+  });
+
+  it('does not wrap another node’s key/value param in a disclosure (§G6)', () => {
+    const { container } = panel(
+      [{ name: 'headers', label: 'Headers', type: 'collection' }],
+      { headers: { Accept: 'application/json' } },
+      [],
+      { name: 'tamtree.http_request' },
+    );
+    expect(container.querySelector('details')).toBeNull();
+    expect(screen.getByText('Headers')).toBeInTheDocument();
+  });
+
+  it('still renders the Inputs disclosure empty, shut, with a zero count', () => {
+    const { container } = panel([FIELDS.code, inputDataField], {}, [], { name: 'tamtree.code' });
+    const details = container.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details!.open).toBe(false);
+    expect(screen.getByText('Inputs')).toBeInTheDocument();
+    expect(details!.querySelector('summary')!.textContent).toMatch(/0\s+inputs/);
+    expect(
+      screen.queryByText(
+        'Nothing is wired into this step yet, so it receives no data. Connect a step before it.',
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it('labels existing input_data rows Inputs, not This step', () => {
+    panel([FIELDS.code, inputDataField], { input_data: [{ key: 'number1', value: '1' }] }, [], {
+      name: 'tamtree.code',
+    });
+    expect(screen.getByText('Inputs')).toBeInTheDocument();
+    expect(screen.queryByText('This step')).not.toBeInTheDocument();
+    // §G3: the description says *when* the fetching happens, not which two
+    // notations are involved — naming both at once is the confusion itself.
+    expect(screen.getByText(/before your code runs/i)).toBeInTheDocument();
+  });
+
+  it('draws an Inputs row as the wire it is — the name inside inputs["…"] (§G1)', () => {
+    panel([FIELDS.code, inputDataField], { input_data: [{ key: 'number1', value: '1' }] }, [], {
+      name: 'tamtree.code',
+    });
+    expect(screen.getByText('inputs["')).toBeInTheDocument();
+    expect(screen.getByLabelText('Input name 1')).toHaveValue('number1');
+    expect(screen.getByRole('button', { name: 'Copy inputs["number1"]' })).toBeInTheDocument();
+  });
+
+  it('leaves a non-Code key/value param unframed — the accessor is Code-only (§G1)', () => {
+    panel(
+      [{ name: 'headers', label: 'Headers', type: 'collection' }],
+      { headers: { Accept: 'application/json' } },
+      [],
+      { name: 'tamtree.http_request' },
+    );
+    expect(screen.queryByText('inputs["')).not.toBeInTheDocument();
+  });
+
+  it('says what is behind a shut card without opening it (B4)', () => {
+    panel(
+      [inputDataField, { name: 'packages', label: 'Packages', type: 'collection' }],
+      { input_data: [{ key: 'a', value: '1' }, { key: 'b', value: '2' }], packages: [] },
+      [],
+      { name: 'tamtree.code' },
+    );
+    // The trade is only honest if the header carries something: otherwise the
+    // panel is not shorter, it is the same panel with the information moved
+    // behind a click — the charge the tab bar was removed for. Phase 6 (§B5)
+    // gave Packages a real value summary in place of the bare count this
+    // pinned before — "Standard library only" says more than "0" ever did,
+    // and it is the exact wording the design spec's own mock uses for "no
+    // packages declared".
+    // "Packages" is both the card title and the field label inside it, so the
+    // header is picked by the element that is actually a card header.
+    const header = (title: string) =>
+      screen.getAllByText(title).map((node) => node.closest('summary')).find(Boolean)!;
+    expect(header('Packages')).toHaveTextContent('Standard library only');
+  });
+
+  it('raises an attention dot on a shut card owed a required field (B4)', () => {
+    panel([{ name: 'packages', label: 'Packages', type: 'collection', required: true }], {}, [], {
+      name: 'tamtree.code',
+    });
+    // Never colour alone: the dot carries a title and a screen-reader label,
+    // because "there is a small orange circle here" is not actionable.
+    expect(screen.getByTitle('Something required is still empty in here')).toBeInTheDocument();
+  });
+
+  const shapeField = {
+    name: 'output_schema',
+    label: 'Returned items — expected shape',
+    type: 'json' as const,
+  };
+
+  it('gives the expected shape its own card, out of the Code card (B5 Phase 6)', () => {
+    panel([FIELDS.code, shapeField], {}, [], { name: 'tamtree.code' });
+    // Phase 6: re-homed again, out of the Code card's own disclosure and into
+    // its own row — design spec §B5's four-card layout (Output shape ·
+    // Packages · Limits & access · Errors & retries).
+    const card = screen.getByText('Output shape').closest('details')!;
+    expect(card).not.toHaveAttribute('open');
+    expect(within(card).getByText(shapeField.label)).toBeInTheDocument();
+    // Not inside the Code card any more — two separate cards.
+    const codeCard = screen.getByText('Code', { selector: 'span.block' }).closest('section')!;
+    expect(codeCard).not.toBe(card);
+    expect(within(codeCard).queryByText(shapeField.label)).not.toBeInTheDocument();
+  });
+
+  it('still writes through the ordinary param onChange (B5)', () => {
+    const { onChange } = panel([FIELDS.code, shapeField], {}, [], { name: 'tamtree.code' });
+    fireEvent.click(screen.getByText('Output shape'));
+    // "Use this shape" in CodeRunSection writes the same param the same way —
+    // D-U1(a) stands and nothing about the adopt path moved.
+    expect(onChange).not.toHaveBeenCalledWith('output_schema', expect.anything());
+    // The builder itself, not a JSON textarea — the same control the param had
+    // before it moved. `Fields` appears twice inside it (the label and the view
+    // tab), so the group is the unambiguous handle.
+    expect(screen.getByRole('group', { name: 'Schema view' })).toBeInTheDocument();
+  });
+
+  it('leaves a node that is not the Code node alone (B5)', () => {
+    panel([shapeField], {}, [], { name: 'tamtree.demo' });
+    // Opt-in by node type, like every other re-homing in this panel: a plugin
+    // node with an `output_schema` renders exactly what it rendered before —
+    // no "Output shape" card, because `CARD_INVENTORY` has no entry for
+    // `tamtree.demo`.
+    expect(screen.queryByText('Output shape')).not.toBeInTheDocument();
+    expect(screen.getByText('Returned items — expected shape')).toBeInTheDocument();
+  });
+
+  it('summarizes the shape card by its field count, per the mock (B5 Phase 6)', () => {
+    panel([FIELDS.code, shapeField], {}, [], { name: 'tamtree.code' });
+    // Empty: "Not defined yet", the spec's own wording.
+    expect(screen.getByText('Not defined yet')).toBeInTheDocument();
+  });
+
+  it('counts declared fields once a shape exists (B5 Phase 6)', () => {
+    panel(
+      [FIELDS.code, shapeField],
+      { output_schema: { type: 'object', properties: { email: { type: 'string' } } } },
+      [],
+      { name: 'tamtree.code' },
+    );
+    expect(screen.getByText('1 field')).toBeInTheDocument();
   });
 
   it('flags duplicate Input Data names (CN2)', () => {

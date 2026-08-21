@@ -35,6 +35,20 @@ export interface RunBodyProps {
    * asking for a decision must not be hidden behind "Loading this run…".
    */
   approval?: React.ReactNode;
+  /**
+   * Bucket 4: the run-level failure verdict, in the same place and for the same
+   * reason as `approval`. A slot, not the banner, because the drawer does not
+   * fetch — and rendered outside the tree's own states because *"couldn't load
+   * this run's steps"* is exactly the case where the run record's own verdict is
+   * the only thing left that can explain anything.
+   *
+   * A second slot rather than one shared `banner`, though the two states are
+   * mutually exclusive today (a run is parked or it is failed, never both):
+   * the exclusivity is the *run model's*, not this component's, and encoding it
+   * here as a single slot would make a future third banner a rewrite. `framed`
+   * stacks whatever it is given.
+   */
+  failure?: React.ReactNode;
   /** P3.4 pinning, passed through to the detail pane. */
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
@@ -47,6 +61,7 @@ export function RunBody({
   connections,
   expanded,
   approval,
+  failure,
   onOpenSubflow,
   isPinned,
   onPin,
@@ -54,10 +69,26 @@ export function RunBody({
 }: RunBodyProps) {
   /* The banner sits above whichever of the four bodies below applies, so it is
      wrapped around them rather than placed inside the split. */
+  const banners = approval || failure;
   const framed = (body: React.ReactNode) =>
-    approval ? (
+    banners ? (
       <div className="flex h-full min-h-0 flex-col">
-        <div className="shrink-0 border-b border-line p-2">{approval}</div>
+        {/* `max-h` + `overflow-auto`: a failure banner carrying an unfolded
+            traceback can outgrow the drawer, and a banner that pushes the tree
+            off the bottom answers "whose fault" by hiding "where".
+
+            50%, from measuring rather than taste. The docked drawer opens at
+            270px (`DRAWER_DEFAULT_PX`), which is 229px of body; a dense failure
+            banner at its fullest — verdict, lead, blast radius, ref and code —
+            measures ~98px, and 8px of strip padding above and below puts it at
+            ~114px. The cap is set just clear of that, so it **binds only once
+            the reader unfolds the traceback** and never clips a banner that is
+            merely doing its job. A first pass at 45% clipped exactly that
+            banner and made it scroll to read, which is worse than either. */}
+        <div className="max-h-[50%] shrink-0 space-y-2 overflow-auto border-b border-line p-2">
+          {approval}
+          {failure}
+        </div>
         <div className="min-h-0 flex-1">{body}</div>
       </div>
     ) : (

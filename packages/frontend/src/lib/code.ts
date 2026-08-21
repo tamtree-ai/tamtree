@@ -34,6 +34,13 @@ export interface CodeTestResult {
    *  predating P1; `{}` when the flow declares no variables, and the pane
    *  reads both as "say nothing". */
   variables?: Record<string, unknown>;
+  /** §G2: the Inputs rows as this run resolved them — the `inputs` dict the
+   *  sandbox was handed. The card prints each row's value between its `{{ }}`
+   *  and the `inputs['name']` the code reads, which is the one thing that
+   *  makes the two spellings legible as one wire. Reported on failures too.
+   *  Absent on a server predating §G2; `{}` when there are no rows, and the
+   *  card reads both as "say nothing" — same contract as `variables`. */
+  inputs?: Record<string, unknown>;
 }
 
 export const runCode = (flowId: string, nodeId: string, body: CodeTestRequest) =>

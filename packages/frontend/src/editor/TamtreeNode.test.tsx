@@ -802,3 +802,58 @@ describe('the edit affordances', () => {
     expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
   });
 });
+
+/* D7 — the layered frame. It is what a child-flow step gains in exchange for
+   double-click, which now opens its panel like every other node's: "there is a
+   workflow inside me" is said by the shape instead of by a gesture. */
+describe('the child-flow layered frame', () => {
+  const CHILD = [{ id: 'child-1', name: 'Enrich', steps: 7 }];
+
+  function withChild(type: string, params: Record<string, unknown>) {
+    return nodeData({ instance: { ...nodeData().instance, type, params } });
+  }
+
+  it.each([
+    ['tamtree.loop', { flow_id: 'child-1' }],
+    ['tamtree.subworkflow', { flow_id: 'child-1' }],
+    // Crew keeps its reference under a different param name; the rule has to
+    // fire on all three or it reads as a bug on whichever two it skips.
+    ['tamtree.crew', { crew_flow_id: 'child-1' }],
+  ])('draws the stack on a %s step', async (type, params) => {
+    renderNode(withChild(type, params), false, 1, CHILD);
+    expect(await screen.findByTestId('child-flow-stack')).toBeInTheDocument();
+  });
+
+  it('draws nothing on a plain step', () => {
+    renderNode(withChild('tamtree.set', {}), false, 1, CHILD);
+    expect(screen.queryByTestId('child-flow-stack')).toBeNull();
+  });
+
+  it('draws nothing on a step with no child chosen yet', () => {
+    renderNode(withChild('tamtree.loop', {}), false, 1, CHILD);
+    expect(screen.queryByTestId('child-flow-stack')).toBeNull();
+  });
+
+  it('draws nothing around a dangling reference', async () => {
+    /* The missing flow already speaks up in danger tone. Drawing a container
+       around nothing would contradict it. */
+    renderNode(withChild('tamtree.loop', { flow_id: 'gone' }), false, 1, CHILD);
+    expect(await screen.findByText(/missing flow/)).toBeInTheDocument();
+    expect(screen.queryByTestId('child-flow-stack')).toBeNull();
+  });
+
+  it('survives the label-collapse zoom, unlike every other adornment', async () => {
+    /* Down there you are reading the *shape* of the workflow, which is exactly
+       where a loop must not look like a plain step. */
+    renderNode(withChild('tamtree.loop', { flow_id: 'child-1' }), false, LABEL_COLLAPSE_ZOOM - 0.05, CHILD);
+    expect(await screen.findByTestId('child-flow-stack')).toBeInTheDocument();
+    expect(screen.queryByTestId('subflow-expand')).toBeNull();
+  });
+
+  it('never takes a click meant for the tile', async () => {
+    renderNode(withChild('tamtree.loop', { flow_id: 'child-1' }), false, 1, CHILD);
+    const stack = await screen.findByTestId('child-flow-stack');
+    expect(stack.className).toContain('pointer-events-none');
+    expect(stack).toHaveAttribute('aria-hidden');
+  });
+});

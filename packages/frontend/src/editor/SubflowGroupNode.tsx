@@ -66,6 +66,21 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
       ].join(' ')}
       style={{ borderRadius: TILE_RADIUS }}
     >
+      {/* D7 — the same layered edge the collapsed tile draws, so a step and its
+          expanded frame read as one object at two sizes rather than as two
+          different things. Behind the frame and `pointer-events-none`, so it
+          never takes a click meant for the header or for a step inside.
+
+          Below the selected ring rather than over it: the ring is a state and
+          this is an identity, and a state that a decoration can hide is a state
+          nobody trusts. It sits before the header in the DOM and the ring is a
+          box-shadow on the frame itself, so the ring wins for free. */}
+      <span
+        aria-hidden
+        data-testid="subflow-frame-stack"
+        className="pointer-events-none absolute border border-dashed border-line-strong opacity-40"
+        style={{ inset: -6, borderRadius: TILE_RADIUS + 6 }}
+      />
       <div
         className={`${SUBFLOW_HEADER_CLASS} flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line bg-surface px-3`}
       >

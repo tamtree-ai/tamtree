@@ -100,12 +100,29 @@ describe('projectSubflow refusals (T2.11)', () => {
     });
   });
 
-  it('refuses a child too big to read as one frame', () => {
-    const many = Array.from({ length: 13 }, (_, i) => node(`n${i}`, i * 40, 0));
-    expect(project(child(many))).toEqual({ kind: 'refused', reason: 'too-large' });
+  it('projects the sizes the old 12-node cap refused', () => {
+    /* D4. The cap was 12 with the reason "above this the frame stops being a
+       preview and starts being a second canvas"; under D1 the frame *is* a
+       second canvas, deliberately, so what is left is a render-cost ceiling.
+       12 refused most real workflows — a flow of twenty steps is ordinary. */
+    const many = Array.from({ length: 40 }, (_, i) => node(`n${i}`, i * 40, 0));
+    expect(project(child(many)).kind).toBe('expanded');
+  });
 
-    const wide = child([node('a', 0, 0), node('b', 1200, 0)]);
-    expect(project(wide)).toEqual({ kind: 'refused', reason: 'too-large' });
+  it('still refuses a child past the render-cost ceiling', () => {
+    const tooMany = Array.from({ length: 101 }, (_, i) => node(`n${i}`, i * 40, 0));
+    expect(project(child(tooMany))).toEqual({ kind: 'refused', reason: 'too-large' });
+    const atTheCap = Array.from({ length: 100 }, (_, i) => node(`n${i}`, i * 40, 0));
+    expect(project(child(atTheCap)).kind).toBe('expanded');
+  });
+
+  it('no longer refuses on the child’s pixel span at all', () => {
+    /* The geometry caps (900×700) are deleted rather than re-thresholded: a
+       child laid out sparsely is not a child that is too big, and with auto-fit
+       on expand the frame's span stopped being a reason to refuse anything —
+       the viewport moves to meet it. */
+    const sparse = child([node('a', 0, 0), node('b', 6000, 4000)]);
+    expect(project(sparse).kind).toBe('expanded');
   });
 
   it('refuses a child with nothing in it', () => {

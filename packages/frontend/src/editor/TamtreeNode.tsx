@@ -880,6 +880,45 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           {PROPOSAL_TAG[proposed].text}
         </span>
       )}
+      {/* D7 — "there is a workflow inside me", said by the shape rather than by
+          a gesture. Two dashed rounded rects standing off behind the tile, so a
+          loop, a sub-workflow and a crew step read as a *container* at a glance
+          and at any zoom. This is what a child-flow step gains in exchange for
+          double-click, which now opens its panel like every other node's.
+
+          All three child-flow types, not only loop: they all contain a
+          workflow, and a rule that fires on one of the three reads as a bug.
+
+          Only on a **resolved** child. A dangling reference already speaks up
+          in danger tone in the meta line, and drawing a container around
+          nothing would contradict it.
+
+          Kept below the label-collapse zoom, unlike every other adornment: down
+          there you are reading the *shape* of the workflow, and that is exactly
+          where a loop must not look like a plain step. Pure CSS off the tile's
+          own category hue, no new data, and `pointer-events-none` so it can
+          never eat a click meant for the tile. */}
+      {childFlow && subtitle?.tone === 'normal' && (
+        <div
+          aria-hidden
+          data-testid="child-flow-stack"
+          className="pointer-events-none absolute inset-0"
+          style={{ color: tile.ink }}
+        >
+          {/* Each rect keeps the tile's corner curve at its own radius, so the
+              stack reads as the same shape three times rather than as three
+              shapes. Geometry and opacity travel together inline: they are one
+              fact about how far back a layer stands. */}
+          <span
+            className="absolute border border-dashed border-current"
+            style={{ inset: -4, borderRadius: TILE_RADIUS + 4, opacity: 0.3 }}
+          />
+          <span
+            className="absolute border border-dashed border-current"
+            style={{ inset: -8, borderRadius: TILE_RADIUS + 8, opacity: 0.15 }}
+          />
+        </div>
+      )}
       <div
         data-state={state}
         data-proposed={proposed}

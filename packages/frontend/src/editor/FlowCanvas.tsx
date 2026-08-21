@@ -232,9 +232,15 @@ const EMPTY_IDS: ReadonlySet<string> = new Set<string>();
  *  it sits on a 72px tile; the reason is the useful half, not the apology. */
 const REFUSAL_TEXT: Record<SubflowRefusal, string> = {
   cycle: 'runs this flow',
-  'too-large': 'too big to preview',
+  'too-large': 'too big to open here',
   empty: 'no steps yet',
 };
+
+/** How many nodes the display graph has to hold before React Flow starts
+ *  culling off-screen ones. Above a parent's own tiles plus one full-size
+ *  expanded frame (100), so the ordinary case — and the single-frame case the
+ *  auto-fit has to measure — never pays for it. */
+const CULL_THRESHOLD = 150;
 
 /** Half a tile, so a click or drop lands the step *centred* on the pointer.
  *  Was `{95, 24}` — half the old 190px card. */
@@ -4714,6 +4720,16 @@ function FlowCanvasInner({
           // so `onNodesChange` (which only ever touches real state) stays typed.
           nodes={displayNodes as CanvasNode[]}
           edges={displayEdges}
+          /* D4: with the sub-workflow cap at 100, two expanded frames can put
+             more tiles on this canvas than any hand-built flow ever had. Past
+             the threshold React Flow culls what is off-screen.
+
+             Derived rather than always-on, deliberately. It costs a per-node
+             visibility check every viewport change, which a 20-node canvas does
+             not need, and it interacts badly with `fitView` measuring nodes
+             that have not been painted yet — the auto-fit on expand is exactly
+             that case. The common canvas keeps the simpler path. */
+          onlyRenderVisibleElements={displayNodes.length > CULL_THRESHOLD}
           nodeTypes={NODE_TYPES}
           edgeTypes={EDGE_TYPES}
           onNodesChange={handleNodesChange}
@@ -4821,11 +4837,17 @@ function FlowCanvasInner({
           onMoveStart={onMoveStart}
           /* React Flow's default floor of 0.5 is too close for a workflow of
              any size: you can never get far enough out to see its shape, which
-             is the one thing the tile redesign is for. 0.25 is roughly where a
+             is the one thing the tile redesign is for. 0.25 was roughly where a
              30-step flow fits a laptop screen — and it's the range the label
              pills collapse in (`LABEL_COLLAPSE_ZOOM`), which is dead code at a
-             0.5 floor. */
-          minZoom={0.25}
+             0.5 floor.
+
+             D4 extends the same argument. With the sub-workflow cap at 100, an
+             expanded frame can hold a graph larger than the parent, and 0.25 is
+             not far enough out for the auto-fit to frame it: `fitView` would
+             clamp, the frame would overflow the screen, and there would be no
+             way to zoom out further. */
+          minZoom={0.1}
           /* W2.6: the canvas ground splits off from `--page` into its own
              `--canvas-bg` — the mock's backdrop is a hair cooler/darker than
              every other surface in the app. This has to be an inline style,

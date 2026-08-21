@@ -30,10 +30,12 @@
  *
  * ## Refusals
  *
- * Expansion is refused rather than attempted for a child that would not read
- * as one frame — a cycle (which would recurse forever), or a child big enough
- * that the frame would swallow the canvas it is drawn on. The refusal carries
- * its reason so the tile can say why instead of silently doing nothing.
+ * Two refusals, and both are load-bearing. A **cycle** would recurse forever,
+ * so it is a correctness rule rather than a taste one. **Empty** is a real
+ * "nothing to draw". The third — *too-large* — is now only a render-cost
+ * ceiling (`MAX_CHILD_NODES`); it used to also refuse on the child's pixel
+ * span, and that check is gone. The refusal carries its reason so the tile can
+ * say why instead of silently doing nothing.
  */
 
 import type { Edge } from '@xyflow/react';
@@ -48,12 +50,22 @@ const FRAME_PADDING = 24;
  *  edit controls. Also the frame's only drag handle. */
 export const FRAME_HEADER = 56;
 
-/** Above this the frame stops being a preview and starts being a second
- *  canvas. The cap is on the child's own size, not the parent's, so the same
- *  child reads the same way wherever it is expanded. */
-const MAX_CHILD_NODES = 12;
-const MAX_CHILD_WIDTH = 900;
-const MAX_CHILD_HEIGHT = 700;
+/**
+ * The render-cost ceiling, and nothing more than that.
+ *
+ * It used to be 12, with the reason "above this the frame stops being a preview
+ * and starts being a second canvas". Under D1 the frame **is** a second canvas,
+ * deliberately — so that reason is gone, and what is left is only how many
+ * tiles the browser should be asked to paint inside one frame. 12 refused most
+ * real workflows: a flow of twenty steps is ordinary, and a canvas that answers
+ * "expand" with "too big" on the ordinary case has not shipped the feature.
+ *
+ * The geometry caps that sat beside it (900×700px of child span) are **gone**
+ * rather than re-thresholded. A child laid out sparsely is not a child that is
+ * too big, and with auto-fit on expand the frame's pixel span stopped being a
+ * reason to refuse anything — the viewport moves to meet it.
+ */
+const MAX_CHILD_NODES = 100;
 
 /** The id of a projected child node. Real ids are minted as `{base}_{n}`
  *  (`convert.ts::newNodeInstance`) and can never collide with a prefixed
@@ -141,9 +153,6 @@ export function projectSubflow({
   const minY = Math.min(...ys);
   const spanX = Math.max(...xs) - minX + TILE_SIZE;
   const spanY = Math.max(...ys) - minY + TILE_SIZE;
-  if (spanX > MAX_CHILD_WIDTH || spanY > MAX_CHILD_HEIGHT) {
-    return { kind: 'refused', reason: 'too-large' };
-  }
 
   const nodes: CanvasNode[] = childNodes.map((instance) => ({
     id: subflowNodeId(stepId, instance.id),

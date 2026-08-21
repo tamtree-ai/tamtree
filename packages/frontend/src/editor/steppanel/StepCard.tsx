@@ -231,10 +231,9 @@ export interface InlineDisclosureProps {
   /** Right-hand slot in the summary: a count, a chip. */
   accessory?: ReactNode;
   defaultOpen?: boolean;
-  /** Controlled mode, for a caller that must be able to *open* this from the
-   *  outside — the Inputs card is shut by default, and a picker that creates a
-   *  row has to reveal it (D-CN1's visible consent is the whole reason that
-   *  option was chosen over writing `inputs['x']` behind the author's back).
+  /** Controlled mode, for a caller that owns open-state — the Inputs card is
+   *  shut by default, and a picker that creates a row must *not* open it
+   *  (the caret is in the editor; the closed summary is the visible consent).
    *  Omitted, the disclosure stays uncontrolled and `defaultOpen` applies. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;

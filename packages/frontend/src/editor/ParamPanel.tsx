@@ -189,11 +189,18 @@ const SCHEMA_PARAMS = new Set(['input_schema', 'output_schema']);
  * a screen down on a tablet for information already restated as chips directly
  * under the editor.
  *
- * **Shut is only acceptable because the summary carries the accessors.** The
- * whole §G argument is that the card must show the exact text the code types;
- * a collapsed section printing "3 inputs" would take that back. So the summary
- * line *is* `inputs["a"] · inputs["b"]`, which means the answer to "what can I
- * read here" is on screen whether or not anyone opens this.
+ * **Shut is only acceptable because the summary carries the count and the
+ * accessors.** The whole §G argument is that the card must show the exact text
+ * the code types; a collapsed section printing only "3 inputs" would take that
+ * back. So the summary line *is* `inputs["a"] · inputs["b"]`, with the count
+ * as the accessory — the answer to "what can I read here" is on screen
+ * whether or not anyone opens this.
+ *
+ * A picker insert that creates a row must **not** open this. The caret is in
+ * the editor; opening the rows steals it and scrolls the settings off a
+ * tablet. D-CN1's visible consent is the summary updating (count + accessor),
+ * not the section expanding. The author opens it when they want to edit a
+ * row.
  *
  * Every other node's key/value param is unaffected (`active` is false), and it
  * renders exactly the bare editor it did before.
@@ -221,9 +228,7 @@ function CodeInputsFrame({
           : names.map((name) => inputAccessor(name)).join(' · ')
       }
       accessory={
-        names.length > 0 ? (
-          <CountChip count={names.length} label={names.length === 1 ? 'input' : 'inputs'} />
-        ) : undefined
+        <CountChip count={names.length} label={names.length === 1 ? 'input' : 'inputs'} />
       }
       open={open}
       onOpenChange={onOpenChange}
@@ -1349,7 +1354,7 @@ export function ParamPanel({
      `ParamPanel` is keyed by node in its parent, so selecting another step
      mounts a new panel and this starts shut again, exactly like `wrap` and the
      chips toggle. A section you opened once should not follow you down the
-     flow. `handleIndirectInsert` opens it when the picker creates a row. */
+     flow. A picker-created row updates the summary; it does not open this. */
   const [inputsOpen, setInputsOpen] = useState(false);
   const needsValidation = useMemo(
     () =>
@@ -1502,11 +1507,10 @@ export function ParamPanel({
         ...(Array.isArray(rows) ? rows : []),
         { key: sideEffect.name, value: sideEffect.expression },
       ]);
-      // §G6: the section is shut by default, and a row created *for* the author
-      // has to be looked at. D-CN1 chose this option over writing `inputs['x']`
-      // behind their back specifically because the row would be visible; a
-      // collapsed section would quietly undo that decision.
-      setInputsOpen(true);
+      // The row is created — D-CN1 still holds — but the section stays shut.
+      // Opening it would steal the caret the insert just put in the editor,
+      // which is the surface the author is looking at. The closed summary
+      // (count + `inputs["name"]`) is the visible consent.
     },
     [instance?.params?.input_data, onChange],
   );
@@ -1741,13 +1745,11 @@ export function ParamPanel({
               // Fields, an HTTP body and a Code step's inputs: the promise of
               // T3.8 reached exactly one control path and these were not it.
               //
-              // On a Code step, empty `input_data` is not a surface — Insert
-              // is how you add one. A row that already exists still edits here,
-              // under the editor, so the expression control is not lost.
-              isCodeNode &&
-              field.name === 'input_data' &&
-              (!Array.isArray(values.input_data) || values.input_data.length === 0) &&
-              visible.some((row) => row.name === 'code') ? null : (
+              // On a Code step the Inputs disclosure is always on screen, even
+              // empty: the closed summary is the count and (once there are
+              // any) the accessors. Hiding it until the first picker insert
+              // made that insert also *create* the card, which opened it and
+              // stole the editor caret.
               <div
                 key={`${instance.id}:${field.name}`}
                 // Text inside the rows updates the draft per keystroke and
@@ -1795,7 +1797,6 @@ export function ParamPanel({
                 />
                 </CodeInputsFrame>
               </div>
-              )
             ) : (
               <FieldRow
                 key={`${instance.id}:${field.name}`} /* reset field-local state per node */

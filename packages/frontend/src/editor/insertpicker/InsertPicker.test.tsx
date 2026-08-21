@@ -47,6 +47,7 @@ function selectTab(tab: HTMLElement) {
 function open(catalog: Catalog, props: Partial<InsertPickerProps> = {}) {
   const onInsert = vi.fn();
   const onIndirectInsert = vi.fn();
+  const onReturnFocus = vi.fn();
   const { unmount } = render(
     <InsertPicker
       flowId="flow-1"
@@ -54,11 +55,12 @@ function open(catalog: Catalog, props: Partial<InsertPickerProps> = {}) {
       strategy={STRATEGY}
       onInsert={onInsert}
       onIndirectInsert={onIndirectInsert}
+      onReturnFocus={onReturnFocus}
       {...props}
     />,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
-  return { onInsert, onIndirectInsert, unmount };
+  return { onInsert, onIndirectInsert, onReturnFocus, unmount };
 }
 
 beforeEach(() => {
@@ -376,8 +378,8 @@ describe('InsertPicker — D-CN1 option 2: indirect steps', () => {
     expect(screen.queryByText('needs a row', { selector: '[role=group][aria-label="fetch_user"] *' })).toBeNull();
   });
 
-  it('picking an indirect field inserts through spellIndirect and asks the caller to create the row', () => {
-    const { onInsert, onIndirectInsert } = open(CATALOG);
+  it('picking an indirect field inserts through spellIndirect and asks the caller to create the row', async () => {
+    const { onInsert, onIndirectInsert, onReturnFocus } = open(CATALOG);
     fireEvent.click(screen.getByRole('button', { name: /^email/ }));
     expect(onInsert).toHaveBeenCalledWith('inputs["email"]');
     expect(onIndirectInsert).toHaveBeenCalledWith({
@@ -389,6 +391,7 @@ describe('InsertPicker — D-CN1 option 2: indirect steps', () => {
         expression: '{{ $node("trigger").json["email"] }}',
       },
     });
+    await vi.waitFor(() => expect(onReturnFocus).toHaveBeenCalled());
   });
 });
 

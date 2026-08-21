@@ -331,7 +331,7 @@ describe('ParamPanel field rendering', () => {
     ]);
   });
 
-  it('starts the Inputs section shut, with the accessors on the summary (§G6)', () => {
+  it('starts the Inputs section shut, with the count and accessors on the summary (§G6)', () => {
     const { container } = panel(
       [FIELDS.code, inputDataField],
       { input_data: [{ key: 'number1', value: '1' }, { key: 'who', value: 'ada' }] },
@@ -341,14 +341,17 @@ describe('ParamPanel field rendering', () => {
     const details = container.querySelector('details');
     expect(details).not.toBeNull();
     expect(details!.open).toBe(false);
+    const summary = details!.querySelector('summary')!;
+    expect(summary.textContent).toMatch(/2\s+inputs/);
     // Shut is only acceptable because the summary keeps the answer to "what can
-    // my code read" on screen — a bare "2 inputs" would take §G back.
-    expect(screen.getByText('inputs["number1"] · inputs["who"]')).toBeInTheDocument();
+    // my code read" on screen — a bare count without the accessors would take
+    // §G back.
+    expect(summary.textContent).toContain('inputs["number1"] · inputs["who"]');
   });
 
-  it('opens the Inputs section when the picker creates a row — D-CN1 asked for a visible row', async () => {
+  it('keeps the Inputs section shut when the picker creates a row — the caret stays in the editor', async () => {
     // One row already exists, so the section is on screen and shut — which is
-    // the state a picker-created row has to survive.
+    // the state a picker-created row has to survive *without* expanding.
     const { container } = panel(
       [FIELDS.code, inputDataField],
       { input_data: [{ key: 'existing', value: '1' }] },
@@ -402,10 +405,9 @@ describe('ParamPanel field rendering', () => {
     expect(container.querySelector('details')!.open).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
     fireEvent.click(await screen.findByRole('button', { name: /^body\.email/ }));
-    // The param round-trip is stubbed here, so what is asserted is the thing
-    // this test is about: the section reveals itself rather than swallowing a
-    // row the author did not type.
-    expect(container.querySelector('details')!.open).toBe(true);
+    // The row is created (asserted by the sibling test); this test is that
+    // creating it does not expand the section and steal the editor caret.
+    expect(container.querySelector('details')!.open).toBe(false);
   });
 
   it('does not wrap another node’s key/value param in a disclosure (§G6)', () => {
@@ -419,11 +421,13 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByText('Headers')).toBeInTheDocument();
   });
 
-  it('does not render an Inputs card or an Incoming items card on a Code step', () => {
-    panel([FIELDS.code, inputDataField], {}, [], { name: 'tamtree.code' });
-    // Empty `input_data` is not a surface — Insert is how you add a row — so
-    // the word "Inputs" must not appear as a sibling card title either.
-    expect(screen.queryByText('Inputs')).not.toBeInTheDocument();
+  it('still renders the Inputs disclosure empty, shut, with a zero count', () => {
+    const { container } = panel([FIELDS.code, inputDataField], {}, [], { name: 'tamtree.code' });
+    const details = container.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details!.open).toBe(false);
+    expect(screen.getByText('Inputs')).toBeInTheDocument();
+    expect(details!.querySelector('summary')!.textContent).toMatch(/0\s+inputs/);
     expect(
       screen.queryByText(
         'Nothing is wired into this step yet, so it receives no data. Connect a step before it.',

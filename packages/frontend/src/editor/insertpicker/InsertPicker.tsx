@@ -103,9 +103,10 @@ export interface InsertPickerProps {
   /** Fired the first time the popover opens — the panel's contract fetch is
    *  lazy, so this is what makes an unfetched step's fields arrive at all. */
   onWantData?: () => void;
-  /** Puts focus back in the editor caret on close (§A4) — insert already does
-   *  this itself (`CodeEditorHandle.insertAtCursor` focuses), so this mostly
-   *  matters for `Esc`, which never does. */
+  /** Puts focus back in the editor caret after a pick, and on close (§A4).
+   *  `insertAtCursor` already focuses during `onInsert`, but a dock/sheet
+   *  click leaves focus on the picker row, and an indirect insert re-renders
+   *  Inputs — both would otherwise steal the caret the author is typing at. */
   onReturnFocus?: () => void;
   /** The mock's `autoCollapse` prop. */
   autoCollapseOver?: number;
@@ -331,6 +332,7 @@ function PickerBody({
   strategy,
   onInsert,
   onIndirectInsert,
+  onReturnFocus,
   autoCollapseOver,
   searchRef,
   onRequestClose,
@@ -341,6 +343,7 @@ function PickerBody({
   strategy: InsertStrategy;
   onInsert: (text: string) => void;
   onIndirectInsert?: InsertPickerProps['onIndirectInsert'];
+  onReturnFocus?: InsertPickerProps['onReturnFocus'];
   autoCollapseOver: number;
   searchRef: React.RefObject<HTMLInputElement | null>;
   onRequestClose: () => void;
@@ -443,6 +446,11 @@ function PickerBody({
       onIndirectInsert?.({ field: row.field, step: row.step, sideEffect: result.sideEffect });
     }
     setRecents(pushRecentField(flowId, fieldRef(row)));
+    // The click that committed this lived in the picker (dock, sheet, or
+    // popover), so the caret is no longer in the editor. `insertAtCursor`
+    // focuses during `onInsert`, but an indirect row then re-renders Inputs
+    // and that paint can steal it back — restore after the frame.
+    requestAnimationFrame(() => onReturnFocus?.());
   };
 
   const pick = (row: Row, keepOpen: boolean) => {
@@ -679,6 +687,7 @@ export function InsertPicker({
       strategy={strategy}
       onInsert={onInsert}
       onIndirectInsert={onIndirectInsert}
+      onReturnFocus={onReturnFocus}
       autoCollapseOver={autoCollapseOver}
       searchRef={searchRef}
       onRequestClose={() => change(false)}

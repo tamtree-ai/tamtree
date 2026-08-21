@@ -566,3 +566,99 @@ test.describe('structural editing inside a frame', () => {
     expect(await tile(page, 'greet').count()).toBe(1);
   });
 });
+
+/**
+ * Phase 7 — one Save press, many documents. Steps 8 and 9 of the verification
+ * script.
+ *
+ * This is the phase that makes phases 5 and 6 mean anything: until it lands,
+ * every edit inside a frame is lost on reload. So the assertion that counts is
+ * the reload, and the second one is drilling into the child directly and
+ * finding the change there — proving it reached that flow's own record rather
+ * than being folded into the parent's (which IC1 forbids).
+ */
+test.describe('saving a child edited in place', () => {
+  test.beforeEach(async ({ page }) => {
+    await openFixture(page, 5);
+    await tile(page, 'each_ticket').getByTestId('subflow-expand').click();
+    await expect(page.getByTestId('subflow-group')).toBeVisible();
+    await fitAll(page);
+  });
+
+  test.afterEach(async ({ page }) => {
+    for (const id of created.splice(0).reverse()) {
+      await page.request.delete(`/api/flows/${id}`, { headers: STUDIO });
+    }
+  });
+
+  const childStep = (page: Page, id: string) =>
+    page.locator(`.react-flow__node[data-id="sub:each_ticket:${id}"]`);
+
+  /** Drag a child step somewhere new, and report where it ended up. */
+  async function nudge(page: Page, id: string): Promise<{ x: number; y: number }> {
+    const target = childStep(page, id);
+    const from = (await target.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 90, { steps: 10 });
+    await page.mouse.up();
+    const transform = await target.evaluate((el) => (el as HTMLElement).style.transform);
+    const match = /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(transform)!;
+    return { x: Number(match[1]), y: Number(match[2]) };
+  }
+
+  test('marks the child dirty, says how many are waiting, and clears on save', async ({ page }) => {
+    await expect(page.getByText(/sub-workflows? to save/)).toHaveCount(0);
+    await nudge(page, 'shape_2');
+
+    await expect(page.getByTestId('subflow-dirty')).toBeVisible();
+    await expect(page.getByText('1 sub-workflow to save')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText(/sub-workflows? to save/)).toHaveCount(0);
+    await expect(page.getByTestId('subflow-dirty')).toHaveCount(0);
+  });
+
+  test('keeps the edit through a collapse, and marks the collapsed tile', async ({ page }) => {
+    /* Collapsing is a *view* action and must never discard edits — and with the
+       frame shut there is nowhere else on screen for them to show, which is
+       what the tile's dot is for. */
+    await nudge(page, 'shape_2');
+    /* Dragging selects, which opens the panel over the frame's right-hand
+       side — where its collapse control is. Closing the panel is not
+       deselecting (T1.1), so nothing about the edit changes. */
+    await page.getByRole('button', { name: 'Close the step panel' }).click();
+    await page.getByTestId('subflow-group').getByRole('button', { name: /^Collapse/ }).click();
+    await expect(page.getByTestId('subflow-group')).toHaveCount(0);
+
+    await expect(tile(page, 'each_ticket').getByTestId('child-dirty')).toBeVisible();
+    await expect(page.getByText('1 sub-workflow to save')).toBeVisible();
+  });
+
+  test('persists the child through its own record, surviving a reload', async ({ page }) => {
+    const moved = await nudge(page, 'shape_2');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await expect(page.getByText(/sub-workflows? to save/)).toHaveCount(0);
+
+    await page.reload();
+    /* No need to expand again: expansion is remembered per flow
+       (`subflow-expansion.ts`), so the frame comes back open — which is itself
+       the behaviour that module promises. */
+    await expect(page.getByTestId('subflow-group')).toBeVisible();
+    const after = await childStep(page, 'shape_2').evaluate(
+      (el) => (el as HTMLElement).style.transform,
+    );
+    const match = /translate\(\s*(-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(after)!;
+    expect(Number(match[2])).toBeCloseTo(moved.y, 0);
+
+    /* And it is in the *child's* own record, not folded into the parent's —
+       which IC1 forbids and which a reload of the parent alone could not tell
+       apart. Read straight from the API. */
+    const childId = created[0];
+    const record = await (await page.request.get(`/api/flows/${childId}`)).json();
+    const step = record.definition.nodes.find((n: { id: string }) => n.id === 'shape_2');
+    expect(step.position[1]).not.toBe(0);
+    const parent = await (await page.request.get(`/api/flows/${created[1]}`)).json();
+    expect(parent.definition.nodes.map((n: { id: string }) => n.id)).not.toContain('shape_2');
+  });
+});

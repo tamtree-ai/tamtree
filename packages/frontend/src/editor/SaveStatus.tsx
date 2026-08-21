@@ -57,9 +57,21 @@ export function saveStatusLabel(
   savedAt: number | null,
   now: number,
   autosave = AUTOSAVE_ENABLED,
+  /** D2: how many *child* workflows are also waiting to be saved. Zero on any
+   *  canvas where no sub-workflow frame has been edited, which is the ordinary
+   *  case and the reason this reads as an addition rather than a rewrite. */
+  pendingChildren = 0,
 ): string | null {
   if (state === 'saving') return 'Saving…';
   if (state === 'error') return 'Not saved';
+  /* Said before the press, not after: the whole point is that Save is about to
+     write somewhere the author cannot see. Once nothing is dirty this vanishes,
+     so it never becomes chrome. */
+  if (pendingChildren > 0) {
+    return pendingChildren === 1
+      ? '1 sub-workflow to save'
+      : `${pendingChildren} sub-workflows to save`;
+  }
   // Pre-autosave the author pressed Save themselves and watched it happen;
   // a persistent "Saved" beside the button they just clicked is noise. Once
   // autosave is doing it unprompted, the same words are the only receipt.
@@ -75,9 +87,16 @@ export interface SaveStatusProps {
   /** When the last successful save landed (`Date.now()`), or null if none has. */
   savedAt: number | null;
   autosave?: boolean;
+  /** D2: child workflows edited in this canvas and not yet saved. */
+  pendingChildren?: number;
 }
 
-export function SaveStatus({ state, savedAt, autosave = AUTOSAVE_ENABLED }: SaveStatusProps) {
+export function SaveStatus({
+  state,
+  savedAt,
+  autosave = AUTOSAVE_ENABLED,
+  pendingChildren = 0,
+}: SaveStatusProps) {
   const [now, setNow] = useState(() => Date.now());
   // Only the "Saved · N ago" wording ages, so only that case pays for a timer.
   const ticking = autosave && state === 'saved' && savedAt !== null;
@@ -88,7 +107,7 @@ export function SaveStatus({ state, savedAt, autosave = AUTOSAVE_ENABLED }: Save
     return () => clearInterval(timer);
   }, [ticking, savedAt]);
 
-  const label = saveStatusLabel(state, savedAt, now, autosave);
+  const label = saveStatusLabel(state, savedAt, now, autosave, pendingChildren);
   if (!label) return null;
   return (
     <span

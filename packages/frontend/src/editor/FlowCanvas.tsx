@@ -165,7 +165,9 @@ import {
 } from './extract-loop';
 import {
   buildRegistry,
+  dirtyDocs,
   docsSnapshot,
+  markSaved,
   selectedChildContext,
   withDocEdit,
   EMPTY_REGISTRY,
@@ -1246,6 +1248,15 @@ export function EditorSidePanel({
   );
 }
 
+/** A child flow's unsaved draft, on its way out to the page that can save it. */
+export interface ChildDraft {
+  readonly flowId: string;
+  /** What to call this flow when a save of it is refused. "Couldn't save Enrich
+   *  leads" is actionable; "save failed" with three documents in flight is not. */
+  readonly name: string;
+  readonly definition: FlowDefinition;
+}
+
 export interface FlowCanvasProps {
   definition: FlowDefinition;
   manifests: Map<string, NodeManifest>;
@@ -1258,6 +1269,18 @@ export interface FlowCanvasProps {
   chatFocusSignal?: number;
   /** Called with the serialized draft after every graph edit (P2.6 save). */
   onDefinitionChange?: (definition: FlowDefinition) => void;
+  /** D2: the drafts of every **child** flow edited in this canvas that the
+   *  server does not have yet. Reported whenever that set changes, so one Save
+   *  press can persist the parent and each of these through its own
+   *  `PUT /flows/{id}`. Empty on a canvas where no frame has been edited, which
+   *  is the ordinary case. */
+  onChildDraftsChange?: (drafts: readonly ChildDraft[]) => void;
+  /** Which child flows just saved. Bumping `nonce` clears their dirty flags —
+   *  the same shape `reopenSignal` uses, and for the same reason: the page owns
+   *  the request, the canvas owns the state, and neither should hold the
+   *  other's. Only the ids that *actually* saved, so a partial failure leaves
+   *  the rest still marked. */
+  savedChildren?: { ids: readonly string[]; nonce: number };
   /** Task 1.2: crew lint issues, emitted only when the issue *set* changes (not
    *  per drag) — the page uses it to block Publish and list flow-level issues. */
   onLintChange?: (issues: FlowLintIssue[]) => void;
@@ -1316,6 +1339,8 @@ function FlowCanvasInner({
   flowName,
   chatFocusSignal,
   onDefinitionChange,
+  onChildDraftsChange,
+  savedChildren,
   onLintChange,
   run,
   variables,
@@ -3532,6 +3557,43 @@ function FlowCanvasInner({
     setDocRegistry((previous) => buildRegistry(docSources, previous));
   }, [docSources]);
 
+  /* D2's outbound half: whatever the server does not have yet, reported up to
+     the page that can save it. The parent is excluded — its draft travels the
+     ordinary `onDefinitionChange` channel and always has.
+
+     Fired from an effect on the registry rather than at each edit site, so the
+     six mutation paths that can dirty a child do not each have to remember to
+     announce it. */
+  /* Names, remembered rather than looked up: a dirty child survives its frame
+     collapsing, and once collapsed its query is gone. A refusal still has to be
+     able to say which flow it was about. */
+  const childNames = useRef(new Map<string, string>());
+  for (const child of childFlows) {
+    if (child?.id && child.name) childNames.current.set(child.id, child.name);
+  }
+  useEffect(() => {
+    if (!onChildDraftsChange) return;
+    onChildDraftsChange(
+      dirtyDocs(docRegistry)
+        .filter((doc) => doc.flowId !== flowId)
+        .map((doc) => ({
+          flowId: doc.flowId,
+          name: childNames.current.get(doc.flowId) ?? 'this sub-workflow',
+          definition: doc.definition,
+        })),
+    );
+  }, [docRegistry, flowId, onChildDraftsChange]);
+
+  /* And the inbound half: the page reports which children actually reached the
+     server, and their dirty flags clear. Only those — a partial failure has to
+     leave the rest marked, or the author is told work is safe that is not. */
+  const lastSavedChildren = useRef(savedChildren?.nonce ?? 0);
+  useEffect(() => {
+    if (!savedChildren || savedChildren.nonce === lastSavedChildren.current) return;
+    lastSavedChildren.current = savedChildren.nonce;
+    setDocRegistry((registry) => markSaved(registry, savedChildren.ids));
+  }, [savedChildren]);
+
   /** A child's live draft — the registry's copy, which carries edits made in
    *  this canvas, falling back to what the query returned while the registry is
    *  still catching up on the first render after a child loads. */
@@ -3555,6 +3617,7 @@ function FlowCanvasInner({
           childName: string;
           steps: number;
           unpublishedChanges: boolean;
+          dirty: boolean;
         }
       | { kind: 'refused'; reason: SubflowRefusal }
     >();
@@ -3600,6 +3663,11 @@ function FlowCanvasInner({
         /* The preview is the child's draft; a run would use its published
            version. Worth saying out loud on the frame. */
         unpublishedChanges: child.published_version === 0,
+        /* D2: edited here and not yet sent to the server. Distinct from
+           `unpublishedChanges`, which is about the *server's* draft being ahead
+           of its published version — this one is about the browser being ahead
+           of the server. */
+        dirty: docRegistry.get(entry.childId)?.dirty ?? false,
       });
       projected.push(...(projection.nodes as DisplayNode[]));
       projectedEdges.push(...projection.edges);
@@ -3607,7 +3675,7 @@ function FlowCanvasInner({
 
     subflowNodesRef.current = projected as CanvasNode[];
     return { frames, nodes: projected, edges: projectedEdges };
-  }, [expandedChildren, childFlows, childDraft, manifests, ancestors]);
+  }, [expandedChildren, childFlows, childDraft, docRegistry, manifests, ancestors]);
 
   /**
    * The open frame a flow-coordinate point falls inside, or null for the
@@ -3870,11 +3938,18 @@ function FlowCanvasInner({
             if (!frame || frame.kind !== 'expanded') {
               /* Collapsed, or expanded-but-refused: still a tile, and it still
                  needs the pill that opens it. */
+              /* D2: a dirty child that has been *collapsed* is the case this
+                 exists for. Its edits are real and on screen nowhere — without
+                 a mark on the tile there is no evidence unsaved work exists at
+                 all, and the author would reload and lose it. */
+              const childId = childFlowId(node.data.instance.type, node.data.instance.params);
+              const childDirty = Boolean(childId && docRegistry.get(childId)?.dirty);
               return expandable
                 ? {
                     ...node,
                     data: {
                       ...node.data,
+                      childDirty,
                       expansion: {
                         expanded: expandedSteps.has(node.id),
                         onToggle: () => toggleExpanded(node.id),
@@ -3906,6 +3981,7 @@ function FlowCanvasInner({
                   childName: frame.childName,
                   steps: frame.steps,
                   unpublishedChanges: frame.unpublishedChanges,
+                  dirty: frame.dirty,
                   onCollapse: () => toggleExpanded(node.id),
                 },
               },
@@ -3983,6 +4059,7 @@ function FlowCanvasInner({
     memberDims,
     liveChildPositions,
     subflowGraph,
+    docRegistry,
     expandedSteps,
     toggleExpanded,
     proposalView,

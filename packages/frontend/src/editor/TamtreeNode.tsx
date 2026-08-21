@@ -685,6 +685,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
     startedAt,
     entering,
     expansion,
+    childDirty,
     proposed,
   } = data;
   const tile = manifest ? tileFor(manifest) : tileFor({ category: '', kind: 'action' });
@@ -898,6 +899,23 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           where a loop must not look like a plain step. Pure CSS off the tile's
           own category hue, no new data, and `pointer-events-none` so it can
           never eat a click meant for the tile. */}
+      {/* D2 — this step's child flow has edits that are not on the server.
+          Deliberately drawn even when the frame is *collapsed*, which is the
+          case it exists for: collapsing hides the edits, and without a mark
+          here there is nothing anywhere on screen saying unsaved work exists.
+          It sits on the layered stack's own corner rather than taking a badge
+          slot, because all four of those are spoken for. */}
+      {childDirty && (
+        <span
+          role="status"
+          aria-label={`${label} has unsaved sub-workflow changes`}
+          title="This sub-workflow has changes that aren’t saved yet."
+          data-testid="child-dirty"
+          className="pointer-events-none absolute z-[5] size-2 rounded-full bg-brand ring-2 ring-page"
+          style={{ left: -11, bottom: -11 }}
+        />
+      )}
+
       {childFlow && subtitle?.tone === 'normal' && (
         <div
           aria-hidden

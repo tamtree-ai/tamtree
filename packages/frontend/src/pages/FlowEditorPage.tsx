@@ -49,7 +49,7 @@ import { AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStat
 import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
-import { FlowCanvas } from '../editor/FlowCanvas';
+import { FlowCanvas, type ChildDraft } from '../editor/FlowCanvas';
 import { FlowSettingsDialog } from '../editor/FlowSettingsDialog';
 import { cn } from '../lib/utils';
 import { GateStatusBanner } from '../editor/GateStatusBanner';
@@ -291,6 +291,67 @@ export function FlowEditorPage() {
     draft.current = definition;
   }, []);
 
+  /* D2: the drafts of every child flow edited inside this canvas that the
+     server does not have yet. A ref for the same reason `draft` is one — it
+     changes per edit and nothing here re-renders on it — plus a count in state,
+     because the save status *does* need to say how many documents are waiting. */
+  const childDrafts = useRef<readonly ChildDraft[]>([]);
+  const [childDraftCount, setChildDraftCount] = useState(0);
+  const onChildDraftsChange = useCallback((drafts: readonly ChildDraft[]) => {
+    childDrafts.current = drafts;
+    setChildDraftCount(drafts.length);
+  }, []);
+  /* Which children reached the server, handed back to the canvas so it can clear
+     their dirty flags. A nonce because the same set can save twice. */
+  const [savedChildren, setSavedChildren] = useState<{ ids: readonly string[]; nonce: number }>({
+    ids: [],
+    nonce: 0,
+  });
+
+  /**
+   * Persist every dirty child, after the parent.
+   *
+   * **The parent goes first, and its refusal stops everything.** A save that
+   * wrote three children and then hit a code-managed parent would leave the
+   * author with changes half on the server and no way to reason about which —
+   * the worst outcome available here. So this only ever runs once the parent's
+   * own `PUT` has resolved.
+   *
+   * `override_managed` is per document: a child can be code-managed while its
+   * parent is not, and that child refuses on its own terms. A refusal names the
+   * flow, because with several documents in flight "save failed" is
+   * unactionable.
+   *
+   * Children are saved in sequence rather than in parallel. It is a handful of
+   * requests, and a sequence means the first refusal is reported against the
+   * right flow with the earlier ones already durable.
+   */
+  const saveChildren = useCallback(async (): Promise<string[]> => {
+    const pending = childDrafts.current;
+    setRefusedChild(null);
+    if (pending.length === 0) return [];
+    const saved: string[] = [];
+    for (const child of pending) {
+      try {
+        await updateFlow(child.flowId, { definition: child.definition });
+        saved.push(child.flowId);
+        /* The key the canvas's own `useQueries` reads and the one a drill-in
+           would read, so a stale child cannot survive its own save. */
+        void queryClient.invalidateQueries({ queryKey: ['flow', child.flowId] });
+      } catch (error) {
+        setSavedChildren((current) => ({ ids: saved, nonce: current.nonce + 1 }));
+        /* The original error is rethrown untouched, so the existing refusal
+           banner still finds its structured issues; which flow it was about
+           travels alongside rather than wrapped around it. */
+        setRefusedChild(child.name);
+        throw error;
+      }
+    }
+    setSavedChildren((current) => ({ ids: saved, nonce: current.nonce + 1 }));
+    void queryClient.invalidateQueries({ queryKey: ['flows'] });
+    return saved;
+  }, [queryClient]);
+
   const [progress, setProgress] = useState<RunProgress | null>(null);
   /* A1: which execution this editor is showing, from `?run=`. The canvas calls
      the same hook — there is no state to share, because the URL is the store. */
@@ -342,6 +403,8 @@ export function FlowEditorPage() {
      than read off `save.error` so dismissing it sticks — and so a *successful*
      retry clears it, which is the only other way it should ever go away. */
   const [refusal, setRefusal] = useState<unknown>(null);
+  /** Which *child* flow a refused save was about, when it was not the parent. */
+  const [refusedChild, setRefusedChild] = useState<string | null>(null);
   /* The node an issue row asked the canvas to select. Separate from the `?node=`
      param so a link from a failed run and a click in this banner cannot fight
      over one value. */
@@ -424,9 +487,12 @@ export function FlowEditorPage() {
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
   const save = useMutation({
-    mutationFn: (override: boolean) => {
+    mutationFn: async (override: boolean) => {
       const definition = draft.current ?? flowQuery.data?.definition ?? undefined;
-      return updateFlow(id, definition ? { definition, override_managed: override } : {});
+      const flow = await updateFlow(id, definition ? { definition, override_managed: override } : {});
+      // Only once the parent is durable — see `saveChildren`.
+      await saveChildren();
+      return flow;
     },
     onSuccess: (flow) => {
       setRefusal(null);
@@ -461,6 +527,12 @@ export function FlowEditorPage() {
           override_managed: flowQuery.data?.managed_by === 'code',
         });
       }
+      /* Children are persisted too, but **publishing stays the parent's own
+         action** — a child is published from its own editor. That is a real
+         semantic and not an omission: the frame previews the child's *draft*
+         while the engine runs its *published* version, which is what the frame
+         header's `Draft` chip is there to say. */
+      await saveChildren();
       return publishFlow(id);
     },
     onSuccess: (flow) => {
@@ -687,6 +759,11 @@ export function FlowEditorPage() {
   const refusalIssues = parseFlowIssues(refusal);
   const refusalMessage =
     refusal instanceof Error && refusalIssues.length === 0 ? refusal.message : null;
+  /* D2: with several documents in flight, an unattributed refusal is
+     unactionable — "save failed" does not say which of three workflows still
+     has unsaved work in it. The parent's own refusals keep their existing
+     wording, because there is only ever one of those. */
+  const refusalPrefix = refusedChild ? `Couldn’t save ${refusedChild}. ` : '';
   /* T4.6. `error` outranks a past success: the label's job is to say whether
      what is on screen is safe, and a failed save means it is not, however
      recently an earlier one worked. */
@@ -786,7 +863,7 @@ export function FlowEditorPage() {
     <>
       {/* T4.6: the slot autosave will own. Silent today except while a save is
           in flight or has just failed — see SaveStatus. */}
-      <SaveStatus state={saveState} savedAt={savedAt} />
+      <SaveStatus state={saveState} savedAt={savedAt} pendingChildren={childDraftCount} />
         {/* T4.2: Save sits *in* the publish cluster rather than beside the run
             control. Both are "commit what I typed"; the run control is "show me
             what it does". It stays a visible button and does not move into a
@@ -1002,7 +1079,7 @@ export function FlowEditorPage() {
       >
         <FlowIssuesBanner
           issues={refusalIssues}
-          fallbackMessage={refusalMessage}
+          fallbackMessage={refusalMessage ? `${refusalPrefix}${refusalMessage}` : refusalPrefix || null}
           onSelectNode={setIssueFocusNodeId}
           onDismiss={() => setRefusal(null)}
         />
@@ -1049,6 +1126,8 @@ export function FlowEditorPage() {
           key={`${flow!.flow_type}:${id}`}
           flowId={id}
           flowName={flow!.name}
+          onChildDraftsChange={onChildDraftsChange}
+          savedChildren={savedChildren}
           publishedVersion={flow!.published_version}
           definition={editorDefinition}
           /* P2c: the draft's §6.7 variables, for the step panel's "This run"

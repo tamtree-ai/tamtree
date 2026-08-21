@@ -55,6 +55,26 @@ beforeEach(() => {
 });
 
 describe('RunDetail', () => {
+  /* §2.2 — the gap this closed is that the *drawer* never showed any of it.
+     The pane is the shared one, so asserting it here asserts it for both
+     surfaces at once, which is the point of putting it here rather than in
+     either surface's own file. */
+  it('says what the row spent, and says nothing when it spent nothing', () => {
+    const { unmount } = mount({
+      node: node({ tokensIn: 900, tokensOut: 120, costUsd: 0.0042, model: 'claude-opus-5' }),
+    });
+    const usage = screen.getByTestId('step-usage');
+    expect(within(usage).getByText('claude-opus-5')).toBeInTheDocument();
+    expect(within(usage).getByText(/1.0k tokens/)).toBeInTheDocument();
+    expect(within(usage).getByText('$0.0042')).toBeInTheDocument();
+    unmount();
+
+    // A `set_fields` row calls no model, and a `$0.00 · 0 tokens` under every
+    // such row is a column of noise to look past.
+    mount({ node: node({ tokensIn: 0, tokensOut: 0, costUsd: 0 }) });
+    expect(screen.queryByTestId('step-usage')).toBeNull();
+  });
+
   it('opens with the sentence, then the items', async () => {
     mount({ node: node({ itemsOut: 2, durationMs: 7 }) });
     expect(screen.getByText('format produced 2 items in 7ms')).toBeInTheDocument();

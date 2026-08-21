@@ -239,24 +239,26 @@ describe('run detail usage and timeline', () => {
     );
     mount();
 
-    /* V2: the per-step chips moved from the flat list's rows to the detail
-       pane's slot, where they describe the *focused* step. Still scoped, and
-       for the same reason — the header stat legitimately shows the same totals
-       for a one-step run, and this is about the per-step figures. */
-    const extras = await screen.findByTestId('step-extras');
-    expect(within(extras).getByText('gpt-4o')).toBeTruthy();
-    expect(within(extras).getByText(/1\.5k/)).toBeTruthy();
-    expect(within(extras).getByText('$0.0031')).toBeTruthy();
+    /* Bucket 2's B2: the per-step chips are now the shared pane's own line,
+       drawn off the tree node rather than off the raw row, so the drawer shows
+       the same thing (§2.2). Still scoped, and for the same reason as before —
+       the header stat legitimately shows the same totals for a one-step run,
+       and this is about the per-step figures. */
+    const usage = await screen.findByTestId('step-usage');
+    expect(within(usage).getByText('gpt-4o')).toBeTruthy();
+    expect(within(usage).getByText(/1\.5k/)).toBeTruthy();
+    expect(within(usage).getByText('$0.0031')).toBeTruthy();
   });
 
   it('says nothing about usage for a step that never called a model', async () => {
     stubApi(baseRoutes());
     mount();
 
-    const extras = await screen.findByTestId('step-extras');
-    expect(within(extras).queryByText(/tokens/)).toBeNull();
-    expect(within(extras).queryByText('free')).toBeNull();
-    expect(within(extras).queryByText('$0.00')).toBeNull();
+    /* Nothing rather than zeros — and now the absence is the whole element,
+       which is a stronger assertion than the three it replaces: there is no
+       usage line at all under a step that called no model. */
+    await screen.findByTestId('step-extras');
+    expect(screen.queryByTestId('step-usage')).toBeNull();
   });
 
   it('orders and scales the timeline bars by when each step ran', async () => {

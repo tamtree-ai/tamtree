@@ -60,6 +60,7 @@ import { downloadJson, fileSlug } from '../../../lib/download';
 import { getNodeOutput } from '../../../lib/flows';
 import { parseStepFailure } from '../../../lib/run-errors';
 import { cn } from '../../../lib/utils';
+import { StepUsage } from '../StepUsage';
 import type { Connection, PinnedItem } from '../../../editor/types';
 import { ItemRecords } from './ItemRecords';
 import { RunNodeTile, type ManifestLookup } from './RunNodeTile';
@@ -325,6 +326,15 @@ export function RunDetail({
 
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
         <InsideStrip node={node} onOpenSubflow={onOpenSubflow} onReveal={onReveal} />
+
+        {/* §2.2 — what this row spent, above whichever view is showing.
+            Above rather than in the header line, which already carries the
+            sentence, the technical id and two button groups and is the first
+            thing to crowd at drawer scale; and above rather than in the footer,
+            which is `consequenceCaption`'s and answers *what happened next*.
+            On the run's own row this is the run's bill, which is where §2.3
+            first becomes visible in the editor. */}
+        <StepUsage node={node} className="mb-2" />
 
         {isRoot ? (
           <div className="flex flex-col gap-3">

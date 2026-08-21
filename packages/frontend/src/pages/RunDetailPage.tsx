@@ -312,20 +312,6 @@ function SuggestFixDialog({
  * What a step spent (OB-T5). Silent for steps that never called a model —
  * a data node showing "0 tokens · free" is noise, not information.
  */
-function StepUsage({ step }: { step: StepOut }) {
-  const tokens = step.tokens_in + step.tokens_out;
-  if (tokens === 0 && step.cost_usd === 0 && !step.model) return null;
-  return (
-    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-3">
-      {step.model && (
-        <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono">{step.model}</span>
-      )}
-      {tokens > 0 && <span className="tabular-nums">{formatTokens(tokens)} tokens</span>}
-      {step.cost_usd > 0 && <span className="tabular-nums">{formatUsd(step.cost_usd)}</span>}
-    </span>
-  );
-}
-
 /**
  * The two authoring actions a step carries, and nothing else.
  *
@@ -1221,21 +1207,18 @@ export function RunDetailPage() {
           void navigate(`/flows/${run.flow_id}/edit?run=${run.id}&node=${nodeId}`)
         }
         detailSlot={
-          /* The three things this page has and the drawer does not. They ride a
-             slot on the shared pane rather than a second detail component —
-             `01-gap-analysis.md`'s whole finding is that two renderings of one
-             run drift, and the one nobody is looking at is the wrong one.
-             Converging their *shape* onto §4.7's footer is phase 3. */
+          /* What this page has and the drawer does not — two things now, not
+             three: Bucket 2's B2 moved the usage line into the shared pane,
+             where it serves both surfaces off the tree's own rollup, and this
+             slot stopped being its home. They ride a slot rather than a second
+             detail component because `01-gap-analysis.md`'s whole finding is
+             that two renderings of one run drift, and the one nobody is looking
+             at is the wrong one. */
           selectedStep && (
             <div
               data-testid="step-extras"
               className="mt-3 flex flex-col gap-3 border-t border-line pt-3"
             >
-              {/* Per-step model, tokens and cost. It rode the flat list this
-                  phase deleted, and `run-tree.ts` drops those fields — so
-                  letting it go would have *opened* `01-gap-analysis.md` §2.1,
-                  the gap Bucket 2 exists to close. */}
-              <StepUsage step={selectedStep} />
               {hasAgentTrace(selectedStep) && (
                 <AgentTracePanel
                   runId={run.id}

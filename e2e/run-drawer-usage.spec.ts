@@ -1,0 +1,232 @@
+/**
+ * Bucket 2 in a browser: **the editor's drawer says what the run spent, what
+ * the checks did to it, and keeps its own record where it can be consulted.**
+ *
+ * Unit tests cover the wiring in jsdom, which has no layout — and layout is the
+ * risk here, as it was in Bucket 4. B2 adds a line above a scrolling pane in a
+ * ~229px dock; B3 adds two segments and a badge to a header line that was
+ * already five facts long and shares its row with a centred control; B4 mounts
+ * a six-tile page fold *inside* the expanded drawer, above nothing and below a
+ * split that must keep its room. None of that can fail in jsdom.
+ *
+ * **The usage and the verdict are injected, and this is the honest scope.**
+ * Every one of the dev DB's 325 runs reports `total_cost_usd: 0`,
+ * `tokens_in: 0` and `trust_status: 'clean'` — nothing here has ever called a
+ * model through a workflow step, so the fields the whole bucket is about are
+ * uniformly empty. Rather than fabricate a run, the two documented responses
+ * are intercepted on the way in: what is under test is the *rendering* of
+ * figures a server chose to serve, which is exactly what interception produces.
+ * The server populating them is not proven here and is not this bucket's work
+ * — `RunDetailPage` has read the same fields off the same endpoints since
+ * OB-T5.
+ */
+
+import { expect, test, type Page } from '@playwright/test';
+
+const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
+const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
+
+async function login(page: Page): Promise<void> {
+  await page.goto('/login');
+  await page.fill('#email', EMAIL);
+  await page.fill('#password', PASSWORD);
+  await page.click('button[type=submit]');
+  await page.waitForURL('**/dashboard');
+}
+
+/** A succeeded run with several rows — enough tree to be crowded out of. */
+async function busyRun(page: Page): Promise<{ id: string; flow_id: string }> {
+  const runs: Array<{ id: string; flow_id: string; status: string; step_count: number }> = [];
+  for (let cursor: string | null = null, n = 0; n < 12; n += 1) {
+    const listed = await page.request.get(`/api/runs?limit=100${cursor ? `&cursor=${cursor}` : ''}`);
+    expect(listed.ok(), await listed.text()).toBeTruthy();
+    const body = (await listed.json()) as { items: typeof runs; next_cursor: string | null };
+    runs.push(...body.items);
+    cursor = body.next_cursor;
+    if (!cursor) break;
+  }
+  const busy = runs
+    .filter((r) => r.status === 'succeeded' && (r.step_count ?? 0) > 2)
+    .sort((a, b) => (b.step_count ?? 0) - (a.step_count ?? 0));
+  expect(busy[0], 'the dev DB holds no succeeded run with steps').toBeTruthy();
+  return busy[0];
+}
+
+/**
+ * Give this run a bill and a verdict.
+ *
+ * The run row gets the terminal rollup `runUsage` prefers; the first step row
+ * gets the model, tokens and cost the pane's usage line is built from. Both are
+ * fields the API has always returned and this deployment has never filled.
+ */
+/** The first row that is a step of *this* flow — no `.` and no `:` in its
+ *  `node_id`. A row inside a loop pass or a sub-flow is collapsed by default,
+ *  and a spec that injected there would be asserting about a row the reader
+ *  cannot see without expanding first. */
+function topLevel(items: Array<Record<string, unknown>>): number {
+  return items.findIndex(
+    (item) => typeof item.node_id === 'string' && !/[.:]/.test(item.node_id),
+  );
+}
+
+async function withSpending(page: Page, runId: string): Promise<void> {
+  await page.route(`**/api/runs/${runId}`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...body,
+        tokens_in: 900,
+        tokens_out: 120,
+        total_cost_usd: 0.0042,
+        trust_status: 'blocked',
+      },
+    });
+  });
+  await page.route(`**/api/runs/${runId}/steps`, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const all = body.items as Array<Record<string, unknown>>;
+    const spender = topLevel(all);
+    expect(spender, 'this run has no top-level step to spend on').toBeGreaterThanOrEqual(0);
+    const items = all.map((item, index) =>
+      index === spender
+        ? { ...item, tokens_in: 900, tokens_out: 120, cost_usd: 0.0042, model: 'claude-opus-5' }
+        : item,
+    );
+    await route.fulfill({ response, json: { ...body, items } });
+  });
+}
+
+test('the drawer headline prints the bill and the verdict beside the outcome', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  const run = await busyRun(page);
+  await withSpending(page, run.id);
+
+  await page.goto(`/flows/${run.flow_id}/edit?run=${run.id}`);
+  const drawer = page.getByRole('region', { name: 'Run' });
+  await expect(drawer).toBeVisible();
+
+  const header = drawer.locator('header').first();
+  await expect(header.getByText('$0.0042')).toBeVisible();
+  /* Independent of the status beside it, which is the whole reason it is worth
+     a badge: this run was blocked *and* succeeded. */
+  await expect(header.getByText('Blocked')).toBeVisible();
+  await expect(header.getByText('Done')).toBeVisible();
+
+  /* The header's centred collapse control must stay centred. Five facts, a
+     cost, a badge and possibly a version chip share the left half with a
+     truncating subtitle, and a header that pushed its own control off centre
+     would be the first thing anyone noticed. */
+  const overflow = await header.evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow, 'the headline does not overflow the drawer header').toBeLessThanOrEqual(1);
+});
+
+test('the detail pane says what the run and the focused step spent', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  const run = await busyRun(page);
+  await withSpending(page, run.id);
+
+  await page.goto(`/flows/${run.flow_id}/edit?run=${run.id}`);
+  const tree = page.locator('[role=tree]');
+  await expect(tree).toBeVisible();
+
+  // The run's own row is focused first, and it carries the rollup — §2.3 seen
+  // from inside the pane rather than from the header.
+  const usage = page.getByTestId('step-usage');
+  await expect(usage).toBeVisible();
+  await expect(usage).toContainText('$0.0042');
+
+  /* Then the row that actually spent it. Found by its label rather than by
+     index: the tree's rows are the run's *shape*, so row 1 is whatever the run
+     happened to do first, and a loop collapses its passes behind one row. */
+  const spender = tree.getByRole('treeitem').filter({ hasText: /\S/ });
+  const count = await spender.count();
+  let clicked = false;
+  for (let i = 1; i < count; i += 1) {
+    await spender.nth(i).click();
+    if ((await page.getByTestId('step-usage').count()) > 0) {
+      clicked = true;
+      break;
+    }
+  }
+  expect(clicked, 'one visible row carries the injected spend').toBeTruthy();
+  await expect(page.getByTestId('step-usage')).toContainText('claude-opus-5');
+
+  /* The line sits above a scrolling pane in a ~229px dock, and a model id plus
+     two figures is a long thing to put in a narrow column. It must wrap rather
+     than push the pane sideways — nothing in this drawer scrolls horizontally.
+     (The tree beside it cannot be affected: the two are flex siblings of a
+     split, so the line can only ever cost the pane.) */
+  const line = page.getByTestId('step-usage');
+  const overflow = await line.evaluate((el) => {
+    const pane = el.parentElement as HTMLElement;
+    return pane.scrollWidth - pane.clientWidth;
+  });
+  expect(overflow, 'the usage line does not widen the detail pane').toBeLessThanOrEqual(1);
+});
+
+test('Run details is expanded mode’s, and docked mode does not pay for it', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  const run = await busyRun(page);
+  await withSpending(page, run.id);
+
+  /* The one new request in this bucket. Counted rather than mocked: the claim
+     is that a docked drawer never makes it. */
+  let traceLinkCalls = 0;
+  await page.route('**/api/observability/runs/*/trace-links', async (route) => {
+    traceLinkCalls += 1;
+    await route.fulfill({ status: 404, json: { detail: 'not found' } });
+  });
+
+  await page.goto(`/flows/${run.flow_id}/edit?run=${run.id}`);
+  await expect(page.locator('[role=tree]')).toBeVisible();
+
+  // Docked: the fold is not there, and neither is its fetch.
+  await expect(page.getByText('Run details')).toHaveCount(0);
+  await page.waitForTimeout(600);
+  expect(traceLinkCalls, 'a docked drawer must not pay for a surface it never draws').toBe(0);
+
+  // Expanded: both arrive.
+  await page.getByRole('button', { name: 'Expand run drawer' }).click();
+  const fold = page.getByText('Run details');
+  await expect(fold).toBeVisible();
+  await expect(page.getByText('What it cost')).toBeVisible();
+  await expect(page.getByText(/blocked content on this run/i)).toBeVisible();
+  await page.waitForTimeout(600);
+  expect(traceLinkCalls, 'expanded mode asks for the trace links once').toBeGreaterThan(0);
+
+  /* The layout promise, as a proportion for the same reason Bucket 4's is: the
+     drawer is resizable and expanded mode is the whole window. The record is
+     what you consult *after* the answer, so it may never be the larger half. */
+  const strip = await fold.evaluate((el) => {
+    const box = el.closest('.overflow-auto') as HTMLElement;
+    const frame = box.parentElement as HTMLElement;
+    return {
+      share: box.getBoundingClientRect().height / frame.getBoundingClientRect().height,
+      scrolls: box.scrollHeight - box.clientHeight,
+    };
+  });
+  expect(strip.share, 'the record is never the larger half of the drawer').toBeLessThan(0.5);
+  /* And the cap must not *bind* on an ordinary run: a record clipped into a
+     scroller is worse than the crowding the cap exists to prevent — Bucket 4
+     learned that with a banner at 45%, and this is the same lesson pointing the
+     other way. It also guards the defect the browser found here: the fold's
+     grid queries a named container the drawer was not declaring, so it silently
+     laid itself out one tile per row and needed 80px it should never have
+     wanted. */
+  expect(strip.scrolls, 'the fold fits without scrolling on a 1440x900 window').toBe(0);
+
+  // Three columns, not six stacked rows — the container query is answered.
+  const columns = await fold.evaluate((el) => {
+    const grid = (el.closest('.overflow-auto') as HTMLElement).querySelector(
+      '[class*=grid-cols]',
+    ) as HTMLElement;
+    return getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+  });
+  expect(columns, 'the fold’s grid found a container to query').toBeGreaterThan(1);
+});

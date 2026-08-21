@@ -114,8 +114,29 @@ export function RunBody({
           /* `max-h` + `overflow-auto` for the same reason the banner strip has
              them, and a smaller share: this is the run's *record*, consulted
              after the answer, and it must never be able to push the tree it
-             sits under off the bottom. */
-          <div className="max-h-[35%] shrink-0 overflow-auto border-t border-line p-2">
+             sits under off the bottom.
+
+             `@container/detail` is not decoration — it is the fold's layout
+             contract, and the browser is the only thing that could have caught
+             its absence. `RunDetailsFold`'s grid asks `@[520px]/detail` and
+             `@[860px]/detail` how much room it has; on `/runs/:id` that
+             question is answered by `DETAIL_PAGE_WRAPPER`, and in here nothing
+             was answering it at all. An unmatched container query does not
+             error — it simply never fires, so the fold rendered its six tiles
+             one per row, three times taller than it should be and scrolling
+             inside a strip built to hold it. Declaring the container here is
+             the drawer taking on the same obligation the page already had.
+
+             45%, from measuring rather than taste, and the same lesson Bucket 4
+             learned in the other direction. On a 1440x900 window the drawer's
+             frame is 862px and the fold at three columns is 379px of content —
+             44% — so a cap set below that would clip a fold that is merely
+             doing its job and make it *scroll to read*, which is worse than the
+             crowding a cap exists to prevent. It now sits just clear, so it
+             binds only on a short window or a run with more record than usual
+             (several models, a list of trace links) — and it still guarantees
+             the thing that matters: the record is never the larger half. */
+          <div className="@container/detail max-h-[45%] shrink-0 overflow-auto border-t border-line p-2">
             {details}
           </div>
         )}

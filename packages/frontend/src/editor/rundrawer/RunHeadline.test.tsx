@@ -50,3 +50,46 @@ describe('RunHeadline — version honesty', () => {
     expect(screen.getByText('Failed')).toBeInTheDocument();
   });
 });
+
+/* §2.3 / §2.6 — two facts the drawer holds on every run and has never shown.
+   Both go in the headline rather than in expanded mode's fold because the
+   headline is what a *collapsed* drawer still prints: a cost you can only see
+   expanded is a cost you go and look up. */
+describe('RunHeadline — what it cost, and what the checks did', () => {
+  it('prints the cost, and the verdict when it is not clean', () => {
+    render(
+      <RunHeadline
+        label="#01a00f"
+        status="succeeded"
+        runFinished
+        costUsd={0.0042}
+        trustStatus="blocked"
+        now={NOW}
+      />,
+    );
+    expect(screen.getByText('$0.0042')).toBeInTheDocument();
+    // The verdict is independent of the status beside it: this run was blocked
+    // *and* succeeded, because the platform substituted a refusal and the flow
+    // carried on. A header showing only one of the two shows half the outcome.
+    expect(screen.getByText('Done')).toBeInTheDocument();
+    expect(screen.getByText('Blocked')).toBeInTheDocument();
+  });
+
+  it('says nothing about a run that spent nothing and was flagged for nothing', () => {
+    render(
+      <RunHeadline
+        label="#01a00f"
+        status="succeeded"
+        runFinished
+        costUsd={0}
+        trustStatus="clean"
+        now={NOW}
+      />,
+    );
+    // Not `free`, and not a `Clean` badge: a fact that never varies never
+    // informs, and this line is five facts long already.
+    expect(screen.queryByText('free')).toBeNull();
+    expect(screen.queryByText(/\$/)).toBeNull();
+    expect(screen.queryByText('Clean')).toBeNull();
+  });
+});

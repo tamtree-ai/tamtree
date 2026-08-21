@@ -19,6 +19,7 @@ const ROOT: RunNode = {
 function controller(overrides: Partial<RunTreeController> = {}): RunTreeController {
   return {
     root: ROOT,
+    steps: [],
     rows: visibleRows(ROOT, { overrides: {} }),
     canvasFacts: new Map(),
     graph: { nodes: new Map(), edges: new Map() } as unknown as RunTreeController['graph'],
@@ -140,5 +141,40 @@ describe('RunBody’s failure slot', () => {
     const { container } = mount({ failure: <p>Your workflow hit an error.</p> });
     const strip = container.querySelector('.overflow-auto');
     expect(strip!.className).toContain('max-h-');
+  });
+});
+
+/* B4 — §4.8's `Run details` fold, in expanded mode only. It rides a slot for
+   the same reason the two banners do: the drawer does not fetch. */
+describe('RunBody’s details slot', () => {
+  it('renders the record below the split, not above it', () => {
+    const { container } = mount({ details: <p>What it cost</p> });
+    expect(screen.getByText('What it cost')).toBeTruthy();
+    expect(screen.getByText('gate')).toBeTruthy();
+    // Below: the fold is what you consult *after* the answer, so the tree and
+    // the pane must be the things at the top of the drawer, not it.
+    const frame = container.firstElementChild!;
+    const positions = [...frame.children].map((child) => child.textContent ?? '');
+    expect(positions[positions.length - 1]).toContain('What it cost');
+  });
+
+  it('still shows the record when the run’s steps could not be read', () => {
+    // Bucket 4's argument, reused: "couldn't load this run's steps" is exactly
+    // the case where the run record's own facts are all that is left.
+    mount({
+      tree: controller({ root: null, rows: [], focused: null, failed: true }),
+      details: <p>What it cost</p>,
+    });
+    expect(screen.getByText(/Couldn’t load this run’s steps/)).toBeTruthy();
+    expect(screen.getByText('What it cost')).toBeTruthy();
+  });
+
+  it('caps its own height so the split keeps its room', () => {
+    const { container } = mount({ details: <p>What it cost</p> });
+    // The frame's own last child, not the first `.overflow-auto` in the tree —
+    // the detail pane has one of those and it is nearer the top of the DOM.
+    const strip = container.firstElementChild!.lastElementChild!;
+    expect(strip.className).toContain('max-h-');
+    expect(strip.className).toContain('overflow-auto');
   });
 });

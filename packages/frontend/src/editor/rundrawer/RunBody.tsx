@@ -49,6 +49,23 @@ export interface RunBodyProps {
    * stacks whatever it is given.
    */
   failure?: React.ReactNode;
+  /**
+   * B4 — **Run details**, the §4.8 fold: cost, checks, version, trigger, timing
+   * and the vendor trace links. A slot, for the same reason `approval` and
+   * `failure` are slots: the drawer does not fetch, and the fold's trace links
+   * are the one thing in this bucket that needs a request.
+   *
+   * **Given only in expanded mode**, which is why there is no `expanded` test
+   * around it here. The caller owns that decision because the caller also owns
+   * the query behind it — gating the render in one place and the fetch in
+   * another is how a docked drawer comes to pay for a surface it never draws.
+   *
+   * Rendered *below* whichever body applies, including the failed and empty
+   * ones, on Bucket 4's argument: "couldn't load this run's steps" is exactly
+   * the case where the run record's own facts are the only thing left that can
+   * explain anything.
+   */
+  details?: React.ReactNode;
   /** P3.4 pinning, passed through to the detail pane. */
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
@@ -62,6 +79,7 @@ export function RunBody({
   expanded,
   approval,
   failure,
+  details,
   onOpenSubflow,
   isPinned,
   onPin,
@@ -71,7 +89,7 @@ export function RunBody({
      wrapped around them rather than placed inside the split. */
   const banners = approval || failure;
   const framed = (body: React.ReactNode) =>
-    banners ? (
+    banners || details ? (
       <div className="flex h-full min-h-0 flex-col">
         {/* `max-h` + `overflow-auto`: a failure banner carrying an unfolded
             traceback can outgrow the drawer, and a banner that pushes the tree
@@ -85,11 +103,22 @@ export function RunBody({
             the reader unfolds the traceback** and never clips a banner that is
             merely doing its job. A first pass at 45% clipped exactly that
             banner and made it scroll to read, which is worse than either. */}
-        <div className="max-h-[50%] shrink-0 space-y-2 overflow-auto border-b border-line p-2">
-          {approval}
-          {failure}
-        </div>
+        {banners && (
+          <div className="max-h-[50%] shrink-0 space-y-2 overflow-auto border-b border-line p-2">
+            {approval}
+            {failure}
+          </div>
+        )}
         <div className="min-h-0 flex-1">{body}</div>
+        {details && (
+          /* `max-h` + `overflow-auto` for the same reason the banner strip has
+             them, and a smaller share: this is the run's *record*, consulted
+             after the answer, and it must never be able to push the tree it
+             sits under off the bottom. */
+          <div className="max-h-[35%] shrink-0 overflow-auto border-t border-line p-2">
+            {details}
+          </div>
+        )}
       </div>
     ) : (
       body

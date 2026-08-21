@@ -72,7 +72,6 @@ import {
   getRunSteps,
   type RunOutput,
   type StepOut,
-  type StudioRun,
 } from '../lib/flows';
 import {
   formatDuration,
@@ -83,9 +82,12 @@ import {
 } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
+/* B3: `runUsage` and its `TERMINAL_RUN` moved to `components/runs/`, so the
+   editor's drawer reports the same cost this page does rather than a second
+   arithmetic that agrees until it doesn't. */
+import { runUsage, TERMINAL_RUN } from '../components/runs/run-usage';
 import { cn } from '../lib/utils';
 
-const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
 /** A stable empty for the run's wiring while it is loading, or where the
  *  version that ran can no longer be fetched. Module-level so it keeps its
  *  identity across renders — a fresh `[]` each render is a new prop identity,
@@ -96,25 +98,6 @@ const POLL_MS = 1000;
 
 /** Stream frames that mean the step rows have changed underneath us. */
 const STEP_EVENTS = new Set(['step_start', 'step_complete', 'run_complete', 'run_failed']);
-
-/**
- * The run's usage. The run row's rollup is server truth, but it is only
- * written in the terminal transition — so while a run is still going we sum
- * the steps we have, and switch to the authoritative total once it lands.
- */
-export function runUsage(
-  run: Pick<StudioRun, 'tokens_in' | 'tokens_out' | 'total_cost_usd' | 'status'>,
-  steps: StepOut[],
-): { tokens: number; cost: number } {
-  if (TERMINAL_RUN.has(run.status) && (run.tokens_in || run.tokens_out || run.total_cost_usd)) {
-    return { tokens: run.tokens_in + run.tokens_out, cost: run.total_cost_usd };
-  }
-  return {
-    tokens: steps.reduce((sum, step) => sum + step.tokens_in + step.tokens_out, 0),
-    cost: steps.reduce((sum, step) => sum + step.cost_usd, 0),
-  };
-}
-
 
 /** Where a "suggest a fix" on this step should land (P7.7 trace-to-fix):
  *  a crew delegation step targets that member's instructions, any other crew

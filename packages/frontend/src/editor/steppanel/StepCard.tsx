@@ -231,6 +231,13 @@ export interface InlineDisclosureProps {
   /** Right-hand slot in the summary: a count, a chip. */
   accessory?: ReactNode;
   defaultOpen?: boolean;
+  /** Controlled mode, for a caller that must be able to *open* this from the
+   *  outside — the Inputs card is shut by default, and a picker that creates a
+   *  row has to reveal it (D-CN1's visible consent is the whole reason that
+   *  option was chosen over writing `inputs['x']` behind the author's back).
+   *  Omitted, the disclosure stays uncontrolled and `defaultOpen` applies. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }
 
@@ -252,10 +259,25 @@ export function InlineDisclosure({
   description,
   accessory,
   defaultOpen = false,
+  open,
+  onOpenChange,
   children,
 }: InlineDisclosureProps) {
+  const controlled = open !== undefined;
   return (
-    <details open={defaultOpen} className="group border-t border-line pt-2.5">
+    <details
+      // `open` is the same attribute either way; what differs is whether the
+      // element or the caller owns it. `onToggle` fires for the native twisty
+      // too, so a controlled caller hears the author's own clicks and does not
+      // fight them.
+      {...(controlled ? { open } : { open: defaultOpen })}
+      onToggle={
+        onOpenChange
+          ? (event) => onOpenChange((event.currentTarget as HTMLDetailsElement).open)
+          : undefined
+      }
+      className="group border-t border-line pt-2.5"
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
         <ChevronDown
           aria-hidden

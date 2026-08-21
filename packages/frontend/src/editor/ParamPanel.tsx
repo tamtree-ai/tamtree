@@ -13,10 +13,10 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Settings2, SlidersHorizontal } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
-import { Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
+import { CountChip, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
@@ -63,7 +63,7 @@ import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
 import { DataStrip } from './steppanel/DataStrip';
 import { InsertTargetProvider } from './steppanel/insert-target';
-import { CardBadge, CompactEmpty, StepCard } from './steppanel/StepCard';
+import { CardBadge, CompactEmpty, InlineDisclosure, StepCard } from './steppanel/StepCard';
 import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
@@ -178,6 +178,60 @@ interface FieldControlProps {
 /** The params that hold a schema (§17.12) and render as the typed-row builder
  *  rather than a JSON textarea: what a trigger sends, and what a step produces. */
 const SCHEMA_PARAMS = new Set(['input_schema', 'output_schema']);
+
+/**
+ * §G6 — the Inputs section, shut.
+ *
+ * It sits under the editor because that is where the code reading it is, and
+ * it is shut because the rows are *plumbing you set up once and then read from
+ * your code*: after the wiring is done, the thing an author returns to this
+ * step for is the code, not the rows. Open, three rows push the settings cards
+ * a screen down on a tablet for information already restated as chips directly
+ * under the editor.
+ *
+ * **Shut is only acceptable because the summary carries the accessors.** The
+ * whole §G argument is that the card must show the exact text the code types;
+ * a collapsed section printing "3 inputs" would take that back. So the summary
+ * line *is* `inputs["a"] · inputs["b"]`, which means the answer to "what can I
+ * read here" is on screen whether or not anyone opens this.
+ *
+ * Every other node's key/value param is unaffected (`active` is false), and it
+ * renders exactly the bare editor it did before.
+ */
+function CodeInputsFrame({
+  active,
+  names,
+  open,
+  onOpenChange,
+  children,
+}: {
+  active: boolean;
+  names: readonly string[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  if (!active) return children;
+  return (
+    <InlineDisclosure
+      title="Inputs"
+      description={
+        names.length === 0
+          ? 'Values fetched before your code runs.'
+          : names.map((name) => inputAccessor(name)).join(' · ')
+      }
+      accessory={
+        names.length > 0 ? (
+          <CountChip count={names.length} label={names.length === 1 ? 'input' : 'inputs'} />
+        ) : undefined
+      }
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      {children}
+    </InlineDisclosure>
+  );
+}
 
 /** §G1: the Code node's Inputs rows are read back as `inputs["name"]`, so each
  *  row draws its name inside that accessor. Module-level and spelled by
@@ -1291,6 +1345,12 @@ export function ParamPanel({
   // reaches for data (`Insert data` opening, or a pill already needing a type
   // to validate against), so merely selecting a node costs nothing.
   const [wantsContracts, setWantsContracts] = useState(false);
+  /* §G6: the Inputs section's open state. Shut by default and **per step** —
+     `ParamPanel` is keyed by node in its parent, so selecting another step
+     mounts a new panel and this starts shut again, exactly like `wrap` and the
+     chips toggle. A section you opened once should not follow you down the
+     flow. `handleIndirectInsert` opens it when the picker creates a row. */
+  const [inputsOpen, setInputsOpen] = useState(false);
   const needsValidation = useMemo(
     () =>
       Object.values(instance?.params ?? {}).some(
@@ -1442,6 +1502,11 @@ export function ParamPanel({
         ...(Array.isArray(rows) ? rows : []),
         { key: sideEffect.name, value: sideEffect.expression },
       ]);
+      // §G6: the section is shut by default, and a row created *for* the author
+      // has to be looked at. D-CN1 chose this option over writing `inputs['x']`
+      // behind their back specifically because the row would be visible; a
+      // collapsed section would quietly undo that decision.
+      setInputsOpen(true);
     },
     [instance?.params?.input_data, onChange],
   );
@@ -1690,10 +1755,17 @@ export function ParamPanel({
                 // every other text control in the panel keeps.
                 onBlur={onCommit}
               >
+                <CodeInputsFrame
+                  active={isCodeNode && field.name === 'input_data'}
+                  names={codeData?.inputs ?? []}
+                  open={inputsOpen}
+                  onOpenChange={setInputsOpen}
+                >
                 <KeyValueEditor
                   {...keyValueParam(manifest.name, field.name)!}
                   label={field.label}
                   description={field.description}
+                  hideLabel={isCodeNode && field.name === 'input_data'}
                   required={field.required}
                   value={values[field.name] ?? field.default ?? null}
                   onChange={(next) => (onInput ?? onChange)(field.name, next)}
@@ -1721,6 +1793,7 @@ export function ParamPanel({
                   payload={payloadContract}
                   onWantContracts={() => setWantsContracts(true)}
                 />
+                </CodeInputsFrame>
               </div>
               )
             ) : (

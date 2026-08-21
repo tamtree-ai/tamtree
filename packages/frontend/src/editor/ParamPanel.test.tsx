@@ -331,6 +331,94 @@ describe('ParamPanel field rendering', () => {
     ]);
   });
 
+  it('starts the Inputs section shut, with the accessors on the summary (§G6)', () => {
+    const { container } = panel(
+      [FIELDS.code, inputDataField],
+      { input_data: [{ key: 'number1', value: '1' }, { key: 'who', value: 'ada' }] },
+      [],
+      { name: 'tamtree.code' },
+    );
+    const details = container.querySelector('details');
+    expect(details).not.toBeNull();
+    expect(details!.open).toBe(false);
+    // Shut is only acceptable because the summary keeps the answer to "what can
+    // my code read" on screen — a bare "2 inputs" would take §G back.
+    expect(screen.getByText('inputs["number1"] · inputs["who"]')).toBeInTheDocument();
+  });
+
+  it('opens the Inputs section when the picker creates a row — D-CN1 asked for a visible row', async () => {
+    // One row already exists, so the section is on screen and shut — which is
+    // the state a picker-created row has to survive.
+    const { container } = panel(
+      [FIELDS.code, inputDataField],
+      { input_data: [{ key: 'existing', value: '1' }] },
+      [],
+      {
+        name: 'tamtree.code',
+        contracts: {
+          trigger: {
+            node_id: 'trigger',
+            port: 'main',
+            provenance: null,
+            json_schema: {},
+            fields: [
+              {
+                name: 'email',
+                path: 'body.email',
+                expression: '["body"]["email"]',
+                type: 'string',
+                required: false,
+                sample: 'ada@example.com',
+                children: [],
+                description: null,
+              },
+            ],
+            drift: [],
+            sources: [],
+            sample_source: 'run',
+            run_id: null,
+          },
+          fetch_user: {
+            node_id: 'fetch_user',
+            port: 'main',
+            provenance: null,
+            json_schema: {},
+            fields: [],
+            drift: [],
+            sources: [],
+            sample_source: 'run',
+            run_id: null,
+          },
+        },
+        props: {
+          flowId: 'flow-1',
+          upstreamSteps: [
+            { id: 'fetch_user', name: 'fetch_user' },
+            { id: 'trigger', name: 'trigger', isTrigger: true },
+          ],
+        },
+      },
+    );
+    expect(container.querySelector('details')!.open).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^body\.email/ }));
+    // The param round-trip is stubbed here, so what is asserted is the thing
+    // this test is about: the section reveals itself rather than swallowing a
+    // row the author did not type.
+    expect(container.querySelector('details')!.open).toBe(true);
+  });
+
+  it('does not wrap another node’s key/value param in a disclosure (§G6)', () => {
+    const { container } = panel(
+      [{ name: 'headers', label: 'Headers', type: 'collection' }],
+      { headers: { Accept: 'application/json' } },
+      [],
+      { name: 'tamtree.http_request' },
+    );
+    expect(container.querySelector('details')).toBeNull();
+    expect(screen.getByText('Headers')).toBeInTheDocument();
+  });
+
   it('does not render an Inputs card or an Incoming items card on a Code step', () => {
     panel([FIELDS.code, inputDataField], {}, [], { name: 'tamtree.code' });
     // Empty `input_data` is not a surface — Insert is how you add a row — so

@@ -106,6 +106,12 @@ export interface KeyValueEditorProps {
    *  question (it knows which step is upstream); the row only draws the
    *  answer. */
   directRead?: (value: string) => DirectRead | null;
+  /** The caller draws the title itself — as a disclosure summary, say — so the
+   *  editor keeps `label` for its aria strings only and does not print a second
+   *  heading one line under the first. The count travels with the title in that
+   *  case, which is the half of the header that has to be readable while the
+   *  section is shut. */
+  hideLabel?: boolean;
   /* The pill wiring, passed straight through to each row's value control. */
   nodeNames?: Record<string, string>;
   upstreamSteps?: UpstreamRef[];
@@ -133,6 +139,7 @@ export function KeyValueEditor({
   accessor,
   resolvedValues,
   directRead,
+  hideLabel = false,
   nodeNames,
   upstreamSteps,
   upstreamNames,
@@ -196,14 +203,21 @@ export function KeyValueEditor({
 
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Label>
-            {label}
-            {required && <span className="ml-0.5 text-danger-ink">*</span>}
-          </Label>
-          {rows.length > 0 && <CountChip count={rows.length} label={plural(rows.length)} />}
-        </div>
+      <div
+        className={cn(
+          'flex flex-wrap items-center gap-2',
+          hideLabel ? 'justify-end' : 'justify-between',
+        )}
+      >
+        {!hideLabel && (
+          <div className="flex items-center gap-2">
+            <Label>
+              {label}
+              {required && <span className="ml-0.5 text-danger-ink">*</span>}
+            </Label>
+            {rows.length > 0 && <CountChip count={rows.length} label={plural(rows.length)} />}
+          </div>
+        )}
         <div
           className="flex gap-0.5 rounded-btn bg-surface-2 p-0.5"
           role="group"

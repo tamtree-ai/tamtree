@@ -31,7 +31,7 @@
  */
 
 import { ChevronRight, Search, Star, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { Input, Popover, PopoverContent, PopoverTrigger, Skeleton, Tabs, TabsList, TabsTrigger } from '../../components/ui';
@@ -164,6 +164,12 @@ export interface InsertPickerProps {
    *  (`insertPickerDockInsetPx`, `inspector-layout.ts`) only applies while the
    *  dock is actually open, and only the picker knows that. */
   onDockOpenChange?: (open: boolean) => void;
+  /** Controlled open. Omit both this and `onOpenChange` and the trigger owns
+   *  the state, which is every caller that only has the `{ } Insert data`
+   *  chip. Expression fields pass these so typing `@` can open the same pane
+   *  the chip does, without a second picker. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   className?: string;
 }
 
@@ -401,6 +407,7 @@ function PickerBody({
   searchRef,
   onRequestClose,
   pointerFine,
+  fillHeight,
 }: {
   flowId: string;
   catalog: Catalog;
@@ -414,6 +421,10 @@ function PickerBody({
   searchRef: React.RefObject<HTMLInputElement | null>;
   onRequestClose: () => void;
   pointerFine: boolean;
+  /** The dock (and sheet) give the body a definite height. Without this the
+   *  list caps itself at 360px — sized for the popover — and the snippet
+   *  footer sits in the middle of a tall empty column. */
+  fillHeight: boolean;
 }) {
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<PickerTab>('all');
@@ -470,20 +481,35 @@ function PickerBody({
   // — the failure mode is real once a step's fields outnumber
   // `autoCollapseOver` for *every* step in the tab (a flow talking to real
   // APIs, not the toy fixtures `autoCollapseOver` was sized against). When
-  // that happens, the first step opens anyway: one group visible is the
-  // floor, not just the common case the per-step field-count rule usually
-  // lands on by itself.
-  const anyAutoExpanded = useMemo(
+  // that happens, the first oversized group opens anyway: one *field list*
+  // visible is the floor.
+  //
+  // Empty groups (0 fields) still expand so their warn-don't-hide copy is
+  // on screen, but they do not count as that floor. A flow with no
+  // variables yet would otherwise "already be open" and keep every real
+  // API group collapsed — the picker then looks like it only contains
+  // "This flow declares no variables yet."
+  const anySmallOpen = useMemo(
     () =>
-      stepsForTab.some((step) => (fieldsByStep.get(step.id) ?? []).length <= autoCollapseOver),
+      stepsForTab.some((step) => {
+        const n = (fieldsByStep.get(step.id) ?? []).length;
+        return n > 0 && n <= autoCollapseOver;
+      }),
     [stepsForTab, fieldsByStep, autoCollapseOver],
   );
+  const firstOversizedId = useMemo(() => {
+    if (anySmallOpen) return null;
+    return (
+      stepsForTab.find((step) => (fieldsByStep.get(step.id) ?? []).length > autoCollapseOver)?.id ??
+      null
+    );
+  }, [anySmallOpen, stepsForTab, fieldsByStep, autoCollapseOver]);
 
   const isExpanded = (step: CatalogStep, fieldCount: number): boolean => {
     if (searching) return true;
     if (manualExpanded[step.id] !== undefined) return manualExpanded[step.id]!;
     if (fieldCount <= autoCollapseOver) return true;
-    return !anyAutoExpanded && step.id === stepsForTab[0]?.id;
+    return step.id === firstOversizedId;
   };
 
   const visibleRows = useMemo(() => {
@@ -494,7 +520,7 @@ function PickerBody({
       out.push(...fields.map((field) => ({ step, field })));
     }
     return out;
-  }, [stepsForTab, fieldsByStep, manualExpanded, searching, autoCollapseOver]);
+  }, [stepsForTab, fieldsByStep, manualExpanded, searching, autoCollapseOver, firstOversizedId]);
 
   useEffect(() => {
     setHighlight(0);
@@ -555,8 +581,11 @@ function PickerBody({
   const tabCount = (rows: Row[]) => rows.length;
 
   return (
-    <div onKeyDown={onKeyDown}>
-      <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+    <div
+      onKeyDown={onKeyDown}
+      className={cn('flex min-h-0 flex-col', fillHeight && 'flex-1')}
+    >
+      <div className="flex shrink-0 items-center gap-2 border-b border-line px-3 py-2">
         <span className="flex size-6 shrink-0 items-center justify-center rounded-sm bg-surface-2 font-mono text-xs font-bold text-ink-2" aria-hidden>
           {'{ }'}
         </span>
@@ -583,7 +612,7 @@ function PickerBody({
       </div>
 
       {totalFieldCount > 0 && (
-        <div className="border-b border-line px-2 py-2">
+        <div className="shrink-0 border-b border-line px-2 py-2">
           <div className="relative">
             <Search
               aria-hidden
@@ -607,7 +636,7 @@ function PickerBody({
         </div>
       )}
 
-      <div className="px-2 pt-2">
+      <div className="shrink-0 px-2 pt-2">
         <Tabs value={tab} onValueChange={(next) => setTab(next as PickerTab)}>
           {/* The segmented primitive is sized for a page: `min-w-[186px]` per
               trigger, which is right for two wide pills on a settings screen
@@ -634,7 +663,10 @@ function PickerBody({
         role="listbox"
         aria-label="Insertable fields"
         aria-activedescendant={highlightedId ?? undefined}
-        className="max-h-[360px] overflow-y-auto py-1"
+        className={cn(
+          'min-h-0 overflow-y-auto py-1',
+          fillHeight ? 'flex-1' : 'max-h-[360px]',
+        )}
       >
         {tab === 'all' && catalog.steps.length === 0 ? (
           <PickerEmpty>Nothing is wired into this step yet, so it receives no items.</PickerEmpty>
@@ -673,14 +705,21 @@ function PickerBody({
       </div>
 
       {catalog.snippets && catalog.snippets.length > 0 && (
-        <div className="border-t border-line py-1">
+        <div className="shrink-0 border-t border-line py-1">
           {catalog.snippets.map((snippet) => (
             <button
               key={snippet.id}
               type="button"
               onClick={() => {
-                onInsert(snippet.text);
-                onRequestClose();
+                if (snippet.onSelect) {
+                  onRequestClose();
+                  snippet.onSelect();
+                  return;
+                }
+                if (snippet.text != null) {
+                  onInsert(snippet.text);
+                  onRequestClose();
+                }
               }}
               className="touch-row flex w-full items-center gap-1.5 px-3 py-[7px] text-left text-xs font-semibold text-brand-ink hover:bg-surface-2"
             >
@@ -774,9 +813,13 @@ export function InsertPicker({
   wantsDock = false,
   overlayHost,
   onDockOpenChange,
+  open: openProp,
+  onOpenChange,
   className,
 }: InsertPickerProps) {
-  const [open, setOpen] = useState(false);
+  const controlled = openProp !== undefined;
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const open = controlled ? openProp : uncontrolledOpen;
   const searchRef = useRef<HTMLInputElement | null>(null);
   // Design spec §C: computed once here rather than per row — every
   // `FieldRow` in the tree reads the same answer, and one `matchMedia`
@@ -797,21 +840,49 @@ export function InsertPicker({
   const dockSlot = useDockSlot(targetLabel ?? flowId);
 
   const change = (next: boolean) => {
-    if (next) {
-      onWantData?.();
-      if (frame === 'dock') dockSlot.claim();
-    } else if (frame === 'dock') {
-      dockSlot.release();
-    }
-    setOpen(next);
+    if (!controlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
   };
 
-  /* Evicted: another trigger claimed the dock while this one was showing. Fold
-     the local `open` back so this picker's trigger stops reading as pressed and
-     a later click reopens it rather than toggling it shut. */
+  const wasOpen = useRef(false);
   useEffect(() => {
-    if (open && frame === 'dock' && !dockSlot.owned) setOpen(false);
-  }, [open, frame, dockSlot.owned]);
+    if (open && !wasOpen.current) onWantData?.();
+    wasOpen.current = open;
+  }, [open, onWantData]);
+
+  /* Claim in layout, before paint: an effect that claimed *after* paint would
+     leave one frame where `open && !owned`, and the eviction effect below
+     would fold this picker shut the moment `@` opened it. Uncontrolled clicks
+     used to claim inside `change` for the same reason — one tick too late is
+     a close, not a dock.
+     `dockSlot` is a new object every render, so it must not be a dependency —
+     cleanup would release and the next body would claim, forever, inside a
+     provider. The functions live on refs; this effect only runs when `open`
+     or `frame` actually changes. */
+  const claimRef = useRef(dockSlot.claim);
+  const releaseRef = useRef(dockSlot.release);
+  claimRef.current = dockSlot.claim;
+  releaseRef.current = dockSlot.release;
+  useLayoutEffect(() => {
+    if (frame !== 'dock') return;
+    if (open) {
+      claimRef.current();
+      return () => releaseRef.current();
+    }
+    releaseRef.current();
+  }, [open, frame]);
+
+  /* Evicted: another trigger claimed the dock while this one was showing. Fold
+     `open` back so this picker's trigger stops reading as pressed and a later
+     click reopens it rather than toggling it shut. Controlled callers hear
+     `onOpenChange(false)` — leaving `open` true would keep portalling a second
+     dock on top of the one that just claimed. */
+  useEffect(() => {
+    if (open && frame === 'dock' && !dockSlot.owned) {
+      if (!controlled) setUncontrolledOpen(false);
+      onOpenChange?.(false);
+    }
+  }, [open, frame, dockSlot.owned, controlled, onOpenChange]);
 
   // Only the `dock` frame ever fires this — `popover`/`sheet` callers never
   // asked, and telling them "dock closed" on every mount would be a lie
@@ -836,6 +907,7 @@ export function InsertPicker({
       searchRef={searchRef}
       onRequestClose={() => change(false)}
       pointerFine={pointerFine}
+      fillHeight={frame === 'dock' || frame === 'sheet'}
     />
   );
 
@@ -866,9 +938,9 @@ export function InsertPicker({
             <div
               role="dialog"
               aria-label="Insert data"
-              className="max-h-[70vh] overflow-hidden rounded-t-[16px] border-t border-line-2 bg-popover shadow-pop motion-safe:animate-[slideUp_200ms_ease-out]"
+              className="flex max-h-[70vh] flex-col overflow-hidden rounded-t-[16px] border-t border-line-2 bg-popover shadow-pop motion-safe:animate-[slideUp_200ms_ease-out]"
             >
-              <div className="flex justify-center py-2">
+              <div className="flex shrink-0 justify-center py-2">
                 <span aria-hidden className="h-1 w-10 rounded-full bg-line-2" />
               </div>
               {body}
@@ -911,7 +983,7 @@ export function InsertPicker({
               role="region"
               aria-label="Insert data"
               className={cn(
-                'pointer-events-auto absolute z-[60] flex flex-col overflow-hidden rounded-md border border-line-2 bg-popover shadow-pop',
+                'pointer-events-auto absolute z-[60] flex min-h-0 flex-col overflow-hidden rounded-md border border-line-2 bg-popover shadow-pop',
                 FLOAT_TOP_CLASS,
                 FLOAT_BOTTOM_CLASS,
               )}

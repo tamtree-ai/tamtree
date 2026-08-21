@@ -348,3 +348,57 @@ describe('$vars and $json pills', () => {
     }
   });
 });
+
+describe('PillInput @ mention', () => {
+  function caretAtEnd(box: HTMLElement) {
+    box.focus();
+    const node = box.firstChild ?? box;
+    const offset =
+      node.nodeType === Node.TEXT_NODE ? (node.textContent ?? '').length : box.childNodes.length;
+    const range = document.createRange();
+    if (node.nodeType === Node.TEXT_NODE) range.setStart(node, offset);
+    else range.setStart(box, offset);
+    range.collapse(true);
+    document.getSelection()?.removeAllRanges();
+    document.getSelection()?.addRange(range);
+  }
+
+  it('reports a mention when @ is the caret, and insertRaw consumes it', () => {
+    const onChange = vi.fn();
+    const onMentionChange = vi.fn();
+    const ref = createRef<PillInputHandle>();
+    const { container } = render(
+      <PillInput
+        ref={ref}
+        value="@"
+        onChange={onChange}
+        onMentionChange={onMentionChange}
+        ariaLabel="Prompt"
+        nodeNames={{ n1: 'Trigger' }}
+      />,
+    );
+    const box = textbox(container);
+    caretAtEnd(box);
+    box.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+    expect(onMentionChange).toHaveBeenCalledWith(true);
+    ref.current!.insertRaw('{{ $node("n1").json["email"] }}');
+    expect(onChange).toHaveBeenCalledWith('{{ $node("n1").json["email"] }}');
+  });
+
+  it('does not report a mention inside an email', () => {
+    const onMentionChange = vi.fn();
+    const { container } = render(
+      <PillInput
+        value="ada@"
+        onChange={() => {}}
+        onMentionChange={onMentionChange}
+        ariaLabel="Prompt"
+        nodeNames={{}}
+      />,
+    );
+    const box = textbox(container);
+    caretAtEnd(box);
+    box.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true }));
+    expect(onMentionChange).not.toHaveBeenCalledWith(true);
+  });
+});

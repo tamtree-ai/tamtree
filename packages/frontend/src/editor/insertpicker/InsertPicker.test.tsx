@@ -114,6 +114,37 @@ describe('InsertPicker — header and trigger', () => {
     );
     expect(screen.getByRole('button', { name: 'Pick a field' })).toBeInTheDocument();
   });
+
+  it('opens from the caller’s open prop, without a trigger click', () => {
+    render(
+      <InsertPicker
+        flowId="flow-1"
+        catalog={{ steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'email' })] })] }}
+        strategy={STRATEGY}
+        onInsert={vi.fn()}
+        open
+        onOpenChange={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
+    expect(screen.getByText('email')).toBeInTheDocument();
+  });
+
+  it('tells the caller when the close button fires, so a controlled field can follow', () => {
+    const onOpenChange = vi.fn();
+    render(
+      <InsertPicker
+        flowId="flow-1"
+        catalog={{ steps: [] }}
+        strategy={STRATEGY}
+        onInsert={vi.fn()}
+        open
+        onOpenChange={onOpenChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
 });
 
 describe('InsertPicker — a group that is empty for its own reason', () => {
@@ -361,7 +392,7 @@ describe('InsertPicker — auto-collapse', () => {
     it('does not force anything open once a step already qualifies by field count', () => {
       // Covered by the auto-collapse describe's own first test too, but
       // pinned here against the fallback specifically: `small` already
-      // satisfies `anyAutoExpanded`, so `big` gets no special treatment for
+      // satisfies `anySmallOpen`, so `big` gets no special treatment for
       // merely being first.
       const CATALOG: Catalog = {
         steps: [
@@ -372,6 +403,48 @@ describe('InsertPicker — auto-collapse', () => {
       open(CATALOG);
       expect(screen.queryByText('b0')).not.toBeInTheDocument();
       expect(screen.getByText('a')).toBeInTheDocument();
+    });
+
+    it('an empty group does not count as already-open, so a large sibling still opens', () => {
+      const CATALOG: Catalog = {
+        steps: [
+          step({
+            id: 'first',
+            name: 'first',
+            fields: Array.from({ length: 6 }, (_, i) => field({ id: `f${i}` })),
+          }),
+          step({
+            id: '$vars',
+            name: 'Variables',
+            fields: [],
+            emptyState: { text: 'This flow declares no variables yet.' },
+          }),
+        ],
+      };
+      open(CATALOG);
+      expect(screen.getByText('f0')).toBeInTheDocument();
+      expect(screen.getByText('This flow declares no variables yet.')).toBeInTheDocument();
+    });
+
+    it('opens the first oversized group even when an empty warn-group is listed first', () => {
+      const CATALOG: Catalog = {
+        steps: [
+          step({
+            id: '$vars',
+            name: 'Variables',
+            fields: [],
+            emptyState: { text: 'This flow declares no variables yet.' },
+          }),
+          step({
+            id: 'fetch',
+            name: 'fetch',
+            fields: Array.from({ length: 6 }, (_, i) => field({ id: `g${i}` })),
+          }),
+        ],
+      };
+      open(CATALOG);
+      expect(screen.getByText('This flow declares no variables yet.')).toBeInTheDocument();
+      expect(screen.getByText('g0')).toBeInTheDocument();
     });
   });
 });
@@ -508,6 +581,19 @@ describe('InsertPicker — footer snippets', () => {
     fireEvent.click(screen.getByRole('button', { name: /Loop over every item/ }));
     expect(onInsert).toHaveBeenCalledWith('LOOP_TEXT');
   });
+
+  it('a navigation snippet closes, then goes, and does not insert', () => {
+    const onSelect = vi.fn();
+    const CATALOG: Catalog = {
+      steps: [step({ id: 'trigger', name: 'trigger', fields: [field({ id: 'email' })] })],
+      snippets: [{ id: 'declare-variable', label: 'Declare one in Flow settings', onSelect }],
+    };
+    const { onInsert } = open(CATALOG);
+    fireEvent.click(screen.getByRole('button', { name: 'Declare one in Flow settings' }));
+    expect(onSelect).toHaveBeenCalled();
+    expect(onInsert).not.toHaveBeenCalled();
+    expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
+  });
 });
 
 describe('InsertPicker — accessibility (§A5)', () => {
@@ -596,6 +682,20 @@ describe('InsertPicker — frames (Phase 3)', () => {
     // comment explains why that already leaves the card its usual gutter).
     expect(dock.style.right).toBe('var(--inspector-w)');
     expect(onDockOpenChange).toHaveBeenCalledWith(true);
+    // The dock is a full-height column (`top-3`/`bottom-3`). The list fills
+    // it; the 360px cap is the popover's, and leaving it on would park the
+    // snippet footer halfway down an empty panel.
+    const listbox = within(dock).getByRole('listbox', { name: 'Insertable fields' });
+    expect(listbox.className).toContain('flex-1');
+    expect(listbox.className).not.toContain('max-h-[360px]');
+  });
+
+  it('keeps the popover list capped so the footer sits under the rows, not a tall empty column', () => {
+    stubViewportWidth(1100);
+    open(CATALOG);
+    const listbox = screen.getByRole('listbox', { name: 'Insertable fields' });
+    expect(listbox.className).toContain('max-h-[360px]');
+    expect(listbox.className).not.toContain('flex-1');
   });
 
   it('tells the caller when the dock closes, and only the dock ever calls back', () => {

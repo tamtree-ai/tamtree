@@ -73,8 +73,15 @@ export interface CatalogStep {
 
 export interface Catalog {
   steps: CatalogStep[];
-  /** Rendered as the picker's footer CTA when present. */
-  snippets?: { id: string; label: string; text: string }[];
+  /** Rendered as the picker's footer CTA when present. Code's loop snippet
+   *  inserts `text`; an empty Variables group's "Declare one in Flow
+   *  settings" is the same chrome with `onSelect` instead — close, then go. */
+  snippets?: {
+    id: string;
+    label: string;
+    text?: string;
+    onSelect?: () => void;
+  }[];
 }
 
 /** Design spec §C: what a dragged field's `dataTransfer` carries, alongside a

@@ -23,6 +23,7 @@ import { parseSegments } from './expression-pills';
 import { buildExpressionCatalog, VARIABLES_GROUP_ID } from './insertpicker/expression-adapter';
 import { expressionInsertStrategy } from './insertpicker/insert-strategy';
 import { InsertPicker } from './insertpicker/InsertPicker';
+import { mentionRange, mentionStillAt, replaceMention, type MentionRange } from './mention';
 import type { UpstreamRef } from './upstream-ref';
 import type { VariableSpec } from './types';
 import { PillInput, type PillInputHandle } from './PillInput';
@@ -133,6 +134,9 @@ export function ExpressionModeField({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const firstRender = useRef(true);
   const [focused, setFocused] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const mentionOpenedRef = useRef(false);
+  const fxMentionRef = useRef<MentionRange | null>(null);
   const text = toText(value);
   const lookup: RefLookup = useMemo(
     () => fieldLookup(contracts, { variables, payload }),
@@ -178,13 +182,29 @@ export function ExpressionModeField({
    *  Text, not a `RefSource`, because that is the picker's contract — its
    *  `InsertStrategy` has already spelled the reference, and teaching the
    *  reusable picker about `RefSource` is exactly what would stop it serving a
-   *  code editor and an expression field at once. */
+   *  code editor and an expression field at once.
+   *
+   *  A live `@` mention is consumed rather than left in front of the insert —
+   *  the same replace Code's `applyPastAt` does for the triggering `@`. */
   const insertText = (raw: string) => {
     if (!fxMode) {
       pillRef.current?.insertRaw(raw);
       return;
     }
     const el = textareaRef.current;
+    const current = el?.value ?? text;
+    const mention = fxMentionRef.current;
+    if (el && mention && mentionStillAt(current, mention)) {
+      const next = replaceMention(current, mention, raw);
+      fxMentionRef.current = null;
+      onChange(next);
+      const pos = mention.from + raw.length;
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      });
+      return;
+    }
     if (!el) {
       onChange(text + raw);
       return;
@@ -197,6 +217,33 @@ export function ExpressionModeField({
       el.focus();
       el.setSelectionRange(pos, pos);
     });
+  };
+
+  const onMentionChange = (active: boolean) => {
+    if (active) {
+      mentionOpenedRef.current = true;
+      setPickerOpen(true);
+      return;
+    }
+    if (mentionOpenedRef.current) {
+      mentionOpenedRef.current = false;
+      setPickerOpen(false);
+    }
+  };
+
+  const onPickerOpenChange = (open: boolean) => {
+    if (!open) {
+      mentionOpenedRef.current = false;
+      pillRef.current?.clearMention();
+      fxMentionRef.current = null;
+    }
+    setPickerOpen(open);
+  };
+
+  const syncFxMention = (el: HTMLTextAreaElement) => {
+    const next = mentionRange(el.value, el.selectionStart ?? 0);
+    fxMentionRef.current = next;
+    onMentionChange(next !== null);
   };
 
   /* C1's door, unchanged: the Input card writes through a `RefSource`, because
@@ -234,6 +281,8 @@ export function ExpressionModeField({
           wantsDock={wantsDock}
           overlayHost={overlayHost}
           onDockOpenChange={onDockOpenChange}
+          pickerOpen={pickerOpen}
+          onPickerOpenChange={onPickerOpenChange}
           iconOnly
         />
       </div>
@@ -264,6 +313,8 @@ export function ExpressionModeField({
           wantsDock={wantsDock}
           overlayHost={overlayHost}
           onDockOpenChange={onDockOpenChange}
+          pickerOpen={pickerOpen}
+          onPickerOpenChange={onPickerOpenChange}
         />
       </div>
     ) : null;
@@ -321,13 +372,20 @@ export function ExpressionModeField({
               aria-label={ariaLabel}
               spellCheck={false}
               value={text}
-              onChange={(event) => onChange(event.target.value)}
+              onChange={(event) => {
+                onChange(event.target.value);
+                syncFxMention(event.target);
+              }}
+              onKeyUp={(event) => syncFxMention(event.currentTarget)}
+              onClick={(event) => syncFxMention(event.currentTarget)}
+              onSelect={(event) => syncFxMention(event.currentTarget)}
             />
           ) : (
             <PillInput
               ref={pillRef}
               value={text}
               onChange={onChange}
+              onMentionChange={onMentionChange}
               ariaLabel={ariaLabel}
               nodeNames={nodeNames}
               lookup={lookup}
@@ -369,6 +427,8 @@ function ToolbarButtons({
   wantsDock,
   overlayHost,
   onDockOpenChange,
+  pickerOpen,
+  onPickerOpenChange,
   iconOnly = false,
 }: {
   fxMode: boolean;
@@ -387,6 +447,8 @@ function ToolbarButtons({
   wantsDock?: boolean;
   overlayHost?: HTMLElement | null;
   onDockOpenChange?: (open: boolean) => void;
+  pickerOpen: boolean;
+  onPickerOpenChange: (open: boolean) => void;
   iconOnly?: boolean;
 }) {
   /* One catalogue per field. The inputs are the memoized objects `ParamPanel`
@@ -405,27 +467,26 @@ function ToolbarButtons({
       }),
     [upstreamSteps, contracts, stepManifests, variables, payload],
   );
-  /* P2c: an empty Variables group says the true thing and offers the one way
-     out — the menu this replaced had the same link in the same case, and the
-     group would otherwise print "run the flow to see its fields" about
-     something no run ever produces. Attached here rather than in the adapter
-     because the adapter is pure and this is a callback. */
+  /* P2c: an empty Variables group says the true thing in the list (the
+     adapter already set that copy) and offers the one way out as a *footer*
+     — the same chrome Code uses for "Loop over every item…". The action is a
+     callback, so it is attached here rather than in the pure adapter. */
   const withEmptyStates = useMemo(() => {
     if (!onEditVariables) return catalog;
+    const varsEmpty = catalog.steps.some(
+      (step) => step.id === VARIABLES_GROUP_ID && step.fields.length === 0,
+    );
+    if (!varsEmpty) return catalog;
     return {
       ...catalog,
-      steps: catalog.steps.map((step) =>
-        step.id === VARIABLES_GROUP_ID && step.fields.length === 0
-          ? {
-              ...step,
-              emptyState: {
-                ...step.emptyState,
-                text: step.emptyState?.text ?? 'This flow declares no variables yet.',
-                action: { label: 'Declare one in Flow settings', onSelect: onEditVariables },
-              },
-            }
-          : step,
-      ),
+      snippets: [
+        ...(catalog.snippets ?? []),
+        {
+          id: 'declare-variable',
+          label: 'Declare one in Flow settings',
+          onSelect: onEditVariables,
+        },
+      ],
     };
   }, [catalog, onEditVariables]);
   const strategy = useMemo(() => expressionInsertStrategy(), []);
@@ -499,6 +560,8 @@ function ToolbarButtons({
           wantsDock={wantsDock}
           overlayHost={overlayHost}
           onDockOpenChange={onDockOpenChange}
+          open={pickerOpen}
+          onOpenChange={onPickerOpenChange}
         />
       ) : null}
     </>

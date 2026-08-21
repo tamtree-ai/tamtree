@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ExpressionModeField } from './ExpressionModeField';
@@ -114,6 +115,22 @@ describe('ExpressionModeField', () => {
     expect(onChange).toHaveBeenCalledWith('A{{ $node("n1").json["greeting"] }}B');
   });
 
+  it('empty variables offer Flow settings as the picker footer, next to the group not inside it', () => {
+    const onEditVariables = vi.fn();
+    renderField({
+      variables: [],
+      onEditVariables,
+      upstreamSteps: [{ id: 'n1', name: 'Trigger' }],
+      contracts: { n1: stepContract([contractField('greeting')]) },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    const vars = screen.getByRole('group', { name: 'Variables' });
+    expect(within(vars).getByText('This flow declares no variables yet.')).toBeInTheDocument();
+    expect(within(vars).queryByRole('button', { name: 'Declare one in Flow settings' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Declare one in Flow settings' }));
+    expect(onEditVariables).toHaveBeenCalled();
+  });
+
   it('inline-end toolbar stays visible when the value already maps upstream data', () => {
     renderField({
       toolbarPlacement: 'inline-end',
@@ -134,5 +151,81 @@ describe('ExpressionModeField', () => {
     // neither render fired onChange (toggling/rendering never mutates the value)
     expect(ws.onChange).not.toHaveBeenCalled();
     expect(empty.onChange).not.toHaveBeenCalled();
+  });
+});
+
+function caretAtEnd(box: HTMLElement) {
+  box.focus();
+  const node = box.firstChild ?? box;
+  const offset = node.nodeType === Node.TEXT_NODE ? (node.textContent ?? '').length : box.childNodes.length;
+  const range = document.createRange();
+  if (node.nodeType === Node.TEXT_NODE) range.setStart(node, offset);
+  else range.setStart(box, offset);
+  range.collapse(true);
+  const sel = document.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+}
+
+function StatefulField(props: Partial<Parameters<typeof ExpressionModeField>[0]> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const [value, setValue] = useState(String(props.value ?? ''));
+  return (
+    <QueryClientProvider client={client}>
+      <ExpressionModeField
+        ariaLabel="Prompt"
+        fxMode={false}
+        onToggleFx={vi.fn()}
+        upstreamNames={[]}
+        upstreamSteps={[{ id: 'n1', name: 'Trigger' }]}
+        contracts={{ n1: stepContract([contractField('greeting')]) }}
+        {...props}
+        value={value}
+        onChange={(next) => {
+          setValue(next);
+          (props.onChange as ((v: string) => void) | undefined)?.(next);
+        }}
+      />
+    </QueryClientProvider>
+  );
+}
+
+describe('ExpressionModeField — @ mention', () => {
+  function armMention(box: HTMLElement) {
+    fireEvent.focus(box);
+    caretAtEnd(box);
+    fireEvent.keyUp(box);
+  }
+
+  it('opens Insert data when @ is the caret at the start of a value', () => {
+    render(<StatefulField value="@" />);
+    armMention(screen.getByRole('textbox', { name: 'Prompt' }));
+    expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
+  });
+
+  it('does not open Insert data in the middle of an email', () => {
+    render(<StatefulField value="ada@" />);
+    armMention(screen.getByRole('textbox', { name: 'Prompt' }));
+    expect(screen.queryByRole('dialog', { name: 'Insert data' })).toBeNull();
+  });
+
+  it('picking a field consumes the @ rather than leaving it in front of the reference', () => {
+    const onChange = vi.fn();
+    render(<StatefulField value="@" onChange={onChange} />);
+    armMention(screen.getByRole('textbox', { name: 'Prompt' }));
+    fireEvent.click(within(screen.getByRole('option', { name: /greeting/ })).getByTitle(/^Insert /));
+    expect(onChange).toHaveBeenCalledWith('{{ $node("n1").json["greeting"] }}');
+  });
+
+  it('the same gesture works in ƒx mode', () => {
+    const onChange = vi.fn();
+    render(<StatefulField fxMode value="" onChange={onChange} />);
+    const box = screen.getByRole('textbox', { name: 'Prompt' }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: '@' } });
+    box.setSelectionRange(1, 1);
+    fireEvent.select(box);
+    expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('option', { name: /greeting/ })).getByTitle(/^Insert /));
+    expect(onChange).toHaveBeenCalledWith('{{ $node("n1").json["greeting"] }}');
   });
 });

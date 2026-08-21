@@ -13,6 +13,7 @@ import { useEffect, useImperativeHandle, useRef, type Ref } from 'react';
 import { cn } from '../lib/utils';
 import { CONTROL_CLASS } from './controls';
 import { parseSegments, type Segment } from './expression-pills';
+import { mentionRange, mentionStillAt, replaceMention, type MentionRange } from './mention';
 import { segmentFor, stepSource, type RefLookup, type RefSource } from './pill-types';
 import { KIND_TILE, tileFor, type Tile } from './tiles';
 import type { NodeManifest } from './types';
@@ -35,6 +36,10 @@ export interface PillInputHandle {
    *  (`serializeSegments(parseSegments(s)) === s`), which this now exercises on
    *  every insert rather than only on every edit. */
   insertRaw: (raw: string) => void;
+  /** Drop a stored `@` mention without inserting. The picker closed from
+   *  outside (Esc, click-away) and the leftover `@` must stay a character,
+   *  not a pending replace on the next insert. */
+  clearMention: () => void;
   focus: () => void;
 }
 
@@ -60,6 +65,9 @@ interface PillInputProps {
   bare?: boolean;
   /** Shorter padding for Key/Value rows and other inline slots. */
   compact?: boolean;
+  /** Fired when a whitespace-bounded `@` mention starts or ends at the caret.
+   *  The parent opens Insert data; this field only reports the gesture. */
+  onMentionChange?: (active: boolean) => void;
   ref?: Ref<PillInputHandle>;
 }
 
@@ -336,6 +344,133 @@ function serialize(root: HTMLElement, multiline: boolean): string {
   return parts.join('');
 }
 
+/** Serialized caret, using the same walk `serialize` does so a chip counts as
+ *  its `data-raw` and a typed `@` after a pill still lines up with
+ *  `mentionRange`. `null` when the selection is not in this editor — the
+ *  mention stored from the last in-field caret is what a picker click uses. */
+function serializedOffsetAtCaret(root: HTMLElement, multiline: boolean): number | null {
+  const sel = root.ownerDocument.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const { anchorNode, anchorOffset } = sel;
+  if (!anchorNode || !root.contains(anchorNode)) return null;
+
+  let offset = 0;
+  let found = false;
+
+  const walk = (node: Node): void => {
+    if (found) return;
+    const children = node.childNodes;
+    for (let i = 0; i < children.length; i++) {
+      if (found) return;
+      if (node === anchorNode && i === anchorOffset) {
+        found = true;
+        return;
+      }
+      const child = children[i]!;
+      if (child === anchorNode && child.nodeType === Node.TEXT_NODE) {
+        offset += anchorOffset;
+        found = true;
+        return;
+      }
+      if (child.nodeType === Node.TEXT_NODE) {
+        offset += child.textContent?.length ?? 0;
+        continue;
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+      const el = child as HTMLElement;
+      const raw = el.getAttribute('data-raw');
+      if (raw !== null) {
+        if (el === anchorNode || el.contains(anchorNode)) {
+          offset += raw.length;
+          found = true;
+          return;
+        }
+        offset += raw.length;
+        continue;
+      }
+      if (el.tagName === 'BR') {
+        if (multiline) offset += 1;
+        continue;
+      }
+      if ((el.tagName === 'DIV' || el.tagName === 'P') && multiline && offset > 0) {
+        offset += 1;
+      }
+      walk(el);
+    }
+    if (node === anchorNode && anchorOffset >= children.length) found = true;
+  };
+
+  walk(root);
+  return found ? offset : null;
+}
+
+function setCaretAtSerializedOffset(root: HTMLElement, target: number, multiline: boolean): void {
+  const sel = root.ownerDocument.getSelection();
+  if (!sel) return;
+  const range = root.ownerDocument.createRange();
+  let remaining = target;
+  let placed = false;
+
+  const place = (node: Node, offset: number) => {
+    range.setStart(node, offset);
+    range.collapse(true);
+    placed = true;
+  };
+
+  const walk = (node: Node): void => {
+    if (placed) return;
+    for (const child of node.childNodes) {
+      if (placed) return;
+      if (child.nodeType === Node.TEXT_NODE) {
+        const len = child.textContent?.length ?? 0;
+        if (remaining <= len) {
+          place(child, remaining);
+          return;
+        }
+        remaining -= len;
+        continue;
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+      const el = child as HTMLElement;
+      const raw = el.getAttribute('data-raw');
+      if (raw !== null) {
+        if (remaining <= raw.length) {
+          place(el, 0);
+          range.setStartAfter(el);
+          range.collapse(true);
+          return;
+        }
+        remaining -= raw.length;
+        continue;
+      }
+      if (el.tagName === 'BR') {
+        if (multiline) {
+          if (remaining <= 1) {
+            place(el, 0);
+            range.setStartAfter(el);
+            range.collapse(true);
+            return;
+          }
+          remaining -= 1;
+        }
+        continue;
+      }
+      if ((el.tagName === 'DIV' || el.tagName === 'P') && multiline && remaining > 0) {
+        remaining -= 1;
+      }
+      walk(el);
+    }
+  };
+
+  walk(root);
+  if (!placed) {
+    range.selectNodeContents(root);
+    range.collapse(false);
+  }
+  sel.removeAllRanges();
+  sel.addRange(range);
+}
+
 const ALLOWED_INPUT_TYPES = new Set([
   'insertText',
   'insertReplacementText',
@@ -355,22 +490,55 @@ export function PillInput({
   stepManifests,
   bare,
   compact = false,
+  onMentionChange,
   ref,
 }: PillInputProps) {
   const editorRef = useRef<HTMLDivElement>(null);
   const lastEmittedRef = useRef<string | null>(null);
   const composingRef = useRef(false);
+  const mentionRef = useRef<MentionRange | null>(null);
+  const mentionActiveRef = useRef(false);
   // Latest props, read by the once-attached native listeners.
   const onChangeRef = useRef(onChange);
+  const onMentionChangeRef = useRef(onMentionChange);
   const multilineRef = useRef(multiline);
   const nodeNamesRef = useRef(nodeNames);
   const lookupRef = useRef(lookup);
   const manifestsRef = useRef(stepManifests);
   onChangeRef.current = onChange;
+  onMentionChangeRef.current = onMentionChange;
   multilineRef.current = multiline;
   nodeNamesRef.current = nodeNames;
   lookupRef.current = lookup;
   manifestsRef.current = stepManifests;
+
+  const reportMention = (next: MentionRange | null) => {
+    mentionRef.current = next;
+    const active = next !== null;
+    if (active === mentionActiveRef.current) return;
+    mentionActiveRef.current = active;
+    onMentionChangeRef.current?.(active);
+  };
+
+  const syncMention = () => {
+    const el = editorRef.current;
+    if (!el || composingRef.current) return;
+    const serialized = serialize(el, multilineRef.current);
+    const caret =
+      serializedOffsetAtCaret(el, multilineRef.current) ??
+      (el.ownerDocument.activeElement === el ? serialized.length : null);
+    if (caret == null) return;
+    reportMention(mentionRange(serialized, caret));
+  };
+
+  const syncMentionRef = useRef(syncMention);
+  syncMentionRef.current = syncMention;
+
+  const clearMention = () => {
+    mentionRef.current = null;
+    if (!mentionActiveRef.current) return;
+    mentionActiveRef.current = false;
+  };
 
   const emitChange = () => {
     const el = editorRef.current;
@@ -408,6 +576,18 @@ export function PillInput({
   const insertRawAt = (raw: string) => {
     const el = editorRef.current;
     if (!el) return;
+    const mention = mentionRef.current;
+    const current = serialize(el, multilineRef.current);
+    if (mention && mentionStillAt(current, mention)) {
+      const next = replaceMention(current, mention, raw);
+      buildDom(el, next, nodeNamesRef.current, lookupRef.current, manifestsRef.current);
+      lastEmittedRef.current = next;
+      clearMention();
+      onChangeRef.current(next);
+      el.focus();
+      setCaretAtSerializedOffset(el, mention.from + raw.length, multilineRef.current);
+      return;
+    }
     const doc = el.ownerDocument;
     const fragment = doc.createDocumentFragment();
     for (const seg of parseSegments(raw)) {
@@ -442,6 +622,7 @@ export function PillInput({
     (): PillInputHandle => ({
       insertRef: (source, expression) => insertRawAt(segmentFor(source, expression).raw),
       insertRaw: insertRawAt,
+      clearMention,
       focus: () => editorRef.current?.focus(),
     }),
   );
@@ -485,6 +666,7 @@ export function PillInput({
     const onInput = () => {
       if (composingRef.current) return;
       emitChange();
+      syncMentionRef.current();
     };
 
     const onCompositionStart = () => {
@@ -493,6 +675,7 @@ export function PillInput({
     const onCompositionEnd = () => {
       composingRef.current = false;
       emitChange();
+      syncMentionRef.current();
     };
 
     const onPaste = (event: Event) => {
@@ -550,8 +733,12 @@ export function PillInput({
       if ((e.key === 'Backspace' && removeAdjacentPill(false)) || (e.key === 'Delete' && removeAdjacentPill(true))) {
         e.preventDefault();
         emitChange();
+        syncMentionRef.current();
       }
     };
+
+    const onKeyUp = () => syncMentionRef.current();
+    const onClick = () => syncMentionRef.current();
 
     // Pasted `{{ }}` text stays raw until blur, then becomes pills. Rebuild only
     // if the DOM's pill count disagrees with what the string parses to.
@@ -592,6 +779,8 @@ export function PillInput({
     el.addEventListener('compositionend', onCompositionEnd);
     el.addEventListener('paste', onPaste);
     el.addEventListener('keydown', onKeyDown);
+    el.addEventListener('keyup', onKeyUp);
+    el.addEventListener('click', onClick);
     el.addEventListener('blur', onBlur);
     el.addEventListener('dblclick', onDblClick);
     return () => {
@@ -601,6 +790,8 @@ export function PillInput({
       el.removeEventListener('compositionend', onCompositionEnd);
       el.removeEventListener('paste', onPaste);
       el.removeEventListener('keydown', onKeyDown);
+      el.removeEventListener('keyup', onKeyUp);
+      el.removeEventListener('click', onClick);
       el.removeEventListener('blur', onBlur);
       el.removeEventListener('dblclick', onDblClick);
       el.removeEventListener('mousedown', onRemoveMouseDown);

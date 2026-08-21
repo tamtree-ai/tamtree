@@ -3,7 +3,7 @@
  * Not a regression test — a screenshot pass, because this batch's deliverable
  * is visual and jsdom cannot see it.
  */
-import { test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
@@ -153,4 +153,38 @@ test('a Set step fed by real upstream fields', async ({ page }) => {
   const docks = await page.getByRole('region', { name: 'Insert data' }).count();
   console.log('DOCKS', docks);
   await page.screenshot({ path: `${SHOT}/14-second-row.png` });
+});
+
+test('@ in a field value opens Insert data, and a pick consumes the @', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/login');
+  await page.fill('#email', EMAIL);
+  await page.fill('#password', PASSWORD);
+  await page.click('button[type=submit]');
+  await page.waitForURL('**/dashboard');
+
+  await page.goto('/flows');
+  await page.getByRole('button', { name: 'New workflow' }).click();
+  await page.getByRole('button', { name: 'Create & open canvas' }).click();
+  await page.waitForURL('**/flows/*/edit');
+
+  await page.getByRole('button', { name: /Add a step after manual_trigger_1/ }).click();
+  await page.getByLabel(/Search/).first().fill('set fields');
+  await page.waitForTimeout(500);
+  await page.getByRole('button', { name: /^Set Fields/ }).first().click();
+  await page.getByText('Fields to set').waitFor();
+
+  await page.getByRole('button', { name: /Add field/i }).first().click();
+  const value = page.getByRole('textbox', { name: /Field value 1/i });
+  await value.click();
+  await page.keyboard.type('@');
+
+  const picker = page.locator('[aria-label="Insert data"]').filter({ hasText: 'Insert data' });
+  await expect(picker.first()).toBeVisible();
+
+  const insert = picker.getByTitle(/^Insert /).first();
+  if (await insert.count()) {
+    await insert.click();
+    await expect(value).not.toHaveText('@');
+  }
 });

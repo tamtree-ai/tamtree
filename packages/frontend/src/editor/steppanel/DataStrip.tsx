@@ -420,7 +420,7 @@ export function schemaSummary(
 }
 
 /** Rows past this and the strip earns a search box: a contract with sixty
- *  fields is a scroll, not a list, and `InsertDataMenu` draws the same line. */
+ *  fields is a scroll, not a list, and the data picker draws the same line. */
 const SEARCH_ABOVE = 12;
 
 /**

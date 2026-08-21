@@ -57,6 +57,18 @@ export interface CatalogStep {
   /** True when the fields came off real data rather than a declaration. */
   live: boolean;
   fields: CatalogField[];
+  /** What an *empty* group says, when the default ("nothing is known about
+   *  this step's output yet — run the flow, pin some data") would be a lie.
+   *  A group that is not a step at all has a different reason for being empty
+   *  and a different way out of it: a flow that declares no variables needs
+   *  Flow settings, not a run. Warn-don't-hide is the rule either way — the
+   *  group still renders, it just says the true thing. */
+  emptyState?: {
+    text: string;
+    /** One way out, never two. Selecting it closes the picker first — the
+     *  action always leads somewhere else. */
+    action?: { label: string; onSelect: () => void };
+  };
 }
 
 export interface Catalog {

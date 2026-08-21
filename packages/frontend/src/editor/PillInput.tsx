@@ -22,6 +22,17 @@ export interface PillInputHandle {
   /** Source-shaped (`RefSource`), not a node id — the handle is what the
    *  picker's chosen row lands through, and not every source is a step. */
   insertRef: (source: RefSource, expression: string) => void;
+  /** Insert already-written text at the caret, pilling whatever in it parses
+   *  as a reference.
+   *
+   *  The picker's contract is **text** — it hands its caller the string its
+   *  `InsertStrategy` spelled and knows nothing about `RefSource`, which is
+   *  what lets one picker serve a code editor and an expression field. So the
+   *  handle needs a text door, and `insertRef` becomes the thin one: it spells
+   *  through `segmentFor` and calls this. Safe by the P10.19 round-trip law
+   *  (`serializeSegments(parseSegments(s)) === s`), which this now exercises on
+   *  every insert rather than only on every edit. */
+  insertRaw: (raw: string) => void;
   focus: () => void;
 }
 
@@ -308,32 +319,48 @@ export function PillInput({
     if (el) relabelPills(el, nodeNames, lookup);
   }, [nodeNames, lookup]);
 
+  /* Insert at the caret, or append when the caret is elsewhere — exactly the
+     inserted text and no surrounding spaces (invariant I3). A run of segments
+     rather than one pill, because the text handed in is arbitrary: today's
+     callers pass a single reference, but a plain-text drop or a paste is the
+     same gesture and must not silently lose its literal parts. */
+  const insertRawAt = (raw: string) => {
+    const el = editorRef.current;
+    if (!el) return;
+    const doc = el.ownerDocument;
+    const fragment = doc.createDocumentFragment();
+    for (const seg of parseSegments(raw)) {
+      fragment.append(
+        seg.kind === 'text'
+          ? doc.createTextNode(seg.text)
+          : buildPill(doc, seg, nodeNamesRef.current, lookupRef.current),
+      );
+    }
+    // Held before insertion: a fragment is emptied by `insertNode`, so this is
+    // the only moment its last node can be named to put the caret after it.
+    const last = fragment.lastChild;
+    const sel = doc.getSelection();
+    if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+      const range = sel.getRangeAt(0);
+      range.deleteContents();
+      range.insertNode(fragment);
+      if (last) {
+        range.setStartAfter(last);
+        range.collapse(true);
+      }
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } else {
+      el.append(fragment);
+    }
+    emitChange();
+  };
+
   useImperativeHandle(
     ref,
     (): PillInputHandle => ({
-      insertRef: (source, expression) => {
-        const el = editorRef.current;
-        if (!el) return;
-        const pill = buildPill(
-          el.ownerDocument,
-          segmentFor(source, expression),
-          nodeNamesRef.current,
-          lookupRef.current,
-        );
-        const sel = el.ownerDocument.getSelection();
-        if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-          const range = sel.getRangeAt(0);
-          range.deleteContents();
-          range.insertNode(pill);
-          range.setStartAfter(pill);
-          range.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(range);
-        } else {
-          el.append(pill);
-        }
-        emitChange();
-      },
+      insertRef: (source, expression) => insertRawAt(segmentFor(source, expression).raw),
+      insertRaw: insertRawAt,
       focus: () => editorRef.current?.focus(),
     }),
   );

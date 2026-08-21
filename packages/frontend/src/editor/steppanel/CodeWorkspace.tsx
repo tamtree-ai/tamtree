@@ -37,7 +37,7 @@ import { CodeEditor, type CodeCaret, type CodeEditorHandle, type CodeLanguage } 
 import { clearCodeSplit, readCodeSplit, useLayoutReset, writeCodeSplit } from '../editor-prefs';
 import { cn } from '../../lib/utils';
 import type { CodeRunState } from '../CodeRunSection';
-import type { UpstreamRef } from '../InsertDataMenu';
+import type { UpstreamRef } from '../upstream-ref';
 import { resolveFieldDragKey, type Catalog } from '../insertpicker/catalog';
 import { codeInsertStrategy, commitField } from '../insertpicker/insert-strategy';
 import { InsertPicker, type InsertPickerProps } from '../insertpicker/InsertPicker';

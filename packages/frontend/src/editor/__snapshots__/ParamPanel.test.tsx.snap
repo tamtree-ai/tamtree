@@ -2101,13 +2101,14 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
                 <button
                   aria-expanded="false"
                   aria-haspopup="dialog"
-                  class="touch-target inline-flex items-center justify-center rounded-sm text-ink-2 hover:bg-surface-2 gap-1 text-sm px-2 py-1 font-semibold"
+                  aria-label="Use data from…"
+                  class="touch-target inline-flex items-center gap-1 rounded-sm text-xs font-semibold px-2 py-1 text-brand-ink hover:bg-brand-soft/60"
                   data-state="closed"
+                  title="Tap, drag, or press ⏎ to drop a field into this value"
                   type="button"
                 >
                   <span
                     aria-hidden="true"
-                    class="text-sm leading-none"
                   >
                     ＋
                   </span>

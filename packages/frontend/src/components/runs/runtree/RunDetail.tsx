@@ -938,7 +938,7 @@ function VariableList({ rows, label }: { rows: readonly VariableRow[]; label: st
             <dd className="min-w-0">
               {row.state === 'value' ? (
                 /* Text, never HTML — run data is hostile input, the rule
-                   `InsertDataMenu.tsx` states and this view inherits. React's
+                   `insertpicker/InsertPicker.tsx` states and this view inherits. React's
                    own escaping is what enforces it; the `pre` is only so an
                    object keeps its shape. */
                 <pre className="overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap text-ink-2">

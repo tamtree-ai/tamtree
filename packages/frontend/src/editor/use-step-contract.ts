@@ -7,8 +7,8 @@
  *
  * **Lazy on purpose.** `enabled` is honoured all the way down, so a popover
  * that has never been opened issues no request — the same rule
- * `InsertDataMenu` already follows for run output, and the reason it exists:
- * this route is per *step*, and a canvas with twenty nodes would otherwise
+ * `insertpicker/InsertPicker` already follows for run output, and the reason it
+ * exists: this route is per *step*, and a canvas with twenty nodes would otherwise
  * fetch twenty contracts nobody is looking at.
  *
  * The contract changes when the draft is saved (a new declaration, an edited

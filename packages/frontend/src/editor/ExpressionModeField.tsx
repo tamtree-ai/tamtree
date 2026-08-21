@@ -20,17 +20,14 @@ import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { toText } from './controls';
 import { parseSegments } from './expression-pills';
-import { InsertDataMenu, type UpstreamRef } from './InsertDataMenu';
+import { buildExpressionCatalog, VARIABLES_GROUP_ID } from './insertpicker/expression-adapter';
+import { expressionInsertStrategy } from './insertpicker/insert-strategy';
+import { InsertPicker } from './insertpicker/InsertPicker';
+import type { UpstreamRef } from './upstream-ref';
 import type { VariableSpec } from './types';
 import { PillInput, type PillInputHandle } from './PillInput';
-import {
-  fieldLookup,
-  mismatchHint,
-  segmentFor,
-  type RefLookup,
-  type RefSource,
-} from './pill-types';
-import { useInsertTargetClaim } from './steppanel/insert-target';
+import { fieldLookup, mismatchHint, segmentFor, type RefLookup } from './pill-types';
+import { useInsertTargetClaim, type InsertRef } from './steppanel/insert-target';
 
 interface ExpressionModeFieldProps {
   ariaLabel: string;
@@ -72,6 +69,14 @@ interface ExpressionModeFieldProps {
   /** When `inline-end`: show mapping controls only on focus, unless the value
    *  already carries an expression or ƒx mode is on. */
   toolbarReveal?: 'always' | 'focus';
+  /** Scopes the picker's Recent and ★ Saved lists, which are per-flow rather
+   *  than per-user (`field-prefs.ts`). Optional so the surfaces with no flow
+   *  around them — the crew member inspector, an extension's config form —
+   *  keep working; they simply share the unscoped bucket. */
+  flowId?: string;
+  /** Per-step manifests, for the picker's group colours. `UpstreamRef` already
+   *  carries one; this is the override for a caller that resolved better ones. */
+  stepManifests?: Record<string, UpstreamRef['manifest']>;
 }
 
 export function ExpressionModeField({
@@ -93,6 +98,8 @@ export function ExpressionModeField({
   compact = false,
   toolbarPlacement = 'bottom',
   toolbarReveal = 'always',
+  flowId = '',
+  stepManifests,
 }: ExpressionModeFieldProps) {
   const pillRef = useRef<PillInputHandle>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -125,16 +132,20 @@ export function ExpressionModeField({
     }
   }, [fxMode]);
 
-  /** Insert a canonical reference. In pill mode the PillInput handles the caret;
-   *  in ƒx mode splice the raw `{{ … }}` at the textarea selection (I3: exactly
-   *  the ref, no surrounding spaces) and return focus after it. */
-  const insertRef = (source: RefSource, expression: string) => {
+  /** Insert already-written text. In pill mode `PillInput` owns the caret; in
+   *  ƒx mode splice it at the textarea selection (I3: exactly the text, no
+   *  surrounding spaces) and return focus after it.
+   *
+   *  Text, not a `RefSource`, because that is the picker's contract — its
+   *  `InsertStrategy` has already spelled the reference, and teaching the
+   *  reusable picker about `RefSource` is exactly what would stop it serving a
+   *  code editor and an expression field at once. */
+  const insertText = (raw: string) => {
     if (!fxMode) {
-      pillRef.current?.insertRef(source, expression);
+      pillRef.current?.insertRaw(raw);
       return;
     }
     const el = textareaRef.current;
-    const raw = segmentFor(source, expression).raw;
     if (!el) {
       onChange(text + raw);
       return;
@@ -148,6 +159,13 @@ export function ExpressionModeField({
       el.setSelectionRange(pos, pos);
     });
   };
+
+  /* C1's door, unchanged: the Input card writes through a `RefSource`, because
+     what it hands over is a field of a step and not a written string. It spells
+     through the same one function everything else does and lands in the same
+     place. */
+  const insertRef: InsertRef = (source, expression) =>
+    insertText(segmentFor(source, expression).raw);
 
   /* C1: while the caret is in this field, it is where the Input card's
      click-to-insert writes. `ariaLabel` is both the identity and the name the
@@ -170,7 +188,10 @@ export function ExpressionModeField({
           onEditVariables={onEditVariables}
           payload={payload}
           onWantContracts={onWantContracts}
-          onPick={insertRef}
+          onInsert={insertText}
+          targetLabel={ariaLabel}
+          flowId={flowId}
+          stepManifests={stepManifests}
           iconOnly
         />
       </div>
@@ -194,7 +215,10 @@ export function ExpressionModeField({
           onEditVariables={onEditVariables}
           payload={payload}
           onWantContracts={onWantContracts}
-          onPick={insertRef}
+          onInsert={insertText}
+          targetLabel={ariaLabel}
+          flowId={flowId}
+          stepManifests={stepManifests}
         />
       </div>
     ) : null;
@@ -278,7 +302,10 @@ function ToolbarButtons({
   onEditVariables,
   payload,
   onWantContracts,
-  onPick,
+  onInsert,
+  targetLabel,
+  flowId,
+  stepManifests,
   iconOnly = false,
 }: {
   fxMode: boolean;
@@ -290,9 +317,52 @@ function ToolbarButtons({
   onEditVariables?: () => void;
   payload?: StepContract;
   onWantContracts?: () => void;
-  onPick: (source: RefSource, expression: string) => void;
+  onInsert: (text: string) => void;
+  targetLabel: string;
+  flowId: string;
+  stepManifests?: Record<string, UpstreamRef['manifest']>;
   iconOnly?: boolean;
 }) {
+  /* One catalogue per field. The inputs are the memoized objects `ParamPanel`
+     already holds, so a panel of twenty fields recomputes none of them on a
+     keystroke — and building it here rather than threading a `Catalog` prop is
+     what lets every existing caller of this component (the crew inspector, an
+     extension's config form) get the picker without being changed at all. */
+  const catalog = useMemo(
+    () =>
+      buildExpressionCatalog({
+        upstreamSteps,
+        contracts,
+        manifests: stepManifests,
+        variables,
+        payload,
+      }),
+    [upstreamSteps, contracts, stepManifests, variables, payload],
+  );
+  /* P2c: an empty Variables group says the true thing and offers the one way
+     out — the menu this replaced had the same link in the same case, and the
+     group would otherwise print "run the flow to see its fields" about
+     something no run ever produces. Attached here rather than in the adapter
+     because the adapter is pure and this is a callback. */
+  const withEmptyStates = useMemo(() => {
+    if (!onEditVariables) return catalog;
+    return {
+      ...catalog,
+      steps: catalog.steps.map((step) =>
+        step.id === VARIABLES_GROUP_ID && step.fields.length === 0
+          ? {
+              ...step,
+              emptyState: {
+                text: 'This flow declares no variables yet.',
+                action: { label: 'Declare one in Flow settings', onSelect: onEditVariables },
+              },
+            }
+          : step,
+      ),
+    };
+  }, [catalog, onEditVariables]);
+  const strategy = useMemo(() => expressionInsertStrategy(), []);
+
   return (
     <>
       {/* §G1d: the word, not just the glyph. This is the control that swaps a
@@ -319,20 +389,25 @@ function ToolbarButtons({
       </button>
       {/* P2c/P2d: `upstreamSteps.length > 0` used to be the whole test, and on a
           trigger it is always false — which is exactly where the two new
-          sources live. The menu is worth showing when *any* source has
-          something to offer. */}
+          sources live. The picker is worth showing when *any* source has
+          something to offer.
+
+          "Use data from…", not "Insert data": what lands here is a reference
+          resolved at run time, and the menu this replaced changed its own
+          wording for that reason after authors read the sample beside a field,
+          tapped it, and believed they had captured the value. */}
       {upstreamSteps.length > 0 || variables !== undefined || payload || !iconOnly ? (
-        <InsertDataMenu
-          steps={upstreamSteps}
-          contracts={contracts}
-          variables={variables}
-          onEditVariables={onEditVariables}
-          payload={payload}
+        <InsertPicker
+          flowId={flowId}
+          catalog={withEmptyStates}
+          strategy={strategy}
+          onInsert={onInsert}
+          onWantData={onWantContracts}
           loading={contractsLoading}
-          onOpen={onWantContracts}
-          onPick={onPick}
-          bare
-          iconOnly={iconOnly}
+          targetLabel={targetLabel}
+          triggerLabel="Use data from…"
+          triggerGlyph="＋"
+          triggerVariant={iconOnly ? 'icon' : 'bare'}
         />
       ) : null}
     </>

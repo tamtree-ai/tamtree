@@ -36,7 +36,7 @@ import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { ExpressionModeField } from './ExpressionModeField';
 import type { VariableSpec } from './types';
-import type { UpstreamRef } from './InsertDataMenu';
+import type { UpstreamRef } from './upstream-ref';
 import { SCHEMA_GHOST_INPUT_CLASS } from './schema-types';
 import { AccessorChip } from './steppanel/AccessorChip';
 import type { DirectRead } from './steppanel/direct-read';

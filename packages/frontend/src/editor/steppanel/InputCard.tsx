@@ -26,7 +26,7 @@ import { useEffect, useState } from 'react';
 
 import { getNodeOutput } from '../../lib/flows';
 import { cn } from '../../lib/utils';
-import type { UpstreamRef } from '../InsertDataMenu';
+import type { UpstreamRef } from '../upstream-ref';
 import type { PinnedItem } from '../types';
 import { CompactEmpty, StepCard } from './StepCard';
 import { useInsertTarget } from './insert-target';

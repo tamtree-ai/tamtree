@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ExpressionModeField } from './ExpressionModeField';
@@ -102,7 +102,12 @@ describe('ExpressionModeField', () => {
     box.focus();
     box.setSelectionRange(1, 1); // caret between A and B
     fireEvent.click(screen.getByRole('button', { name: /use data from/i }));
-    fireEvent.click(screen.getByRole('button', { name: /greeting/ }));
+    // The picker's row is an `option` holding two buttons — insert, and the
+    // star. Reach the insert one by its title rather than by a name substring
+    // both of them match.
+    fireEvent.click(
+      within(screen.getByRole('option', { name: /greeting/ })).getByTitle(/^Insert /),
+    );
     expect(onChange).toHaveBeenCalledWith('A{{ $node("n1").json["greeting"] }}B');
   });
 

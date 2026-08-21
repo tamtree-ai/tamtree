@@ -77,7 +77,7 @@ import { pendingApproval } from '../lib/run-approval';
 import { parseRunFailure } from '../lib/run-errors';
 import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
-import type { UpstreamRef } from './InsertDataMenu';
+import type { UpstreamRef } from './upstream-ref';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';

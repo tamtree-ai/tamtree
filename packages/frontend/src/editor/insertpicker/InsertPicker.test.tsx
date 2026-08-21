@@ -79,6 +79,75 @@ describe('InsertPicker — header and trigger', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
   });
+
+  /** The trigger is rendered inside Radix's `PopoverTrigger asChild`, which
+   *  clones it with a ref and a set of props. It used to name the few it
+   *  recognized and drop the rest — and the failure was quiet in the worst
+   *  way, because `onClick` was one of the named ones: the popover opened, so
+   *  nothing looked broken, while the anchor ref and every attribute telling a
+   *  screen reader this button controls a popup went nowhere. Asserted here so
+   *  a future trigger cannot regress it silently a second time. */
+  it('forwards what the popover puts on it, not only what it names', () => {
+    open({ steps: [] });
+    const trigger = screen.getByRole('button', { name: 'Insert data' });
+    expect(trigger).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('names the destination when the caller gives it one', () => {
+    open({ steps: [] }, { targetLabel: 'Field value 1' });
+    expect(screen.getByText('Field value 1')).toBeInTheDocument();
+    expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
+  });
+
+  it('takes the caller’s own wording for the trigger', () => {
+    render(
+      <InsertPicker
+        flowId="flow-1"
+        catalog={{ steps: [] }}
+        strategy={STRATEGY}
+        onInsert={vi.fn()}
+        triggerLabel="Use data from…"
+        triggerGlyph="＋"
+        triggerVariant="bare"
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Use data from…' })).toBeInTheDocument();
+  });
+});
+
+describe('InsertPicker — a group that is empty for its own reason', () => {
+  const emptyGroup = (extra: Partial<Catalog['steps'][number]> = {}) => ({
+    steps: [step({ id: '$vars', name: 'Variables', fields: [], ...extra })],
+  });
+
+  it('falls back to the run-the-flow wording for a step', () => {
+    open(emptyGroup());
+    expect(screen.getByText(/Nothing is known about Variables/)).toBeInTheDocument();
+  });
+
+  it('says the group’s own reason, and offers its one way out', () => {
+    const onSelect = vi.fn();
+    open(
+      emptyGroup({
+        emptyState: {
+          text: 'This flow declares no variables yet.',
+          action: { label: 'Declare one in Flow settings', onSelect },
+        },
+      }),
+    );
+    expect(screen.getByText('This flow declares no variables yet.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Declare one in Flow settings' }));
+    expect(onSelect).toHaveBeenCalled();
+    // The action always leads somewhere else, so the picker closes first.
+    expect(screen.queryByText(STRATEGY.verb)).not.toBeInTheDocument();
+  });
+
+  it('says it is still loading rather than that nothing is known', () => {
+    open(emptyGroup(), { loading: true });
+    expect(screen.queryByText(/Nothing is known about/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Loading Variables's fields")).toBeInTheDocument();
+  });
 });
 
 describe('InsertPicker — search across steps', () => {

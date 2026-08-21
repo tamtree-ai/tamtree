@@ -49,7 +49,7 @@ import { ExpressionModeField } from './ExpressionModeField';
 import { shortFieldHint, partitionSettingsFields } from './field-hints';
 import { ModelPickerControl } from './ModelPickerControl';
 import { PanelField } from './PanelField';
-import type { UpstreamRef } from './InsertDataMenu';
+import type { UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
@@ -1467,7 +1467,7 @@ export function ParamPanel({
      /`contracts` the panel already holds. Phase 2 called this with an empty
      manifests record, since `FlowCanvas`'s `upstreamSteps` carried only
      `id`/`name`/`isTrigger`; Phase 3 widened it to also carry `manifest`
-     (`InsertDataMenu.tsx`'s `UpstreamRef`) and this reads it straight through
+     (`upstream-ref.ts`'s `UpstreamRef`) and this reads it straight through
      — a step whose manifest is still unfetched keeps `undefined`, and
      `toCatalogStep` (`code-adapter.ts`) already renders that with `tileFor`'s
      own fallback tile rather than dropping the step. Computed unconditionally,

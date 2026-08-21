@@ -16,6 +16,11 @@
  * header/search/tabs/body/footer anatomy, the keyboard contract and the a11y
  * contract live there once, and only the chrome around it differs.
  *
+ * **Samples and field names are rendered as text, never `innerHTML`** — they
+ * carry run data, which is hostile input. Stated here because this is the
+ * product's data picker and several other surfaces cite the rule by pointing at
+ * it; it moved with the job when `InsertDataMenu` was retired.
+ *
  * D-CN1 (decided, option 2): a step the sandbox cannot read directly (`items`
  * only ever binds the immediate ancestor) still appears, dimmed, under a
  * "needs a row" label. Picking one of its fields inserts the same way and
@@ -29,7 +34,7 @@ import { ChevronRight, Search, Star, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
-import { Input, Popover, PopoverContent, PopoverTrigger, Tabs, TabsList, TabsTrigger } from '../../components/ui';
+import { Input, Popover, PopoverContent, PopoverTrigger, Skeleton, Tabs, TabsList, TabsTrigger } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { DOCK_WIDTH_PX, FLOAT_BOTTOM_CLASS, FLOAT_TOP_CLASS } from '../inspector-layout';
 import { NodeIcon } from '../node-icons';
@@ -108,6 +113,38 @@ export interface InsertPickerProps {
    *  click leaves focus on the picker row, and an indirect insert re-renders
    *  Inputs — both would otherwise steal the caret the author is typing at. */
   onReturnFocus?: () => void;
+  /** The trigger's own wording and shape. Defaults are the Code step's
+   *  `{ } Insert data` chip.
+   *
+   *  An expression field says **"Use data from…"**, and that is not a synonym:
+   *  what lands there is a *reference*, resolved at run time, and the menu this
+   *  replaced changed its own label to say so after authors read the sample
+   *  beside a field, tapped it, and believed they had captured the value. The
+   *  wording travels with the caller because the truth does.
+   *
+   *  `bare` drops the border for a toolbar that already draws its own box;
+   *  `icon` keeps the glyph alone for a one-line row, with the label in
+   *  `aria-label`. */
+  /** True while the catalogue's fields are still being fetched. An empty group
+   *  otherwise says "nothing is known about this step's output yet", which is
+   *  a *lie* for the two seconds a contract is in flight — and the fetch is
+   *  lazy (it starts when the picker opens), so those two seconds are exactly
+   *  when someone is looking at it. */
+  loading?: boolean;
+  triggerLabel?: string;
+  triggerGlyph?: string;
+  triggerVariant?: 'chip' | 'bare' | 'icon';
+  /** What the insert lands in — "Field value 1", "URL", the row's own name.
+   *  Printed in the header ("Drops into **Field value 1**") in place of the
+   *  strategy's generic verb.
+   *
+   *  Load-bearing rather than decoration, and `insert-target.tsx` already
+   *  argues why for the Input card: the failure mode a picker opened from a
+   *  card has is *silent insertion* — text appearing in a field you were not
+   *  looking at. Naming the destination before you commit makes it a choice.
+   *  Omitted by a caller whose target is unambiguous because the picker is
+   *  inside it (the Code editor), which keeps the verb. */
+  targetLabel?: string;
   /** The mock's `autoCollapse` prop. */
   autoCollapseOver?: number;
   /** Design spec §A3: opt into the `dock` frame at ≥1280px — "Code step and
@@ -147,6 +184,8 @@ function StepGroup({
   onPick,
   onToggleFavorite,
   pointerFine,
+  onRequestClose,
+  loading,
 }: {
   step: CatalogStep;
   fields: CatalogField[];
@@ -160,6 +199,8 @@ function StepGroup({
   onPick: (row: Row, keepOpen: boolean) => void;
   onToggleFavorite: (row: Row) => void;
   pointerFine: boolean;
+  onRequestClose: () => void;
+  loading: boolean;
 }) {
   const tile = tileFor(step.manifest);
   return (
@@ -202,13 +243,31 @@ function StepGroup({
         />
       </button>
       {expanded &&
-        (fields.length === 0 ? (
+        (fields.length === 0 && loading ? (
+          <div className="flex flex-col gap-1.5 px-3 py-2.5" aria-label={`Loading ${step.name}'s fields`}>
+            <Skeleton className="h-3 w-2/3" />
+            <Skeleton className="h-3 w-1/2" />
+          </div>
+        ) : fields.length === 0 ? (
           // A step with nothing to search only renders at all outside a
           // search (`PickerBody`'s `stepsForTab`) — while searching, a step
           // with no *matching* field is dropped rather than shown empty, so
           // this is always the "genuinely nothing known" case.
           <PickerEmpty>
-            {`Nothing is known about ${step.name}'s output yet. Run the flow, pin some data, or describe its shape.`}
+            {step.emptyState?.text ??
+              `Nothing is known about ${step.name}'s output yet. Run the flow, pin some data, or describe its shape.`}
+            {step.emptyState?.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  onRequestClose();
+                  step.emptyState!.action!.onSelect();
+                }}
+                className="touch-target mt-1 block font-semibold text-brand-ink underline underline-offset-2"
+              >
+                {step.emptyState.action.label}
+              </button>
+            )}
           </PickerEmpty>
         ) : (
           fields.map((field) => {
@@ -333,6 +392,8 @@ function PickerBody({
   onInsert,
   onIndirectInsert,
   onReturnFocus,
+  targetLabel,
+  loading,
   autoCollapseOver,
   searchRef,
   onRequestClose,
@@ -344,6 +405,8 @@ function PickerBody({
   onInsert: (text: string) => void;
   onIndirectInsert?: InsertPickerProps['onIndirectInsert'];
   onReturnFocus?: InsertPickerProps['onReturnFocus'];
+  targetLabel?: string;
+  loading: boolean;
   autoCollapseOver: number;
   searchRef: React.RefObject<HTMLInputElement | null>;
   onRequestClose: () => void;
@@ -496,7 +559,15 @@ function PickerBody({
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-ink">Insert data</p>
-          <p className="truncate text-xs text-ink-3">{strategy.verb}</p>
+          <p className="truncate text-xs text-ink-3">
+            {targetLabel ? (
+              <>
+                Drops into <span className="font-semibold text-ink-2">{targetLabel}</span>
+              </>
+            ) : (
+              strategy.verb
+            )}
+          </p>
         </div>
         <button
           type="button"
@@ -578,6 +649,8 @@ function PickerBody({
               onPick={pick}
               onToggleFavorite={toggleFavorite}
               pointerFine={pointerFine}
+              onRequestClose={onRequestClose}
+              loading={loading}
             />
           ))
         )}
@@ -608,33 +681,62 @@ function PickerBody({
 /** The one trigger button, shared by all three frames — only what wraps it
  *  (`PopoverTrigger`, a sheet's own `onClick`, a dock's own `onClick`)
  *  differs. */
+/**
+ * The button that opens the picker.
+ *
+ * **Everything it does not name, it forwards.** In the `popover` frame this is
+ * rendered inside Radix's `PopoverTrigger asChild`, which clones it with a ref
+ * and a set of props (`aria-expanded`, `aria-haspopup`, `data-state`, its own
+ * `onClick`) and expects them to land on a real element. A component that
+ * destructures only what it recognizes drops the rest silently, and the failure
+ * is quiet in exactly the wrong way: `onClick` happened to be a named prop, so
+ * the popover still *opened*, while the ref Radix anchors and returns focus to,
+ * and every attribute a screen reader needs to say the button controls a
+ * popup, went nowhere. Found by probing the rendered DOM, not by a failing
+ * test — no test asserted attributes nobody had noticed were missing.
+ */
 function PickerTrigger({
   open,
   verb,
+  label,
+  glyph,
+  variant,
   className,
-  onClick,
+  ref,
+  ...rest
 }: {
   open: boolean;
   verb: string;
+  label: string;
+  glyph: string;
+  variant: NonNullable<InsertPickerProps['triggerVariant']>;
   className?: string;
-  onClick?: () => void;
-}) {
+} & React.ComponentPropsWithRef<'button'>) {
+  const icon = variant === 'icon';
   return (
     <button
       type="button"
-      aria-label="Insert data"
+      ref={ref}
+      aria-label={label}
       title={verb}
-      onClick={onClick}
+      {...rest}
       className={cn(
-        'touch-target inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-xs font-semibold',
-        open
-          ? 'border-transparent bg-brand-soft text-brand-ink'
-          : 'border-line-2 text-brand-ink hover:bg-brand-soft/60',
+        'touch-target inline-flex items-center gap-1 rounded-sm text-xs font-semibold',
+        icon
+          ? 'size-7 justify-center text-brand-ink hover:bg-brand-soft/60'
+          : variant === 'bare'
+            ? 'px-2 py-1 text-brand-ink hover:bg-brand-soft/60'
+            : 'border px-1.5 py-0.5',
+        variant === 'chip' &&
+          (open
+            ? 'border-transparent bg-brand-soft text-brand-ink'
+            : 'border-line-2 text-brand-ink hover:bg-brand-soft/60'),
+        variant !== 'chip' && open && 'bg-brand-soft',
         className,
       )}
     >
-      <span aria-hidden>{'{ }'}</span>
-      Insert data
+      <span aria-hidden>{glyph}</span>
+      {!icon && label}
     </button>
   );
 }
@@ -647,6 +749,11 @@ export function InsertPicker({
   onIndirectInsert,
   onWantData,
   onReturnFocus,
+  targetLabel,
+  loading = false,
+  triggerLabel = 'Insert data',
+  triggerGlyph = '{ }',
+  triggerVariant = 'chip',
   autoCollapseOver = AUTO_COLLAPSE_DEFAULT,
   wantsDock = false,
   overlayHost,
@@ -688,6 +795,8 @@ export function InsertPicker({
       onInsert={onInsert}
       onIndirectInsert={onIndirectInsert}
       onReturnFocus={onReturnFocus}
+      targetLabel={targetLabel}
+      loading={loading}
       autoCollapseOver={autoCollapseOver}
       searchRef={searchRef}
       onRequestClose={() => change(false)}
@@ -702,7 +811,15 @@ export function InsertPicker({
     // cannot use here (design spec §A3).
     return (
       <>
-        <PickerTrigger open={open} verb={strategy.verb} className={className} onClick={() => change(!open)} />
+        <PickerTrigger
+          open={open}
+          verb={strategy.verb}
+          label={triggerLabel}
+          glyph={triggerGlyph}
+          variant={triggerVariant}
+          className={className}
+          onClick={() => change(!open)}
+        />
         {open && (
           <div className="fixed inset-0 z-50 flex flex-col justify-end">
             <button
@@ -744,7 +861,15 @@ export function InsertPicker({
     // otherwise sit on top of the dock rather than under it.
     return (
       <>
-        <PickerTrigger open={open} verb={strategy.verb} className={className} onClick={() => change(!open)} />
+        <PickerTrigger
+          open={open}
+          verb={strategy.verb}
+          label={triggerLabel}
+          glyph={triggerGlyph}
+          variant={triggerVariant}
+          className={className}
+          onClick={() => change(!open)}
+        />
         {open &&
           createPortal(
             <div
@@ -768,7 +893,14 @@ export function InsertPicker({
   return (
     <Popover open={open} onOpenChange={change}>
       <PopoverTrigger asChild>
-        <PickerTrigger open={open} verb={strategy.verb} className={className} />
+        <PickerTrigger
+          open={open}
+          verb={strategy.verb}
+          label={triggerLabel}
+          glyph={triggerGlyph}
+          variant={triggerVariant}
+          className={className}
+        />
       </PopoverTrigger>
       <PopoverContent
         aria-label="Insert data"

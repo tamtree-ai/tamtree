@@ -3436,7 +3436,7 @@ function FlowCanvasInner({
       const {
         realChanges,
         memberDims: measured,
-        memberSelection,
+        projectedSelection,
         subflowChanges,
       } = partitionCanvasChanges(changes);
       /* A child's steps are edited in place now, so their changes land in that
@@ -3504,18 +3504,40 @@ function FlowCanvasInner({
       if (Object.keys(measured).length > 0) {
         setMemberDims((prev) => mergeMemberDims(prev, measured));
       }
-      /* Owning member selection here is what lets a member node be selected at
-         all: its `selected` flag is stamped from `selectedId` below, so if this
-         change were dropped the flag could never turn true and
-         `onSelectionChange` — which reads that flag back — could never fire. */
-      if (memberSelection) {
-        setSelectedId((current) =>
-          memberSelection.selected
-            ? memberSelection.id
-            : current === memberSelection.id
-              ? null
-              : current,
-        );
+      /* Owning projected selection here is what lets a member or a child's step
+         be selected at all: their `selected` flags are stamped from `selectedId`
+         / `selectedIds` below, so if these changes were dropped the flags could
+         never turn true and `onSelectionChange` — which reads them back — could
+         never fire.
+
+         **Folded over the current selection, not assigned from the last change.**
+         React Flow reports a plain click as a batch — `select:false` on what was
+         selected, `select:true` on what now is — and a fold is the only shape
+         that honours both halves. Assigning from the last change alone kept the
+         deselected node in `selectedIds`, which stamped it selected again on the
+         next render: inside a frame, clicking through a child's steps piled them
+         up instead of moving between them, and clicking the empty pane let go of
+         nothing. */
+      if (projectedSelection.length > 0) {
+        setSelectedIds((current) => {
+          const next = current.filter(
+            (id) => !projectedSelection.some((change) => change.id === id),
+          );
+          for (const change of projectedSelection) if (change.selected) next.push(change.id);
+          /* Same array when nothing moved, so a re-click on the step already
+             selected does not re-render the whole canvas. */
+          return next.length === current.length && next.every((id, i) => id === current[i])
+            ? current
+            : next;
+        });
+        setSelectedId((current) => {
+          let next = current;
+          for (const change of projectedSelection) {
+            if (change.selected) next = change.id;
+            else if (next === change.id) next = null;
+          }
+          return next;
+        });
       }
       if (realChanges.length > 0) onNodesChange(realChanges);
     },
@@ -5699,7 +5721,18 @@ function FlowCanvasInner({
           onNodeContextMenu={(event, node) => openMenu(event, node.id)}
           onSelectionContextMenu={(event) => openMenu(event)}
           onPaneContextMenu={(event) => openMenu(event as ReactMouseEvent)}
-          onPaneClick={() => setMenuAt(null)}
+          /* Clicking bare canvas lets go of everything, which is what every
+             other canvas does and what a click on nothing means. Said outright
+             rather than left to React Flow's own pane deselect, because that
+             one reaches only the nodes it holds state for — a projected child
+             step is re-made from `selectedIds` every render, so it is only
+             released if this releases it. `clearSelection` is the same helper
+             Escape's `selection` layer uses (E6); the panel stays as it is,
+             since closing it is a separate gesture (T1.1). */
+          onPaneClick={() => {
+            setMenuAt(null);
+            clearSelection();
+          }}
           /* A click selects, and that is all it does. It used to also (re)open
              the step panel, which made every pass over the canvas — picking a
              step out to read it, starting a marquee, ⌘-clicking a second tile —

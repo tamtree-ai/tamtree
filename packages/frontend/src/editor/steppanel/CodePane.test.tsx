@@ -1,9 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FIELD_DRAG_MIME, type Catalog } from '../insertpicker/catalog';
 import { CODE_DEFAULT_PX, CODE_MAX_PX } from './code-layout';
-import { CodePane, caretLabel } from './CodePane';
+import { CodePane, CodeRunButton, caretLabel } from './CodePane';
 import type { CodeDataSources } from './code-data';
 
 function pane(props: Partial<Parameters<typeof CodePane>[0]> = {}) {
@@ -55,6 +55,18 @@ describe('CodePane', () => {
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('starts with names as pills; As code is the opt-in off that', () => {
+    pane();
+    const toggle = screen.getByRole('button', { name: 'As code' });
+    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAttribute('title', 'Show the code those pills hide');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveAttribute('title', 'Show names as pills');
+    expect(screen.queryByRole('button', { name: 'Pills' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reference chips' })).not.toBeInTheDocument();
   });
 
   it('opens at the remembered height, clamped to the drag bounds', () => {
@@ -128,14 +140,33 @@ describe('CodePane — the Code card header (§B2)', () => {
     ],
   };
 
-  it('names this-step arguments under the editor, not a bindings line', () => {
-    render(<CodePane language="python" value="" onChange={() => {}} data={DATA} />);
-    expect(screen.getByText('This step')).toBeInTheDocument();
+  it('lists input names under the editor as insert chips, not a bindings line', () => {
+    render(
+      <CodePane
+        language="python"
+        value=""
+        onChange={() => {}}
+        data={{
+          ...DATA,
+          args: [
+            {
+              name: 'api key',
+              sample: '{{ $node("webhook_trigger_12").json["number1"] }}',
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByLabelText('Inputs this code can read')).toBeInTheDocument();
     expect(screen.getByText('inputs["api key"]')).toBeInTheDocument();
+    // The expression that fills the name lives in the Inputs rows below — restating
+    // it here as `= {{ $node(...)` was a second editor in a third language.
+    expect(screen.queryByText(/\$node/)).not.toBeInTheDocument();
   });
 
-  it('draws the label, the required mark, Generate and Insert data in one header row', () => {
+  it('draws the label, the language select, Insert data and Generate on one row', () => {
     const onGenerate = vi.fn();
+    const onLanguageChange = vi.fn();
     render(
       <CodePane
         language="python"
@@ -144,15 +175,19 @@ describe('CodePane — the Code card header (§B2)', () => {
         label="Code"
         required
         onGenerate={onGenerate}
+        onLanguageChange={onLanguageChange}
         catalog={CATALOG}
         flowId="flow-1"
       />,
     );
     expect(screen.getByText('Code')).toBeInTheDocument();
+    const cluster = screen.getByText('Code').parentElement;
+    expect(cluster).not.toBeNull();
+    expect(within(cluster!).getByLabelText('Language')).toHaveTextContent('Python');
+    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
     const generate = screen.getByRole('button', { name: /Generate with AI/ });
     fireEvent.click(generate);
     expect(onGenerate).toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
   });
 
   it('opens the picker from the header and inserts what it spells at the caret', async () => {
@@ -180,7 +215,7 @@ describe('CodePane — the Code card header (§B2)', () => {
   it('has neither the header nor the picker without a step to describe', () => {
     pane();
     expect(screen.queryByRole('button', { name: 'Insert data' })).not.toBeInTheDocument();
-    expect(screen.queryByText('This step')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Inputs this code can read')).not.toBeInTheDocument();
   });
 
   /** Phase 5's "done when": drop produces the identical string tap/⏎ would,
@@ -239,11 +274,9 @@ describe('CodePane — the Code card header (§B2)', () => {
   });
 });
 
-/** The language toggle moved into this header row (was its own full-width
- *  field below the editor) and the `▶ Run` button moved into it from
- *  `CodeRunSection` (was a full-width button below every settings card) —
- *  both now sit with the header's other actions, top-right. */
-describe('CodePane — language select and the header Run button', () => {
+/** The language toggle lives in this field row, next to the CODE label.
+ *  `▶ Run code` is not here — it is `CodeRunButton` on the card title bar. */
+describe('CodePane — language select', () => {
   it('has no language control without onLanguageChange', () => {
     pane();
     expect(screen.queryByLabelText('Language')).not.toBeInTheDocument();
@@ -257,26 +290,24 @@ describe('CodePane — language select and the header Run button', () => {
     expect(screen.getByLabelText('Language')).toHaveTextContent('Python');
   });
 
-  it('has no Run button without onRun', () => {
-    pane();
+  it('does not render Run code — that trigger is the card title’s accessory', () => {
+    pane({ onRun: vi.fn() });
     expect(screen.queryByRole('button', { name: /run code/i })).not.toBeInTheDocument();
   });
+});
 
-  it('fires onRun from the header button', () => {
+describe('CodeRunButton', () => {
+  it('fires onRun', () => {
     const onRun = vi.fn();
-    render(<CodePane language="python" value="" onChange={() => {}} onRun={onRun} />);
+    render(<CodeRunButton onRun={onRun} />);
     fireEvent.click(screen.getByRole('button', { name: /run code/i }));
     expect(onRun).toHaveBeenCalledTimes(1);
   });
 
-  it('disables the Run button while running or when runDisabled', () => {
-    const { rerender } = render(
-      <CodePane language="python" value="" onChange={() => {}} onRun={() => {}} running />,
-    );
+  it('disables while running or when disabled', () => {
+    const { rerender } = render(<CodeRunButton onRun={() => {}} running />);
     expect(screen.getByRole('button', { name: /running/i })).toBeDisabled();
-    rerender(
-      <CodePane language="python" value="" onChange={() => {}} onRun={() => {}} runDisabled />,
-    );
+    rerender(<CodeRunButton onRun={() => {}} disabled />);
     expect(screen.getByRole('button', { name: /run code/i })).toBeDisabled();
   });
 });

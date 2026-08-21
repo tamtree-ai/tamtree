@@ -55,7 +55,7 @@ import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
 import { BranchesCard } from './steppanel/BranchesCard';
 import { planCards, summarizeCard } from './steppanel/card-inventory';
-import { CodePane } from './steppanel/CodePane';
+import { CodePane, CodeRunButton } from './steppanel/CodePane';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { InputCard } from './steppanel/InputCard';
@@ -140,16 +140,10 @@ interface FieldControlProps {
    *  scoped to its own field name, and this one deliberately writes to
    *  `language` from inside the `code` field's own render branch. */
   codeOnLanguageChange?: (language: CodeLanguage) => void;
-  /** CN3: `Cmd/Ctrl-Enter` inside the editor runs the code (T1.5), and the
-   *  Code card header's own `▶ Run` button (moved up from `CodeRunSection`,
-   *  which used to draw it below every settings card). */
+  /** CN3: `Cmd/Ctrl-Enter` inside the editor runs the code (T1.5). The
+   *  visible `▶ Run code` trigger is the Code card title's accessory, not a
+   *  prop on this field. */
   codeOnRun?: () => void;
-  /** Button state for `codeOnRun`'s trigger in the header. */
-  codeRunning?: boolean;
-  codeRunDisabled?: boolean;
-  /** So a Fix-with-AI apply can move focus to the run button (CP-C4 decision
-   *  3) — now `CodePane`'s own, not `CodeRunSection`'s. */
-  codeRunButtonRef?: React.Ref<HTMLButtonElement>;
   /** CN7: opens the "Generate with AI" prompt bar (T4.2). */
   codeOnGenerate?: () => void;
   /** C3: the last run of this code, for the editor's status bar. */
@@ -290,9 +284,6 @@ function FieldControl(props: FieldControlProps) {
           value={toText(value)}
           onChange={onChange}
           onRun={props.codeOnRun}
-          running={props.codeRunning}
-          runDisabled={props.codeRunDisabled}
-          runButtonRef={props.codeRunButtonRef}
           lastRun={props.codeLastRun}
           onOpenWorkspace={props.codeOnOpenWorkspace}
           // B3: what the sandbox can see, for the argument chips and the `@`
@@ -1682,10 +1673,8 @@ export function ParamPanel({
               >
                 <KeyValueEditor
                   {...keyValueParam(manifest.name, field.name)!}
-                  label={isCodeNode && field.name === 'input_data' ? 'This step' : field.label}
-                  description={
-                    isCodeNode && field.name === 'input_data' ? undefined : field.description
-                  }
+                  label={field.label}
+                  description={field.description}
                   required={field.required}
                   value={values[field.name] ?? field.default ?? null}
                   onChange={(next) => (onInput ?? onChange)(field.name, next)}
@@ -1720,9 +1709,6 @@ export function ParamPanel({
                 onWantContracts={() => setWantsContracts(true)}
                 codeLanguage={values.language === 'javascript' ? 'javascript' : 'python'}
                 codeOnRun={isCodeNode ? codeRun.run : undefined}
-                codeRunning={isCodeNode ? codeRun.running : undefined}
-                codeRunDisabled={isCodeNode ? codeRun.disabled : undefined}
-                codeRunButtonRef={isCodeNode ? runButtonRef : undefined}
                 codeOnGenerate={
                   isCodeNode && !codeGen.disabled ? () => codeGen.start('write') : undefined
                 }
@@ -1947,7 +1933,14 @@ export function ParamPanel({
                 collapsible={spec.collapsible}
                 defaultOpen={Boolean(spec.openWhenFilled) && (summary.count ?? 0) > 0}
                 accessory={
-                  spec.collapsible ? (
+                  isCodeNode && fields.some((field) => field.type === 'code') ? (
+                    <CodeRunButton
+                      ref={runButtonRef}
+                      onRun={codeRun.run}
+                      running={codeRun.running}
+                      disabled={codeRun.disabled}
+                    />
+                  ) : spec.collapsible ? (
                     <CardBadge
                       count={valueSummary != null ? null : summary.count}
                       needsAttention={summary.needsAttention}

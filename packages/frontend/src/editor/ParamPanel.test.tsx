@@ -233,8 +233,10 @@ describe('ParamPanel field rendering', () => {
 
   const inputDataField: ParamField = {
     name: 'input_data',
-    label: 'Input Data',
+    label: 'Inputs',
     type: 'collection',
+    description:
+      "Named values your code reads as `inputs['name']`. Each value can be a literal or a {{ }} expression pulling from an earlier step.",
   };
 
   it('adds an Input Data row and round-trips it into the param value (CN2)', () => {
@@ -261,10 +263,13 @@ describe('ParamPanel field rendering', () => {
     expect(screen.getByRole('button', { name: /use data from/i })).toBeInTheDocument();
   });
 
-  it('offers Run code on the Code node (CN3)', () => {
+  it('offers Run code on the Code card title bar (CN3)', () => {
     panel([FIELDS.code], {}, [], { name: 'tamtree.code' });
     openTab('Test'); // T1.5: running the step is what the Test tab is for
-    expect(screen.getByRole('button', { name: /run code/i })).toBeInTheDocument();
+    const title = screen.getByText('Code', { selector: 'span.block' });
+    const header = title.closest('div');
+    expect(header).not.toBeNull();
+    expect(within(header!).getByRole('button', { name: /run code/i })).toBeInTheDocument();
     expect(screen.getByText(/run your code to see its output here/i)).toBeInTheDocument();
   });
 
@@ -328,12 +333,23 @@ describe('ParamPanel field rendering', () => {
 
   it('does not render an Inputs card or an Incoming items card on a Code step', () => {
     panel([FIELDS.code, inputDataField], {}, [], { name: 'tamtree.code' });
+    // Empty `input_data` is not a surface — Insert is how you add a row — so
+    // the word "Inputs" must not appear as a sibling card title either.
     expect(screen.queryByText('Inputs')).not.toBeInTheDocument();
     expect(
       screen.queryByText(
         'Nothing is wired into this step yet, so it receives no data. Connect a step before it.',
       ),
     ).not.toBeInTheDocument();
+  });
+
+  it('labels existing input_data rows Inputs, not This step', () => {
+    panel([FIELDS.code, inputDataField], { input_data: [{ key: 'number1', value: '1' }] }, [], {
+      name: 'tamtree.code',
+    });
+    expect(screen.getByText('Inputs')).toBeInTheDocument();
+    expect(screen.queryByText('This step')).not.toBeInTheDocument();
+    expect(screen.getByText(/named values your code reads as/i)).toBeInTheDocument();
   });
 
   it('says what is behind a shut card without opening it (B4)', () => {

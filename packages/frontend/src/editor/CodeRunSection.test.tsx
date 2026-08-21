@@ -111,9 +111,9 @@ describe('CodeRunSection', () => {
 
 });
 
-// The `▶ Run` trigger itself lives in `CodePane`'s header now (its own
+// The `▶ Run` trigger itself lives on the Code card title bar now (its own
 // tests cover click/disabled) — `CodeRunSection` only renders results. This
-// harness exercises `useCodeRun` the way `CodePane`'s button really does:
+// harness exercises `useCodeRun` the way `CodeRunButton` really does:
 // calling `run()` directly, not through a DOM button this component no
 // longer has.
 function Harness({ values }: { values: Record<string, unknown> }) {

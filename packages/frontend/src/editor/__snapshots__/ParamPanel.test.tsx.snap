@@ -321,16 +321,17 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
           class="flex flex-col gap-1.5"
         >
           <div
-            class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1"
+            class="flex flex-wrap items-center gap-x-1.5 gap-y-1"
           >
-            <label
-              class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
-            >
-              Code
-            </label>
             <span
-              class="ml-auto flex shrink-0 items-center gap-1"
-            />
+              class="flex min-w-0 items-center gap-1.5"
+            >
+              <label
+                class="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase"
+              >
+                Code
+              </label>
+            </span>
           </div>
           <div
             class="transition-[height] duration-short ease-standard"
@@ -473,14 +474,14 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
                 </span>
               </button>
               <button
-                aria-pressed="true"
-                class="touch-target rounded-sm p-1 hover:bg-hover text-brand-ink"
-                title="Show the literal accessor text"
+                aria-pressed="false"
+                class="touch-target inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold hover:bg-hover text-ink-3"
+                title="Show the code those pills hide"
                 type="button"
               >
                 <svg
                   aria-hidden="true"
-                  class="lucide lucide-braces size-3.5"
+                  class="lucide lucide-code-xml size-3.5"
                   fill="none"
                   height="24"
                   stroke="currentColor"
@@ -492,17 +493,16 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
                   xmlns="http://www.w3.org/2000/svg"
                 >
                   <path
-                    d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"
+                    d="m18 16 4-4-4-4"
                   />
                   <path
-                    d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"
+                    d="m6 8-4 4 4 4"
+                  />
+                  <path
+                    d="m14.5 4-5 16"
                   />
                 </svg>
-                <span
-                  class="sr-only"
-                >
-                  Reference chips
-                </span>
+                As code
               </button>
             </span>
           </div>

@@ -259,9 +259,9 @@ export function CodeRunSection({
   return (
     <section ref={strip} className="flex flex-col gap-2">
       <hr className="border-line" />
-      {/* The `▶ Run code` trigger itself moved to the Code card's own header
-       *  (`CodePane`, top-right) — this section is the results, not the
-       *  button, so the one line worth keeping here is when the last run
+      {/* The `▶ Run code` trigger itself moved to the Code card's title bar
+       *  (`CodeRunButton` in `ParamPanel`) — this section is the results, not
+       *  the button, so the one line worth keeping here is when the last run
        *  finished. */}
       {result && !running && (
         <p className="text-sm text-ink-3">Finished in {result.duration_ms} ms</p>

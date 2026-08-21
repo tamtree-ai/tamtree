@@ -163,7 +163,7 @@ describe('codeCompletion — all three bindings (B3)', () => {
     );
     // A reader who cannot see which is which reaches for a variable where they
     // meant a field, and gets a value that was correct on the *last* run.
-    expect(sections).toEqual(['Incoming items', 'This step', 'Flow', 'Flow']);
+    expect(sections).toEqual(['Incoming items', 'Inputs', 'Flow', 'Flow']);
   });
 
   it('still declines in decorator position, with two more groups behind it', () => {

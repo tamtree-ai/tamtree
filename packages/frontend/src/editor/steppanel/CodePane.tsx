@@ -23,8 +23,8 @@
  * never reverts a canvas change.
  */
 
-import { Braces, Maximize2, Play, WrapText } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { Code2, Maximize2, Play, WrapText } from 'lucide-react';
+import { forwardRef, useCallback, useMemo, useRef, useState } from 'react';
 
 import {
   Button,
@@ -48,8 +48,9 @@ import { CODE_DEFAULT_PX, clampCodeHeight, codeHeightFromDrag } from './code-lay
 import { chipContextFromCatalog, computeUses, type ReferenceChip } from './reference-chips';
 import { UsesLine } from './UsesLine';
 
-/** Named values on this step, as chips under the editor — the function-signature
- *  form. Insert is how you add one; this row is only what already exists. */
+/** Named values this code reads as `inputs["name"]`, as chips under the editor.
+ *  Click-to-insert handles only — the binding itself is edited in the Inputs
+ *  rows below, so this row does not restate the expression. */
 export function CodeArgs({
   data,
   onInsert,
@@ -57,20 +58,15 @@ export function CodeArgs({
   data: CodeDataSources;
   onInsert?: (text: string) => void;
 }) {
-  const args = data.args ?? data.inputs.map((name) => ({ name, sample: '' }));
-  if (args.length === 0) return null;
+  const names = data.args?.map((row) => row.name) ?? data.inputs;
+  if (names.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-0.5 pt-2 text-xs text-ink-3">
-      <span className="text-[10.5px] font-bold tracking-[.04em] uppercase">This step</span>
-      {args.map(({ name, sample }) => (
-        <span key={name} className="inline-flex min-w-0 items-center gap-1">
-          <AccessorChip code={inputAccessor(name)} onInsert={onInsert} />
-          {sample ? (
-            <span className="max-w-[10rem] truncate font-mono text-[11.5px]" title={sample}>
-              = {sample}
-            </span>
-          ) : null}
-        </span>
+    <div
+      className="flex flex-wrap items-center gap-1.5 px-0.5 pt-2 text-xs text-ink-3"
+      aria-label="Inputs this code can read"
+    >
+      {names.map((name) => (
+        <AccessorChip key={name} code={inputAccessor(name)} onInsert={onInsert} />
       ))}
     </div>
   );
@@ -124,21 +120,10 @@ export interface CodePaneProps {
   language: CodeLanguage;
   value: string;
   onChange: (value: string) => void;
-  /** `Cmd/Ctrl-Enter`, and the header's own `▶ Run` button — the same
-   *  sandbox probe (`CodeRunSection`'s old primary button, moved up here so
-   *  it sits with the card's other actions rather than below every settings
-   *  card). Omitted, no `▶ Run` button renders in the header at all. */
+  /** `Cmd/Ctrl-Enter` inside the editor. The visible `▶ Run code` trigger
+   *  lives on the Code card's title bar (`CodeRunButton` in `ParamPanel`),
+   *  not in this pane's field row. */
   onRun?: () => void;
-  /** Button state while `onRun`'s call is in flight — "Running…", disabled. */
-  running?: boolean;
-  /** Disables the header's `▶ Run` button (an unsaved flow has no run to
-   *  fire). Distinct from `readOnly`, which disables editing the code
-   *  itself. */
-  runDisabled?: boolean;
-  /** So a Fix-with-AI apply can move focus to the run button (CP-C4 decision
-   *  3) — this button, now that it lives here rather than in
-   *  `CodeRunSection`. */
-  runButtonRef?: React.Ref<HTMLButtonElement>;
   readOnly?: boolean;
   placeholder?: string;
   /** The last run of *this code*, in a few words. Rendered at the right of the
@@ -176,13 +161,13 @@ export interface CodePaneProps {
    *  `inspector-layout.ts`) when framing a selected step. */
   onInsertDockOpenChange?: (open: boolean) => void;
   /** The field's own label/required mark and its "Generate with AI" action —
-   *  design spec §B2's Code card header (`CODE` label, the language select,
-   *  `✦ Generate`, `{ } Insert data`, all one row). Rendered here, not by the
+   *  design spec §B2's Code field row (`CODE` label, the language select
+   *  beside it, `{ } Insert data`, `✦ Generate`). Rendered here, not by the
    *  caller, because the picker's insert has to reach this pane's own editor
-   *  ref, and because the header is one row: a language control drawn by the
-   *  caller as an ordinary field (its own label, full width, below the
-   *  editor) is a second row wearing the first row's clothes, not the same
-   *  control moved. */
+   *  ref, and because the language control drawn by the caller as an ordinary
+   *  field (its own label, full width, below the editor) is a second row
+   *  wearing the first row's clothes, not the same control moved. `▶ Run
+   *  code` is not in this row — it sits on the card title bar. */
   label?: string;
   required?: boolean;
   onGenerate?: () => void;
@@ -202,14 +187,60 @@ export function caretLabel(caret: CodeCaret): string {
   return `Ln ${caret.line}, Col ${caret.col}`;
 }
 
+/** Escape hatch off the default pills view. Pills stay on until you ask to
+ *  see the code; `{ }` is Insert data's glyph, so this uses `</>`. The word is
+ *  visible — a tablet has no hover title. */
+export function ChipsToggle({ on, onToggle }: { on: boolean; onToggle: () => void }) {
+  const showingCode = !on;
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={showingCode}
+      title={on ? 'Show the code those pills hide' : 'Show names as pills'}
+      className={cn(
+        'touch-target inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold hover:bg-hover',
+        showingCode ? 'text-brand-ink' : 'text-ink-3',
+      )}
+    >
+      <Code2 className="size-3.5" aria-hidden />
+      As code
+    </button>
+  );
+}
+
+/** The Code card title-bar `▶ Run code` trigger. Lives on `StepCard`'s
+ *  accessory, not in `CodePane`'s field row, so the primary action sits where
+ *  the eye lands on the card — top right — and the field row can keep
+ *  language + Insert + Generate on one line. */
+export const CodeRunButton = forwardRef<
+  HTMLButtonElement,
+  {
+    onRun: () => void;
+    running?: boolean;
+    disabled?: boolean;
+  }
+>(function CodeRunButton({ onRun, running, disabled }, ref) {
+  return (
+    <Button
+      ref={ref}
+      variant="run"
+      size="sm"
+      icon={<Play className="size-3" aria-hidden />}
+      onClick={onRun}
+      disabled={running || disabled}
+      title={disabled ? 'Save this workflow first' : 'Run this step’s code (Cmd/Ctrl-Enter)'}
+    >
+      {running ? 'Running…' : 'Run code'}
+    </Button>
+  );
+});
+
 export function CodePane({
   language,
   value,
   onChange,
   onRun,
-  running,
-  runDisabled,
-  runButtonRef,
   readOnly,
   placeholder,
   lastRun,
@@ -268,87 +299,72 @@ export function CodePane({
 
   return (
     <div className="flex flex-col gap-1.5">
-      {(label || onGenerate || catalog || onLanguageChange || onRun) && (
-        // `flex-wrap`: at the inspector's narrow end (360px) four controls —
-        // the label, the language toggle, Generate and Insert data — do not
-        // fit one row without clipping. The trailing `ml-auto` group (Generate
-        // + Insert data) is what wraps, staying right-aligned on its own line
-        // rather than the row simply running past the card's edge.
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-
-          {label && (
-            <Label>
-              {label}
-              {required && <span className="ml-0.5 text-danger-ink">*</span>}
-            </Label>
-          )}
-          {/* Design spec §B2: the language toggle sits in this same header
-           *  row, right after the label — not as its own full-width field
-           *  below the editor, which is where it rendered before this and
-           *  read as an unrelated setting rather than what the editor above
-           *  it is written in. */}
-          {onLanguageChange && (
-            <Select
-              value={language}
-              onValueChange={(next) => onLanguageChange(next === 'javascript' ? 'javascript' : 'python')}
-            >
-              <SelectTrigger
-                aria-label="Language"
-                className="h-auto w-auto shrink-0 gap-1 rounded-sm border-line-2 px-2 py-1 text-xs font-semibold"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="python">Python</SelectItem>
-                <SelectItem value="javascript">JavaScript</SelectItem>
-              </SelectContent>
-            </Select>
-          )}
-          <span className="ml-auto flex shrink-0 items-center gap-1">
-            {onGenerate && (
-              <button
-                type="button"
-                onClick={onGenerate}
-                className="touch-target flex items-center gap-1 rounded-sm px-1.5 py-[3px] text-sm font-semibold text-brand-ink hover:bg-brand-soft"
-              >
-                ✦ Generate with AI
-                <span className="rounded-sm bg-brand-soft px-1 text-xs font-bold tracking-wide uppercase">
-                  Beta
-                </span>
-              </button>
+      {(label || onGenerate || catalog || onLanguageChange) && (
+        // One left-to-right row: CODE * · language · Insert data · Generate.
+        // `▶ Run code` is not here — it is the card title's accessory, which
+        // is what frees this row to stay one line at the inspector's usual
+        // width. `flex-wrap` is only the 360px floor, and grouping label +
+        // language keeps Python from jumping to the far right when it wraps.
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          <span className="flex min-w-0 items-center gap-1.5">
+            {label && (
+              <Label>
+                {label}
+                {required && <span className="ml-0.5 text-danger-ink">*</span>}
+              </Label>
             )}
-            {catalog && (
-              <InsertPicker
-                flowId={flowId ?? ''}
-                catalog={catalog}
-                strategy={strategy}
-                onInsert={insert}
-                onIndirectInsert={onIndirectInsert}
-                onWantData={onWantData}
-                onReturnFocus={() => editor.current?.focus()}
-                // Design spec §A3: the Code step is one of the two dock
-                // callers. `overlayHost` gates whether that opt-in actually
-                // reaches a `dock` frame or degrades to `popover` — see
-                // `InsertPickerProps.overlayHost`'s own comment.
-                wantsDock
-                overlayHost={overlayHost}
-                onDockOpenChange={onInsertDockOpenChange}
-              />
-            )}
-            {onRun && (
-              <Button
-                ref={runButtonRef}
-                variant="run"
-                size="sm"
-                icon={<Play className="size-3" aria-hidden />}
-                onClick={onRun}
-                disabled={running || runDisabled}
-                title={runDisabled ? 'Save this workflow first' : 'Run this step’s code (Cmd/Ctrl-Enter)'}
+            {/* Design spec §B2: the language toggle sits next to the CODE
+             *  label — not as its own full-width field below the editor, and
+             *  not trailing on the right of this row. */}
+            {onLanguageChange && (
+              <Select
+                value={language}
+                onValueChange={(next) => onLanguageChange(next === 'javascript' ? 'javascript' : 'python')}
               >
-                {running ? 'Running…' : 'Run code'}
-              </Button>
+                <SelectTrigger
+                  aria-label="Language"
+                  className="h-auto w-auto shrink-0 gap-1 rounded-sm border-line-2 px-2 py-1 text-xs font-semibold"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="python">Python</SelectItem>
+                  <SelectItem value="javascript">JavaScript</SelectItem>
+                </SelectContent>
+              </Select>
             )}
           </span>
+          {catalog && (
+            <InsertPicker
+              flowId={flowId ?? ''}
+              catalog={catalog}
+              strategy={strategy}
+              onInsert={insert}
+              onIndirectInsert={onIndirectInsert}
+              onWantData={onWantData}
+              onReturnFocus={() => editor.current?.focus()}
+              // Design spec §A3: the Code step is one of the two dock
+              // callers. `overlayHost` gates whether that opt-in actually
+              // reaches a `dock` frame or degrades to `popover` — see
+              // `InsertPickerProps.overlayHost`'s own comment.
+              wantsDock
+              overlayHost={overlayHost}
+              onDockOpenChange={onInsertDockOpenChange}
+            />
+          )}
+          {onGenerate && (
+            <button
+              type="button"
+              onClick={onGenerate}
+              aria-label="Generate with AI"
+              className="touch-target flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-xs font-semibold text-brand-ink hover:bg-brand-soft"
+            >
+              ✦ Generate
+              <span className="rounded-sm bg-brand-soft px-1 text-xs font-bold tracking-wide uppercase">
+                Beta
+              </span>
+            </button>
+          )}
         </div>
       )}
       <div style={{ height }} className={cn(!resizing && 'transition-[height] duration-short ease-standard')}>
@@ -432,19 +448,7 @@ export function CodePane({
             <WrapText className="size-3.5" aria-hidden />
             <span className="sr-only">Soft wrap</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setChips((current) => !current)}
-            aria-pressed={chips}
-            title={chips ? 'Show the literal accessor text' : 'Show reference chips'}
-            className={cn(
-              'touch-target rounded-sm p-1 hover:bg-hover',
-              chips ? 'text-brand-ink' : 'text-ink-3',
-            )}
-          >
-            <Braces className="size-3.5" aria-hidden />
-            <span className="sr-only">Reference chips</span>
-          </button>
+          <ChipsToggle on={chips} onToggle={() => setChips((current) => !current)} />
           {onOpenWorkspace && (
             <button
               type="button"

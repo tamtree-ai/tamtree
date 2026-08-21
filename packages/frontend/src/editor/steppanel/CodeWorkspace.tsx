@@ -29,7 +29,7 @@
  *   surface still works rather than rendering inside a 360px dock.
  */
 
-import { Braces, MousePointerClick, Play, X } from 'lucide-react';
+import { MousePointerClick, Play, X } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -46,7 +46,7 @@ import { itemAccessor, subscriptKey } from './code-accessors';
 import type { CodeDataSources } from './code-data';
 import { ItemRecords } from '../../components/runs/runtree/ItemRecords';
 import { SPLIT_DEFAULT_PCT, clampSplit, splitFromDrag } from './code-layout';
-import { caretLabel, CodeArgs } from './CodePane';
+import { caretLabel, ChipsToggle, CodeArgs } from './CodePane';
 import { useStepInput } from './InputCard';
 import { chipContextFromCatalog, computeUses, type ReferenceChip } from './reference-chips';
 import { UsesLine } from './UsesLine';
@@ -314,19 +314,7 @@ export function CodeWorkspace({
             <span className="min-w-0 flex-1 truncate" data-testid="code-uses">
               <UsesLine steps={uses} onSelectStep={onSelectStep} />
             </span>
-            <button
-              type="button"
-              onClick={() => setChips((current) => !current)}
-              aria-pressed={chips}
-              title={chips ? 'Show the literal accessor text' : 'Show reference chips'}
-              className={cn(
-                'touch-target shrink-0 rounded-sm p-1 hover:bg-hover',
-                chips ? 'text-brand-ink' : 'text-ink-3',
-              )}
-            >
-              <Braces className="size-3.5" aria-hidden />
-              <span className="sr-only">Reference chips</span>
-            </button>
+            <ChipsToggle on={chips} onToggle={() => setChips((current) => !current)} />
             {catalog && (
               <InsertPicker
                 className="ml-auto"

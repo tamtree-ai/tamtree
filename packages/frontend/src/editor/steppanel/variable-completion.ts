@@ -99,7 +99,7 @@ function inDecoratorPosition(context: CompletionContext, atPos: number): boolean
  */
 const SECTIONS = {
   items: { name: 'Incoming items', rank: 1 },
-  inputs: { name: 'This step', rank: 2 },
+  inputs: { name: 'Inputs', rank: 2 },
   variables: { name: 'Flow', rank: 3 },
 } as const;
 
@@ -155,7 +155,7 @@ function inputOption(name: string): Completion {
   return {
     label: name,
     detail: 'input',
-    info: 'A named value on this step.',
+    info: 'A named value this code reads as inputs["name"].',
     type: 'property',
     section: SECTIONS.inputs,
     apply: applyPastAt(inputAccessor(name)),

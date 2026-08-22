@@ -79,7 +79,6 @@ import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
-import { CanvasToolbar } from './CanvasToolbar';
 import { DEFAULT_CANVAS_TOOL, gesturesFor, toolForKeyCode } from './canvas-tool';
 import type { CanvasTool } from './canvas-tool';
 import { CommandPalette, type Command } from './CommandPalette';
@@ -126,6 +125,16 @@ import { isEditableTarget, useEscapeChain } from './keyboard';
 import { lastRunTelemetry } from './last-run';
 import { runSummary } from './run-progress';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
+import {
+  frameMembership,
+  inheritMembership,
+  offsetOf,
+  reflowOffsets as computeReflowOffsets,
+  toDisplay,
+  toStored,
+  type Point as ReflowPoint,
+  type ReflowMembership,
+} from './subflow-reflow';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
   crewMemberGraph,
@@ -1048,16 +1057,25 @@ export function EditorSidePanel({
   // canvas — you closed the panel to *look at* the workflow around the step you
   // are configuring, and losing the selection would take the readthrough strip
   // and "Move into a loop" with it.
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  const lastSelectedId = useRef(selectedId);
-  useEffect(() => {
-    if (selectedId === lastSelectedId.current) return;
-    lastSelectedId.current = selectedId;
-    if (selectedId) setInspectorOpen(true);
-  }, [selectedId]);
-  // Re-clicking the step already selected changes nothing above, so the canvas
-  // says so directly. Without this, a closed panel could only be reopened from
-  // its own pill — and the lit tile, which is what people click, would be dead.
+  /* **Shut until something asks for it.** It used to mount open, which is why
+     removing the open-on-selection effect was not on its own enough to stop a
+     click opening the panel: the drawer was already open, so selecting a step
+     only swapped that step's params into a panel nobody had closed. Caught in a
+     browser — the jsdom tests passed because they render this component with a
+     step already selected and so never saw the mount-open state.
+
+     Mounting *with* a selection is the one exception, and it is not the case
+     above: the editor mounts with nothing selected, so arriving already on a
+     step means something put you there — a `?node=` deep link, a run's failure
+     banner — and landing on a step with its panel shut would hide the thing you
+     followed the link to read.
+
+     After mount, a step's panel is opened by exactly one thing: `reopenSignal`,
+     which the canvas bumps from `openNodePanel` — double-click, the tile's
+     pencil, ⌘K's "go to step", the failed-run banner. A counter rather than a
+     boolean because re-asking on the step already selected changes no other
+     prop, and that has to still work. */
+  const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(selected));
   const lastReopenSignal = useRef(reopenSignal);
   useEffect(() => {
     if (reopenSignal === lastReopenSignal.current) return;
@@ -1065,11 +1083,19 @@ export function EditorSidePanel({
     setInspectorOpen(true);
   }, [reopenSignal]);
 
+  /* A crew member and the config facet keep opening on selection, and the
+     asymmetry is the point: neither has a double-click or a pencil to ask with,
+     and this panel is the only place either one exists at all. A step has three
+     other ways in and a canvas you want to see past. */
+  useEffect(() => {
+    if (occupant === 'member' || occupant === 'config') setInspectorOpen(true);
+  }, [occupant]);
+
   // The canvas moves with the drawer, so it has to be told. Reported from an
   // effect rather than from the close handler because the panel also opens
-  // without anyone pressing anything — a selection, or a re-click on the step
-  // already selected — and a canvas that only moved for one of those two would
-  // be worse than one that never moved.
+  // without anyone pressing anything on it — ⌘K's "go to step" and the
+  // failed-run banner both arrive that way — and a canvas that only moved for a
+  // press on the panel's own chrome would be worse than one that never moved.
   useEffect(() => {
     onPanelOpenChange?.(stepPanel && inspectorOpen);
   }, [stepPanel, inspectorOpen, onPanelOpenChange]);
@@ -1611,6 +1637,40 @@ function FlowCanvasInner({
     [nodes, setNodes],
   );
 
+  /* Opening the panel is a *prop change the panel can notice*, and selecting a
+     step is not one when that step is already selected. So the open is carried
+     by a counter the panel watches, not by the selection. */
+  const [inspectorReopen, setInspectorReopen] = useState(0);
+
+  /* **The only way into a step's panel.** Select the step, then say so again in
+     case it was already selected and the panel had been closed. Both halves
+     matter, and having them in one place is what stops the canvas growing a
+     second panel-open path that behaves subtly differently.
+
+     Selecting a step no longer opens its panel by itself — a single click lights
+     the tile and nothing more, so the canvas can be picked over, box-selected
+     and rearranged without a drawer opening under every click. Everything that
+     *means* "configure this step" comes through here: the double-click (D6), the
+     tile's pencil, ⌘K's "go to step", and the failed run banner landing on the
+     step that failed.
+
+     It sits this high — above `jumpToNode` and the focus effect rather than down
+     with the other tile callbacks — precisely because those two are callers. A
+     `useCallback` deps array is read at render time, so a panel opener declared
+     below them could not be one. */
+  const openNodePanel = useCallback(
+    (nodeId: string) => {
+      /* A projected child step still drills into the child editor — its own
+         panel arrives with the multi-document work. Guarded here rather than at
+         each caller so a fourth way into the panel cannot forget it and select
+         an id the parent's node array does not contain. */
+      if (parseSubflowNodeId(nodeId)) return;
+      selectNodeById(nodeId);
+      setInspectorReopen((n) => n + 1);
+    },
+    [selectNodeById],
+  );
+
   /* E6's `selection` escape layer: deselect, which closes the inspector with
      it. Both halves are cleared here rather than left to `onSelectionChange`,
      because a member node's selection never reaches React Flow at all
@@ -1902,8 +1962,11 @@ function FlowCanvasInner({
     if (!focusNodeId || focused.current === focusNodeId) return;
     if (!nodes.some((node) => node.id === focusNodeId)) return; // graph still loading
     focused.current = focusNodeId;
-    selectNodeById(focusNodeId);
-  }, [focusNodeId, nodes, selectNodeById]);
+    /* Opened, not merely selected: the banner sends you here to see why the step
+       failed, and its params are the answer. Explicit now that a selection on
+       its own leaves the panel as it found it. */
+    openNodePanel(focusNodeId);
+  }, [focusNodeId, nodes, openNodePanel]);
 
   /* T4.4: the composer/inspector dock, remembered per user. Open on a first
      visit so the composer is discoverable, then it obeys you. Declared here
@@ -2986,6 +3049,12 @@ function FlowCanvasInner({
         (anchor.data.manifest?.outputs ?? []).some((port) => port.name === 'main') &&
         manifest.inputs.some((port) => port.name === 'main');
       const instance = newNodeInstance(manifest, position, new Set(nodes.map((node) => node.id)));
+      /* Laid out beside the anchor in *stored* space, so it has to be pushed
+         aside by whatever pushes the anchor aside — otherwise a `+` pressed
+         while a frame is open puts the new step beside where the anchor is
+         kept rather than beside where it is seen, which on a wide frame means
+         inside the frame. */
+      inheritMembership(frameMembers.current, anchor.id, instance.id);
       setNodes((current) => [
         ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
         {
@@ -3090,7 +3159,11 @@ function FlowCanvasInner({
      open are one behaviour with three doors. */
   const jumpToNode = useCallback(
     (nodeId: string) => {
-      selectNodeById(nodeId);
+      /* `openNodePanel`, not a bare select: "go to step" is a request to work on
+         that step, and the framing below is written on the assumption that the
+         panel opens (`lastMove.current.open`). A plain selection used to open it
+         as a side effect; now nothing does but this call. */
+      openNodePanel(nodeId);
       /* Claim the panel's own framing for this selection before it can happen —
          two pans for one command is one too many — but capture the viewport it
          would have captured, so closing the panel still returns to the canvas
@@ -3101,7 +3174,7 @@ function FlowCanvasInner({
       lastMove.current = { id: nodeId, open: true };
       void fitView({ nodes: [{ id: nodeId }], ...FOCUS_VIEW_OPTIONS });
     },
-    [selectNodeById, fitView, getViewport],
+    [openNodePanel, fitView, getViewport],
   );
 
   /* E3 — Follow run.
@@ -3384,6 +3457,18 @@ function FlowCanvasInner({
   );
 
 
+  /* The expand-time reflow's two halves (`subflow-reflow.ts`), both refs for the
+     same reason `frameOrigins` is one: they are inputs to a derivation, never
+     something the UI reads directly, and making either state would re-render the
+     canvas on the very render that filled it in.
+
+     `frameMembers` is which nodes each open frame pushes aside, pinned when the
+     frame expands. `reflowOffsets` is the shift that falls out of it, republished
+     every render so the change handler below can invert it without taking the
+     offsets as a dependency — it must not be rebuilt on every frame of a drag. */
+  const frameMembers = useRef(new Map<string, ReflowMembership>());
+  const reflowOffsets = useRef<ReadonlyMap<string, ReflowPoint>>(new Map());
+
   /* Divert React Flow node changes: real-node changes flow to `useNodesState`,
      while a synthetic member node's measured dimensions are captured into the
      side map (member-dims.ts) and every other synthetic change is dropped (the
@@ -3395,7 +3480,7 @@ function FlowCanvasInner({
       const {
         realChanges,
         memberDims: measured,
-        memberSelection,
+        projectedSelection,
         subflowChanges,
       } = partitionCanvasChanges(changes);
       /* A child's steps are edited in place now, so their changes land in that
@@ -3463,20 +3548,59 @@ function FlowCanvasInner({
       if (Object.keys(measured).length > 0) {
         setMemberDims((prev) => mergeMemberDims(prev, measured));
       }
-      /* Owning member selection here is what lets a member node be selected at
-         all: its `selected` flag is stamped from `selectedId` below, so if this
-         change were dropped the flag could never turn true and
-         `onSelectionChange` — which reads that flag back — could never fire. */
-      if (memberSelection) {
-        setSelectedId((current) =>
-          memberSelection.selected
-            ? memberSelection.id
-            : current === memberSelection.id
-              ? null
-              : current,
+      /* Owning projected selection here is what lets a member or a child's step
+         be selected at all: their `selected` flags are stamped from `selectedId`
+         / `selectedIds` below, so if these changes were dropped the flags could
+         never turn true and `onSelectionChange` — which reads them back — could
+         never fire.
+
+         **Folded over the current selection, not assigned from the last change.**
+         React Flow reports a plain click as a batch — `select:false` on what was
+         selected, `select:true` on what now is — and a fold is the only shape
+         that honours both halves. Assigning from the last change alone kept the
+         deselected node in `selectedIds`, which stamped it selected again on the
+         next render: inside a frame, clicking through a child's steps piled them
+         up instead of moving between them, and clicking the empty pane let go of
+         nothing. */
+      if (projectedSelection.length > 0) {
+        setSelectedIds((current) => {
+          const next = current.filter(
+            (id) => !projectedSelection.some((change) => change.id === id),
+          );
+          for (const change of projectedSelection) if (change.selected) next.push(change.id);
+          /* Same array when nothing moved, so a re-click on the step already
+             selected does not re-render the whole canvas. */
+          return next.length === current.length && next.every((id, i) => id === current[i])
+            ? current
+            : next;
+        });
+        setSelectedId((current) => {
+          let next = current;
+          for (const change of projectedSelection) {
+            if (change.selected) next = change.id;
+            else if (next === change.id) next = null;
+          }
+          return next;
+        });
+      }
+      /* Undo the reflow before anything is stored. React Flow reports the
+         position it drew — stored + offset — and writing that back would move
+         the node for real, invisibly, only showing up as a jump once the frame
+         collapsed. The exact inverse of what `displayNodes` applied, which is
+         why both live in `subflow-reflow.ts` side by side. */
+      if (realChanges.length > 0) {
+        const offsets = reflowOffsets.current;
+        onNodesChange(
+          offsets.size === 0
+            ? realChanges
+            : realChanges.map((change) => {
+                if (change.type !== 'position' || !change.position) return change;
+                const offset = offsetOf(offsets, change.id);
+                if (offset.x === 0 && offset.y === 0) return change;
+                return { ...change, position: toStored(change.position, offset) };
+              }),
         );
       }
-      if (realChanges.length > 0) onNodesChange(realChanges);
     },
     [onNodesChange],
   );
@@ -3754,6 +3878,39 @@ function FlowCanvasInner({
   }, [expandedChildren, childFlows, childDraft, docRegistry, manifests, ancestors]);
 
   /**
+   * The display-only shift each of the parent's nodes carries so that an open
+   * frame has room to be open (`subflow-reflow.ts`).
+   *
+   * Membership is captured here, set-if-absent, exactly as `subflowGraph`
+   * captures each frame's origin and for the same reason — this is the render on
+   * which the frame first exists, so `nodes` still holds the layout as it was
+   * before anything made way. Entries for frames that have closed are pruned in
+   * the same pass, which is what makes re-expanding measure afresh.
+   *
+   * Depends on `nodes`, so it re-runs on every frame of a drag. That is the
+   * point: the *amount* is read off the frame's live size, so adding a step
+   * inside a child widens the frame and its neighbours move in the same frame.
+   * Only the membership is frozen.
+   */
+  const nodeOffsets = useMemo(() => {
+    const members = frameMembers.current;
+    for (const stepId of members.keys()) {
+      if (subflowGraph.frames.get(stepId)?.kind !== 'expanded') members.delete(stepId);
+    }
+    const extents = new Map<string, { width: number; height: number }>();
+    for (const [stepId, frame] of subflowGraph.frames) {
+      if (frame.kind !== 'expanded') continue;
+      extents.set(stepId, { width: frame.width, height: frame.height });
+      if (!members.has(stepId)) members.set(stepId, frameMembership(stepId, nodes));
+    }
+    const offsets = computeReflowOffsets(extents, members);
+    /* Republished for `handleNodesChange`, which inverts it and cannot depend on
+       it — see the ref's own comment. */
+    reflowOffsets.current = offsets;
+    return offsets;
+  }, [subflowGraph, nodes]);
+
+  /**
    * The open frame a flow-coordinate point falls inside, or null for the
    * parent's own ground.
    *
@@ -3768,18 +3925,23 @@ function FlowCanvasInner({
         if (frame.kind !== 'expanded') continue;
         const node = nodes.find((candidate) => candidate.id === stepId);
         if (!node) continue;
+        /* Where the frame is *drawn*, which is where the pointer was: a frame
+           to the right of another open frame is itself reflowed, and hit-testing
+           its stored position would put its box a few hundred pixels left of the
+           thing the user aimed at. */
+        const origin = toDisplay(node.position, offsetOf(nodeOffsets, stepId));
         if (
-          point.x >= node.position.x &&
-          point.x <= node.position.x + frame.width &&
-          point.y >= node.position.y &&
-          point.y <= node.position.y + frame.height
+          point.x >= origin.x &&
+          point.x <= origin.x + frame.width &&
+          point.y >= origin.y &&
+          point.y <= origin.y + frame.height
         ) {
           return stepId;
         }
       }
       return null;
     },
-    [subflowGraph, nodes],
+    [subflowGraph, nodes, nodeOffsets],
   );
 
   /** Add a step to the child `stepId`'s frame, at a point in flow coordinates,
@@ -3795,9 +3957,13 @@ function FlowCanvasInner({
       const node = nodes.find((candidate) => candidate.id === stepId);
       if (!held || !node) return;
       /* Flow coordinates → the frame's own space → the child's stored space.
-         Two subtractions rather than one because the frame's position is the
-         parent's business and the origin is the child's. */
-      const relative = { x: point.x - node.position.x, y: point.y - node.position.y };
+         Three subtractions rather than one: the reflow's offset and the frame's
+         position are both the parent's business, the origin is the child's.
+         `point` is where the frame is *drawn*, because both callers work from
+         what is on screen — a pointer for the drop, a projected node's own box
+         for the `+`. */
+      const frameOrigin = toDisplay(node.position, offsetOf(nodeOffsets, stepId));
+      const relative = { x: point.x - frameOrigin.x, y: point.y - frameOrigin.y };
       const position = childPositionFor(relative, held.origin);
       editChildDoc(stepId, (child) => {
         const { definition, instance } = addStepToChild(child, manifest, position);
@@ -3818,7 +3984,7 @@ function FlowCanvasInner({
         });
       });
     },
-    [nodes, manifests, editChildDoc],
+    [nodes, nodeOffsets, manifests, editChildDoc],
   );
 
   /* The three ways a step is added. All three now have to answer *which
@@ -3873,10 +4039,18 @@ function FlowCanvasInner({
           addStepInFrame(
             projected.stepId,
             manifest,
-            {
-              x: frameNode.position.x + node.position.x + NODE_SLOT_W,
-              y: frameNode.position.y + node.position.y,
-            },
+            /* The frame where it is drawn, plus the child step's frame-relative
+               box — `addStepInFrame` takes a point on screen and undoes both. */
+            (() => {
+              const origin = toDisplay(
+                frameNode.position,
+                offsetOf(nodeOffsets, projected.stepId),
+              );
+              return {
+                x: origin.x + node.position.x + NODE_SLOT_W,
+                y: origin.y + node.position.y,
+              };
+            })(),
             projected.childNodeId,
           );
         }
@@ -3887,7 +4061,7 @@ function FlowCanvasInner({
       if (anchor) appendAfter(anchor, manifest);
       setAddAfterId(null);
     },
-    [appendAfter, composerBusy, nodes],
+    [appendAfter, composerBusy, nodes, nodeOffsets, subflowGraph, addStepInFrame],
   );
 
   const onDrop = useCallback(
@@ -3981,7 +4155,11 @@ function FlowCanvasInner({
     const box = el.getBoundingClientRect();
     void setViewport(
       getViewportForBounds(
-        { x: step.position.x, y: step.position.y, width: frame.width, height: frame.height },
+        /* The frame's drawn box. On the render this effect runs, `nodeOffsets`
+           has already captured the step's own offset — a second open frame to
+           its left shifts this one, and fitting the stored box would leave the
+           viewport short by that much. */
+        { ...toDisplay(step.position, offsetOf(nodeOffsets, stepId)), width: frame.width, height: frame.height },
         box.width,
         box.height,
         minZoom,
@@ -3990,7 +4168,7 @@ function FlowCanvasInner({
       ),
       { duration: 200 },
     );
-  }, [subflowGraph, nodes, setViewport, minZoom]);
+  }, [subflowGraph, nodes, nodeOffsets, setViewport, minZoom]);
 
   /* Task 2.2: the crew-member projection, derived from the live crew-lead node
      (empty for pipelines / lead-less crews). These synthetic nodes are merged
@@ -4006,7 +4184,18 @@ function FlowCanvasInner({
        attached to the node and not to the tile. Real nodes stay first in the
        array, which is also React Flow's parent-before-child requirement for
        the projected children appended after them. */
-    const withFrames = nodes.map((node): DisplayNode => {
+    const withFrames = nodes.map((rawNode): DisplayNode => {
+            /* The reflow, and the only place it is applied to a parent's node:
+               everything downstream — the frame swap, the proposal marks, the
+               projected children that hang off `parentId` — reads the shifted
+               position from here. Children need no shift of their own; their
+               positions are relative to the frame they sit in, so they travel
+               with it (`projectSubflow`). */
+            const offset = offsetOf(nodeOffsets, rawNode.id);
+            const node: CanvasNode =
+              offset.x === 0 && offset.y === 0
+                ? rawNode
+                : { ...rawNode, position: toDisplay(rawNode.position, offset) };
             const expandable =
               isChildFlowStep(node.data.instance.type) &&
               Boolean(childFlowId(node.data.instance.type, node.data.instance.params));
@@ -4129,6 +4318,7 @@ function FlowCanvasInner({
     ];
   }, [
     nodes,
+    nodeOffsets,
     memberGraph,
     selectedId,
     selectedIds,
@@ -4254,10 +4444,6 @@ function FlowCanvasInner({
     selectedMember: Boolean(selectedMember),
     selectedNode: Boolean(selected),
   });
-  /* Clicking a step that is already selected changes no prop the panel could
-     notice, and that click has to be able to bring a closed panel back. */
-  const [inspectorReopen, setInspectorReopen] = useState(0);
-
   /* Commit an edit to the selected member back onto its lead Agent node's
      `params.members` (the single source of truth). Text edits pass
      `commit:false` and record one history entry on blur; discrete edits (model
@@ -4655,6 +4841,9 @@ function FlowCanvasInner({
         settings: { ...source.data.instance.settings },
         credentials: { ...source.data.instance.credentials },
       };
+      /* The copy sits beside the original in stored space, so it moves with the
+         original when a frame is open. Same reason as `appendAfter`. */
+      inheritMembership(frameMembers.current, source.id, instance.id);
       return [
         ...current.map((node) => (node.selected ? { ...node, selected: false } : node)),
         {
@@ -4692,12 +4881,12 @@ function FlowCanvasInner({
      break the `$node("…")` literal — `nodeIdProblem` holds that rule, and the
      panel shows the same sentence it returns.
 
-     Two callers, one body. The panel renames *the selection* and always has;
-     the tile's inline rename (edit mode) names the step it is drawn on, because
-     a click on a name and the selection settling are two different renders and
-     a rename that reads `selectedId` would refactor whichever step won the
-     race. `renameNodeById` is the shared one so there stays a single rename
-     path and a single undo granularity. */
+     Takes an explicit id rather than reading `selectedId`. It had two callers
+     — the panel, which renames the selection, and the tile's inline rename,
+     which named the step it was drawn on — and only the panel is left now that
+     edit mode has gone. The signature stays as it is because it is the honest
+     one: a rename names a step, and a body that reads the selection instead
+     would refactor whichever step won a race the caller cannot see. */
   const renameNodeById = useCallback(
     (fromId: string, nextId: string) => {
       if (!fromId || composerBusy) return;
@@ -4760,24 +4949,6 @@ function FlowCanvasInner({
     [selectedId, renameNodeById],
   );
 
-  /* The one way into a step's panel: select it, then say so again in case it
-     was already selected and the panel had been closed. Both halves matter, and
-     having them in one place is what stops the canvas growing a second
-     panel-open path that behaves subtly differently. Three callers — the
-     double-click (D6), the tile's pencil, and edit mode's single click. */
-  const openNodePanel = useCallback(
-    (nodeId: string) => {
-      /* A projected child step still drills into the child editor — its own
-         panel arrives with the multi-document work. Guarded here rather than at
-         each caller so a fourth way into the panel cannot forget it and select
-         an id the parent's node array does not contain. */
-      if (parseSubflowNodeId(nodeId)) return;
-      selectNodeById(nodeId);
-      setInspectorReopen((n) => n + 1);
-    },
-    [selectNodeById],
-  );
-
   /* What a *tile* can start, by context rather than through node data
      (`canvas-actions.tsx` explains why). It sits here, below the callbacks it
      hands out, rather than up with the other memos: every one of them has to
@@ -4785,17 +4956,9 @@ function FlowCanvasInner({
   const canvasActions = useMemo(
     () => ({
       onAddAfter: composerBusy ? undefined : (nodeId: string) => setAddAfterId(nodeId),
-      tool,
       onEditNode: openNodePanel,
-      /* Soft freeze (§20.3): a rename is a refactor of the definition, so it is
-         frozen mid-turn exactly like a drag or a delete. Dropping the callback
-         is also what makes the tile render its name as plain text again, so the
-         freeze is visible rather than silent. */
-      onRenameNode: composerBusy ? undefined : renameNodeById,
-      renameProblem: (nodeId: string, nextId: string) =>
-        nodeIdProblem(nextId.trim(), new Set(nodes.map((node) => node.id)), nodeId),
     }),
-    [composerBusy, tool, openNodePanel, renameNodeById, nodes],
+    [composerBusy, openNodePanel],
   );
 
   /* Manifest credential slots bind like params, but into the §17.10
@@ -4986,6 +5149,9 @@ function FlowCanvasInner({
       { x: head.position.x, y: head.position.y },
       new Set(nodes.map((node) => node.id)),
     );
+    /* The loop stands exactly where the chain's head stood, so it takes the
+       head's place in any open frame's reflow too. */
+    inheritMembership(frameMembers.current, head.id, loop.id);
     const next = replaceChainWithLoop(nodes, edges, extraction.chain, loop, loopManifest);
     setNodes(next.nodes);
     setEdges(next.edges);
@@ -5529,16 +5695,6 @@ function FlowCanvasInner({
             </>
           )}
         </div>
-        {/* Directly under the pill, on the same left gutter. Two clusters, not
-            one: undo/redo/add are *actions* and the modes are a *posture*, and
-            a mode button sitting an inch from Undo is how a mis-click costs an
-            edit. Focus mode shifts the pill to the bottom-left, so this follows
-            it and stacks upward from there. */}
-        <CanvasToolbar
-          tool={tool}
-          onToolChange={setTool}
-          className={focusMode ? 'bottom-16 left-3' : 'left-3 top-16'}
-        />
         {/* The same action at the pointer. One item, because one action is all
             the canvas has — a menu that only ever shows what it can do beats a
             list of greyed-out verbs. */}
@@ -5680,20 +5836,32 @@ function FlowCanvasInner({
           onNodeContextMenu={(event, node) => openMenu(event, node.id)}
           onSelectionContextMenu={(event) => openMenu(event)}
           onPaneContextMenu={(event) => openMenu(event as ReactMouseEvent)}
-          onPaneClick={() => setMenuAt(null)}
-          onNodeClick={() => {
+          /* Clicking bare canvas lets go of everything, which is what every
+             other canvas does and what a click on nothing means. Said outright
+             rather than left to React Flow's own pane deselect, because that
+             one reaches only the nodes it holds state for — a projected child
+             step is re-made from `selectedIds` every render, so it is only
+             released if this releases it. `clearSelection` is the same helper
+             Escape's `selection` layer uses (E6); the panel stays as it is,
+             since closing it is a separate gesture (T1.1). */
+          onPaneClick={() => {
             setMenuAt(null);
-            /* T2.10 used to send a click inside a frame straight to the child
-               editor, because the preview was read-only and a click had nothing
-               else it could mean. Under D1 it does: a child's steps are
-               selected and configured here. Drilling in survives as the frame
-               header's own link, which is now the deliberate way out rather
-               than the only way to edit. */
-            // T1.1: clicking the lit tile is the way back into a panel you
-            // closed. Re-clicking the same step changes no other prop, so the
-            // click itself is the signal.
-            setInspectorReopen((n) => n + 1);
+            clearSelection();
           }}
+          /* A click selects, and that is all it does. It used to also (re)open
+             the step panel, which made every pass over the canvas — picking a
+             step out to read it, starting a marquee, ⌘-clicking a second tile —
+             throw a drawer open over the workflow being looked at. Opening is
+             now only what asks for it: double-click, the tile's pencil, edit
+             mode, ⌘K, the run banner. All of them go through `openNodePanel`.
+
+             T2.10 used to send a click inside a frame straight to the child
+             editor, because the preview was read-only and a click had nothing
+             else it could mean. Under D1 it does: a child's steps are selected
+             and configured here. Drilling in survives as the frame header's own
+             link, which is now the deliberate way out rather than the only way
+             to edit. */
+          onNodeClick={() => setMenuAt(null)}
           isValidConnection={isValidConnection}
           /* Soft freeze (§20.3): a drag mid-turn is silently thrown away —
              the composed definition carries the worker's own layout and is
@@ -5803,6 +5971,8 @@ function FlowCanvasInner({
                at, and being CSS it re-resolves on a resize without this
                component hearing about it. */
             rightInset={panelOpen ? 'var(--inspector-w)' : `${FLOAT_INSET_PX}px`}
+            tool={tool}
+            onToolChange={setTool}
           />
         </ReactFlow>
         </CanvasActionsProvider>

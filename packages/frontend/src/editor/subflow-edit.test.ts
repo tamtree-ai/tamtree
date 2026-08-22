@@ -7,7 +7,7 @@ import {
   deleteEdgesInChild,
   reconnectInChild,
 } from './subflow-edit';
-import { FRAME_HEADER, FRAME_PADDING } from './subflow-projection';
+import { FRAME_HEADER, FRAME_INSET_X } from './subflow-projection';
 import { DEFAULT_NODE_SETTINGS, type FlowDefinition } from './types';
 
 function instance(id: string, x: number, y: number) {
@@ -35,7 +35,7 @@ function child(): FlowDefinition {
 const ORIGIN = { x: 100, y: 100 };
 /** Where a child node at `(x, y)` sits inside the frame. */
 const relative = (x: number, y: number) => ({
-  x: x - ORIGIN.x + FRAME_PADDING,
+  x: x - ORIGIN.x + FRAME_INSET_X,
   y: y - ORIGIN.y + FRAME_HEADER,
 });
 
@@ -65,7 +65,7 @@ describe('applyChildChanges', () => {
       ORIGIN,
     );
     expect(moved.nodes.find((n) => n.id === 'fetch')!.position).toEqual([
-      ORIGIN.x - FRAME_PADDING,
+      ORIGIN.x - FRAME_INSET_X,
       ORIGIN.y - FRAME_HEADER,
     ]);
   });

@@ -683,7 +683,7 @@ describe('EditorSidePanel', () => {
     });
   });
 
-  it('re-clicking the step already selected reopens the panel (the lit tile)', () => {
+  it('asking for the panel again on the step already selected reopens it', () => {
     stubChatApi();
     const node = agentNode();
     const { rerender } = renderPanel({
@@ -695,8 +695,9 @@ describe('EditorSidePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
     expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
 
-    // Clicking the same tile changes no other prop — the canvas bumps this
-    // counter, and without it the lit tile would be a dead control.
+    // Double-clicking (or the pencil, or ⌘K) on the step already selected
+    // changes no other prop — the canvas bumps this counter, and without it
+    // those controls would be dead on the step you are already on.
     rerender(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter>
@@ -719,6 +720,48 @@ describe('EditorSidePanel', () => {
     );
 
     expect(screen.getByTestId('inspector-panel')).toHaveAttribute('data-open', 'true');
+  });
+
+  it('a new selection on its own leaves a closed panel closed', () => {
+    /* The defect this fixes: the panel opened on *any* selection change, so a
+       single click anywhere on the canvas — picking a step out to read it,
+       ⌘-clicking a second tile, starting a marquee — threw the drawer back over
+       the workflow the user had just closed it to see. Only `reopenSignal`
+       opens the panel now, and a selection does not bump it. */
+    stubChatApi();
+    const node = agentNode();
+    const { rerender } = renderPanel({
+      showCrewChat: false,
+      selected: node,
+      selectedId: 'agent_1',
+      reopenSignal: 0,
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close the step panel' }));
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
+
+    const other: CanvasNode = { ...node, id: 'agent_2', data: { ...node.data } };
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={false}
+              flowId="flow-1"
+              selected={other}
+              selectedId="agent_2"
+              reopenSignal={0}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId('inspector-panel')).not.toHaveAttribute('data-open');
   });
 
   it('holds param edits while a composer turn is in flight', () => {
@@ -2139,7 +2182,7 @@ describe('canvas furniture and pan conventions', () => {
     expect(screen.getByTestId('canvas-tool-hand')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('switches modes on V/E/H, and swaps the left button between pan and marquee', async () => {
+  it('switches modes on V/H, and swaps the left button between pan and marquee', async () => {
     const { container } = renderCanvas();
     await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
 
@@ -2149,13 +2192,16 @@ describe('canvas furniture and pan conventions', () => {
     expect(pane(container).classList.contains('draggable')).toBe(false);
     expect(screen.getByTestId('canvas-tool-select')).toHaveAttribute('aria-pressed', 'true');
 
-    fireEvent.keyDown(document, { code: 'KeyE' });
-    await waitFor(() => expect(container.querySelector('[data-tool="edit"]')).not.toBeNull());
-    expect(pane(container).classList.contains('draggable')).toBe(true);
-
     fireEvent.keyDown(document, { code: 'KeyH' });
     await waitFor(() => expect(container.querySelector('[data-tool="hand"]')).not.toBeNull());
     expect(pane(container).classList.contains('draggable')).toBe(true);
+  });
+
+  it('leaves E alone — edit mode is gone and its key with it', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { code: 'KeyE' });
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
   });
 
   it('does not switch modes on a letter typed into a field', async () => {
@@ -3098,7 +3144,12 @@ describe('double-click opens the panel (D6)', () => {
     await waitFor(() => expect(within(panel(container)).getByText('greet')).toBeInTheDocument());
   });
 
-  it('renames a step in place in edit mode, refactoring the whole definition', async () => {
+  it('renames a step from the panel header, refactoring the whole definition', async () => {
+    /* The tile's inline rename went with edit mode (2026-08-22); the panel
+       header's is the one rename path now. It is still worth asserting from the
+       canvas rather than only against `StepPanelHeader`, because what matters
+       is that the commit reaches the definition as a *refactor* — a step's id
+       is its name, so every reference has to move with it. */
     const drafts: FlowDefinition[] = [];
     stubResizeObserver();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -3118,14 +3169,13 @@ describe('double-click opens the panel (D6)', () => {
     );
     await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
 
-    fireEvent.keyDown(document, { code: 'KeyE' });
-    fireEvent.click(within(tileFor(container, 'greet')).getByText('greet'));
-    const field = await screen.findByLabelText('Rename greet');
+    // Double-click opens the panel (D6) — a single click only selects.
+    fireEvent.doubleClick(within(tileFor(container, 'greet')).getByText('greet'));
+    fireEvent.click(await screen.findByRole('button', { name: /Rename this step/ }));
+    const field = await screen.findByLabelText('Step name');
     fireEvent.change(field, { target: { value: 'say_hello' } });
     fireEvent.keyDown(field, { key: 'Enter' });
 
-    // A step's id *is* its name, so the rename is a refactor and it lands
-    // through the same body the panel's rename box uses.
     await waitFor(() =>
       expect(drafts.at(-1)!.nodes.map((node) => node.id)).toContain('say_hello'),
     );

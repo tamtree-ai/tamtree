@@ -83,11 +83,10 @@ import { Pencil, Pin, StickyNote, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
-import { Input } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
-import { useCanvasActions, useCanvasTool } from './canvas-actions';
+import { useCanvasActions } from './canvas-actions';
 import { canvasTapProps, counterScaleStyle, useCanvasCounterScale } from './canvas-touch';
 import type { CanvasNode, TamtreeNodeData } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
@@ -555,119 +554,38 @@ function useTickingElapsed(startedAt: number | null | undefined): string | null 
 }
 
 /**
- * The tile's name, editable in place while the canvas is in edit mode.
+ * The tile's name.
  *
- * A step's name **is** its id, so committing one is a refactor of the whole
- * definition — which is why this owns no rename logic at all and hands the text
- * to the canvas's one rename path. It owns exactly the editing session: the
- * draft, the refusal, and the three ways out.
+ * Plain text, and only ever that. It used to turn into an input while the canvas
+ * was in edit mode — a mode that has since gone, because its only two powers
+ * (a click that opens the panel, a click that starts a rename) were both
+ * reachable without it and both made a plain click on a busy canvas do something
+ * the user had not asked for.
  *
- * `Escape` stops here rather than travelling on. The canvas's escape chain
- * clears the selection, and cancelling a rename you started by mistake must not
- * also throw away the step you were working on — a cancel that costs more than
- * the thing it cancels is one people learn not to press.
+ * Renaming lives in the step panel's header, which is the one rename path and
+ * the place you already are when you are naming a step. A step's name **is** its
+ * id, so committing one is a refactor of the whole definition; that is not a
+ * thing to start by clicking a label.
  */
-function InlineName({
+function TileName({
   name,
   collapsedInitial,
-  editable,
   tooltip,
-  problemFor,
-  onCommit,
 }: {
   name: string;
-  /** Zoomed out the tile shows one letter; there is nothing to rename there. */
+  /** Zoomed out the tile shows one letter instead of the name. */
   collapsedInitial: string | null;
-  editable: boolean;
   tooltip?: string;
-  problemFor: (next: string) => string | null;
-  onCommit: (next: string) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-
-  // Leaving edit mode (or a soft freeze arriving) abandons an open session
-  // rather than stranding an input the mode no longer explains.
-  useEffect(() => {
-    if (!editable) setDraft(null);
-  }, [editable]);
-
-  /* Focus on mount, via the ref callback rather than an effect: the input only
-     exists while a session is open, so "mounted" and "just started editing" are
-     the same moment and there is no second signal to keep in step. Selecting
-     the text too — the common rename replaces the name rather than appends. */
-  const focusOnMount = (el: HTMLInputElement | null) => {
-    if (!el) return;
-    el.focus();
-    el.select();
-  };
-
-  if (draft === null || collapsedInitial !== null) {
-    return (
-      <span
-        title={tooltip}
-        onClick={
-          editable
-            ? (event) => {
-                // The click still selects the node underneath — this only stops
-                // it reaching the pane and clearing the selection first.
-                event.stopPropagation();
-                setDraft(name);
-              }
-            : undefined
-        }
-        className={cn(
-          'text-sm font-bold leading-none tracking-[-0.01em] text-ink',
-          collapsedInitial !== null ? '' : 'truncate',
-          editable &&
-            'nodrag nopan pointer-events-auto cursor-text rounded-sm px-1 hover:bg-surface-2',
-        )}
-      >
-        {collapsedInitial ?? name}
-      </span>
-    );
-  }
-
-  const problem = problemFor(draft);
-  const commit = () => {
-    if (problem) return; // stay open; the sentence below says why
-    if (draft.trim() !== name) onCommit(draft);
-    setDraft(null);
-  };
-
   return (
-    <span className="flex flex-col items-center gap-[2px]">
-      {/* The app's field recipe, worn down to the tile's own type. The shared
-          `Input`, not a bare element, so the invalid state paints the same
-          danger border and glow it does in every panel — a rename refused on
-          the canvas and a rename refused in the inspector are one thing. */}
-      <Input
-        ref={focusOnMount}
-        value={draft}
-        aria-label={`Rename ${name}`}
-        aria-invalid={problem ? true : undefined}
-        onChange={(event) => setDraft(event.target.value)}
-        onClick={(event) => event.stopPropagation()}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            commit();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            setDraft(null);
-          }
-        }}
-        className={cn(
-          'nodrag nopan pointer-events-auto w-[150px] px-1 py-[2px]',
-          'text-center text-sm font-bold leading-none tracking-[-0.01em]',
-        )}
-      />
-      {problem && (
-        <span className="max-w-[180px] rounded-sm bg-danger-soft px-[6px] py-[2px] text-center text-xs font-medium leading-snug text-danger-ink">
-          {problem}
-        </span>
+    <span
+      title={tooltip}
+      className={cn(
+        'text-sm font-bold leading-none tracking-[-0.01em] text-ink',
+        collapsedInitial !== null ? '' : 'truncate',
       )}
+    >
+      {collapsedInitial ?? name}
     </span>
   );
 }
@@ -719,8 +637,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   // control counter-scales; the tile does not, because the tile shrinking is
   // the whole point of zooming out.
   const counter = useCanvasCounterScale();
-  const { onAddAfter, onEditNode, onRenameNode, renameProblem } = useCanvasActions();
-  const tool = useCanvasTool();
+  const { onAddAfter, onEditNode } = useCanvasActions();
 
   // P12.2 TR10e: only registered triggers carry health, so the dot's presence
   // is itself the "this is live" signal.
@@ -1085,17 +1002,11 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             right after it, just without the pill around either. */}
         <span className="flex max-w-[150px] items-center gap-1">
           {/* Zoomed out, the name is unreadable — so it says one letter and the
-              tiles carry the shape of the workflow on their own. Plain text in
-              hand and select mode; only edit mode makes it a field, because a
-              name that turns into an input under any click would make every
-              mis-aimed click on a busy canvas start a rename. */}
-          <InlineName
+              tiles carry the shape of the workflow on their own. */}
+          <TileName
             name={label}
             collapsedInitial={collapsed ? label.charAt(0) : null}
-            editable={tool === 'edit' && Boolean(onRenameNode)}
             tooltip={tooltip}
-            problemFor={(next) => renameProblem?.(instance.id, next) ?? null}
-            onCommit={(next) => onRenameNode?.(instance.id, next)}
           />
           {badge && !collapsed && (
             <span

@@ -34,7 +34,7 @@ import { newNodeInstance } from '../editor/convert';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
 import { api, ApiError } from '../lib/api';
-import { flowChips, flowStatus, flowTypeLabel } from '../lib/flow-card';
+import { flowChips, flowStatus, flowStatusKey, flowTypeLabel, type FlowStatusKey } from '../lib/flow-card';
 import { buildFlowHierarchy, type FlowChild } from '../lib/flow-hierarchy';
 import {
   createFlow,
@@ -170,6 +170,28 @@ const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: 'name', label: 'Name' },
   { value: 'used', label: 'Most run' },
   { value: 'spend', label: 'Highest spend' },
+];
+
+/** Facet filters over the two columns the table already shows, Type and
+ *  Status. `''` is the resting "any" value in both — same shape as the
+ *  Folder/Tag chips, so `clearFilters` and the active count stay uniform.
+ *  The type labels are `flowTypeLabel`'s, not the raw `pipeline`/`crew`, so
+ *  the menu reads the way the rows do. */
+type TypeFilter = '' | StudioFlow['flow_type'];
+type StatusFilter = '' | FlowStatusKey;
+
+const TYPE_OPTIONS: { value: TypeFilter; label: string }[] = [
+  { value: '', label: 'Any type' },
+  { value: 'pipeline', label: 'Step-by-step' },
+  { value: 'crew', label: 'AI crew' },
+];
+
+const STATUS_OPTIONS: { value: StatusFilter; label: string }[] = [
+  { value: '', label: 'Any status' },
+  { value: 'draft', label: 'Draft' },
+  { value: 'published', label: 'Published' },
+  { value: 'pending_gate', label: 'Pending gate' },
+  { value: 'blocked', label: 'Blocked' },
 ];
 
 const TRIGGER_TYPE = 'tamtree.manual_trigger';
@@ -1009,6 +1031,8 @@ export function FlowsPage() {
   const [search, setSearch] = useState('');
   const [folderFilter, setFolderFilter] = useState('');
   const [tagFilter, setTagFilter] = useState('');
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>('');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('');
   const [tab, setTab] = useState<TabKey>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [view, setView] = useListView('flows');
@@ -1133,6 +1157,8 @@ export function FlowsPage() {
     setSearch('');
     setFolderFilter('');
     setTagFilter('');
+    setTypeFilter('');
+    setStatusFilter('');
     setTab('all');
     setPage(1);
   }
@@ -1173,8 +1199,10 @@ export function FlowsPage() {
         matchesSearch(flow, needle) &&
         (folderFilter === '' || flow.folder_id === folderFilter) &&
         (tagFilter === '' || flow.tags.some((tag) => tag.id === tagFilter)) &&
+        (typeFilter === '' || flow.flow_type === typeFilter) &&
+        (statusFilter === '' || flowStatusKey(flow) === statusFilter) &&
         matchesTab(flow, tab),
-      [needle, folderFilter, tagFilter, tab, matchesTab],
+      [needle, folderFilter, tagFilter, typeFilter, statusFilter, tab, matchesTab],
     ),
     compare: compareFlows,
     pinned,
@@ -1203,7 +1231,11 @@ export function FlowsPage() {
     [nesting, hierarchy],
   );
 
-  const activeFilters = (folderFilter !== '' ? 1 : 0) + (tagFilter !== '' ? 1 : 0);
+  const activeFilters =
+    (folderFilter !== '' ? 1 : 0) +
+    (tagFilter !== '' ? 1 : 0) +
+    (typeFilter !== '' ? 1 : 0) +
+    (statusFilter !== '' ? 1 : 0);
 
   const totals = rollup7.data?.totals;
 
@@ -1335,6 +1367,24 @@ export function FlowsPage() {
               selected={tagFilter || undefined}
               onSelect={(value) => {
                 setTagFilter(value);
+                setPage(1);
+              }}
+            />
+            <FilterChip
+              label="Type"
+              options={TYPE_OPTIONS}
+              selected={typeFilter || undefined}
+              onSelect={(value) => {
+                setTypeFilter(value as TypeFilter);
+                setPage(1);
+              }}
+            />
+            <FilterChip
+              label="Status"
+              options={STATUS_OPTIONS}
+              selected={statusFilter || undefined}
+              onSelect={(value) => {
+                setStatusFilter(value as StatusFilter);
                 setPage(1);
               }}
             />

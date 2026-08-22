@@ -1093,6 +1093,70 @@ describe('FlowsPage results', () => {
     expect(screen.queryByText('Untagged flow')).toBeNull();
   });
 
+  it('filters by workflow type facet', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Nightly pipeline', flow_type: 'pipeline' }),
+        flow({ id: 'f2', name: 'Support crew', flow_type: 'crew' }),
+      ],
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Nightly pipeline');
+    openFilters();
+    openMenu(screen.getByRole('button', { name: /^Type/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'AI crew' }));
+
+    expect(screen.getByText('Support crew')).toBeTruthy();
+    expect(screen.queryByText('Nightly pipeline')).toBeNull();
+  });
+
+  it('filters by status facet, using the same buckets the Status badge shows', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Draft flow' }),
+        flow({ id: 'f2', name: 'Live flow', published_version: 3 }),
+        flow({ id: 'f3', name: 'Stuck flow', published_version: 2, publish_status: 'blocked' }),
+      ],
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Draft flow');
+    openFilters();
+    openMenu(screen.getByRole('button', { name: /^Status/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Blocked' }));
+
+    expect(screen.getByText('Stuck flow')).toBeTruthy();
+    expect(screen.queryByText('Draft flow')).toBeNull();
+    expect(screen.queryByText('Live flow')).toBeNull();
+  });
+
+  it('clears the type and status facets with Clear filters', async () => {
+    stubListingApi({
+      flows: [
+        flow({ id: 'f1', name: 'Nightly pipeline', flow_type: 'pipeline' }),
+        flow({ id: 'f2', name: 'Support crew', flow_type: 'crew', published_version: 4 }),
+      ],
+    });
+    await mountFlowsPage();
+
+    await screen.findByText('Nightly pipeline');
+    openFilters();
+    openMenu(screen.getByRole('button', { name: /^Type/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'AI crew' }));
+    openMenu(screen.getByRole('button', { name: /^Status/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Draft' }));
+
+    // Crew + Draft matches nothing — the crew is published.
+    expect(screen.queryByText('Support crew')).toBeNull();
+    // Two of them once the row is open: the row's own Clear and the
+    // empty-state action. The row's comes first in the document.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0]!);
+
+    expect(await screen.findByText('Nightly pipeline')).toBeTruthy();
+    expect(screen.getByText('Support crew')).toBeTruthy();
+  });
+
   it('sorts by recently updated', async () => {
     stubListingApi({
       flows: [

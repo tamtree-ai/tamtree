@@ -394,7 +394,6 @@ const ALLOW: Record<string, string[]> = {
     'src/editor/MemberInspector.tsx',
     'src/editor/CataloguePicker.tsx',
     'src/editor/ModelPickerControl.tsx',
-    'src/editor/NodePalette.tsx',
     'src/editor/NodeSettingsSection.tsx',
     'src/editor/ParamPanel.tsx',
     'src/editor/chat/ChatBubbles.tsx',

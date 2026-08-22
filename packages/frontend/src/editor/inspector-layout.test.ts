@@ -21,7 +21,6 @@ import {
   CHAT_DOCK_PX,
   CHAT_RAIL_PX,
   DOCK_WIDTH_PX,
-  PALETTE_PX,
   RIGHT_DOCK_TRACK,
   canvasFitWidthPx,
   clampInspectorWidth,
@@ -94,13 +93,25 @@ describe('editorGridColumns (E7)', () => {
     expect(editorGridColumns(open)).toBe(`${CHAT_DOCK_PX}px minmax(0,1fr)`);
   });
 
-  it('keeps the crew palette between the Composer and the canvas', () => {
-    // The palette is a thing you drag *onto* the graph; the transcript sitting
-    // between the two would make the shortest gesture in the editor the
-    // longest.
+  it('gives a crew a wider Composer and nothing else', () => {
+    // CF1.3 deleted the palette column, which is the only track `crew` ever
+    // added. What survives is the dock's own width: on a crew it carries the
+    // Build | Test tab strip and full agent turns.
     expect(editorGridColumns({ ...open, crew: true })).toBe(
-      `${CHAT_DOCK_CREW_PX}px ${PALETTE_PX}px minmax(0,1fr)`,
+      `${CHAT_DOCK_CREW_PX}px minmax(0,1fr)`,
     );
+  });
+
+  it('leaves a crew canvas exactly three tracks, dock state aside', () => {
+    // The regression this guards: a 240px band reserved down the left of every
+    // crew canvas for a column that no longer exists.
+    for (const chatDockOpen of [true, false]) {
+      for (const rightDock of [true, false]) {
+        const crew = editorGridColumns({ chatDockOpen, crew: true, rightDock });
+        expect(crew.split(' ')).toHaveLength(rightDock ? 3 : 2);
+        expect(crew).not.toContain('240px');
+      }
+    }
   });
 
   it('collapses to the rail without giving the width to the canvas twice', () => {
@@ -113,7 +124,7 @@ describe('editorGridColumns (E7)', () => {
 
   it('adds the right track only for the occupants that take one', () => {
     expect(editorGridColumns({ chatDockOpen: true, crew: true, rightDock: true })).toBe(
-      `${CHAT_DOCK_CREW_PX}px ${PALETTE_PX}px minmax(0,1fr) ${RIGHT_DOCK_TRACK}`,
+      `${CHAT_DOCK_CREW_PX}px minmax(0,1fr) ${RIGHT_DOCK_TRACK}`,
     );
   });
 

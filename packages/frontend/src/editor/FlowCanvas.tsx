@@ -45,7 +45,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type DragEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
@@ -191,7 +190,6 @@ import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionCanvasChanges, type MemberDims } from './member-dims';
 import { addMember, applyMemberEdit, removeMember, type MemberRecord } from './members-projection';
 import { nodeIdProblem, renameRefsInParams } from './node-rename';
-import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
 import { ComposerChatPanel } from './ComposerChatPanel';
@@ -285,15 +283,24 @@ const FRAME_FIT = { maxZoom: 1, padding: 0.3 } as const;
  *  Was `{95, 24}` — half the old 190px card. */
 const DROP_OFFSET = { x: TILE_SIZE / 2, y: TILE_SIZE / 2 };
 
-/** The canvas toolbar cluster's rendered width (Add step/Undo/Redo/Move-into-
- *  loop, below) — measured live (Playwright `boundingBox()`), not derived from
- *  CSS: its buttons are icon-only and fixed per `flow_type`, so a documented
+/** The canvas toolbar cluster's rendered width (Add/Undo/Redo/Move-into-loop,
+ *  below) — measured live (Playwright `boundingBox()`), not derived from CSS:
+ *  its buttons are icon-only and fixed per `flow_type`, so a documented
  *  constant is the same trade `CanvasFurniture.tsx`'s own `MINIMAP_W`/
  *  `CANVAS_TOP_PAD` already make for their neighbouring floating chrome.
- *  Re-measure if a button is added/removed from the cluster. Keyed on
- *  `flow_type` because a crew has neither Add step nor Move into loop (both
- *  pipeline-only) — its cluster is just Undo/Redo, much narrower. */
-const TOOLBAR_CLUSTER_WIDTH_PX = { pipeline: 222, crew: 70 } as const;
+ *  Re-measure if a button is added/removed from the cluster.
+ *
+ *  Still keyed on `flow_type`, but for a much smaller reason than before.
+ *  `crew` was **70** — Undo and Redo alone — because a crew had no add button:
+ *  it built from a palette column. CF1.2 gives it the same standing pill a
+ *  pipeline has, so the two clusters now differ by exactly **Move into a loop**
+ *  and its divider, which are genuinely pipeline-only (a crew has no steps to
+ *  put in a loop). The crew number is that difference applied to the pipeline's
+ *  measurement, plus the two characters "Add member" carries over "Add step".
+ *
+ *  ⚠️ **Derived, not yet measured.** A stale value here slides the read-through
+ *  strip under the pill in focus mode, so it is on the live pass's list. */
+const TOOLBAR_CLUSTER_WIDTH_PX = { pipeline: 222, crew: 196 } as const;
 
 /** `CanvasFurniture`'s zoom-bar row width — the minimap sits *above* it and is
  *  narrower (148px, `MINIMAP_W`), so the bar is the one that sets how far the
@@ -3403,18 +3410,6 @@ function FlowCanvasInner({
      selected. `appendAfter` already does the placement and the main→main wire;
      this only supplies a different anchor. */
 
-  /* Handed to the tiles by context — see `canvas-actions.tsx` for why not
-     through node data. */
-  const onDragOver = useCallback(
-    (event: DragEvent) => {
-      if (composerBusy) return; // soft freeze (§20.3): no drop cursor either
-      if (!event.dataTransfer.types.includes(PALETTE_DRAG_TYPE)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
-    },
-    [composerBusy],
-  );
-
 
   /* Divert React Flow node changes: real-node changes flow to `useNodesState`,
      while a synthetic member node's measured dimensions are captured into the
@@ -3785,34 +3780,13 @@ function FlowCanvasInner({
     return { frames, nodes: projected, edges: projectedEdges };
   }, [expandedChildren, childFlows, childDraft, docRegistry, manifests, ancestors]);
 
-  /**
-   * The open frame a flow-coordinate point falls inside, or null for the
-   * parent's own ground.
-   *
-   * The frame's box is the step node's position plus the size the projection
-   * gave it — both already in state, so no measuring. This is what decides
-   * which document a palette drop lands in, and a drop 10px either side of the
-   * edge has to land in different flows for the frame to mean anything.
-   */
-  const frameAt = useCallback(
-    (point: { x: number; y: number }): string | null => {
-      for (const [stepId, frame] of subflowGraph.frames) {
-        if (frame.kind !== 'expanded') continue;
-        const node = nodes.find((candidate) => candidate.id === stepId);
-        if (!node) continue;
-        if (
-          point.x >= node.position.x &&
-          point.x <= node.position.x + frame.width &&
-          point.y >= node.position.y &&
-          point.y <= node.position.y + frame.height
-        ) {
-          return stepId;
-        }
-      }
-      return null;
-    },
-    [subflowGraph, nodes],
-  );
+  /* `frameAt` stood here: which open frame a flow-coordinate point falls
+     inside. Its only caller was the palette drop, which decided a step's
+     *document* from where the tile was released. Every surviving add route
+     names its document instead — `addAfterStep` reads it off the anchor's id,
+     `insertIntoEdge` off the edge's — so nothing hit-tests a point any more.
+     Deleted rather than kept for a future caller: a hit test with no gesture
+     behind it is geometry nobody is maintaining. */
 
   /** Add a step to the child `stepId`'s frame, at a point in flow coordinates,
    *  optionally wired after one of that child's own steps. */
@@ -3922,26 +3896,14 @@ function FlowCanvasInner({
     [appendAfter, composerBusy, nodes],
   );
 
-  const onDrop = useCallback(
-    (event: DragEvent) => {
-      const name = event.dataTransfer.getData(PALETTE_DRAG_TYPE);
-      const manifest = manifests.get(name);
-      if (!manifest) return;
-      event.preventDefault();
-      const position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
-      const centred = { x: position.x - DROP_OFFSET.x, y: position.y - DROP_OFFSET.y };
-      /* A drop inside an open frame belongs to that child. Hit-tested on the
-         *centred* point — the same one the step will sit at — so what lands
-         matches where the tile was released rather than where the cursor was. */
-      const frame = frameAt(centred);
-      if (frame) {
-        addStepInFrame(frame, manifest, centred);
-        return;
-      }
-      addNode(manifest, centred);
-    },
-    [addNode, addStepInFrame, frameAt, manifests, screenToFlowPosition],
-  );
+  /* CF1.3: a step used to arrive on the canvas by being *dragged* off the
+     palette column, and `onDragOver`/`onDrop` were how it landed —
+     `application/tamtree-node` carrying the manifest name. The pipeline lost
+     its rail in T4.3 and the crew lost its column here, so nothing produces
+     that drag type any more and both handlers are gone with it. A step is
+     added by picking it; where it lands comes from which `+` was pressed
+     (`onPaletteAdd`, `addAfterStep`, `insertIntoEdge`), which is the same
+     placement the drop was choosing by hand. */
 
   /* Which flow each open frame is showing, so a `sub:` id can be traced back to
      the document it belongs to. */
@@ -5445,15 +5407,6 @@ function FlowCanvasInner({
         dockOpen={dockOpen}
         onToggleDock={toggleDock}
       />
-      {showCrewChat && (
-        <NodePalette
-          flowType={definition.flow_type}
-          definition={definition}
-          manifests={manifests}
-          onAdd={onPaletteAdd}
-          onAddMember={() => addCrewMember({ name: '', description: '', agentId: null })}
-        />
-      )}
       {/* `min-h-0` alongside `min-w-0`: a grid item defaults to `min-height:auto`
           and so refuses to shrink below its content, which let this column
           overflow the editor's grid row by ~40px. Nothing showed until the
@@ -5517,30 +5470,35 @@ function FlowCanvasInner({
             focusMode ? 'bottom-3 left-3' : `left-3 ${FLOAT_TOP_CLASS}`,
           )}
         >
-          {/* T4.3: with the rail gone this is the standing "add a step"
-              affordance — the one that does not require an edge to hover or an
-              empty canvas to be looking at. It rides the existing cluster
-              rather than becoming a second floating thing: the canvas already
-              has a pill here in both modes, and two competing floating clusters
-              is how a chrome diet grows its own chrome back. Pipeline only —
-              a crew builds from its palette column, not from the catalogue. */}
-          {definition.flow_type === 'pipeline' && (
-            <>
-              <Button
-                type="button"
-                variant="accent"
-                size="sm"
-                title="Add a step (/)"
-                disabled={composerBusy}
-                onClick={() => setPickerOpen(true)}
-                icon={<Plus className="h-4 w-4" aria-hidden />}
-                className="pointer-coarse:min-h-[44px]"
-              >
-                Add step
-              </Button>
-              <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
-            </>
-          )}
+          {/* T4.3: with the rail gone this is the standing "add" affordance —
+              the one that does not require an edge to hover or an empty canvas
+              to be looking at. It rides the existing cluster rather than
+              becoming a second floating thing: the canvas already has a pill
+              here in both modes, and two competing floating clusters is how a
+              chrome diet grows its own chrome back.
+
+              CF1.2: **both** flow types, which is the point. This was gated on
+              `flow_type === 'pipeline'` and commented "a crew builds from its
+              palette column, not from the catalogue" — one sentence that was
+              the entire divergence between the two canvases. The column is
+              gone; only the label, the title and which catalogue opens differ,
+              and those are vocabulary, which is all `flow_type` is allowed to
+              decide. */}
+          <>
+            <Button
+              type="button"
+              variant="accent"
+              size="sm"
+              title={isCrew ? 'Add to your crew (/)' : 'Add a step (/)'}
+              disabled={composerBusy}
+              onClick={() => openAddCatalogue()}
+              icon={<Plus className="h-4 w-4" aria-hidden />}
+              className="pointer-coarse:min-h-[44px]"
+            >
+              {isCrew ? 'Add member' : 'Add step'}
+            </Button>
+            <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+          </>
           <button
             type="button"
             aria-label="Undo"
@@ -5759,8 +5717,6 @@ function FlowCanvasInner({
              pre-turn canvas and the turn's commit, costing the single-⌘Z
              guarantee. */
           nodesDraggable={!composerBusy}
-          onDragOver={onDragOver}
-          onDrop={onDrop}
           /* Soft freeze (§20.3): `null` unbinds the delete keys outright, so a
              stray Backspace mid-turn cannot remove a node the composer is
              about to hand back in its definition. */

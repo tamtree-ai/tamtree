@@ -981,7 +981,7 @@ body {
 
    In @layer base deliberately — a utility must still be able to win, because
    `cursor-not-allowed` on a button that is blocked without being :disabled is a
-   real pattern here (EnforcementPicker, NodePalette). The :disabled carve-out
+   real pattern here (EnforcementPicker, CataloguePicker). The :disabled carve-out
    just avoids fighting the `disabled:cursor-not-allowed` those components
    already set. */
 @layer base {

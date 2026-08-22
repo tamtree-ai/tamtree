@@ -1539,7 +1539,12 @@ describe('the Composer on the canvas (§20.3)', () => {
     mountCrewCanvas(drafts);
 
     const stream = await startTurn('give the crew a model');
-    fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
+    // CF1.2: the crew's standing pill, disabled by the soft freeze exactly as
+    // the pipeline's Add step is. Clicked anyway — a disabled control that
+    // still fires is the failure this is watching for.
+    const pill = screen.getByRole('button', { name: /Add member/i });
+    expect(pill).toBeDisabled();
+    fireEvent.click(pill);
 
     // A member is an edit to the lead's `params.members` — it would be
     // overwritten by the turn's apply, and its commit would cost the
@@ -1559,8 +1564,12 @@ describe('the Composer on the canvas (§20.3)', () => {
     await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
-    // Thawed: the same click now lands.
+    // Thawed: the same gesture now lands — the pill opens the catalogue and a
+    // card in it creates the member.
     fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
+    /* `findAll`, not `find`: once a crew pick is remembered the catalogue
+       leads "All" with a recents row, so the same card is on screen twice. */
+    fireEvent.click((await screen.findAllByRole('button', { name: /Blank member/ }))[0]);
     await waitFor(() =>
       expect(drafts.at(-1)!.nodes[0].params.members as unknown[]).toHaveLength(1),
     );
@@ -1615,7 +1624,7 @@ describe('crew members on the canvas (Task 2.2)', () => {
     } as unknown as FlowDefinition;
   }
 
-  it('palette "Add member" appends a member to the lead and emits the draft', async () => {
+  it('"Blank member" appends a member to the lead and emits the draft', async () => {
     stubResizeObserver();
     stubChatApi();
     const drafts: FlowDefinition[] = [];
@@ -1635,7 +1644,13 @@ describe('crew members on the canvas (Task 2.2)', () => {
       </QueryClientProvider>,
     );
 
+    // CF1.1: the standing pill opens the crew catalogue; the member is created
+    // by picking a card in it. The palette column that used to do this in one
+    // click is gone.
     fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
+    /* `findAll`, not `find`: once a crew pick is remembered the catalogue
+       leads "All" with a recents row, so the same card is on screen twice. */
+    fireEvent.click((await screen.findAllByRole('button', { name: /Blank member/ }))[0]);
 
     await waitFor(() => {
       const members = drafts.at(-1)!.nodes[0].params.members as { name: string }[];

@@ -68,15 +68,33 @@ function measure() {
     );
   }
 
+  /* The first `Result` on the page is the stat tile's; the *last* is the Run
+     details fold's "Safety checks → Result" row, and a bare `find` on either
+     end silently compares one against the other. */
   const statLabel = leaf('Result') ?? leaf('RESULT');
+  /* The tile's value is the label's next *sibling* in the design and its
+     uncle in the product (the label shares a row with an optional delta), so
+     find it by walking up to the bordered card and taking its second child. */
+  const statCard = statLabel?.closest('.tile') ?? statLabel?.parentElement?.parentElement;
+  const statValue = statCard?.children[1];
+
   return {
     rhythm,
     elements: [
       cs(document.querySelector('h1'), 'h1'),
-      cs(starts('All ') ?? starts('4 of '), 'lede'),
+      /* The lede is a *sentence*, and both pages open theirs with a clause
+         about steps — but so does the progress track's `4 of 5 steps` label,
+         which is what a `startsWith('4 of ')` finds first. Match on the
+         sentence's own punctuation instead. */
+      cs(
+        Array.from(document.querySelectorAll('p')).find((e) =>
+          /steps ran|step ran/.test(e.textContent ?? ''),
+        ),
+        'lede',
+      ),
       cs(statLabel, 'stat-label'),
-      cs(statLabel?.nextElementSibling, 'stat-value'),
-      cs(statLabel?.parentElement, 'stat-card'),
+      cs(statValue, 'stat-value'),
+      cs(statCard, 'stat-card'),
       cs(starts('The run, start to finish'), 'section-title'),
       cs(starts('The same picture as the flow editor'), 'section-desc'),
       cs(leaf('Start')?.parentElement, 'map-node'),

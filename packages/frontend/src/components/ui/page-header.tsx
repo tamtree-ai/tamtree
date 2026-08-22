@@ -106,6 +106,21 @@ export interface PageHeaderProps {
    *  For **static** ledes only: the detail pages whose lede is the record's own
    *  click-to-edit description must not put a link inside an editable region. */
   docs?: string;
+  /**
+   * One more row of hero, under the lede, folding with it.
+   *
+   * For a **measure of the record itself** that belongs above the fold and
+   * cannot be said in the lede's prose — `/runs/:id`'s segmented progress track
+   * (§4.5) is what this exists for, and it is a picture of the run, not another
+   * sentence about it. It sits inside the left column, so it keeps the title's
+   * measure and the band paints behind it.
+   *
+   * Not a general escape hatch. Anything that is a *control* belongs in
+   * `actions`, and anything that is a fact about the record belongs in
+   * `eyebrow` or in the page's stat strip; a hero that grows a third slot per
+   * page is a hero with no shape.
+   */
+  below?: ReactNode;
   /** Buttons, right-aligned on wide viewports and wrapped underneath on narrow.
    *  Rendered through `PageActions`, whose cluster order they must follow:
    *  secondaries, then any overflow menu, then the one primary, last. */
@@ -299,6 +314,7 @@ export function PageHeader({
   title,
   lede,
   docs,
+  below,
   actions,
   sticky = false,
   className,
@@ -525,6 +541,13 @@ export function PageHeader({
                   )}
                 </p>
               </div>
+            </div>
+          </div>
+        )}
+        {below && (
+          <div className={cn(HERO_FOLD, condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN)}>
+            <div className="-mx-1.5 overflow-hidden px-1.5">
+              <div className="-mb-1.5 pt-3 pb-1.5">{below}</div>
             </div>
           </div>
         )}

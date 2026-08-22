@@ -24,6 +24,11 @@ import { runAnnouncement } from '../components/runs/run-announcement';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
+/* V4 (§4.5, §4.6) — the hero the phase table dropped. The words and the tiles
+   are arithmetic over the run, in a module of their own, because four states of
+   a sentence are cheap to unit-test and expensive to eyeball. */
+import { runHeroTiles, runLede, runProgress, type RunHeroInput } from '../components/runs/run-hero';
+import { RunProgressTrack } from '../components/runs/RunProgressTrack';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
 import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
@@ -73,13 +78,7 @@ import {
   type RunOutput,
   type StepOut,
 } from '../lib/flows';
-import {
-  formatDuration,
-  formatTimestamp,
-  formatTokens,
-  formatUsd,
-  runDurationMs,
-} from '../lib/format';
+import { formatTimestamp, runDurationMs } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
 /* B3: `runUsage` and its `TERMINAL_RUN` moved to `components/runs/`, so the
@@ -864,14 +863,20 @@ export function RunDetailPage() {
     </Button>
   );
 
-  const progressDetail =
-    run.status === 'running' || run.status === 'queued'
-      ? 'still working…'
-      : run.status === 'awaiting_human'
-        ? 'waiting on your decision'
-        : failedIndex >= 0
-          ? `stopped at step ${failedIndex + 1}`
-          : 'all steps finished';
+  /* §4.5 / §4.6 — one description of the run, read three ways: the lede's
+     sentence, the progress track's segments and the four tiles. One input so
+     they cannot disagree about the same run, which is exactly how the old strip
+     came to say "9 steps · all steps finished" over a run that had failed. */
+  const hero: RunHeroInput = {
+    status: run.status as RunOverallStatus,
+    root: tree.root,
+    durationMs: runDurationMs(run),
+    usage,
+    waitingStepId: pending?.nodeId ?? null,
+    waitingItems: pending?.itemsCount ?? null,
+  };
+  const progress = runProgress(hero);
+  const tiles = runHeroTiles(hero);
 
   return (
     <div className={DETAIL_PAGE_FRAME}>
@@ -924,6 +929,20 @@ export function RunDetailPage() {
           />
         }
         title={run.flow_name}
+        /* §4.5's lede — the run in one sentence, four states of it. **Not** the
+           flow's description: this hero is a record, and what orients a reader
+           of one execution is what that execution did.
+
+           D-P2: no flow avatar before the title. The prototype draws an `EL`
+           tile there; `PageHeader` paints the destination's own icon as a
+           watermark *behind* the title (`navIconFor`), and a tile in front of
+           the words plus a mark behind them is two things competing in one
+           line. The prototype was drawn before the watermark existed. */
+        lede={runLede(hero)}
+        /* §4.5's progress track, inside the hero and folding with it — a
+           picture of the run, above the fold, where "did all of it run" is
+           answered before a word is read. */
+        below={<RunProgressTrack progress={progress} status={run.status as RunOverallStatus} />}
         actions={
           <>
             {/* §5: a parked run can still be stopped, but stopping is not what
@@ -974,27 +993,25 @@ export function RunDetailPage() {
           `text-xs font-semibold uppercase tracking-wide` against the tile's
           `text-xs font-medium`, and its value `text-lg` against the tile's 26px
           — so a run's tiles were a different size from every other page's. */}
+      {/* §4.6 — **`Result · Time taken · Items produced · Cost`**, in place of
+          `Progress · Duration · Usage`. Three measurements became four answers:
+          the first tile now says what happened in words (*Finished*, *Stopped
+          at step 4*, *Waiting for you*) rather than counting the steps, which
+          is a number the progress track above already draws.
+
+          The labels move with the state — a run still going has spent *time so
+          far*, and `Time taken` over a number still climbing is the same lie as
+          a full progress bar. `run-hero.ts` owns every word of it. */}
       <StatStrip>
-        <StatTile
-          label="Progress"
-          value={`${steps.length} step${steps.length === 1 ? '' : 's'}`}
-          detail={progressDetail}
-          /* A failed run's step count is not neutral information. */
-          tone={failedIndex >= 0 ? 'alert' : undefined}
-        />
-        <StatTile
-          label="Duration"
-          value={formatDuration(runDurationMs(run))}
-          detail={run.status === 'running' ? 'and counting' : 'from start to finish'}
-        />
-        <StatTile
-          label="Usage"
-          value={formatUsd(usage.cost)}
-          detail={usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls'}
-          /* IA10: a run that called no model has nothing to report here, and
-             `$0.00` in full ink reads as a measurement rather than an absence. */
-          tone={usage.tokens === 0 && usage.cost === 0 ? 'muted' : undefined}
-        />
+        {tiles.map((tile) => (
+          <StatTile
+            key={tile.label}
+            label={tile.label}
+            value={tile.value}
+            detail={tile.detail}
+            tone={tile.tone}
+          />
+        ))}
         {/* §4.8: **Version left this strip** for the fold below, where it can
             say what a draft run or a published one actually means. A tile can
             print `v3`; the question a reader has is whether the workflow has

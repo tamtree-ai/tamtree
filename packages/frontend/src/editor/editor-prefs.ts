@@ -252,17 +252,22 @@ export const writeInspectorWidth = (width: number) => writeNumber(INSPECTOR_WIDT
 export const clearInspectorWidth = () => clearNumber(INSPECTOR_WIDTH_KEY);
 
 /**
- * The step types this author reached for last, most recent first (T4.3).
+ * What this author reached for last in one catalogue, most recent first (T4.3).
  *
- * Per user rather than per flow: "the six nodes I actually use" is a fact about
- * how someone builds, and the shortcut is worth most on a workflow they have
- * not opened before. Stored as type names, never manifests — a name that no
- * longer resolves (a plugin uninstalled since) is dropped at render time rather
- * than pinned here, so the list cannot outlive what is installed.
+ * Per user rather than per flow: "the six things I actually use" is a fact
+ * about how someone builds, and the shortcut is worth most on a workflow they
+ * have not opened before. Stored as opaque keys, never objects — a key that no
+ * longer resolves (a plugin uninstalled since, an agent deleted) is dropped at
+ * render time rather than pinned here, so the list cannot outlive what exists.
+ *
+ * **Keyed per catalogue**, which is why this takes a `key` rather than owning
+ * one. A pipeline's habits and a crew's are different habits: six agents at the
+ * top of the step picker would be six rows of noise, and the reverse is worse.
+ * `CataloguePicker` passes its adapter's key straight through.
  */
-export function readRecentSteps(): string[] {
+export function readRecent(key: string): string[] {
   try {
-    const raw = localStorage.getItem(RECENT_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -275,18 +280,27 @@ export function readRecentSteps(): string[] {
 
 /** Records a pick. Moves an existing entry to the front rather than duplicating
  *  it, and never grows past `RECENT_STEPS_MAX`. */
-export function pushRecentStep(typeName: string): string[] {
-  const next = [typeName, ...readRecentSteps().filter((name) => name !== typeName)].slice(
-    0,
-    RECENT_STEPS_MAX,
-  );
+export function pushRecent(key: string, id: string): string[] {
+  const next = [id, ...readRecent(key).filter((entry) => entry !== id)].slice(0, RECENT_STEPS_MAX);
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    localStorage.setItem(key, JSON.stringify(next));
   } catch {
     // storage unavailable: the pick still lands, it just is not remembered
   }
   return next;
 }
+
+/** The step picker's own recents key, and the crew picker's. Named here beside
+ *  every other storage key rather than in the dialogs, so one file still
+ *  answers "what does the editor write to `localStorage`". */
+export const RECENT_STEPS_KEY = RECENT_KEY;
+export const RECENT_CREW_KEY = 'tamtree.editor.recent-crew';
+
+/** The step catalogue's own recents, as the two calls its tests make. Thin
+ *  wrappers rather than a second implementation: `RECENT_STEPS_KEY` is the only
+ *  thing that distinguishes them from the crew's. */
+export const readRecentSteps = () => readRecent(RECENT_STEPS_KEY);
+export const pushRecentStep = (typeName: string) => pushRecent(RECENT_STEPS_KEY, typeName);
 
 /** Whether this flow opens in focus mode. */
 export function readFocusMode(flowId: string): boolean {

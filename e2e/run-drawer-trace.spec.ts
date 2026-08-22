@@ -130,7 +130,14 @@ test('a docked drawer can read what the agent did', async ({ page }) => {
   const run = await busyRun(page);
   const nodeId = await withAgentStep(page, run.id);
 
-  await page.goto(`/flows/${run.flow_id}/edit?run=${run.id}`);
+  /* `?node=` as well as `?run=`, and that is the *narrow* case on purpose.
+     Selecting a row no longer opens the step panel — since 2026-08-22 the panel
+     mounts shut, so a click really does only select — but a deep link still
+     mounts it open, deliberately: "something put you there ... landing on that
+     step with its panel shut hides the thing you followed the link to read".
+     A run's failure banner is one such link, so this is a real way to arrive,
+     and it is the one that leaves this pane at its narrowest. */
+  await page.goto(`/flows/${run.flow_id}/edit?run=${run.id}&node=${nodeId}`);
   const tree = page.locator('[role=tree]');
   await expect(tree).toBeVisible();
 
@@ -139,12 +146,11 @@ test('a docked drawer can read what the agent did', async ({ page }) => {
   const tab = page.getByRole('button', { name: 'Agent' });
   await expect(tab, 'the trace is reachable without leaving the dock').toBeVisible();
 
-  /* Wait for the step panel, and measure with it open — this is the case that
-     matters and the one an impatient measurement misses. Selecting a tree row
-     selects the canvas node too, which opens the panel, which takes ~318px off
-     the drawer's right edge (`drawerRightInset`) and leaves this pane 334px.
-     A first version of this check measured before the panel had opened, found
-     652px of room, and passed over a tab that was visibly sliced in half. */
+  /* Measure with the panel open — this is the case that matters and the one an
+     impatient measurement misses. The open panel takes ~318px off the drawer's
+     right edge (`drawerRightInset`), leaving this pane 334px. A first version of
+     this check measured before the panel had opened, found 652px of room, and
+     passed over a tab that was visibly sliced in half. */
   await expect
     .poll(
       async () =>

@@ -56,7 +56,14 @@ export interface RunListViewProps {
   /** Whether this workflow has a Run button at all. A crew has none — the
    *  backend 409s a crew test run — so telling its author to press one would
    *  be advice they cannot take. Their runs arrive from chat and triggers, and
-   *  land here just the same. */
+   *  land here just the same.
+   *
+   *  CF4.2: the false branch used to say only *"Every execution of this
+   *  workflow lands here"* — true, and useless. It is the one empty state whose
+   *  reader has no idea how to stop it being empty, so it now names the route
+   *  they do have (the dock's Test panel) instead of only the one they don't.
+   *  Phrased as the capability rather than as "the crew", because that is what
+   *  this flag is: a workflow that grows a Run button gets the other line. */
   canTestRun?: boolean;
 }
 
@@ -197,7 +204,7 @@ export function RunListView({
               detail={
                 canTestRun
                   ? 'Press Run — every execution of this workflow lands here.'
-                  : 'Every execution of this workflow lands here.'
+                  : 'Send a message from the Test panel — every execution of this workflow lands here, along with anything a trigger starts.'
               }
             />
           ))}

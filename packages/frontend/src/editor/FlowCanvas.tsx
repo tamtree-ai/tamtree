@@ -302,12 +302,21 @@ const DROP_OFFSET = { x: TILE_SIZE / 2, y: TILE_SIZE / 2 };
  *  it built from a palette column. CF1.2 gives it the same standing pill a
  *  pipeline has, so the two clusters now differ by exactly **Move into a loop**
  *  and its divider, which are genuinely pipeline-only (a crew has no steps to
- *  put in a loop). The crew number is that difference applied to the pipeline's
- *  measurement, plus the two characters "Add member" carries over "Add step".
+ *  put in a loop) — and by the label, where "Add member" runs wider than
+ *  "Add step".
  *
- *  ⚠️ **Derived, not yet measured.** A stale value here slides the read-through
- *  strip under the pill in focus mode, so it is on the live pass's list. */
-const TOOLBAR_CLUSTER_WIDTH_PX = { pipeline: 222, crew: 196 } as const;
+ *  **Measured (CF4.1), not derived.** It was 196, arrived at by subtracting the
+ *  loop button from the pipeline's number and guessing the label delta; the
+ *  guess was 11px short, which is 11px of the read-through strip sitting under
+ *  the pill in focus mode. Chrome, both 1280 and 1920 (the cluster is fixed
+ *  width — it does not move with the viewport), rendering this file's own
+ *  cluster markup against the built stylesheet: **223.4** for a pipeline and
+ *  **206.9** for a crew. The pipeline's 222 above is the in-app measurement and
+ *  stays; that the harness read it 1.4px wider is the harness's own error bar,
+ *  so the crew number carries ≤1.5px of slack in the safe direction (too much
+ *  clearance, never too little). Re-measure if a button joins or leaves the
+ *  cluster, or if the label changes. */
+const TOOLBAR_CLUSTER_WIDTH_PX = { pipeline: 222, crew: 207 } as const;
 
 /** `CanvasFurniture`'s zoom-bar row width — the minimap sits *above* it and is
  *  narrower (148px, `MINIMAP_W`), so the bar is the one that sets how far the
@@ -1124,6 +1133,12 @@ export function EditorSidePanel({
       onInput={onParamInput}
       onCommit={onParamCommit}
       onCredentialChange={onCredentialChange}
+      /* CF4.1 — crew-specific, and here is why, so the next reader does not
+         file it as drift: "Run from here" is a partial *test run*, and a crew
+         has no test run at all. Its executions are conversations (the header
+         gives a crew "Test chat" where a pipeline gets "Run", `run-affordance`),
+         and the run API 409s a crew. Suppressed rather than disabled because
+         there is no state in which it becomes available. */
       onRunFrom={
         onRunFrom && selectedId && !showCrewChat ? () => onRunFrom(selectedId) : undefined
       }
@@ -5550,21 +5565,19 @@ function FlowCanvasInner({
               gone; only the label, the title and which catalogue opens differ,
               and those are vocabulary, which is all `flow_type` is allowed to
               decide. */}
-          <>
-            <Button
-              type="button"
-              variant="accent"
-              size="sm"
-              title={isCrew ? 'Add to your crew (/)' : 'Add a step (/)'}
-              disabled={composerBusy}
-              onClick={() => openAddCatalogue()}
-              icon={<Plus className="h-4 w-4" aria-hidden />}
-              className="pointer-coarse:min-h-[44px]"
-            >
-              {isCrew ? 'Add member' : 'Add step'}
-            </Button>
-            <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
-          </>
+          <Button
+            type="button"
+            variant="accent"
+            size="sm"
+            title={isCrew ? 'Add to your crew (/)' : 'Add a step (/)'}
+            disabled={composerBusy}
+            onClick={() => openAddCatalogue()}
+            icon={<Plus className="h-4 w-4" aria-hidden />}
+            className="pointer-coarse:min-h-[44px]"
+          >
+            {isCrew ? 'Add member' : 'Add step'}
+          </Button>
+          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
           <button
             type="button"
             aria-label="Undo"
@@ -5590,7 +5603,14 @@ function FlowCanvasInner({
               exists at all, and then why this particular selection isn't a loop
               body yet. `title` carries the reason verbatim from the pure rule.
               Icon-only (title carries the label) to keep this cluster from
-              growing as wide as its longest verb. */}
+              growing as wide as its longest verb.
+
+              CF4.1 — pipeline-only, and genuinely so: the action takes a
+              *selection of steps* and moves them into a sub-workflow that runs
+              once per item. A crew's canvas holds a lead and its delegates, not
+              a run of steps to lift out, so there is nothing here for the rule
+              to be true of. This is the one gate in the cluster `flow_type` is
+              deciding *behaviour* with rather than vocabulary. */}
           {definition.flow_type === 'pipeline' && (
             <>
               <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />

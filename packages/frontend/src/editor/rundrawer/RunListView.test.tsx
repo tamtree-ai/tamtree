@@ -245,13 +245,20 @@ describe('RunListView — states', () => {
     ).toBeInTheDocument();
   });
 
-  it('does not tell a crew’s author to press a button it does not have', async () => {
+  it('names the route a crew’s author has, not the button it does not (CF4.2)', async () => {
     // A crew has no test run — the backend 409s one — so its runs arrive from
-    // chat and triggers. They land here just the same.
+    // chat and triggers. Saying only that they "land here" is true and useless:
+    // this is the one empty state whose reader cannot otherwise work out how to
+    // stop it being empty.
     stubRuns([{ items: [], next_cursor: null }]);
     mount(<Harness />);
     expect(await screen.findByText('No runs yet.')).toBeInTheDocument();
-    expect(screen.getByText('Every execution of this workflow lands here.')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Send a message from the Test panel — every execution of this workflow lands here, along with anything a trigger starts.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Press Run/)).not.toBeInTheDocument();
   });
 
   it('says something different when it is the filters that emptied it', async () => {

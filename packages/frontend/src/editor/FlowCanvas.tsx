@@ -1057,22 +1057,39 @@ export function EditorSidePanel({
   // canvas — you closed the panel to *look at* the workflow around the step you
   // are configuring, and losing the selection would take the readthrough strip
   // and "Move into a loop" with it.
-  const [inspectorOpen, setInspectorOpen] = useState(true);
-  /* `reopenSignal` is the *only* thing that opens this panel. A selection used
-     to open it too, which meant a plain click anywhere on the canvas threw the
-     drawer over the workflow — and a closed panel could not be kept closed
-     while picking through the steps around it.
-     The canvas bumps this counter from `openNodePanel`, and only from things
-     that mean "configure this step": double-click, the tile's pencil, edit
-     mode, ⌘K's "go to step", the failed-run banner. A counter rather than a
-     boolean because re-asking for the panel on the step already selected
-     changes no other prop, and that has to still work. */
+  /* **Shut until something asks for it.** It used to mount open, which is why
+     removing the open-on-selection effect was not on its own enough to stop a
+     click opening the panel: the drawer was already open, so selecting a step
+     only swapped that step's params into a panel nobody had closed. Caught in a
+     browser — the jsdom tests passed because they render this component with a
+     step already selected and so never saw the mount-open state.
+
+     Mounting *with* a selection is the one exception, and it is not the case
+     above: the editor mounts with nothing selected, so arriving already on a
+     step means something put you there — a `?node=` deep link, a run's failure
+     banner — and landing on a step with its panel shut would hide the thing you
+     followed the link to read.
+
+     After mount, a step's panel is opened by exactly one thing: `reopenSignal`,
+     which the canvas bumps from `openNodePanel` — double-click, the tile's
+     pencil, ⌘K's "go to step", the failed-run banner. A counter rather than a
+     boolean because re-asking on the step already selected changes no other
+     prop, and that has to still work. */
+  const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(selected));
   const lastReopenSignal = useRef(reopenSignal);
   useEffect(() => {
     if (reopenSignal === lastReopenSignal.current) return;
     lastReopenSignal.current = reopenSignal;
     setInspectorOpen(true);
   }, [reopenSignal]);
+
+  /* A crew member and the config facet keep opening on selection, and the
+     asymmetry is the point: neither has a double-click or a pencil to ask with,
+     and this panel is the only place either one exists at all. A step has three
+     other ways in and a canvas you want to see past. */
+  useEffect(() => {
+    if (occupant === 'member' || occupant === 'config') setInspectorOpen(true);
+  }, [occupant]);
 
   // The canvas moves with the drawer, so it has to be told. Reported from an
   // effect rather than from the close handler because the panel also opens

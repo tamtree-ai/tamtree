@@ -185,7 +185,6 @@ test('a docked drawer can read what the agent did', async ({ page }) => {
   });
   expect(overflow, 'the trace does not widen the detail pane').toBeLessThanOrEqual(1);
 
-  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/docked-trace.png` });
   const treeBox = await tree.evaluate((el) => el.getBoundingClientRect().width);
   expect(treeBox, 'the tree keeps its own column beside the trace').toBeGreaterThan(300);
 });

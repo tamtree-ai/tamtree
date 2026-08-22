@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { RunBody, type RunBodyProps } from './RunBody';
@@ -176,5 +176,90 @@ describe('RunBody’s details slot', () => {
     const strip = container.firstElementChild!.lastElementChild!;
     expect(strip.className).toContain('max-h-');
     expect(strip.className).toContain('overflow-auto');
+  });
+});
+
+/* §2.8 — the timeline, and D-B1's other half: a **run** fact belongs in the
+   frame, not in a pane that answers about one row. */
+describe('RunBody’s Steps | Timing toggle', () => {
+  const STEP = {
+    step_index: 0,
+    node_id: 'gate',
+    node_type: 'tamtree.approval',
+    status: 'succeeded',
+    output_ref: null,
+    duration_ms: 40,
+    error: null,
+    tokens_in: 0,
+    tokens_out: 0,
+    cost_usd: 0,
+    model: null,
+    provider: null,
+    started_at: '2026-08-21T09:00:00.000Z',
+    finished_at: '2026-08-21T09:00:00.040Z',
+    iteration: null,
+    items_in: null,
+    items_out: null,
+    ports: null,
+    variables: null,
+  };
+
+  it('is offered in expanded mode only', () => {
+    const { unmount } = mount({ expanded: true, tree: controller({ steps: [STEP] }) });
+    expect(screen.getByRole('button', { name: 'Timing' })).toBeTruthy();
+    unmount();
+
+    // Docked, the tree owns 366px of a 229px-tall body: there is no room for a
+    // second thing to be looking at, and the toggle would be offering one.
+    mount({ tree: controller({ steps: [STEP] }) });
+    expect(screen.queryByRole('button', { name: 'Timing' })).toBeNull();
+  });
+
+  it('replaces the tree rather than crowding in beside it', () => {
+    mount({ expanded: true, tree: controller({ steps: [STEP] }) });
+    expect(screen.getByRole('tree')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Timing' }));
+    expect(screen.getByTestId('run-timeline')).toBeTruthy();
+    // Two regions, not three — the split is the whole layout argument.
+    expect(screen.queryByRole('tree')).toBeNull();
+    // And the pane goes on answering while the left side changes.
+    expect(screen.getByText(/Pick any row in the tree/)).toBeTruthy();
+  });
+
+  it('labels a bar with the step’s own id, as the tree does', () => {
+    mount({
+      expanded: true,
+      tree: controller({
+        steps: [{ ...STEP, node_id: 'enrich.format' }],
+      }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Timing' }));
+    // `format`, not `enrich.format`: a bar named for its path beside a row
+    // named for the step would read as two different steps.
+    expect(screen.getByText('format')).toBeTruthy();
+  });
+
+  it('says which pass a bar belongs to, because the axis cannot', () => {
+    /* Found in a browser. The tree tells passes apart by nesting them under
+       `Pass 1`…`Pass 4`; a timeline is one flat axis, and without the pass a
+       four-pass loop draws four bars all labelled `start` — leaving the reader
+       no way to say which pass was the slow one, which is the single question a
+       loop's timeline exists to answer. */
+    mount({
+      expanded: true,
+      tree: controller({
+        steps: [
+          /* `iteration: null` on purpose — that is what the wire actually
+             sends for these rows, S1 notwithstanding, so the pass has to come
+             out of the path. */
+          { ...STEP, node_id: 'revisions:0.start', iteration: null },
+          { ...STEP, step_index: 1, node_id: 'revisions:1.start', iteration: null },
+        ],
+      }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Timing' }));
+    expect(screen.getByText('start · pass 1')).toBeTruthy();
+    expect(screen.getByText('start · pass 2')).toBeTruthy();
   });
 });

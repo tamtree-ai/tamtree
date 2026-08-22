@@ -238,3 +238,64 @@ test('Run details is expanded mode’s, and docked mode does not pay for it', as
   });
   expect(columns, 'the fold’s grid found a container to query').toBeGreaterThan(1);
 });
+
+/* §2.8 — the timeline, and D-B1's other half: a **run** fact goes in the frame.
+   The tree is ordered and indented by structure, which is what makes it the
+   right way to find a step and the wrong way to see what overlapped. */
+test('expanded mode can swap the tree for where the time went', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await login(page);
+  const run = await busyRun(page);
+
+  await page.goto(`/flows/${run.flow_id}/edit?run=${run.id}`);
+  await expect(page.locator('[role=tree]')).toBeVisible();
+
+  // Docked offers no choice: the tree owns 366px of a 229px-tall body, and
+  // there is no room to be looking at a second thing.
+  await expect(page.getByRole('button', { name: 'Timing' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Expand run drawer' }).click();
+  const timing = page.getByRole('button', { name: 'Timing' });
+  await expect(timing).toBeVisible();
+  await timing.click();
+
+  const timeline = page.getByTestId('run-timeline');
+  await expect(timeline).toBeVisible();
+  // It *replaces* the tree — two regions, not three.
+  await expect(page.locator('[role=tree]')).toHaveCount(0);
+  // And the pane goes on answering while the left side changes.
+  await expect(page.getByText(/Pick any row in the tree/)).toBeVisible();
+
+  // Bars are laid out to scale inside the column, not spilling out of it.
+  const overflow = await timeline.evaluate((el) => {
+    const box = el.parentElement as HTMLElement;
+    return box.scrollWidth - box.clientWidth;
+  });
+  expect(overflow, 'the bars fit the column they are drawn in').toBeLessThanOrEqual(1);
+
+  /* A loop's passes must be tellable apart. The tree does it by nesting them
+     under `Pass 1`…`Pass 4`; a flat time axis cannot, and without the pass in
+     the label a four-pass run draws four bars all called `start`. Skipped on a
+     run with no loop, which has nothing to disambiguate. */
+  const bars = timeline.getByRole('button');
+  const labels = await bars.evaluateAll((els) =>
+    els.map((el) => el.querySelector('span')?.textContent ?? ''),
+  );
+  const passes = labels.filter((label) => / · pass \d+$/.test(label));
+  if (passes.length > 0) {
+    expect(new Set(passes).size, 'each pass is named once, not four times over').toBe(
+      passes.length,
+    );
+  }
+
+  // Picking a bar moves the pane, which is what makes it a view of the run
+  // rather than a picture of one.
+  await timeline.getByRole('button').first().click();
+  await expect(page.getByText(/Pick any row in the tree/)).toHaveCount(0);
+
+  /* Not remembered, deliberately — `drawer-layout.ts`'s rule for expanded
+     itself. Leaving and coming back shows the tree, because that is what a
+     drawer is for. */
+  await page.getByRole('button', { name: 'Restore run drawer' }).click();
+  await expect(page.locator('[role=tree]')).toBeVisible();
+});

@@ -195,7 +195,11 @@ class GoogleSheetsAppendNode(ProgrammaticNode):
                 "label": "Row values",
                 "type": "json",
                 "default": [],
-                "description": 'JSON array of cell values, e.g. ["a", "b"]',
+                "description": (
+                    "One cell per column, in the order they appear in the sheet."
+                    " A cell can be an expression, so a row can carry data from"
+                    " an earlier step."
+                ),
             },
         ],
     )

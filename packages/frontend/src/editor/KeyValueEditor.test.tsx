@@ -55,7 +55,7 @@ describe('KeyValueEditor rows (T3.13)', () => {
 
   it('gives every row the data picker a string param gets — the whole point', () => {
     setup({ email: '' });
-    expect(screen.getByRole('button', { name: /use data from/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
   });
 
   it('adds a row and writes the name into the param value', () => {
@@ -120,6 +120,50 @@ describe('KeyValueEditor rows (T3.13)', () => {
       />,
     );
     expect(screen.getByText(/add one to set a value on every item/i)).toBeInTheDocument();
+  });
+});
+
+describe('KeyValueEditor list rows (a sheet row’s cells)', () => {
+  it('renders one nameless row per cell, addressed by position', () => {
+    setup(['Ada', 'ada@example.com'], { shape: 'list', noun: 'cell' });
+    expect(screen.getByRole('textbox', { name: 'Cell 1' })).toHaveTextContent('Ada');
+    expect(screen.getByRole('textbox', { name: 'Cell 2' })).toHaveTextContent('ada@example.com');
+    // No name to edit: the position is the name.
+    expect(screen.queryByLabelText('Cell name 1')).not.toBeInTheDocument();
+  });
+
+  it('gives each cell the same data picker every other value control has', () => {
+    setup([''], { shape: 'list', noun: 'cell' });
+    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
+  });
+
+  it('writes a cell back into the array at its own position', () => {
+    const { onChange } = setup(['Ada', ''], { shape: 'list', noun: 'cell' });
+    const box = screen.getByRole('textbox', { name: 'Cell 2' });
+    box.textContent = 'ada@example.com';
+    fireEvent.input(box);
+    expect(onChange).toHaveBeenLastCalledWith(['Ada', 'ada@example.com']);
+  });
+
+  it('adds an empty cell as a cell — a blank column is a column', () => {
+    const { onChange } = setup(['Ada'], { shape: 'list', noun: 'cell' });
+    fireEvent.click(screen.getByRole('button', { name: /add cell/i }));
+    expect(onChange).toHaveBeenLastCalledWith(['Ada', '']);
+  });
+
+  it('reorders cells from the ⋯ menu — which column a value lands in is the whole point', () => {
+    const { onChange } = setup(['Ada', 'Lovelace'], { shape: 'list', noun: 'cell' });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions for cell 2' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move up' }));
+    expect(onChange).toHaveBeenLastCalledWith(['Lovelace', 'Ada']);
+  });
+
+  it('calls the rows view by its own noun — “Rows” beside a sheet param names the wrong thing', () => {
+    setup(['Ada'], { shape: 'list', noun: 'cell' });
+    expect(screen.getByRole('button', { name: 'Cells' })).toBeInTheDocument();
   });
 });
 

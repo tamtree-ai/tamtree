@@ -313,7 +313,10 @@ class SetNode:
                 "label": "Fields",
                 "type": "json",
                 "default": {},
-                "description": "Object of field name to value; values may use {{ }}.",
+                "description": (
+                    "Each key becomes a field on every item. A value is text, "
+                    "or a reference to an earlier step's data."
+                ),
             },
             {
                 "name": "keep_only_set",

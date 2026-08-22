@@ -36,7 +36,7 @@ import type { StepContract } from '../lib/flows';
 import { cn } from '../lib/utils';
 import { ExpressionModeField } from './ExpressionModeField';
 import type { VariableSpec } from './types';
-import type { UpstreamRef } from './InsertDataMenu';
+import type { UpstreamRef } from './upstream-ref';
 import { SCHEMA_GHOST_INPUT_CLASS } from './schema-types';
 import { AccessorChip } from './steppanel/AccessorChip';
 import type { DirectRead } from './steppanel/direct-read';
@@ -47,13 +47,14 @@ import {
   isKvEditable,
   kvRowsFromText,
   kvRowsFromValue,
+  kvRowsLabel,
   kvValueFromRows,
   newKvId,
   type KvRow,
   type KvShape,
 } from './key-value-rows';
 
-type Mode = 'rows' | 'json';
+export type KvMode = 'rows' | 'json';
 
 /**
  * §G1 — how a row's name is read back by whatever consumes it.
@@ -112,6 +113,14 @@ export interface KeyValueEditorProps {
    *  case, which is the half of the header that has to be readable while the
    *  section is shut. */
   hideLabel?: boolean;
+  /** Controlled `Fields | JSON`, for a caller that draws the switch itself —
+   *  `ParamPanel` renders it into the card header's `accessory` slot so the
+   *  card title, the count and the view switch are one row rather than two.
+   *  Supplying these means "I draw the tabs"; the editor then draws none.
+   *  Uncontrolled and unchanged for every other caller. Same shape §G6 gave
+   *  `InlineDisclosure` when its summary had to move into a card header. */
+  mode?: KvMode;
+  onModeChange?: (mode: KvMode) => void;
   /* The pill wiring, passed straight through to each row's value control. */
   nodeNames?: Record<string, string>;
   upstreamSteps?: UpstreamRef[];
@@ -125,6 +134,12 @@ export interface KeyValueEditorProps {
   onEditVariables?: () => void;
   payload?: StepContract;
   onWantContracts?: () => void;
+  /** §A3's dock frame, passed straight through to each row's value control —
+   *  a mapping row is exactly the case it exists for: the fields and the value
+   *  they are going into, side by side rather than one over the other. */
+  wantsDock?: boolean;
+  overlayHost?: HTMLElement | null;
+  onDockOpenChange?: (open: boolean) => void;
 }
 
 export function KeyValueEditor({
@@ -140,6 +155,8 @@ export function KeyValueEditor({
   resolvedValues,
   directRead,
   hideLabel = false,
+  mode: controlledMode,
+  onModeChange,
   nodeNames,
   upstreamSteps,
   upstreamNames,
@@ -149,9 +166,18 @@ export function KeyValueEditor({
   onEditVariables,
   payload,
   onWantContracts,
+  wantsDock,
+  overlayHost,
+  onDockOpenChange,
 }: KeyValueEditorProps) {
   const editable = isKvEditable(value, shape);
-  const [mode, setMode] = useState<Mode>('rows');
+  const [ownMode, setOwnMode] = useState<KvMode>('rows');
+  const mode = controlledMode ?? ownMode;
+  const setMode = onModeChange ?? setOwnMode;
+  /* Controlled means the caller has taken the switch — it is drawing it
+     somewhere this component cannot reach (a card header), and drawing a
+     second one here would be two controls over one piece of state. */
+  const drawsOwnTabs = controlledMode === undefined;
   const [rows, setRows] = useState<KvRow[]>(() => kvRowsFromValue(value, shape));
   // What we last wrote out, so an external change (undo, a Composer edit, a
   // save round-trip) resyncs the rows while our own keystroke does not — that
@@ -203,6 +229,7 @@ export function KeyValueEditor({
 
   return (
     <div className="flex flex-col gap-2">
+      {(!hideLabel || drawsOwnTabs) && (
       <div
         className={cn(
           'flex flex-wrap items-center gap-2',
@@ -218,34 +245,35 @@ export function KeyValueEditor({
             {rows.length > 0 && <CountChip count={rows.length} label={plural(rows.length)} />}
           </div>
         )}
-        <div
-          className="flex gap-0.5 rounded-btn bg-surface-2 p-0.5"
-          role="group"
-          aria-label={`${label} view`}
-        >
-          <ModeTab active={mode === 'rows'} onClick={() => setMode('rows')}>
-            {noun === 'field' ? 'Fields' : 'Rows'}
-          </ModeTab>
-          <ModeTab active={mode === 'json'} onClick={() => setMode('json')}>
-            JSON
-          </ModeTab>
-        </div>
+        {drawsOwnTabs && (
+          <KvModeTabs
+            mode={mode}
+            onModeChange={setMode}
+            rowsLabel={kvRowsLabel(noun, shape)}
+            ariaLabel={`${label} view`}
+          />
+        )}
       </div>
+      )}
 
       {mode === 'rows' ? (
         <div className="flex flex-col gap-2">
-          <div className="overflow-hidden rounded-lg border border-line bg-surface">
-            {rows.length === 0 ? (
-              <p className="px-3.5 py-3 text-sm text-ink-3">
-                {emptyHint ?? `No ${plural(2)} yet — add one to set a value here.`}
-              </p>
-            ) : (
-              <div className="divide-y divide-line">
+          {/* One card per row, not a divided list. A pair is a name, a value
+              and two controls over it — four lines of unequal weight — and a
+              hairline between two of those reads as "one long table" rather
+              than "these belong together". */}
+          {rows.length === 0 ? (
+            <p className="rounded-lg border border-line bg-surface px-3.5 py-3 text-sm text-ink-3">
+              {emptyHint ?? `No ${plural(2)} yet — add one to set a value here.`}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2.5">
                 {rows.map((row, index) => (
                   <PairRow
                     key={row.id}
                     row={row}
                     index={index}
+                    shape={shape}
                     noun={noun}
                     label={Noun}
                     clash={row.name.trim() !== '' && duplicates.has(row.name.trim())}
@@ -279,14 +307,16 @@ export function KeyValueEditor({
                     onEditVariables={onEditVariables}
                     payload={payload}
                     onWantContracts={onWantContracts}
+                    wantsDock={wantsDock}
+                    overlayHost={overlayHost}
+                    onDockOpenChange={onDockOpenChange}
                   />
                 ))}
-              </div>
-            )}
-          </div>
+            </div>
+          )}
           <button
             type="button"
-            className="touch-target self-start rounded-btn border border-line-2 px-2.5 py-1.5 text-sm font-semibold text-ink-2 hover:bg-surface-2"
+            className="touch-target self-start rounded-btn border border-dashed border-brand/40 bg-brand-soft/40 px-3 py-2 text-sm font-bold text-brand-ink hover:bg-brand-soft"
             onClick={() => commit([...rows, emptyKvRow()])}
           >
             + Add {noun}
@@ -320,6 +350,7 @@ export function KeyValueEditor({
 function PairRow({
   row,
   index,
+  shape,
   noun,
   label,
   clash,
@@ -341,9 +372,13 @@ function PairRow({
   onEditVariables,
   payload,
   onWantContracts,
+  wantsDock,
+  overlayHost,
+  onDockOpenChange,
 }: {
   row: KvRow;
   index: number;
+  shape: KvShape;
   noun: string;
   /** The capitalized noun, for the row's aria labels. */
   label: string;
@@ -369,30 +404,58 @@ function PairRow({
   onEditVariables?: () => void;
   payload?: StepContract;
   onWantContracts?: () => void;
+  wantsDock?: boolean;
+  overlayHost?: HTMLElement | null;
+  onDockOpenChange?: (open: boolean) => void;
 }) {
   // ƒx (raw-expression) mode, transient and per row — never persisted, exactly
   // as `FieldRow` treats it for a string param (invariant I1).
   const [fxMode, setFxMode] = useState(false);
 
+  // A `list` row has no name to edit: its position is its name. So the header
+  // states the position where the other shapes put an editable key, and the
+  // row is addressed as "Cell 1" rather than "Cell value 1" — there is no
+  // name/value pair here to distinguish the halves of.
+  const nameless = shape === 'list';
+  const rowLabel = nameless ? `${label} ${index + 1}` : `${label} value ${index + 1}`;
+
   return (
-    <div className="flex flex-col gap-2 px-3 py-2.5">
-      <div className="touch-row flex items-center gap-2">
+    <div className="overflow-hidden rounded-lg border border-line bg-surface focus-within:border-focus">
+      <div className="touch-row flex items-center gap-2 border-b border-dashed border-line bg-surface-2/40 px-3 py-2">
         {/* §G1a: the accessor's two halves sit *outside* the input, so the box
             that highlights on hover/focus is exactly the part you can type in,
-            and the part your code must spell verbatim reads as fixed text. */}
-        {accessor && (
-          <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
-            {accessor.affix.prefix}
-          </span>
+            and the part your code must spell verbatim reads as fixed text.
+            Without an accessor the row still says what the name *is* — a key —
+            in the same fixed-text position, so all three shapes read alike. A
+            `list` puts the position there instead ("cell 2"), because that is
+            what this row's name is, and there is nothing to type. */}
+        <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
+          {nameless ? `${noun} ${index + 1}` : accessor ? accessor.affix.prefix : 'key'}
+        </span>
+        {nameless ? (
+          // The spacer keeps the pill and the ⋯ menu at the right edge, where
+          // every other row in the editor has them.
+          <span className="min-w-0 flex-1" />
+        ) : (
+          <Input
+            aria-label={`${label} name ${index + 1}`}
+            placeholder={`${noun} name`}
+            className={cn(
+              SCHEMA_GHOST_INPUT_CLASS,
+              'min-w-0 flex-1 font-mono font-semibold',
+              // The row card already recolours its own border on `focus-within`,
+              // which is what the mock draws for the active row. The input's own
+              // focus frame inside it is a second box a pixel in from the first —
+              // the same nested-frame defect `CodeEditor` and `ExpressionModeField`
+              // each had. One focus mark per row.
+              'focus:border-transparent focus:shadow-none',
+              accessor && 'px-1',
+            )}
+            value={row.name}
+            spellCheck={false}
+            onChange={(event) => onPatch({ name: event.target.value })}
+          />
         )}
-        <Input
-          aria-label={`${label} name ${index + 1}`}
-          placeholder={`${noun} name`}
-          className={cn(SCHEMA_GHOST_INPUT_CLASS, 'min-w-0 flex-1', accessor && 'px-1')}
-          value={row.name}
-          spellCheck={false}
-          onChange={(event) => onPatch({ name: event.target.value })}
-        />
         {accessor && (
           <>
             <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
@@ -401,6 +464,7 @@ function PairRow({
             <CopyAccessor code={accessor.spell(row.name)} disabled={row.name.trim() === ''} />
           </>
         )}
+        {!row.json && <ValueKindPill kind={valueKind(row.value, fxMode)} />}
         <Menu>
           <Tooltip content={`More actions for ${noun} ${index + 1}`}>
             <MenuTrigger asChild>
@@ -440,14 +504,16 @@ function PairRow({
       </div>
 
       {row.json ? (
-        <Textarea
-          aria-label={`${label} value ${index + 1}`}
-          rows={3}
-          spellCheck={false}
-          className="font-mono text-sm leading-relaxed"
-          value={row.value}
-          onChange={(event) => onPatch({ value: event.target.value })}
-        />
+        <div className="px-3 py-2.5">
+          <Textarea
+            aria-label={rowLabel}
+            rows={3}
+            spellCheck={false}
+            className="font-mono text-sm leading-relaxed"
+            value={row.value}
+            onChange={(event) => onPatch({ value: event.target.value })}
+          />
+        </div>
       ) : (
         // §G1b: the arrow is the whole statement of direction — this name is
         // *fed by* what is in the box. One glyph rather than a caption per row,
@@ -456,15 +522,22 @@ function PairRow({
         // says the rest once.
         <div className="flex items-start gap-1.5">
           {accessor && (
-            <span className="shrink-0 pt-2.5 text-ink-3">
+            <span className="shrink-0 pt-2.5 pl-2 text-ink-3">
               <ArrowLeft className="size-3.5" aria-hidden />
               <span className="sr-only">value comes from</span>
             </span>
           )}
           <div className="min-w-0 flex-1">
             <ExpressionModeField
-              ariaLabel={`${label} value ${index + 1}`}
+              ariaLabel={rowLabel}
               paramType="string"
+              // The row card is already the box; a second border here is the
+              // nested frame the Code arc found live in `CodeEditor`.
+              frame="bare"
+              // What the picker drops is an upstream *field*, whatever this row
+              // is called — and "insert a cell" would name the box you are
+              // typing into rather than the thing arriving in it.
+              placeholder={`Type a value, or insert a ${nameless ? 'field' : noun} →`}
               value={row.value}
               onChange={(next) => onPatch({ value: next })}
               fxMode={fxMode}
@@ -478,15 +551,56 @@ function PairRow({
               onEditVariables={onEditVariables}
               payload={payload}
               onWantContracts={onWantContracts}
+              wantsDock={wantsDock}
+              overlayHost={overlayHost}
+              onDockOpenChange={onDockOpenChange}
             />
-            <ResolvedValue name={row.name} values={resolvedValues} />
-            <DirectReadHint hint={directRead?.(row.value) ?? null} />
+            <div className="px-3 pb-1.5">
+              <ResolvedValue name={row.name} values={resolvedValues} />
+              <DirectReadHint hint={directRead?.(row.value) ?? null} />
+            </div>
           </div>
         </div>
       )}
 
-      {clash && <p className="text-sm text-danger-ink">Two {noun}s can’t share a name.</p>}
+      {clash && (
+        <p className="px-3 pb-2 text-sm text-danger-ink">Two {noun}s can’t share a name.</p>
+      )}
     </div>
+  );
+}
+
+/**
+ * What this row is holding, in one word.
+ *
+ * Derived on every render, never stored — the row has one value and this is a
+ * reading of it, so there is nothing here that can go stale or disagree with
+ * the box below it.
+ *
+ * `expression` is the one that is about the *view* rather than the value, and
+ * deliberately so: ƒx mode is the mode where what you see is raw engine
+ * dialect, and saying so beside the name is the difference between "why is
+ * this box full of braces" and an answer.
+ */
+function valueKind(value: string, fxMode: boolean): 'expression' | 'reference' | 'text' {
+  if (fxMode) return 'expression';
+  return value.includes('{{') ? 'reference' : 'text';
+}
+
+function ValueKindPill({ kind }: { kind: ReturnType<typeof valueKind> }) {
+  return (
+    <span
+      className={cn(
+        'shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold',
+        kind === 'expression'
+          ? 'bg-brand-soft text-brand-ink'
+          : kind === 'reference'
+            ? 'bg-surface-2 text-ink-2'
+            : 'bg-surface-2 text-ink-3',
+      )}
+    >
+      {kind}
+    </span>
   );
 }
 
@@ -645,6 +759,35 @@ function RawJson({
           Not valid JSON yet — the rows still have your last saved value.
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * The `Fields | JSON` switch, on its own so a caller that hosts it in a card
+ * header renders the *same* control rather than a lookalike. Exported for
+ * exactly one reason and it is a good one: two segmented switches over one
+ * piece of state, drawn by two files, drift.
+ */
+export function KvModeTabs({
+  mode,
+  onModeChange,
+  rowsLabel,
+  ariaLabel,
+}: {
+  mode: KvMode;
+  onModeChange: (mode: KvMode) => void;
+  rowsLabel: string;
+  ariaLabel: string;
+}) {
+  return (
+    <div className="flex gap-0.5 rounded-btn bg-surface-2 p-0.5" role="group" aria-label={ariaLabel}>
+      <ModeTab active={mode === 'rows'} onClick={() => onModeChange('rows')}>
+        {rowsLabel}
+      </ModeTab>
+      <ModeTab active={mode === 'json'} onClick={() => onModeChange('json')}>
+        JSON
+      </ModeTab>
     </div>
   );
 }

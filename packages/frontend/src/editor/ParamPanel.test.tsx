@@ -29,6 +29,9 @@ interface PanelOptions {
   health?: TriggerHealth;
   /** Override the manifest `name` (e.g. `tamtree.code` for the CN2 rows editor). */
   name?: string;
+  /** Override the manifest kind. Defaults to `action`; a trigger is how
+   *  DataStrip (the remaining Input-adjacent surface) is mounted. */
+  kind?: NodeManifest['kind'];
   /** P2.2: what `/api/knowledge-bases` returns for the `listKnowledgeBases`
    *  registry entry — `'error'` makes the call fail instead. */
   knowledgeBases?: { id: string; name: string }[] | 'error';
@@ -57,7 +60,7 @@ function panel(
     display_name: 'Demo Step',
     description: '',
     category: 'Core',
-    kind: 'action',
+    kind: options.kind ?? 'action',
     inputs: [],
     outputs: [],
     params,
@@ -184,6 +187,22 @@ describe('ParamPanel field rendering', () => {
     });
   }
 
+  it('does not put an Input card on an action step', () => {
+    panel([FIELDS.string], {}, ['webhook_trigger_1']);
+    expect(screen.queryByText('Input')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'Nothing is wired into this step yet, so it receives no data. Connect a step before it.',
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it('keeps the trigger Test data strip', () => {
+    panel([FIELDS.string], {}, [], { kind: 'trigger', name: 'tamtree.manual_trigger' });
+    expect(screen.getByText('Starts with — nothing yet')).toBeInTheDocument();
+    expect(screen.queryByText('Input')).not.toBeInTheDocument();
+  });
+
   it('shows the empty state when no node is selected', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -204,7 +223,7 @@ describe('ParamPanel field rendering', () => {
 
   it('offers the data picker on string fields (P10.19)', () => {
     panel([FIELDS.string]);
-    expect(screen.getByRole('button', { name: /use data from/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
   });
 
   /* The button drops a *reference* into the field, resolved at run time — so
@@ -212,8 +231,10 @@ describe('ParamPanel field rendering', () => {
      the claim; see `literal_only`. */
   it('offers no expression affordances on a literal-only param', () => {
     panel([{ ...FIELDS.string, literal_only: true }]);
-    expect(screen.queryByRole('button', { name: /use data from/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: /edit as expression/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Insert data' })).toBeNull();
+    // Role-agnostic: the control is a switch in a bottom toolbar and a button
+    // in a one-line inline-end one, and absence has to hold for both.
+    expect(screen.queryByLabelText(/edit as expression/i)).toBeNull();
     expect(screen.getByRole('textbox', { name: 'Name' })).toBeInTheDocument();
   });
 
@@ -260,7 +281,7 @@ describe('ParamPanel field rendering', () => {
       name: 'tamtree.code',
       props: { upstreamSteps: [{ id: 'fetch', name: 'Fetch orders' }] },
     });
-    expect(screen.getByRole('button', { name: /use data from/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
   });
 
   it('offers Run code on the Code card title bar (CN3)', () => {
@@ -281,7 +302,9 @@ describe('ParamPanel field rendering', () => {
     // not the Code node has no sandbox to describe and gets neither. This is
     // the positive, and it is the one that would break silently: the picker
     // hangs off `codeCatalog`, which only the Code node threads.
-    expect(screen.getByRole('button', { name: 'Insert data' })).toBeInTheDocument();
+    // The Code pane and each Input Data row now share the `{ } Insert data`
+    // chip — two of them on this fixture. Presence is the assertion.
+    expect(screen.getAllByRole('button', { name: 'Insert data' }).length).toBeGreaterThan(0);
     expect(screen.getByText('inputs["api key"]')).toBeInTheDocument();
     expect(screen.queryByText('items = [...]')).not.toBeInTheDocument();
   });
@@ -403,7 +426,8 @@ describe('ParamPanel field rendering', () => {
       },
     );
     expect(container.querySelector('details')!.open).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    // Code pane first in the DOM; the existing row has the same chip now.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Insert data' })[0]!);
     fireEvent.click(await screen.findByRole('button', { name: /^body\.email/ }));
     // The row is created (asserted by the sibling test); this test is that
     // creating it does not expand the section and steal the editor caret.
@@ -571,19 +595,21 @@ describe('ParamPanel field rendering', () => {
   it('ƒx toggle flips a string field between pill view and a raw textarea (P10.20)', () => {
     const { onChange } = panel([FIELDS.string], { name: '{{ $json["x"] }}' });
     // T1.6: the glyph is the visual; the accessible name says what it does.
-    const toggle = screen.getByRole('button', { name: 'Edit as expression' });
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    // A switch rather than a pressed button — this is a two-state view mode
+    // that stays on until it is turned off.
+    const toggle = screen.getByRole('switch', { name: 'Edit as expression' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
     // pill view first: the expression renders as a ƒx chip, not a textarea
     expect(screen.getByRole('textbox', { name: 'Name' }).tagName).not.toBe('TEXTAREA');
 
     fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
     const raw = screen.getByRole('textbox', { name: 'Name' }) as HTMLTextAreaElement;
     expect(raw.tagName).toBe('TEXTAREA');
     expect(raw.value).toBe('{{ $json["x"] }}');
 
     fireEvent.click(toggle); // back to pills
-    expect(toggle).toHaveAttribute('aria-pressed', 'false');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByRole('textbox', { name: 'Name' }).tagName).not.toBe('TEXTAREA');
     // the toggle itself never edits the value
     expect(onChange).not.toHaveBeenCalled();
@@ -1707,5 +1733,220 @@ describe('the trigger payload schema (T3.4)', () => {
   it('leaves other json params on the plain textarea', () => {
     panel([{ name: 'body', label: 'Body', type: 'json' }], { body: { a: 1 } });
     expect(screen.queryByRole('button', { name: 'JSON' })).not.toBeInTheDocument();
+  });
+});
+
+/**
+ * Phase 5 — the sweep. The picker reached every param the moment
+ * `ExpressionModeField` mounted it, which is exactly the kind of claim that is
+ * true in the abstract and wrong on three node types. So: each of these is
+ * rendered and read — the picker opens on the param, names *that* param as its
+ * target, and what it inserts is the `{{ }}` the engine resolves.
+ *
+ * Params are transcribed from the manifests they belong to
+ * (`packages/nodes/tamtree_nodes/http.py`, `utility.py`, `connectors/launch.py`,
+ * `packages/ai/tamtree_ai/nodes.py`); `packages/nodes/tests/test_param_controls.py`
+ * pins the types this file assumes, so a manifest edit cannot quietly leave
+ * this sweep asserting something the product no longer does.
+ */
+describe('the data picker, on every node type that maps upstream data', () => {
+  const UPSTREAM = {
+    flowId: 'flow-1',
+    upstreamSteps: [{ id: 'fetch', name: 'Fetch orders' }],
+  };
+  const CONTRACTS = {
+    fetch: {
+      node_id: 'fetch',
+      port: 'main',
+      provenance: null,
+      json_schema: {},
+      fields: [
+        {
+          name: 'email',
+          path: 'email',
+          expression: '["email"]',
+          type: 'string',
+          required: false,
+          sample: 'ada@example.com',
+          children: [],
+          description: null,
+        },
+      ],
+      drift: [],
+      sources: [],
+      sample_source: 'run' as const,
+      run_id: null,
+    },
+  };
+  const REF = '{{ $node("fetch").json["email"] }}';
+
+  const str = (name: string, label: string): ParamField => ({ name, label, type: 'string' });
+  const map = (name: string, label: string): ParamField => ({ name, label, type: 'json' });
+
+  interface Case {
+    /** The node type, which is what `keyValueParam` is keyed by. */
+    node: string;
+    param: ParamField;
+    /** Existing value, for the row-shaped params — a map with no rows has no
+     *  value control to insert into, and adding one is `KeyValueEditor`'s own
+     *  test, not this one. */
+    value?: unknown;
+    /** What the picker's header must name. A row names itself by its
+     *  `key-value-params.ts` **noun** — "Header value 1", not "Headers value
+     *  1" — which is right inside one panel and is also why an HTTP body row
+     *  and a Set Fields row both say "Field value 1". */
+    target: string;
+    /** What lands in the param. */
+    expected: unknown;
+  }
+
+  const CASES: [string, Case][] = [
+    [
+      'HTTP · URL',
+      { node: 'tamtree.http_request', param: str('url', 'URL'), target: 'URL', expected: REF },
+    ],
+    [
+      'HTTP · a header value',
+      {
+        node: 'tamtree.http_request',
+        param: map('headers', 'Headers'),
+        value: { 'X-Customer': '' },
+        target: 'Header value 1',
+        expected: { 'X-Customer': REF },
+      },
+    ],
+    [
+      'HTTP · a query parameter',
+      {
+        node: 'tamtree.http_request',
+        param: map('query', 'Query parameters'),
+        value: { email: '' },
+        target: 'Parameter value 1',
+        expected: { email: REF },
+      },
+    ],
+    [
+      'HTTP · a body field',
+      {
+        node: 'tamtree.http_request',
+        param: map('body', 'JSON body'),
+        value: { to: '' },
+        target: 'Field value 1',
+        expected: { to: REF },
+      },
+    ],
+    [
+      'Code · an Input Data row (§G)',
+      {
+        node: 'tamtree.code',
+        param: { name: 'input_data', label: 'Inputs', type: 'collection' },
+        value: [{ key: 'who', value: '' }],
+        target: 'Input value 1',
+        expected: [{ key: 'who', value: REF }],
+      },
+    ],
+    [
+      'If · the condition',
+      {
+        node: 'tamtree.if',
+        param: str('condition', 'Condition'),
+        target: 'Condition',
+        expected: REF,
+      },
+    ],
+    [
+      'Filter · the condition',
+      {
+        node: 'tamtree.filter',
+        param: str('condition', 'Condition'),
+        target: 'Condition',
+        expected: REF,
+      },
+    ],
+    [
+      'Switch · the value matched against the cases',
+      { node: 'tamtree.switch', param: str('value', 'Value'), target: 'Value', expected: REF },
+    ],
+    [
+      'Agent step · the input sent to the agent',
+      {
+        node: 'tamtree.agent_step',
+        param: str('prompt', 'Input'),
+        target: 'Input',
+        expected: REF,
+      },
+    ],
+    [
+      'Chat · the prompt',
+      { node: 'tamtree.llm_chat', param: str('prompt', 'Prompt'), target: 'Prompt', expected: REF },
+    ],
+    [
+      'Gmail · the body of the mail',
+      {
+        node: 'tamtree.gmail_send',
+        param: str('body', 'Body'),
+        target: 'Body',
+        expected: REF,
+      },
+    ],
+    [
+      'Set Fields · a field value',
+      {
+        node: 'tamtree.set',
+        param: map('fields', 'Fields'),
+        value: { greeting: '' },
+        target: 'Field value 1',
+        expected: { greeting: REF },
+      },
+    ],
+    [
+      'Knowledge upsert · a metadata attribute',
+      {
+        node: 'tamtree.knowledge_upsert',
+        param: map('metadata', 'Metadata'),
+        value: { title: '' },
+        target: 'Attribute value 1',
+        expected: { title: REF },
+      },
+    ],
+    [
+      'Return · a field of the result',
+      {
+        node: 'tamtree.return',
+        param: map('data', 'Result'),
+        value: { order: '' },
+        target: 'Field value 1',
+        expected: { order: REF },
+      },
+    ],
+    [
+      // The only `list`: no names anywhere, so the row is addressed by the
+      // column it is, and the value lands at that position in the array.
+      'Google Sheets · a cell of the row',
+      {
+        node: 'tamtree.google_sheets_append',
+        param: map('values', 'Row values'),
+        value: [''],
+        target: 'Cell 1',
+        expected: [REF],
+      },
+    ],
+  ];
+
+  it.each(CASES)('%s', async (_name, testCase) => {
+    const { onChange } = panel(
+      [testCase.param],
+      testCase.value === undefined ? {} : { [testCase.param.name]: testCase.value },
+      ['Fetch orders'],
+      { name: testCase.node, contracts: CONTRACTS, props: UPSTREAM },
+    );
+    // One param, so one trigger — the picker a row carries and the picker a
+    // whole param carries are the same control, and this is where that would
+    // stop being true.
+    fireEvent.click(screen.getByRole('button', { name: 'Insert data' }));
+    const sheet = screen.getByRole('dialog', { name: 'Insert data' });
+    expect(within(sheet).getByText(testCase.target)).toBeInTheDocument();
+    fireEvent.click(await within(sheet).findByRole('button', { name: /^email/ }));
+    expect(onChange).toHaveBeenCalledWith(testCase.param.name, testCase.expected);
   });
 });

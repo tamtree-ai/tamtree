@@ -3,11 +3,16 @@
  * one row is called in each.
  *
  * A table rather than a heuristic. "It looks like an object, so give it rows"
- * is wrong for half of them: Sort's `keys` and Switch's `cases` are *lists*,
- * a trigger's `input_schema` is a schema (and already has `SchemaBuilder`),
- * and a Code node's `packages` / `network_hosts` are bare name lists with no
- * expression in them. Only a name→value map whose value may be an expression
- * belongs here, and that set is small enough to name.
+ * is wrong for half of them: a trigger's `input_schema` is a schema (and
+ * already has `SchemaBuilder`), Sort's `keys`, Switch's `cases`,
+ * Classify's `categories` and an Agent's `members` are lists of *structured*
+ * entries with rules of their own, and a Code node's `packages` /
+ * `network_hosts` are name lists settled before the run rather than per item —
+ * an expression in one of them would resolve against nothing.
+ *
+ * What belongs here is a param whose leaves are values resolved **per item**:
+ * a name→value map (`map` / `rows`), or — for exactly one param so far — a
+ * bare array of cells (`list`). That set is small enough to name.
  *
  * Keyed by node type as well as param name, because `fields` means "the fields
  * to set" on Set and "the aggregations to compute" on Aggregate — the same word
@@ -74,6 +79,33 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     shape: 'map',
     noun: 'detail',
     emptyHint: 'No extra details yet — add one to store it alongside the asset.',
+  },
+  // What a document is described by — the same name→value map
+  // `save_asset:metadata` is, and read per item, so "file this chunk under the
+  // customer this run is about" is a `{{ }}` expression or it is nothing.
+  //
+  // Its opposite number, `knowledge_search:filters`, is deliberately NOT here:
+  // `ParamPanel` gives it `FilterBuilder` (D-K10), which offers that knowledge
+  // base's real metadata keys — something generic rows cannot do — and carries
+  // its own "Use an expression" escape for the whole-object case. An entry here
+  // would be dead anyway, since that branch is taken first.
+  'tamtree.knowledge_upsert:metadata': {
+    shape: 'map',
+    noun: 'attribute',
+    emptyHint: 'No attributes yet — add one to store it with every piece, so searches can filter on it.',
+  },
+  // A sub-workflow's own result. Resolved per item, so the values here are
+  // exactly where an upstream reference belongs.
+  'tamtree.return:data': {
+    shape: 'map',
+    noun: 'field',
+    emptyHint: 'No fields yet — add one to shape what this pass hands back to its caller.',
+  },
+  // The one list: a sheet row is its cells in order, with no names anywhere.
+  'tamtree.google_sheets_append:values': {
+    shape: 'list',
+    noun: 'cell',
+    emptyHint: 'No cells yet — add one per column, in the order they appear in the sheet.',
   },
   // The Code node's inputs are a *collection* of `{key, value}` rows, and the
   // order is what the author reads back, so the stored shape stays a list.

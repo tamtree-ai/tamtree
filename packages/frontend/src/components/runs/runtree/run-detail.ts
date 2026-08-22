@@ -458,7 +458,7 @@ export interface VariableRow {
    */
   state: 'value' | 'unset' | 'truncated';
   /** The value as text, for `state === 'value'`. Never HTML: run data is
-   *  hostile input, the rule `InsertDataMenu.tsx` already states. */
+   *  hostile input, the rule `insertpicker/InsertPicker.tsx` states. */
   text: string;
   /**
    * This step wrote it — it differs from what the step before had.

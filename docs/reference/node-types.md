@@ -137,7 +137,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 |---|---|---|---|---|
 | `spreadsheet_id` | `string` | yes | — |  |
 | `range` | `string` | no | `Sheet1!A1` |  |
-| `values` | `json` | no | `[]` | JSON array of cell values, e.g. ["a", "b"] |
+| `values` | `json` | no | `[]` | One cell per column, in the order they appear in the sheet. A cell can be an expression, so a row can carry data from an earlier step. |
 
 ### `tamtree.notion_create_page`
 
@@ -243,7 +243,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `fields` | `json` | no | `{}` | Object of field name to value; values may use {{ }}. |
+| `fields` | `json` | no | `{}` | Each key becomes a field on every item. A value is text, or a reference to an earlier step's data. |
 | `keep_only_set` | `boolean` | no | `False` |  |
 
 ### `tamtree.set_variable`

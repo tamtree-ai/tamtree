@@ -6,6 +6,7 @@ import {
   isKvEditable,
   kvRowsFromText,
   kvRowsFromValue,
+  kvRowsLabel,
   kvRowsText,
   kvValueFromRows,
   newKvId,
@@ -71,6 +72,30 @@ describe('kvRowsFromValue / kvValueFromRows', () => {
     expect(kvValueFromRows([row('  email  ', 'x')], 'map')).toEqual({ email: 'x' });
   });
 
+  it('reads a list param into one nameless row per cell, in order', () => {
+    const rows = kvRowsFromValue(['a', 2, '{{ $json["email"] }}'], 'list');
+    expect(rows.map((r) => [r.name, r.value, r.json])).toEqual([
+      ['', 'a', false],
+      ['', '2', true],
+      ['', '{{ $json["email"] }}', false],
+    ]);
+  });
+
+  it('a list keeps its blank cells — dropping one would shift every column after it', () => {
+    const rows = [row('', 'Ada'), row('', ''), row('', '{{ $json["total"] }}')];
+    expect(kvValueFromRows(rows, 'list')).toEqual(['Ada', '', '{{ $json["total"] }}']);
+  });
+
+  it('round-trips a list: values and their order, blanks included', () => {
+    const rows = [row('', 'Ada'), row('', ''), row('', '{"n":1}', true)];
+    const back = kvRowsFromValue(kvValueFromRows(rows, 'list'), 'list');
+    expect(back.map((r) => [r.value, r.json])).toEqual([
+      ['Ada', false],
+      ['', false],
+      ['{\n  "n": 1\n}', true],
+    ]);
+  });
+
   it('an empty row starts blank and not JSON', () => {
     const blank = emptyKvRow();
     expect(blank).toMatchObject({ name: '', value: '', json: false });
@@ -95,6 +120,26 @@ describe('isKvEditable', () => {
 
   it('accepts a list of objects for the rows shape', () => {
     expect(isKvEditable([{ key: 'a', value: 'b' }], 'rows')).toBe(true);
+  });
+
+  it('accepts any array for the list shape, and nothing else', () => {
+    expect(isKvEditable([], 'list')).toBe(true);
+    expect(isKvEditable(['a', 2, null, true], 'list')).toBe(true);
+    // Structure in a cell is edited as JSON text in its row, as a map's value
+    // is — refusing it here would make the row's own JSON toggle empty the
+    // editor.
+    expect(isKvEditable([{ a: 1 }], 'list')).toBe(true);
+    expect(isKvEditable({ a: 1 }, 'list')).toBe(false);
+    expect(isKvEditable('{{ $json["row"] }}', 'list')).toBe(false);
+  });
+});
+
+describe('kvRowsLabel', () => {
+  it('names a list’s rows after its own noun, and leaves the other two shapes alone', () => {
+    expect(kvRowsLabel('cell', 'list')).toBe('Cells');
+    expect(kvRowsLabel('field', 'map')).toBe('Fields');
+    expect(kvRowsLabel('header', 'map')).toBe('Rows');
+    expect(kvRowsLabel('input', 'rows')).toBe('Rows');
   });
 });
 

@@ -16,9 +16,16 @@
  */
 import { useEffect, useState } from 'react';
 
-import { SHEET_BELOW_PX } from '../InsertDataMenu';
-
-export { SHEET_BELOW_PX };
+/** Below this the picker is a bottom sheet rather than an anchored popover.
+ *  A *width* query, unlike the `pointer: coarse` floor on tap targets: this
+ *  one is about space, and a narrow window on a laptop has the same problem.
+ *
+ *  T3.11's number, and its argument, carried over verbatim when
+ *  `InsertDataMenu` — where both used to live — was retired: a 300px popover
+ *  anchored to a field inside a panel that is itself an overlay is a box you
+ *  cannot reach the bottom of on a tablet, and Radix's anchoring has nowhere
+ *  to put it. */
+export const SHEET_BELOW_PX = 1024;
 
 /** The dock's own floor. A 1280px tablet is still a finger (design spec's own
  *  argument for why this is a second, independent width query rather than the
@@ -40,8 +47,7 @@ export function resolvePickerFrame(viewportWidth: number, wantsDock: boolean): P
 
 /** One `matchMedia` query, watched. Both callers below ask a question whose
  *  *unanswered* state (no `window.matchMedia` at all — every render in a
- *  jsdom test that has not stubbed it, `InsertDataMenu.test.tsx`'s own
- *  pattern) must read as "no" rather than "yes": a narrow-query default of
+ *  jsdom test that has not stubbed it) must read as "no" rather than "yes": a narrow-query default of
  *  "yes" would make every untouched test believe the window is a phone, and a
  *  dock-eligible-width default of "yes" would dock a picker no test ever
  *  asked to widen the window for. Phrasing both queries as "is it cramped /

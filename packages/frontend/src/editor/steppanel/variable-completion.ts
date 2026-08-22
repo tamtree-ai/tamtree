@@ -188,7 +188,7 @@ function itemFieldOption(field: ItemFieldRef): Completion {
  * *"this flow has no variables yet"* and link to Flow settings. A popup that
  * appears only to report absence trains people to stop typing `@`; a button
  * that says it is the only thing that teaches a first-time author the feature
- * is there at all. That is `InsertDataMenu`'s warn-don't-hide rule, and the
+ * is there at all. That is the data picker's warn-don't-hide rule, and the
  * split between the two halves is deliberate.
  */
 export function codeCompletion(sources: CodeCompletionSources) {

@@ -19,7 +19,9 @@
  * preserves every named row's name and value, in order. It holds by
  * construction — `kvValueFromRows` writes only what `kvRowsFromValue` reads —
  * and is asserted directly, because the moment it fails the editor silently
- * eats the fields somebody configured.
+ * eats the fields somebody configured. Under `list` there are no names to
+ * preserve, so the law is over values alone — and every row survives it,
+ * including a blank one, because a blank cell is a cell.
  */
 
 /** How the param stores its pairs.
@@ -28,10 +30,15 @@
  *    `headers` / `body`, asset `metadata`, `data.py`'s `assignments`.
  *  - `rows` — a collection of `{key, value}` objects: the Code node's
  *    `input_data`, whose order is meaningful to the author reading it back.
+ *  - `list` — a bare JSON array of values with no names at all: Google Sheets'
+ *    `values`, one entry per cell of the row being appended. Position *is* the
+ *    name here, which is why a blank entry is kept rather than filtered out the
+ *    way an unnamed map row is — dropping cell 2 would silently shift every
+ *    cell after it one column to the left.
  *
- *  Two shapes rather than one normalized form because the stored value is the
+ *  Three shapes rather than one normalized form because the stored value is the
  *  contract with the engine, not with this editor. */
-export type KvShape = 'map' | 'rows';
+export type KvShape = 'map' | 'rows' | 'list';
 
 export interface KvRow {
   /** Stable identity for React keys and edits — never serialized. */
@@ -78,11 +85,30 @@ function valueText(value: unknown): { value: string; json: boolean } {
 export function isKvEditable(value: unknown, shape: KvShape): boolean {
   if (value == null || value === '') return true;
   if (shape === 'map') return isPlainObject(value);
-  return Array.isArray(value) && value.every((entry) => entry == null || isPlainObject(entry));
+  if (!Array.isArray(value)) return false;
+  // Any array is a list of cells. A cell is normally a scalar, but a structured
+  // one is edited as JSON text in its row exactly as a map's value is — the
+  // row's own "Value is JSON" toggle. Refusing it here would have made that
+  // toggle a way to empty the editor.
+  if (shape === 'list') return true;
+  return value.every((entry) => entry == null || isPlainObject(entry));
+}
+
+/** How many pairs a stored value holds, for a caller that only wants the
+ *  number — a card header's count chip. Goes through the same converter the
+ *  rows do rather than counting keys itself, so the number beside a card's
+ *  title cannot disagree with the rows inside it. A value rows cannot hold
+ *  counts as none, which is what the editor shows in that case too. */
+export function kvRowCount(value: unknown, shape: KvShape): number {
+  return isKvEditable(value, shape) ? kvRowsFromValue(value, shape).length : 0;
 }
 
 export function kvRowsFromValue(value: unknown, shape: KvShape): KvRow[] {
   if (!isKvEditable(value, shape)) return [];
+  if (shape === 'list') {
+    if (!Array.isArray(value)) return [];
+    return value.map((entry) => ({ id: newKvId(), name: '', ...valueText(entry) }));
+  }
   if (shape === 'map') {
     if (!isPlainObject(value)) return [];
     return Object.entries(value).map(([name, entry]) => ({
@@ -117,6 +143,9 @@ function rowValue(row: KvRow): unknown {
 }
 
 export function kvValueFromRows(rows: KvRow[], shape: KvShape): unknown {
+  // A list has no names to be unfilled by: every row is a cell at a position,
+  // and a blank one is an empty cell the author asked for.
+  if (shape === 'list') return rows.map(rowValue);
   // A blank name has nowhere to land in a map and nothing to bind in the Code
   // node's `inputs`, so an unfilled row is a row in progress, not a pair.
   const named = rows.filter((row) => row.name.trim() !== '');
@@ -161,4 +190,19 @@ export function duplicateKvNames(rows: KvRow[]): Set<string> {
     seen.add(name);
   }
   return twice;
+}
+
+/** What the rows half of the `… | JSON` switch is called.
+ *
+ *  Two files draw that switch — the editor's own header and, when a card has
+ *  taken it into its title row, `ParamPanel` — and they were spelling the label
+ *  with the same inline conditional twice. One switch over one piece of state
+ *  wants one name, so the conditional lives here.
+ *
+ *  A `list`'s rows are its own noun ("Cells"), because "Rows" beside a Google
+ *  Sheets param would name the wrong thing entirely: the sheet row is the whole
+ *  param, and these are the cells in it. */
+export function kvRowsLabel(noun: string, shape: KvShape): string {
+  if (shape === 'list') return `${noun.charAt(0).toUpperCase()}${noun.slice(1)}s`;
+  return noun === 'field' ? 'Fields' : 'Rows';
 }

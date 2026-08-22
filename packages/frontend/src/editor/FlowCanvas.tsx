@@ -77,7 +77,7 @@ import { pendingApproval } from '../lib/run-approval';
 import { parseRunFailure } from '../lib/run-errors';
 import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
-import type { UpstreamRef } from './InsertDataMenu';
+import type { UpstreamRef } from './upstream-ref';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
 import { DEFAULT_CANVAS_TOOL, gesturesFor, toolForKeyCode } from './canvas-tool';
 import type { CanvasTool } from './canvas-tool';

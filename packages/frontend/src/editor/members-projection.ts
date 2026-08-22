@@ -79,10 +79,44 @@ export interface MembersProjection {
 export const MEMBERS_PARAM = 'members';
 export const DELEGATE_EDGE_LABEL = 'delegates to' as const;
 
-/** Auto-layout spacing: members fan out to the right of the lead, vertically
- *  centered on it (demo-style column). */
-const MEMBER_OFFSET_X = 320;
-const MEMBER_SPACING_Y = 140;
+/**
+ * Auto-layout: members fan out to the right of the lead, vertically centred on
+ * it. Re-pitched in CF2.2, because a member stopped being a 180px card and
+ * became a `TILE_SIZE` tile with a two-line label under it.
+ *
+ * **320 → 220 across.** The old gap had to clear a 180px-wide card. What has to
+ * clear now is the *label*, which is the widest thing either node draws:
+ * `NODE_LABEL_MAX_CLASS` is 150px, centred on a 60px tile, so a name reaches
+ * 45px past each edge. The lead's label ends at `+105` and a member's begins at
+ * `offset − 45`, which puts the collision at 150 — 220 leaves 70px of clear
+ * ground and still enough edge for the "delegates to" chip to sit on.
+ *
+ * **140 → 120 down.** A member's drawn height is the tile plus its label stack:
+ * 60 + 10 + a name and one meta line ≈ 100px. 120 is that plus a gap; 140 was
+ * pitched against a card whose height varied with its description.
+ */
+const MEMBER_OFFSET_X = 220;
+const MEMBER_SPACING_Y = 120;
+
+/**
+ * Where the member at `index` of `total` sits, given the lead's position.
+ *
+ * Exported because two callers need the same answer and neither can be the
+ * other's: `projectMembers` places the real members, and `crewMemberGraph`
+ * places the CF1.4 ghost at the slot the *first* member will take — the whole
+ * point of the ghost being that the member then appears exactly where it stood.
+ * Two copies of this arithmetic is two chances for it to be one pitch out.
+ */
+export function memberSlot(
+  [ax, ay]: readonly [number, number],
+  index: number,
+  total: number,
+): { x: number; y: number } {
+  return {
+    x: ax + MEMBER_OFFSET_X,
+    y: ay + (index - (total - 1) / 2) * MEMBER_SPACING_Y,
+  };
+}
 
 export function memberNodeId(agentNodeId: string, index: number): string {
   return `member:${agentNodeId}:${index}`;
@@ -129,10 +163,7 @@ export function projectMembers(agentNode: NodeInstance): MembersProjection {
     id: memberNodeId(agentNode.id, index),
     agentNodeId: agentNode.id,
     index,
-    position: {
-      x: ax + MEMBER_OFFSET_X,
-      y: ay + (index - (members.length - 1) / 2) * MEMBER_SPACING_Y,
-    },
+    position: memberSlot([ax, ay], index, members.length),
     name: asString(member?.name),
     description: asString(member?.description),
     toolCount: memberToolCount(asRecord(member)),

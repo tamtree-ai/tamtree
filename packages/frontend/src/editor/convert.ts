@@ -14,6 +14,7 @@ import { CREW_LEAD_TYPES } from './flow-lint';
 import type { LastRunTelemetry } from './last-run';
 import {
   DELEGATE_EDGE_LABEL,
+  memberSlot,
   projectMembers,
   type SyntheticMemberNode,
 } from './members-projection';
@@ -25,6 +26,7 @@ import type {
   PinnedData,
   RunStatus,
 } from './types';
+import { TILE_SIZE } from './tiles';
 import { DEFAULT_NODE_SETTINGS } from './types';
 import type { TileRunState } from './run-graph';
 
@@ -276,13 +278,34 @@ export const MEMBER_TARGET_HANDLE = 'member-in';
 /** First-paint dimensions for a synthetic member node. React Flow v12 hides a
  *  node until it has dimensions, and it can't retain the *measured* size of our
  *  re-projected (fresh-reference, unmeasured) nodes across renders — so without
- *  these they'd stay `visibility:hidden` forever (the CP-CC2 defect). The width
- *  matches the fixed `MemberNode` tile (`w-[180px]`); the height is a header-only
- *  estimate used only for the very first frame — once the ResizeObserver reports
- *  a real size it's fed back as `measured` (see `member-dims.ts`) and the tile
- *  sizes to its content. */
-export const MEMBER_NODE_INITIAL_WIDTH = 180;
-export const MEMBER_NODE_INITIAL_HEIGHT = 48;
+ *  these they'd stay `visibility:hidden` forever (the CP-CC2 defect). The
+ *  ResizeObserver still feeds a real size back as `measured` (`member-dims.ts`).
+ *
+ *  CF2.1: `TILE_SIZE` square, because a member *is* a tile now. They were 180×48
+ *  — the old card's fixed width and a header-only height estimate — and the pair
+ *  mattered more than a seed usually does: the member's box is what the auto
+ *  layout is pitched against, and a first frame laid out for a 180px card then
+ *  re-measured to 60px is a canvas that visibly jumps. */
+export const MEMBER_NODE_INITIAL_WIDTH = TILE_SIZE;
+export const MEMBER_NODE_INITIAL_HEIGHT = TILE_SIZE;
+
+/** The dashed slot where a crew's first member will stand (CF1.4). A node type
+ *  of its own rather than a flag on `MemberNode`: it has no member behind it,
+ *  nothing to select and nothing to inspect, and every one of those would have
+ *  been an `if` inside a component whose whole job is drawing one member. */
+export const MEMBER_GHOST_NODE_TYPE = 'memberGhost';
+
+/** Delegate edges are drawn by `DataEdge`, like every other edge on the canvas
+ *  — see the note where they are built. */
+const DELEGATE_EDGE_TYPE = 'data';
+
+/** The ghost's id. Deterministic like every other projected id, and prefixed
+ *  `member:` so `isSyntheticMemberId` already refuses to serialize it (IC1). */
+export function memberGhostId(agentNodeId: string): string {
+  return `member:${agentNodeId}:ghost`;
+}
+
+export type MemberGhostCanvasNode = Node<Record<string, unknown>, typeof MEMBER_GHOST_NODE_TYPE>;
 
 /** Data on a synthetic crew-member node. Carries the whole `SyntheticMemberNode`
  *  (name/description/counts + the opaque source-of-truth `member` object and its
@@ -316,12 +339,56 @@ export function crewMemberGraph(
   flowType: FlowDefinition['flow_type'],
   nodes: CanvasNode[],
   leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
-): { nodes: MemberCanvasNode[]; edges: Edge[] } {
+): { nodes: (MemberCanvasNode | MemberGhostCanvasNode)[]; edges: Edge[] } {
   if (flowType !== 'crew') return { nodes: [], edges: [] };
   const lead = crewLeadCanvasNode(nodes, leadTypes);
   if (!lead) return { nodes: [], edges: [] };
 
   const { memberNodes, delegateEdges } = projectMembers(lead.data.instance);
+
+  /* CF1.4: a lead with nobody beside it is a canvas with one tile on it and no
+     sign it is supposed to have people. The ghost stands at the slot the first
+     member will occupy — `projectMembers` of a one-member crew — so the member
+     appears exactly where it was, and it goes the moment there is one. */
+  if (memberNodes.length === 0) {
+    const ghostId = memberGhostId(lead.id);
+    return {
+      nodes: [
+        {
+          id: ghostId,
+          type: MEMBER_GHOST_NODE_TYPE,
+          // The slot the first member will take — `memberSlot(pos, 0, 1)` is
+          // exactly what `projectMembers` gives a one-member crew.
+          position: memberSlot(lead.data.instance.position, 0, 1),
+          data: {},
+          deletable: false,
+          draggable: false,
+          selectable: false,
+          initialWidth: MEMBER_NODE_INITIAL_WIDTH,
+          initialHeight: MEMBER_NODE_INITIAL_HEIGHT,
+        },
+      ],
+      edges: [
+        {
+          id: `delegate:${lead.id}:ghost`,
+          type: DELEGATE_EDGE_TYPE,
+          source: lead.id,
+          target: ghostId,
+          sourceHandle: 'out-main',
+          targetHandle: MEMBER_TARGET_HANDLE,
+          selectable: false,
+          deletable: false,
+          reconnectable: false,
+          /* Dashed and unlabelled: there is no delegation here yet, and
+             "delegates to" over an empty slot would be a claim. `DataEdge`
+             spreads `style` before its own stroke and only overrides the dash
+             for a proposal or a skipped run, neither of which this is. */
+          style: { strokeDasharray: '4 4' },
+        },
+      ],
+    };
+  }
+
   return {
     nodes: memberNodes.map((member) => ({
       id: member.id,
@@ -339,21 +406,27 @@ export function crewMemberGraph(
     })),
     edges: delegateEdges.map((edge) => ({
       id: edge.id,
+      /* CF2.3: the same renderer every other edge on this canvas uses. It was
+         React Flow's default edge with a hand-rolled `label`/`labelStyle`/
+         `labelBgStyle` — a bezier hairline with 10px text on a white box, beside
+         pipeline edges that are orthogonal, arrowheaded and label their ports
+         with the mock's chip. Two drawings for one idea, and the crew's was the
+         one nobody would recognise. `portLabel` puts "delegates to" in that
+         chip; `insertable` is absent, so no `+` appears — there is nothing to
+         splice into a projection. */
+      type: DELEGATE_EDGE_TYPE,
+      data: { portLabel: DELEGATE_EDGE_LABEL },
       source: edge.source,
       target: edge.target,
       // Anchor from the lead's right-side data output to the member's own
       // handle — members fan out to the right, so the edge reads left-to-right.
       sourceHandle: 'out-main',
       targetHandle: MEMBER_TARGET_HANDLE,
-      label: DELEGATE_EDGE_LABEL,
       selectable: false,
       deletable: false,
       // Projected from the lead's member list, not from the connection graph:
       // there is no connection here to re-aim.
       reconnectable: false,
-      style: { stroke: 'var(--line-2)', strokeWidth: 2 },
-      labelStyle: { fill: 'var(--ink-3)', fontSize: 10, fontWeight: 600 },
-      labelBgStyle: { fill: 'var(--surface)' },
     })),
   };
 }

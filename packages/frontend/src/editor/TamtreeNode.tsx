@@ -97,6 +97,7 @@ import { NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
 import { tileFromStatus, type TileRunState } from './run-graph';
 import { splitTags, tileTags } from './tile-tags';
+import { NODE_NAME_CLASS, NodeLabelStack, NodeMetaLine } from './node-label';
 import { LABEL_COLLAPSE_ZOOM, TILE_RADIUS, TILE_SIZE, tileFor, tileWash } from './tiles';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import type { PortSpec } from './types';
@@ -616,7 +617,7 @@ function InlineName({
             : undefined
         }
         className={cn(
-          'text-sm font-bold leading-none tracking-[-0.01em] text-ink',
+          NODE_NAME_CLASS,
           collapsedInitial !== null ? '' : 'truncate',
           editable &&
             'nodrag nopan pointer-events-auto cursor-text rounded-sm px-1 hover:bg-surface-2',
@@ -1075,10 +1076,10 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
       )}
 
       {/* -- the name, as plain text below the tile ------------------------ */}
-      <div
-        className="pointer-events-none absolute left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-[2px]"
-        style={{ top: TILE_SIZE + 10 }}
-      >
+      {/* CF2.1: the stack's geometry moved to `node-label.tsx` when the crew
+          member became a tile too. Two label stacks agreeing by coincidence is
+          how B7's three-colours bug happened. */}
+      <NodeLabelStack>
         {/* W2.5: plain text, no pill — "Workflow Canvas 03"'s name treatment
             taken literally (no background, no border). The trigger-health
             dot used to live inside the pill next to the name; it still sits
@@ -1212,15 +1213,12 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             else on screen. A dangling child reference is the one state that
             speaks up in danger tone; it will not resolve itself. */}
         {infoLine && !collapsed && (
-          <span
+          <NodeMetaLine
             title={infoTitle ?? infoLine}
-            className={cn(
-              'max-w-[150px] truncate text-xs font-medium',
-              infoDanger ? 'text-danger-ink' : 'text-ink-3',
-            )}
+            className={infoDanger ? 'text-danger-ink' : undefined}
           >
             {infoLine}
-          </span>
+          </NodeMetaLine>
         )}
 
         {/* A failure states itself on the canvas rather than in a tooltip: the
@@ -1243,7 +1241,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             )}
           </span>
         )}
-      </div>
+      </NodeLabelStack>
 
       {dataIn.map((port, index) => (
         <PortHandle

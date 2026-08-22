@@ -135,7 +135,9 @@ import {
   graphToFlow,
   newNodeInstance,
   type CanvasNode,
+  MEMBER_NODE_TYPE,
   type MemberCanvasNode,
+  type MemberGhostCanvasNode,
 } from './convert';
 import type { ContextStep } from './composer/context';
 import {
@@ -211,7 +213,7 @@ import {
   sidePanelOccupant,
 } from './inspector-layout';
 import { MemberInspector } from './MemberInspector';
-import { MemberNode } from './MemberNode';
+import { MemberGhostNode, MemberNode } from './MemberNode';
 import { MemberReadthrough } from './MemberReadthrough';
 import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
@@ -246,9 +248,14 @@ import { cn } from '../lib/utils';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
  *  member projection (IC1 — the latter never enters the serialized graph). */
-type DisplayNode = CanvasNode | MemberCanvasNode | SubflowGroupNodeType;
+type DisplayNode = CanvasNode | MemberCanvasNode | MemberGhostCanvasNode | SubflowGroupNodeType;
 
-const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode, subflowGroup: SubflowGroupNode };
+const NODE_TYPES = {
+  tamtree: TamtreeNode,
+  member: MemberNode,
+  memberGhost: MemberGhostNode,
+  subflowGroup: SubflowGroupNode,
+};
 
 /** A stable identity for "no trail", so the drill-in context's memo does not
  *  see a new array on every render. */
@@ -4198,8 +4205,17 @@ function FlowCanvasInner({
     });
     return [...decorated, ...ghostGraph.edges, ...memberGraph.edges, ...subflowGraph.edges];
   }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy, proposalView, ghostGraph]);
+  /* The ghost is in `memberGraph.nodes` too and is `selectable: false`, so it
+     can never be `selectedId` — but the narrowing has to be written down
+     anyway: everything downstream reads `data.member`, which a ghost does not
+     have. Narrowed on the node *type* rather than on the shape, because that is
+     the thing that is actually true. */
   const selectedMember = useMemo(
-    () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
+    () =>
+      memberGraph.nodes.find(
+        (node): node is MemberCanvasNode =>
+          node.type === MEMBER_NODE_TYPE && node.id === selectedId,
+      ) ?? null,
     [memberGraph, selectedId],
   );
 
@@ -4814,8 +4830,12 @@ function FlowCanvasInner({
       onRenameNode: composerBusy ? undefined : renameNodeById,
       renameProblem: (nodeId: string, nextId: string) =>
         nodeIdProblem(nextId.trim(), new Set(nodes.map((node) => node.id)), nodeId),
+      /* CF1.4: the ghost's own click. Same catalogue the pill opens — dropped
+         mid-turn like every other edit gesture, which is also what makes the
+         freeze visible on the ghost rather than silent. */
+      onAddCrewMember: composerBusy ? undefined : () => openAddCatalogue(),
     }),
-    [composerBusy, tool, openNodePanel, renameNodeById, nodes],
+    [composerBusy, tool, openNodePanel, renameNodeById, nodes, openAddCatalogue],
   );
 
   /* Manifest credential slots bind like params, but into the §17.10
@@ -5821,11 +5841,16 @@ function FlowCanvasInner({
         </ReactFlow>
         </CanvasActionsProvider>
         </EdgeInsertContext.Provider>
-        {/* Pipeline only: a crew keeps its sidebar palette, which carries its
-            own "Build your crew" empty state, and two competing empty states
-            on one screen is worse than either. */}
-        {!showCrewChat && nodes.length === 0 && (
-          <EmptyCanvasState onAddStep={() => openAddCatalogue()} />
+        {/* CF1.4: both flow types. The carve-out that kept this off a crew
+            cited the sidebar palette's own empty state as the competing one,
+            and CF1.3 deleted that palette. An empty crew canvas is a crew with
+            no lead; a crew with a lead and no members is not empty, and the
+            dashed ghost on the canvas speaks for that state instead. */}
+        {nodes.length === 0 && (
+          <EmptyCanvasState
+            flowType={isCrew ? 'crew' : 'pipeline'}
+            onAddStep={() => openAddCatalogue()}
+          />
         )}
         {insertHint && (
           /* Bottom-centre, above the attribution and clear of the furniture in

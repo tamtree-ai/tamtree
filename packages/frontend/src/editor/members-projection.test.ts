@@ -86,12 +86,29 @@ describe('projectMembers', () => {
     const agent = agentNode([{ name: 'a' }, { name: 'b' }, { name: 'c' }], [100, 200]);
     const xs = projectMembers(agent).memberNodes.map((n) => n.position.x);
     const ys = projectMembers(agent).memberNodes.map((n) => n.position.y);
-    expect(new Set(xs)).toEqual(new Set([420])); // all to the right, same column
-    expect(ys).toEqual([60, 200, 340]); // centered on the lead's y=200
+    // CF2.2's pitch: 220 across, 120 down — see `memberSlot` for the two
+    // measurements those come from.
+    expect(new Set(xs)).toEqual(new Set([320])); // all to the right, same column
+    expect(ys).toEqual([80, 200, 320]); // centered on the lead's y=200
     // deterministic: same input → identical positions
     expect(projectMembers(agent).memberNodes.map((n) => n.position)).toEqual(
       projectMembers(agent).memberNodes.map((n) => n.position),
     );
+  });
+
+  /* CF2.2: the pitch has to hold at the sizes a crew actually reaches. A
+     member's drawn height is the tile plus its label stack (~100px), so the
+     test is that consecutive slots never come closer than that. */
+  it('never overlaps, at one member or at twelve', () => {
+    for (const total of [1, 3, 6, 12]) {
+      const members = Array.from({ length: total }, (_, i) => ({ name: `m${i}` }));
+      const ys = projectMembers(agentNode(members, [0, 0])).memberNodes.map((n) => n.position.y);
+      expect(ys).toHaveLength(total);
+      for (let i = 1; i < ys.length; i++) expect(ys[i] - ys[i - 1]).toBeGreaterThanOrEqual(110);
+      // Centred on the lead however many there are: the column's midpoint is
+      // the lead's own y, which is what makes `fitView` frame the crew evenly.
+      expect((ys[0] + ys[ys.length - 1]) / 2).toBe(0);
+    }
   });
 
   it('a non-array members param yields no member nodes', () => {

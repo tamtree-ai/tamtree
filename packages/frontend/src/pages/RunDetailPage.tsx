@@ -14,7 +14,7 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CircleStop, Download, Gauge, GitBranch, Pause } from 'lucide-react';
+import { AlertTriangle, CircleStop, Copy, Download, Gauge, GitBranch, MoreHorizontal, Pause } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel } from '../components/runs/AgentTracePanel';
@@ -29,6 +29,7 @@ import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadg
    a sentence are cheap to unit-test and expensive to eyeball. */
 import { runHeroTiles, runLede, runProgress, type RunHeroInput } from '../components/runs/run-hero';
 import { RunProgressTrack } from '../components/runs/RunProgressTrack';
+import { RunSwitcher } from '../components/runs/RunSwitcher';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
 import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
@@ -41,6 +42,10 @@ import {
   Field,
   Label,
   LogBlock,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
   MetaBar,
   Modal,
   Skeleton,
@@ -49,6 +54,7 @@ import {
   StatStrip,
   StatTile,
   Textarea,
+  Tooltip,
   buttonClass,
   fieldClass,
 } from '../components/ui';
@@ -779,6 +785,17 @@ export function RunDetailPage() {
      it was carrying — and a run from before the field simply has none, which
      reads as "no hint" rather than as "zero items". */
   const failedItems = Number(steps[failedIndex]?.error?.input_items);
+  /* The overflow's one occupant, and it is only ever there when the state did
+     not already put it in the primary's slot (§5): downloading a run's output
+     is a real action on a run that failed or is still going, and it is far too
+     rare to spend a button on beside the thing that state is actually for. */
+  const downloadOutput = () =>
+    downloadJson(
+      `run-${run.id.slice(0, 8)}.json`,
+      Object.fromEntries(
+        runOutputPorts.map(([port, items]) => [port, items.map((item) => item.json)]),
+      ),
+    );
   /**
    * §5 — **exactly one primary, and the state picks it.**
    *
@@ -850,14 +867,7 @@ export function RunDetailPage() {
       icon={<Download className="h-4 w-4" aria-hidden />}
       disabled={!runOutputPorts.length}
       title={runOutputPorts.length ? undefined : 'This run assembled no output'}
-      onClick={() =>
-        downloadJson(
-          `run-${run.id.slice(0, 8)}.json`,
-          Object.fromEntries(
-            runOutputPorts.map(([port, items]) => [port, items.map((item) => item.json)]),
-          ),
-        )
-      }
+      onClick={downloadOutput}
     >
       Download the output
     </Button>
@@ -945,6 +955,11 @@ export function RunDetailPage() {
         below={<RunProgressTrack progress={progress} status={run.status as RunOverallStatus} />}
         actions={
           <>
+            {/* §4.5's `‹ Newer · Older ›`. First in the cluster: it is
+                navigation between records rather than an action on this one,
+                which is the quietest thing here and belongs furthest from the
+                primary. */}
+            <RunSwitcher flowId={run.flow_id} runId={run.id} />
             {/* §5: a parked run can still be stopped, but stopping is not what
                 the page is for while it is holding a question — the decision
                 is. So Stop keeps its place among the secondaries here and takes
@@ -981,6 +996,47 @@ export function RunDetailPage() {
               <GitBranch className="h-4 w-4" aria-hidden />
               Open workflow
             </Link>
+            {/* **D-P1 — the overflow goes before the primary, not after it.**
+                The prototype draws `⋯` last, hard against the edge;
+                `PageHeaderProps.actions` states the order the whole product
+                follows — secondaries, then any overflow, then the one primary,
+                last — and a hero whose cluster orders differently from every
+                other detail page is a worse outcome than one that differs from
+                a mockup. This is the single place in the parity plan where the
+                design system wins over the prototype. */}
+            <Menu>
+              <Tooltip content="More actions for this run">
+                <MenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="More actions for this run"
+                    className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                  >
+                    <MoreHorizontal size={15} aria-hidden />
+                  </button>
+                </MenuTrigger>
+              </Tooltip>
+              <MenuContent align="end">
+                {/* Only where the state put something else in the primary's
+                    slot — the same action twice in one cluster is worse than
+                    a short menu. */}
+                {(!terminal || run.status === 'failed') && (
+                  <MenuItem
+                    icon={<Download className="h-4 w-4" aria-hidden />}
+                    disabled={!runOutputPorts.length}
+                    onSelect={downloadOutput}
+                  >
+                    Download the output
+                  </MenuItem>
+                )}
+                <MenuItem
+                  icon={<Copy className="h-4 w-4" aria-hidden />}
+                  onSelect={() => void navigator.clipboard?.writeText(run.id)}
+                >
+                  Copy the run ID
+                </MenuItem>
+              </MenuContent>
+            </Menu>
             {/* Last child, hard against the edge — the cluster's one primary,
                 whichever it turned out to be. */}
             {heroPrimary}

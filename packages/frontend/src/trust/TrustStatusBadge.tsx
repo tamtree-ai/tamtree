@@ -25,13 +25,20 @@ const BADGE: Record<string, { label: string; className: string }> = {
 /** The label alone, for prose and for tests. Empty string for `clean`. */
 export const trustStatusLabel = (status: string): string => BADGE[status]?.label ?? '';
 
-export function TrustStatusBadge({ status }: { status: string }) {
+export function TrustStatusBadge({ status, dense }: { status: string; dense?: boolean }) {
   const spec = BADGE[status];
   if (!spec) return null; // clean, or a rung this build does not know
   return (
     <span
       className={cn(
-        'inline-flex items-center whitespace-nowrap rounded-full px-2 py-0.5 text-sm font-semibold',
+        'inline-flex items-center whitespace-nowrap rounded-full font-semibold',
+        /* `dense` is the editor drawer's scale — the same prop name, meaning
+           the same thing, that `ApprovalBanner` (A3) and `RunFailureBanner`
+           (Bucket 4) grew for the same surface. The drawer's headline is a
+           `text-xs` line of five facts; a `text-sm` badge in it would be the
+           largest thing on the row and would read as the headline's subject
+           rather than as its footnote. */
+        dense ? 'px-1.5 py-0.5 text-xs' : 'px-2 py-0.5 text-sm',
         spec.className,
       )}
     >

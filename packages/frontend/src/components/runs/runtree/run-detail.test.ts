@@ -405,12 +405,16 @@ describe('variableValueText', () => {
 });
 
 describe('the pane’s vocabulary', () => {
-  it('names the fourth view Values, and keeps the other three where they were', () => {
+  it('keeps every view’s name where it was, and gives the fifth the page’s', () => {
     expect(DETAIL_VIEW_LABEL).toEqual({
       output: 'Output',
       input: 'Input',
       logs: 'Logs',
       values: 'Values',
+      /* §2.4's view. One word, like the four beside it — the browser found
+         the sentence-length label clipping against the dock's edge, and the
+         inconsistency it exposed was the better reason to drop it. */
+      trace: 'Agent',
     });
   });
 });

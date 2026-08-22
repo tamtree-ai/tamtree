@@ -25,6 +25,7 @@ const ROOT: RunNode = {
 function controller(overrides: Partial<RunTreeController> = {}): RunTreeController {
   return {
     root: ROOT,
+    steps: [],
     rows: visibleRows(ROOT, { overrides: {} }),
     canvasFacts: new Map(),
     graph: { nodes: new Map(), edges: new Map() } as unknown as RunTreeController['graph'],

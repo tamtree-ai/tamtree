@@ -138,7 +138,10 @@ describe('tile geometry', () => {
     const wrapper = tile(container).parentElement!;
     expect(wrapper.style.width).toBe('60px');
     expect(wrapper.style.height).toBe('60px');
-    expect(tile(container).className).toContain('border-brand');
+    /* That the selected variant is the one rendered — its ring is an outline,
+       which is exactly why the box does not move: an outline takes no layout
+       and the border it used to repaint is still the category's. */
+    expect(tile(container).className).toContain('outline:3px_solid_var(--brand)');
     expect(tile(container).className).not.toContain('scale-[1.06]');
   });
 
@@ -287,8 +290,13 @@ describe('state precedence', () => {
     expect(tile(running.container).className).not.toContain('border-brand');
     running.unmount();
 
+    /* Selection is a ring *outside* the tile now, not a repaint of its border
+       — both prototypes draw it that way, and a selected Trigger that stopped
+       being green was the tell. */
     const selected = renderNode({}, true);
-    expect(tile(selected.container).className).toContain('border-brand');
+    expect(tile(selected.container).dataset.state).toBe('selected');
+    expect(tile(selected.container).className).toContain('outline:3px_solid_var(--brand)');
+    expect(tile(selected.container).className).not.toContain('border-brand');
     selected.unmount();
   });
 

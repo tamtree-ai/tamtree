@@ -351,8 +351,23 @@ export const STATE_CLASS: Record<TileState, string> = {
   waiting:
     'border-2 border-warn shadow-[0_0_0_3px_color-mix(in_srgb,var(--warn)_22%,transparent)]',
   errored: 'border-2 border-danger shadow-[0_0_0_3px_var(--danger-ring)]',
+  /* **A ring outside the tile, not a repaint of it.** Both prototypes draw
+     selection the same way and neither of them touches the box: the canvas's
+     `.node.sel .box{outline:2px solid var(--focus);outline-offset:3px}` and the
+     run map's `.mnode[aria-current=true] .mn-tile{outline:3px solid var(--brand);
+     outline-offset:3px}`. What shipped swapped the border to brand and added a
+     glow and a lift, which costs the tile the one thing it is for: a selected
+     Trigger stopped being green, so picking a step changed what kind of step it
+     looked like. An outline sits *outside* the border and takes no layout, so
+     the category edge survives being chosen.
+
+     Brand rather than the canvas prototype's `--focus`, because brand is what
+     the product picked for selection everywhere a row or a tile is chosen
+     (owner, 2026-08-23 — see `RunTree`'s row). Written as an arbitrary property
+     so the width, colour and offset stay one declaration; `outline-*` utilities
+     would be three classes that `cn` can merge apart. */
   selected:
-    'border-2 border-brand -translate-y-0.5 shadow-[0_0_0_3px_rgba(var(--brand-rgb),.26),0_8px_18px_-10px_rgba(17,24,39,.22)]',
+    'border-2 [border-color:color-mix(in_srgb,currentColor_30%,transparent)] [outline:3px_solid_var(--brand)] [outline-offset:3px]',
   succeeded:
     'border-2 [border-color:color-mix(in_srgb,var(--good)_55%,transparent)] shadow-[0_0_0_2px_color-mix(in_srgb,var(--good)_20%,transparent)]',
   /* E1: both are *absences*, and both say so by going dashed and quiet rather

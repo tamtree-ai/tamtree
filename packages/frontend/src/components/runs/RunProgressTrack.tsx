@@ -13,6 +13,13 @@
  * in a `title` for the pointer. Colour is never the only carrier — the label
  * beside it says the same fact in words, which is §4.4's rule applied to
  * something that is not a badge.
+ *
+ * **No measure of its own** — it takes the width its slot gives it, which is
+ * the whole hero (`PageHeader`'s `below`). It used to cap at `max-w-[760px]`,
+ * copied off the prototype's `.lede`; but the lede is prose, where a measure is
+ * what makes it readable, and this is a picture of the run, where a measure is
+ * just a bar that stops. The prototype's own track is `flex:1` across a
+ * full-width hero.
  */
 
 import { cn } from '../../lib/utils';
@@ -65,7 +72,7 @@ export function RunProgressTrack({ progress, status, className }: RunProgressTra
   const segmented = total <= SEGMENTED_MAX_STEPS;
 
   return (
-    <div className={cn('flex max-w-[760px] items-center gap-2.5', className)}>
+    <div className={cn('flex items-center gap-2.5', className)}>
       <div
         role="progressbar"
         aria-valuemin={0}

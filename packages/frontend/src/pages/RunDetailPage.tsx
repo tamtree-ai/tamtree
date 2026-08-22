@@ -56,7 +56,6 @@ import {
   DETAIL_PAGE_WRAPPER,
   Field,
   Label,
-  LogBlock,
   Menu,
   MenuContent,
   MenuItem,
@@ -96,7 +95,6 @@ import {
   getRunEvents,
   getRunOutput,
   getRunSteps,
-  type RunOutput,
   type StepOut,
 } from '../lib/flows';
 import { formatDuration, formatTimestamp, runDurationMs } from '../lib/format';
@@ -358,54 +356,6 @@ function StepActions({ runId, step }: { runId: string; step: StepOut }) {
   );
 }
 
-/**
- * The run's own output — what "Finished, no output" used to mean before
- * `runs.output_ref` was assembled: a succeeded run whose result is not
- * obvious from the step list (the last step's output, or an explicit
- * respond-to-webhook step) now has a place to show it, once instead of
- * per-step. Silent for a run with nothing to point at — not every flow
- * shape produces one, and that is a legitimate state, not a bug.
- *
- * The fetch moved out to the page in V9: §5 makes **Download the output** the
- * hero's primary for a finished run, and a hero that downloads what a section
- * further down the page fetched separately is two requests for one answer —
- * with a window where the button is enabled and the bytes are not there yet.
- */
-function RunOutputSection({ output }: { output: RunOutput | null }) {
-  const ports = output ? Object.entries(output.ports) : [];
-  if (ports.length === 0) return null;
-
-  return (
-    <Section
-      className="mt-6"
-      title="Output"
-      description="What this run produced."
-    >
-      <div className="p-5">
-        {ports.map(([port, portItems]) => (
-          <div key={port} className={port === 'main' && ports.length === 1 ? '' : 'mt-2'}>
-            {!(port === 'main' && ports.length === 1) && (
-              <p className="text-sm font-semibold text-ink-2">
-                {port} → {portItems.length} item{portItems.length === 1 ? '' : 's'}
-              </p>
-            )}
-            {/* C6: `LogBlock`, which the step inspector in this same file was
-                already using for the same payload. One file rendering one shape
-                two ways is how the two drift. */}
-            <LogBlock className="mt-1">
-              {JSON.stringify(
-                portItems.map((item) => item.json),
-                null,
-                2,
-              )}
-            </LogBlock>
-          </div>
-        ))}
-      </div>
-    </Section>
-  );
-}
-
 export function RunDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -512,9 +462,13 @@ export function RunDetailPage() {
     enabled: !terminal && !streamFailed,
   });
 
-  /* The run's assembled output — read once, by the page, for the two things
-     that need it: the section that prints it and §5's hero primary that saves
-     it. `succeeded` only, because that is when `runs.output_ref` is written. */
+  /* The run's assembled output, for §5's hero primary that saves it — the one
+     thing left that needs it. The page-level **Output** section that printed it
+     inline is gone: the prototype has no such section, because a run's output
+     is its last step's output and the tree already draws every step's. Keeping
+     both meant the same JSON twice on one page, once above the map and once in
+     the workspace below it. `succeeded` only, because that is when
+     `runs.output_ref` is written. */
   const runOutput = useQuery({
     queryKey: ['run-output', id],
     queryFn: () => getRunOutput(id),
@@ -1149,8 +1103,6 @@ export function RunDetailPage() {
         onClose={() => setConfirmingStop(false)}
         onConfirm={() => cancel.mutate()}
       />
-
-      <RunOutputSection output={runOutput.data ?? null} />
 
       {steps.length > 0 && (
         /* §4.2. **Map or Timing, never both stacked** — they are two answers to

@@ -565,7 +565,12 @@ describe('RunDetailPage', () => {
     expect(screen.getByText('hello')).toBeTruthy();
   });
 
-  it('shows the run-level Output section for a succeeded run with an assembled output', async () => {
+  /* The page-level **Output** section is gone, and this is the test that says
+     so rather than the one that has quietly stopped asserting anything: an
+     assembled output no longer draws a second copy of the run's JSON above the
+     map. What it still does is enable the hero's *Download the output*, which
+     is what the fetch is now for. */
+  it('draws no page-level Output section, even with an assembled output', async () => {
     stubApi(
       baseRoutes({
         [`/api/runs/${RUN_ID}/output`]: {
@@ -576,20 +581,11 @@ describe('RunDetailPage', () => {
     );
     mount();
 
-    expect(await screen.findByText('Output')).toBeTruthy();
-    expect(await screen.findByText('What this run produced.')).toBeTruthy();
-  });
-
-  it('shows no Output section for a run with nothing assembled', async () => {
-    stubApi(
-      baseRoutes({
-        [`/api/runs/${RUN_ID}/output`]: { output_ref: null, ports: {} },
-      }),
-    );
-    mount();
-
     expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
     expect(screen.queryByText('What this run produced.')).toBeNull();
+    expect(
+      await screen.findByRole('button', { name: /Download the output/i }),
+    ).not.toHaveAttribute('disabled');
   });
 
   it('auto-selects the failed step and shows its error', async () => {

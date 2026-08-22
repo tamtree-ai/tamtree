@@ -124,7 +124,11 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
             fact that it is out of the box React Flow measures are all
             `StepTileLabel`'s, not restated here. */}
         <StepTileLabel as="span">
-          <span className="max-w-full truncate text-sm font-bold leading-none tracking-[-0.01em] text-ink">
+          {/* The design's `.mn-name`: 13px at **650** on a 1.25 line box. It
+              had been 700 on `leading-none` — a step bolder than the drawing
+              and with no line box to sit in, so the duration under it read as
+              a second half of the same word rather than as a caption. */}
+          <span className="max-w-full truncate text-sm leading-[1.25] font-[650] tracking-[-0.01em] text-ink">
             {card.name}
           </span>
           <span className="flex max-w-full items-center gap-1 text-xs leading-tight text-ink-3">

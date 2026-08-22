@@ -34,7 +34,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { EDGE_TYPES, type DataEdgeData } from '../../../editor/DataEdge';
 import { RunMapNode, type RunMapFlowNode } from './RunMapNode';
-import { runMapCards, runMapLinks, type RunMapInput } from './run-map';
+import { mapContentHeight, runMapCards, runMapLinks, type RunMapInput } from './run-map';
 
 const NODE_TYPES = { runMapCard: RunMapNode };
 
@@ -80,10 +80,30 @@ export interface RunMapProps extends RunMapInput {
   className?: string;
 }
 
+/** `fitViewOptions.padding`, as the fraction it is — shared with the height
+ *  below so the box is sized to the picture *plus the air fitView will insist
+ *  on*, rather than to the picture and then padded again inside it. */
+const FIT_PADDING = 0.15;
+
+/** The floor and the ceiling on the panel (`mapContentHeight` explains why the
+ *  middle is content-derived). The floor is the design's own `.map-wrap` at a
+ *  short run; the ceiling is where a picture stops being a panel on a page. */
+const MAP_MIN_H = 200;
+const MAP_MAX_H = 460;
+
 export function RunMap({ runFinished, selectedId, onSelect, className, ...input }: RunMapProps) {
+  const cards = useMemo(
+    () => runMapCards(input),
+    [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf],
+  );
+
+  const height = Math.round(
+    Math.min(MAP_MAX_H, Math.max(MAP_MIN_H, mapContentHeight(cards) * (1 + 2 * FIT_PADDING))),
+  );
+
   const nodes = useMemo<RunMapFlowNode[]>(
     () =>
-      runMapCards(input).map((card) => ({
+      cards.map((card) => ({
         id: card.id,
         type: 'runMapCard' as const,
         position: card.position,
@@ -94,10 +114,10 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
         // one selected step and the workspace owns it.
         selectable: false,
       })),
-    /* The fields, not `input`: it is a rest-spread of props and so a new object
-       every render, which would make this memo do nothing at all. Each field
-       here is one `runMapCards` reads. */
-    [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf, runFinished, selectedId, onSelect],
+    /* `cards` is memoised on the fields it reads — not on `input`, which is a
+       rest-spread of props and so a new object every render, which would make
+       both memos do nothing at all. */
+    [cards, runFinished, selectedId, onSelect],
   );
 
   /**
@@ -141,14 +161,17 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
   );
 
   return (
-    <div className={className}>
+    /* The height is the picture's, not the window's — see `mapContentHeight`.
+       Inline rather than a class because it is a computed number, and the
+       caller's `className` still owns the frame and may cap it. */
+    <div className={className} style={{ height }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
         edgeTypes={EDGE_TYPES}
         fitView
-        fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+        fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
         proOptions={{ hideAttribution: true }}
         nodesDraggable={false}
         nodesConnectable={false}

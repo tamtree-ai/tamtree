@@ -25,6 +25,7 @@
  */
 
 import type { EdgeRun, EdgeRunState, RunGraph, TileRunState } from '../../../editor/run-graph';
+import { TILE_SIZE } from '../../../editor/tiles';
 import type { Connection, FlowDefinition, NodeManifest, PortSpec } from '../../../editor/types';
 import { statusWord, type RunOverallStatus } from '../runtree/run-detail';
 
@@ -204,6 +205,39 @@ export function runMapCards(input: RunMapInput): RunMapCard[] {
     position: { x: node.position[0] * MAP_X_SCALE, y: node.position[1] },
     };
   });
+}
+
+/**
+ * What one card occupies vertically: the 60px tile plus the label hung under
+ * it — 10px of air, a 13px name on a 1.25 line box, 2px, and an 11px second
+ * line. Not measured from the DOM, because the number is wanted *before* the
+ * map renders, to decide how tall a box to render it into.
+ */
+export const MAP_CARD_H = TILE_SIZE + 46;
+
+/**
+ * The height of the drawn map, in canvas units — the panel's size, not a
+ * layout.
+ *
+ * The map's box used to be `clamp(240px,36vh,420px)`, a measure of the
+ * *window*. A picture's size has nothing to do with the window: a five-step
+ * run in a straight line is 106 units tall, `fitView` centred it in 360px of
+ * panel, and two thirds of the region was dotted background. The design's
+ * `.map-wrap` is content-sized and its map is about 200px for a six-step run.
+ *
+ * The caller still clamps: a floor, because a one-step run should not draw a
+ * letterbox, and a ceiling, because a forty-lane flow should scroll rather
+ * than own the page.
+ */
+export function mapContentHeight(cards: readonly RunMapCard[]): number {
+  if (!cards.length) return MAP_CARD_H;
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const card of cards) {
+    top = Math.min(top, card.position.y);
+    bottom = Math.max(bottom, card.position.y);
+  }
+  return bottom - top + MAP_CARD_H;
 }
 
 export function runMapLinks(input: RunMapInput): RunMapLink[] {

@@ -462,10 +462,19 @@ function TreeRow({
            unchanged: those *are* sidebar lists. */
         wide ? 'h-[30px] text-sm' : subtitles ? 'h-[46px] border-b border-line' : 'h-[26px]',
         'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-        // The selected row is a tinted band with a bar down its inside edge —
-        // not brand orange, which in this editor means *running* on a tile and
-        // must not also mean *chosen* in the tree beside it.
-        focused && 'bg-focus-ring shadow-[inset_2px_0_0_var(--focus)]',
+        /* The selected row is a tinted band with a bar down its inside edge,
+           and the tint is the design's: `.srow[aria-selected=true]` is
+           `background:var(--brand-soft)` over `border-left:3px solid var(--brand)`.
+           
+           This row had been focus-blue, on the argument that brand orange means
+           *running* on an editor tile and must not also mean *chosen* in the
+           tree beside it. The owner overruled it (2026-08-23): brand is the
+           product's selection colour everywhere else a row is picked, and a
+           tree that alone says *chosen* in blue is the more confusing of the
+           two collisions. Nothing else changed — the bar is 3px because the
+           design draws 3, and it is still an inset shadow rather than a border
+           so the row's height does not move when it is picked. */
+        focused && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
       )}
     >
       {level > 0 && (

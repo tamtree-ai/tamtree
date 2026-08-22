@@ -61,7 +61,9 @@ describe('RunDetailsFold — §4.8', () => {
     // A disclosure that starts closed *removes* information in the change that
     // was supposed to reorganise it.
     mount();
-    expect(screen.getByText('Cost, checks, version, timing')).toBeInTheDocument();
+    // Lower case, as the design's summary caption is drawn — it is an aside
+    // to the title beside it, not a heading of its own.
+    expect(screen.getByText('cost, checks, version, timing')).toBeInTheDocument();
     expect(screen.getByText('What it cost')).toBeVisible();
   });
 

@@ -114,6 +114,26 @@ const EMPTY_CONNECTIONS: Connection[] = [];
 const noopSelect = () => {};
 const POLL_MS = 1000;
 
+/* The design's own frame, as a page-local override of the shared constants
+ * (`08-visual-parity-audit.md` A1/A4/A5). `tamtreerundetail.html` draws
+ * `.frame{padding:28px 32px 96px}` inside a `.wrapper{max-width:1320px}` whose
+ * `.stack` is `gap:20px` — three measurements the shared constants round to
+ * 32/1280/24. Overridden here rather than in `detail-layout.ts` because every
+ * other detail page is built to those roundings and moving them moves all of
+ * them; `cn`'s `twMerge` is what makes an override of a shared constant win
+ * rather than merely follow it in the class list.
+ *
+ * The 96px bottom is not decoration: without it the last section butts against
+ * the viewport edge and the page has no run-out to scroll into.
+ */
+const RUN_PAGE_FRAME = cn(DETAIL_PAGE_FRAME, 'pt-7 pb-24');
+
+/* …and the 20px rhythm. **No `<Section>` on this page may carry `mt-6`.** The
+ * wrapper is a flex column, so a margin on a child *adds* to the container's
+ * gap: with both, the measured rhythm was 24/48/24/48px — two different section
+ * spacings on one page, and neither of them the design's flat 20. */
+const RUN_PAGE_WRAPPER = cn(DETAIL_PAGE_WRAPPER, 'max-w-[1320px] gap-5');
+
 /** Stream frames that mean the step rows have changed underneath us. */
 const STEP_EVENTS = new Set(['step_start', 'step_complete', 'run_complete', 'run_failed']);
 
@@ -668,8 +688,8 @@ export function RunDetailPage() {
        detail-page skill's zone 4 it is a single column inside the wrapper —
        no `DETAIL_GRID`. That is conformance, not an exception. */
     return (
-      <div className={DETAIL_PAGE_FRAME}>
-        <div className={DETAIL_PAGE_WRAPPER}>
+      <div className={RUN_PAGE_FRAME}>
+        <div className={RUN_PAGE_WRAPPER}>
           <div className="flex flex-col gap-3">
             <Skeleton className="h-4 w-40" />
             <Skeleton className="h-8 w-72" />
@@ -869,8 +889,8 @@ export function RunDetailPage() {
   const tiles = runHeroTiles(hero);
 
   return (
-    <div className={DETAIL_PAGE_FRAME}>
-      <div className={DETAIL_PAGE_WRAPPER}>
+    <div className={RUN_PAGE_FRAME}>
+      <div className={RUN_PAGE_WRAPPER}>
       {/* §8.3: the one thing on this page that a reader who cannot see it
           change would otherwise miss — that the run parked, failed or
           finished while they were reading it. First in the wrapper because a
@@ -1057,7 +1077,6 @@ export function RunDetailPage() {
       {pending && (
         <div ref={bannerRef}>
         <ApprovalBanner
-          className="mt-6"
           runId={run.id}
           pending={pending}
           onAnswered={() => {
@@ -1118,7 +1137,6 @@ export function RunDetailPage() {
            edited since — which would be a picture of something that did not
            happen. */
         <Section
-          className="mt-6"
           /* §4.9 — **one title, and the toggle names the view.** It used to
              swap between *Where the run went* and *Where the time went*, so the
              heading changed under a reader who had only pressed a segmented
@@ -1186,7 +1204,12 @@ export function RunDetailPage() {
                  what its border is. `border-line` and `rounded` are the
                  workspace panel's own, so the two boxes on this page are one
                  box drawn twice rather than two designs. */
-              className="h-[clamp(240px,36vh,420px)] overflow-hidden rounded border border-line bg-nested"
+              /* No height here any more: `RunMap` sizes its own box to the
+                 picture inside it (`mapContentHeight`). `clamp(240px,36vh,420px)`
+                 measured the *window*, so a five-step run in a straight line was
+                 centred in 360px of panel with two thirds of it dotted
+                 background. */
+              className="overflow-hidden rounded border border-line bg-nested"
               definition={definitionQuery.data as FlowDefinition}
               graph={tree.graph}
               passes={loopPasses(tree.root)}
@@ -1218,7 +1241,6 @@ export function RunDetailPage() {
           be unreachable for exactly the runs it was written for. */}
       {steps.length === 0 && traceEvents.length > 0 && (
         <Section
-          className="mt-6"
           icon={Bot}
           title="What the agent did"
           description="This run worked as one agent rather than as steps, so there is a transcript here instead of a list — what it was asked, what it reached for, and what it decided."
@@ -1249,7 +1271,7 @@ export function RunDetailPage() {
           the page rather than the shape of the run), and a genuinely empty
           one. */}
       {steps.length === 0 ? (
-        <Section className="mt-6" icon={ListTree} title="Step by step">
+        <Section icon={ListTree} title="Step by step">
           <p className="px-5 py-5 text-sm text-ink-3">
             {!terminal
               ? 'Waiting for the first step…'
@@ -1268,7 +1290,6 @@ export function RunDetailPage() {
           bordered box with a measured height, and a second border round a
           first is what that prop exists to avoid. */}
       <Section
-        className="mt-6"
         icon={ListTree}
         title="Step by step"
         /* The tree's own count, not a second one: `rowItemLabel` is what the
@@ -1349,7 +1370,6 @@ export function RunDetailPage() {
           cluster of ghost buttons — competing with the answer for the reader's
           attention. */}
       <RunDetailsFold
-        className="mt-6"
         run={run}
         steps={steps}
         usage={usage}

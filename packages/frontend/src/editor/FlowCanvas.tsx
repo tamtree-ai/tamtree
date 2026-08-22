@@ -1716,6 +1716,14 @@ function FlowCanvasInner({
       if (!nodes.some((node) => node.id === nodeId)) return;
       setNodes((current) => current.map((node) => ({ ...node, selected: node.id === nodeId })));
       setSelectedId(nodeId);
+      /* **And `selectedIds`, or a projected step stays lit.** This canvas keeps
+         selection in two places, because two kinds of node need it kept
+         differently: React Flow owns the flag on a real node, while a step
+         inside a frame is re-made every render with `selected` stamped from
+         `selectedIds`/`selectedId`. Setting only the flags left a child's step
+         listed here, so it went on drawing itself selected next to the parent
+         step that had just replaced it. */
+      setSelectedIds([nodeId]);
     },
     [nodes, setNodes],
   );
@@ -1775,6 +1783,21 @@ function FlowCanvasInner({
          projected node's `selected` is stamped from `selectedIds`/`selectedId`
          every render, so those two *are* its selection. */
       if (parseSubflowNodeId(nodeId)) {
+        /* The mirror of the note in `selectNodeById`: this branch owns the two
+           ids a projected node reads, and the parent's own tiles carry a flag
+           it cannot reach. Without clearing them the step you came *from* stays
+           lit beside the child step you just opened.
+
+           A plain click has never had this problem — React Flow emits the
+           `select:false` for the old node in the same batch as the new one's
+           `select:true`, and `handleNodesChange` routes each half where it
+           belongs. It is only the openers that go around that batch: the
+           pencil, and the double-click. */
+        setNodes((current) =>
+          current.some((node) => node.selected)
+            ? current.map((node) => (node.selected ? { ...node, selected: false } : node))
+            : current,
+        );
         setSelectedId(nodeId);
         setSelectedIds([nodeId]);
       } else {
@@ -1785,7 +1808,7 @@ function FlowCanvasInner({
       setPanelStepId(nodeId);
       setInspectorReopen((n) => n + 1);
     },
-    [selectNodeById],
+    [selectNodeById, setNodes],
   );
 
   /* E6's `selection` escape layer: deselect, which closes the inspector with

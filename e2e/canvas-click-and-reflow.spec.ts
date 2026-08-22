@@ -531,6 +531,61 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     await expect(child).toHaveClass(/selected/);
   });
 
+  test('the pencil moves the selection across the frame boundary, both ways', async ({ page }) => {
+    /* This canvas keeps selection in two places — React Flow's own flag on a
+       real node, and `selectedIds` for a step projected into a frame — and the
+       pencil goes around the batch that normally keeps them in step. So each
+       opener was clearing only its own side, and the step you came *from* went
+       on drawing itself selected next to the one you opened. Both directions,
+       because they failed for two different reasons. */
+    await expandLoop(page);
+    await fitAll(page);
+    /* One zoom step, to clear `LABEL_COLLAPSE_ZOOM` so the pencil is rendered at
+       all — and `trigger_1` rather than `greet`, because it sits at the far left
+       where neither the composer dock nor the step panel can cover it. Two zoom
+       steps put `greet` under the dock and the hover never landed. */
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await page.waitForTimeout(400);
+
+    const parent = tile(page, 'trigger_1');
+    const child = page.locator('.react-flow__node[data-id="sub:each_ticket:shape_1"]');
+
+    // parent → child. A plain click is enough to get the parent selected; what
+    // is under test is whether the *child's* pencil then releases it.
+    await parent.click();
+    await expect(parent).toHaveClass(/selected/);
+
+    await child.scrollIntoViewIfNeeded();
+    await child.hover();
+    await child.getByTestId('node-edit').click();
+    await expect(child).toHaveClass(/selected/);
+    await expect(parent).not.toHaveClass(/selected/);
+    await expect(page.locator('.react-flow__node.selected')).toHaveCount(1);
+
+    /* child → parent. Opening the child's panel re-framed the viewport onto the
+       child (that is the Focus parity, working), which puts the leftmost step
+       off screen — and `scrollIntoViewIfNeeded` cannot help, because React Flow
+       moves its canvas with a transform and there is nothing to scroll. So the
+       canvas is panned back by hand: a left-drag on blank pane, which is what
+       hand mode binds it to. */
+    await fitAll(page);
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await page.waitForTimeout(400);
+    const box = (await pane(page).boundingBox())!;
+    const grabY = box.y + box.height - 80;
+    await page.mouse.move(box.x + 200, grabY);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 760, grabY, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+
+    await parent.hover();
+    await parent.getByTestId('node-edit').click();
+    await expect(parent).toHaveClass(/selected/);
+    await expect(child).not.toHaveClass(/selected/);
+    await expect(page.locator('.react-flow__node.selected')).toHaveCount(1);
+  });
+
   test('opening a panel centres the step, even one the reflow moved', async ({ page }) => {
     /* The framing read `nodes` — the *saved* layout — so with a frame open it
        centred a point a few hundred pixels from the step it had just opened on.

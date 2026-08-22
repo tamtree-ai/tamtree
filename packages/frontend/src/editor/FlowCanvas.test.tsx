@@ -808,7 +808,12 @@ describe('EditorSidePanel', () => {
       onMemberInput,
     });
 
-    expect(screen.getByText('Crew member')).toBeInTheDocument();
+    // CF3.1: what the panel *is* moved from a heading at the top of the scroll
+    // into the identity band, which names the member and cannot scroll away.
+    expect(screen.getByText('Researcher')).toBeInTheDocument();
+    expect(
+      screen.getByText('Crew member · a delegate the lead can hand work to'),
+    ).toBeInTheDocument();
     const nameField = screen.getByLabelText('Member name') as HTMLInputElement;
     expect(nameField.value).toBe('Researcher');
     fireEvent.change(nameField, { target: { value: 'Analyst' } });

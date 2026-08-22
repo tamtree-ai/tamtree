@@ -1141,6 +1141,10 @@ export function FlowEditorPage() {
           onEditVariables={() => setSettingsOpen(true)}
           manifests={manifests}
           chatFocusSignal={chatFocusSignal}
+          /* CF3.2: the member panel's "Test this member" asks for the same
+             bump the header's "Test chat" makes, so both routes into the Test
+             tab are one counter and one behaviour. */
+          onTestChat={() => setChatFocusSignal((signal) => signal + 1)}
           onDefinitionChange={onDefinitionChange}
           onLintChange={setLintIssues}
           run={progress}

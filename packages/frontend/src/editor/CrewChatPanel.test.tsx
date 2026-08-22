@@ -82,6 +82,26 @@ describe('CrewChatPanel Draft/Published badge (R2-F-004)', () => {
   });
 });
 
+describe('CrewChatPanel test-member placeholder (CF3.2)', () => {
+  it('names the member the author pressed Test on, without claiming to scope the run', () => {
+    stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    render(<CrewChatPanel flowId="flow-1" testMember="Researcher" />);
+    // "Ask the crew to…" — the crew is still what runs, which is the whole
+    // reason this is a placeholder and not a scoped test-run control.
+    expect(
+      screen.getByPlaceholderText('Ask the crew to put Researcher to work…'),
+    ).toBeInTheDocument();
+  });
+
+  it('is the ordinary prompt with no member named', () => {
+    stubConversationApi();
+    vi.stubGlobal('EventSource', FakeEventSource as unknown as typeof EventSource);
+    render(<CrewChatPanel flowId="flow-1" />);
+    expect(screen.getByPlaceholderText('Send a message…')).toBeInTheDocument();
+  });
+});
+
 describe('CrewChatPanel', () => {
   it('starts a conversation and posts the first test message', async () => {
     const fetchMock = stubConversationApi();

@@ -54,7 +54,11 @@ function memberNode(member: MemberRecord): SyntheticMemberNode {
   };
 }
 
-function setup(member: MemberRecord, focusFacet?: { facet: MemberFacet; nonce: number }) {
+function setup(
+  member: MemberRecord,
+  focusFacet?: { facet: MemberFacet; nonce: number },
+  extra: { onTest?: () => void; onClose?: () => void } = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const json = (body: unknown) =>
     Promise.resolve(
@@ -90,6 +94,8 @@ function setup(member: MemberRecord, focusFacet?: { facet: MemberFacet; nonce: n
         onCommit={vi.fn()}
         onCommitPatch={onCommitPatch}
         onRemove={vi.fn()}
+        onTest={extra.onTest}
+        onClose={extra.onClose}
         focusFacet={focusFacet}
       />
       </MemoryRouter>
@@ -333,5 +339,89 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
     const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
     expect(tools.classList.contains(FACET_FLASH_CLASS)).toBe(false);
+  });
+});
+
+describe('MemberInspector panel frame (CF3.1)', () => {
+  it('names the member in the identity band, above the scroll', async () => {
+    setup({ name: 'Researcher' });
+    await screen.findByRole('button', { name: 'Add tool' });
+
+    // The band is a header, not the first row of the body: it says what you
+    // are looking at whether or not the tools list has been scrolled past.
+    const band = screen.getByText('Researcher').closest('header');
+    expect(band).not.toBeNull();
+    expect(
+      within(band!).getByText('Crew member · a delegate the lead can hand work to'),
+    ).toBeInTheDocument();
+  });
+
+  it('falls back to the canvas tile’s own words for a member with no name', async () => {
+    setup({ name: '' });
+    // The same string `MemberNode` prints under an unnamed tile, so the panel
+    // and the thing that was clicked agree.
+    expect(await screen.findByText('Unnamed member')).toBeInTheDocument();
+  });
+
+  it('closes only where the caller can give the track back', async () => {
+    const onClose = vi.fn();
+    setup({ name: 'Researcher' }, undefined, { onClose });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close the member panel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no close affordance when there is nothing to close to', async () => {
+    setup({ name: 'Researcher' });
+    await screen.findByRole('button', { name: 'Add tool' });
+    expect(screen.queryByRole('button', { name: 'Close the member panel' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the remove verb in the footer, still behind a confirm', async () => {
+    const onRemove = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <MemberInspector
+            member={memberNode({ name: 'Researcher' })}
+            onInput={vi.fn()}
+            onChange={vi.fn()}
+            onCommit={vi.fn()}
+            onRemove={onRemove}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const footer = screen.getByRole('button', { name: 'Remove member' }).closest('footer');
+    expect(footer).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove member' }));
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(screen.getByText('Remove this member from the crew?')).toBeInTheDocument();
+    fireEvent.click(within(footer!).getByRole('button', { name: 'Remove member' }));
+    expect(onRemove).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MemberInspector "Test this member" (CF3.2)', () => {
+  it('asks the caller to focus the crew chat', async () => {
+    const onTest = vi.fn();
+    setup({ name: 'Researcher' }, undefined, { onTest });
+    fireEvent.click(await screen.findByRole('button', { name: 'Test this member' }));
+    expect(onTest).toHaveBeenCalledTimes(1);
+  });
+
+  /* Deferred #3: there is no per-member run route, and the button must not
+     imply one. The honest version says what it actually does, in the title. */
+  it('says in words that the crew is what runs, not the member', async () => {
+    setup({ name: 'Researcher' }, undefined, { onTest: vi.fn() });
+    const button = await screen.findByRole('button', { name: 'Test this member' });
+    expect(button.getAttribute('title')).toContain("crew's test chat");
+    expect(button.getAttribute('title')).toContain("can't yet be tested on its own");
+  });
+
+  it('carries no test verb where there is no chat to focus', async () => {
+    setup({ name: 'Researcher' });
+    await screen.findByRole('button', { name: 'Add tool' });
+    expect(screen.queryByRole('button', { name: 'Test this member' })).not.toBeInTheDocument();
   });
 });

@@ -6,14 +6,10 @@ import { statusWord } from '../components/runs/runtree/run-detail';
 import { cn } from '../lib/utils';
 import { nodeIdProblem } from './node-rename';
 import { NodeIcon } from './node-icons';
+import { PanelIdentityBand } from './panel-identity';
 import { formatElapsed } from './run-progress';
 import type { NodeRunState } from './run';
-import {
-  PANEL_TILE_ICON_SIZE,
-  PANEL_TILE_RADIUS,
-  PANEL_TILE_SIZE,
-  type Tile,
-} from './tiles';
+import { PANEL_TILE_ICON_SIZE, type Tile } from './tiles';
 import type { NodeManifest } from './types';
 
 /**
@@ -215,6 +211,13 @@ export interface StepPanelHeaderProps {
  * The identity band: tile, name, type, run status — and, since C8, the
  * step-to-step nav.
  *
+ * **What it is drawn as lives in `panel-identity.tsx`** (CF3.1). This file owns
+ * the four things only a *step* has — an editable id, a run chip, the "in
+ * <flow>" pill and the nav — and hands them to the band, which owns the wash,
+ * the tile square and the truncating title column. The crew member's panel is
+ * the same band with a different set of those four, so the two panels differ in
+ * content and in nothing else.
+ *
  * **Run / Duplicate / Delete are no longer here.** They moved to the sticky
  * footer (C5), because a primary action belongs at the foot of a form and the
  * header's job is saying *what you are looking at*. The header carried them
@@ -240,62 +243,37 @@ export function StepPanelHeader({
   const defaultSubtitle =
     manifest.display_name + (manifest.description ? ` · ${manifest.description}` : '');
   return (
-    <header
-      className="flex flex-col gap-2.5 border-b border-solid px-3.5 pt-3.5 pb-3"
-      /* The band is the *canvas tile's own wash* — open a step and the header is
-         the colour of the tile you just clicked. It used to read as an untinted
-         white for half the categories and as the wrong hue for the rest (a Logic
-         step: indigo tile, pink header), because `Tile.soft` was a second copy
-         of the colour that stopped tracking `ink`. Both are the same bug and it
-         is fixed in `tiles.ts`: `soft` and `line` are now derived from `ink`, so
-         this reads them rather than mixing its own.
-         The hairline is the prototype's `--id-*-ln`: the wash meets the body's
-         white below it, and without it the band ends in nothing. */
-      style={{ background: tile.soft, borderBottomColor: tile.line }}
-    >
-      <div className="flex items-start gap-3">
-        <span
-          className="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style={{
-            width: PANEL_TILE_SIZE,
-            height: PANEL_TILE_SIZE,
-            borderRadius: PANEL_TILE_RADIUS,
-            color: tile.ink,
-            borderColor: `color-mix(in srgb, ${tile.ink} 30%, transparent)`,
-            boxShadow: `0 4px 12px color-mix(in srgb, ${tile.ink} 16%, transparent)`,
-          }}
-          aria-hidden
-        >
-          <NodeIcon type={manifest.name} manifest={manifest} size={PANEL_TILE_ICON_SIZE} />
-        </span>
-        <div className="min-w-0 flex-1 pt-0.5">
-          <StepName
-            id={instanceId}
-            nodeIds={nodeIds}
-            onRename={onRename}
-            disabled={readOnly}
-          />
-          <p className="truncate text-xs text-ink-3" title={subtitle ?? defaultSubtitle}>
-            {subtitle ?? defaultSubtitle}
+    <PanelIdentityBand
+      tile={tile}
+      icon={<NodeIcon type={manifest.name} manifest={manifest} size={PANEL_TILE_ICON_SIZE} />}
+      title={
+        <StepName id={instanceId} nodeIds={nodeIds} onRename={onRename} disabled={readOnly} />
+      }
+      subtitle={
+        <p className="truncate text-xs text-ink-3" title={subtitle ?? defaultSubtitle}>
+          {subtitle ?? defaultSubtitle}
+        </p>
+      }
+      /* Which workflow this step is actually in. Only ever shown when it is
+         *not* the one on the canvas: two panels that look identical while
+         editing two different documents is how somebody changes the wrong
+         workflow and does not find out until it runs. */
+      meta={
+        belongsToFlow && (
+          <p
+            className="mt-1 truncate rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
+            title={`This step lives in ${belongsToFlow}, not in the workflow on the canvas`}
+          >
+            in {belongsToFlow}
           </p>
-          {/* Which workflow this step is actually in. Only ever shown when it
-              is *not* the one on the canvas: two panels that look identical
-              while editing two different documents is how somebody changes the
-              wrong workflow and does not find out until it runs. */}
-          {belongsToFlow && (
-            <p
-              className="mt-1 truncate rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2"
-              title={`This step lives in ${belongsToFlow}, not in the workflow on the canvas`}
-            >
-              in {belongsToFlow}
-            </p>
-          )}
-          {/* C8: the failure reason used to print here too. It now belongs to
-              the body's failed banner, which says it once, in full rather than
-              truncated, and carries the link to the field that caused it. Two
-              printings of one error is how a reader learns to skim past both. */}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 self-start">
+        )
+      }
+      /* C8: the failure reason used to print here too. It now belongs to the
+         body's failed banner, which says it once, in full rather than
+         truncated, and carries the link to the field that caused it. Two
+         printings of one error is how a reader learns to skim past both. */
+      aside={
+        <>
           <RunStatusChip state={runState} runFinished={runFinished} />
           {onClose && (
             <Button
@@ -306,10 +284,10 @@ export function StepPanelHeader({
               icon={<X className="size-[19px]" aria-hidden />}
             />
           )}
-        </div>
-      </div>
-
+        </>
+      }
+    >
       {nav}
-    </header>
+    </PanelIdentityBand>
   );
 }

@@ -400,6 +400,9 @@ export interface EditorChatDockProps {
   flowId: string;
   /** Bumped by the header's "Test chat" control to focus the chat input. */
   chatFocusSignal?: number;
+  /** CF3.2 — the member the panel's **Test this member** was last pressed for,
+   *  named in the composer's placeholder. Not a scope: see `CrewChatPanel`. */
+  testMember?: string | null;
   /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
    *  "Draft" — 0 or undefined means never published. */
   publishedVersion?: number;
@@ -502,6 +505,13 @@ export interface EditorSidePanelProps {
   /** Discrete member patch commit — a tools/skills picker toggle (CW-MC 1.3). */
   onMemberCommitPatch?: (patch: Partial<MemberRecord>) => void;
   onMemberRemove?: () => void;
+  /** CF3.2 — the member panel's **Test this member**: focus the crew's docked
+   *  test chat with this member named in it. Omitted on a canvas with no crew
+   *  chat, where the footer then carries no test verb rather than a dead one. */
+  onMemberTest?: () => void;
+  /** CF3.1 — close the member panel, which for a member *is* deselecting it:
+   *  the panel holds a real grid column, unlike the step panel that floats. */
+  onMemberClose?: () => void;
   /** A member capability tile was clicked — focus that facet in the inspector
    *  (Task 3.3). */
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
@@ -818,6 +828,7 @@ export function EditorChatDock({
   flowType = 'pipeline',
   flowId,
   chatFocusSignal,
+  testMember,
   publishedVersion,
   selectedId,
   contextSteps,
@@ -875,7 +886,12 @@ export function EditorChatDock({
     />
   );
   const crewChat = showCrewChat && (
-    <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} publishedVersion={publishedVersion} />
+    <CrewChatPanel
+      flowId={flowId}
+      focusSignal={chatFocusSignal}
+      testMember={testMember}
+      publishedVersion={publishedVersion}
+    />
   );
 
   /* The three chat arrangements are mutually exclusive by construction
@@ -1025,6 +1041,8 @@ export function EditorSidePanel({
   onMemberModelChange,
   onMemberCommitPatch,
   onMemberRemove,
+  onMemberTest,
+  onMemberClose,
   memberFocus,
   onRunFrom,
   runFromDisabledReason,
@@ -1166,6 +1184,8 @@ export function EditorSidePanel({
           onCommit={onParamCommit ?? (() => {})}
           onCommitPatch={onMemberCommitPatch}
           onRemove={onMemberRemove ?? (() => {})}
+          onTest={onMemberTest}
+          onClose={onMemberClose}
           focusFacet={memberFocus}
           readOnly={composerBusy}
         />
@@ -1294,6 +1314,11 @@ export interface FlowCanvasProps {
   flowName?: string;
   /** Bumped by the header's "Test chat" control to focus the crew chat input. */
   chatFocusSignal?: number;
+  /** Ask for that same bump from inside the canvas (CF3.2's **Test this
+   *  member**). The counter is the page's — it owns the header control that
+   *  also bumps it — so the canvas asks rather than keeping a second one and
+   *  summing the two, which is how a signal starts arriving twice. */
+  onTestChat?: () => void;
   /** Called with the serialized draft after every graph edit (P2.6 save). */
   onDefinitionChange?: (definition: FlowDefinition) => void;
   /** D2: the drafts of every **child** flow edited in this canvas that the
@@ -1365,6 +1390,7 @@ function FlowCanvasInner({
   flowId,
   flowName,
   chatFocusSignal,
+  onTestChat,
   onDefinitionChange,
   onChildDraftsChange,
   savedChildren,
@@ -4219,6 +4245,25 @@ function FlowCanvasInner({
     [memberGraph, selectedId],
   );
 
+  /* CF3.2 — who the test chat was last opened *for*. The chat itself is not
+     scoped: a crew runs as one conversation, and there is no server route that
+     exercises a single member (deferred #3). So this is exactly what it says —
+     the name the composer's placeholder puts in front of you, so a message
+     typed straight after pressing the button is written to the crew *about*
+     the member you were reading. It clears with the selection, because a name
+     left in the placeholder after you have moved on is a claim about a member
+     nothing on the screen still names. */
+  const [testMember, setTestMember] = useState<string | null>(null);
+  const selectedMemberId = selectedMember?.id ?? null;
+  useEffect(() => {
+    setTestMember(null);
+  }, [selectedMemberId]);
+  const onMemberTest = useCallback(() => {
+    if (!selectedMember) return;
+    setTestMember(selectedMember.data.member.name || 'this member');
+    onTestChat?.();
+  }, [selectedMember, onTestChat]);
+
   /* Task 2.3 / W3: the read-through capability strip targets the crew lead
      (crew canvases only) or an `agent_step` (any canvas — it's an ordinary
      pipeline node, not crew-gated). `undefined` means "don't show it" (no
@@ -5408,6 +5453,7 @@ function FlowCanvasInner({
         flowType={definition.flow_type}
         flowId={flowId}
         chatFocusSignal={chatFocusSignal}
+        testMember={testMember}
         publishedVersion={publishedVersion}
         selectedId={selectedId}
         contextSteps={contextSteps}
@@ -6024,6 +6070,14 @@ function FlowCanvasInner({
         onMemberModelChange={onMemberModelChange}
         onMemberCommitPatch={onMemberCommitPatch}
         onMemberRemove={onMemberRemove}
+        /* Only where there is a crew chat to focus. A pipeline has no member
+           panel at all, but the guard is on the thing the button *reaches*
+           rather than on the flow type, so a canvas that stops mounting the
+           chat stops offering the verb rather than offering a dead one. */
+        onMemberTest={showCrewChat ? onMemberTest : undefined}
+        onMemberClose={() => {
+          clearSelection();
+        }}
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         /* A child is run *by its parent*, never from here — and the call would

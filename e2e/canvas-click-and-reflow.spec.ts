@@ -195,23 +195,24 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     expect(Math.max(...widths), `widths: ${widths.join(',')}`).toBeLessThan(8);
   });
 
-  test('the panel stays on the step it was opened for', async ({ page }) => {
-    /* A panel is opened deliberately, for one step, and it holds that step while
-       the canvas is used around it. It has been wrong in both directions: it
-       used to *follow* the selection (so a click swapped the whole panel), then
-       it *closed* on a click elsewhere. Neither is what configuring a step while
-       reading its neighbours needs. */
+  test('an open panel follows the click to the newly clicked step', async ({ page }) => {
+    /* The two questions this canvas kept conflating: *whether* the drawer opens,
+       and *which* step it shows. A click never opens a shut panel — that is the
+       case above, and it is the one that was actually wrong. But an open panel
+       is a place you are working, and clicking the next step means you want that
+       step's params in it. */
     await fitAll(page);
     await tile(page, 'greet').dblclick();
     await expect(panel(page)).toHaveAttribute('data-open', 'true');
-    await expect(page.getByRole('button', { name: /Rename this step \(currently greet\)/ })).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: /Rename this step \(currently greet\)/ }),
+    ).toBeVisible();
 
     await tile(page, 'trigger_1').click();
-    await page.waitForTimeout(600);
-    // Open, and still on `greet` — the click selected a step, it did not
-    // re-aim the panel.
+    await expect(
+      page.getByRole('button', { name: /Rename this step \(currently trigger_1\)/ }),
+    ).toBeVisible();
     await expect(panel(page)).toHaveAttribute('data-open', 'true');
-    await expect(page.getByRole('button', { name: /Rename this step \(currently greet\)/ })).toBeVisible();
     await expect(tile(page, 'trigger_1')).toHaveClass(/selected/);
   });
 

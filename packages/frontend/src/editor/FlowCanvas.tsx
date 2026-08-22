@@ -1480,28 +1480,7 @@ function FlowCanvasInner({
   const editorGrid = useRef<HTMLDivElement>(null);
   const clickDrops = useRef(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  /**
-   * The step the **panel** is bound to, which is not the same thing as the step
-   * the *canvas* has selected.
-   *
-   * A panel is opened deliberately, for one step, and it stays on that step
-   * while you go on using the canvas around it — clicking a neighbour to read
-   * its name, ⌘-clicking a run of steps, dragging something out of the way. It
-   * used to follow the selection, so a plain click swapped the whole panel
-   * underneath you; then it closed on one, which was no better. Now it holds.
-   *
-   * Two ids rather than one because the difference is load-bearing: every
-   * *panel* action — a param edit, Duplicate, Delete, a rename — has to land on
-   * the step the panel is showing, while the canvas's own Delete key and "Move
-   * into a loop" act on the selection. One id would have to be wrong for one of
-   * the two, and a param edit written to whichever node was last clicked is the
-   * worst version of that.
-   *
-   * Falls back to the selection when the panel holds nothing, which is what
-   * keeps a member, the config facet and a plain "what is selected" read
-   * working exactly as before.
-   */
-  const [panelStepId, setPanelStepId] = useState<string | null>(null);
+
   /* T3.1: the whole selection, not just the inspector's node — "Move into a
      loop" turns a run of selected steps into a Loop + body flow. */
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -1638,10 +1617,6 @@ function FlowCanvasInner({
          on the next tick anyway — clearing here keeps the two in step in the
          frame before that, when the toolbar button is still readable. */
       setSelectedIds((current) => current.filter((id) => validIds.has(id)));
-      /* And the panel's own step, which outlives the selection by design and so
-         would otherwise outlive the *node* too — an undo that removes the step
-         being configured must take its panel with it. */
-      setPanelStepId((current) => (current && validIds.has(current) ? current : null));
     },
     [manifests, setNodes, setEdges, setPinnedData],
   );
@@ -1728,8 +1703,23 @@ function FlowCanvasInner({
     [nodes, setNodes],
   );
 
-  /** The step every panel-facing read and write goes through. */
-  const panelId = panelStepId ?? selectedId;
+  /**
+   * The step the panel shows, and the step every panel action writes to: the
+   * canvas selection.
+   *
+   * Named rather than spelled `selectedId` at each site because *which* step the
+   * panel acts on is a decision, and it has been made three ways in one day —
+   * follow the selection, hold the step it was opened for, follow the selection
+   * again. It follows. Opening the panel with a step selected, then clicking a
+   * neighbour, gives you the neighbour's panel.
+   *
+   * What does **not** follow is opening: a click on a step whose panel is shut
+   * leaves it shut (`inspectorOpen`), which is the part that was actually wrong
+   * and is unaffected by this. The two questions are separate — *which* step,
+   * and *whether* the drawer is open — and conflating them is what made the
+   * first version of this feel like the canvas had a mode.
+   */
+  const panelId = selectedId;
 
   /* Opening the panel is a *prop change the panel can notice*, and selecting a
      step is not one when that step is already selected. So the open is carried
@@ -1747,7 +1737,6 @@ function FlowCanvasInner({
      the behaviour that needed it: clicking another step no longer closes the
      panel at all, because the panel belongs to the step it was opened for. */
   const closePanelNow = useCallback(() => {
-    setPanelStepId(null);
     setInspectorClose((n) => n + 1);
   }, []);
 
@@ -1803,9 +1792,6 @@ function FlowCanvasInner({
       } else {
         selectNodeById(nodeId);
       }
-      // What the panel is now *for*, and what it holds onto while the canvas
-      // selection moves around it.
-      setPanelStepId(nodeId);
       setInspectorReopen((n) => n + 1);
     },
     [selectNodeById, setNodes],
@@ -2012,9 +1998,6 @@ function FlowCanvasInner({
      opens — so stepping from one step to the next reframes each of them but
      still returns you to where you started, not to the step before. */
   const [panelOpen, setPanelOpen] = useState(false);
-  /** The last value `onPanelOpenChange` reported, so a *close* can be told from
-   *  the transient `false` the panel emits before it has opened. */
-  const panelWasOpen = useRef(false);
   /** C7: the width the panel has been dragged to, or `null` for "never
    *  dragged" — the viewport clamp in `tokens.css`, which is the default and
    *  is deliberately not copied here. Reported up by the panel because the
@@ -5170,7 +5153,6 @@ function FlowCanvasInner({
     setEdges((current) =>
       current.filter((edge) => edge.source !== panelId && edge.target !== panelId),
     );
-    setPanelStepId(null); // the step it was showing is gone
     pendingCommit.current = true;
   }, [panelId, setNodes, setEdges, composerBusy]);
 
@@ -5249,9 +5231,9 @@ function FlowCanvasInner({
   const onRenameNode = useCallback(
     (nextId: string) => {
       if (!panelId) return;
+      // `renameNodeById` moves the selection onto the new name in the same
+      // render, so the panel follows for free.
       renameNodeById(panelId, nextId);
-      // The panel is still on that step; it just answers to a new name now.
-      setPanelStepId(nextId);
     },
     [panelId, renameNodeById],
   );
@@ -6207,11 +6189,12 @@ function FlowCanvasInner({
              and configured here. Drilling in survives as the frame header's own
              link, which is now the deliberate way out rather than the only way
              to edit. */
-          /* A click selects, and that is all it does — it does not open the
-             panel, and it no longer closes one either. The panel belongs to the
-             step it was opened for (`panelStepId`) and stays there while the
-             canvas is used around it. Leaving is deliberate: the pane, or the
-             panel's own close button. */
+          /* A click selects, and selecting is all it does to the *drawer*: it
+             does not open a shut panel, and it does not close an open one.
+             What it does change is what an already-open panel is showing, and
+             that falls out of `panelId` following the selection rather than
+             from anything here. Leaving is deliberate: the pane, or the panel's
+             own close button. */
           onNodeClick={() => setMenuAt(null)}
           isValidConnection={isValidConnection}
           /* Soft freeze (§20.3): a drag mid-turn is silently thrown away —
@@ -6542,21 +6525,7 @@ function FlowCanvasInner({
         nodeIds={selectedChild ? (selectedChild.definition.nodes ?? []).map((n) => n.id) : nodeIdList}
         reopenSignal={inspectorReopen}
         closeSignal={inspectorClose}
-        onPanelOpenChange={(open) => {
-          setPanelOpen(open);
-          /* Closing it is leaving it: the panel lets go of its step, so the next
-             thing that opens the drawer lands on what was asked for rather than
-             on whatever was being configured before.
-
-             **Only on a true→false transition.** This callback is driven from an
-             effect over `stepPanel && inspectorOpen`, and on the render where a
-             step is selected the panel has not yet run its own reopen effect —
-             so it reports `false` once, in between. Clearing on any `false` ate
-             the step the same tick it was set, and the panel went straight back
-             to following the selection with nothing to show for the change. */
-          if (panelWasOpen.current && !open) setPanelStepId(null);
-          panelWasOpen.current = open;
-        }}
+        onPanelOpenChange={setPanelOpen}
         onInspectorWidthChange={setInspectorWidth}
       />
       </DrillInProvider>

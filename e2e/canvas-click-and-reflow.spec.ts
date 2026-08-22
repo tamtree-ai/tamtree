@@ -170,6 +170,79 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     await expect(panel(page)).toHaveAttribute('data-open', 'true');
   });
 
+  test('a single click never flashes the panel open', async ({ page }) => {
+    /* The drawer's arrival keyframe animates `width: 0 → --inspector-w`, and it
+       used to be applied whether or not the panel was open — so a panel
+       mounting *closed* still played the opening animation and snapped back.
+       `data-open` was false throughout, which is why every jsdom test passed:
+       the flash was pure CSS. Sampled over time rather than asserted once,
+       because a flash is by definition not visible at either end. */
+    await fitAll(page);
+    await tile(page, 'greet').click();
+
+    const widths: number[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      widths.push(
+        await page.evaluate(() => {
+          const el = document.querySelector('[data-testid="inspector-panel"]');
+          return el ? Math.round(el.getBoundingClientRect().width) : 0;
+        }),
+      );
+      await page.waitForTimeout(40);
+    }
+    expect(Math.max(...widths), `widths: ${widths.join(',')}`).toBeLessThan(8);
+  });
+
+  test('the panel does not stay open across single clicks', async ({ page }) => {
+    /* Reported as "the canvas switches to edit mode": once open, the drawer
+       stayed open and every later single click swapped that step's params into
+       it, which is indistinguishable from a click opening the panel. */
+    await fitAll(page);
+    await tile(page, 'greet').dblclick();
+    await expect(panel(page)).toHaveAttribute('data-open', 'true');
+
+    // Clicking the step the panel is showing keeps it — you are working in it.
+    await tile(page, 'greet').click();
+    await page.waitForTimeout(500);
+    await expect(panel(page)).toHaveAttribute('data-open', 'true');
+
+    // Clicking a different step puts it away.
+    await tile(page, 'trigger_1').click();
+    await expect(panel(page)).not.toHaveAttribute('data-open', 'true');
+  });
+
+  test('double-clicking a second step swaps the panel without blinking', async ({ page }) => {
+    /* The reason the close waits out the double-click window. The first click of
+       this double-click lands on a different step, so an immediate close would
+       collapse the drawer for the ~150ms until `onNodeDoubleClick` reopened it —
+       a blink on the commonest move there is. */
+    await fitAll(page);
+    await tile(page, 'greet').dblclick();
+    await expect(panel(page)).toHaveAttribute('data-open', 'true');
+
+    const closed: string[] = [];
+    const watch = setInterval(() => {}, 1);
+    clearInterval(watch);
+    const poll = page.evaluate(() => {
+      return new Promise<string[]>((resolve) => {
+        const seen: string[] = [];
+        const id = setInterval(() => {
+          const el = document.querySelector('[data-testid="inspector-panel"]');
+          seen.push(el?.getAttribute('data-open') === 'true' ? 'o' : 'c');
+        }, 25);
+        setTimeout(() => {
+          clearInterval(id);
+          resolve(seen);
+        }, 900);
+      });
+    });
+    await tile(page, 'trigger_1').dblclick();
+    closed.push(...(await poll));
+
+    await expect(panel(page)).toHaveAttribute('data-open', 'true');
+    expect(closed.join(''), 'the drawer should never have shut on the way').not.toContain('c');
+  });
+
   test('a multi-selection draws no bounding square of its own', async ({ page }) => {
     await fitAll(page);
     /* Through the marquee, which is where React Flow draws the box at all —
@@ -352,6 +425,59 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     // And it really did end up the far side of the step it started to the right
     // of — the crossing this test exists for actually happened.
     expect(stored.x).toBeLessThan(520);
+  });
+
+  test('the pencil is a bubble on the tile’s outer top-left corner', async ({ page }) => {
+    await fitAll(page);
+    await tile(page, 'greet').click(); // selection reveals it; hover would too
+
+    const box = (await tile(page, 'greet').boundingBox())!;
+    const pencil = (await tile(page, 'greet').getByTestId('node-edit').boundingBox())!;
+    // Outside the tile on both axes — a corner bubble, not a badge inside it.
+    expect(pencil.x).toBeLessThan(box.x);
+    expect(pencil.y).toBeLessThan(box.y);
+    // And it still opens the panel from there.
+    await tile(page, 'greet').getByTestId('node-edit').click();
+    await expect(panel(page)).toHaveAttribute('data-open', 'true');
+  });
+
+  test('an expanded frame names the step type that wraps it', async ({ page }) => {
+    /* An expanded Loop and an expanded Sub-workflow used to be identical: the
+       header named the child flow and nothing named the parent. One runs its
+       child once, the other once per item, and that decides how everything
+       inside is read. */
+    await expandLoop(page);
+    // The step's own type, named on the frame: `each_ticket` is a Loop.
+    const marker = page.getByTestId('subflow-group').getByTitle(/loop/i).first();
+    await expect(marker).toBeVisible();
+    await expect(marker.locator('svg, img')).toHaveCount(1);
+  });
+
+  test('a collapsed child-flow step reads as a container', async ({ page }) => {
+    await fitAll(page);
+    const stack = tile(page, 'each_ticket').getByTestId('child-flow-stack');
+    await expect(stack).toBeVisible();
+    // Legible against the dot grid, not the near-invisible 0.3/0.15 it was.
+    const opacities = await stack.evaluate((el) =>
+      [...el.children].map((c) => Number(getComputedStyle(c as HTMLElement).opacity)),
+    );
+    expect(Math.max(...opacities)).toBeGreaterThanOrEqual(0.5);
+    // And the pill says what it opens, not just that it opens.
+    await expect(tile(page, 'each_ticket').getByTestId('subflow-expand')).toBeVisible();
+  });
+
+  test('the frame leaves room above the first row and below the last label', async ({ page }) => {
+    await expandLoop(page);
+    await fitAll(page);
+    const frame = (await tile(page, 'each_ticket').boundingBox())!;
+    const header = (await page.locator('.tamtree-subflow-header').first().boundingBox())!;
+    const child = (await page
+      .locator('.react-flow__node[data-id^="sub:each_ticket:"]')
+      .first()
+      .boundingBox())!;
+    // Clear of the header's bottom rule rather than flush against it.
+    expect(child.y - (header.y + header.height)).toBeGreaterThan(4);
+    expect(frame.y + frame.height - (child.y + child.height)).toBeGreaterThan(20);
   });
 
   test('hand and select ride the zoom bar, and edit mode is gone', async ({ page }) => {

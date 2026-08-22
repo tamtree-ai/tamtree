@@ -26,6 +26,7 @@ import {
   useCanvasCounterScale,
 } from './canvas-touch';
 import { useDrillInLink } from './drill-in';
+import { NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES } from './ports';
 import { PortHandle } from './TamtreeNode';
 import { TILE_RADIUS } from './tiles';
@@ -90,6 +91,20 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
             of the two options. The pencil beside it opens the child, which is
             where it can be renamed today. */}
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          {/* Which *kind* of step this frame is, in the step's own icon. The
+              header named the child flow and nothing named the parent, so an
+              expanded Loop and an expanded Sub-workflow looked identical — and
+              they are not: one runs its child once, the other runs it per item.
+              That difference decides how everything inside is read, so it
+              belongs at the top of the frame rather than only on the tile the
+              frame replaced. */}
+          <span
+            aria-label={manifest?.display_name ?? instance.type}
+            title={manifest?.display_name ?? instance.type}
+            className="flex size-5 shrink-0 items-center justify-center"
+          >
+            <NodeIcon type={instance.type} manifest={manifest} size={16} />
+          </span>
           <span className="min-w-0 truncate text-sm font-medium text-ink" title={subflow.childName}>
             {subflow.childName}
           </span>

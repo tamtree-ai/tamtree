@@ -89,8 +89,10 @@ export const TILE_BLEED = {
   right: 54,
   /** The tile is the topmost thing it owns. */
   top: 0,
-  /** The 10px gap under the tile plus a line of name. */
-  bottom: 32,
+  /** The 10px gap under the tile, a line of name, and room under that. A name
+   *  can wrap to a second line, and one sitting flat on the frame's bottom rule
+   *  reads as clipped even when every pixel of it is inside. */
+  bottom: 48,
 } as const;
 
 /** Below this zoom the label pill collapses to a single letter. Chosen because

@@ -258,6 +258,12 @@ import { cn } from '../lib/utils';
  *  member projection (IC1 — the latter never enters the serialized graph). */
 type DisplayNode = CanvasNode | MemberCanvasNode | SubflowGroupNodeType;
 
+/** How long a click waits to see whether it was the first half of a
+ *  double-click. Browsers use ~500ms for their own `dblclick`; this only has to
+ *  cover the gap React Flow's `onNodeDoubleClick` actually arrives in, and a
+ *  panel that lingers half a second after you click away reads as stuck. */
+const DOUBLE_CLICK_GRACE_MS = 280;
+
 const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode, subflowGroup: SubflowGroupNode };
 
 /** A stable identity for "no trail", so the drill-in context's memo does not
@@ -548,6 +554,11 @@ export interface EditorSidePanelProps {
    *  — clicking the lit tile is the way back in, and re-clicking the same step
    *  changes no other prop this panel could notice. */
   reopenSignal?: number;
+  /** Bumped when the canvas wants this panel shut: a click that lands on some
+   *  other step, or on bare canvas. The counterpart to `reopenSignal`, and a
+   *  counter for the same reason — the canvas cannot see whether the panel is
+   *  open, so it says "shut" rather than "toggle". */
+  closeSignal?: number;
   /** Told whenever the step panel opens or closes, including the open that
    *  comes with the panel's own arrival. The canvas moves with the drawer, and
    *  only this component knows when that happens — the panel's open state is
@@ -1042,6 +1053,7 @@ export function EditorSidePanel({
   onRenameNode,
   nodeIds,
   reopenSignal,
+  closeSignal,
   onPanelOpenChange,
   onInspectorWidthChange,
   onInsertDockOpenChange,
@@ -1076,12 +1088,29 @@ export function EditorSidePanel({
      boolean because re-asking on the step already selected changes no other
      prop, and that has to still work. */
   const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(selected));
+  /* Whether the drawer existed-open from its very first render, which is the
+     only case the arrival keyframe is for. Captured once: a later open is a
+     transition, not an arrival. */
+  const arrivedOpen = useRef(inspectorOpen);
   const lastReopenSignal = useRef(reopenSignal);
   useEffect(() => {
     if (reopenSignal === lastReopenSignal.current) return;
     lastReopenSignal.current = reopenSignal;
     setInspectorOpen(true);
   }, [reopenSignal]);
+
+  /* And shut again when the canvas says so. Without this the panel was sticky:
+     open it on one step and every later single click *showed that step's
+     panel*, because the drawer was already open and the selection only swapped
+     what was inside it. Reported as "the canvas switches to edit mode" — which
+     is exactly what it looked like, the behaviour the removed mode used to
+     have. */
+  const lastCloseSignal = useRef(closeSignal);
+  useEffect(() => {
+    if (closeSignal === lastCloseSignal.current) return;
+    lastCloseSignal.current = closeSignal;
+    setInspectorOpen(false);
+  }, [closeSignal]);
 
   /* A crew member and the config facet keep opening on selection, and the
      asymmetry is the point: neither has a double-click or a pencil to ask with,
@@ -1226,7 +1255,17 @@ export function EditorSidePanel({
                  where the pointer was, which reads as lag rather than as
                  motion. Same suppression `CodePane` makes on its own grip. */
               !inspectorResize.resizing && 'transition-[width] duration-short ease-standard',
-              INSPECTOR_DRAWER_CLASS,
+              /* Only when this panel *arrived* open. The keyframe animates
+                 `width: 0 → --inspector-w`, and it used to be applied
+                 unconditionally — so a panel mounting **closed** still played
+                 the opening animation, widening to full and snapping back to
+                 nothing. From the outside that is the panel flashing open for a
+                 fifth of a second on every first click, which is exactly what
+                 it was reported as. `data-open` was false the whole time; the
+                 animation was overriding `w-0` while it ran.
+                 Every open after mount is the `transition-[width]` above — the
+                 two mechanisms this class's own comment describes. */
+              arrivedOpen.current && INSPECTOR_DRAWER_CLASS,
               inspectorOpen ? INSPECTOR_WIDTH_CLASS : 'w-0',
             )}
           >
@@ -1642,6 +1681,37 @@ function FlowCanvasInner({
      by a counter the panel watches, not by the selection. */
   const [inspectorReopen, setInspectorReopen] = useState(0);
 
+  const [inspectorClose, setInspectorClose] = useState(0);
+  /* A click that lands on some *other* step shuts the panel — but not
+     instantly, because the first click of a double-click is also a click on
+     another step, and shutting on it would collapse the drawer for the ~150ms
+     before `onNodeDoubleClick` arrives to open it again. A visible blink on the
+     single most common move there is: configure this step, now configure that
+     one.
+     So the close waits out the double-click window and any real opener cancels
+     it. This is the ordinary single-vs-double click disambiguation, and it is
+     needed here for the ordinary reason. */
+  const closeTimer = useRef<number | null>(null);
+  const cancelPanelClose = useCallback(() => {
+    if (closeTimer.current === null) return;
+    clearTimeout(closeTimer.current);
+    closeTimer.current = null;
+  }, []);
+  const requestPanelClose = useCallback(() => {
+    cancelPanelClose();
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null;
+      setInspectorClose((n) => n + 1);
+    }, DOUBLE_CLICK_GRACE_MS);
+  }, [cancelPanelClose]);
+  /* Shut it now, with no grace: nothing on bare canvas is about to become a
+     double-click that opens a step's panel. */
+  const closePanelNow = useCallback(() => {
+    cancelPanelClose();
+    setInspectorClose((n) => n + 1);
+  }, [cancelPanelClose]);
+  useEffect(() => cancelPanelClose, [cancelPanelClose]);
+
   /* **The only way into a step's panel.** Select the step, then say so again in
      case it was already selected and the panel had been closed. Both halves
      matter, and having them in one place is what stops the canvas growing a
@@ -1665,10 +1735,14 @@ function FlowCanvasInner({
          each caller so a fourth way into the panel cannot forget it and select
          an id the parent's node array does not contain. */
       if (parseSubflowNodeId(nodeId)) return;
+      /* This click *is* the open, so the close the click before it scheduled is
+         not wanted. Cancelling here rather than at each caller keeps the pair
+         together: one function opens, and the same one calls off the shutter. */
+      cancelPanelClose();
       selectNodeById(nodeId);
       setInspectorReopen((n) => n + 1);
     },
-    [selectNodeById],
+    [selectNodeById, cancelPanelClose],
   );
 
   /* E6's `selection` escape layer: deselect, which closes the inspector with
@@ -5847,6 +5921,11 @@ function FlowCanvasInner({
           onPaneClick={() => {
             setMenuAt(null);
             clearSelection();
+            /* Deselecting empties the panel anyway, but `inspectorOpen` would
+               survive it — and the next step clicked would then arrive into a
+               drawer that was still open, which is the sticky bug by another
+               route. */
+            closePanelNow();
           }}
           /* A click selects, and that is all it does. It used to also (re)open
              the step panel, which made every pass over the canvas — picking a
@@ -5861,7 +5940,17 @@ function FlowCanvasInner({
              and configured here. Drilling in survives as the frame header's own
              link, which is now the deliberate way out rather than the only way
              to edit. */
-          onNodeClick={() => setMenuAt(null)}
+          onNodeClick={(_event, node) => {
+            setMenuAt(null);
+            /* Clicking a *different* step puts the panel away. Selecting is not
+               asking to configure, and leaving the drawer up meant every single
+               click after the first open showed that step's params — the sticky
+               behaviour reported as "it switches to edit mode".
+               Not on the step already selected: that is the one the panel is
+               showing, and clicking the tile you are working on should not
+               close what you are working in. */
+            if (node.id !== selectedId) requestPanelClose();
+          }}
           isValidConnection={isValidConnection}
           /* Soft freeze (§20.3): a drag mid-turn is silently thrown away —
              the composed definition carries the worker's own layout and is
@@ -6191,6 +6280,7 @@ function FlowCanvasInner({
            so a clash is judged against the right flow. */
         nodeIds={selectedChild ? (selectedChild.definition.nodes ?? []).map((n) => n.id) : nodeIdList}
         reopenSignal={inspectorReopen}
+        closeSignal={inspectorClose}
         onPanelOpenChange={setPanelOpen}
         onInspectorWidthChange={setInspectorWidth}
         onInsertDockOpenChange={setInsertDockOpen}

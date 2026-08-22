@@ -716,11 +716,32 @@ describe('the edit affordances', () => {
     expect(screen.getByTestId('node-edit').className).not.toContain('opacity-0');
   });
 
-  it('stays out of the flow when there is a pill, so the pill keeps the centre', () => {
-    /* The reveal is an opacity fade, so a hidden pencil still holds its width.
-       In flow it pushed the Expand pill 15px off the tile's centre on every
-       child-flow step — measured in a browser — and a pill visibly off-centre
-       under a centred name reads as a rendering fault. */
+  it('hangs off the tile’s outer top-left corner', () => {
+    /* Moved there 2026-08-22. In the meta row it read as part of the *label*,
+       and on a child-flow step it shared the row with the Expand pill and had
+       to be pulled out of the flow to stop shoving that pill 15px off centre.
+       On the corner it belongs to the tile, which is what it acts on. */
+    renderNode({}, false, 1, undefined, { onEditNode: vi.fn() });
+    const pencil = screen.getByTestId('node-edit');
+    expect(pencil.className).toContain('absolute');
+    expect(pencil.className).toContain('rounded-full');
+    expect(pencil.style.left).toBe('-10px');
+    expect(pencil.style.top).toBe('-10px');
+  });
+
+  it('steps along the top edge when the pinned badge has that corner', () => {
+    /* A control must not cover a state. The pinned badge sits at
+       `-left-[9px] -top-[9px]`, so on a pinned step the pencil moves along
+       rather than sitting on top of it. */
+    renderNode({ pinned: true }, false, 1, undefined, { onEditNode: vi.fn() });
+    const pencil = screen.getByTestId('node-edit');
+    expect(pencil.style.left).toBe('16px');
+    expect(pencil.style.top).toBe('-10px');
+  });
+
+  it('leaves the Expand pill alone in the meta row, dead centre', () => {
+    // The pill was the reason the old placement needed an escape hatch; with
+    // the pencil gone from that row it is simply the only thing in it.
     renderNode(
       { instance: { ...nodeData().instance, params: { flow_id: 'child-1' } },
         expansion: { expanded: false, onToggle: () => {} } },
@@ -729,12 +750,7 @@ describe('the edit affordances', () => {
       [{ id: 'child-1', name: 'Enrich', steps: 7 }],
       { onEditNode: vi.fn() },
     );
-    expect(screen.getByTestId('node-edit').className).toContain('absolute');
-  });
-
-  it('sits in the flow on a step with no pill, where it is the only thing there', () => {
-    renderNode({}, false, 1, undefined, { onEditNode: vi.fn() });
-    expect(screen.getByTestId('node-edit').className).not.toContain('absolute');
+    expect(screen.getByTestId('subflow-expand').className).not.toContain('absolute');
   });
 
   it('hides with every other label below the collapse zoom', () => {

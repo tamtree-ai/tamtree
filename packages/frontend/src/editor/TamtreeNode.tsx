@@ -79,7 +79,7 @@ import {
   type NodeProps,
 } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
-import { Pencil, Pin, StickyNote, TriangleAlert } from 'lucide-react';
+import { Layers, Pencil, Pin, StickyNote, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
@@ -756,8 +756,14 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         // preventDefaults the touch sequence to own panning.
         {...canvasTapProps(expansion.onToggle)}
         style={counterScaleStyle(counter, 'top center')}
-        className="canvas-counter nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
+        className="canvas-counter nodrag nopan pointer-events-auto flex items-center gap-1 rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
       >
+        {/* The glyph carries the "there is a workflow in here" half, so the pill
+            says what it opens rather than only that it opens. "Expand" alone is
+            true of a disclosure triangle on anything; a collapsed child-flow
+            step needs to be legible as a container before anyone thinks to
+            press it. */}
+        <Layers className="h-3 w-3" aria-hidden />
         {expansion.expanded ? 'Collapse ▴' : 'Expand ▾'}
       </button>
     ) : null;
@@ -815,13 +821,65 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           there you are reading the *shape* of the workflow, and that is exactly
           where a loop must not look like a plain step. Pure CSS off the tile's
           own category hue, no new data, and `pointer-events-none` so it can
-          never eat a click meant for the tile. */}
+          never eat a click meant for the tile.
+
+          Opacities raised from 0.3/0.15 on 2026-08-22: at those values the
+          stack was invisible against the canvas dot grid at anything but full
+          zoom, so a collapsed loop read as an ordinary step and the one thing
+          this decoration exists to say went unsaid. */}
       {/* D2 — this step's child flow has edits that are not on the server.
           Deliberately drawn even when the frame is *collapsed*, which is the
           case it exists for: collapsing hides the edits, and without a mark
           here there is nothing anywhere on screen saying unsaved work exists.
           It sits on the layered stack's own corner rather than taking a badge
           slot, because all four of those are spoken for. */}
+      {/* Ask 5 — the way into a step's panel that does not require knowing about
+          double-click. A bubble hung off the tile's outer top-left corner.
+
+          It used to sit in the meta row beside the Expand pill, on the rule
+          that all four tile corners were spoken for (pinned TL, run status TR,
+          note BL, lint BR). Down there it read as part of the *label*, and on a
+          child-flow step it shared a row with the Expand pill and had to be
+          pulled out of the flow to stop shoving that pill off centre. On the
+          corner it reads as belonging to the tile, which is what it acts on.
+
+          The corners rule still holds — this is *outside* the box, where only
+          the child-dirty dot lives (outer bottom-left). The one real collision
+          is the pinned badge at `-left-[9px] -top-[9px]`, so when a step is
+          pinned the pencil steps along the top edge instead of sitting on it: a
+          control must not cover a state, and a state a decoration can hide is a
+          state nobody trusts. */}
+      {onEditNode && !collapsed && (
+        <button
+          type="button"
+          data-testid="node-edit"
+          aria-label={`Edit ${label}`}
+          title={`Edit ${label}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onEditNode(instance.id);
+          }}
+          // F3: a tap never became a click inside the canvas — React Flow
+          // preventDefaults the touch sequence to own panning.
+          {...canvasTapProps(() => onEditNode(instance.id))}
+          style={{
+            left: pinned ? 16 : -10,
+            top: -10,
+            ...counterScaleStyle(counter, 'bottom right'),
+          }}
+          className={cn(
+            'canvas-counter nodrag nopan pointer-events-auto absolute z-[6]',
+            'flex size-[22px] items-center justify-center rounded-full',
+            'border border-line bg-surface text-ink-2 shadow-pop',
+            'hover:bg-hover hover:text-ink',
+            'transition-opacity duration-short ease-standard',
+            'pointer-coarse:size-11',
+            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+          )}
+        >
+          <Pencil className="h-3 w-3" aria-hidden />
+        </button>
+      )}
       {childDirty && (
         <span
           role="status"
@@ -846,11 +904,11 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
               fact about how far back a layer stands. */}
           <span
             className="absolute border border-dashed border-current"
-            style={{ inset: -4, borderRadius: TILE_RADIUS + 4, opacity: 0.3 }}
+            style={{ inset: -4, borderRadius: TILE_RADIUS + 4, opacity: 0.55 }}
           />
           <span
             className="absolute border border-dashed border-current"
-            style={{ inset: -8, borderRadius: TILE_RADIUS + 8, opacity: 0.15 }}
+            style={{ inset: -9, borderRadius: TILE_RADIUS + 9, opacity: 0.3 }}
           />
         </div>
       )}
@@ -1027,56 +1085,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           </span>
         )}
 
-        {/* Ask 5 — the way into a step's panel that does not require knowing
-            about double-click. It sits in the meta row beside the Expand pill
-            rather than on the tile: all four tile corners are spoken for
-            (pinned TL, run status TR, note BL, lint BR) and that rule is worth
-            more than this button's proximity to the icon.
-
-            Revealed on hover or selection, the same split the last-run line
-            uses two blocks down — a tablet's tap selects, a mouse can hover —
-            so nothing new is being taught here. */}
-        {onEditNode && !collapsed ? (
-          <span className="relative flex items-center justify-center">
-            {expansionPill}
-            <button
-              type="button"
-              data-testid="node-edit"
-              aria-label={`Edit ${label}`}
-              title={`Edit ${label}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onEditNode(instance.id);
-              }}
-              // F3: a tap never became a click inside the canvas — React Flow
-              // preventDefaults the touch sequence to own panning.
-              {...canvasTapProps(() => onEditNode(instance.id))}
-              style={counterScaleStyle(counter, 'top center')}
-              className={cn(
-                'canvas-counter nodrag nopan pointer-events-auto flex items-center rounded-sm',
-                'bg-surface-2 px-[7px] py-[4px] text-ink-2 hover:bg-hover hover:text-ink',
-                'transition-opacity duration-short ease-standard',
-                'pointer-coarse:h-11 pointer-coarse:px-3',
-                /* Beside the pill, but *out of the flow* when there is one. The
-                   reveal is an opacity fade, so a hidden pencil still holds its
-                   width — in flow it pushed the Expand pill 15px off the tile's
-                   centre on every child-flow step, measured in a browser, and a
-                   pill visibly off-centre under a centred name reads as a
-                   rendering fault. Hanging it off the pill's left edge leaves
-                   the pill exactly where it has always been.
-
-                   With no pill it is the row's only child and centres itself,
-                   which is what a plain step wants. */
-                expansionPill && 'absolute right-full mr-1',
-                selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-              )}
-            >
-              <Pencil className="h-3 w-3" aria-hidden />
-            </button>
-          </span>
-        ) : (
-          expansionPill
-        )}
+{expansionPill}
 
         {/* W2.5: the meta slot. One line, chosen by precedence — (1) running
             → the W2 ticking elapsed, mono + brand-ink; (2) otherwise → the W1

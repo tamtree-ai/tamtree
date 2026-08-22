@@ -55,6 +55,10 @@ export const FRAME_INSET_X = FRAME_PADDING + TILE_BLEED.left;
 /** The header strip: the child's name, its step count, and the collapse and
  *  edit controls. Also the frame's only drag handle. */
 export const FRAME_HEADER = 56;
+/** The frame's top inset: below the header, then the same padding the sides
+ *  get. The header alone used to be it, which sat the child's first row flat
+ *  against the header's bottom rule with nothing between them. */
+export const FRAME_INSET_Y = FRAME_HEADER + FRAME_PADDING;
 
 /**
  * The render-cost ceiling, and nothing more than that.
@@ -177,7 +181,7 @@ export function frameOriginFor(child: FlowDefinition): FrameOrigin {
 export function framePositionFor(stored: readonly [number, number], origin: FrameOrigin) {
   return {
     x: stored[0] - origin.x + FRAME_INSET_X,
-    y: stored[1] - origin.y + FRAME_HEADER,
+    y: stored[1] - origin.y + FRAME_INSET_Y,
   };
 }
 
@@ -185,7 +189,7 @@ export function childPositionFor(
   relative: { x: number; y: number },
   origin: FrameOrigin,
 ): [number, number] {
-  return [relative.x + origin.x - FRAME_INSET_X, relative.y + origin.y - FRAME_HEADER];
+  return [relative.x + origin.x - FRAME_INSET_X, relative.y + origin.y - FRAME_INSET_Y];
 }
 
 /**
@@ -326,7 +330,7 @@ export function projectSubflow({
        boxes: a name hangs off each end and the last step's `+` sits past its
        right edge. Sizing on `spanX` alone put both outside the frame. */
     width: FRAME_INSET_X + spanX + TILE_BLEED.right + FRAME_PADDING,
-    height: spanY + FRAME_HEADER + TILE_BLEED.bottom + FRAME_PADDING,
+    height: FRAME_INSET_Y + spanY + TILE_BLEED.bottom + FRAME_PADDING,
     nodes,
     edges,
   };

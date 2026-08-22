@@ -11,8 +11,8 @@ import {
   parseSubflowNodeId,
   projectSubflow,
   subflowNodeId,
-  FRAME_HEADER,
   FRAME_INSET_X,
+  FRAME_INSET_Y,
 } from './subflow-projection';
 import { TILE_BLEED, TILE_SIZE } from './tiles';
 import { DEFAULT_NODE_SETTINGS, type FlowDefinition, type NodeManifest } from './types';
@@ -71,7 +71,7 @@ describe('projectSubflow geometry (T2.7)', () => {
     const [a, b] = result.nodes;
     // `FRAME_INSET_X`, not the bare padding: the leftmost tile's name hangs off
     // its own box and the frame has to hold it (`TILE_BLEED`).
-    expect(a.position).toEqual({ x: FRAME_INSET_X, y: FRAME_HEADER });
+    expect(a.position).toEqual({ x: FRAME_INSET_X, y: FRAME_INSET_Y });
     expect(b.position.x - a.position.x).toBe(240); // the gap they were saved with
     expect(a.parentId).toBe('each');
     expect(a.extent).toBe('parent');
@@ -316,7 +316,7 @@ describe('the pinned frame origin', () => {
     // frame-relative position goes negative.
     expect(childPositionFor({ x: 0, y: 0 }, origin)).toEqual([
       100 - FRAME_INSET_X,
-      100 - FRAME_HEADER,
+      100 - FRAME_INSET_Y,
     ]);
   });
 });

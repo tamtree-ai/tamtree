@@ -47,6 +47,7 @@ import {
   isKvEditable,
   kvRowsFromText,
   kvRowsFromValue,
+  kvRowsLabel,
   kvValueFromRows,
   newKvId,
   type KvRow,
@@ -248,7 +249,7 @@ export function KeyValueEditor({
           <KvModeTabs
             mode={mode}
             onModeChange={setMode}
-            rowsLabel={noun === 'field' ? 'Fields' : 'Rows'}
+            rowsLabel={kvRowsLabel(noun, shape)}
             ariaLabel={`${label} view`}
           />
         )}
@@ -272,6 +273,7 @@ export function KeyValueEditor({
                     key={row.id}
                     row={row}
                     index={index}
+                    shape={shape}
                     noun={noun}
                     label={Noun}
                     clash={row.name.trim() !== '' && duplicates.has(row.name.trim())}
@@ -348,6 +350,7 @@ export function KeyValueEditor({
 function PairRow({
   row,
   index,
+  shape,
   noun,
   label,
   clash,
@@ -375,6 +378,7 @@ function PairRow({
 }: {
   row: KvRow;
   index: number;
+  shape: KvShape;
   noun: string;
   /** The capitalized noun, for the row's aria labels. */
   label: string;
@@ -408,6 +412,13 @@ function PairRow({
   // as `FieldRow` treats it for a string param (invariant I1).
   const [fxMode, setFxMode] = useState(false);
 
+  // A `list` row has no name to edit: its position is its name. So the header
+  // states the position where the other shapes put an editable key, and the
+  // row is addressed as "Cell 1" rather than "Cell value 1" — there is no
+  // name/value pair here to distinguish the halves of.
+  const nameless = shape === 'list';
+  const rowLabel = nameless ? `${label} ${index + 1}` : `${label} value ${index + 1}`;
+
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-surface focus-within:border-focus">
       <div className="touch-row flex items-center gap-2 border-b border-dashed border-line bg-surface-2/40 px-3 py-2">
@@ -415,28 +426,36 @@ function PairRow({
             that highlights on hover/focus is exactly the part you can type in,
             and the part your code must spell verbatim reads as fixed text.
             Without an accessor the row still says what the name *is* — a key —
-            in the same fixed-text position, so both shapes read alike. */}
+            in the same fixed-text position, so all three shapes read alike. A
+            `list` puts the position there instead ("cell 2"), because that is
+            what this row's name is, and there is nothing to type. */}
         <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
-          {accessor ? accessor.affix.prefix : 'key'}
+          {nameless ? `${noun} ${index + 1}` : accessor ? accessor.affix.prefix : 'key'}
         </span>
-        <Input
-          aria-label={`${label} name ${index + 1}`}
-          placeholder={`${noun} name`}
-          className={cn(
-            SCHEMA_GHOST_INPUT_CLASS,
-            'min-w-0 flex-1 font-mono font-semibold',
-            // The row card already recolours its own border on `focus-within`,
-            // which is what the mock draws for the active row. The input's own
-            // focus frame inside it is a second box a pixel in from the first —
-            // the same nested-frame defect `CodeEditor` and `ExpressionModeField`
-            // each had. One focus mark per row.
-            'focus:border-transparent focus:shadow-none',
-            accessor && 'px-1',
-          )}
-          value={row.name}
-          spellCheck={false}
-          onChange={(event) => onPatch({ name: event.target.value })}
-        />
+        {nameless ? (
+          // The spacer keeps the pill and the ⋯ menu at the right edge, where
+          // every other row in the editor has them.
+          <span className="min-w-0 flex-1" />
+        ) : (
+          <Input
+            aria-label={`${label} name ${index + 1}`}
+            placeholder={`${noun} name`}
+            className={cn(
+              SCHEMA_GHOST_INPUT_CLASS,
+              'min-w-0 flex-1 font-mono font-semibold',
+              // The row card already recolours its own border on `focus-within`,
+              // which is what the mock draws for the active row. The input's own
+              // focus frame inside it is a second box a pixel in from the first —
+              // the same nested-frame defect `CodeEditor` and `ExpressionModeField`
+              // each had. One focus mark per row.
+              'focus:border-transparent focus:shadow-none',
+              accessor && 'px-1',
+            )}
+            value={row.name}
+            spellCheck={false}
+            onChange={(event) => onPatch({ name: event.target.value })}
+          />
+        )}
         {accessor && (
           <>
             <span aria-hidden className="shrink-0 font-mono text-sm text-ink-3">
@@ -487,7 +506,7 @@ function PairRow({
       {row.json ? (
         <div className="px-3 py-2.5">
           <Textarea
-            aria-label={`${label} value ${index + 1}`}
+            aria-label={rowLabel}
             rows={3}
             spellCheck={false}
             className="font-mono text-sm leading-relaxed"
@@ -510,12 +529,15 @@ function PairRow({
           )}
           <div className="min-w-0 flex-1">
             <ExpressionModeField
-              ariaLabel={`${label} value ${index + 1}`}
+              ariaLabel={rowLabel}
               paramType="string"
               // The row card is already the box; a second border here is the
               // nested frame the Code arc found live in `CodeEditor`.
               frame="bare"
-              placeholder={`Type a value, or insert a ${noun} →`}
+              // What the picker drops is an upstream *field*, whatever this row
+              // is called — and "insert a cell" would name the box you are
+              // typing into rather than the thing arriving in it.
+              placeholder={`Type a value, or insert a ${nameless ? 'field' : noun} →`}
               value={row.value}
               onChange={(next) => onPatch({ value: next })}
               fxMode={fxMode}

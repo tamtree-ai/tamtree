@@ -15,7 +15,14 @@ from tamtree_sdk import PluginRegistry
 # node type -> param -> declared §17.2 type. A `string` param gets
 # `ExpressionModeField` directly; a `json`/`collection` one named in the
 # frontend's `key-value-params.ts` gets `KeyValueEditor` rows whose value
-# control is that same field. Both routes carry `{ } Insert data`.
+# control is that same field — as a name->value map, or, for
+# `google_sheets_append.values`, as a bare array of cells addressed by position.
+# Both routes carry `{ } Insert data`.
+#
+# `knowledge_search.filters` is a json param that is deliberately absent: it has
+# `FilterBuilder` (D-K10), which offers the knowledge base's own metadata keys,
+# plus its own "Use an expression" escape. Rows would be a worse control there,
+# not a missing one.
 PICKER_PARAMS: dict[str, dict[str, str]] = {
     "tamtree.http_request": {
         "url": "string",
@@ -31,6 +38,12 @@ PICKER_PARAMS: dict[str, dict[str, str]] = {
     "tamtree.gmail_send": {"body": "string"},
     "tamtree.agent_step": {"prompt": "string"},
     "tamtree.llm_chat": {"prompt": "string"},
+    "tamtree.knowledge_upsert": {"metadata": "json"},
+    # `data` is shown only when `source` is "json" — the display option is the
+    # editor's business, but the type and the expression it may hold are this
+    # test's.
+    "tamtree.return": {"data": "json"},
+    "tamtree.google_sheets_append": {"values": "json"},
 }
 
 

@@ -1899,6 +1899,38 @@ describe('the data picker, on every node type that maps upstream data', () => {
         expected: { greeting: REF },
       },
     ],
+    [
+      'Knowledge upsert · a metadata attribute',
+      {
+        node: 'tamtree.knowledge_upsert',
+        param: map('metadata', 'Metadata'),
+        value: { title: '' },
+        target: 'Attribute value 1',
+        expected: { title: REF },
+      },
+    ],
+    [
+      'Return · a field of the result',
+      {
+        node: 'tamtree.return',
+        param: map('data', 'Result'),
+        value: { order: '' },
+        target: 'Field value 1',
+        expected: { order: REF },
+      },
+    ],
+    [
+      // The only `list`: no names anywhere, so the row is addressed by the
+      // column it is, and the value lands at that position in the array.
+      'Google Sheets · a cell of the row',
+      {
+        node: 'tamtree.google_sheets_append',
+        param: map('values', 'Row values'),
+        value: [''],
+        target: 'Cell 1',
+        expected: [REF],
+      },
+    ],
   ];
 
   it.each(CASES)('%s', async (_name, testCase) => {

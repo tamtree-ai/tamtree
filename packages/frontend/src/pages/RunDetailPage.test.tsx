@@ -345,7 +345,10 @@ describe('run detail usage and timeline', () => {
 
     await screen.findByText('No steps were recorded for this run.');
     expect(screen.queryByTestId('run-timeline')).toBeNull();
-    expect(screen.queryByText('Where the time went')).toBeNull();
+    // The whole section, not just the bars: with no steps there is neither a
+    // map nor a timeline to head. (It used to name the old swapping heading,
+    // which after §4.9 would have passed whatever the page did.)
+    expect(screen.queryByText('The run, start to finish')).toBeNull();
   });
 
   it('shows a stepless run’s agent trace at run level', async () => {

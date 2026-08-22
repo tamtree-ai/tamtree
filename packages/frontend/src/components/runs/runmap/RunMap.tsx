@@ -157,7 +157,7 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
         panOnScroll={false}
         minZoom={0.2}
         maxZoom={1.5}
-        aria-label="Where the run went"
+        aria-label="The run, start to finish"
       >
         <Background gap={16} />
         <Controls showInteractive={false} position="bottom-right" />

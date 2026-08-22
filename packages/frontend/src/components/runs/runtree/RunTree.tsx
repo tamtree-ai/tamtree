@@ -258,10 +258,12 @@ export function RunTree({
           </div>
         </div>
       )}
+      {/* §4.9: the filters, and **no caption**. This bar used to open with
+          `EXECUTION TREE` in small caps — a label for a panel that is already
+          under a heading saying `Step by step`, in a column whose first row now
+          says `The whole run`. The prototype's left column starts at the search
+          box, and so does this: the strip is a toolbar, not a title. */}
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-2.5 py-1">
-        <span className="text-xs font-bold tracking-[0.05em] text-ink-3 uppercase">
-          Execution tree
-        </span>
         <div className="ml-auto flex items-center gap-0.5">
           {/* In the toolbar, not behind an overflow menu: on a failed run this
               is the first thing anyone reaches for, and a filter you have to

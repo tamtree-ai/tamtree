@@ -14,7 +14,21 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CircleStop, Copy, Download, Gauge, GitBranch, MoreHorizontal, Pause } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bot,
+  CircleStop,
+  Copy,
+  Download,
+  Gauge,
+  GitBranch,
+  ListTree,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  Pause,
+  Workflow,
+} from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel } from '../components/runs/AgentTracePanel';
@@ -63,7 +77,7 @@ import { usePageHeader } from '../layouts/AppShell';
 import { useRunTree } from '../editor/rundrawer/useRunTree';
 import { isRunInFlight } from '../editor/use-editor-run';
 import { humaniseNodeId, parsePath } from '../components/runs/runtree/run-tree';
-import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
+import { rowItemLabel, type RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
 import type { Connection, FlowDefinition, NodeManifest } from '../editor/types';
 import { edgeId } from '../editor/convert';
@@ -434,6 +448,10 @@ export function RunDetailPage() {
   // fire-and-forget: cancelling is a request, so the badge only flips once
   // the run's own status says so.
   const [confirmingStop, setConfirmingStop] = useState(false);
+  /* §4.9: the workspace panel's height, lifted out of `RunWorkspace` when its
+     heading moved into a `Section` — the button that changes it now sits on
+     that section's actions row. */
+  const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
   /* §4.2's Map / Timing. Map is the default: "where in my workflow" is the
      question a reader who did not write the workflow arrives with, and the
      timeline answers a follow-up. */
@@ -773,8 +791,10 @@ export function RunDetailPage() {
   const canMap = mapFits && ranVersion > 0 && Boolean(definitionQuery.data?.nodes.length);
   /* What is on screen, which is not the same as what the reader last chose: a
      window narrowed below the map's width keeps their choice and shows the
-     timeline, and the heading has to say the timeline. The browser found this
-     one — "Where the run went" over a list of bars. */
+     timeline. The browser once found the heading saying "Where the run went"
+     over a list of bars because of it; §4.9's single heading removes the class
+     of bug rather than the instance, and this still decides the *description*
+     and the legend, which do have to follow what is drawn. */
   const showingMap = canMap && mapView === 'map';
   /* What the legend has to explain: the state of every tile actually on the
      map, which is the executed version's nodes seen through the run graph. */
@@ -1147,7 +1167,24 @@ export function RunDetailPage() {
            happen. */
         <Section
           className="mt-6"
-          title={showingMap ? 'Where the run went' : 'Where the time went'}
+          /* §4.9 — **one title, and the toggle names the view.** It used to
+             swap between *Where the run went* and *Where the time went*, so the
+             heading changed under a reader who had only pressed a segmented
+             control; and a window narrowed below the map's width changed it
+             without anyone pressing anything. The map and the timeline are two
+             answers to one question, and the question is the heading. */
+          icon={Workflow}
+          title="The run, start to finish"
+          /* §4.2's teaching sentence, in the prop that exists for it. It used
+             to ride in `actions` behind a `hidden sm:inline` — the page said so
+             at this line, on the belief that `Section` draws `actions` instead
+             of `description`. That is true of `density="compact"` and this
+             section is `page`, which draws both. */
+          description={
+            showingMap
+              ? 'The same picture as the flow editor. Each tile is a step, and the number on an arrow is how many items moved between them — click one to read what it did, below.'
+              : 'Each bar is one step, drawn to scale against the run’s own wall clock — where the time actually went, rather than where the steps are.'
+          }
           /* §4.2's legend, as small print under the picture rather than as a row
              taken out of it. Only the states this run actually put on the map —
              a legend of seven entries teaches a reader six things they cannot
@@ -1156,20 +1193,12 @@ export function RunDetailPage() {
             showingMap ? (
               <RunMapLegend states={mapStates} runFinished={terminal} />
             ) : (
-              `Each bar is one step, drawn to scale against the ${formatDuration(runDurationMs(run))} the run took. Gaps are time nobody spent working.`
+              `Gaps are time nobody spent working. The run took ${formatDuration(runDurationMs(run))} in all.`
             )
           }
           actions={
             canMap ? (
-              /* `Section` draws `actions` *instead of* `description`, so the
-                 sentence rides along here rather than disappearing the moment
-                 this section gained a control. */
               <div className="flex items-center gap-2">
-                <span className="hidden text-xs text-ink-3 sm:inline">
-                  {showingMap
-                    ? 'Your workflow, with what this run did to it.'
-                    : 'Each bar is one step, to scale.'}
-                </span>
                 <div className="flex items-center gap-0.5" role="group" aria-label="View">
                   {(['map', 'timing'] as const).map((candidate) => (
                     <button
@@ -1226,8 +1255,9 @@ export function RunDetailPage() {
       {steps.length === 0 && traceEvents.length > 0 && (
         <Section
           className="mt-6"
+          icon={Bot}
           title="What the agent did"
-          description="This run worked as one agent rather than as steps."
+          description="This run worked as one agent rather than as steps, so there is a transcript here instead of a list — what it was asked, what it reached for, and what it decided."
         >
           <div className="p-5">
             <AgentTracePanel
@@ -1255,7 +1285,7 @@ export function RunDetailPage() {
           the page rather than the shape of the run), and a genuinely empty
           one. */}
       {steps.length === 0 ? (
-        <Section className="mt-6" title="What happened, step by step">
+        <Section className="mt-6" icon={ListTree} title="Step by step">
           <p className="px-5 py-5 text-sm text-ink-3">
             {!terminal
               ? 'Waiting for the first step…'
@@ -1266,9 +1296,48 @@ export function RunDetailPage() {
         </Section>
       ) : (
       <div ref={workspaceRef}>
+      {/* §4.9 — the heading is out here now, where every other section on the
+          page keeps its own: a 22px title with the glyph, the count beside it
+          and the sentence under it. `RunWorkspace` drew a 14px `<h2>` and a
+          hint *inside* its card, which is the treatment `Section`'s docstring
+          says it replaced. `frame={false}` because the panel is already a
+          bordered box with a measured height, and a second border round a
+          first is what that prop exists to avoid. */}
+      <Section
+        className="mt-6"
+        icon={ListTree}
+        title="Step by step"
+        /* The tree's own count, not a second one: `rowItemLabel` is what the
+           root row prints, so the heading and the first row under it cannot
+           disagree about how big this run is. */
+        count={tree.root ? `· ${rowItemLabel(tree.root)}` : undefined}
+        description="Pick a step on the left and read what it received and produced on the right. Nothing moves off screen when you change your mind."
+        frame={false}
+        actions={
+          /* The one control that has to cross the boundary — it belongs on this
+             row and the height it changes belongs to the panel, so the state is
+             the page's and the panel takes it as a prop. */
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-expanded={workspaceExpanded}
+            onClick={() => setWorkspaceExpanded((open) => !open)}
+            icon={
+              workspaceExpanded ? (
+                <Minimize2 className="h-4 w-4" aria-hidden />
+              ) : (
+                <Maximize2 className="h-4 w-4" aria-hidden />
+              )
+            }
+          >
+            {workspaceExpanded ? 'Shrink' : 'Expand'}
+          </Button>
+        }
+      >
       <RunWorkspace
         runId={run.id}
         tree={tree}
+        expanded={workspaceExpanded}
         /* F2: the wiring of the version that ran, so the pane can say *where*
            a step's input came from. Empty while it loads, and empty for good
            if the version is gone — which is what the pane already degraded to
@@ -1307,6 +1376,7 @@ export function RunDetailPage() {
           )
         }
       />
+      </Section>
       </div>
       )}
 

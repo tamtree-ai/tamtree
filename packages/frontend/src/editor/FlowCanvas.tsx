@@ -268,6 +268,11 @@ type DisplayNode = CanvasNode | MemberCanvasNode | SubflowGroupNodeType;
  *  panel that lingers half a second after you click away reads as stuck. */
 const DOUBLE_CLICK_GRACE_MS = 280;
 
+/** How long the canvas animates an expand or a collapse for. A shade past the
+ *  `moderate` token the transition itself runs on, so the class outlives the
+ *  motion rather than cutting it off at the last frame. */
+const REFLOW_SETTLE_MS = 420;
+
 const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode, subflowGroup: SubflowGroupNode };
 
 /** A stable identity for "no trail", so the drill-in context's memo does not
@@ -1450,7 +1455,7 @@ function FlowCanvasInner({
   const [testDataSources, setTestDataSources] = useState<Record<string, TestDataSource>>(
     definition.settings?.test_data_sources ?? {},
   );
-  const { screenToFlowPosition, fitView, getViewport, setViewport } = useReactFlow();
+  const { screenToFlowPosition, fitView, getNode, getViewport, setViewport } = useReactFlow();
   /* The canvas's own zoom floor, read from the store rather than repeated as a
      literal: the framing below must not zoom past what a user could reach with
      the controls. */
@@ -1734,16 +1739,29 @@ function FlowCanvasInner({
      below them could not be one. */
   const openNodePanel = useCallback(
     (nodeId: string) => {
-      /* A projected child step still drills into the child editor — its own
-         panel arrives with the multi-document work. Guarded here rather than at
-         each caller so a fourth way into the panel cannot forget it and select
-         an id the parent's node array does not contain. */
-      if (parseSubflowNodeId(nodeId)) return;
       /* This click *is* the open, so the close the click before it scheduled is
          not wanted. Cancelling here rather than at each caller keeps the pair
          together: one function opens, and the same one calls off the shutter. */
       cancelPanelClose();
-      selectNodeById(nodeId);
+      /* A projected child step selects differently, and used to be refused
+         outright here — "its own panel arrives with the multi-document work".
+         That work landed in phases 5 and 6: a child's steps are selected and
+         configured in the parent's canvas, and the panel resolves a `sub:` id
+         through `selectedChild`. The refusal outlived its reason, and what it
+         left behind was a pencil and a double-click that did nothing at all on
+         every step inside an open frame.
+
+         It cannot go through `selectNodeById`, which tests membership of the
+         parent's `nodes` and would find no such id. The flags are set directly,
+         which is what `handleNodesChange` does for these nodes too — a
+         projected node's `selected` is stamped from `selectedIds`/`selectedId`
+         every render, so those two *are* its selection. */
+      if (parseSubflowNodeId(nodeId)) {
+        setSelectedId(nodeId);
+        setSelectedIds([nodeId]);
+      } else {
+        selectNodeById(nodeId);
+      }
       setInspectorReopen((n) => n + 1);
     },
     [selectNodeById, cancelPanelClose],
@@ -1982,7 +2000,21 @@ function FlowCanvasInner({
     const el = wrapper.current;
     const grid = editorGrid.current;
     if (!el || !grid) return;
-    const node = selectedId ? nodes.find((entry) => entry.id === selectedId) : null;
+    /* From React Flow's **store**, not from `nodes`. Three things follow, and
+       all three were bugs:
+
+       - `nodes` holds the *saved* layout. With a sub-workflow frame open those
+         differ — the reflow shifts everything after the frame — so this framed
+         a point a few hundred pixels from the step the panel had just opened on.
+       - A projected child step is not in `nodes` at all, so opening a panel on
+         one framed nothing.
+       - The store carries *measured* dimensions, which is what the zero-size
+         guard below is waiting for.
+
+       It is also the same place the Focus control reads, which is the point:
+       "open this step" and "centre this step" should land the viewport in the
+       same spot, and they could not while they were reading two sources. */
+    const node = selectedId ? getNode(selectedId) : null;
     /* A selection whose node is not on the canvas yet is a graph still loading,
        not a decision — leave the marker alone so the next render retries. */
     if (selectedId && !node) return;
@@ -2029,7 +2061,7 @@ function FlowCanvasInner({
     const restore = beforePanel.current;
     beforePanel.current = null;
     if (restore) void setViewport(restore, DRAWER_PAN);
-  }, [selectedId, panelOpen, nodes, minZoom, getViewport, setViewport]);
+  }, [selectedId, panelOpen, nodes, minZoom, getNode, getViewport, setViewport]);
 
   /* T3.2: arriving from a failed run's banner, land on the step that failed.
      The ref makes it a once-per-id move rather than a standing instruction —
@@ -3788,7 +3820,36 @@ function FlowCanvasInner({
      against the old one's origin. */
   const frameOrigins = useRef(new Map<string, { childId: string; origin: FrameOrigin }>());
 
+  /* A frame opening or closing moves a lot of canvas at once: the step becomes
+     a box several hundred pixels across, and every neighbour after it steps
+     aside (`subflow-reflow.ts`). Done as a jump cut it is genuinely hard to
+     read — the eye has nothing to follow, and the step you pressed is not
+     obviously the one that grew.
+
+     So the nodes get a transition, but only for as long as the change takes to
+     settle. Standing on it would put a 350ms lag on every drag, which is the
+     exact complaint `transition-[width]` is suppressed for while the inspector
+     grip is held. The window is opened here and shut by the timer below; the
+     CSS hangs off `data-settling` on the wrapper. */
+  const [settling, setSettling] = useState(false);
+  const settleTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (settleTimer.current !== null) clearTimeout(settleTimer.current);
+    },
+    [],
+  );
+  const settleReflow = useCallback(() => {
+    if (settleTimer.current !== null) clearTimeout(settleTimer.current);
+    setSettling(true);
+    settleTimer.current = window.setTimeout(() => {
+      settleTimer.current = null;
+      setSettling(false);
+    }, REFLOW_SETTLE_MS);
+  }, []);
+
   const toggleExpanded = useCallback((stepId: string) => {
+    settleReflow();
     setExpandedSteps((current) => {
       const next = new Set(current);
       if (next.delete(stepId)) {
@@ -3803,7 +3864,7 @@ function FlowCanvasInner({
       }
       return next;
     });
-  }, []);
+  }, [settleReflow]);
 
   /* The flows already open above this one, so a child that reaches back to any
      of them is refused rather than recursing. The flow being expanded counts:
@@ -5754,6 +5815,7 @@ function FlowCanvasInner({
           /* The pane's cursor is CSS's to decide (index.css) — it has to react
              to `.dragging`, which React Flow owns and does not report here. */
           data-tool={tool}
+          data-settling={settling || undefined}
         >
         <RunProgressBar run={live} />
         {/* The page's floating chrome stops where the step panel begins. The

@@ -29,7 +29,7 @@ import { useDrillInLink } from './drill-in';
 import { NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES } from './ports';
 import { PortHandle } from './TamtreeNode';
-import { TILE_RADIUS } from './tiles';
+import { TILE_RADIUS, tileFor } from './tiles';
 import type { SubflowGroupNodeType } from './subflow-types';
 
 /** The header strip's own class, kept beside the component that draws it.
@@ -47,6 +47,9 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
   // control that grows out of its own bar is not an improvement. See
   // `canvas-touch.ts` for why capping beats raising `FRAME_HEADER`.
   const counter = useCanvasCounterScale(FRAME_HEADER_COUNTER_CAP);
+  /* The step's own hue, from the one place every tile chip in the app takes it
+     (`tiles.ts`) — so changing a category's colour moves the frame with it. */
+  const tile = tileFor(manifest ?? { category: '', kind: 'action' });
   const inputs = manifest?.inputs ?? [];
   const outputs = manifest?.outputs ?? [];
   const dataIn = inputs.filter((port) => DATA_PORT_TYPES.has(port.type));
@@ -82,8 +85,15 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
         className="pointer-events-none absolute border border-dashed border-line-strong opacity-40"
         style={{ inset: -6, borderRadius: TILE_RADIUS + 6 }}
       />
+      {/* The header wears the step's own colour, the same wash `tileStyle` puts
+          behind every tile chip in the app. A plain `bg-surface` strip made an
+          expanded Loop and an expanded Sub-workflow the same object with
+          different words in it; the hue is how every other surface in this
+          product says which kind of step it belongs to, and the frame is the
+          only one that was not saying it. */}
       <div
-        className={`${SUBFLOW_HEADER_CLASS} flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line bg-surface px-3`}
+        className={`${SUBFLOW_HEADER_CLASS} flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line px-3`}
+        style={{ background: tile.soft }}
       >
         {/* Read-only. This name is the **child flow's**, not a step's — renaming
             it is a write to a different document, and nothing here can save one
@@ -101,7 +111,8 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
           <span
             aria-label={manifest?.display_name ?? instance.type}
             title={manifest?.display_name ?? instance.type}
-            className="flex size-5 shrink-0 items-center justify-center"
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface"
+            style={{ color: tile.ink }}
           >
             <NodeIcon type={instance.type} manifest={manifest} size={16} />
           </span>

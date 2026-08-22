@@ -480,6 +480,77 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     expect(frame.y + frame.height - (child.y + child.height)).toBeGreaterThan(20);
   });
 
+  test('the pencil on a step inside a frame opens that step’s panel', async ({ page }) => {
+    /* `openNodePanel` refused every `sub:` id — "its own panel arrives with the
+       multi-document work". That work landed in phases 5 and 6, and the refusal
+       outlived it: the pencil and the double-click did nothing at all on every
+       step inside an open frame. */
+    await expandLoop(page);
+    await fitAll(page);
+    const child = page.locator('.react-flow__node[data-id="sub:each_ticket:shape_1"]');
+    /* Select, then Focus: a whole flow plus an open frame fits at ~0.58, and
+       below `LABEL_COLLAPSE_ZOOM` (0.6) a tile drops its entire label row — the
+       pencil with it. That is correct behaviour, not the bug under test, so the
+       test zooms to where the control exists. */
+    await child.click();
+    await page.getByRole('button', { name: 'Focus' }).click();
+    await page.waitForTimeout(500);
+    await child.getByTestId('node-edit').click();
+    await expect(panel(page)).toHaveAttribute('data-open', 'true');
+    await expect(child).toHaveClass(/selected/);
+  });
+
+  test('opening a panel centres the step, even one the reflow moved', async ({ page }) => {
+    /* The framing read `nodes` — the *saved* layout — so with a frame open it
+       centred a point a few hundred pixels from the step it had just opened on.
+       It reads React Flow's store now, which is where the Focus control reads. */
+    await expandLoop(page);
+    await fitAll(page);
+    await tile(page, 'store').dblclick();
+    await expect(panel(page)).toHaveAttribute('data-open', 'true');
+    await page.waitForTimeout(500);
+
+    const node = (await tile(page, 'store').boundingBox())!;
+    const drawer = (await panel(page).boundingBox())!;
+    const pane0 = (await pane(page).boundingBox())!;
+    // The canvas column that is left once the drawer has it: the step should sit
+    // near the middle of that, not off the side of it.
+    const columnMid = pane0.x + (drawer.x - pane0.x) / 2;
+    const nodeMid = node.x + node.width / 2;
+    expect(Math.abs(nodeMid - columnMid)).toBeLessThan((drawer.x - pane0.x) * 0.2);
+  });
+
+  test('the frame header wears the step’s own colour', async ({ page }) => {
+    await expandLoop(page);
+    const header = page.locator('.tamtree-subflow-header').first();
+    const bg = await header.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const surface = await page.evaluate(
+      () => getComputedStyle(document.body).getPropertyValue('--surface').trim(),
+    );
+    // Not the plain surface it used to be — a wash of the node's hue.
+    expect(bg).not.toBe(surface);
+    expect(bg).not.toBe('rgba(0, 0, 0, 0)');
+  });
+
+  test('expanding animates rather than cutting', async ({ page }) => {
+    await fitAll(page);
+    const wrapper = page.locator('[data-tool]').first();
+    await expect(wrapper).not.toHaveAttribute('data-settling', 'true');
+
+    // Catch the window while it is open: it is held only for the motion.
+    const settling = page.waitForFunction(
+      () => document.querySelector('[data-tool]')?.getAttribute('data-settling') === 'true',
+      undefined,
+      { timeout: 3000 },
+    );
+    await tile(page, 'each_ticket').getByTestId('subflow-expand').click();
+    await settling;
+
+    // And released again, so a drag afterwards is not dragging through 350ms of
+    // transition.
+    await expect(wrapper).not.toHaveAttribute('data-settling', 'true', { timeout: 3000 });
+  });
+
   test('hand and select ride the zoom bar, and edit mode is gone', async ({ page }) => {
     await expect(page.getByTestId('canvas-tool-hand')).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('canvas-tool-select')).toBeVisible();

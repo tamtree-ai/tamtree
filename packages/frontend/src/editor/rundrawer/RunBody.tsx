@@ -11,6 +11,7 @@
 
 import { cn } from '../../lib/utils';
 import type { Connection, PinnedItem } from '../types';
+import type { RunEventOut } from '../../lib/flows';
 import { RunDetail } from '../../components/runs/runtree/RunDetail';
 import { RunTree } from '../../components/runs/runtree/RunTree';
 import type { RunTreeController } from './useRunTree';
@@ -66,6 +67,10 @@ export interface RunBodyProps {
    * explain anything.
    */
   details?: React.ReactNode;
+  /** §2.4: the run's event log, for the pane's `What the agent did` view.
+   *  Passed straight through — see `RunDetail.traceEvents`. */
+  traceEvents?: readonly RunEventOut[];
+  traceLoading?: boolean;
   /** P3.4 pinning, passed through to the detail pane. */
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
@@ -80,6 +85,8 @@ export function RunBody({
   approval,
   failure,
   details,
+  traceEvents,
+  traceLoading,
   onOpenSubflow,
   isPinned,
   onPin,
@@ -194,6 +201,8 @@ export function RunBody({
           view={tree.view}
           onViewChange={tree.setView}
           connections={connections}
+          traceEvents={traceEvents}
+          traceLoading={traceLoading}
           onOpenSubflow={onOpenSubflow}
           isPinned={isPinned}
           onPin={onPin}

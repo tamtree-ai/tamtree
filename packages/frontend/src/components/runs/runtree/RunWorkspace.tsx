@@ -59,6 +59,7 @@ import {
   WORKSPACE_TREE_STOWED,
 } from './workspace-layout';
 import { cn } from '../../../lib/utils';
+import type { RunEventOut } from '../../../lib/flows';
 
 /** Resting height, and the expanded one. Both are `clamp`ed rather than fixed:
  *  `100vh - 360px` is the room left once the shell bar, the hero, the tiles and
@@ -75,6 +76,11 @@ export interface RunWorkspaceProps {
   connections?: readonly Connection[];
   /** Page-only content for the bottom of the detail pane — see `RunDetail.slot`. */
   detailSlot?: React.ReactNode;
+  /** §2.4: the run's event log, for the pane's `What the agent did` view.
+   *  Passed straight through — see `RunDetail.traceEvents` for why it is the
+   *  whole list rather than one row's slice. */
+  traceEvents?: readonly RunEventOut[];
+  traceLoading?: boolean;
   /** §4.7: how to tint a step's tile — the page's `/api/node-types` map, as a
    *  lookup. Absent, the header's tile keeps the glyph and drops the colour. */
   manifestOf?: ManifestLookup;
@@ -88,6 +94,8 @@ export function RunWorkspace({
   tree,
   connections = [],
   detailSlot,
+  traceEvents,
+  traceLoading,
   manifestOf,
   onReveal,
 }: RunWorkspaceProps) {
@@ -207,6 +215,8 @@ export function RunWorkspace({
           view={tree.view}
           onViewChange={tree.setView}
           connections={connections}
+          traceEvents={traceEvents}
+          traceLoading={traceLoading}
           /* §4.7: the page's pane wears the inspector's header — the tile, the
              name, the id and the walk through this row's siblings. The tree is
              what the walk walks, so the pane needs it. */

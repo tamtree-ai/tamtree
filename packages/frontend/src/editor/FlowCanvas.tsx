@@ -58,6 +58,7 @@ import { isFieldVisible } from '../components/fields/paramFields';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { runUsage } from '../components/runs/run-usage';
+import { hasAgentTrace } from '../components/runs/AgentTracePanel';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { listRunTraceLinks } from '../lib/observability';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
@@ -2270,10 +2271,41 @@ function FlowCanvasInner({
      detail page reads this key with the same filter, and a narrower set here
      would poison its cache. */
   const parked = pinnedRun.data?.status === 'awaiting_human';
+  /* §2.4 — the second reason to want this run's events: the detail pane's
+     **What the agent did** view (B5). Two conditions, and the second needs
+     explaining.
+
+     A run's event list is one fetch, but it is not free, and a drawer being
+     open is not on its own a reason to want it — most runs have no agent step
+     and their trace tab never appears. What says it is wanted is the run
+     having a `crew.*` or `tamtree.agent` row at all.
+
+     Those rows are `useRunTree`'s query, which is declared *below* this one
+     because the gate this query answers feeds it (`waitingStepId`). So this
+     reads the same cache entry through an observer that never fetches:
+     `enabled: false` subscribes to `['run-steps', id]` and returns whatever is
+     there, updating when `useRunTree`'s own fetch lands. No second request, no
+     duplicated fetch policy, and no ordering to unpick. */
+  const cachedSteps = useQuery({
+    queryKey: ['run-steps', pinnedRunId],
+    queryFn: () => getRunSteps(pinnedRunId as string),
+    enabled: false,
+  });
+  const hasAgentStep = useMemo(
+    () => (cachedSteps.data?.items ?? []).some((step) => hasAgentTrace(step.node_type)),
+    [cachedSteps.data],
+  );
   const runEvents = useQuery({
     queryKey: ['run-events', pinnedRunId],
     queryFn: () => getRunEvents(pinnedRunId as string),
-    enabled: Boolean(pinnedRunId) && parked,
+    /* `parked` keeps its old, unconditional enablement on purpose. A4's header
+       announcement — "Waiting for you — Review" — renders in *every* drawer
+       mode, and collapsed it is the only thing on screen saying this run wants
+       a person; gating the gate's own query on the drawer being open would have
+       taken that away. The trace is the opposite case: it is only ever read
+       inside a body nobody can see while collapsed. */
+    enabled:
+      Boolean(pinnedRunId) && (parked || (runDrawer.mode !== 'collapsed' && hasAgentStep)),
   });
   const pendingGate = useMemo(
     () =>
@@ -5324,6 +5356,12 @@ function FlowCanvasInner({
               />
             ) : undefined
           }
+          /* §2.4 — **What the agent did**, the largest gap in the audit and the
+             one that matters most for an agent-first product. The pane offers
+             it as a view on the rows that have internals and nowhere else; the
+             drawer's job is only to hand over the events it fetched. */
+          traceEvents={runEvents.data?.items}
+          traceLoading={runEvents.isLoading}
           /* B4 — §4.8's fold, the same component `/runs/:id` mounts at the
              foot of its page: what the run cost, what the checks did to it,
              which version ran, what triggered it, where the time went and the

@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CircleStop, Download, Gauge, GitBranch, Pause } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
+import { AgentTracePanel } from '../components/runs/AgentTracePanel';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunAnnouncer } from '../components/runs/RunAnnouncer';
 import { runAnnouncement } from '../components/runs/run-announcement';
@@ -1138,7 +1138,7 @@ export function RunDetailPage() {
           <div className="p-5">
             <AgentTracePanel
               runId={run.id}
-              step={null}
+              stepId={null}
               events={traceEvents}
               loading={traceQuery.isLoading}
               standalone
@@ -1189,27 +1189,25 @@ export function RunDetailPage() {
         onReveal={(nodeId) =>
           void navigate(`/flows/${run.flow_id}/edit?run=${run.id}&node=${nodeId}`)
         }
+        /* §2.4 — the per-step trace is now a **view** of the shared pane
+           (`What the agent did`), not a block under it, which is what put it
+           in the editor's drawer too. It shows on the rows that have internals
+           and nowhere else. The slot below keeps only what is genuinely this
+           page's. */
+        traceEvents={traceEvents}
+        traceLoading={traceQuery.isLoading}
         detailSlot={
-          /* What this page has and the drawer does not — two things now, not
-             three: Bucket 2's B2 moved the usage line into the shared pane,
-             where it serves both surfaces off the tree's own rollup, and this
-             slot stopped being its home. They ride a slot rather than a second
-             detail component because `01-gap-analysis.md`'s whole finding is
-             that two renderings of one run drift, and the one nobody is looking
-             at is the wrong one. */
+          /* What this page has and the drawer does not — **one** thing now,
+             where there were three. Bucket 2 took the other two into the shared
+             pane, which is what put them in the editor: B2 moved the usage line
+             (drawn off the tree's own rollup) and B5 turned the agent trace
+             into a view. What is left is the trace-to-fix pair, and Bucket 3
+             will move those through this same slot. */
           selectedStep && (
             <div
               data-testid="step-extras"
               className="mt-3 flex flex-col gap-3 border-t border-line pt-3"
             >
-              {hasAgentTrace(selectedStep) && (
-                <AgentTracePanel
-                  runId={run.id}
-                  step={selectedStep}
-                  events={traceEvents}
-                  loading={traceQuery.isLoading}
-                />
-              )}
               <StepActions runId={run.id} step={selectedStep} />
             </div>
           )

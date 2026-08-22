@@ -26,6 +26,14 @@ import { expect, test, type Page } from '@playwright/test';
 const EMAIL = process.env.TAMTREE_E2E_EMAIL ?? 'dev@tamtree.local';
 const PASSWORD = process.env.TAMTREE_E2E_PASSWORD ?? 'tamtree dev sandbox';
 
+/* The run's queries keep refetching while the drawer is open, so a route
+   callback can still be in flight when a test ends — which Playwright reports
+   as a failure of the test that was tearing down rather than of anything the
+   app did. Its own remedy. */
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
 async function login(page: Page): Promise<void> {
   await page.goto('/login');
   await page.fill('#email', EMAIL);

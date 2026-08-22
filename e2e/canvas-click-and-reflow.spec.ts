@@ -121,10 +121,12 @@ async function fitAll(page: Page) {
   await page.waitForTimeout(350);
 }
 
-/** Blank pane, clear of every floating cluster. */
+/** Blank pane: high and to the left, which is clear of the step row, of every
+ *  floating cluster, and — the one that bit — of the step panel, which floats
+ *  over the right of the canvas whenever it is open. */
 async function blank(page: Page): Promise<{ x: number; y: number }> {
   const box = (await pane(page).boundingBox())!;
-  return { x: box.x + box.width / 2, y: box.y + 80 };
+  return { x: box.x + 140, y: box.y + 90 };
 }
 
 /** Expand `each_ticket` into its frame and wait for the child to be drawn. */
@@ -193,22 +195,41 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     expect(Math.max(...widths), `widths: ${widths.join(',')}`).toBeLessThan(8);
   });
 
-  test('the panel does not stay open across single clicks', async ({ page }) => {
-    /* Reported as "the canvas switches to edit mode": once open, the drawer
-       stayed open and every later single click swapped that step's params into
-       it, which is indistinguishable from a click opening the panel. */
+  test('the panel stays on the step it was opened for', async ({ page }) => {
+    /* A panel is opened deliberately, for one step, and it holds that step while
+       the canvas is used around it. It has been wrong in both directions: it
+       used to *follow* the selection (so a click swapped the whole panel), then
+       it *closed* on a click elsewhere. Neither is what configuring a step while
+       reading its neighbours needs. */
     await fitAll(page);
     await tile(page, 'greet').dblclick();
     await expect(panel(page)).toHaveAttribute('data-open', 'true');
+    await expect(page.getByRole('button', { name: /Rename this step \(currently greet\)/ })).toBeVisible();
 
-    // Clicking the step the panel is showing keeps it — you are working in it.
-    await tile(page, 'greet').click();
-    await page.waitForTimeout(500);
-    await expect(panel(page)).toHaveAttribute('data-open', 'true');
-
-    // Clicking a different step puts it away.
     await tile(page, 'trigger_1').click();
-    await expect(panel(page)).not.toHaveAttribute('data-open', 'true');
+    await page.waitForTimeout(600);
+    // Open, and still on `greet` — the click selected a step, it did not
+    // re-aim the panel.
+    await expect(panel(page)).toHaveAttribute('data-open', 'true');
+    await expect(page.getByRole('button', { name: /Rename this step \(currently greet\)/ })).toBeVisible();
+    await expect(tile(page, 'trigger_1')).toHaveClass(/selected/);
+  });
+
+  test('clicking bare canvas leaves the panel', async ({ page }) => {
+    await fitAll(page);
+    await tile(page, 'greet').dblclick();
+    await expect(panel(page)).toHaveAttribute('data-open', 'true');
+    await page.waitForTimeout(600); // the open re-frames the canvas; let it land
+
+    const at = await blank(page);
+    await page.mouse.click(at.x, at.y);
+    /* Gone from the DOM, not merely shut: with nothing selected the side cell
+       has no step to show, so the panel unmounts. `not.toHaveAttribute` is the
+       wrong assertion for that — Playwright still requires the element to
+       exist, so it fails with "element(s) not found" on the very outcome it is
+       supposed to accept. */
+    await expect(panel(page)).toHaveCount(0);
+    await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
   });
 
   test('double-clicking a second step swaps the panel without blinking', async ({ page }) => {

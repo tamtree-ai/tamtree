@@ -55,6 +55,76 @@ beforeEach(() => {
 });
 
 describe('RunDetail', () => {
+  /* §2.2 — the gap this closed is that the *drawer* never showed any of it.
+     The pane is the shared one, so asserting it here asserts it for both
+     surfaces at once, which is the point of putting it here rather than in
+     either surface's own file. */
+  it('says what the row spent, and says nothing when it spent nothing', () => {
+    const { unmount } = mount({
+      node: node({ tokensIn: 900, tokensOut: 120, costUsd: 0.0042, model: 'claude-opus-5' }),
+    });
+    const usage = screen.getByTestId('step-usage');
+    expect(within(usage).getByText('claude-opus-5')).toBeInTheDocument();
+    expect(within(usage).getByText(/1.0k tokens/)).toBeInTheDocument();
+    expect(within(usage).getByText('$0.0042')).toBeInTheDocument();
+    unmount();
+
+    // A `set_fields` row calls no model, and a `$0.00 · 0 tokens` under every
+    // such row is a column of noise to look past.
+    mount({ node: node({ tokensIn: 0, tokensOut: 0, costUsd: 0 }) });
+    expect(screen.queryByTestId('step-usage')).toBeNull();
+  });
+
+  /* §2.4 — the largest gap in `01-gap-analysis.md`, and the reason the tab is a
+     tab: what the agent did is a *step* fact, like everything else in this
+     pane. D-B1 settled that against making it expanded-mode-only, which would
+     have left an agent step opened in a docked drawer with four tabs that say a
+     little and no route to the one that says what happened. */
+  describe('the agent trace view', () => {
+    it('offers the tab on an agent row and shows the trace when picked', () => {
+      const agent = node({ nodeType: 'tamtree.agent', path: 'draft' });
+      mount({
+        node: agent,
+        view: 'trace',
+        traceEvents: [
+          {
+            seq: 1,
+            event: 'think',
+            step_id: 'draft',
+            member: null,
+            iteration: null,
+            created_at: '2026-08-21T09:00:00Z',
+            payload: { summary: 'Deciding which tool to reach for' },
+          },
+        ],
+      });
+      expect(screen.getByRole('button', { name: 'Agent' })).toBeInTheDocument();
+      expect(screen.getByTestId('agent-trace')).toBeInTheDocument();
+      expect(screen.getByText(/Deciding which tool/)).toBeInTheDocument();
+    });
+
+    it('offers no tab on a row with no internals to show', () => {
+      // A `set_fields` step with a "What the agent did" tab is a question the
+      // surface invented and then has to answer with "nothing".
+      mount({ node: node({ nodeType: 'tamtree.set_fields' }), traceEvents: [] });
+      expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
+    });
+
+    it('offers no tab on a surface that never fetched the events', () => {
+      mount({ node: node({ nodeType: 'tamtree.agent' }) });
+      expect(screen.queryByRole('button', { name: 'Agent' })).toBeNull();
+    });
+
+    it('falls back to Output when the view does not exist on this row', () => {
+      /* The view is the surface's state and outlives the row. Walking from an
+         agent step to a `set_fields` one with the trace open would otherwise
+         leave the pane showing nothing, with no tab to leave by. */
+      mount({ node: node({ nodeType: 'tamtree.set_fields' }), view: 'trace', traceEvents: [] });
+      expect(screen.queryByTestId('agent-trace')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Output' })).toBeInTheDocument();
+    });
+  });
+
   it('opens with the sentence, then the items', async () => {
     mount({ node: node({ itemsOut: 2, durationMs: 7 }) });
     expect(screen.getByText('format produced 2 items in 7ms')).toBeInTheDocument();

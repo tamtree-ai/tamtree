@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { StepOut } from '../lib/flows';
-import { proposalTarget, RunDetailPage, runUsage } from './RunDetailPage';
+import { proposalTarget, RunDetailPage } from './RunDetailPage';
 
 const RUN_ID = '01980000-0000-7000-8000-00000000000a';
 
@@ -177,40 +177,6 @@ describe('proposalTarget', () => {
   });
 });
 
-describe('runUsage', () => {
-  const run = (over: Partial<Parameters<typeof runUsage>[0]> = {}) => ({
-    status: 'succeeded',
-    tokens_in: 0,
-    tokens_out: 0,
-    total_cost_usd: 0,
-    ...over,
-  });
-
-  it('prefers the run row rollup once the run has ended', () => {
-    const steps = [step({ tokens_in: 1, tokens_out: 1, cost_usd: 0.5 })];
-    // The rollup disagrees with the steps on purpose: the server wins.
-    expect(runUsage(run({ tokens_in: 120, tokens_out: 45, total_cost_usd: 0.31 }), steps)).toEqual({
-      tokens: 165,
-      cost: 0.31,
-    });
-  });
-
-  it('sums the steps while the run is still going', () => {
-    // `record_run_status` only rolls up in the terminal transition, so a
-    // running run's row reads zero — trusting it would show "free" mid-flight.
-    const steps = [
-      step({ tokens_in: 100, tokens_out: 20, cost_usd: 0.02 }),
-      step({ step_index: 1, node_id: 'b', tokens_in: 30, tokens_out: 10, cost_usd: 0.01 }),
-    ];
-    expect(runUsage(run({ status: 'running' }), steps)).toEqual({ tokens: 160, cost: 0.03 });
-  });
-
-  it('falls back to the steps when a finished run never rolled up', () => {
-    const steps = [step({ tokens_in: 5, tokens_out: 5, cost_usd: 0.1 })];
-    expect(runUsage(run(), steps)).toEqual({ tokens: 10, cost: 0.1 });
-  });
-});
-
 describe('run detail usage and timeline', () => {
   const timed = (over: Partial<StepOut>) =>
     step({
@@ -239,24 +205,26 @@ describe('run detail usage and timeline', () => {
     );
     mount();
 
-    /* V2: the per-step chips moved from the flat list's rows to the detail
-       pane's slot, where they describe the *focused* step. Still scoped, and
-       for the same reason — the header stat legitimately shows the same totals
-       for a one-step run, and this is about the per-step figures. */
-    const extras = await screen.findByTestId('step-extras');
-    expect(within(extras).getByText('gpt-4o')).toBeTruthy();
-    expect(within(extras).getByText(/1\.5k/)).toBeTruthy();
-    expect(within(extras).getByText('$0.0031')).toBeTruthy();
+    /* Bucket 2's B2: the per-step chips are now the shared pane's own line,
+       drawn off the tree node rather than off the raw row, so the drawer shows
+       the same thing (§2.2). Still scoped, and for the same reason as before —
+       the header stat legitimately shows the same totals for a one-step run,
+       and this is about the per-step figures. */
+    const usage = await screen.findByTestId('step-usage');
+    expect(within(usage).getByText('gpt-4o')).toBeTruthy();
+    expect(within(usage).getByText(/1\.5k/)).toBeTruthy();
+    expect(within(usage).getByText('$0.0031')).toBeTruthy();
   });
 
   it('says nothing about usage for a step that never called a model', async () => {
     stubApi(baseRoutes());
     mount();
 
-    const extras = await screen.findByTestId('step-extras');
-    expect(within(extras).queryByText(/tokens/)).toBeNull();
-    expect(within(extras).queryByText('free')).toBeNull();
-    expect(within(extras).queryByText('$0.00')).toBeNull();
+    /* Nothing rather than zeros — and now the absence is the whole element,
+       which is a stronger assertion than the three it replaces: there is no
+       usage line at all under a step that called no model. */
+    await screen.findByTestId('step-extras');
+    expect(screen.queryByTestId('step-usage')).toBeNull();
   });
 
   it('orders and scales the timeline bars by when each step ran', async () => {

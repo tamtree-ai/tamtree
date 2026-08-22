@@ -285,6 +285,80 @@ describe('the step window', () => {
   });
 });
 
+/* §2.2 — the fields `run-tree.ts` used to drop on the floor. `StepOut` has
+   carried model, tokens and cost since OB-T5; the drawer fetched them on every
+   run and the tree had nowhere to put them, so the editor could say a step took
+   4.2 s and nothing about what it spent. */
+describe('what a row spent', () => {
+  it('carries the row’s own model, tokens and cost', () => {
+    const tree = buildRunTree(
+      [
+        step('fetch', {
+          tokens_in: 900,
+          tokens_out: 120,
+          cost_usd: 0.0042,
+          model: 'claude-opus-5',
+          provider: 'anthropic',
+        }),
+      ],
+      FLOW,
+    );
+    expect(tree.children?.[0]).toMatchObject({
+      tokensIn: 900,
+      tokensOut: 120,
+      costUsd: 0.0042,
+      model: 'claude-opus-5',
+      provider: 'anthropic',
+    });
+  });
+
+  it('sums a sub-flow’s cost onto the row that invoked it', () => {
+    // The invoking row spent nothing itself — the money went inside — so a
+    // group that reported only its own `cost_usd` would report a certain zero.
+    const tree = buildRunTree(
+      [
+        step('enrich.one', { tokens_in: 100, tokens_out: 10, cost_usd: 0.001 }),
+        step('enrich.two', { tokens_in: 200, tokens_out: 20, cost_usd: 0.002 }),
+        step('enrich', { step_index: 1 }),
+      ],
+      FLOW,
+    );
+    const enrich = tree.children?.find((child) => child.id === 'enrich');
+    expect(enrich).toMatchObject({ tokensIn: 300, tokensOut: 30 });
+    expect(enrich?.costUsd).toBeCloseTo(0.003, 6);
+    // And the run's own row is the whole run's bill.
+    expect(tree.costUsd).toBeCloseTo(0.003, 6);
+  });
+
+  it('names a group’s model only where its whole subtree agrees', () => {
+    const agreed = buildRunTree(
+      [
+        step('enrich.one', { model: 'claude-opus-5' }),
+        step('enrich.two', { model: 'claude-opus-5' }),
+      ],
+      FLOW,
+    );
+    expect(agreed.children?.[0].model).toBe('claude-opus-5');
+
+    const mixed = buildRunTree(
+      [
+        step('enrich.one', { model: 'claude-opus-5' }),
+        step('enrich.two', { model: 'claude-haiku-4-5' }),
+      ],
+      FLOW,
+    );
+    // Nothing, not the first one: a wrong model name looks exactly like a right
+    // one, so a guess here is a claim the reader cannot check.
+    expect(mixed.children?.[0].model).toBeUndefined();
+  });
+
+  it('leaves a step that spent nothing at a measured zero', () => {
+    const tree = buildRunTree([step('fetch')], FLOW);
+    expect(tree.children?.[0]).toMatchObject({ tokensIn: 0, tokensOut: 0, costUsd: 0 });
+    expect(tree.children?.[0].model).toBeUndefined();
+  });
+});
+
 /* A7, found in the browser: a run that died inside a step left that step's row
    reading "running…" underneath a chip reading "Run failed", indefinitely. Only
    two engine paths publish `step_complete`, so a run killed mid-step never

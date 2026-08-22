@@ -12,6 +12,8 @@
  */
 
 import { formatRelativeTime } from '../last-run';
+import { formatUsd } from '../../lib/format';
+import { TrustStatusBadge } from '../../trust/TrustStatusBadge';
 import { itemCount, runDurationLabel, statusWord, type RunOverallStatus } from '../../components/runs/runtree/run-detail';
 import { cn } from '../../lib/utils';
 
@@ -26,6 +28,33 @@ export interface RunHeadlineProps {
   durationMs?: number;
   /** The run's rolled-up output count, when it was measured. */
   itemsOut?: number;
+  /**
+   * §2.3 — what the run cost, from `runUsage`: the run row's rollup once it is
+   * terminal, the sum of its steps until then.
+   *
+   * **Omitted at zero, not printed as `free`.** A run that called no model has
+   * no cost story, and a sixth segment saying so on every `set_fields` workflow
+   * is a fact that never varies and therefore never informs. The canvas already
+   * prints a per-tile `$0.002` (`editor/last-run.ts`), so the editor is not
+   * cost-free by policy; `RunRow`'s deliberate omission of a Cost column is
+   * about a *table of many runs*, and this is the one run you have open.
+   *
+   * It is in the headline rather than in expanded mode's fold because the
+   * headline is what a collapsed drawer still shows: a run's cost that is only
+   * visible expanded is a run's cost you go and look up.
+   */
+  costUsd?: number;
+  /**
+   * §2.6 — the worst thing the guardrails did to this run. Renders nothing when
+   * it is `clean` (the badge's own rule), which is most runs.
+   *
+   * It earns a place beside the status word precisely because it is
+   * *independent* of it: a blocked run can still have succeeded, because the
+   * platform substituted a refusal and the flow carried on. The drawer's run
+   * list already **filters** on this field and no row or header has ever shown
+   * it — offering a filter for the half of the outcome you hide.
+   */
+  trustStatus?: string;
   /**
    * A7 — the published version this run executed, when that is not what the
    * canvas is showing. The canvas is always the *draft*; a run of `v3` ran
@@ -56,6 +85,8 @@ export function RunHeadline({
   runFinished,
   durationMs,
   itemsOut,
+  costUsd,
+  trustStatus,
   ranOnVersion,
   now = Date.now(),
 }: RunHeadlineProps) {
@@ -84,6 +115,13 @@ export function RunHeadline({
           <span className="truncate tabular-nums">{itemCount(itemsOut)} out</span>
         </>
       )}
+      {costUsd !== undefined && costUsd > 0 && (
+        <>
+          <Dot />
+          <span className="tabular-nums">{formatUsd(costUsd)}</span>
+        </>
+      )}
+      {trustStatus && <TrustStatusBadge dense status={trustStatus} />}
       {/* A7. A chip rather than another dotted segment: the rest of this line
           describes the run, and this one sentence is about the *disagreement*
           between the run and what is drawn behind it. Neutral, not a warning —

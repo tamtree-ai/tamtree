@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CircleStop, Download, Gauge, GitBranch, Pause } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
-import { AgentTracePanel, hasAgentTrace } from '../components/runs/AgentTracePanel';
+import { AgentTracePanel } from '../components/runs/AgentTracePanel';
 import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunAnnouncer } from '../components/runs/RunAnnouncer';
 import { runAnnouncement } from '../components/runs/run-announcement';
@@ -72,7 +72,6 @@ import {
   getRunSteps,
   type RunOutput,
   type StepOut,
-  type StudioRun,
 } from '../lib/flows';
 import {
   formatDuration,
@@ -83,9 +82,12 @@ import {
 } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
+/* B3: `runUsage` and its `TERMINAL_RUN` moved to `components/runs/`, so the
+   editor's drawer reports the same cost this page does rather than a second
+   arithmetic that agrees until it doesn't. */
+import { runUsage, TERMINAL_RUN } from '../components/runs/run-usage';
 import { cn } from '../lib/utils';
 
-const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
 /** A stable empty for the run's wiring while it is loading, or where the
  *  version that ran can no longer be fetched. Module-level so it keeps its
  *  identity across renders — a fresh `[]` each render is a new prop identity,
@@ -96,25 +98,6 @@ const POLL_MS = 1000;
 
 /** Stream frames that mean the step rows have changed underneath us. */
 const STEP_EVENTS = new Set(['step_start', 'step_complete', 'run_complete', 'run_failed']);
-
-/**
- * The run's usage. The run row's rollup is server truth, but it is only
- * written in the terminal transition — so while a run is still going we sum
- * the steps we have, and switch to the authoritative total once it lands.
- */
-export function runUsage(
-  run: Pick<StudioRun, 'tokens_in' | 'tokens_out' | 'total_cost_usd' | 'status'>,
-  steps: StepOut[],
-): { tokens: number; cost: number } {
-  if (TERMINAL_RUN.has(run.status) && (run.tokens_in || run.tokens_out || run.total_cost_usd)) {
-    return { tokens: run.tokens_in + run.tokens_out, cost: run.total_cost_usd };
-  }
-  return {
-    tokens: steps.reduce((sum, step) => sum + step.tokens_in + step.tokens_out, 0),
-    cost: steps.reduce((sum, step) => sum + step.cost_usd, 0),
-  };
-}
-
 
 /** Where a "suggest a fix" on this step should land (P7.7 trace-to-fix):
  *  a crew delegation step targets that member's instructions, any other crew
@@ -312,20 +295,6 @@ function SuggestFixDialog({
  * What a step spent (OB-T5). Silent for steps that never called a model —
  * a data node showing "0 tokens · free" is noise, not information.
  */
-function StepUsage({ step }: { step: StepOut }) {
-  const tokens = step.tokens_in + step.tokens_out;
-  if (tokens === 0 && step.cost_usd === 0 && !step.model) return null;
-  return (
-    <span className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-ink-3">
-      {step.model && (
-        <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono">{step.model}</span>
-      )}
-      {tokens > 0 && <span className="tabular-nums">{formatTokens(tokens)} tokens</span>}
-      {step.cost_usd > 0 && <span className="tabular-nums">{formatUsd(step.cost_usd)}</span>}
-    </span>
-  );
-}
-
 /**
  * The two authoring actions a step carries, and nothing else.
  *
@@ -1169,7 +1138,7 @@ export function RunDetailPage() {
           <div className="p-5">
             <AgentTracePanel
               runId={run.id}
-              step={null}
+              stepId={null}
               events={traceEvents}
               loading={traceQuery.isLoading}
               standalone
@@ -1220,30 +1189,25 @@ export function RunDetailPage() {
         onReveal={(nodeId) =>
           void navigate(`/flows/${run.flow_id}/edit?run=${run.id}&node=${nodeId}`)
         }
+        /* §2.4 — the per-step trace is now a **view** of the shared pane
+           (`What the agent did`), not a block under it, which is what put it
+           in the editor's drawer too. It shows on the rows that have internals
+           and nowhere else. The slot below keeps only what is genuinely this
+           page's. */
+        traceEvents={traceEvents}
+        traceLoading={traceQuery.isLoading}
         detailSlot={
-          /* The three things this page has and the drawer does not. They ride a
-             slot on the shared pane rather than a second detail component —
-             `01-gap-analysis.md`'s whole finding is that two renderings of one
-             run drift, and the one nobody is looking at is the wrong one.
-             Converging their *shape* onto §4.7's footer is phase 3. */
+          /* What this page has and the drawer does not — **one** thing now,
+             where there were three. Bucket 2 took the other two into the shared
+             pane, which is what put them in the editor: B2 moved the usage line
+             (drawn off the tree's own rollup) and B5 turned the agent trace
+             into a view. What is left is the trace-to-fix pair, and Bucket 3
+             will move those through this same slot. */
           selectedStep && (
             <div
               data-testid="step-extras"
               className="mt-3 flex flex-col gap-3 border-t border-line pt-3"
             >
-              {/* Per-step model, tokens and cost. It rode the flat list this
-                  phase deleted, and `run-tree.ts` drops those fields — so
-                  letting it go would have *opened* `01-gap-analysis.md` §2.1,
-                  the gap Bucket 2 exists to close. */}
-              <StepUsage step={selectedStep} />
-              {hasAgentTrace(selectedStep) && (
-                <AgentTracePanel
-                  runId={run.id}
-                  step={selectedStep}
-                  events={traceEvents}
-                  loading={traceQuery.isLoading}
-                />
-              )}
               <StepActions runId={run.id} step={selectedStep} />
             </div>
           )

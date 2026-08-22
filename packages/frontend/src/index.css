@@ -1016,6 +1016,25 @@ button[role='combobox']:focus-visible,
   outline: none;
 }
 
+/* And the row that is *already* marked opts out too.
+
+   A tree row carries its selection as the design's band — `brand-soft` behind
+   it with a 3px brand bar down its inside edge — and the ring is the same
+   colour, drawn 2px *outside* the row. Together they read as a box around the
+   row rather than as a row that is picked: the reported symptom was "a broader
+   highlighted box" with orange borders above and below it.
+
+   Only the selected row. A tree's arrow keys move focus without selecting
+   (`RunTree`'s `move()`), so a focused-but-unselected row has nothing else
+   marking it and keeps the ring — which is the case the ring is for.
+
+   Here rather than as `outline-none` at the call site for the reason above:
+   the rule it is excusing itself from is unlayered, and a utility class cannot
+   outrank it however specific it looks. */
+[role='treeitem'][aria-selected='true']:focus-visible {
+  outline: none;
+}
+
 /* Animations — the overlay layer consumes these. */
 @keyframes fadeIn {
   from {

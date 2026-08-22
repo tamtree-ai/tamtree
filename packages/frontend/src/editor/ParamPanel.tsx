@@ -76,7 +76,7 @@ import { NodeSettingsSection } from './NodeSettingsSection';
 import { SchemaBuilder } from './SchemaBuilder';
 import { KeyValueEditor, KvModeTabs, type KvMode } from './KeyValueEditor';
 import { keyValueParam } from './key-value-params';
-import { kvRowCount } from './key-value-rows';
+import { kvRowCount, kvRowsLabel } from './key-value-rows';
 import { useCodeData, type CodeDataSources } from './steppanel/code-data';
 import { buildCodeCatalog } from './insertpicker/code-adapter';
 import type { Catalog } from './insertpicker/catalog';
@@ -2133,7 +2133,7 @@ export function ParamPanel({
                         onModeChange={(next) =>
                           setKvModes((current) => ({ ...current, [kvCardField.name]: next }))
                         }
-                        rowsLabel={kvCardSpec!.noun === 'field' ? 'Fields' : 'Rows'}
+                        rowsLabel={kvRowsLabel(kvCardSpec!.noun, kvCardSpec!.shape)}
                         ariaLabel={`${kvCardField.label} view`}
                       />
                     </span>

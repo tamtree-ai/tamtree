@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ExpressionModeField } from './ExpressionModeField';
+import { FIELD_DRAG_MIME, fieldDragKey } from './insertpicker/catalog';
 import type { ContractField, StepContract } from '../lib/flows';
 
 beforeAll(() => {
@@ -227,5 +228,68 @@ describe('ExpressionModeField — @ mention', () => {
     expect(screen.getByRole('dialog', { name: 'Insert data' })).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('option', { name: /greeting/ })).getByTitle(/^Insert /));
     expect(onChange).toHaveBeenCalledWith('{{ $node("n1").json["greeting"] }}');
+  });
+});
+
+/** Phase 4 — a field dragged out of the picker, dropped on the value. The
+ *  drag source and the key's encoding are the Code arc's; what is new is that
+ *  an ordinary expression param is now a target, so every param is, not only
+ *  the Set rows the mock draws it on. */
+describe('ExpressionModeField — field drop', () => {
+  // `greeting`'s catalogue id is its subscript expression, which is what
+  // `segmentFor` appends — the same id `FieldRow` puts in the dataTransfer.
+  const GREETING = fieldDragKey('n1', '["greeting"]');
+  const fieldDrag = (key = GREETING) => ({ types: [FIELD_DRAG_MIME], getData: () => key });
+  const textDrag = { types: ['text/plain'], getData: () => 'hello' };
+
+  it('outlines the value only while a field drag is over it', () => {
+    render(<StatefulField value="" />);
+    const box = screen.getByTestId('expression-value');
+    expect(screen.queryByTestId('expression-drop-target')).toBeNull();
+
+    fireEvent.dragEnter(box, { dataTransfer: textDrag });
+    expect(screen.queryByTestId('expression-drop-target')).toBeNull();
+
+    fireEvent.dragEnter(box, { dataTransfer: fieldDrag() });
+    expect(screen.getByTestId('expression-drop-target')).toBeInTheDocument();
+
+    fireEvent.dragLeave(box, { dataTransfer: fieldDrag(), relatedTarget: document.body });
+    expect(screen.queryByTestId('expression-drop-target')).toBeNull();
+  });
+
+  it('a drop spells the same reference a tap on that row does', () => {
+    const onChange = vi.fn();
+    render(<StatefulField value="" onChange={onChange} />);
+    const box = screen.getByTestId('expression-value');
+    fireEvent.dragEnter(box, { dataTransfer: fieldDrag() });
+    fireEvent.drop(box, { dataTransfer: fieldDrag() });
+    expect(onChange).toHaveBeenCalledWith('{{ $node("n1").json["greeting"] }}');
+    expect(screen.queryByTestId('expression-drop-target')).toBeNull();
+  });
+
+  it('in ƒx mode an unfocused value takes the drop at its end, never in front', () => {
+    const onChange = vi.fn();
+    render(<StatefulField fxMode value="Hi " onChange={onChange} />);
+    const box = screen.getByTestId('expression-value');
+    fireEvent.drop(box, { dataTransfer: fieldDrag() });
+    expect(onChange).toHaveBeenCalledWith('Hi {{ $node("n1").json["greeting"] }}');
+  });
+
+  it('a key from a stale catalogue is a no-op, like a click on a row that has gone', () => {
+    const onChange = vi.fn();
+    render(<StatefulField value="" onChange={onChange} />);
+    const box = screen.getByTestId('expression-value');
+    fireEvent.drop(box, { dataTransfer: fieldDrag(fieldDragKey('deleted', '["gone"]')) });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it('leaves a drag that is not a field alone — no outline, no insert', () => {
+    const onChange = vi.fn();
+    render(<StatefulField value="" onChange={onChange} />);
+    const box = screen.getByTestId('expression-value');
+    fireEvent.dragEnter(box, { dataTransfer: textDrag });
+    fireEvent.drop(box, { dataTransfer: textDrag });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('expression-drop-target')).toBeNull();
   });
 });

@@ -126,8 +126,13 @@ export const PALETTE_HEADER: Record<FlowDefinition['flow_type'], string> = {
   crew: 'Build your crew',
 };
 
-const CREW_ALREADY_HAS_LEAD = 'this crew already has a lead';
-const CREW_ADD_LEAD_FIRST = 'add the lead agent first';
+/** Why the lead card is refused, and why the member cards are — the two
+ *  sentences a crew catalogue has to be able to say out loud. Exported because
+ *  a reason that only exists inside the component that renders it cannot be
+ *  asserted anywhere else, and "disabled with a reason" is the rule these two
+ *  strings *are*. */
+export const CREW_ALREADY_HAS_LEAD = 'this crew already has a lead';
+export const CREW_ADD_LEAD_FIRST = 'add the lead agent first';
 
 /** The lead Agent node of a crew definition (the first node whose type is a
  *  crew lead), or null when the crew has none yet. */

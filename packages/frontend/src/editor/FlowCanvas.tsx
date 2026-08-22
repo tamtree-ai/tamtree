@@ -85,6 +85,7 @@ import type { CanvasTool } from './canvas-tool';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
 import { AddStepDialog } from './AddStepDialog';
+import { AddMemberDialog, type CrewPick, type MemberSeed } from './AddMemberDialog';
 import { CanvasActionsProvider } from './canvas-actions';
 import { DrillInProvider, drillInTarget, type TrailStep } from './drill-in';
 import { SubflowGroupNode, SUBFLOW_HEADER_CLASS } from './SubflowGroupNode';
@@ -2014,6 +2015,15 @@ function FlowCanvasInner({
      arming the canvas; the blur/visibility reset stops the class sticking when
      the tab is switched away mid-hold. */
   const [pickerOpen, setPickerOpen] = useState(false);
+  /* CF1.2: the crew's own catalogue. A separate flag rather than a mode on
+     `pickerOpen`, because the two dialogs answer different questions and only
+     one of them is ever reachable on a given canvas — `addPickerOpen` below is
+     the single "some catalogue is open" predicate every guard reads, so no
+     shortcut has to know which flow type it is on. */
+  const [memberPickerOpen, setMemberPickerOpen] = useState(false);
+  /* What `flow_type` is allowed to decide (DoD 1): the *vocabulary* — which
+     catalogue the one add gesture opens. Never where a control sits. */
+  const isCrew = definition.flow_type === 'crew';
   /* The step a `+` on a tile was pressed on, so the dialog appends after *that*
      step rather than after whatever happened to be selected. Null for every
      other route into the dialog, which keeps their behaviour unchanged. */
@@ -2029,6 +2039,26 @@ function FlowCanvasInner({
      insert mode rather than opening a second one — same surface, different
      question. */
   const [insertTarget, setInsertTarget] = useState<EdgeInsertTarget | null>(null);
+  /* CF1.2: one gesture, two vocabularies. Every standing route into "add
+     something" — the floating pill, `/`, ⌘K, the empty state — calls this and
+     the flow type decides which catalogue opens. Before it, the crew had no
+     standing route at all: `flow_type === 'pipeline'` gated the pill, commented
+     "a crew builds from its palette column, not from the catalogue", which was
+     the divergence written down. There is no palette column any more.
+     `pickerQuery` is shared because it is the same handover from ⌘K either way:
+     a word that matched no command. */
+  const openAddCatalogue = useCallback(
+    (query?: string) => {
+      setPickerQuery(query);
+      if (isCrew) setMemberPickerOpen(true);
+      else setPickerOpen(true);
+    },
+    [isCrew],
+  );
+  /* "Some catalogue is open", for the shortcut guards. They stand aside for one
+     rather than stacking a second search on top of the first, and none of them
+     needs to know which flow type it is on. */
+  const catalogueOpen = pickerOpen || memberPickerOpen || insertTarget !== null;
   /* "This step has more than one output — connect one to continue." Set by a
      splice that could only wire its upstream half; cleared as soon as the step
      has an outgoing connection, by any route. */
@@ -3206,9 +3236,9 @@ function FlowCanvasInner({
       {
         id: 'add-step',
         group: 'Actions',
-        label: 'Add a step',
+        label: isCrew ? 'Add to your crew' : 'Add a step',
         hint: 'browse the library',
-        run: () => setPickerOpen(true),
+        run: () => openAddCatalogue(),
       },
     ];
     if (onTestRun) {
@@ -3264,6 +3294,8 @@ function FlowCanvasInner({
     }));
     return [...actions, ...steps];
   }, [
+    isCrew,
+    openAddCatalogue,
     onTestRun,
     runPending,
     showMiniMap,
@@ -3286,13 +3318,13 @@ function FlowCanvasInner({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'k' || !(event.metaKey || event.ctrlKey)) return;
-      if (pickerOpen || insertTarget) return;
+      if (catalogueOpen) return;
       event.preventDefault();
       setPaletteOpen((value) => !value);
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [pickerOpen, insertTarget]);
+  }, [catalogueOpen]);
 
   /* T4.3: `/` opens the add-step dialog with the current selection as context —
      the keyboard's own `+`, and the shortcut every canvas tool has trained
@@ -3304,15 +3336,15 @@ function FlowCanvasInner({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (pickerOpen || insertTarget || paletteOpen) return;
+      if (catalogueOpen || paletteOpen) return;
       if (isEditableTarget(event.target)) return;
       if (composerBusy) return; // soft freeze (§20.3)
       event.preventDefault();
-      setPickerOpen(true);
+      openAddCatalogue();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [pickerOpen, insertTarget, paletteOpen, composerBusy]);
+  }, [catalogueOpen, paletteOpen, composerBusy, openAddCatalogue]);
 
   /* A1 gives the run view the whole window; **D4** (answered 2026-08-17) decides
      which key does it.
@@ -3335,13 +3367,13 @@ function FlowCanvasInner({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'f' && event.key !== 'F') return;
       if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
-      if (pickerOpen || insertTarget || paletteOpen) return;
+      if (catalogueOpen || paletteOpen) return;
       event.preventDefault();
       runDrawer.toggleExpand();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [pickerOpen, insertTarget, paletteOpen, runDrawer]);
+  }, [catalogueOpen, paletteOpen, runDrawer]);
 
   /* The prompt has done its job the moment the step is wired to anything, and
      it must not outlive the step itself (undo of the splice). Watching the
@@ -4241,7 +4273,7 @@ function FlowCanvasInner({
     : undefined;
   const readthroughRightInset = `calc(${panelOpen ? 'var(--inspector-w)' : `${FLOAT_INSET_PX}px`} + ${FURNITURE_ROW_WIDTH_PX + READTHROUGH_NEIGHBOUR_GAP_PX}px)`;
 
-  const showCrewChat = definition.flow_type === 'crew';
+  const showCrewChat = isCrew;
 
   /* With a step selected the inspector floats over the canvas rather than
      taking a track beside it, so the grid must not reserve one — a reserved
@@ -4322,29 +4354,55 @@ function FlowCanvasInner({
     setSelectedId(null); // the member node is gone
   }, [selectedMember, setNodes, composerBusy]);
 
-  /* Palette "Add member": append a blank member to the crew lead. */
-  const onAddMember = useCallback(() => {
-    if (composerBusy) return; // soft freeze (§20.3), as for the palette's steps
-    setNodes((current) => {
-      const lead = current.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
-      if (!lead) return current;
-      const existing = Array.isArray(lead.data.instance.params.members)
-        ? (lead.data.instance.params.members as unknown[]).length
-        : 0;
-      return current.map((node) =>
-        node.id === lead.id
-          ? {
-              ...node,
-              data: {
-                ...node.data,
-                instance: addMember(node.data.instance, `Member ${existing + 1}`),
-              },
-            }
-          : node,
-      );
-    });
-    pendingCommit.current = true;
-  }, [setNodes, composerBusy]);
+  /* Append a member to the crew lead — the one place a member is created, from
+     any card in the crew catalogue. The seed is the card's whole contribution:
+     "Blank member" brings nothing and falls back to `Member N`, an agent card
+     brings that agent's name, its description and the reference that makes the
+     rest of it resolve at run time (`addMember`'s own doc explains why seeding
+     the reference is safe where seeding `instructions` would not be). */
+  const addCrewMember = useCallback(
+    (seed: MemberSeed) => {
+      if (composerBusy) return; // soft freeze (§20.3), as for the catalogue's steps
+      setNodes((current) => {
+        const lead = current.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
+        if (!lead) return current;
+        const existing = Array.isArray(lead.data.instance.params.members)
+          ? (lead.data.instance.params.members as unknown[]).length
+          : 0;
+        return current.map((node) =>
+          node.id === lead.id
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  instance: addMember(
+                    node.data.instance,
+                    /* Minted here rather than in the dialog: the catalogue can
+                       sit open while the Composer adds members, and a number
+                       chosen when the dialog rendered would collide. */
+                    seed.name.trim() || `Member ${existing + 1}`,
+                    { description: seed.description, agentId: seed.agentId },
+                  ),
+                },
+              }
+            : node,
+        );
+      });
+      pendingCommit.current = true;
+    },
+    [setNodes, composerBusy],
+  );
+
+  /* One card, picked. The lead is a real flow node and goes through the same
+     `onPaletteAdd` a step does; a member is a projection of the lead's params
+     and goes through `addCrewMember`. Two objects, one gesture. */
+  const onCrewPick = useCallback(
+    (pick: CrewPick) => {
+      if (pick.kind === 'lead') onPaletteAdd(pick.manifest);
+      else addCrewMember(pick.seed);
+    },
+    [addCrewMember, onPaletteAdd],
+  );
 
   /* C6: what is wired into each of the selected step's *inputs*, port and all.
      `upstreamSteps` below cannot answer this — it is every ancestor, flattened,
@@ -5393,7 +5451,7 @@ function FlowCanvasInner({
           definition={definition}
           manifests={manifests}
           onAdd={onPaletteAdd}
-          onAddMember={onAddMember}
+          onAddMember={() => addCrewMember({ name: '', description: '', agentId: null })}
         />
       )}
       {/* `min-h-0` alongside `min-w-0`: a grid item defaults to `min-height:auto`
@@ -5811,7 +5869,7 @@ function FlowCanvasInner({
             own "Build your crew" empty state, and two competing empty states
             on one screen is worse than either. */}
         {!showCrewChat && nodes.length === 0 && (
-          <EmptyCanvasState onAddStep={() => setPickerOpen(true)} />
+          <EmptyCanvasState onAddStep={() => openAddCatalogue()} />
         )}
         {insertHint && (
           /* Bottom-centre, above the attribution and clear of the furniture in
@@ -5919,16 +5977,29 @@ function FlowCanvasInner({
               : onPaletteAdd
         }
       />
+      {/* CF1.1: the same room, a different catalogue. A crew's `+` asks "who
+          joins this crew?" and a pipeline's asks "what happens next?", which
+          are different questions with different answers — but they are the same
+          *gesture*, so they are the same dialog with two adapters over it
+          rather than two browsing UIs to learn. */}
+      <AddMemberDialog
+        open={memberPickerOpen}
+        onClose={() => {
+          setMemberPickerOpen(false);
+          setPickerQuery(undefined);
+        }}
+        definition={definition}
+        manifests={manifests}
+        onPick={onCrewPick}
+        initialQuery={pickerQuery}
+      />
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         commands={commands}
         /* A query that matched no command is handed to the picker rather than
            dropped — the words were almost always a step name. */
-        onSearchSteps={(query) => {
-          setPickerQuery(query);
-          setPickerOpen(true);
-        }}
+        onSearchSteps={openAddCatalogue}
       />
       {/* T2.6: the panel's reference controls link into the child flow, and the
           trail they carry has to name the flow they are leaving and where its

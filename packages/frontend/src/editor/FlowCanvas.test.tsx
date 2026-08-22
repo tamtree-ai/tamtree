@@ -2182,7 +2182,7 @@ describe('canvas furniture and pan conventions', () => {
     expect(screen.getByTestId('canvas-tool-hand')).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('switches modes on V/E/H, and swaps the left button between pan and marquee', async () => {
+  it('switches modes on V/H, and swaps the left button between pan and marquee', async () => {
     const { container } = renderCanvas();
     await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
 
@@ -2192,13 +2192,16 @@ describe('canvas furniture and pan conventions', () => {
     expect(pane(container).classList.contains('draggable')).toBe(false);
     expect(screen.getByTestId('canvas-tool-select')).toHaveAttribute('aria-pressed', 'true');
 
-    fireEvent.keyDown(document, { code: 'KeyE' });
-    await waitFor(() => expect(container.querySelector('[data-tool="edit"]')).not.toBeNull());
-    expect(pane(container).classList.contains('draggable')).toBe(true);
-
     fireEvent.keyDown(document, { code: 'KeyH' });
     await waitFor(() => expect(container.querySelector('[data-tool="hand"]')).not.toBeNull());
     expect(pane(container).classList.contains('draggable')).toBe(true);
+  });
+
+  it('leaves E alone — edit mode is gone and its key with it', async () => {
+    const { container } = renderCanvas();
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    fireEvent.keyDown(document, { code: 'KeyE' });
+    expect(container.querySelector('[data-tool="hand"]')).not.toBeNull();
   });
 
   it('does not switch modes on a letter typed into a field', async () => {
@@ -3141,7 +3144,12 @@ describe('double-click opens the panel (D6)', () => {
     await waitFor(() => expect(within(panel(container)).getByText('greet')).toBeInTheDocument());
   });
 
-  it('renames a step in place in edit mode, refactoring the whole definition', async () => {
+  it('renames a step from the panel header, refactoring the whole definition', async () => {
+    /* The tile's inline rename went with edit mode (2026-08-22); the panel
+       header's is the one rename path now. It is still worth asserting from the
+       canvas rather than only against `StepPanelHeader`, because what matters
+       is that the commit reaches the definition as a *refactor* — a step's id
+       is its name, so every reference has to move with it. */
     const drafts: FlowDefinition[] = [];
     stubResizeObserver();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -3161,14 +3169,13 @@ describe('double-click opens the panel (D6)', () => {
     );
     await waitFor(() => expect(screen.getByText('greet')).toBeInTheDocument());
 
-    fireEvent.keyDown(document, { code: 'KeyE' });
-    fireEvent.click(within(tileFor(container, 'greet')).getByText('greet'));
-    const field = await screen.findByLabelText('Rename greet');
+    // Double-click opens the panel (D6) — a single click only selects.
+    fireEvent.doubleClick(within(tileFor(container, 'greet')).getByText('greet'));
+    fireEvent.click(await screen.findByRole('button', { name: /Rename this step/ }));
+    const field = await screen.findByLabelText('Step name');
     fireEvent.change(field, { target: { value: 'say_hello' } });
     fireEvent.keyDown(field, { key: 'Enter' });
 
-    // A step's id *is* its name, so the rename is a refactor and it lands
-    // through the same body the panel's rename box uses.
     await waitFor(() =>
       expect(drafts.at(-1)!.nodes.map((node) => node.id)).toContain('say_hello'),
     );

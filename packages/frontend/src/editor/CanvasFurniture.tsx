@@ -34,11 +34,12 @@
  */
 
 import { MiniMap, useReactFlow, useStore } from '@xyflow/react';
-import { Crosshair, Flag, LocateFixed, Maximize } from 'lucide-react';
+import { Crosshair, Flag, Hand, LocateFixed, Maximize, SquareDashedMousePointer } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { cn } from '../lib/utils';
 import type { CanvasNode } from './convert';
+import { CANVAS_TOOLS, TOOL_HINTS, TOOL_LABELS, type CanvasTool } from './canvas-tool';
 import { FLOAT_BOTTOM_CLASS, FLOAT_INSET_PX } from './inspector-layout';
 import type { TileRunState } from './run-graph';
 import { KIND_TILE, tileFor } from './tiles';
@@ -67,6 +68,15 @@ export const FOCUS_VIEW_OPTIONS = { maxZoom: 1.2, padding: 0.4, duration: 200 } 
  *  that the graph doesn't sit in a letterboxed strip. */
 const MINIMAP_W = 148;
 const MINIMAP_H = 108;
+
+/** The pointer modes' glyphs. Two, since `edit` was removed — a mode whose only
+ *  powers were a click that opened the panel and a click that started a rename,
+ *  both of which were reachable without it and both of which made a plain click
+ *  do something unasked. */
+const TOOL_ICONS: Readonly<Record<CanvasTool, typeof Hand>> = {
+  hand: Hand,
+  select: SquareDashedMousePointer,
+};
 
 const BUTTON_CLASS =
   'flex h-7 items-center justify-center rounded px-2 text-sm font-medium text-ink-2 ' +
@@ -103,6 +113,16 @@ export interface CanvasFurnitureProps {
   /** E3: select the step this run failed at. Absent when the run did not fail,
    *  which is also when the button is not drawn. */
   onJumpToFailure?: (() => void) | null;
+  /** The pointer mode, and the way to change it.
+   *
+   *  These used to be their own floating cluster on the left edge, on the rule
+   *  that a *posture* and an *action* should not share a strip. They are here
+   *  now because the rule was reasoning about the wrong pair: hand and select
+   *  decide what a drag on the canvas does, which is the same question fit,
+   *  focus and zoom answer, and putting them together is what makes the corner
+   *  read as "how you look at this workflow". The left edge is quieter for it. */
+  tool?: CanvasTool;
+  onToolChange?: (tool: CanvasTool) => void;
 }
 
 export function CanvasFurniture({
@@ -114,6 +134,8 @@ export function CanvasFurniture({
   followRun = false,
   onFollowRunChange,
   onJumpToFailure,
+  tool,
+  onToolChange,
 }: CanvasFurnitureProps) {
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow();
   // Subscribe to the transform rather than polling `getZoom()` — the readout
@@ -195,6 +217,38 @@ export function CanvasFurniture({
         />
       )}
       <div className="pointer-events-auto flex items-center gap-0.5 rounded-md border border-line-2 bg-surface/95 p-1 backdrop-blur">
+        {/* First in the bar, because they are the only two that change what the
+            *pointer* does; everything after them moves the viewport. Rendered
+            only when the canvas hands them down, so the furniture still stands
+            alone in a test or a read-only embed. */}
+        {tool && onToolChange && (
+          <>
+            <span role="group" aria-label="Pointer mode" className="flex items-center gap-0.5">
+              {CANVAS_TOOLS.map((candidate) => {
+                const Icon = TOOL_ICONS[candidate];
+                const active = candidate === tool;
+                return (
+                  <button
+                    key={candidate}
+                    type="button"
+                    data-testid={`canvas-tool-${candidate}`}
+                    aria-label={TOOL_LABELS[candidate]}
+                    aria-pressed={active}
+                    title={TOOL_HINTS[candidate]}
+                    onClick={() => onToolChange(candidate)}
+                    className={cn(
+                      BUTTON_CLASS,
+                      active && 'bg-ink text-ink-inv hover:bg-ink hover:text-ink-inv',
+                    )}
+                  >
+                    <Icon className="h-4 w-4" aria-hidden />
+                  </button>
+                );
+              })}
+            </span>
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-line-2" />
+          </>
+        )}
         <button type="button" aria-label="Zoom out" title="Zoom out" className={BUTTON_CLASS} onClick={() => zoomOut()}>
           −
         </button>

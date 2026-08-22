@@ -79,7 +79,6 @@ import { convergeLanes } from './edge-lanes';
 import { reconnectEdges } from './edge-reconnect';
 import type { UpstreamRef } from './InsertDataMenu';
 import { CanvasFurniture, FOCUS_VIEW_OPTIONS } from './CanvasFurniture';
-import { CanvasToolbar } from './CanvasToolbar';
 import { DEFAULT_CANVAS_TOOL, gesturesFor, toolForKeyCode } from './canvas-tool';
 import type { CanvasTool } from './canvas-tool';
 import { CommandPalette, type Command } from './CommandPalette';
@@ -1635,8 +1634,8 @@ function FlowCanvasInner({
      the tile and nothing more, so the canvas can be picked over, box-selected
      and rearranged without a drawer opening under every click. Everything that
      *means* "configure this step" comes through here: the double-click (D6), the
-     tile's pencil, edit mode's single click, ⌘K's "go to step", and the failed
-     run banner landing on the step that failed.
+     tile's pencil, ⌘K's "go to step", and the failed run banner landing on the
+     step that failed.
 
      It sits this high — above `jumpToNode` and the focus effect rather than down
      with the other tile callbacks — precisely because those two are callers. A
@@ -4865,12 +4864,12 @@ function FlowCanvasInner({
      break the `$node("…")` literal — `nodeIdProblem` holds that rule, and the
      panel shows the same sentence it returns.
 
-     Two callers, one body. The panel renames *the selection* and always has;
-     the tile's inline rename (edit mode) names the step it is drawn on, because
-     a click on a name and the selection settling are two different renders and
-     a rename that reads `selectedId` would refactor whichever step won the
-     race. `renameNodeById` is the shared one so there stays a single rename
-     path and a single undo granularity. */
+     Takes an explicit id rather than reading `selectedId`. It had two callers
+     — the panel, which renames the selection, and the tile's inline rename,
+     which named the step it was drawn on — and only the panel is left now that
+     edit mode has gone. The signature stays as it is because it is the honest
+     one: a rename names a step, and a body that reads the selection instead
+     would refactor whichever step won a race the caller cannot see. */
   const renameNodeById = useCallback(
     (fromId: string, nextId: string) => {
       if (!fromId || composerBusy) return;
@@ -4940,17 +4939,9 @@ function FlowCanvasInner({
   const canvasActions = useMemo(
     () => ({
       onAddAfter: composerBusy ? undefined : (nodeId: string) => setAddAfterId(nodeId),
-      tool,
       onEditNode: openNodePanel,
-      /* Soft freeze (§20.3): a rename is a refactor of the definition, so it is
-         frozen mid-turn exactly like a drag or a delete. Dropping the callback
-         is also what makes the tile render its name as plain text again, so the
-         freeze is visible rather than silent. */
-      onRenameNode: composerBusy ? undefined : renameNodeById,
-      renameProblem: (nodeId: string, nextId: string) =>
-        nodeIdProblem(nextId.trim(), new Set(nodes.map((node) => node.id)), nodeId),
     }),
-    [composerBusy, tool, openNodePanel, renameNodeById, nodes],
+    [composerBusy, openNodePanel],
   );
 
   /* Manifest credential slots bind like params, but into the §17.10
@@ -5687,16 +5678,6 @@ function FlowCanvasInner({
             </>
           )}
         </div>
-        {/* Directly under the pill, on the same left gutter. Two clusters, not
-            one: undo/redo/add are *actions* and the modes are a *posture*, and
-            a mode button sitting an inch from Undo is how a mis-click costs an
-            edit. Focus mode shifts the pill to the bottom-left, so this follows
-            it and stacks upward from there. */}
-        <CanvasToolbar
-          tool={tool}
-          onToolChange={setTool}
-          className={focusMode ? 'bottom-16 left-3' : 'left-3 top-16'}
-        />
         {/* The same action at the pointer. One item, because one action is all
             the canvas has — a menu that only ever shows what it can do beats a
             list of greyed-out verbs. */}
@@ -5973,6 +5954,8 @@ function FlowCanvasInner({
                at, and being CSS it re-resolves on a resize without this
                component hearing about it. */
             rightInset={panelOpen ? 'var(--inspector-w)' : `${FLOAT_INSET_PX}px`}
+            tool={tool}
+            onToolChange={setTool}
           />
         </ReactFlow>
         </CanvasActionsProvider>

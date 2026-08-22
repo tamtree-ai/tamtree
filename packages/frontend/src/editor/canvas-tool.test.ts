@@ -14,12 +14,10 @@ describe('canvas pointer modes', () => {
     expect(DEFAULT_CANVAS_TOOL).toBe('hand');
   });
 
-  it('binds the left button to panning in hand and edit', () => {
+  it('binds the left button to panning in hand', () => {
     // `true` is React Flow's "any button, including left". This is the literal
     // click-hold pan the 2026-08-05 decision refused.
-    for (const tool of ['hand', 'edit'] as const) {
-      expect(gesturesFor(tool)).toEqual({ panOnDrag: true, selectionOnDrag: false });
-    }
+    expect(gesturesFor('hand')).toEqual({ panOnDrag: true, selectionOnDrag: false });
   });
 
   it('gives the left button to the marquee in select, and pans on middle', () => {
@@ -35,10 +33,12 @@ describe('canvas pointer modes', () => {
     }
   });
 
-  it('maps V/E/H to select/edit/hand and nothing else', () => {
+  it('maps V/H to select/hand and nothing else', () => {
     expect(toolForKeyCode('KeyV')).toBe('select');
-    expect(toolForKeyCode('KeyE')).toBe('edit');
     expect(toolForKeyCode('KeyH')).toBe('hand');
+    // `E` was edit mode's key. The mode is gone, so the key is free rather than
+    // silently switching to something the user cannot see.
+    expect(toolForKeyCode('KeyE')).toBeNull();
     expect(toolForKeyCode('KeyZ')).toBeNull();
     expect(toolForKeyCode('Space')).toBeNull();
   });
@@ -50,6 +50,6 @@ describe('canvas pointer modes', () => {
       // mode nobody uses.
       expect(TOOL_HINTS[tool]).toContain(')');
     }
-    expect([...CANVAS_TOOLS].sort()).toEqual(['edit', 'hand', 'select']);
+    expect([...CANVAS_TOOLS].sort()).toEqual(['hand', 'select']);
   });
 });

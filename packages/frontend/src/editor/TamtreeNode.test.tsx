@@ -742,85 +742,16 @@ describe('the edit affordances', () => {
     expect(screen.queryByTestId('node-edit')).toBeNull();
   });
 
-  const editing = { tool: 'edit' as const, onRenameNode: vi.fn(), renameProblem: () => null };
-
-  it('leaves the name as plain text in hand and select mode', () => {
-    for (const tool of ['hand', 'select'] as const) {
-      const { unmount } = renderNode({}, false, 1, undefined, { ...editing, tool });
-      fireEvent.click(screen.getByText('each_ticket'));
-      expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
-      unmount();
-    }
-  });
-
-  it('renames in place in edit mode, committing on Enter', () => {
-    const onRenameNode = vi.fn();
-    renderNode({}, false, 1, undefined, { ...editing, onRenameNode });
+  it('draws the name as plain text, with no way to start a rename from it', () => {
+    /* The tile's inline rename went with edit mode (2026-08-22). It was that
+       mode's only real content, and it was only ever safe *because* of the
+       mode: a name that turns into an input under a click makes every mis-aimed
+       click on a busy canvas start a rename. Renaming lives in the step panel's
+       header, which is where you are when you are naming a step. */
+    renderNode({}, false, 1, undefined, { onEditNode: vi.fn() });
     fireEvent.click(screen.getByText('each_ticket'));
-    const field = screen.getByLabelText('Rename each_ticket');
-    fireEvent.change(field, { target: { value: 'per_ticket' } });
-    fireEvent.keyDown(field, { key: 'Enter' });
-    // Through the canvas's one rename path — a step's name is its id, so this
-    // is a refactor and a second implementation of it would miss a reference.
-    expect(onRenameNode).toHaveBeenCalledWith('each_ticket', 'per_ticket');
     expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
-  });
-
-  it('commits on blur too, so clicking away is not a silent discard', () => {
-    const onRenameNode = vi.fn();
-    renderNode({}, false, 1, undefined, { ...editing, onRenameNode });
-    fireEvent.click(screen.getByText('each_ticket'));
-    const field = screen.getByLabelText('Rename each_ticket');
-    fireEvent.change(field, { target: { value: 'per_ticket' } });
-    fireEvent.blur(field);
-    expect(onRenameNode).toHaveBeenCalledWith('each_ticket', 'per_ticket');
-  });
-
-  it('cancels on Escape, and stands the editor\u2019s chain down', () => {
-    /* The canvas's escape chain clears the selection, and a cancel that also
-       throws away the step you were working on costs more than the thing it
-       cancels. `preventDefault` is the documented way a field claims the press
-       (`keyboard.ts`) — the chain checks `defaultPrevented` and stops. */
-    const onRenameNode = vi.fn();
-    renderNode({}, false, 1, undefined, { ...editing, onRenameNode });
-    fireEvent.click(screen.getByText('each_ticket'));
-    const field = screen.getByLabelText('Rename each_ticket');
-    fireEvent.change(field, { target: { value: 'per_ticket' } });
-    const delivered = fireEvent.keyDown(field, { key: 'Escape', cancelable: true });
-    expect(delivered).toBe(false); // preventDefault was called
-    expect(onRenameNode).not.toHaveBeenCalled();
-    expect(screen.getByText('each_ticket')).toBeInTheDocument();
-  });
-
-  it('refuses a name the canvas rejects, saying the same sentence the panel does', () => {
-    const onRenameNode = vi.fn();
-    renderNode({}, false, 1, undefined, {
-      tool: 'edit',
-      onRenameNode,
-      renameProblem: (_id, next) => (next === 'taken' ? 'A step is already called “taken”.' : null),
-    });
-    fireEvent.click(screen.getByText('each_ticket'));
-    const field = screen.getByLabelText('Rename each_ticket');
-    fireEvent.change(field, { target: { value: 'taken' } });
-    expect(screen.getByText('A step is already called “taken”.')).toBeInTheDocument();
-    expect(field).toHaveAttribute('aria-invalid', 'true');
-
-    // Enter does not commit and does not close: the session stays open on the
-    // text that needs fixing rather than dropping it on the floor.
-    fireEvent.keyDown(field, { key: 'Enter' });
-    expect(onRenameNode).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Rename each_ticket')).toBeInTheDocument();
-  });
-
-  it('abandons an open rename when the canvas leaves edit mode', () => {
-    const { unmount } = renderNode({}, false, 1, undefined, editing);
-    fireEvent.click(screen.getByText('each_ticket'));
-    expect(screen.getByLabelText('Rename each_ticket')).toBeInTheDocument();
-    unmount();
-    // Re-rendered in hand mode, the field is gone rather than stranded in a
-    // mode that no longer explains it.
-    renderNode({}, false, 1, undefined, { ...editing, tool: 'hand' });
-    expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
+    expect(screen.getByText('each_ticket').tagName).toBe('SPAN');
   });
 });
 

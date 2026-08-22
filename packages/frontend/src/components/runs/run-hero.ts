@@ -207,16 +207,28 @@ export function runLede(input: RunHeroInput): string {
     return `${on}${elapsed}.`;
   }
 
-  // Done. The one state with nothing owed, and the sentence has to say so —
-  // "nothing needs your attention" is the whole reason a finished run gets a
-  // lede at all.
+  /* Done. The one state with nothing owed, and the sentence has to say so —
+     "nothing needs your attention" is the whole reason a finished run gets a
+     lede at all.
+
+     **`All N steps` only when all N ran.** A flow with a branch finishes
+     without running the steps down the road not taken, and the first draft
+     said *All 5 steps ran* beside a progress track reading *4 of 5* with a grey
+     segment in it. Found in the browser, on the run this page was shot on. */
+  const ranAll = progress.done === progress.total;
   const all =
-    progress.total > 0
-      ? `All ${progress.total} step${progress.total === 1 ? '' : 's'} ran`
-      : 'This run finished';
+    progress.total === 0
+      ? 'This run finished'
+      : ranAll
+        ? `All ${progress.total} step${progress.total === 1 ? '' : 's'} ran`
+        : `${progress.done} of ${progress.total} steps ran`;
   const inTime = took ? ` in ${took}` : '';
   const made = out && out.count > 0 ? `, producing ${out.count.toLocaleString()} item${out.count === 1 ? '' : 's'}` : '';
-  return `${all}${inTime}${made} — nothing needs your attention.`;
+  /* Two em dashes in one sentence is one too many, so the branch clause takes
+     the semicolon and the closing dash stays with the reassurance. */
+  return ranAll
+    ? `${all}${inTime}${made} — nothing needs your attention.`
+    : `${all}${inTime}${made}; the flow branched past the rest, and nothing needs your attention.`;
 }
 
 /** One of §4.6's four tiles, in the shape `StatTile` takes. */
@@ -286,10 +298,15 @@ export function runHeroTiles(input: RunHeroInput): RunHeroTile[] {
     return {
       label: 'Result',
       value: 'Finished',
+      /* Same guard as the lede's: `all 5 steps ran` under a track showing four
+         green segments and one grey is the tile contradicting the picture
+         above it. */
       detail:
-        progress.total > 0
-          ? `all ${progress.total} step${progress.total === 1 ? '' : 's'} ran`
-          : 'nothing left to do',
+        progress.total === 0
+          ? 'nothing left to do'
+          : progress.done === progress.total
+            ? `all ${progress.total} step${progress.total === 1 ? '' : 's'} ran`
+            : `${progress.done} of ${progress.total} steps ran`,
     };
   })();
 

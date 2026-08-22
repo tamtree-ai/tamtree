@@ -140,6 +140,20 @@ describe('runLede — the four states', () => {
     );
   });
 
+  it('does not claim every step ran when a branch went round some of them', () => {
+    // The browser found this one: `All 5 steps ran` beside a progress track
+    // reading `4 of 5` with a grey segment in it.
+    const branched = [
+      ...SIX.slice(0, 4),
+      node({ id: 'decline', displayName: 'Decline', kind: 'never-ran', status: 'skipped' }),
+      node({ id: 'notify', displayName: 'Notify', itemsOut: 128 }),
+    ];
+    expect(runLede(input({ root: root(branched) }))).toBe(
+      '5 of 6 steps ran in 4.2 s, producing 128 items; the flow branched past the rest, and nothing needs your attention.',
+    );
+    expect(runHeroTiles(input({ root: root(branched) }))[0].detail).toBe('5 of 6 steps ran');
+  });
+
   it('a stopped run blames the person who stopped it, not the workflow', () => {
     expect(runLede(input({ status: 'cancelled', durationMs: 2100 }))).toContain('You stopped this run');
   });

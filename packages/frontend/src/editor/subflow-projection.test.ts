@@ -12,7 +12,9 @@ import {
   projectSubflow,
   subflowNodeId,
   FRAME_HEADER,
+  FRAME_INSET_X,
 } from './subflow-projection';
+import { TILE_BLEED, TILE_SIZE } from './tiles';
 import { DEFAULT_NODE_SETTINGS, type FlowDefinition, type NodeManifest } from './types';
 
 const MANIFESTS = new Map<string, NodeManifest>();
@@ -67,10 +69,28 @@ describe('projectSubflow geometry (T2.7)', () => {
     if (result.kind !== 'expanded') return;
 
     const [a, b] = result.nodes;
-    expect(a.position).toEqual({ x: 24, y: FRAME_HEADER });
+    // `FRAME_INSET_X`, not the bare padding: the leftmost tile's name hangs off
+    // its own box and the frame has to hold it (`TILE_BLEED`).
+    expect(a.position).toEqual({ x: FRAME_INSET_X, y: FRAME_HEADER });
     expect(b.position.x - a.position.x).toBe(240); // the gap they were saved with
     expect(a.parentId).toBe('each');
     expect(a.extent).toBe('parent');
+  });
+
+  it('holds the edge tiles’ names and the last step’s `+` inside the frame', () => {
+    /* Reported 2026-08-21 with a screenshot: the frame was measured on the
+       60×60 tile box, so the first step's name hung off the left edge and the
+       last step's add-after `+` sat outside the frame entirely. */
+    const result = project(child([node('a', 400, 200), node('b', 640, 200)]));
+    if (result.kind !== 'expanded') throw new Error('expected an expanded frame');
+
+    const [a, b] = result.nodes;
+    // Room to the left of the first tile for its name.
+    expect(a.position.x).toBeGreaterThanOrEqual(TILE_BLEED.left);
+    // Room to the right of the last tile for its name and its `+`.
+    expect(result.width - (b.position.x + TILE_SIZE)).toBeGreaterThanOrEqual(TILE_BLEED.right);
+    // Room below for the names, which sit under the tiles.
+    expect(result.height - (b.position.y + TILE_SIZE)).toBeGreaterThanOrEqual(TILE_BLEED.bottom);
   });
 
   it('seeds first-paint dimensions, or React Flow never shows the frame', () => {
@@ -294,7 +314,10 @@ describe('the pinned frame origin', () => {
     }
     // Including a node dragged above and left of the origin, where the
     // frame-relative position goes negative.
-    expect(childPositionFor({ x: 0, y: 0 }, origin)).toEqual([100 - 24, 100 - FRAME_HEADER]);
+    expect(childPositionFor({ x: 0, y: 0 }, origin)).toEqual([
+      100 - FRAME_INSET_X,
+      100 - FRAME_HEADER,
+    ]);
   });
 });
 

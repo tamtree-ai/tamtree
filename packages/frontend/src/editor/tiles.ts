@@ -67,6 +67,32 @@ export const PANEL_TILE_ICON_SIZE = 25;
  *  (the tiles themselves are fine). Matches the pill's own `max-w`. */
 export const NODE_SLOT_W = 170;
 
+/**
+ * How far a tile's furniture reaches outside its own `TILE_SIZE` box.
+ *
+ * A tile is 60×60 and almost nothing about it stops there. The name sits below
+ * it, centred and up to 150px wide, so it hangs 45px past each side. The
+ * add-after `+` sits at `TILE_SIZE + 10` and is 28px across — 44px on a coarse
+ * pointer, which is the number that has to fit.
+ *
+ * Nothing on the open canvas needs these: a tile bleeding into the empty space
+ * beside it is exactly right. They matter where something is *sized to hold*
+ * tiles — the sub-workflow frame — because a box measured on the 60×60 alone
+ * cuts the labels and the `+` off at its edge (reported 2026-08-21, with the
+ * last step's `+` sitting outside the frame entirely).
+ */
+export const TILE_BLEED = {
+  /** Half the label's max width, less half the tile. */
+  left: 45,
+  /** The `+` at its coarse-pointer size, which is wider than the label's
+   *  overhang and therefore what decides this edge. */
+  right: 54,
+  /** The tile is the topmost thing it owns. */
+  top: 0,
+  /** The 10px gap under the tile plus a line of name. */
+  bottom: 32,
+} as const;
+
 /** Below this zoom the label pill collapses to a single letter. Chosen because
  *  the pill's 12px text stops being readable around here, and a canvas of
  *  unreadable pills is worse than a canvas of icons: at that zoom you are

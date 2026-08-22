@@ -41,13 +41,17 @@
 import type { Edge } from '@xyflow/react';
 
 import { edgeId, type CanvasNode } from './convert';
-import { TILE_SIZE } from './tiles';
+import { TILE_BLEED, TILE_SIZE } from './tiles';
 import type { FlowDefinition, NodeManifest } from './types';
 
 /** Room between the child's bounding box and the frame's edge. Exported because
  *  it is half of the frame's coordinate system, and `subflow-edit.ts` has to
  *  place a child's steps in exactly the same space this does. */
 export const FRAME_PADDING = 24;
+/** The frame's left inset for a child's steps: the padding, plus the room the
+ *  leftmost tile's name needs to the left of its own box. A frame padded on the
+ *  tile box alone clips every edge tile's label — see `TILE_BLEED`. */
+export const FRAME_INSET_X = FRAME_PADDING + TILE_BLEED.left;
 /** The header strip: the child's name, its step count, and the collapse and
  *  edit controls. Also the frame's only drag handle. */
 export const FRAME_HEADER = 56;
@@ -161,11 +165,27 @@ export function frameOriginFor(child: FlowDefinition): FrameOrigin {
  * bug that looks like "the canvas moved my steps a bit" rather than like a
  * broken conversion.
  */
+/**
+ * The child's stored coordinate → its position inside the frame. The forward
+ * half of the pair `childPositionFor` inverts.
+ *
+ * Exported because it had been open-coded in three places — here, and twice in
+ * `subflow-edit.ts` — which is exactly the drift the note below warns about: it
+ * survived unnoticed until `FRAME_INSET_X` widened the frame and only two of
+ * the three moved.
+ */
+export function framePositionFor(stored: readonly [number, number], origin: FrameOrigin) {
+  return {
+    x: stored[0] - origin.x + FRAME_INSET_X,
+    y: stored[1] - origin.y + FRAME_HEADER,
+  };
+}
+
 export function childPositionFor(
   relative: { x: number; y: number },
   origin: FrameOrigin,
 ): [number, number] {
-  return [relative.x + origin.x - FRAME_PADDING, relative.y + origin.y - FRAME_HEADER];
+  return [relative.x + origin.x - FRAME_INSET_X, relative.y + origin.y - FRAME_HEADER];
 }
 
 /**
@@ -237,10 +257,7 @@ export function projectSubflow({
     /* Positions inside a group are relative to the parent (React Flow's
        `extent: 'parent'` contract), which is why they are normalised rather
        than absolute. */
-    position: {
-      x: instance.position[0] - originX + FRAME_PADDING,
-      y: instance.position[1] - originY + FRAME_HEADER,
-    },
+    position: framePositionFor(instance.position, { x: originX, y: originY }),
     parentId: stepId,
     extent: 'parent',
     /* D1 reverses the phase-2 decision this projection was built on ("editing
@@ -305,8 +322,11 @@ export function projectSubflow({
 
   return {
     kind: 'expanded',
-    width: spanX + FRAME_PADDING * 2,
-    height: spanY + FRAME_HEADER + FRAME_PADDING,
+    /* Padding on both sides *plus* what the edge tiles draw outside their own
+       boxes: a name hangs off each end and the last step's `+` sits past its
+       right edge. Sizing on `spanX` alone put both outside the frame. */
+    width: FRAME_INSET_X + spanX + TILE_BLEED.right + FRAME_PADDING,
+    height: spanY + FRAME_HEADER + TILE_BLEED.bottom + FRAME_PADDING,
     nodes,
     edges,
   };

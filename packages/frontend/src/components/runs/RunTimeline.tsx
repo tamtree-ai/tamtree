@@ -88,13 +88,16 @@ interface Props {
   label: (step: StepOut) => string;
   selectedNodeId: string | null;
   onSelect: (nodeId: string) => void;
+  /** The panel around it. Its section draws no frame — the map beside it needs
+   *  an interior of its own — so the two views each carry theirs. */
+  className?: string;
 }
 
-export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
+export function RunTimeline({ steps, label, selectedNodeId, onSelect, className }: Props) {
   const rows = timelineRows(steps, label);
 
   return (
-    <div className="px-6 py-3" data-testid="run-timeline">
+    <div className={cn('px-6 py-3', className)} data-testid="run-timeline">
       {rows.map((row, index) => {
         const { step } = row;
         const isSelected = step.node_id != null && step.node_id === selectedNodeId;

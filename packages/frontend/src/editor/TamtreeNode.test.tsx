@@ -142,10 +142,13 @@ describe('tile geometry', () => {
     expect(tile(container).className).not.toContain('scale-[1.06]');
   });
 
-  /* Every state is a 1px hairline, per the prototype — colour tells them
-     apart, never thickness. At 60px a heavier edge competes with the glyph's
-     own stroke, which is the whole reason the 2px/3px vocabulary was dropped. */
-  it('keeps a hairline border in every state', () => {
+  /* Every state is a 2px edge at a low alpha — the run detail design's
+     `.mn-tile`, adopted for both surfaces once the canvas prototype's literal
+     1px turned out to disappear at map zoom (see `STATE_CLASS`). **Colour
+     tells the states apart, never thickness**, and that is what this pins: one
+     width everywhere, and nothing heavier than 2px, which is where a border
+     starts competing with the glyph's own stroke. */
+  it('keeps one 2px border in every state', () => {
     const states: Partial<TamtreeNodeData>[] = [
       {},
       { runStatus: 'running' },
@@ -158,14 +161,14 @@ describe('tile geometry', () => {
     for (const state of states) {
       const { container, unmount } = renderNode(state);
       const classes = tile(container).className.split(' ');
-      expect(classes, JSON.stringify(state)).toContain('border');
-      for (const heavy of ['border-2', 'border-[3px]']) {
+      expect(classes, JSON.stringify(state)).toContain('border-2');
+      for (const heavy of ['border-[3px]', 'border-4']) {
         expect(classes, JSON.stringify(state)).not.toContain(heavy);
       }
       unmount();
     }
     const { container } = renderNode({}, true);
-    expect(tile(container).className.split(' ')).toContain('border');
+    expect(tile(container).className.split(' ')).toContain('border-2');
   });
 });
 

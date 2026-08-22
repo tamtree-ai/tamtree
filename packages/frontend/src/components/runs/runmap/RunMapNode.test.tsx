@@ -1,6 +1,6 @@
 import { ReactFlowProvider } from '@xyflow/react';
 import type { ComponentProps } from 'react';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { RunMapNode, type RunMapNodeData } from './RunMapNode';
@@ -62,6 +62,21 @@ describe('RunMapNode', () => {
     // The name is a sibling *after* the tile — the canvas's label-below, not a
     // label beside a glyph.
     expect(screen.getByRole('button').lastElementChild).toHaveTextContent('Pay');
+  });
+
+  /* The design's rule, and the one it states in its own words: *success is the
+     expected outcome — it is marked, not shouted*. A washed badge is what lets
+     the one failure on a map of forty finished tiles be found without reading
+     any of them, so it is worth a test rather than a comment. */
+  it('washes the badge on the outcomes nobody has to act on, and fills the rest', () => {
+    mount();
+    expect(screen.getByTitle('Done').className).not.toContain('text-white');
+    expect(screen.getByTitle('Done').style.background).toContain('var(--surface)');
+    cleanup();
+
+    mount({ card: card({ state: 'failed' }) });
+    expect(screen.getByTitle('Failed').className).toContain('text-white');
+    expect(screen.getByTitle('Failed').style.background).toBe('var(--danger)');
   });
 
   it('prints how long the step took — the number a map of a run can give', () => {

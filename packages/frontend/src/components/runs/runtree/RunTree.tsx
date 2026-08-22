@@ -452,8 +452,15 @@ function TreeRow({
       onKeyDown={(event) => onKeyDown(event, row, index)}
       style={{ paddingLeft: GUTTER_PX + level * INDENT_PX }}
       className={cn(
-        'relative flex cursor-pointer items-center gap-[7px] pr-3 text-xs',
-        wide ? 'h-[30px] text-sm' : subtitles ? 'h-[38px]' : 'h-[26px]',
+        'relative flex cursor-pointer items-center gap-[9px] pr-3 text-xs',
+        /* The subtitled row is the page's, and it takes the design's own
+           measure: `.srow` is a 24px mark beside a 14px name over an 11px
+           second line, on a row divided from the next. It had been drawing the
+           drawer's 11px name at the drawer's row height in a column with 38% of
+           a page to spend — a tree that read as a dense sidebar list dropped
+           into a full-width panel. `wide` and the bare docked row are
+           unchanged: those *are* sidebar lists. */
+        wide ? 'h-[30px] text-sm' : subtitles ? 'h-[46px] border-b border-line' : 'h-[26px]',
         'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
         // The selected row is a tinted band with a bar down its inside edge —
         // not brand orange, which in this editor means *running* on a tile and
@@ -488,12 +495,16 @@ function TreeRow({
         />
       </span>
 
-      <StatusDot status={waiting ? 'awaiting_human' : state} />
+      <StatusDot status={waiting ? 'awaiting_human' : state} large={subtitles && !wide} />
 
       <span className={cn('flex min-w-0 flex-col justify-center', wide && 'flex-1')}>
         <span
           className={cn(
             'truncate',
+            /* `text-base` only where there is a second line under it — the
+               design's `.sr-name`. On a one-line row the name *is* the row and
+               takes the row's own size. */
+            subtitles && !wide && 'text-base leading-snug',
             node.kind === 'run' ? 'font-extrabold text-ink' : 'font-bold text-ink-2',
             (node.status === 'idle' || node.status === 'skipped') && 'font-semibold text-ink-3',
           )}
@@ -523,7 +534,9 @@ function TreeRow({
       {node.kind === 'subrun' && <KindBadge tone="subrun">SUB-FLOW</KindBadge>}
       {node.kind === 'loop' && <KindBadge tone="loop">LOOP</KindBadge>}
 
-      {!wide && items && <span className="shrink-0 text-xs text-ink-3">{items}</span>}
+      {!wide && !subtitles && items && (
+        <span className="shrink-0 text-xs text-ink-3">{items}</span>
+      )}
 
       {wide && (
         <>
@@ -541,14 +554,26 @@ function TreeRow({
         </>
       )}
 
-      <span
-        className={cn(
-          'shrink-0 text-xs text-ink-3 tabular-nums',
-          wide ? 'w-[74px]' : 'ml-auto',
-        )}
-      >
-        {durationLabel(node, runFinished, waitingStepId)}
-      </span>
+      {/* Two lines on a two-line row (`.sr-num`): what came out over how long
+          it took, right-aligned. Side by side they read as one run-on figure —
+          `1 item 5ms` — and the row above already gave the name two lines to
+          be read against. The one-line rows keep them inline, because there is
+          only the one line. */}
+      {subtitles && !wide ? (
+        <span className="ml-auto flex shrink-0 flex-col items-end text-xs leading-tight tabular-nums">
+          {items && <span className="font-semibold text-ink-2">{items}</span>}
+          <span className="text-ink-3">{durationLabel(node, runFinished, waitingStepId)}</span>
+        </span>
+      ) : (
+        <span
+          className={cn(
+            'shrink-0 text-xs text-ink-3 tabular-nums',
+            wide ? 'w-[74px]' : 'ml-auto',
+          )}
+        >
+          {durationLabel(node, runFinished, waitingStepId)}
+        </span>
+      )}
 
       {wide && (
         <span className="w-[92px] shrink-0 text-xs text-ink-3 tabular-nums">
@@ -578,22 +603,36 @@ const STATUS_TEXT: Partial<Record<RunOverallStatus, string>> = {
 };
 
 /**
- * 14px of status. A glyph inside the dot, not colour alone: `succeeded` and
- * `failed` at 14px are two circles that differ only in hue, which is exactly
- * the case 1.4.1 exists for.
+ * The row's status mark. A glyph inside the dot, not colour alone: `succeeded`
+ * and `failed` at 14px are two circles that differ only in hue, which is
+ * exactly the case 1.4.1 exists for.
  *
  * §4.4: the glyph comes from `RUN_STATUS_ICON`, the same map the badge draws
  * from — a run marked with a check on the page and an alert in the tree would
  * be worse than either. `running` and `idle` keep hand-drawn *shapes* rather
  * than glyphs, and that is not a fork: a pulsing ring and a dashed outline say
  * "in progress" and "nothing here yet" at 14px in a way no 10px icon does.
+ *
+ * **Two fills, and it is the same rule the tile badge follows**
+ * (`tile-status-badge.tsx`, and the design's own words at `.sr-ico`): *success
+ * is the expected outcome — it is marked, not shouted*, so `succeeded` and
+ * `skipped` are a wash with their own ink on top, and the three states that
+ * need a person keep the solid disc. Down a column of forty rows that is what
+ * lets the one failure be found without reading any of them.
+ *
+ * `large` is the page's row (`.sr-ico` is 22px there against the drawer's 14),
+ * and it is a size only — the vocabulary is one.
  */
-function StatusDot({ status }: { status: RunOverallStatus }) {
+function StatusDot({ status, large = false }: { status: RunOverallStatus; large?: boolean }) {
+  const box = large ? 'h-[22px] w-[22px]' : 'h-3.5 w-3.5';
   if (status === 'running') {
     return (
       <span
         aria-hidden
-        className="h-3.5 w-3.5 shrink-0 animate-pulse rounded-full border-2 border-running bg-running-soft"
+        className={cn(
+          'shrink-0 animate-pulse rounded-full border-2 border-running bg-running-soft',
+          box,
+        )}
       />
     );
   }
@@ -601,24 +640,24 @@ function StatusDot({ status }: { status: RunOverallStatus }) {
     return (
       <span
         aria-hidden
-        className="h-3.5 w-3.5 shrink-0 rounded-full border-[1.5px] border-dashed border-line-2"
+        className={cn('shrink-0 rounded-full border-[1.5px] border-dashed border-line-2', box)}
       />
     );
   }
   const tone =
     status === 'succeeded'
-      ? 'bg-good text-white'
+      ? 'bg-good-soft text-good-ink [box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--good)_32%,transparent)]'
       : status === 'failed'
         ? 'bg-danger text-white'
         : // A gate is the one non-terminal state a reader is meant to act on,
           // and grey is what every other "nothing to do here" state is.
           status === 'awaiting_human'
           ? 'bg-warn text-white'
-          : 'bg-line-2 text-white';
+          : 'bg-surface-2 text-ink-3 [box-shadow:inset_0_0_0_1px_var(--line-2)]';
   const Glyph = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.skipped;
   return (
-    <span aria-hidden className={cn('grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full', tone)}>
-      <Glyph className="h-2.5 w-2.5" strokeWidth={3} />
+    <span aria-hidden className={cn('grid shrink-0 place-items-center rounded-full', box, tone)}>
+      <Glyph className={large ? 'h-3.5 w-3.5' : 'h-2.5 w-2.5'} strokeWidth={3} />
     </span>
   );
 }

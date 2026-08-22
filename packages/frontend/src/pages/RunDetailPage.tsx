@@ -1127,6 +1127,9 @@ export function RunDetailPage() {
              answers to one question, and the question is the heading. */
           icon={Workflow}
           title="The run, start to finish"
+          /* The map and the timeline each draw their own panel — see the map's
+             `className` for why. */
+          frame={false}
           /* §4.2's teaching sentence, in the prop that exists for it. It used
              to ride in `actions` behind a `hidden sm:inline` — the page said so
              at this line, on the belief that `Section` draws `actions` instead
@@ -1175,7 +1178,15 @@ export function RunDetailPage() {
         >
           {showingMap ? (
             <RunMap
-              className="h-[clamp(240px,36vh,420px)]"
+              /* The panel the section would have drawn, drawn here instead
+                 (`frame={false}` above) — for one reason: the **interior**. The
+                 design's map is a field of its own inside the frame
+                 (`.map-wrap{background: <dots>, var(--nested)}`), and a picture
+                 on the same white as the page has no edge to speak of no matter
+                 what its border is. `border-line` and `rounded` are the
+                 workspace panel's own, so the two boxes on this page are one
+                 box drawn twice rather than two designs. */
+              className="h-[clamp(240px,36vh,420px)] overflow-hidden rounded border border-line bg-nested"
               definition={definitionQuery.data as FlowDefinition}
               graph={tree.graph}
               passes={loopPasses(tree.root)}
@@ -1191,6 +1202,7 @@ export function RunDetailPage() {
             />
           ) : (
             <RunTimeline
+              className="overflow-hidden rounded border border-line bg-surface"
               steps={steps}
               label={stepLabel}
               selectedNodeId={selectedStep?.node_id ?? null}

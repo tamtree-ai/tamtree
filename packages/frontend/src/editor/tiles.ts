@@ -295,14 +295,24 @@ export function tileState(
   return 'idle';
 }
 
-/** Border and shadow per state. **Every state is a 1px hairline** — the
- *  prototype's own geometry (`.box` in `tamtreecanvas.html`: `border:1px solid
- *  rgba(96,44,186,.3)` at rest, nothing heavier in any state). This replaced
- *  the earlier vocabulary — 2px full-ink idle borders, 3px outcome borders and
- *  a 4px halo on every tile — after review against the prototype: at 60px the
- *  tile is small enough that a 2px edge at full saturation is a third of the
- *  glyph's own stroke weight, so the border competed with the drawing instead
- *  of framing it, and rings on every tile turned a run into a wall of haloes.
+/** Border and shadow per state. **Every state is a 2px edge**, at a low alpha.
+ *
+ *  This has moved twice, and both moves were made against a prototype — which
+ *  is the whole problem, because there are two of them and they disagree.
+ *  `tamtreecanvas.html` draws `.box{border:1px solid rgba(96,44,186,.3)}`, and
+ *  reading that literally is where the 1px hairline came from. The run detail
+ *  design (`tamtreerundetail.html`, `.mn-tile{border:2px solid}`) draws the
+ *  same tile at 2px, and it is the one that is right about what a tile has to
+ *  survive: the canvas prototype is a static mock at 100%, while a real tile is
+ *  drawn at whatever zoom `fitView` picked. On `/runs/:id` that is ~0.93, where
+ *  a 1px border at 30% alpha resolves to under a pixel of near-nothing and the
+ *  tile reads as a floating wash with no edge at all — reported, in as many
+ *  words, as "cannot see any border".
+ *
+ *  Alpha, not weight, is what keeps a 2px edge from competing with the glyph,
+ *  and that is the lesson the 1px move was really carrying: what had been wrong
+ *  before was 2px at *full* ink, plus 3px outcome borders and a halo on every
+ *  tile. The alphas below are unchanged from the hairline vocabulary.
  *  Widths never move the box regardless: `box-sizing: border-box` keeps the
  *  60×60 constant, so the only thing at stake here is weight.
  *
@@ -333,26 +343,26 @@ export function tileState(
 export const STATE_CLASS: Record<TileState, string> = {
   /* The halo (`tamtree-tile-running`) is applied at the call site, not here —
      it is conditional on the stream still being live (A7). */
-  running: 'border border-running',
+  running: 'border-2 border-running',
   /* Solid, not dashed, and no halo: something *is* here, it is simply not
      moving. The ring is warn's, at succeeded's weight, so a parked gate reads
      as a state of its own beside a finished step rather than as a variant of
      running. */
   waiting:
-    'border border-warn shadow-[0_0_0_3px_color-mix(in_srgb,var(--warn)_22%,transparent)]',
-  errored: 'border border-danger shadow-[0_0_0_3px_var(--danger-ring)]',
+    'border-2 border-warn shadow-[0_0_0_3px_color-mix(in_srgb,var(--warn)_22%,transparent)]',
+  errored: 'border-2 border-danger shadow-[0_0_0_3px_var(--danger-ring)]',
   selected:
-    'border border-brand -translate-y-0.5 shadow-[0_0_0_3px_rgba(var(--brand-rgb),.26),0_8px_18px_-10px_rgba(17,24,39,.22)]',
+    'border-2 border-brand -translate-y-0.5 shadow-[0_0_0_3px_rgba(var(--brand-rgb),.26),0_8px_18px_-10px_rgba(17,24,39,.22)]',
   succeeded:
-    'border [border-color:color-mix(in_srgb,var(--good)_55%,transparent)] shadow-[0_0_0_2px_color-mix(in_srgb,var(--good)_20%,transparent)]',
+    'border-2 [border-color:color-mix(in_srgb,var(--good)_55%,transparent)] shadow-[0_0_0_2px_color-mix(in_srgb,var(--good)_20%,transparent)]',
   /* E1: both are *absences*, and both say so by going dashed and quiet rather
      than by taking a colour — a colour would claim something happened here.
      Queued keeps the tile's own ink (it is still going to run, and which step
      it is still matters); skipped drops further and loses the ring entirely,
      because the branch not taken is the single most common thing a person
      misreads on a canvas and it needs to recede, not compete. */
-  queued: 'border border-dashed border-current opacity-[.55]',
-  skipped: 'border border-dashed border-line-2 opacity-[.42]',
+  queued: 'border-2 border-dashed border-current opacity-[.55]',
+  skipped: 'border-2 border-dashed border-line-2 opacity-[.42]',
   /* B1: compose violet, dashed, and lighter than anything real. Violet because
      the Composer is the only thing on this canvas that speaks in it, and a
      proposal is the one thing here that is not yours yet. It used to be
@@ -362,10 +372,10 @@ export const STATE_CLASS: Record<TileState, string> = {
      and translucent so a ghost never reads as a step someone forgot to
      configure. No ring: idle's halo is what makes a real tile sit on the
      canvas, and a ghost is supposed to hover above it. */
-  proposed: 'border-[1.5px] border-dashed border-compose opacity-[.62]',
+  proposed: 'border-2 border-dashed border-compose opacity-[.62]',
   /* No resting shadow: the prototype's tiles sit flat on the canvas and are
      lifted only by the pointer, which is what makes the hover read as an
      affordance rather than as decoration every tile already wears. */
   idle:
-    'border [border-color:color-mix(in_srgb,currentColor_30%,transparent)] hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]',
+    'border-2 [border-color:color-mix(in_srgb,currentColor_30%,transparent)] hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]',
 };

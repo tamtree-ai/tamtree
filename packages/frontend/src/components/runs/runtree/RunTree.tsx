@@ -514,8 +514,19 @@ function TreeRow({
                design's `.sr-name`. On a one-line row the name *is* the row and
                takes the row's own size. */
             subtitles && !wide && 'text-base leading-snug',
-            node.kind === 'run' ? 'font-extrabold text-ink' : 'font-bold text-ink-2',
-            (node.status === 'idle' || node.status === 'skipped') && 'font-semibold text-ink-3',
+            /* **Bold is the selection, not the default.** The design says it in
+               one line — `.sr-name` takes the body weight and
+               `.srow[aria-selected=true] .sr-name{font-weight:700}` — and a
+               tree drawn bold throughout has spent its only emphasis before
+               anything is picked: forty rows all shouting, and the chosen one
+               indistinguishable except by the tint behind it. The run root
+               keeps a step up on its children because it is the group they all
+               hang from, not a peer of theirs. */
+            focused ? 'font-bold text-ink' : node.kind === 'run' ? 'font-semibold text-ink' : 'text-ink',
+            /* A row that did not run recedes — the one exception, and it is
+               about *colour*, not weight: it says "nothing happened here", not
+               "this is less important than the row above it". */
+            (node.status === 'idle' || node.status === 'skipped') && 'text-ink-3',
           )}
         >
           {name}

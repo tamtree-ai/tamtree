@@ -12,10 +12,16 @@
  * invention (the canvas has never printed one), so a reader has nothing to
  * transfer from the editor.
  *
- * It renders as the `Section`'s `footnote` rather than inside the panel — the
- * legend is small print about the picture, and the picture is a fixed-height
- * scroller that should not have a row taken out of it to explain itself.
+ * It renders **inside the panel**, along its bottom edge — the design's
+ * `.legend`, which is a strip with a `border-top` under the map's dotted field
+ * and inside the same box (`.panel > #mapbody + .legend`). It had been the
+ * `Section`'s `footnote`, floating under the frame as page small print, which
+ * read as a sentence about the section rather than as a key to the picture
+ * directly above it. `RunMapFoot` is that strip, and the timing view fills it
+ * with its own sentence so the two views end the same way.
  */
+
+import type { ReactNode } from 'react';
 
 import { RUN_STATUS_ICON } from '../RunStatusBadge';
 import { cn } from '../../../lib/utils';
@@ -35,15 +41,35 @@ const TONE: Record<RunMapCard['state'], { icon: string; className: string }> = {
   idle: { icon: 'idle', className: 'bg-neutral-soft text-ink-3' },
 };
 
+/**
+ * The strip along the bottom of the map panel — the design's `.legend`.
+ *
+ * Shared by both views rather than owned by the legend, because the timing view
+ * has small print of its own (*"Gaps are time nobody spent working"*) and a
+ * panel whose two states end differently — one with a bordered strip, one with
+ * a line of page text below the frame — reads as two components.
+ */
+export function RunMapFoot({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'flex flex-wrap items-center gap-x-3.5 gap-y-1.5 border-t border-line bg-surface px-4.5 py-[9px] text-sm text-ink-3',
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 export interface RunMapLegendProps {
   states: readonly RunMapCard['state'][];
   /** What `cardStateWord` needs to tell *Queued* from *Didn't run* — the same
    *  absence read at two different times. */
   runFinished: boolean;
-  className?: string;
 }
 
-export function RunMapLegend({ states, runFinished, className }: RunMapLegendProps) {
+export function RunMapLegend({ states, runFinished }: RunMapLegendProps) {
   const seen = new Map<string, { icon: string; className: string }>();
   for (const state of states) {
     // Keyed on the **word**, so `idle` and `skipped` on a finished run — which
@@ -53,8 +79,11 @@ export function RunMapLegend({ states, runFinished, className }: RunMapLegendPro
   }
   if (seen.size === 0) return null;
 
+  /* A fragment, not a row of its own: the row is `RunMapFoot`'s, and a second
+     flex container inside it would take the `ml-auto` sentence below with it
+     rather than pushing it to the panel's right edge. */
   return (
-    <span className={cn('flex flex-wrap items-center gap-x-3.5 gap-y-1.5', className)}>
+    <>
       {[...seen.entries()].map(([word, tone]) => {
         const Icon = RUN_STATUS_ICON[tone.icon];
         return (
@@ -69,6 +98,6 @@ export function RunMapLegend({ states, runFinished, className }: RunMapLegendPro
       <span className="ml-auto">
         The number on an arrow is how many items moved to the next step.
       </span>
-    </span>
+    </>
   );
 }

@@ -48,7 +48,7 @@ import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
 import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
 import { loopPasses, stepDurations } from '../components/runs/runmap/run-map';
-import { RunMapLegend } from '../components/runs/runmap/RunMapLegend';
+import { RunMapFoot, RunMapLegend } from '../components/runs/runmap/RunMapLegend';
 import {
   Button,
   ConfirmDialog,
@@ -65,6 +65,7 @@ import {
   Skeleton,
   PageHeader,
   Section,
+  SegmentedTabs,
   StatStrip,
   StatTile,
   Textarea,
@@ -72,6 +73,7 @@ import {
   buttonClass,
   fieldClass,
 } from '../components/ui';
+import type { SegmentedTabOption } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import { useRunTree } from '../editor/rundrawer/useRunTree';
 import { isRunInFlight } from '../editor/use-editor-run';
@@ -136,6 +138,14 @@ const RUN_PAGE_WRAPPER = cn(DETAIL_PAGE_WRAPPER, 'max-w-[1320px] gap-5');
 
 /** Stream frames that mean the step rows have changed underneath us. */
 const STEP_EVENTS = new Set(['step_start', 'step_complete', 'run_complete', 'run_failed']);
+
+/** §4.2's two answers to one question, as the segmented tray draws them. At
+ *  module scope so the array is not a new object on every render — `map` and
+ *  `timing` are as fixed as the two components behind them. */
+const MAP_VIEW_OPTIONS: SegmentedTabOption<'map' | 'timing'>[] = [
+  { value: 'map', label: 'Map' },
+  { value: 'timing', label: 'Timing' },
+];
 
 /** Where a "suggest a fix" on this step should land (P7.7 trace-to-fix):
  *  a crew delegation step targets that member's instructions, any other crew
@@ -1162,76 +1172,86 @@ export function RunDetailPage() {
              taken out of it. Only the states this run actually put on the map —
              a legend of seven entries teaches a reader six things they cannot
              see. */
-          footnote={
-            showingMap ? (
-              <RunMapLegend states={mapStates} runFinished={terminal} />
-            ) : (
-              `Gaps are time nobody spent working. The run took ${formatDuration(runDurationMs(run))} in all.`
-            )
-          }
+          /* No `footnote`: the legend is the design's `.legend`, a strip
+             *inside* the panel's bottom edge, and it is drawn with the picture
+             below — see `RunMapFoot`. */
           actions={
             canMap ? (
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-0.5" role="group" aria-label="View">
-                  {(['map', 'timing'] as const).map((candidate) => (
-                    <button
-                      key={candidate}
-                      type="button"
-                      aria-pressed={mapView === candidate}
-                      onClick={() => setMapView(candidate)}
-                      className={cn(
-                        'rounded-btn px-2 py-0.5 text-xs font-bold',
-                        mapView === candidate
-                          ? 'bg-surface-2 text-ink'
-                          : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
-                      )}
-                    >
-                      {candidate === 'map' ? 'Map' : 'Timing'}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              /* The design's `.viewtabs` — a tinted tray with the showing view
+                 lifted out of it as a white card. It had been two bare buttons
+                 with the chosen one tinted, which is the same pixels the tray
+                 is made of arranged so that nothing says the two are
+                 alternatives. */
+              <SegmentedTabs
+                aria-label="View"
+                value={mapView}
+                onChange={setMapView}
+                options={MAP_VIEW_OPTIONS}
+              />
             ) : undefined
           }
         >
-          {showingMap ? (
-            <RunMap
-              /* The panel the section would have drawn, drawn here instead
-                 (`frame={false}` above) — for one reason: the **interior**. The
-                 design's map is a field of its own inside the frame
-                 (`.map-wrap{background: <dots>, var(--nested)}`), and a picture
-                 on the same white as the page has no edge to speak of no matter
-                 what its border is. `border-line` and `rounded` are the
-                 workspace panel's own, so the two boxes on this page are one
-                 box drawn twice rather than two designs. */
-              /* No height here any more: `RunMap` sizes its own box to the
-                 picture inside it (`mapContentHeight`). `clamp(240px,36vh,420px)`
-                 measured the *window*, so a five-step run in a straight line was
-                 centred in 360px of panel with two thirds of it dotted
-                 background. */
-              className="overflow-hidden rounded border border-line bg-nested"
-              definition={definitionQuery.data as FlowDefinition}
-              graph={tree.graph}
-              passes={loopPasses(tree.root)}
-              /* §4.2: how long each step took, under its tile. Off the tree,
-                 which already rolled a loop's passes and a sub-flow's rows into
-                 one duration per step. */
-              durations={stepDurations(tree.root)}
-              manifestOf={(type) => manifests.get(type)}
-              nameOf={humaniseNodeId}
-              runFinished={terminal}
-              selectedId={tree.focused?.path ?? null}
-              onSelect={selectByNodeId}
-            />
-          ) : (
-            <RunTimeline
-              className="overflow-hidden rounded border border-line bg-surface"
-              steps={steps}
-              label={stepLabel}
-              selectedNodeId={selectedStep?.node_id ?? null}
-              onSelect={selectByNodeId}
-            />
-          )}
+          {/* **One box, with the picture and its key inside it** — the
+              design's `.panel`, which wraps `#mapbody` and `.legend` together.
+              `overflow-hidden` so the map's dotted field stops at the radius
+              rather than squaring off the corners of the frame around it.
+
+              The section draws no frame of its own (`frame={false}`) because
+              of the **interior**: the design's map is a field of its own inside
+              the box (`.map-wrap{background:<dots>,var(--nested)}`), and a
+              picture on the same white as the page has no edge to speak of no
+              matter what its border is. `border-line` and `rounded` are the
+              workspace panel's own, so the two boxes on this page are one box
+              drawn twice rather than two designs. */}
+          <div className="overflow-hidden rounded border border-line bg-surface">
+            {showingMap ? (
+              <RunMap
+                /* No height here: `RunMap` sizes its own box to the picture
+                   inside it (`mapContentHeight`). `clamp(240px,36vh,420px)`
+                   measured the *window*, so a five-step run in a straight line
+                   was centred in 360px of panel with two thirds of it dotted
+                   background. */
+                className="bg-nested"
+                definition={definitionQuery.data as FlowDefinition}
+                graph={tree.graph}
+                passes={loopPasses(tree.root)}
+                /* §4.2: how long each step took, under its tile. Off the tree,
+                   which already rolled a loop's passes and a sub-flow's rows
+                   into one duration per step. */
+                durations={stepDurations(tree.root)}
+                manifestOf={(type) => manifests.get(type)}
+                nameOf={humaniseNodeId}
+                runFinished={terminal}
+                selectedId={tree.focused?.path ?? null}
+                onSelect={selectByNodeId}
+              />
+            ) : (
+              <RunTimeline
+                className="bg-surface"
+                steps={steps}
+                label={stepLabel}
+                /* The axis's right-hand mark — the design's `.tl-axis`, which
+                   labels the span the bars are drawn against. Without it a bar
+                   two thirds of the way along the track is a proportion of
+                   nothing a reader can name. */
+                totalLabel={formatDuration(runDurationMs(run))}
+                selectedNodeId={selectedStep?.node_id ?? null}
+                onSelect={selectByNodeId}
+              />
+            )}
+            {/* The design's `.legend`: a strip on the panel's bottom edge, and
+                the same strip whichever view is showing. */}
+            <RunMapFoot>
+              {showingMap ? (
+                <RunMapLegend states={mapStates} runFinished={terminal} />
+              ) : (
+                <span>
+                  Gaps are time nobody spent working. The run took{' '}
+                  {formatDuration(runDurationMs(run))} in all.
+                </span>
+              )}
+            </RunMapFoot>
+          </div>
         </Section>
       )}
 
@@ -1303,7 +1323,11 @@ export function RunDetailPage() {
              row and the height it changes belongs to the panel, so the state is
              the page's and the panel takes it as a prop. */
           <Button
-            variant="ghost"
+            /* The design's `.btn.sm` — a bordered 28px button, not a ghost.
+               Beside a section heading with nothing else on the row, a
+               borderless label reads as part of the copy; the box is what says
+               it is a control. */
+            variant="secondary"
             size="sm"
             aria-expanded={workspaceExpanded}
             onClick={() => setWorkspaceExpanded((open) => !open)}

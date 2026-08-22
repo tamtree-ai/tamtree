@@ -75,8 +75,24 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
   const tile = card.manifest ? tileFor(card.manifest) : undefined;
   /* The canvas's own precedence, borrowed rather than restated: an outcome
      beats the selection ring, and "hasn't run"/"won't run" lose to it — those
-     are exactly the states you click a step to ask about. */
-  const state = tileState(card.state, selected);
+     are exactly the states you click a step to ask about.
+
+     **With one deliberate exception: a finished step is not tinted green.**
+     The two prototypes disagree here and each is right about its own surface.
+     The canvas draws `.node[data-s=success] .box{border-color:rgba(47,158,139,.55)}`
+     — worth it there, where a *live* run is being watched and the green edge
+     creeping through the flow is the progress bar. This page is a picture of a
+     run that is over, where all-but-one tile is green by definition; the design
+     (`.mn-tile` has trigger/action/ai/loop/gate and no success variant) marks
+     the outcome on the corner badge alone and leaves the tile carrying what
+     kind of step it is. That is the same argument `badgeFor` already makes
+     about washing success rather than filling it: *marked, not shouted* — and
+     it is what makes the one failed tile on a map of forty findable.
+
+     Only `succeeded` folds. `failed`, `waiting` and `running` keep the ring
+     they share with the canvas: those are the states worth interrupting a
+     reader for, and they are never the whole map. */
+  const state = tileState(card.state === 'succeeded' ? 'idle' : card.state, selected);
   /* The canvas's own corner badge (§4.4: the state as a *shape*, so the tile
      survives greyscale and a screenshot in a ticket). Two adjustments, both
      because this is a picture of a run and the canvas's is not: a step the run

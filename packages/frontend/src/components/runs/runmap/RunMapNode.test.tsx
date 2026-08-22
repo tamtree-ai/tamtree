@@ -44,9 +44,34 @@ function mount(data: Overrides = {}) {
 }
 
 describe('RunMapNode', () => {
-  it('says its state in words, not only in colour (§4.4)', () => {
+  /* §4.4 — never colour alone. On a 60px tile the word has nowhere to go, so
+     the three carriers are the tile's colour, the corner badge's **shape**, and
+     the state in the accessible name. That is the canvas's own arrangement, and
+     drawing the canvas's tile is the point of this component (F3). */
+  it('names its state to a reader who cannot see the colour', () => {
     mount({ card: card({ state: 'failed' }) });
-    expect(screen.getByRole('button', { name: /Pay/ })).toHaveTextContent('Failed');
+    expect(screen.getByRole('button', { name: 'Pay — Failed' })).toBeInTheDocument();
+  });
+
+  it('draws the canvas tile, not a card of its own: 60px, and the name below it', () => {
+    mount();
+    const tile = screen.getByRole('button').firstElementChild as HTMLElement;
+    expect(tile.style.width).toBe('60px');
+    expect(tile.style.height).toBe('60px');
+    expect(tile.style.borderRadius).toBe('18px');
+    // The name is a sibling *after* the tile — the canvas's label-below, not a
+    // label beside a glyph.
+    expect(screen.getByRole('button').lastElementChild).toHaveTextContent('Pay');
+  });
+
+  it('prints how long the step took — the number a map of a run can give', () => {
+    mount({ card: card({ durationMs: 1200 }) });
+    expect(screen.getByRole('button')).toHaveTextContent('1.2s');
+  });
+
+  it('says why there is no duration rather than printing nothing', () => {
+    mount({ card: card({ state: 'running' }) });
+    expect(screen.getByRole('button')).toHaveTextContent('running…');
   });
 
   it('is a real button, and says which step the reader is on', () => {
@@ -66,8 +91,10 @@ describe('RunMapNode', () => {
     // have not been taken.
     mount({ card: card({ id: 'decline', name: 'Decline', state: 'skipped' }) });
     const button = screen.getByRole('button');
-    expect(button.className).toContain('opacity-60');
-    expect(button).toHaveTextContent('Skipped');
+    // The canvas's own dim for the branch not taken, borrowed rather than
+    // restated — `STATE_CLASS.skipped`.
+    expect((button.firstElementChild as HTMLElement).className).toContain('opacity-[.42]');
+    expect(button).toHaveAccessibleName('Decline — Skipped');
   });
 
   it('says how many passes a loop ran, which the tree needs opening to show', () => {
@@ -82,6 +109,8 @@ describe('RunMapNode', () => {
 
   it('reads an unreached step differently once the run is over', () => {
     mount({ card: card({ state: 'idle' }), runFinished: false });
-    expect(screen.getByRole('button')).toHaveTextContent('Queued');
+    expect(screen.getByRole('button')).toHaveAccessibleName('Pay — Queued');
+    mount({ card: card({ state: 'idle' }), runFinished: true });
+    expect(screen.getAllByRole('button').at(-1)).toHaveAccessibleName('Pay — Didn’t run');
   });
 });

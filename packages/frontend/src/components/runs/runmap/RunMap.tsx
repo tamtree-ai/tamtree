@@ -40,7 +40,7 @@ const NODE_TYPES = { runMapCard: RunMapNode };
 /**
  * Below this the map is a keyhole, and the timeline is the view that fits.
  *
- * A branching run needs two columns of 168px cards side by side with a
+ * A branching run needs two `NODE_SLOT_W` columns side by side with a
  * connector label between them — call it 700px of workspace, which after the
  * shell's 232px rail and the page's 64px frame is about 1000px of window. 900
  * is the same threshold read a little generously, because `fitView` will shrink
@@ -115,7 +115,7 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
     /* The fields, not `input`: it is a rest-spread of props and so a new object
        every render, which would make this memo do nothing at all. Each field
        here is one `runMapCards` reads. */
-    [input.definition, input.graph, input.passes, input.manifestOf, input.nameOf, runFinished, selectedId, onSelect],
+    [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf, runFinished, selectedId, onSelect],
   );
 
   const edges = useMemo<Edge[]>(

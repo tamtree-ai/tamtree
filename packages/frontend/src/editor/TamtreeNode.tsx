@@ -80,7 +80,7 @@ import {
 } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
 import { Pencil, Pin, StickyNote, TriangleAlert } from 'lucide-react';
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import { listFlows } from '../lib/flows';
@@ -96,141 +96,19 @@ import { NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
 import { tileFromStatus, type TileRunState } from './run-graph';
 import { splitTags, tileTags } from './tile-tags';
-import { LABEL_COLLAPSE_ZOOM, TILE_RADIUS, TILE_SIZE, tileFor, tileWash } from './tiles';
+import {
+  LABEL_COLLAPSE_ZOOM,
+  STATE_CLASS,
+  TILE_ICON_SIZE,
+  TILE_RADIUS,
+  TILE_SIZE,
+  tileFor,
+  tileState,
+  tileWash,
+} from './tiles';
+import { badgeFor } from './tile-status-badge';
 import { TONE_DOT, healthBadge } from './trigger-health';
 import type { PortSpec } from './types';
-
-/** The icon:tile ratio. W2.5: 26 on 60 (was 44 on 72) — the mock's own value.
- *  The ratio drops from 61% to 43%, which is what gives the mock's tile its
- *  airy, less-cramped feel next to the old icon-filled square. */
-const ICON_SIZE = 26;
-
-type TileState =
-  | 'running'
-  /** D4: an approval gate is parked here. Warn-toned and still, not running:
-   *  a spinner on a step that has stopped and is waiting for a person is the
-   *  one claim a run surface must not make. */
-  | 'waiting'
-  | 'errored'
-  | 'selected'
-  | 'succeeded'
-  /** E1: the run is coming here but hasn't arrived. */
-  | 'queued'
-  /** E1: a branch decision means it never will. */
-  | 'skipped'
-  /** B1: a step the composer proposes adding. Not a run state and not in the
-   *  precedence list below — a ghost has no run to report and cannot be
-   *  selected, so it is the whole of what this tile is. */
-  | 'proposed'
-  | 'idle';
-
-/** The single active state, in precedence order (see the header). `hover` is
- *  left to CSS — it is the one state that doesn't need to beat anything.
- *  Lint is not in this list: it never owns the border.
- *
- *  E1 adds `queued` and `skipped` *below* selection, where the outcome states
- *  sit above it: an outcome is a fact worth interrupting a selection to show,
- *  whereas "hasn't run" and "won't run" are exactly the states you select a
- *  tile to ask about, so the selection ring has to survive them. */
-function tileState(
-  runState: TileRunState,
-  selected: boolean,
-  proposed: TamtreeNodeData['proposed'],
-): TileState {
-  /* B1: a ghost is drawn from the proposal, not from the document — there is
-     no run row behind it and React Flow never lets it be selected, so nothing
-     below can apply. The *other* proposal marks (`edited`, `removed`,
-     `applied`) are deliberately **not** here: they sit on a tile that has a
-     real run state and a real selection, and swallowing either would mean
-     clicking a change row lit a tile that then refused to show it was
-     selected. They are an outline and a tag over whatever this says. */
-  if (proposed === 'added') return 'proposed';
-  if (runState === 'running') return 'running';
-  /* Above selection, with the other outcomes: "this is why the run stopped"
-     is a fact worth interrupting a selection to show. */
-  if (runState === 'waiting') return 'waiting';
-  if (runState === 'failed') return 'errored';
-  if (selected) return 'selected';
-  if (runState === 'succeeded') return 'succeeded';
-  if (runState === 'queued') return 'queued';
-  if (runState === 'skipped') return 'skipped';
-  return 'idle';
-}
-
-/** Border and shadow per state. **Every state is a 1px hairline** — the
- *  prototype's own geometry (`.box` in `tamtreecanvas.html`: `border:1px solid
- *  rgba(96,44,186,.3)` at rest, nothing heavier in any state). This replaced
- *  the earlier vocabulary — 2px full-ink idle borders, 3px outcome borders and
- *  a 4px halo on every tile — after review against the prototype: at 60px the
- *  tile is small enough that a 2px edge at full saturation is a third of the
- *  glyph's own stroke weight, so the border competed with the drawing instead
- *  of framing it, and rings on every tile turned a run into a wall of haloes.
- *  Widths never move the box regardless: `box-sizing: border-box` keeps the
- *  60×60 constant, so the only thing at stake here is weight.
- *
- *  Two rules carry the whole set:
- *
- *  - **Colour, not thickness, tells the states apart.** Idle is the tile's own
- *    ink at 30% (`currentColor`, resolving against the `color: tile.ink` set
- *    below — a static Tailwind class rather than a per-render inline string);
- *    outcomes take `--good`/`--danger`/`--running` at the prototype's alphas.
- *  - **Only a state that is *about* this instant rings.** Done gets a 2px
- *    ring at 20%, errored a 3px one (`--danger-ring`), selected a 3px brand
- *    one plus the lift; idle, queued and skipped carry no ring at all, which
- *    is what lets the three that do read as emphasis.
- *
- *  Ring colours are `color-mix(… %, transparent)` off the saturated source
- *  token — **not** the `-soft` tokens, which are pre-mixed near-white pastels
- *  (`--good-soft` renders barely distinguishable from `--canvas-bg`) meant for
- *  opaque fills like the failure-text badge below. Mixing against a saturated
- *  source is what keeps a low-alpha ring visible on the near-white canvas; do
- *  not swap back to a `-soft` token here. */
-/*  D2 (answered 2026-08-17), and the reason this map changed: brand orange
- *  used to mean *running* and *selected* at once, so the one moment you most
- *  need to tell them apart — clicking the step that is running — was the one
- *  moment the tile could not. Running now takes `--running` (the same blue
- *  `RunChip` already uses for it, so the two surfaces agree), and selection
- *  keeps brand. Brand is the app's action colour and selection is the closest
- *  thing on a canvas to an action; a status has no business borrowing it. */
-const STATE_CLASS: Record<TileState, string> = {
-  /* The halo (`tamtree-tile-running`) is applied at the call site, not here —
-     it is conditional on the stream still being live (A7). */
-  running: 'border border-running',
-  /* Solid, not dashed, and no halo: something *is* here, it is simply not
-     moving. The ring is warn's, at succeeded's weight, so a parked gate reads
-     as a state of its own beside a finished step rather than as a variant of
-     running. */
-  waiting:
-    'border border-warn shadow-[0_0_0_3px_color-mix(in_srgb,var(--warn)_22%,transparent)]',
-  errored: 'border border-danger shadow-[0_0_0_3px_var(--danger-ring)]',
-  selected:
-    'border border-brand -translate-y-0.5 shadow-[0_0_0_3px_rgba(var(--brand-rgb),.26),0_8px_18px_-10px_rgba(17,24,39,.22)]',
-  succeeded:
-    'border [border-color:color-mix(in_srgb,var(--good)_55%,transparent)] shadow-[0_0_0_2px_color-mix(in_srgb,var(--good)_20%,transparent)]',
-  /* E1: both are *absences*, and both say so by going dashed and quiet rather
-     than by taking a colour — a colour would claim something happened here.
-     Queued keeps the tile's own ink (it is still going to run, and which step
-     it is still matters); skipped drops further and loses the ring entirely,
-     because the branch not taken is the single most common thing a person
-     misreads on a canvas and it needs to recede, not compete. */
-  queued: 'border border-dashed border-current opacity-[.55]',
-  skipped: 'border border-dashed border-line-2 opacity-[.42]',
-  /* B1: compose violet, dashed, and lighter than anything real. Violet because
-     the Composer is the only thing on this canvas that speaks in it, and a
-     proposal is the one thing here that is not yours yet. It used to be
-     `brand` — the hue the selection and the running step already own — which
-     left a ghost distinguishable from your own state by dash pattern alone.
-     Dashed for the same reason E1's absences are (this step is not there yet)
-     and translucent so a ghost never reads as a step someone forgot to
-     configure. No ring: idle's halo is what makes a real tile sit on the
-     canvas, and a ghost is supposed to hover above it. */
-  proposed: 'border-[1.5px] border-dashed border-compose opacity-[.62]',
-  /* No resting shadow: the prototype's tiles sit flat on the canvas and are
-     lifted only by the pointer, which is what makes the hover read as an
-     affordance rather than as decoration every tile already wears. */
-  idle:
-    'border [border-color:color-mix(in_srgb,currentColor_30%,transparent)] hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]',
-};
 
 /** B1's *additive* marks, for the three states that sit on a tile that is
  *  really there. An `outline` rather than a border: the border is spoken for by
@@ -444,99 +322,6 @@ function Badge({
       )}
     </span>
   );
-}
-
-/**
- * The run-status corner badge.
- *
- * History worth keeping, because this has now moved twice. It began as a 19px
- * icon-in-circle; W2.5 shrank it to a 13px colour-only dot, on the grounds that
- * the *lucide* icon inside it did not survive the tile shrinking from 72px to
- * 60px. E1 restores a glyph, because colour alone is the whole problem: a
- * running tile, a succeeded tile and a failed tile were told apart by hue and
- * nothing else, which fails anyone who cannot separate those hues and fails
- * everyone at the zoom where a tile is 30px and its border is one pixel.
- *
- * What makes it work this time is that the glyph is *text* — `✓` at `text-xs`,
- * extrabold, white on a filled disc — not a stroked icon at that size, which is
- * what actually stopped reading. The prototype draws the same badge at the same
- * proportion (21px on its ~68px tile; 19 on 60 here), so this is a return to a
- * size that has been looked at, not a revert. Its 11px type becomes `text-xs`:
- * D7's scale is six steps and only six, and `page-conformance` enforces it.
- *
- * `role="status"` and the label are unchanged: `Running` / `Done` /
- * `Failed` / `Skipped` still announce, and now the glyph says the same thing
- * to the eye.
- */
-function StatusBadge({
-  color,
-  label,
-  glyph,
-  pulse = false,
-}: {
-  color: string;
-  label: string;
-  glyph?: ReactNode;
-  pulse?: boolean;
-}) {
-  /* No glyph — `idle`'s "Ready" — stays the quiet 13px dot it has been. There
-     is no outcome to spell out, and a badge that shouts "nothing has happened"
-     on every tile of an unrun flow is the loudest thing on the canvas. */
-  const bare = glyph === undefined;
-  return (
-    <span
-      role="status"
-      aria-label={label}
-      title={label}
-      className={cn(
-        'absolute z-[2] grid place-items-center rounded-full border-page',
-        bare
-          ? '-right-[4px] -top-[4px] h-[13px] w-[13px] border-[2.5px]'
-          : '-right-[6px] -top-[6px] h-[19px] w-[19px] border-2 text-xs font-extrabold leading-none text-white',
-        pulse && 'tamtree-status-pulse',
-      )}
-      style={{ background: color, boxShadow: `0 0 0 2px color-mix(in srgb, ${color} 22%, transparent)` }}
-    >
-      {glyph}
-    </span>
-  );
-}
-
-/** The badge's spinner. Two turning arcs would be a lucide icon at 9px; this is
- *  a bordered circle with one contrasting edge, which is legible at any size
- *  because it is a shape rather than a drawing. */
-function BadgeSpinner() {
-  return (
-    <span
-      aria-hidden
-      className="tamtree-badge-spin block h-[9px] w-[9px] rounded-full border-2 border-white/45 border-t-white"
-    />
-  );
-}
-
-/** The corner badge for a tile's run state, or nothing. `queued` deliberately
- *  has none — see the call site. */
-function badgeFor(runState: TileRunState): ReactNode {
-  switch (runState) {
-    case 'running':
-      return <StatusBadge color="var(--running)" label="Running" glyph={<BadgeSpinner />} pulse />;
-    /* No spinner and no pulse — the two things that say "working". A pause
-       glyph, because that is what a gate does to a run. */
-    case 'waiting':
-      return <StatusBadge color="var(--warn)" label="Waiting for you" glyph="⏸" />;
-    case 'succeeded':
-      return <StatusBadge color="var(--good)" label="Done" glyph="✓" />;
-    case 'failed':
-      return <StatusBadge color="var(--danger)" label="Failed" glyph="!" />;
-    /* An en dash, not a hyphen: at this size a hyphen is three pixels and reads
-       as a speck of dirt on the badge. */
-    case 'skipped':
-      return <StatusBadge color="var(--ink-3)" label="Skipped — the run went another way" glyph="–" />;
-    case 'idle':
-      return <StatusBadge color="var(--line-2)" label="Ready" />;
-    default:
-      return null;
-  }
 }
 
 /** W2: the same 1s-resolution clock `RunChip` ticks the header with, scoped
@@ -893,7 +678,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           color: tile.ink,
         }}
       >
-        <NodeIcon type={instance.type} manifest={manifest} size={ICON_SIZE} />
+        <NodeIcon type={instance.type} manifest={manifest} size={TILE_ICON_SIZE} />
 
         {/* -- badges: one per corner, ever (see header) -------------------- */}
         {pinned && (

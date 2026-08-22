@@ -41,6 +41,11 @@ export interface RunMapCard {
   /** How many passes a loop step ran, for §4.2's `3 passes` chip. Absent for
    *  every other kind of step, and for a loop that never started. */
   passes?: number;
+  /** How long this step took. The one number a picture of an *execution* can
+   *  give that a picture of a workflow cannot — and, like `passes`, read off
+   *  the tree rather than counted again here. `undefined` for a step that
+   *  never ran, and for a run old enough not to have recorded one. */
+  durationMs?: number;
   position: { x: number; y: number };
 }
 
@@ -91,6 +96,10 @@ export interface RunMapInput {
   /** How many passes each loop step ran, keyed by node id — the tree already
    *  counted them, so the map does not count them again. */
   passes?: ReadonlyMap<string, number>;
+  /** How long each top-level step took, keyed by node id. Same seam and same
+   *  reason as `passes`: the tree rolled a loop's passes and a sub-flow's rows
+   *  into one duration per step, and a second sum here is a second answer. */
+  durations?: ReadonlyMap<string, number>;
   manifestOf?: (type: string) => NodeManifest | undefined;
   nameOf: (nodeId: string) => string;
 }
@@ -109,17 +118,25 @@ function linkId(connection: Connection): string {
  * The one adjustment made to the author's arrangement, and the reason it is not
  * a layout after all.
  *
- * The canvas node is a **60px tile**; this card is 168px, because a map is read
- * by someone who did not draw the workflow and needs the name, not the glyph.
- * At the canvas's own 200px pitch that leaves 32px between cards, and the
- * connector's `1 item` is wider than that — so the label lands on top of the
- * cards it sits between. The browser showed exactly that.
+ * A step occupies `NODE_SLOT_W` — 170px, the width of the **name** under the
+ * tile rather than of the 60px tile itself, which is the canvas's own number
+ * and the whole reason it is bigger than `TILE_SIZE`. At the canvas's own 200px
+ * pitch that leaves 30px between steps, and the connector's `1 item` is wider
+ * than that, so the label lands on top of the steps it sits between. The
+ * browser showed exactly that.
+ *
+ * The canvas has no such problem because it draws no connector labels. This is
+ * a picture of a run, and the label is the one thing on it that is genuinely
+ * the map's own.
  *
  * Scaling the whole picture would change nothing: `fitView` zooms to fit, so a
- * uniform scale is undone the moment it is applied. Only the **ratio** of card
- * width to spacing matters, and only the horizontal axis changed size — the
- * card is wider than the tile and no taller. So x alone is stretched, by the
- * factor that restores the canvas's own gap: 168 + 140 ≈ 1.5 × 200.
+ * uniform scale is undone the moment it is applied. Only the **ratio** of slot
+ * width to spacing matters, and only the horizontal axis is under pressure. So
+ * x alone is stretched, by the factor that restores a readable gap:
+ * 170 + 130 = 1.5 × 200.
+ *
+ * (It was written for a 168px card, before the map adopted the canvas's tile —
+ * within 2px of `NODE_SLOT_W`, which is why the number did not have to move.)
  *
  * Order, alignment and column structure all survive an affine scale, so this is
  * still the arrangement the author made. What it is not is a layout algorithm
@@ -135,6 +152,7 @@ export function runMapCards(input: RunMapInput): RunMapCard[] {
     manifest: input.manifestOf?.(node.type),
     state: input.graph.nodes[node.id] ?? 'idle',
     passes: input.passes?.get(node.id),
+    durationMs: input.durations?.get(node.id),
     position: { x: node.position[0] * MAP_X_SCALE, y: node.position[1] },
   }));
 }
@@ -194,6 +212,28 @@ export function loopPasses(root: { children?: readonly { kind: string; path: str
   const out = new Map<string, number>();
   for (const child of root?.children ?? []) {
     if (child.kind === 'loop') out.set(child.path, (child.children ?? []).length);
+  }
+  return out;
+}
+
+/**
+ * How long each top-level step took, from the same tree.
+ *
+ * Off the model for the same reason as `loopPasses`: the tree is what decided
+ * that a loop's forty passes are one step and that a sub-flow's twelve rows are
+ * one step, and it rolled their durations up accordingly (`finalize`). Summing
+ * `run_steps` again here would give a different number for exactly the rows a
+ * reader is most likely to be looking at.
+ *
+ * Top level only — a step inside a sub-flow has no tile on this map to print a
+ * duration under.
+ */
+export function stepDurations(
+  root: { children?: readonly { path: string; durationMs?: number }[] } | null,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const child of root?.children ?? []) {
+    if (child.durationMs !== undefined) out.set(child.path, child.durationMs);
   }
   return out;
 }

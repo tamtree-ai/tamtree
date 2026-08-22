@@ -33,7 +33,8 @@ import { RunSwitcher } from '../components/runs/RunSwitcher';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
 import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
-import { loopPasses } from '../components/runs/runmap/run-map';
+import { loopPasses, stepDurations } from '../components/runs/runmap/run-map';
+import { RunMapLegend } from '../components/runs/runmap/RunMapLegend';
 import {
   Button,
   ConfirmDialog,
@@ -84,7 +85,7 @@ import {
   type RunOutput,
   type StepOut,
 } from '../lib/flows';
-import { formatTimestamp, runDurationMs } from '../lib/format';
+import { formatDuration, formatTimestamp, runDurationMs } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
 /* B3: `runUsage` and its `TERMINAL_RUN` moved to `components/runs/`, so the
@@ -775,6 +776,11 @@ export function RunDetailPage() {
      timeline, and the heading has to say the timeline. The browser found this
      one — "Where the run went" over a list of bars. */
   const showingMap = canMap && mapView === 'map';
+  /* What the legend has to explain: the state of every tile actually on the
+     map, which is the executed version's nodes seen through the run graph. */
+  const mapStates = (definitionQuery.data?.nodes ?? []).map(
+    (node) => tree.graph.nodes[node.id] ?? 'idle',
+  );
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
   // T3.2: null unless the run row carries a classified failure — a cancel's
   // reason lives in the same column and is not a fault to assign blame for.
@@ -1142,6 +1148,17 @@ export function RunDetailPage() {
         <Section
           className="mt-6"
           title={showingMap ? 'Where the run went' : 'Where the time went'}
+          /* §4.2's legend, as small print under the picture rather than as a row
+             taken out of it. Only the states this run actually put on the map —
+             a legend of seven entries teaches a reader six things they cannot
+             see. */
+          footnote={
+            showingMap ? (
+              <RunMapLegend states={mapStates} runFinished={terminal} />
+            ) : (
+              `Each bar is one step, drawn to scale against the ${formatDuration(runDurationMs(run))} the run took. Gaps are time nobody spent working.`
+            )
+          }
           actions={
             canMap ? (
               /* `Section` draws `actions` *instead of* `description`, so the
@@ -1181,6 +1198,10 @@ export function RunDetailPage() {
               definition={definitionQuery.data as FlowDefinition}
               graph={tree.graph}
               passes={loopPasses(tree.root)}
+              /* §4.2: how long each step took, under its tile. Off the tree,
+                 which already rolled a loop's passes and a sub-flow's rows into
+                 one duration per step. */
+              durations={stepDurations(tree.root)}
               manifestOf={(type) => manifests.get(type)}
               nameOf={humaniseNodeId}
               runFinished={terminal}

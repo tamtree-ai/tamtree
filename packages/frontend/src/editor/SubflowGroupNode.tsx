@@ -92,7 +92,15 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
           product says which kind of step it belongs to, and the frame is the
           only one that was not saying it. */}
       <div
-        className={`${SUBFLOW_HEADER_CLASS} flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line px-3`}
+        className={[
+          SUBFLOW_HEADER_CLASS,
+          'flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line px-3',
+          'transition-opacity duration-moderate ease-standard',
+          /* On the way out the frame is shrinking to a tile, and a header full
+             of text squeezed into 60px reads as a rendering fault rather than
+             as a close. It goes first; the box follows. */
+          subflow.closing ? 'opacity-0' : 'opacity-100',
+        ].join(' ')}
         style={{ background: tile.soft }}
       >
         {/* Read-only. This name is the **child flow's**, not a step's — renaming

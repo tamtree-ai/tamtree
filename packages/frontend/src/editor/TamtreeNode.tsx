@@ -590,7 +590,25 @@ function TileName({
   );
 }
 
-export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodeProps<CanvasNode>) {
+/* `id` is React Flow's, and it is deliberately not `data.instance.id`.
+
+   For a step in the parent's own graph the two are the same string. For a step
+   *projected into a frame* they are not: the node is `sub:{step}:{child}` while
+   `data.instance` is the child's own record, carrying its bare id. Every canvas
+   action is addressed in the *canvas's* namespace — `openNodePanel` parses the
+   prefix to know which document a step belongs to, and `addAfterStep` the same —
+   so a tile handing over `instance.id` names a node the canvas cannot find.
+
+   That was a real defect twice over: the pencil on a step inside a frame looked
+   dead (the panel reopened on whatever was selected before, which is often
+   nothing), and `+` inside a frame took the parent branch and did nothing. The
+   bare id is still the right thing for the *label* — it is what expressions
+   reference — so `label` keeps it and only the actions changed. */
+export const TamtreeNode = memo(function TamtreeNode({
+  data,
+  id: nodeId,
+  selected,
+}: NodeProps<CanvasNode>) {
   const {
     instance,
     manifest,
@@ -857,11 +875,11 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           title={`Edit ${label}`}
           onClick={(event) => {
             event.stopPropagation();
-            onEditNode(instance.id);
+            onEditNode(nodeId);
           }}
           // F3: a tap never became a click inside the canvas — React Flow
           // preventDefaults the touch sequence to own panning.
-          {...canvasTapProps(() => onEditNode(instance.id))}
+          {...canvasTapProps(() => onEditNode(nodeId))}
           style={{
             left: pinned ? 16 : -10,
             top: -10,
@@ -1028,9 +1046,9 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           title={`Add a step after ${label}`}
           onClick={(event) => {
             event.stopPropagation();
-            onAddAfter(instance.id);
+            onAddAfter(nodeId);
           }}
-          {...canvasTapProps(() => onAddAfter(instance.id))}
+          {...canvasTapProps(() => onAddAfter(nodeId))}
           style={{
             left: TILE_SIZE + 10,
             top: TILE_SIZE / 2 - 14,

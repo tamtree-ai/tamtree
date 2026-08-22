@@ -26,6 +26,12 @@ export interface SubflowGroupData extends TamtreeNodeData {
      *  ahead of its published version — this is the browser being ahead of the
      *  server, and only Save clears it. */
     readonly dirty: boolean;
+    /** The frame is shutting: its box is already animating down to a tile's
+     *  size and its contents should get out of the way, but it has not been
+     *  swapped back into a tile yet. Collapsing used to do all of that in one
+     *  frame, which is why it landed so much harder than expanding — an unmount
+     *  is the one thing no transition can carry. */
+    readonly closing: boolean;
     readonly onCollapse: () => void;
   };
 }

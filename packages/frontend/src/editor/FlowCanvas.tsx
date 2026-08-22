@@ -215,7 +215,6 @@ import {
   FLOAT_TOP_CLASS,
   INSPECTOR_DRAWER_CLASS,
   INSPECTOR_WIDTH_CLASS,
-  canvasFitWidthPx,
   clampInspectorWidth,
   editorGridColumns,
   hasRightDock,
@@ -272,6 +271,11 @@ const DOUBLE_CLICK_GRACE_MS = 280;
  *  `moderate` token the transition itself runs on, so the class outlives the
  *  motion rather than cutting it off at the last frame. */
 const REFLOW_SETTLE_MS = 420;
+
+/** How long a frame stays mounted while it shrinks. A shade under the settle
+ *  window, so the swap to a tile lands while the transition is still in force
+ *  rather than a frame after it has been switched off. */
+const COLLAPSE_HOLD_MS = 340;
 
 const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode, subflowGroup: SubflowGroupNode };
 
@@ -586,7 +590,14 @@ export interface EditorSidePanelProps {
   /** Design spec §A3: told when the Code field's insert picker (in the panel
    *  or in the ⌘E workspace) docks or undocks, so the canvas can reserve the
    *  width the dock costs when framing a selected step
-   *  (`canvasFitWidthPx`/`insertPickerDockInsetPx`, `inspector-layout.ts`). */
+   *  (`canvasFitWidthPx`/`insertPickerDockInsetPx`, `inspector-layout.ts`).
+   *
+   *  **Nothing on the canvas reads this today.** Its only consumer was the
+   *  panel-open framing, which used to fit a step into the column left beside
+   *  the drawer and now makes the Focus control's own `fitView` call instead —
+   *  a full-canvas fit, which has no column to keep clear of. The prop stays
+   *  because the panel still reports it truthfully and the next thing that
+   *  needs to know will not have to re-derive it. */
   onInsertDockOpenChange?: (open: boolean) => void;
 }
 
@@ -1977,19 +1988,6 @@ function FlowCanvasInner({
    *  a drag is not a reason to re-frame the canvas, and the fit only ever asks
    *  on a selection change. */
   const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
-  const inspectorWidthRef = useRef(inspectorWidth);
-  inspectorWidthRef.current = inspectorWidth;
-  /** Design spec §A3: the insert picker's `dock` frame is open (Code step
-   *  panel or ⌘E workspace) — a ref alongside the state for the same reason
-   *  `inspectorWidthRef` exists above: the framing effect below reads it at
-   *  the *moment* of a selection change, not on every render the dock's own
-   *  open/close causes. A dock opening or closing does not itself reframe the
-   *  canvas (unlike a drag, this is deliberate scope: re-fitting on every
-   *  toggle would pan the canvas out from under someone mid-read of the
-   *  fields they just opened the dock to see). */
-  const [insertDockOpen, setInsertDockOpen] = useState(false);
-  const insertDockOpenRef = useRef(insertDockOpen);
-  insertDockOpenRef.current = insertDockOpen;
   const lastMove = useRef<{ id: string | null; open: boolean }>({ id: null, open: false });
   /** Where the canvas was before the panel took it over, or null while no panel
    *  visit is in progress. */
@@ -1997,9 +1995,7 @@ function FlowCanvasInner({
   useEffect(() => {
     const previous = lastMove.current;
     if (previous.id === selectedId && previous.open === panelOpen) return;
-    const el = wrapper.current;
-    const grid = editorGrid.current;
-    if (!el || !grid) return;
+    if (!wrapper.current) return; // the canvas is not on screen yet
     /* From React Flow's **store**, not from `nodes`. Three things follow, and
        all three were bugs:
 
@@ -2027,31 +2023,21 @@ function FlowCanvasInner({
          second capture would make "back" mean the last step you looked at
          rather than the workflow you left. */
       beforePanel.current ??= getViewport();
-      /* The canvas column once the drawer has settled: its left edge does not
-         move, and its right edge lands where the panel begins — one
-         `insertPickerDockInsetPx` short of that when the insert-data dock is
-         also open, so the step being framed does not land half under it.
-         `canvasFitWidthPx` owns this arithmetic (`inspector-layout.ts`) so it
-         is a pure function with its own test rather than inlined here. */
-      const box = el.getBoundingClientRect();
-      const width = canvasFitWidthPx(
-        grid.getBoundingClientRect().right,
-        box.left,
-        window.innerWidth,
-        inspectorWidthRef.current,
-        insertDockOpenRef.current,
-      );
-      void setViewport(
-        getViewportForBounds(
-          bounds,
-          width,
-          box.height,
-          minZoom,
-          FOCUS_VIEW_OPTIONS.maxZoom,
-          FOCUS_VIEW_OPTIONS.padding,
-        ),
-        DRAWER_PAN,
-      );
+      /* **The Focus control's own call, not an imitation of it.**
+
+         This used to frame the step into the canvas *column* that is left once
+         the drawer has taken its width — `canvasFitWidthPx` and
+         `getViewportForBounds` — while Focus framed it into the whole canvas
+         with `fitView`. Both are defensible and they are not the same place, so
+         opening a step's panel and pressing Focus on that same step put the
+         viewport in two different spots. Asked for directly: the two should
+         match, and matching them means one of the two calls has to go.
+
+         Focus is the one that stays, because it is the one a reader can invoke
+         deliberately and compare against. The panel floats over the canvas
+         rather than pushing it, so a step centred in the full canvas is still
+         visible beside it. */
+      void fitView({ nodes: [{ id: node.id }], ...FOCUS_VIEW_OPTIONS });
       return;
     }
 
@@ -2061,7 +2047,7 @@ function FlowCanvasInner({
     const restore = beforePanel.current;
     beforePanel.current = null;
     if (restore) void setViewport(restore, DRAWER_PAN);
-  }, [selectedId, panelOpen, nodes, minZoom, getNode, getViewport, setViewport]);
+  }, [selectedId, panelOpen, nodes, fitView, getNode, getViewport, setViewport]);
 
   /* T3.2: arriving from a failed run's banner, land on the step that failed.
      The ref makes it a once-per-id move rather than a standing instruction —
@@ -3798,6 +3784,11 @@ function FlowCanvasInner({
   useEffect(() => {
     writeExpandedSteps(flowId, expandedSteps);
   }, [flowId, expandedSteps]);
+  /* Read by `toggleExpanded`, which must not take `expandedSteps` as a
+     dependency: it is handed to every tile through `canvasActions`, and
+     re-creating it on each expand would re-render the whole canvas mid-motion. */
+  const expandedStepsRef = useRef(expandedSteps);
+  expandedStepsRef.current = expandedSteps;
 
   /* The step whose frame we still owe a `fitView`. A frame is often much wider
      than the tile it replaces, so without this its header — the collapse and
@@ -3848,23 +3839,73 @@ function FlowCanvasInner({
     }, REFLOW_SETTLE_MS);
   }, []);
 
-  const toggleExpanded = useCallback((stepId: string) => {
-    settleReflow();
-    setExpandedSteps((current) => {
-      const next = new Set(current);
-      if (next.delete(stepId)) {
-        pendingFit.current = null;
-        /* Collapsing forgets the origin, so re-expanding frames the child
-           against where it sits *now*. Without this a child laid out somewhere
-           new would keep framing loosely against a position it left. */
-        frameOrigins.current.delete(stepId);
-      } else {
-        next.add(stepId);
-        pendingFit.current = stepId;
+  /* Frames that are shutting but not yet shut.
+     Expanding and collapsing were not the same movement, and collapsing was the
+     harsher one for a reason no amount of easing would fix: the step left
+     `expandedSteps` in a single frame, so React Flow re-typed it to a tile,
+     dropped its explicit width and height, and unmounted every projected child
+     at once. **An unmount cannot be transitioned.** Only the neighbours sliding
+     back was animated, which is exactly the half that made it read as a snap.
+     So a collapse now shrinks first and unmounts after: for the length of the
+     motion the frame is still a frame, sized down to a tile, with its contents
+     fading; the swap happens at the end, between two boxes of the same size. */
+  const [collapsing, setCollapsing] = useState<ReadonlySet<string>>(EMPTY_IDS);
+  const closeTimers = useRef(new Map<string, number>());
+  useEffect(
+    () => () => {
+      for (const timer of closeTimers.current.values()) clearTimeout(timer);
+      closeTimers.current.clear();
+    },
+    [],
+  );
+
+  const toggleExpanded = useCallback(
+    (stepId: string) => {
+      settleReflow();
+      const pending = closeTimers.current.get(stepId);
+      if (pending !== undefined) {
+        // Re-expanded mid-collapse: call the shutter off and stay open.
+        clearTimeout(pending);
+        closeTimers.current.delete(stepId);
+        setCollapsing((current) => {
+          const next = new Set(current);
+          next.delete(stepId);
+          return next;
+        });
+        return;
       }
-      return next;
-    });
-  }, [settleReflow]);
+
+      if (!expandedStepsRef.current.has(stepId)) {
+        pendingFit.current = stepId;
+        setExpandedSteps((current) => new Set(current).add(stepId));
+        return;
+      }
+
+      pendingFit.current = null;
+      setCollapsing((current) => new Set(current).add(stepId));
+      closeTimers.current.set(
+        stepId,
+        window.setTimeout(() => {
+          closeTimers.current.delete(stepId);
+          setCollapsing((current) => {
+            const next = new Set(current);
+            next.delete(stepId);
+            return next;
+          });
+          setExpandedSteps((current) => {
+            const next = new Set(current);
+            next.delete(stepId);
+            return next;
+          });
+          /* Collapsing forgets the origin, so re-expanding frames the child
+             against where it sits *now*. Without this a child laid out somewhere
+             new would keep framing loosely against a position it left. */
+          frameOrigins.current.delete(stepId);
+        }, COLLAPSE_HOLD_MS),
+      );
+    },
+    [settleReflow],
+  );
 
   /* The flows already open above this one, so a child that reaches back to any
      of them is refused rather than recursing. The flow being expanded counts:
@@ -4102,7 +4143,14 @@ function FlowCanvasInner({
     const extents = new Map<string, { width: number; height: number }>();
     for (const [stepId, frame] of subflowGraph.frames) {
       if (frame.kind !== 'expanded') continue;
-      extents.set(stepId, { width: frame.width, height: frame.height });
+      /* A frame that is shutting is already reported at a tile's size, so the
+         neighbours start travelling back on the same tick its box starts
+         shrinking. Waiting for the unmount is what made the two halves of a
+         collapse happen at different times. */
+      extents.set(
+        stepId,
+        collapsing.has(stepId) ? { width: TILE_SIZE, height: TILE_SIZE } : frame,
+      );
       if (!members.has(stepId)) members.set(stepId, frameMembership(stepId, nodes));
     }
     const offsets = computeReflowOffsets(extents, members);
@@ -4110,7 +4158,7 @@ function FlowCanvasInner({
        it — see the ref's own comment. */
     reflowOffsets.current = offsets;
     return offsets;
-  }, [subflowGraph, nodes]);
+  }, [subflowGraph, nodes, collapsing]);
 
   /**
    * The open frame a flow-coordinate point falls inside, or null for the
@@ -4426,11 +4474,15 @@ function FlowCanvasInner({
                   }
                 : node;
             }
+            const closing = collapsing.has(node.id);
             return {
               ...node,
               type: 'subflowGroup',
-              width: frame.width,
-              height: frame.height,
+              /* Down to a tile while it is shutting, so the box travels instead
+                 of vanishing. The swap to a real tile happens at the end of
+                 that, between two boxes of the same size. */
+              width: closing ? TILE_SIZE : frame.width,
+              height: closing ? TILE_SIZE : frame.height,
               /* A frame is far bigger than the tile it replaces, so it will
                  overlap whatever sat beside the step. Neighbours are not moved
                  (v1 does no auto-relayout), which means one of the two has to
@@ -4449,6 +4501,7 @@ function FlowCanvasInner({
                   steps: frame.steps,
                   unpublishedChanges: frame.unpublishedChanges,
                   dirty: frame.dirty,
+                  closing,
                   onCollapse: () => toggleExpanded(node.id),
                 },
               },
@@ -4499,11 +4552,17 @@ function FlowCanvasInner({
       ...subflowGraph.nodes.map((node) => {
         const dims = memberDims[node.id];
         const live = liveChildPositions[node.id];
+        /* Faded out while their frame shuts. They cannot be *unmounted*
+           gracefully — no transition survives that — so they are taken to zero
+           first and removed once they are already invisible. */
+        const parent = parseSubflowNodeId(node.id)?.stepId;
+        const closing = parent !== undefined && collapsing.has(parent);
         return {
           ...node,
           selected: selectedIds.includes(node.id) || node.id === selectedId,
           ...(live ? { position: live } : {}),
           ...(dims ? { measured: dims } : {}),
+          ...(closing ? { style: { ...node.style, opacity: 0 } } : {}),
         };
       }),
       // Own the flags React Flow can't reconcile for out-of-state synthetic
@@ -4534,6 +4593,7 @@ function FlowCanvasInner({
     appliedNodes,
     ghostGraph,
     changeScope,
+    collapsing,
   ]);
   const displayEdges = useMemo(() => {
     /* One pass over the nodes rather than a `find` per edge end: this memo
@@ -5816,6 +5876,7 @@ function FlowCanvasInner({
              to `.dragging`, which React Flow owns and does not report here. */
           data-tool={tool}
           data-settling={settling || undefined}
+          data-closing={collapsing.size > 0 || undefined}
         >
         <RunProgressBar run={live} />
         {/* The page's floating chrome stops where the step panel begins. The
@@ -6445,7 +6506,6 @@ function FlowCanvasInner({
         closeSignal={inspectorClose}
         onPanelOpenChange={setPanelOpen}
         onInspectorWidthChange={setInspectorWidth}
-        onInsertDockOpenChange={setInsertDockOpen}
       />
       </DrillInProvider>
     </div>

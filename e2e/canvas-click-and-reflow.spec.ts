@@ -488,13 +488,23 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     await expandLoop(page);
     await fitAll(page);
     const child = page.locator('.react-flow__node[data-id="sub:each_ticket:shape_1"]');
-    /* Select, then Focus: a whole flow plus an open frame fits at ~0.58, and
-       below `LABEL_COLLAPSE_ZOOM` (0.6) a tile drops its entire label row — the
-       pencil with it. That is correct behaviour, not the bug under test, so the
-       test zooms to where the control exists. */
-    await child.click();
-    await page.getByRole('button', { name: 'Focus' }).click();
-    await page.waitForTimeout(500);
+    /* Zoom in first: a whole flow plus an open frame fits at ~0.58, and below
+       `LABEL_COLLAPSE_ZOOM` (0.6) a tile drops its entire label row — the pencil
+       with it. That is correct behaviour, not the bug under test.
+
+       **Nothing is selected before the pencil is pressed**, and that is the
+       whole point. An earlier version of this test clicked the child first and
+       passed against a broken build: the pencil was handing over the child's
+       *bare* id, which the canvas cannot resolve, so the panel simply reopened
+       on the step the click had already selected. Hover reveals the pencil
+       without selecting anything, so only the pencil can be responsible. */
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await page.getByRole('button', { name: 'Zoom in' }).click();
+    await page.waitForTimeout(400);
+    await child.scrollIntoViewIfNeeded();
+    await child.hover();
+    await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
+
     await child.getByTestId('node-edit').click();
     await expect(panel(page)).toHaveAttribute('data-open', 'true');
     await expect(child).toHaveClass(/selected/);
@@ -510,14 +520,18 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     await expect(panel(page)).toHaveAttribute('data-open', 'true');
     await page.waitForTimeout(500);
 
-    const node = (await tile(page, 'store').boundingBox())!;
-    const drawer = (await panel(page).boundingBox())!;
-    const pane0 = (await pane(page).boundingBox())!;
-    // The canvas column that is left once the drawer has it: the step should sit
-    // near the middle of that, not off the side of it.
-    const columnMid = pane0.x + (drawer.x - pane0.x) / 2;
-    const nodeMid = node.x + node.width / 2;
-    expect(Math.abs(nodeMid - columnMid)).toBeLessThan((drawer.x - pane0.x) * 0.2);
+    const afterOpen = (await tile(page, 'store').boundingBox())!;
+
+    /* The comparison the request actually names: press Focus on that same step
+       and the viewport must not move. The two used to frame differently — the
+       panel fitted into the column left beside the drawer, Focus into the whole
+       canvas — so opening a step and centring it landed in two places. */
+    await page.getByRole('button', { name: 'Focus' }).click();
+    await page.waitForTimeout(500);
+    const afterFocus = (await tile(page, 'store').boundingBox())!;
+
+    expect(Math.abs(afterOpen.x - afterFocus.x)).toBeLessThan(4);
+    expect(Math.abs(afterOpen.y - afterFocus.y)).toBeLessThan(4);
   });
 
   test('the frame header wears the step’s own colour', async ({ page }) => {
@@ -549,6 +563,44 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     // And released again, so a drag afterwards is not dragging through 350ms of
     // transition.
     await expect(wrapper).not.toHaveAttribute('data-settling', 'true', { timeout: 3000 });
+  });
+
+  test('collapsing shrinks the frame before it unmounts it', async ({ page }) => {
+    /* Collapsing landed harder than expanding, and easing could not have fixed
+       it: the step left `expandedSteps` in one frame, so React Flow re-typed it
+       to a tile, dropped its size and unmounted every child at once — and an
+       unmount is the one thing no transition carries. Only the neighbours
+       sliding back was animated. */
+    await expandLoop(page);
+    await fitAll(page);
+    const open = (await tile(page, 'each_ticket').boundingBox())!;
+    expect(open.width).toBeGreaterThan(200);
+
+    /* Armed before the click, not sampled after it: the whole closing window is
+       ~280ms, and a fixed wait plus a couple of round trips lands outside it as
+       often as in. */
+    const shrinking = page.waitForFunction(
+      (was: number) => {
+        const wrapper = document.querySelector('[data-tool]');
+        const frame = document.querySelector('.react-flow__node[data-id="each_ticket"]');
+        const children = document.querySelectorAll('[data-id^="sub:each_ticket:"]').length;
+        if (!wrapper || !frame) return false;
+        // Still a frame, holding its children, and already on its way down.
+        return (
+          wrapper.getAttribute('data-closing') === 'true' &&
+          children > 0 &&
+          frame.getBoundingClientRect().width < was
+        );
+      },
+      open.width,
+      { timeout: 3000 },
+    );
+    await tile(page, 'each_ticket').getByRole('button', { name: /collapse/i }).click();
+    await shrinking;
+
+    // And it finishes: children gone, the closing flag released.
+    await expect(page.locator('.react-flow__node[data-id^="sub:each_ticket:"]')).toHaveCount(0);
+    await expect(page.locator('[data-tool][data-closing]')).toHaveCount(0);
   });
 
   test('hand and select ride the zoom bar, and edit mode is gone', async ({ page }) => {

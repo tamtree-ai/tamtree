@@ -1213,12 +1213,17 @@ button[role='combobox']:focus-visible,
   transition:
     transform var(--motion-duration-moderate) var(--motion-easing-standard),
     width var(--motion-duration-moderate) var(--motion-easing-standard),
-    height var(--motion-duration-moderate) var(--motion-easing-standard);
+    height var(--motion-duration-moderate) var(--motion-easing-standard),
+    opacity var(--motion-duration-moderate) var(--motion-easing-standard);
 }
 /* A child's steps are positioned *inside* the frame, so they do not move when
    it opens — they arrive. Fading them in stops a whole workflow appearing in
-   one frame inside a box that is still growing. */
-[data-settling] .react-flow__node[data-id^='sub:'] {
+   one frame inside a box that is still growing.
+
+   Not while a frame is *shutting*: on the way out those same nodes are being
+   taken to `opacity: 0` by the transition above, and a fade-in keyframe would
+   fight it and win. */
+[data-settling]:not([data-closing]) .react-flow__node[data-id^='sub:'] {
   animation: subflowStepIn var(--motion-duration-moderate) var(--motion-easing-standard);
 }
 @keyframes subflowStepIn {

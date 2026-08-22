@@ -8,6 +8,18 @@ import type { Agent } from '../lib/agents';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
 
+/* The drawer reaches a facet by scrolling its **own** body, never by
+   `scrollIntoView` — that default walks up and scrolls every scrollable
+   ancestor, including the `overflow-hidden` editor grid, which is what used to
+   slide the whole editor sideways. jsdom has no layout, so `scrollTop` lands on
+   0 whatever we do; spying the helper is the only way left to assert *which*
+   element the drawer aimed at. */
+const scrollWithin = vi.hoisted(() => vi.fn());
+vi.mock('./inspector-focus', async (importActual) => ({
+  ...(await importActual<typeof import('./inspector-focus')>()),
+  scrollWithin,
+}));
+
 /** A D-AI4 attachment summary — what the server sends back beside `tool_ids`,
  *  and where the read-through strip's approval count comes from. */
 function toolSummary(id: string, name: string, sideEffecting: boolean) {
@@ -121,6 +133,7 @@ describe('AgentConfigDrawer', () => {
 
   it('scrolls to the section the clicked tile named', async () => {
     stubApi();
+    scrollWithin.mockClear();
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
     const { container } = mount(
@@ -128,11 +141,13 @@ describe('AgentConfigDrawer', () => {
     );
 
     await screen.findByRole('textbox', { name: 'Instructions' });
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    // The scrolled element is the Policies section, not some other card.
-    expect(scrollIntoView.mock.instances[0]).toBe(container.ownerDocument.getElementById(
-      'agent-guardrails',
-    ));
+    await waitFor(() => expect(scrollWithin).toHaveBeenCalled());
+    // The scrolled element is the Policies section, not some other card — and
+    // the thing scrolled is the drawer's own body, not the editor behind it.
+    const [body, target] = scrollWithin.mock.calls[0] as [HTMLElement, HTMLElement];
+    expect(target).toBe(container.ownerDocument.getElementById('agent-guardrails'));
+    expect(body.className).toContain('overflow-y-auto');
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('resolves every AGENT_SECTION_ANCHORS id in the drawer variant (task 5.8)', async () => {
@@ -156,16 +171,15 @@ describe('AgentConfigDrawer', () => {
     // `model` out to a top-level section — see the case below, which is the
     // other half of the same guarantee.
     stubApi();
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
+    scrollWithin.mockClear();
     const { container } = mount(
       <AgentConfigDrawer agentId="agent_1" facet="memory" onClose={vi.fn()} />,
     );
 
     await screen.findByRole('textbox', { name: 'Instructions' });
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    await waitFor(() => expect(scrollWithin).toHaveBeenCalled());
     const anchor = container.ownerDocument.getElementById('agent-memory');
-    expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+    expect(scrollWithin.mock.calls[0][1]).toBe(anchor);
     expect(anchor?.closest('details')).toHaveAttribute('open');
   });
 
@@ -174,16 +188,15 @@ describe('AgentConfigDrawer', () => {
      but it still has to be found and scrolled to. */
   it('scrolls to the model facet now that it is a top-level section', async () => {
     stubApi();
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
+    scrollWithin.mockClear();
     const { container } = mount(
       <AgentConfigDrawer agentId="agent_1" facet="model" onClose={vi.fn()} />,
     );
 
     await screen.findByRole('textbox', { name: 'Instructions' });
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    await waitFor(() => expect(scrollWithin).toHaveBeenCalled());
     const anchor = container.ownerDocument.getElementById('agent-model');
-    expect(scrollIntoView.mock.instances[0]).toBe(anchor);
+    expect(scrollWithin.mock.calls[0][1]).toBe(anchor);
     expect(anchor?.closest('details')).toBeNull();
   });
 

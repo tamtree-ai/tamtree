@@ -5,18 +5,28 @@ import {
   FACET_FLASH_MS,
   MEMBER_FACET_ANCHORS,
   focusMemberFacet,
+  scrollParent,
+  scrollWithin,
 } from './inspector-focus';
 
-/** A stand-in inspector: one element per facet anchor. */
+/** A stand-in inspector: the scrolling panel body `MemberInspector` renders,
+ *  with one element per facet anchor inside it. The `overflow-y-auto` class is
+ *  load-bearing — it is what `scrollParent` looks for. */
 function mountInspector(): HTMLElement {
   const root = document.createElement('div');
+  const body = document.createElement('div');
+  body.className = 'flex min-h-0 min-w-0 flex-col overflow-y-auto p-4';
   for (const id of Object.values(MEMBER_FACET_ANCHORS)) {
     const field = document.createElement('div');
     field.id = id;
-    // jsdom does not implement scrollIntoView; the helper only needs it called.
+    // Nothing may call this: reaching a control must move the panel and only
+    // the panel, and `scrollIntoView` scrolls every scrollable ancestor —
+    // including the `overflow-hidden` editor grid. Spied so the test fails if
+    // it comes back.
     field.scrollIntoView = vi.fn();
-    root.append(field);
+    body.append(field);
   }
+  root.append(body);
   document.body.append(root);
   return root;
 }
@@ -33,7 +43,36 @@ describe('focusMemberFacet', () => {
     const element = focusMemberFacet('tools', root);
 
     expect(element?.id).toBe(MEMBER_FACET_ANCHORS.tools);
-    expect(element?.scrollIntoView).toHaveBeenCalled();
+    expect(element?.classList.contains(FACET_FLASH_CLASS)).toBe(true);
+    // The panel's own container was scrolled — jsdom has no layout, so every
+    // offset is 0 and the assertion that carries weight is the negative one
+    // below: the element itself was never asked to scroll its ancestors.
+    expect(scrollParent(element!)?.className).toContain('overflow-y-auto');
+    expect(element?.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('never scrolls the element’s ancestors at large', () => {
+    // The bug: `scrollIntoView`'s default `inline: 'nearest'` walks up and
+    // scrolls the `overflow-hidden` editor grid, which slid the whole editor
+    // sideways and took the left column off-screen. A facet tile is a reveal
+    // inside a panel; it is not allowed to move the workflow.
+    const root = mountInspector();
+    for (const facet of Object.keys(MEMBER_FACET_ANCHORS) as (keyof typeof MEMBER_FACET_ANCHORS)[]) {
+      const element = focusMemberFacet(facet, root);
+      expect(element?.scrollIntoView).not.toHaveBeenCalled();
+    }
+  });
+
+  it('flashes without a scroll when the control is not inside a scrolling panel', () => {
+    // A caller with no panel around it is a no-op scroll, never a throw.
+    const bare = document.createElement('div');
+    const field = document.createElement('div');
+    field.id = MEMBER_FACET_ANCHORS.model;
+    bare.append(field);
+    document.body.append(bare);
+
+    const element = focusMemberFacet('model', bare);
+    expect(element).toBe(field);
     expect(element?.classList.contains(FACET_FLASH_CLASS)).toBe(true);
   });
 
@@ -75,5 +114,17 @@ describe('focusMemberFacet', () => {
       'persona',
       'guardrails',
     ]);
+  });
+});
+
+describe('scrollWithin', () => {
+  it('scrolls the container it was handed, and never below zero', () => {
+    const container = document.createElement('div');
+    const target = document.createElement('div');
+    container.append(target);
+    // jsdom reports 0 for every offset, so this is the clamp under test — a
+    // target above its container must not produce a negative scrollTop.
+    scrollWithin(container, target);
+    expect(container.scrollTop).toBe(0);
   });
 });

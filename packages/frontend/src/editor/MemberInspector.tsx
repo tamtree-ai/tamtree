@@ -177,7 +177,14 @@ export function MemberInspector({
   return (
     <div
       inert={readOnly || undefined}
-      className={cn('flex min-h-0 flex-col gap-4 overflow-y-auto p-4', readOnly && 'opacity-60')}
+      /* `min-w-0` for the same reason the agent config drawer carries it: a
+         grid item defaults to `min-width:auto` and will not shrink under its
+         content, so a panel in a track narrower than its widest row overflows
+         the `overflow-hidden` editor instead of scrolling itself. */
+      className={cn(
+        'flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto p-4',
+        readOnly && 'opacity-60',
+      )}
     >
       {readOnly && (
         <p className="-mx-4 -mt-4 border-b border-line bg-surface-2 px-4 py-2 text-sm text-ink-3">

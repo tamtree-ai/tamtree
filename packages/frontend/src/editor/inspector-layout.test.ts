@@ -22,7 +22,7 @@ import {
   CHAT_RAIL_PX,
   DOCK_WIDTH_PX,
   PALETTE_PX,
-  RIGHT_DOCK_PX,
+  RIGHT_DOCK_TRACK,
   canvasFitWidthPx,
   clampInspectorWidth,
   editorGridColumns,
@@ -113,8 +113,18 @@ describe('editorGridColumns (E7)', () => {
 
   it('adds the right track only for the occupants that take one', () => {
     expect(editorGridColumns({ chatDockOpen: true, crew: true, rightDock: true })).toBe(
-      `${CHAT_DOCK_CREW_PX}px ${PALETTE_PX}px minmax(0,1fr) ${RIGHT_DOCK_PX}px`,
+      `${CHAT_DOCK_CREW_PX}px ${PALETTE_PX}px minmax(0,1fr) ${RIGHT_DOCK_TRACK}`,
     );
+  });
+
+  it('sizes the right track from the inspector, never from the Composer dock', () => {
+    // The bug this pins: a collapsed Composer used to squeeze the agent-config
+    // drawer and the member inspector, because the track they land in was
+    // picked from `dockOpen`. They are inspectors, not the dock.
+    const open = editorGridColumns({ chatDockOpen: true, crew: true, rightDock: true });
+    const shut = editorGridColumns({ chatDockOpen: false, crew: true, rightDock: true });
+    expect(open.endsWith(RIGHT_DOCK_TRACK)).toBe(true);
+    expect(shut.endsWith(RIGHT_DOCK_TRACK)).toBe(true);
   });
 
   it('never gives the canvas a bare 1fr', () => {

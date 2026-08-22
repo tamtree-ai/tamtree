@@ -550,7 +550,7 @@ export function CodeEditor({
         <div
           aria-hidden
           data-testid="code-editor-drop-overlay"
-          className="pointer-events-none absolute inset-0 rounded-[8px] border-2 border-dashed border-brand-ring bg-brand-soft"
+          className="pointer-events-none absolute inset-0 rounded-btn border-2 border-dashed border-brand-ring bg-brand-soft"
         />
       )}
     </div>

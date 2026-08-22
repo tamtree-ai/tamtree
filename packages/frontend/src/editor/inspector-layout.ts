@@ -290,8 +290,28 @@ export const CHAT_RAIL_PX = 52;
  *  the shortest gesture in the editor the longest. */
 export const PALETTE_PX = 240;
 
-/** The crew right dock — member inspector and agent config facet. */
-export const RIGHT_DOCK_PX = 380;
+/** The track the crew right dock takes — member inspector and agent config
+ *  facet — as the CSS width, not a number: it is `--inspector-w`, the very
+ *  property the floating step panel is drawn at.
+ *
+ *  It used to be a flat `380px`, and before E7 it was picked from `dockOpen`
+ *  alone, which is what made a collapsed Composer squeeze the agent-config
+ *  drawer into a 40px track it then overflowed. E7 broke the tie to the dock;
+ *  this breaks the last of it. **These panels are inspectors, not the dock**,
+ *  and the dock's open/collapsed preference has no business sizing them: the
+ *  question "how wide does a column of labelled fields read at" already has an
+ *  answer in this file, and 380px was a second, quieter copy of it that
+ *  happened to sit 4px *under* the 384px floor the clamp itself defines.
+ *
+ *  Accepted consequence: with the Composer open these panels widen from 380px
+ *  to `--inspector-w` (~540px at 1800px). That is the width the step panel
+ *  beside them has always had — the two are the same kind of object, and CF3
+ *  makes them the same drawing.
+ *
+ *  A `var()` rather than a literal for the same reason `INSPECTOR_WIDTH_CLASS`
+ *  is: a width the reader has dragged lives on that property, so a track that
+ *  names it follows the drag without this function hearing about it. */
+export const RIGHT_DOCK_TRACK = 'var(--inspector-w)';
 
 export interface EditorGridState {
   /** The Composer dock is open rather than collapsed to B5's rail. */
@@ -322,6 +342,6 @@ export function editorGridColumns(state: EditorGridState): string {
   const columns = [`${chat}px`];
   if (state.crew) columns.push(`${PALETTE_PX}px`);
   columns.push('minmax(0,1fr)');
-  if (state.rightDock) columns.push(`${RIGHT_DOCK_PX}px`);
+  if (state.rightDock) columns.push(RIGHT_DOCK_TRACK);
   return columns.join(' ');
 }

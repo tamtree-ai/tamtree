@@ -283,7 +283,10 @@ describe('MemberInspector persona and policies (CW-MC 2.3)', () => {
 
 describe('MemberInspector facet focus (CW-MC 3.3)', () => {
   beforeEach(() => {
-    // jsdom implements no scrolling; the assertion is that we asked for it.
+    // Spied so the tests below can assert it is *never* reached: a facet tile
+    // scrolls the inspector's own body, and `scrollIntoView` would scroll
+    // every scrollable ancestor with it — including the `overflow-hidden`
+    // editor grid, which is what slid the whole editor sideways.
     Element.prototype.scrollIntoView = vi.fn();
   });
 
@@ -303,8 +306,11 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
     await screen.findByRole('checkbox', { name: /Tone/ });
 
     const skills = document.getElementById(MEMBER_FACET_ANCHORS.skills)!;
-    expect(skills.scrollIntoView).toHaveBeenCalled();
     expect(skills.classList.contains(FACET_FLASH_CLASS)).toBe(true);
+    // The panel body is what scrolls. jsdom has no layout, so the observable
+    // half is the flash above and the prohibition below.
+    expect(skills.closest('.overflow-y-auto')).not.toBeNull();
+    expect(skills.scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('re-focuses when the same tile is clicked again (the nonce, not the facet)', async () => {
@@ -312,10 +318,13 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
     await screen.findByRole('button', { name: 'Add tool' });
 
     const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
-    (tools.scrollIntoView as ReturnType<typeof vi.fn>).mockClear();
+    // Strip the flash the first activation left, so what comes back can only
+    // have come from the second one. The nonce is the whole mechanism here:
+    // `facet` is unchanged, so nothing else in the props has moved.
+    tools.classList.remove(FACET_FLASH_CLASS);
 
     rerender({ facet: 'tools', nonce: 2 });
-    expect(tools.scrollIntoView).toHaveBeenCalled();
+    expect(tools.classList.contains(FACET_FLASH_CLASS)).toBe(true);
   });
 
   it('does nothing until a tile asks', async () => {

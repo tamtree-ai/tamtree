@@ -94,6 +94,25 @@ async function openFixture(page: Page): Promise<void> {
 }
 
 const tile = (page: Page, id: string) => page.locator(`.react-flow__node[data-id="${id}"]`);
+
+/** A node's position in **flow** coordinates, straight off the transform React
+ *  Flow writes on the node element. Flow space, not screen space, so it is
+ *  comparable across a `fitView` — which is the whole difficulty with asserting
+ *  anything positional on a canvas that reframes itself. */
+async function nodePos(page: Page, id: string): Promise<{ x: number; y: number }> {
+  return tile(page, id).evaluate((el) => {
+    const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec((el as HTMLElement).style.transform);
+    if (!match) throw new Error(`no transform on ${el.getAttribute('data-id')}`);
+    return { x: Number(match[1]), y: Number(match[2]) };
+  });
+}
+
+/** The canvas's current zoom, for turning a screen drag into a flow distance. */
+async function zoomOf(page: Page): Promise<number> {
+  return page
+    .locator('.react-flow__viewport')
+    .evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+}
 const pane = (page: Page) => page.locator('.react-flow__pane');
 const panel = (page: Page) => page.getByTestId('inspector-panel');
 
@@ -258,6 +277,81 @@ test.describe('canvas click, selection and reflow fixes (2026-08-22)', () => {
     const at = await blank(page);
     await page.mouse.click(at.x, at.y);
     await expect(page.locator('.react-flow__node.selected')).toHaveCount(0);
+  });
+
+  test('a shifted node dragged past the frame keeps the position it was dropped at', async ({
+    page,
+  }) => {
+    /* The edge case the reflow's shape is chosen for. `store` is pushed aside by
+       the open frame, so what React Flow reports on a drag is `stored + dx`.
+       Two things have to hold and neither is visible from a unit test:
+
+       ① The offset is **inverted** before anything is stored. Without that the
+          shifted coordinate is written to the definition and the node has really
+          moved — invisibly, until the frame collapses.
+       ② Membership is **pinned**, so dragging left past the step does not drop
+          `store` out of the set mid-gesture. If it did, the node would lurch by
+          `dx` under the cursor and land `dx` away from the pointer. */
+    await fitAll(page);
+    const collapsed = await nodePos(page, 'store');
+
+    await expandLoop(page);
+    await fitAll(page);
+    /* Measured here rather than straight after the expand: the frame settles its
+       size over a couple of frames, and a `dx` read before it does is stale by
+       however much it grew afterwards. */
+    const expanded = await nodePos(page, 'store');
+    const dx = expanded.x - collapsed.x;
+    expect(dx, 'the frame should have pushed `store` aside at all').toBeGreaterThan(100);
+
+    /* Left by more than the gap between `store` and the step, so its *stored*
+       x lands the far side of `each_ticket`'s — which is the test the membership
+       rule applies, and the exact point a live-derived one would flip at. Not
+       the frame's drawn left edge, which is much further and would put the
+       pointer off screen (Playwright clamps to the viewport, so the drag would
+       quietly come up short). */
+    const gap = collapsed.x - 520; // `each_ticket`'s stored x, from the fixture
+    const travel = gap + 140;
+    const zoom = await zoomOf(page);
+    const from = (await tile(page, 'store').boundingBox())!;
+    const screenDx = -travel * zoom;
+    const pane0 = (await pane(page).boundingBox())!;
+    expect(from.x + from.width / 2 + screenDx, 'the drag must stay on screen').toBeGreaterThan(
+      pane0.x + 10,
+    );
+
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2 + screenDx, from.y + from.height / 2, {
+      steps: 20,
+    });
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+
+    /* ② It tracked the pointer across the boundary. The tolerance is loose
+       because a synthetic drag loses its first step to React Flow's drag
+       threshold (~11px here) — but it cannot mask what it is looking for: a
+       membership that flipped mid-gesture would show up as a whole `dx`, which
+       is 800-odd units, two orders above the slack. */
+    const dropped = await nodePos(page, 'store');
+    const drift = Math.abs(dropped.x - (expanded.x - travel));
+    const detail = `collapsed=${collapsed.x} expanded=${expanded.x} dx=${dx} dropped=${dropped.x}`;
+    expect(drift, detail).toBeLessThan(40);
+    expect(drift, `a lurch of ~dx is the failure this guards. ${detail}`).toBeLessThan(dx / 4);
+
+    // ① And the stored coordinate had the offset taken back off it. Collapsing
+    // drops the shift, so the gap between drawn and stored shows up here.
+    await tile(page, 'each_ticket').getByRole('button', { name: /collapse/i }).click();
+    await expect(page.locator('.react-flow__node[data-id^="sub:each_ticket:"]')).toHaveCount(0);
+    await page.waitForTimeout(200);
+
+    const stored = await nodePos(page, 'store');
+    expect(Math.abs(stored.x - (dropped.x - dx))).toBeLessThan(6);
+    // Which is also to say: it kept the move the user made, and only the move.
+    expect(Math.abs(stored.x - (collapsed.x - travel))).toBeLessThan(40);
+    // And it really did end up the far side of the step it started to the right
+    // of — the crossing this test exists for actually happened.
+    expect(stored.x).toBeLessThan(520);
   });
 
   test('hand and select ride the zoom bar, and edit mode is gone', async ({ page }) => {

@@ -25,7 +25,7 @@
  */
 
 import type { EdgeRun, EdgeRunState, RunGraph, TileRunState } from '../../../editor/run-graph';
-import type { Connection, FlowDefinition, NodeManifest } from '../../../editor/types';
+import type { Connection, FlowDefinition, NodeManifest, PortSpec } from '../../../editor/types';
 import { statusWord, type RunOverallStatus } from '../runtree/run-detail';
 
 /** One card on the map: everything drawing it needs and nothing about React
@@ -47,6 +47,28 @@ export interface RunMapCard {
    *  never ran, and for a run old enough not to have recorded one. */
   durationMs?: number;
   position: { x: number; y: number };
+  /**
+   * The ports this step's connections actually land on, in the manifest's own
+   * order — **not** every port the manifest declares.
+   *
+   * The map draws one `PortHandle` per entry, at the canvas's own
+   * `offsetPercent` spread, which is what makes a gate's `approved` and
+   * `rejected` leave from two different pixels instead of sharing a trunk and
+   * reading as one line that forks later. It is also what every edge is
+   * anchored to (`out-<port>` / `in-<port>`, the ids `convert.ts` uses), and
+   * React Flow silently drops an edge whose handle does not exist.
+   *
+   * Read off the **connections** rather than off the manifest for exactly that
+   * reason: a manifest that has not loaded — `/api/node-types` is a separate
+   * fetch, and an unknown plugin type never resolves — would leave a map of
+   * tiles with no lines between them. The definition always knows which ports
+   * its own connections use. The manifest, when there is one, decides the *order*
+   * and the *type*, so the two surfaces spread the same ports the same way and
+   * an `error` branch keeps its own accent. Without one a port is assumed to be
+   * `main`, which is what an unknown step's connections overwhelmingly are.
+   */
+  inPorts: PortSpec[];
+  outPorts: PortSpec[];
 }
 
 export interface RunMapLink {
@@ -54,8 +76,16 @@ export interface RunMapLink {
   source: string;
   target: string;
   /** The port's own name where it is a choice the flow made — `true`,
-   *  `rejected` — and nothing for `main`, which every edge would carry. */
+   *  `rejected` — and nothing for `main`, which every edge would carry.
+   *  What the reader sees; `sourcePort` is what the edge is anchored to. */
   port?: string;
+  /** The handles this connection runs between, always spelled out — the same
+   *  `out-<port>`/`in-<port>` ids `convert.ts` gives the canvas's edges, and
+   *  the reason a branching step's two lines leave from two pixels. React Flow
+   *  drops an edge whose named handle does not exist, so `runMapCards` derives
+   *  the node's handles from these same connections. */
+  sourcePort: string;
+  targetPort: string;
   state: EdgeRunState;
   /**
    * How many items came down this port, when the run measured it — the
@@ -127,17 +157,53 @@ function linkId(connection: Connection): string {
  */
 export const MAP_X_SCALE = 1.5;
 
+/**
+ * Which ports a node's connections use, ordered the way the canvas orders
+ * them: the manifest's declaration order first, then anything used that the
+ * manifest does not declare (a definition written against an older version of
+ * a step). Deduplicated — two edges may leave the same port.
+ */
+function portsInUse(
+  used: readonly string[],
+  declared: readonly PortSpec[] | undefined,
+): PortSpec[] {
+  const seen = new Set(used);
+  const ordered = (declared ?? []).filter((port) => seen.has(port.name));
+  const named = new Set(ordered.map((port) => port.name));
+  const extra = [...seen]
+    .filter((name) => !named.has(name))
+    .map((name) => ({ name, type: 'main' as const, required: false }));
+  return [...ordered, ...extra];
+}
+
 export function runMapCards(input: RunMapInput): RunMapCard[] {
-  return input.definition.nodes.map((node) => ({
+  const inUse = new Map<string, { in: string[]; out: string[] }>();
+  const slot = (id: string) => {
+    const found = inUse.get(id) ?? { in: [], out: [] };
+    inUse.set(id, found);
+    return found;
+  };
+  for (const connection of input.definition.connections) {
+    slot(connection.from_node).out.push(connection.from_port);
+    slot(connection.to_node).in.push(connection.to_port);
+  }
+
+  return input.definition.nodes.map((node) => {
+    const manifest = input.manifestOf?.(node.type);
+    const used = inUse.get(node.id) ?? { in: [], out: [] };
+    return {
     id: node.id,
     name: input.nameOf(node.id),
     type: node.type,
-    manifest: input.manifestOf?.(node.type),
+    manifest,
     state: input.graph.nodes[node.id] ?? 'idle',
     passes: input.passes?.get(node.id),
     durationMs: input.durations?.get(node.id),
+    inPorts: portsInUse(used.in, manifest?.inputs),
+    outPorts: portsInUse(used.out, manifest?.outputs),
     position: { x: node.position[0] * MAP_X_SCALE, y: node.position[1] },
-  }));
+    };
+  });
 }
 
 export function runMapLinks(input: RunMapInput): RunMapLink[] {
@@ -149,6 +215,8 @@ export function runMapLinks(input: RunMapInput): RunMapLink[] {
       source: connection.from_node,
       target: connection.to_node,
       port: connection.from_port === 'main' ? undefined : connection.from_port,
+      sourcePort: connection.from_port,
+      targetPort: connection.to_port,
       state: edge.state,
       count: edge.count,
     };

@@ -70,14 +70,7 @@
  * top, accents from `PORT_COLORS`. Only the box they are anchored to changed.
  */
 
-import {
-  Handle,
-  Position,
-  useConnection,
-  useNodeConnections,
-  useStore,
-  type NodeProps,
-} from '@xyflow/react';
+import { useNodeConnections, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
 import { Pencil, Pin, StickyNote, TriangleAlert } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
@@ -92,23 +85,25 @@ import type { CanvasNode, TamtreeNodeData } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
 import { formatStepDuration } from './last-run';
 import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow-nodes';
-import { NodeIcon } from './node-icons';
-import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
+import { DATA_PORT_TYPES } from './ports';
 import { tileFromStatus, type TileRunState } from './run-graph';
 import { splitTags, tileTags } from './tile-tags';
 import {
   LABEL_COLLAPSE_ZOOM,
-  STATE_CLASS,
-  TILE_ICON_SIZE,
   TILE_RADIUS,
   TILE_SIZE,
   tileFor,
   tileState,
-  tileWash,
 } from './tiles';
 import { badgeFor } from './tile-status-badge';
+/* The tile, its label and its ports are **one drawing shared with the run
+   map**, not a convention two components each follow — see `step-tile.tsx`.
+   `PortHandle` is re-exported below because `SubflowGroupNode` has imported it
+   from here since W2.5 and the import path is not what this change is about. */
+import { PortHandle, StepTile, StepTileLabel } from './step-tile';
+
+export { PortHandle };
 import { TONE_DOT, healthBadge } from './trigger-health';
-import type { PortSpec } from './types';
 
 /** B1's *additive* marks, for the three states that sit on a tile that is
  *  really there. An `outline` rather than a border: the border is spoken for by
@@ -132,127 +127,6 @@ const PROPOSAL_TAG: Record<NonNullable<TamtreeNodeData['proposed']>, { text: str
   removed: { text: '✦ Removing', className: 'bg-danger-soft text-danger-ink' },
   applied: { text: '✦ Added', className: 'bg-good-soft text-good-ink' },
 };
-
-function offsetPercent(index: number, count: number): string {
-  return `${((index + 1) / (count + 1)) * 100}%`;
-}
-
-/** Exported so `SubflowGroupNode` draws the *same* handles from the same
- *  manifest: an expanded step keeps its id and its ports, which is what lets
- *  the frame inherit every edge without a single connection being rewritten.
- *  Two copies of this convention is how those edges would drift apart. */
-export function PortHandle({
-  port,
-  index,
-  count,
-  direction,
-  labeled,
-  ink,
-}: {
-  port: PortSpec;
-  index: number;
-  count: number;
-  direction: 'in' | 'out';
-  labeled: boolean;
-  /** W2.5: the tile's category ink, for the "out" border rule below. Omitted
-   *  by `SubflowGroupNode` (a frame, not a tile) — its ports just keep the
-   *  neutral `PORT_COLORS.main` they always had. */
-  ink?: string;
-}) {
-  /* A boolean selector, not the whole connection object: this subscribes every
-     port on the canvas, and anything finer-grained would re-render all of them
-     on every pointer move of a drag. */
-  const connecting = useConnection((c) => c.inProgress);
-  const isData = DATA_PORT_TYPES.has(port.type);
-  const position = isData
-    ? direction === 'in'
-      ? Position.Left
-      : Position.Right
-    : direction === 'in'
-      ? Position.Bottom
-      : Position.Top;
-  const offset = offsetPercent(index, count);
-  const placement =
-    position === Position.Left || position === Position.Right
-      ? { top: offset }
-      : { left: offset };
-  /* W2.5: 11×11 (was 10). The *in* border keeps `PORT_COLORS.main`, which
-     W2.6 moved onto the mock's own literal in-port grey (`--port-in`, was
-     `--ink-3` — see `ports.ts`).
-     The *out* border on a data port takes the category ink instead — a new
-     rule the mock introduces — so the port you leave from reads as "this
-     step", not as a generic data-port grey. `error`/`ai_*` ports keep their
-     own semantic colour (danger red, brand) in both directions; that
-     distinction predates the mock and isn't something it covers. */
-  const borderColor = direction === 'out' && port.type === 'main' && ink ? ink : PORT_COLORS[port.type];
-  /* Flush, not standing off. The port used to sit 10.5px clear of the tile on
-     an earlier mock's advice, which put a visible dot in the gap and started
-     every connection from *it* rather than from the step: a tile, a floating
-     circle, and then a line. `tamtreecanvas.html` draws no port at all and
-     every path leaves the tile's own edge (`M112,242` against a tile whose
-     right edge is x=112), so the dot's centre moves onto the border — half its
-     11px on each side — and the edge it anchors now touches the step.
-     Left/right only; the `ai_*` cluster ports (top/bottom) are not part of the
-     prototype's model and keep React Flow's default placement. */
-  const standoff =
-    position === Position.Left
-      ? { left: -5.5 }
-      : position === Position.Right
-        ? { right: -5.5 }
-        : {};
-
-  return (
-    <>
-      <Handle
-        id={`${direction}-${port.name}`}
-        type={direction === 'in' ? 'target' : 'source'}
-        position={position}
-        title={`${port.name} (${port.type})`}
-        /* Invisible until wanted — see `tamtree-port` in `tokens.css`. The
-           prototype has no ports on its canvas, but it is a drawing and this
-           is a graph you build: something has to be draggable, so the dot
-           resolves on hovering the step and while a connection is in flight,
-           and is not there the rest of the time.
-
-           `connecting` is the second half of that: React Flow's own
-           `connectionindicator` marks *valid ends* mid-drag, but at rest it
-           marks every startable handle too, so it cannot tell the two apart
-           on its own. Pairing it with the store's `inProgress` is what lets
-           the whole canvas show you where a dragged connection can land
-           without lighting every port on the canvas the rest of the time. */
-        className={cn('tamtree-port', connecting && 'tamtree-port-connecting')}
-        style={{
-          ...placement,
-          ...standoff,
-          width: 11,
-          height: 11,
-          background: 'var(--surface)',
-          border: `2px solid ${borderColor}`,
-        }}
-      />
-      {/* Multi-port labels sit *outside* the tile now — inside a 72px box they
-          would collide with the icon. They keep their existing geometry
-          (offset along the edge, centred on the handle), only the anchor
-          changed. */}
-      {labeled && (
-        <span
-          className="pointer-events-none absolute whitespace-nowrap text-xs font-semibold text-ink-3"
-          style={
-            position === Position.Right
-              ? { left: TILE_SIZE + 8, top: offset, transform: 'translateY(-50%)' }
-              : position === Position.Left
-                ? { right: TILE_SIZE + 8, top: offset, transform: 'translateY(-50%)' }
-                : position === Position.Bottom
-                  ? { left: offset, top: TILE_SIZE + 8, transform: 'translateX(-50%)' }
-                  : { left: offset, bottom: TILE_SIZE + 8, transform: 'translateX(-50%)' }
-          }
-        >
-          {port.name}
-        </span>
-      )}
-    </>
-  );
-}
 
 /** A corner badge. Each caller supplies its own `placement` (position, size,
  *  radius) as a literal Tailwind string — pinned is the mock's 22px/radius-7
@@ -639,14 +513,15 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           />
         </div>
       )}
-      <div
-        data-state={state}
-        data-proposed={proposed}
+      <StepTile
+        dataState={state}
+        dataProposed={proposed}
         title={tooltip}
+        state={state}
+        ink={tile.ink}
+        type={instance.type}
+        manifest={manifest}
         className={cn(
-          'relative flex h-full w-full items-center justify-center border-solid',
-          'transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard',
-          STATE_CLASS[state],
           /* A7: the halo is an assertion that something is happening *right
              now*, so it is kept out of `STATE_CLASS` and applied only while the
              stream is actually delivering. With the connection down the border
@@ -660,25 +535,11 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
              measures each handle's offset inside the node element, so a
              transform on anything the handles sit inside is measured along
              with them — and a tile caught mid-entrance anchors its edges
-             inside itself, permanently. The handles are siblings of this div,
+             inside itself, permanently. The handles are siblings of this box,
              so they are out of its way. */
           entering && 'tamtree-tile-in',
-          /* The entrance scales *this* box, never the wrapper. React Flow
-             measures each handle's offset inside the node element, so a
-             transform on anything the handles sit inside is measured along
-             with them — and a tile caught mid-entrance anchors its edges
-             inside itself, permanently. The handles are siblings of this div,
-             so they are out of its way. */
         )}
-        style={{
-          borderRadius: TILE_RADIUS,
-          background: tileWash(tile.ink),
-          /* Also what idle's `border-current`/`currentColor` ring resolve
-             against — see `STATE_CLASS`'s comment. */
-          color: tile.ink,
-        }}
       >
-        <NodeIcon type={instance.type} manifest={manifest} size={TILE_ICON_SIZE} />
 
         {/* -- badges: one per corner, ever (see header) -------------------- */}
         {pinned && (
@@ -725,7 +586,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             <StickyNote size={11} strokeWidth={2} aria-hidden />
           </Badge>
         )}
-      </div>
+      </StepTile>
 
       {/* The trailing `+`: add the next step from the step it follows.
           T4.3 made adding `+`-driven, but every `+` was a *global* one — the
@@ -777,10 +638,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
       )}
 
       {/* -- the name, as plain text below the tile ------------------------ */}
-      <div
-        className="pointer-events-none absolute left-1/2 z-[3] flex -translate-x-1/2 flex-col items-center gap-[2px]"
-        style={{ top: TILE_SIZE + 10 }}
-      >
+      <StepTileLabel className="pointer-events-none z-[3]">
         {/* W2.5: plain text, no pill — "Workflow Canvas 03"'s name treatment
             taken literally (no background, no border). The trigger-health
             dot used to live inside the pill next to the name; it still sits
@@ -939,7 +797,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             )}
           </span>
         )}
-      </div>
+      </StepTileLabel>
 
       {dataIn.map((port, index) => (
         <PortHandle

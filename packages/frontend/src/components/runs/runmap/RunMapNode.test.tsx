@@ -12,6 +12,8 @@ const card = (overrides: Partial<RunMapCard> = {}): RunMapCard => ({
   type: 'tamtree.set',
   state: 'succeeded',
   position: { x: 0, y: 0 },
+  inPorts: [{ name: 'main', type: 'main', required: true }],
+  outPorts: [{ name: 'main', type: 'main', required: false }],
   ...overrides,
 });
 
@@ -55,13 +57,44 @@ describe('RunMapNode', () => {
 
   it('draws the canvas tile, not a card of its own: 60px, and the name below it', () => {
     mount();
-    const tile = screen.getByRole('button').firstElementChild as HTMLElement;
-    expect(tile.style.width).toBe('60px');
-    expect(tile.style.height).toBe('60px');
+    const box = screen.getByRole('button');
+    /* The **node box** is the tile, which is what keeps the ports on the
+       tile's edges — see `step-tile.tsx`. The tile itself fills it, so its own
+       size is `h-full w-full` rather than a second copy of the number. */
+    expect(box.style.width).toBe('60px');
+    expect(box.style.height).toBe('60px');
+    const tile = box.firstElementChild as HTMLElement;
+    expect(tile.className).toContain('h-full');
     expect(tile.style.borderRadius).toBe('18px');
     // The name is a sibling *after* the tile — the canvas's label-below, not a
     // label beside a glyph.
-    expect(screen.getByRole('button').lastElementChild).toHaveTextContent('Pay');
+    expect(box.lastElementChild).toHaveTextContent('Pay');
+  });
+
+  /* The fix for a gate whose two branches left from one pixel and read as a
+     single line that forked later. React Flow anchors an edge to a *named*
+     handle, so one anonymous handle per side is one anchor per side however
+     many ports the step has — and `offsetPercent` is what spreads them down
+     the edge on the canvas. Same handles, same ids, same offsets here. */
+  it('gives every connected port its own handle, at the canvas’s ids and spread', () => {
+    mount({
+      card: card({
+        name: 'Gate',
+        outPorts: [
+          { name: 'approved', type: 'main', required: false },
+          { name: 'rejected', type: 'main', required: false },
+        ],
+      }),
+    });
+    const handles = Array.from(document.querySelectorAll('.react-flow__handle'));
+    const ids = handles.map((handle) => handle.getAttribute('data-handleid'));
+    expect(ids).toEqual(['in-main', 'out-approved', 'out-rejected']);
+    // A third and two thirds down the right edge — never the same pixel.
+    const outs = handles.filter((handle) => handle.getAttribute('data-handleid')?.startsWith('out-'));
+    expect(outs.map((handle) => (handle as HTMLElement).style.top)).toEqual([
+      '33.33333333333333%',
+      '66.66666666666666%',
+    ]);
   });
 
   /* The design's rule, and the one it states in its own words: *success is the

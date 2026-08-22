@@ -82,7 +82,61 @@ describe('runMapCards', () => {
   });
 });
 
+describe('runMapCards — the handles every edge lands on', () => {
+  /* One handle per port a connection actually uses, which is what spreads a
+     gate's two branches down its right edge instead of merging them into one
+     trunk. Derived from the connections rather than the manifest so a map
+     whose `/api/node-types` has not landed still draws its lines — React Flow
+     drops an edge whose named handle does not exist. */
+  it('gives a branching step one out-port per branch, and a plain step one', () => {
+    const cards = runMapCards(input(GRAPH));
+    const ports = (id: string) => {
+      const found = cards.find((card) => card.id === id)!;
+      return {
+        in: found.inPorts.map((port) => port.name),
+        out: found.outPorts.map((port) => port.name),
+      };
+    };
+    expect(ports('gate')).toEqual({ in: ['main'], out: ['true', 'false'] });
+    expect(ports('start')).toEqual({ in: [], out: ['main'] });
+    // A leaf has somewhere for a line to land and nowhere for one to leave.
+    expect(ports('decline')).toEqual({ in: ['main'], out: [] });
+  });
+
+  it('assumes a data port for a connection no manifest declares', () => {
+    const cards = runMapCards(input(GRAPH));
+    expect(cards.find((card) => card.id === 'gate')!.outPorts.map((port) => port.type)).toEqual([
+      'main',
+      'main',
+    ]);
+  });
+
+  it('does not repeat a port two connections leave from', () => {
+    const cards = runMapCards(
+      input(GRAPH, {
+        definition: {
+          nodes: [node('start', 0), node('a', 200), node('b', 200)],
+          connections: [link('start', 'a'), link('start', 'b')],
+        },
+      }),
+    );
+    expect(cards.find((card) => card.id === 'start')!.outPorts).toHaveLength(1);
+  });
+});
+
 describe('runMapLinks', () => {
+  /* The edge says which handle it runs between, always — `port` is what the
+     reader sees on the chip and is absent for `main`; these are what React
+     Flow anchors to and are never absent. */
+  it('names the handles at both ends, the same way the canvas does', () => {
+    const links = runMapLinks(input(GRAPH));
+    expect(links.map((edge) => `${edge.sourcePort}→${edge.targetPort}`)).toEqual([
+      'main→main',
+      'true→main',
+      'false→main',
+    ]);
+  });
+
   it('carries the port only where it was a choice', () => {
     const links = runMapLinks(input(GRAPH));
     expect(links.map((edge) => edge.port)).toEqual([undefined, 'true', 'false']);

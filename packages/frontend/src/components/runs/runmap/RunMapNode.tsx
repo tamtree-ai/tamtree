@@ -40,21 +40,13 @@
  * `MAP_X_SCALE`'s business — not the size of the box.
  */
 
-import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
+import type { NodeProps, Node } from '@xyflow/react';
 
 import { cn } from '../../../lib/utils';
 import { formatStepDuration } from '../../../editor/last-run';
-import { NodeIcon } from '../../../editor/node-icons';
+import { PortHandle, StepTile, StepTileLabel } from '../../../editor/step-tile';
 import { badgeFor } from '../../../editor/tile-status-badge';
-import {
-  STATE_CLASS,
-  TILE_ICON_SIZE,
-  TILE_RADIUS,
-  TILE_SIZE,
-  tileFor,
-  tileState,
-  tileWash,
-} from '../../../editor/tiles';
+import { TILE_SIZE, tileFor, tileState } from '../../../editor/tiles';
 import type { RunMapCard } from './run-map';
 import { cardStateWord } from './run-map';
 
@@ -103,7 +95,6 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
 
   return (
     <>
-      <Handle type="target" position={Position.Left} isConnectable={false} className="!opacity-0" />
       <button
         type="button"
         onClick={() => onSelect(card.id)}
@@ -126,33 +117,13 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
         )}
         style={{ width: TILE_SIZE, height: TILE_SIZE }}
       >
-        <span
-          aria-hidden
-          className={cn(
-            'relative flex shrink-0 items-center justify-center border-solid transition-[transform,box-shadow,border-color]',
-            STATE_CLASS[state],
-          )}
-          style={{
-            width: TILE_SIZE,
-            height: TILE_SIZE,
-            borderRadius: TILE_RADIUS,
-            background: tile ? tileWash(tile.ink) : undefined,
-            /* What idle's `border-current` ring resolves against — see
-               `STATE_CLASS`. */
-            color: tile?.ink,
-          }}
-        >
-          <NodeIcon type={card.type} manifest={card.manifest} size={TILE_ICON_SIZE} />
+        <StepTile as="span" decorative state={state} ink={tile?.ink} type={card.type} manifest={card.manifest}>
           {badge}
-        </span>
-        {/* The name below the tile, at the canvas's own treatment, measure and
-            **placement** — plain text, no pill, `max-w-[150px]`, hung off the
-            tile's bottom edge rather than laid out under it, so the box stays
-            the tile and the handles stay on its edge. */}
-        <span
-          className="absolute left-1/2 flex max-w-[150px] -translate-x-1/2 flex-col items-center gap-[2px]"
-          style={{ top: TILE_SIZE + 10 }}
-        >
+        </StepTile>
+        {/* The canvas's own label block — its placement, its measure and the
+            fact that it is out of the box React Flow measures are all
+            `StepTileLabel`'s, not restated here. */}
+        <StepTileLabel as="span">
           <span className="max-w-full truncate text-sm font-bold leading-none tracking-[-0.01em] text-ink">
             {card.name}
           </span>
@@ -167,9 +138,37 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
             )}
             {sub && <span className="truncate tabular-nums">{sub}</span>}
           </span>
-        </span>
+        </StepTileLabel>
       </button>
-      <Handle type="source" position={Position.Right} isConnectable={false} className="!opacity-0" />
+      {/* **One handle per port the flow actually connects**, at the canvas's
+          own spread — `card.inPorts`/`outPorts`, read off the definition's
+          connections so a step's two branches leave from two pixels rather
+          than sharing one. Outside the `<button>`, because a `<Handle>` is a
+          positioned div and a button may only contain phrasing content; the
+          canvas puts its ports outside the tile box for the same reason. */}
+      {card.inPorts.map((port, index) => (
+        <PortHandle
+          key={`in-${port.name}`}
+          port={port}
+          index={index}
+          count={card.inPorts.length}
+          direction="in"
+          labeled={false}
+          decorative
+        />
+      ))}
+      {card.outPorts.map((port, index) => (
+        <PortHandle
+          key={`out-${port.name}`}
+          port={port}
+          index={index}
+          count={card.outPorts.length}
+          direction="out"
+          labeled={false}
+          ink={tile?.ink}
+          decorative
+        />
+      ))}
     </>
   );
 }

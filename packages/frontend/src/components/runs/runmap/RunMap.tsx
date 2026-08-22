@@ -123,7 +123,13 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
         id: link.id,
         type: 'data' as const,
         source: link.source,
+        /* Named, exactly as `convert.ts` names them on the canvas. An edge
+           anchored to the node rather than to a port leaves every branch from
+           the same pixel, so a gate's `approved` and `rejected` share a trunk
+           and read as one line that forks — which is not what the flow does. */
+        sourceHandle: `out-${link.sourcePort}`,
         target: link.target,
+        targetHandle: `in-${link.targetPort}`,
         data: {
           runState: link.state,
           count: link.count,

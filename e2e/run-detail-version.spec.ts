@@ -149,9 +149,16 @@ test('the run map draws the workflow the author drew, with the run on it', async
     await expect(map.getByRole('button', { name: `${name} — ${word}` })).toBeVisible();
   }
 
-  // §4.2's connectors: the branch that carried, and the one that did not.
-  await expect(map.getByText('approved · 1 item')).toBeVisible();
-  await expect(map.getByText('rejected · 0 items')).toBeVisible();
+  /* §4.2's connectors: the branch that carried, and the one that did not —
+     drawn by the **canvas's own `DataEdge`**, which is why they are now two
+     chips per edge rather than one concatenated `approved · 1 item` label. A
+     port name and a count are two facts and the editor has always drawn them
+     as two; the map spelling them as one string was the second half of the
+     fork `RunMapNode` closed for tiles. */
+  await expect(map.getByText('approved', { exact: true })).toBeVisible();
+  await expect(map.getByText('1 item').first()).toBeVisible();
+  await expect(map.getByText('rejected', { exact: true })).toBeVisible();
+  await expect(map.getByText('0 items')).toBeVisible();
 
   // Clicking a card selects that step in the workspace below — one selection,
   // two surfaces.

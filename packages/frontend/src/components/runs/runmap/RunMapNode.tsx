@@ -27,8 +27,17 @@
  *
  * The handles are anchors, not ports. A map has one line into a card and one
  * out of it whatever the flow's ports are — which branch a line left by is
- * carried on the line's own label (`rejected · 0 items`), where a reader can
- * read it, rather than by which pixel it starts from.
+ * carried on the line's own chip (`rejected`), where a reader can read it,
+ * rather than by which pixel it starts from.
+ *
+ * **The box is the tile, and the name hangs below it** — `TamtreeNode`'s own
+ * arrangement (`style={{ width: TILE_SIZE, height: TILE_SIZE }}` with the name
+ * absolutely placed at `top: TILE_SIZE + 10`), and it is load-bearing rather
+ * than cosmetic. React Flow anchors a handle to the *node box*, so a node sized
+ * to `NODE_SLOT_W` puts its handles 55px clear of the tile on each side and
+ * every edge stops in mid-air short of the step it points at. That is what
+ * `NODE_SLOT_W` is still for — the horizontal room a step *occupies*, which is
+ * `MAP_X_SCALE`'s business — not the size of the box.
  */
 
 import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
@@ -38,7 +47,6 @@ import { formatStepDuration } from '../../../editor/last-run';
 import { NodeIcon } from '../../../editor/node-icons';
 import { badgeFor } from '../../../editor/tile-status-badge';
 import {
-  NODE_SLOT_W,
   STATE_CLASS,
   TILE_ICON_SIZE,
   TILE_RADIUS,
@@ -114,13 +122,9 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
              card was visible, focusable by keyboard, and unclickable by mouse.
              `nopan` stops a press on the card panning the map underneath it. */
           'nopan pointer-events-auto',
-          /* The canvas's slot, not the card's old 168px: `NODE_SLOT_W` is what
-             the *name* needs, which is why it is wider than the tile, and it is
-             within 2px of what the card occupied — so `MAP_X_SCALE` and its gap
-             arithmetic survive this change untouched. */
-          'flex flex-col items-center gap-2.5 rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
+          'relative rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
         )}
-        style={{ width: NODE_SLOT_W }}
+        style={{ width: TILE_SIZE, height: TILE_SIZE }}
       >
         <span
           aria-hidden
@@ -141,10 +145,14 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
           <NodeIcon type={card.type} manifest={card.manifest} size={TILE_ICON_SIZE} />
           {badge}
         </span>
-        {/* The name below the tile, at the canvas's own treatment and measure —
-            plain text, no pill, `max-w-[150px]`, which is the width
-            `NODE_SLOT_W` is sized for. */}
-        <span className="flex max-w-[150px] flex-col items-center gap-[2px]">
+        {/* The name below the tile, at the canvas's own treatment, measure and
+            **placement** — plain text, no pill, `max-w-[150px]`, hung off the
+            tile's bottom edge rather than laid out under it, so the box stays
+            the tile and the handles stay on its edge. */}
+        <span
+          className="absolute left-1/2 flex max-w-[150px] -translate-x-1/2 flex-col items-center gap-[2px]"
+          style={{ top: TILE_SIZE + 10 }}
+        >
           <span className="max-w-full truncate text-sm font-bold leading-none tracking-[-0.01em] text-ink">
             {card.name}
           </span>

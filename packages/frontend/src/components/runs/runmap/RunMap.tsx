@@ -32,8 +32,9 @@ import { Background, Controls, ReactFlow, type Edge } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useEffect, useMemo, useState } from 'react';
 
+import { EDGE_TYPES, type DataEdgeData } from '../../../editor/DataEdge';
 import { RunMapNode, type RunMapFlowNode } from './RunMapNode';
-import { runMapCards, runMapLinks, type RunMapInput, type RunMapLink } from './run-map';
+import { runMapCards, runMapLinks, type RunMapInput } from './run-map';
 
 const NODE_TYPES = { runMapCard: RunMapNode };
 
@@ -68,25 +69,6 @@ export function useMapFits(): boolean {
   return fits;
 }
 
-/** The line's colour per state, from the same tokens the canvas's edges use.
- *  `skipped` is the one worth looking at twice: a decision the flow made is not
- *  a failure, so it is drawn quiet rather than red — the `0 items` on it is
- *  what says what happened. */
-const LINK_STROKE: Record<RunMapLink['state'], string> = {
-  hot: 'var(--running)',
-  taken: 'var(--good)',
-  done: 'var(--good)',
-  skipped: 'var(--line-2)',
-  blocked: 'var(--line-2)',
-  idle: 'var(--line-2)',
-};
-
-const LABEL_INK: Record<RunMapLink['tone'], string> = {
-  taken: 'var(--ink-2)',
-  empty: 'var(--danger-ink)',
-  pending: 'var(--ink-3)',
-};
-
 export interface RunMapProps extends RunMapInput {
   /** Whether the run has ended — `cardStateWord` needs it to tell *Queued* from
    *  *Didn't run*, which is the same absence read at two different times. */
@@ -118,21 +100,35 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
     [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf, runFinished, selectedId, onSelect],
   );
 
+  /**
+   * **The canvas's own connection** (`EDGE_TYPES.data`), not a styled default.
+   *
+   * F3 applied to the other half of the picture. `RunMapNode` was rebuilt to
+   * draw the canvas's *tile*, and the lines between the tiles stayed what they
+   * had always been: a bezier hairline with the port name and the count
+   * concatenated into one flat SVG label. Put the two windows side by side and
+   * the workflow was drawn twice — orthogonal with an arrowhead and two chips
+   * in the editor, curved and captioned here.
+   *
+   * `DataEdge` needs nothing this map does not already have: `runState` is the
+   * same `EdgeRunState` `run-graph` decides for both surfaces, `count` is the
+   * same measured number, and `portLabel` is the same port name. The two
+   * behaviours it adds on the canvas both stay off here by construction —
+   * `insertable` is unset, so no "+"; and `useEdgeInsert` returns `null` with
+   * no canvas listening, so it could not act on one anyway.
+   */
   const edges = useMemo<Edge[]>(
     () =>
       runMapLinks(input).map((link) => ({
         id: link.id,
+        type: 'data' as const,
         source: link.source,
         target: link.target,
-        // The port name rides with the count, because a reader asking "which
-        // way did it go" and one asking "how much went" are asking once.
-        label: link.port ? `${link.port} · ${link.label}` : link.label,
-        animated: link.state === 'hot',
-        style: { stroke: LINK_STROKE[link.state], strokeWidth: 1.5 },
-        labelStyle: { fill: LABEL_INK[link.tone], fontSize: 11, fontWeight: 600 },
-        labelBgStyle: { fill: 'var(--surface)' },
-        labelBgPadding: [4, 2] as [number, number],
-        labelBgBorderRadius: 4,
+        data: {
+          runState: link.state,
+          count: link.count,
+          portLabel: link.port,
+        } satisfies DataEdgeData,
       })),
     // Likewise — and `runMapLinks` reads only these two.
     [input.definition, input.graph],
@@ -144,6 +140,7 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         fitView
         fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
         proOptions={{ hideAttribution: true }}

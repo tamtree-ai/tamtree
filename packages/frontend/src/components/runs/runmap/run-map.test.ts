@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   cardStateWord,
-  connectorLabel,
   loopPasses,
   MAP_X_SCALE,
   runMapCards,
@@ -50,37 +49,6 @@ const GRAPH: RunGraph = {
   },
 };
 
-describe('connectorLabel', () => {
-  it('says what crossed, and calls a measured nothing what it is', () => {
-    expect(connectorLabel({ state: 'taken', count: 42 })).toEqual({
-      label: '42 items',
-      tone: 'taken',
-    });
-    // The most useful thing on a failed run's map: a decision, not a failure.
-    expect(connectorLabel({ state: 'skipped', count: 0 })).toEqual({
-      label: '0 items',
-      tone: 'empty',
-    });
-  });
-
-  it('pluralises only where it matters', () => {
-    expect(connectorLabel({ state: 'taken', count: 1 }).label).toBe('1 item');
-  });
-
-  it('distinguishes “not yet” from a measured zero', () => {
-    // Printing `0 items` over a connector nothing has reached yet is a claim
-    // about a decision the flow has not made.
-    expect(connectorLabel({ state: 'idle' })).toEqual({ label: 'not yet', tone: 'pending' });
-    expect(connectorLabel({ state: 'blocked' })).toEqual({ label: 'not yet', tone: 'pending' });
-  });
-
-  it('says “items” without a number where a pre-count run carried some', () => {
-    // `done` is run-graph's pre-S2 heuristic: the source finished and the
-    // target started, with nothing to say how much.
-    expect(connectorLabel({ state: 'done' })).toEqual({ label: 'items', tone: 'taken' });
-  });
-});
-
 describe('runMapCards', () => {
   it('draws the position the author placed, not one it computed', () => {
     const cards = runMapCards(input(GRAPH));
@@ -120,18 +88,23 @@ describe('runMapLinks', () => {
     expect(links.map((edge) => edge.port)).toEqual([undefined, 'true', 'false']);
   });
 
+  /* The verdict and the count, **unformatted** — the map hands both to the
+     canvas's own `DataEdge`, which is where a number becomes `1 item` and
+     where a measured `0` becomes the most useful chip on a failed run's map.
+     This module used to format it here, which is one of the two places the map
+     and the canvas had drifted apart. */
   it('reads each connector’s verdict and count from the same graph the canvas paints from', () => {
     const links = runMapLinks(input(GRAPH));
-    expect(links.map((edge) => `${edge.state}:${edge.label}`)).toEqual([
-      'taken:1 item',
-      'taken:1 item',
-      'skipped:0 items',
+    expect(links.map((edge) => `${edge.state}:${edge.count}`)).toEqual([
+      'taken:1',
+      'taken:1',
+      'skipped:0',
     ]);
   });
 
-  it('falls back to idle for a connector the graph never judged', () => {
+  it('falls back to idle, with nothing to say about a connector the graph never judged', () => {
     const links = runMapLinks(input({ nodes: {}, edges: {} }));
-    expect(links.every((edge) => edge.state === 'idle' && edge.label === 'not yet')).toBe(true);
+    expect(links.every((edge) => edge.state === 'idle' && edge.count === undefined)).toBe(true);
   });
 });
 

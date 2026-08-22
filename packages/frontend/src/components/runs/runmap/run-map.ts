@@ -57,37 +57,20 @@ export interface RunMapLink {
    *  `rejected` — and nothing for `main`, which every edge would carry. */
   port?: string;
   state: EdgeRunState;
-  /** §4.2's connector label: `42 items`, `0 items`, `not yet`. */
-  label: string;
-  /** What that label *is*: something that happened, a decision, or the absence
-   *  of an answer. The renderer colours from this rather than reading the
-   *  words back out of the label it was given. */
-  tone: 'taken' | 'empty' | 'pending';
-}
-
-/**
- * How many items crossed this connector, in words.
- *
- * Three cases, and they are genuinely different — which is why the tone is a
- * separate field. `42 items` is what happened. `0 items` is a **decision the
- * flow made**, and on a failed run's map it is the most useful thing on screen.
- * `not yet` is the absence of an answer rather than an answer of zero, and
- * printing `0 items` over a step that has not run yet is precisely the lie this
- * distinction exists to avoid.
- *
- * `done` is `run-graph`'s pre-S2 heuristic — the source finished and the target
- * started, with no count to prove how much. It carried something, and the
- * honest label for "some, unmeasured" is the plural noun with no number.
- */
-export function connectorLabel(edge: EdgeRun): Pick<RunMapLink, 'label' | 'tone'> {
-  if (edge.count === undefined) {
-    if (edge.state === 'done' || edge.state === 'taken') return { label: 'items', tone: 'taken' };
-    return { label: 'not yet', tone: 'pending' };
-  }
-  return {
-    label: `${edge.count.toLocaleString()} item${edge.count === 1 ? '' : 's'}`,
-    tone: edge.count === 0 ? 'empty' : 'taken',
-  };
+  /**
+   * How many items came down this port, when the run measured it — the
+   * canvas's own `EdgeRun.count`, carried through untouched.
+   *
+   * It used to be a **formatted string** here (`42 items`, `0 items`, `not
+   * yet`) plus a `tone` to colour it by, because this module drew the map's
+   * connectors itself. It no longer draws them: the map mounts the editor's
+   * `DataEdge`, which already turns a count into a chip and already knows that
+   * `0` is a measured nothing worth printing and `undefined` is an absence
+   * worth saying nothing about. Formatting the number here and then handing it
+   * to a component that formats numbers is how the two surfaces drifted the
+   * first time.
+   */
+  count?: number;
 }
 
 export interface RunMapInput {
@@ -167,7 +150,7 @@ export function runMapLinks(input: RunMapInput): RunMapLink[] {
       target: connection.to_node,
       port: connection.from_port === 'main' ? undefined : connection.from_port,
       state: edge.state,
-      ...connectorLabel(edge),
+      count: edge.count,
     };
   });
 }

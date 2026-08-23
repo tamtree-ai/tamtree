@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { flowAttentionTone, flowChips, flowStatus, flowTypeLabel } from './flow-card';
+import { flowAttentionTone, flowChips, flowStatus, flowStatusKey, flowTypeLabel } from './flow-card';
 import type { FlowRollupEntry, StudioFlow } from './flows';
 
 function makeFlow(overrides: Partial<StudioFlow> = {}): StudioFlow {
@@ -47,6 +47,23 @@ describe('flowAttentionTone', () => {
 
   it('is warning only when the last publish attempt is blocked', () => {
     expect(flowAttentionTone(makeFlow({ publish_status: 'blocked' }))).toBe('warn');
+  });
+});
+
+describe('flowStatusKey', () => {
+  it('buckets a flow the same way the badge does, minus the display copy', () => {
+    expect(flowStatusKey(makeFlow())).toBe('draft');
+    expect(flowStatusKey(makeFlow({ published_version: 2 }))).toBe('published');
+    expect(flowStatusKey(makeFlow({ publish_status: 'pending_gate' }))).toBe('pending_gate');
+    expect(flowStatusKey(makeFlow({ published_version: 2, publish_status: 'blocked' }))).toBe(
+      'blocked',
+    );
+  });
+
+  it('lets the gate outrank a published version, as the badge does', () => {
+    expect(flowStatusKey(makeFlow({ published_version: 3, publish_status: 'pending_gate' }))).toBe(
+      'pending_gate',
+    );
   });
 });
 

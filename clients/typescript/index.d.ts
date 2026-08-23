@@ -1007,6 +1007,60 @@ export interface components {
             /** Version */
             version: number;
         };
+        /**
+         * AppRuntimeOut
+         * @description What this workspace's compute looks like, in the order an admin asks it.
+         *
+         *     `tier` is the answer to the SEC-D3 question and takes three values, not two:
+         *     `app_runtime` (the pod runs this workspace's code), `subprocess` (the
+         *     self-host sandbox does), and `unavailable` — a hosted workspace with no
+         *     usable runtime, where the honest answer is that nothing may run code here.
+         *     Reporting that third state as `subprocess` would be the exact lie the
+         *     no-fallback rule exists to prevent.
+         */
+        AppRuntimeOut: {
+            /** Agent Version */
+            agent_version?: string | null;
+            /** Available */
+            available: boolean;
+            /** Contract Version */
+            contract_version?: number | null;
+            /** Cpu Millis */
+            cpu_millis?: number | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Endpoint Host */
+            endpoint_host?: string | null;
+            /** Entitled */
+            entitled: boolean;
+            /** Idle Gc Seconds */
+            idle_gc_seconds?: number | null;
+            /** Image Digest */
+            image_digest?: string | null;
+            /**
+             * Isolation
+             * @default {}
+             */
+            isolation: {
+                [key: string]: unknown;
+            };
+            /** Last Health At */
+            last_health_at?: string | null;
+            /** Max Timeout S */
+            max_timeout_s?: number | null;
+            /** Memory Mb */
+            memory_mb?: number | null;
+            /** Reason */
+            reason?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Status Reason */
+            status_reason?: string | null;
+            /** Tier */
+            tier: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** ApplyProposal */
         ApplyProposal: {
             /**

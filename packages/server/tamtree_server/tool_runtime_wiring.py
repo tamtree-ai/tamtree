@@ -23,6 +23,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolRuntime, ToolSpec
 from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime, StaticEndpointResolver
 
+from tamtree_server.app_runtime import PostgresEndpointResolver
 from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
@@ -77,28 +78,54 @@ def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -
     return resolve
 
 
-def build_code_runtime(settings: Settings, subprocess_runtime: ToolRuntime) -> ToolRuntime:
+def build_code_runtime(
+    settings: Settings,
+    subprocess_runtime: ToolRuntime,
+    *,
+    db_engine: AsyncEngine | None = None,
+) -> ToolRuntime:
     """Which driver runs a Code step on this deployment (D16).
 
-    Two answers, one decision point. Without `TAMTREE_APP_RUNTIME_ENDPOINT` the
-    step runs in this worker's subprocess sandbox, exactly as it always has.
-    With it, the step is dispatched to the App Runtime agent instead — and the
-    subprocess driver is not kept as a fallback, deliberately: falling back to a
-    weaker boundary when the stronger one is unreachable is precisely what
-    SEC-D3 forbids, so an unreachable runtime fails the step.
+    Three shapes, one decision point, in the order they are ruled out:
+
+    1. **Hosted multi-tenant** — always the App Runtime driver, resolving an
+       endpoint *per workspace* from `workspace_runtimes` (batch 3). The
+       subprocess sandbox is never a legal driver here (SEC-D3), so it is not
+       selected even when a workspace has no runtime: that workspace's steps
+       fail with a refusal, which is the outcome the control exists to produce.
+    2. **`TAMTREE_APP_RUNTIME_ENDPOINT` set** — the self-host shape: one agent
+       container beside the app, every workspace on it the same tenant.
+    3. **Neither** — this worker's subprocess sandbox, exactly as always.
+
+    In none of them is the subprocess driver kept as a fallback behind the App
+    Runtime one: falling back to a weaker boundary when the stronger one is
+    unreachable is precisely what SEC-D3 forbids, so an unreachable runtime
+    fails the step.
     """
     endpoint = (settings.app_runtime_endpoint or "").strip()
+    if settings.is_hosted_profile():
+        if endpoint:
+            # One address for every workspace is one pod for every tenant. On
+            # hosted multi-tenant that is the failure this subproject exists to
+            # prevent, so it is refused at boot rather than discovered later —
+            # and refused rather than ignored, because a setting that silently
+            # does nothing is how an operator comes to believe it did something.
+            raise RuntimeError(
+                "TAMTREE_APP_RUNTIME_ENDPOINT is a single-tenant setting and this "
+                "deployment is hosted multi-tenant: per-workspace runtime resolution "
+                "is required (SEC-D3)"
+            )
+        if db_engine is None:
+            # The resolver *is* the control plane's database. A hosted process
+            # that cannot reach it cannot answer "where does this workspace
+            # execute", and answering it wrong is the only failure that matters.
+            raise RuntimeError(
+                "hosted multi-tenant requires a database engine to resolve each "
+                "workspace's App Runtime (SEC-D3)"
+            )
+        return GrpcWorkspaceRuntime(PostgresEndpointResolver(db_engine))
     if not endpoint:
         return subprocess_runtime
-    if settings.is_hosted_profile():
-        # One address for every workspace is one pod for every tenant. On
-        # hosted multi-tenant that is the failure this subproject exists to
-        # prevent, so it is refused at boot rather than discovered later.
-        raise RuntimeError(
-            "TAMTREE_APP_RUNTIME_ENDPOINT is a single-tenant setting and this "
-            "deployment is hosted multi-tenant: per-workspace runtime resolution "
-            "is required (SEC-D3)"
-        )
     return GrpcWorkspaceRuntime(StaticEndpointResolver(endpoint))
 
 
@@ -133,7 +160,7 @@ def build_tool_runtime(
     if Settings().env != "prod":
         native_runtimes[DEV_ACTION_ENTRYPOINT] = DevActionRuntime()
     return CompositeToolRuntime(
-        code_runtime=build_code_runtime(Settings(), subprocess_runtime),
+        code_runtime=build_code_runtime(Settings(), subprocess_runtime, db_engine=db_engine),
         idempotency_factory=lambda workspace_id: PostgresIdempotencyStore(
             db_engine, workspace_id=workspace_id
         ),

@@ -1,0 +1,240 @@
+"""SEC-D3's lift condition and the per-workspace resolver (D16, batch 3).
+
+Two questions, one row: *may this workspace run code* (admission) and *where*
+(dispatch). Both are answered from `workspace_runtimes`, and both must answer
+"no" in every state that is not exactly `ready` — because the alternative to a
+refusal here is not a slower step, it is tenant code on a boundary the control
+plane already decided was too weak for it.
+
+The negative cases carry the weight. A lift that is too generous is invisible
+until it is an incident, so each one asserts the specific state that must not
+lift, not merely that something refused.
+"""
+
+import json
+import uuid
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_server.app_runtime import (
+    PostgresEndpointResolver,
+    evaluate_lift,
+    isolation_shortfall,
+    load_runtime,
+    runtime_refusal,
+)
+
+FLOOR: dict[str, Any] = {
+    "runtime_class": "gvisor",
+    "network_policy_enforced": True,
+    "seccomp_enforced": True,
+    "read_only_root_fs": True,
+}
+
+
+class Gate:
+    """An `EntitlementGate` that answers from a set, like a SaaS control plane's
+    would. The OSS default allows everything, which is why the interesting tests
+    are the ones that do not."""
+
+    def __init__(self, *features: str) -> None:
+        self._features = set(features)
+
+    async def check(self, workspace_id: str, feature: str) -> bool:
+        return feature in self._features
+
+
+async def _workspace(admin_engine: AsyncEngine) -> str:
+    ws = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :s, :s)"),
+            {"id": ws, "s": f"ws-{ws[:8]}"},
+        )
+    return ws
+
+
+async def _seed_runtime(engine: AsyncEngine, workspace_id: str, **columns: Any) -> None:
+    values: dict[str, Any] = {
+        "status": "ready",
+        "endpoint": "dns:///runtime.tenants:8443",
+        "contract_version": 1,
+        "isolation": FLOOR,
+        **columns,
+    }
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_runtimes"
+                " (workspace_id, status, endpoint, contract_version, isolation)"
+                " VALUES (:ws, :status, :endpoint, :contract_version, CAST(:isolation AS jsonb))"
+                " ON CONFLICT (workspace_id) DO UPDATE SET"
+                "  status = EXCLUDED.status, endpoint = EXCLUDED.endpoint,"
+                "  contract_version = EXCLUDED.contract_version, isolation = EXCLUDED.isolation"
+            ),
+            {"ws": workspace_id, **values, "isolation": json.dumps(values["isolation"])},
+        )
+
+
+# --- the isolation floor (SEC-D3 condition c) ---------------------------------
+
+
+def test_the_floor_is_met_by_a_complete_report() -> None:
+    assert isolation_shortfall(FLOOR) is None
+
+
+@pytest.mark.parametrize(
+    "missing",
+    ["runtime_class", "network_policy_enforced", "seccomp_enforced", "read_only_root_fs"],
+)
+def test_every_element_of_the_floor_is_load_bearing(missing: str) -> None:
+    """Each element on its own is enough to refuse. Written as a sweep because
+    the failure mode is someone relaxing one of them and nothing noticing."""
+    report = dict(FLOOR)
+    report[missing] = "" if missing == "runtime_class" else False
+    assert isolation_shortfall(report) is not None
+
+
+def test_a_pod_on_the_default_runtime_class_is_not_a_boundary() -> None:
+    """The real-world shape of this failure: a cluster with no gVisor
+    RuntimeClass installed schedules the pod on the default one and everything
+    else looks healthy."""
+    report = dict(FLOOR) | {"runtime_class": "runc"}
+    assert "kernel-isolating" in (isolation_shortfall(report) or "")
+
+
+def test_no_report_at_all_is_a_refusal_not_a_pass() -> None:
+    assert isolation_shortfall(None) is not None
+    assert isolation_shortfall({}) is not None
+
+
+# --- the row's own conditions (b) ---------------------------------------------
+
+
+def test_no_runtime_is_a_refusal() -> None:
+    assert runtime_refusal(None, contract_major=1) is not None
+
+
+@pytest.mark.parametrize(
+    "status", ["requested", "provisioning", "sleeping", "unhealthy", "deprovisioning", "failed"]
+)
+async def test_only_ready_takes_work(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine, status: str
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, status=status)
+    async with app_engine.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
+        runtime = await load_runtime(conn, ws)
+    assert runtime is not None
+    assert runtime_refusal(runtime, contract_major=1) is not None
+
+
+async def test_an_unknown_contract_major_is_refused_before_a_channel_is_opened(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """The client refuses this on the wire too. Refusing it here as well means a
+    workspace whose runtime was rolled to a newer contract stops being admitted
+    rather than failing one step at a time."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, contract_version=2)
+    resolver = PostgresEndpointResolver(app_engine, contract_major=1)
+    assert await resolver.resolve(ws) is None
+
+
+# --- the resolver -------------------------------------------------------------
+
+
+async def test_a_ready_runtime_resolves_to_its_endpoint(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws)
+    endpoint = await PostgresEndpointResolver(app_engine).resolve(ws)
+    assert endpoint is not None
+    assert endpoint.target == "dns:///runtime.tenants:8443"
+
+
+async def test_a_workspace_with_no_runtime_resolves_to_nothing(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """`None`, which the driver turns into a failed step — never a fallback to a
+    weaker driver, which is the one outcome SEC-D3 never permits."""
+    ws = await _workspace(admin_engine)
+    assert await PostgresEndpointResolver(app_engine).resolve(ws) is None
+
+
+async def test_one_workspaces_runtime_is_not_anothers(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """The whole reason the static resolver is refused on hosted: the answer is
+    per workspace, and RLS is what makes that true rather than a WHERE clause."""
+    tenant, neighbour = await _workspace(admin_engine), await _workspace(admin_engine)
+    await _seed_runtime(app_engine, tenant)
+    resolver = PostgresEndpointResolver(app_engine)
+    assert await resolver.resolve(tenant) is not None
+    assert await resolver.resolve(neighbour) is None
+
+
+# --- the lift (all three conditions) ------------------------------------------
+
+
+async def test_the_lift_needs_the_entitlement(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws)
+    decision = await evaluate_lift(app_engine, Gate(), ws)
+    assert decision.lifted is False
+    assert decision.entitled is False
+    assert "plan" in (decision.reason or "")
+
+
+async def test_the_entitlement_alone_does_not_lift(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """SEC-D3's accept criterion, verbatim: `app_runtime` on but no healthy
+    runtime is still a refusal."""
+    ws = await _workspace(admin_engine)
+    decision = await evaluate_lift(app_engine, Gate("app_runtime"), ws)
+    assert decision.lifted is False
+    assert decision.entitled is True
+    assert decision.status is None
+
+
+async def test_entitlement_plus_a_healthy_runtime_lifts(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws)
+    decision = await evaluate_lift(app_engine, Gate("app_runtime"), ws)
+    assert decision.lifted is True
+    assert decision.reason is None
+    assert decision.status == "ready"
+
+
+async def test_a_runtime_going_unhealthy_takes_the_lift_back(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """Nothing is cached, so this is the next admission, not the next deploy."""
+    ws = await _workspace(admin_engine)
+    gate = Gate("app_runtime")
+    await _seed_runtime(app_engine, ws)
+    assert (await evaluate_lift(app_engine, gate, ws)).lifted is True
+    await _seed_runtime(app_engine, ws, status="unhealthy")
+    assert (await evaluate_lift(app_engine, gate, ws)).lifted is False
+
+
+async def test_a_runtime_below_the_isolation_floor_does_not_lift(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, isolation=dict(FLOOR) | {"runtime_class": "runc"})
+    decision = await evaluate_lift(app_engine, Gate("app_runtime"), ws)
+    assert decision.lifted is False
+    assert decision.status == "ready"  # serving, and still not admissible

@@ -63,6 +63,7 @@ from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
+from tamtree_server.app_runtime import LiftDecision, evaluate_lift
 from tamtree_server.audit import record_audit
 from tamtree_server.concurrency import (
     CONCURRENCY_LIMIT_CODE,
@@ -545,7 +546,17 @@ async def check_compute_entitlements(
     (`AllowAllEntitlementGate`) allows everything, so single-tenant is
     unaffected. A denial fails **closed** with 403 + an `entitlement.denied`
     audit row so the SaaS control plane sees the attempt. The control plane
-    swaps in its own gate via the hook registry (§17.7)."""
+    swaps in its own gate via the hook registry (§17.7).
+
+    **The lift (D16, §7.1.D).** The prohibition binds the *driver*, not the
+    tier, so a workspace the gate refuses is admitted anyway when its App
+    Runtime can take the work — entitlement on, runtime `ready` at a contract
+    major this build speaks, isolation floor met (`app_runtime.evaluate_lift`).
+    The code then executes in that workspace's own pod and never on this
+    worker's subprocess sandbox, which is what the gate was protecting.
+    Evaluated here, at admission, and never cached: a workspace whose runtime
+    went unhealthy loses `code_node` on its next publish, not on the next
+    redeploy."""
     code_nodes = [node for node in definition.nodes if node.type == _CODE_NODE_TYPE]
     if not code_nodes:
         return
@@ -555,12 +566,23 @@ async def check_compute_entitlements(
     features = ["code_node"]
     if any(bool(node.params.get("allow_network")) for node in code_nodes):
         features.append("network_egress")
+    lift: LiftDecision | None = None
     for feature in features:
         if await gate.check(ctx.workspace_id, feature):
             continue
+        # Both features lift on the same runtime and for the same reason: the
+        # pod's default-deny NetworkPolicy and its egress sidecar are where raw
+        # sockets are actually mediated (SEC-C3), which is the assurance the
+        # subprocess sandbox cannot give. Evaluated at most once per admission.
+        if lift is None:
+            lift = await evaluate_lift(engine, gate, ctx.workspace_id)
+        if lift.lifted:
+            continue
         # Audit the denial in its own short transaction so the row commits even
         # though the caller's publish/run transaction rolls back on the 403
-        # (mirrors policies_api._audit_denied).
+        # (mirrors policies_api._audit_denied). The runtime's state rides along:
+        # "their plan is wrong" and "their pod is unhealthy" are the same 403 to
+        # the caller and completely different tickets to whoever answers it.
         async with engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"),
@@ -572,7 +594,11 @@ async def check_compute_entitlements(
                 action="entitlement.denied",
                 target_type="flow",
                 outcome="denied",
-                metadata={"feature": feature},
+                metadata={
+                    "feature": feature,
+                    "app_runtime_status": lift.status,
+                    "app_runtime_refusal": lift.reason,
+                },
             )
         raise ApiError(
             403,

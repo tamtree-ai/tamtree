@@ -313,9 +313,9 @@ class Settings(BaseSettings):
     # worker's own subprocess sandbox. One address for the whole deployment is
     # the *self-host* shape — a Compose profile running one agent container
     # beside the app, where every workspace is the same tenant. Hosted
-    # multi-tenant resolves an endpoint per workspace from `workspace_runtimes`
-    # (batch 3); until that lands, setting this on a hosted deployment would
-    # put every tenant in one pod, so the boot refuses it.
+    # multi-tenant reads a per-workspace endpoint from `workspace_runtimes`
+    # instead, so setting this there would put every tenant in one pod — the
+    # boot refuses it outright rather than letting it look configured.
     app_runtime_endpoint: str | None = Field(
         default=None, validation_alias="TAMTREE_APP_RUNTIME_ENDPOINT"
     )

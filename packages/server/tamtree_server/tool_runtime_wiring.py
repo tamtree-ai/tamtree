@@ -23,7 +23,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolRuntime, ToolSpec
 from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime, StaticEndpointResolver
 
-from tamtree_server.app_runtime import PostgresEndpointResolver
+from tamtree_server.app_runtime import PostgresEndpointResolver, build_channel_credentials
 from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
@@ -123,10 +123,20 @@ def build_code_runtime(
                 "hosted multi-tenant requires a database engine to resolve each "
                 "workspace's App Runtime (SEC-D3)"
             )
-        return GrpcWorkspaceRuntime(PostgresEndpointResolver(db_engine))
+        # Edge ⑦ is mutually authenticated on hosted, or the boot fails: a
+        # plaintext dial to a tenant's executor is not a degraded mode of this
+        # design, it is a different one.
+        return GrpcWorkspaceRuntime(
+            PostgresEndpointResolver(db_engine, credentials=build_channel_credentials(settings))
+        )
     if not endpoint:
         return subprocess_runtime
-    return GrpcWorkspaceRuntime(StaticEndpointResolver(endpoint))
+    # Self-host may still be configured with mTLS; `None` (nothing configured)
+    # leaves the channel insecure, which on a private Compose network is what it
+    # looks like rather than something quietly weakened.
+    return GrpcWorkspaceRuntime(
+        StaticEndpointResolver(endpoint, credentials=build_channel_credentials(settings))
+    )
 
 
 def build_tool_runtime(

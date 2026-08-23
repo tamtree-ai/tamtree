@@ -336,6 +336,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 temporal_system = None
             if temporal_system is not None:
                 from tamtree_server.system_schedules import (
+                    ensure_app_runtime_schedule,
                     ensure_binary_gc_schedule,
                     ensure_guardrail_drift_schedule,
                     ensure_kb_sync_schedule,
@@ -370,6 +371,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_kb_sync_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("kb-sync schedule bootstrap failed: %s", exc)
+                try:
+                    # D16 batch 3: registered on every deployment, not only the
+                    # hosted one. A self-host box has no fleet, so the sweep
+                    # scans, finds nothing and costs one query — cheaper than a
+                    # conditional whose two branches drift.
+                    await ensure_app_runtime_schedule(
+                        temporal_system, interval_s=settings.app_runtime_health_interval_s
+                    )
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("app-runtime schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,

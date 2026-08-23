@@ -188,7 +188,10 @@ async def request_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut
                 " VALUES (:ws, :status, :by)"
                 " ON CONFLICT (workspace_id) DO UPDATE SET"
                 "  status = EXCLUDED.status, status_reason = NULL,"
-                "  requested_by = EXCLUDED.requested_by, updated_at = now()"
+                "  requested_by = EXCLUDED.requested_by, updated_at = now(),"
+                # The clock the reconciler's provisioning timeout runs on starts
+                # when the status changes, and asking again is a status change.
+                "  status_since = now()"
             ),
             {
                 "ws": ctx.workspace_id,
@@ -228,8 +231,8 @@ async def release_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> Response:
             raise ApiError(404, "not_found", "this workspace has no App Runtime")
         await conn.execute(
             text(
-                "UPDATE workspace_runtimes SET status = :status, updated_at = now()"
-                " WHERE workspace_id = :ws"
+                "UPDATE workspace_runtimes SET status = :status, updated_at = now(),"
+                " status_since = now() WHERE workspace_id = :ws"
             ),
             {"ws": ctx.workspace_id, "status": STATUS_DEPROVISIONING},
         )

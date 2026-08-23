@@ -37,6 +37,19 @@ def _settings(**env: str) -> Settings:
     return Settings(**env)  # type: ignore[arg-type]
 
 
+@pytest.fixture
+def mtls(tmp_path: Any) -> dict[str, str]:
+    """Edge ⑦ client material. Hosted refuses to boot without it (below), so
+    every hosted test carries it — the files' *contents* are never parsed here,
+    only read, because what is under test is the wiring and not TLS itself."""
+    files = {}
+    for name in ("ca", "cert", "key"):
+        path = tmp_path / f"{name}.pem"
+        path.write_text(f"-----BEGIN {name.upper()}-----\n")
+        files[f"TAMTREE_APP_RUNTIME_{name.upper()}_FILE"] = str(path)
+    return files
+
+
 def test_without_an_endpoint_the_subprocess_driver_is_kept() -> None:
     """The default, and the whole self-host story: nothing configured means
     nothing changes."""
@@ -90,28 +103,81 @@ async def test_hosted_resolves_per_workspace(app_engine: AsyncEngine) -> None:
     assert isinstance(vars(selected)["_resolver"], PostgresEndpointResolver)
 
 
-async def test_hosted_keeps_no_subprocess_fallback(app_engine: AsyncEngine) -> None:
+async def test_hosted_keeps_no_subprocess_fallback(
+    app_engine: AsyncEngine, mtls: dict[str, str]
+) -> None:
     """A hosted workspace with no runtime gets a failed step, not a quiet
     downgrade — which is only structurally true if the selected driver never
     holds the driver it replaced."""
     subprocess_runtime = FakeSubprocessRuntime()
     selected = build_code_runtime(
-        _settings(TAMTREE_DEPLOYMENT_PROFILE="hosted"),
+        _settings(TAMTREE_DEPLOYMENT_PROFILE="hosted", **mtls),
         subprocess_runtime,
         db_engine=app_engine,
     )
     assert subprocess_runtime not in vars(selected).values()
 
 
-def test_hosted_without_a_database_refuses_to_boot() -> None:
+def test_hosted_without_a_database_refuses_to_boot(mtls: dict[str, str]) -> None:
     """The resolver *is* the control plane's database. A hosted process that
     cannot reach it cannot answer where a workspace executes, and guessing is
     the only failure that matters here."""
     with pytest.raises(RuntimeError, match="database engine"):
-        build_code_runtime(_settings(TAMTREE_DEPLOYMENT_PROFILE="hosted"), FakeSubprocessRuntime())
+        build_code_runtime(
+            _settings(TAMTREE_DEPLOYMENT_PROFILE="hosted", **mtls), FakeSubprocessRuntime()
+        )
 
 
 def test_whitespace_is_not_configuration() -> None:
     subprocess_runtime = FakeSubprocessRuntime()
     settings = _settings(TAMTREE_APP_RUNTIME_ENDPOINT="   ")
     assert build_code_runtime(settings, subprocess_runtime) is subprocess_runtime
+
+
+# --- edge ⑦'s client identity (mTLS) ------------------------------------------
+
+
+def test_hosted_refuses_to_boot_without_mtls_material() -> None:
+    """Dialing a tenant's executor in plaintext is not a degraded mode of this
+    design, it is a different one — so a hosted deployment that forgot the
+    certificates fails at boot rather than at the first step."""
+    with pytest.raises(RuntimeError, match="requires mTLS"):
+        build_code_runtime(_settings(TAMTREE_DEPLOYMENT_PROFILE="hosted"), FakeSubprocessRuntime())
+
+
+def test_a_partial_mtls_configuration_is_an_error_not_a_downgrade(tmp_path: Any) -> None:
+    """The failure worth refusing: a mistyped path silently leaving the channel
+    unauthenticated. Two of three is a mistake someone made, not a choice."""
+    ca = tmp_path / "ca.pem"
+    ca.write_text("-----BEGIN CA-----\n")
+    with pytest.raises(RuntimeError, match="all three"):
+        build_code_runtime(
+            _settings(
+                TAMTREE_APP_RUNTIME_ENDPOINT="127.0.0.1:50051",
+                TAMTREE_APP_RUNTIME_CA_FILE=str(ca),
+            ),
+            FakeSubprocessRuntime(),
+        )
+
+
+def test_self_host_without_certificates_is_insecure_and_looks_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Compose profile on a private network has no edge ⑦ to protect. The
+    channel is insecure, the resolver carries no credentials, and nothing
+    pretends otherwise."""
+    selected = build_code_runtime(
+        _settings(TAMTREE_APP_RUNTIME_ENDPOINT="127.0.0.1:50051"), FakeSubprocessRuntime()
+    )
+    resolver = vars(selected)["_resolver"]
+    assert vars(resolver)["_endpoint"].credentials is None
+
+
+def test_the_configured_material_reaches_the_dialing_end(mtls: dict[str, str]) -> None:
+    """Credentials that are built and then not handed to the driver would leave
+    a hosted deployment believing it had mTLS while dialing without it."""
+    selected = build_code_runtime(
+        _settings(TAMTREE_APP_RUNTIME_ENDPOINT="127.0.0.1:50051", **mtls), FakeSubprocessRuntime()
+    )
+    resolver = vars(selected)["_resolver"]
+    assert vars(resolver)["_endpoint"].credentials is not None

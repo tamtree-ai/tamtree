@@ -255,6 +255,8 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.partitions import PgPartitionMaintainer
 
     partitions = PgPartitionMaintainer(db_engine)
+    from tamtree_server.app_runtime import build_channel_credentials
+    from tamtree_server.app_runtime_reconciler import build_workspace_runtime_reconciler
     from tamtree_server.kb_sync import PgKbSyncScanner
     from tamtree_server.knowledge_indexing import EngineIndexer, KnowledgeIndexService
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
@@ -366,6 +368,15 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # as the engine because re-syncability is asked of each document's
         # registered source rather than matched against a list of kinds.
         kb_sync=PgKbSyncScanner(db_engine, registry),
+        # D16 batch 3: the App Runtime's actuator. It shares this process's
+        # edge-⑦ client material with the dispatch path deliberately — a
+        # reconciler that could certify a runtime the driver cannot speak to
+        # would leave a workspace `ready` and unusable at the same time.
+        workspace_runtimes=build_workspace_runtime_reconciler(
+            db_engine,
+            settings=settings,
+            credentials=build_channel_credentials(settings),
+        ),
         ingestor=ServerIngestor(
             engine=db_engine,
             registry=registry,

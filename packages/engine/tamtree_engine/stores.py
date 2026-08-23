@@ -53,6 +53,7 @@ if TYPE_CHECKING:
         PromotionGateItem,
         PromotionOutcome,
         PublishedFlow,
+        RuntimeReconcileResult,
         SkillScanResult,
         StepRecord,
         TriggeredRun,
@@ -92,6 +93,7 @@ __all__ = [
     "SkillSource",
     "TraceStore",
     "WorkspaceObjectStore",
+    "WorkspaceRuntimeReconciler",
     "draft_definition_key",
     "nested_trigger_input_key",
     "run_options_key",
@@ -900,6 +902,39 @@ class PartitionMaintainer(Protocol):
     created, so a steady-state tick reports 0."""
 
     async def ensure_partitions(self, *, now: "datetime", months_ahead: int) -> int: ...
+
+
+@runtime_checkable
+class WorkspaceRuntimeReconciler(Protocol):
+    """D16 batch 3: the App Runtime's actuator seam — the thing that makes
+    `workspace_runtimes` describe a cluster rather than an intention.
+
+    Swept by `WorkspaceRuntimeSweepWorkflow` in `tamtree-system`, so like
+    `KbSyncScanner` it reads across workspaces and its methods carry the
+    workspace rather than assuming one. The split of responsibility is the point
+    of the seam: the workflow decides *when* and *how many*, and the
+    implementation decides what a runtime in a given state needs — installing a
+    chart, dialing a pod, tearing one down — because all three of those are
+    control-plane knowledge the engine has no business holding.
+
+    Nothing here returns a channel, an endpoint or a credential. The engine
+    worker dispatches tenant code through `ToolRuntime`; that this seam and that
+    driver both end up talking to the same pod is a fact about the deployment,
+    not a coupling the engine can see.
+    """
+
+    async def scan(self, *, limit: int) -> list[str]:
+        """Workspaces whose runtime needs attention, most stale first: every row
+        that is not `ready`, plus `ready` rows whose health report has aged out.
+        Bounded by `limit`; the remainder stay actionable for the next tick."""
+        ...
+
+    async def reconcile(self, workspace_id: str) -> "RuntimeReconcileResult":
+        """Apply this workspace's desired state, dial what is running, and write
+        back what was observed. Idempotent: a repeated call on an unchanged
+        runtime re-probes and reports `changed=False`, which is what makes the
+        activity safe under at-least-once execution."""
+        ...
 
 
 @runtime_checkable

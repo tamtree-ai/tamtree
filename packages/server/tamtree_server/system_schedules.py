@@ -19,6 +19,7 @@ from tamtree_engine import (
     KbSyncSweepInput,
     OnlineEvalTickInput,
     PartitionMaintenanceInput,
+    RuntimeSweepInput,
     TraceRetentionInput,
 )
 from tamtree_engine.workflows import (
@@ -28,6 +29,7 @@ from tamtree_engine.workflows import (
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
     TraceRetentionWorkflow,
+    WorkspaceRuntimeSweepWorkflow,
 )
 from temporalio.client import (
     Client,
@@ -41,12 +43,14 @@ from temporalio.client import (
 )
 
 __all__ = [
+    "APP_RUNTIME_SCHEDULE_ID",
     "BINARY_GC_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
     "KB_SYNC_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
     "PARTITION_MAINTENANCE_SCHEDULE_ID",
     "TRACE_RETENTION_SCHEDULE_ID",
+    "ensure_app_runtime_schedule",
     "ensure_binary_gc_schedule",
     "ensure_guardrail_drift_schedule",
     "ensure_kb_sync_schedule",
@@ -239,6 +243,43 @@ async def ensure_kb_sync_schedule(client: Client) -> None:
                     intervals=[
                         ScheduleIntervalSpec(every=timedelta(minutes=_KB_SYNC_INTERVAL_MINUTES))
                     ]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+APP_RUNTIME_SCHEDULE_ID = "tamtree-app-runtime-reconcile"
+
+
+async def ensure_app_runtime_schedule(client: Client, *, interval_s: int = 60) -> None:
+    """Create the App Runtime reconcile Schedule if it does not exist yet (D16
+    batch 3). The interval comes from `TAMTREE_APP_RUNTIME_HEALTH_INTERVAL_S`.
+
+    **The cadence is a security parameter**, unlike every other schedule in this
+    module. SEC-D3's isolation floor is evaluated at admission against the
+    isolation report the reconciler last stored, so a runtime that stops meeting
+    the floor keeps admitting work for at most one interval. Every other tick
+    here is chosen for how often the work is *needed*; this one is chosen for
+    how long a wrong answer may persist.
+
+    Overlap SKIP for the same reason as the others — a tick still fanning out
+    must not be doubled — with one consequence worth naming: a sweep that runs
+    long stretches that window. The per-workspace activity timeout is what
+    bounds it, which is why it is a minute rather than the fleet's patience.
+    """
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            APP_RUNTIME_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    WorkspaceRuntimeSweepWorkflow.run,
+                    RuntimeSweepInput(),
+                    id="app-runtime-reconcile",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
                 ),
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             ),

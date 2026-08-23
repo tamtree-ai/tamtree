@@ -1454,6 +1454,63 @@ class PartitionMaintenanceResult(BaseModel):
     created: int = 0
 
 
+# -- D16 App Runtime reconciliation (tamtree-system) ---------------------------
+
+
+class RuntimeSweepInput(BaseModel):
+    """`WorkspaceRuntimeSweepWorkflow` argument (tamtree-system, D16 batch 3).
+
+    `max_runtimes` bounds a tick at the workspace. Nothing is lost by the cap:
+    a runtime this tick did not reach is still actionable on the next one, and
+    the scan orders by how stale each row is, so the ones waiting longest go
+    first rather than the ones whose ids sort first."""
+
+    max_runtimes: int = Field(default=100, gt=0)
+
+
+class RuntimeSweepScan(BaseModel):
+    """The workspaces whose runtimes need the reconciler's attention this tick —
+    every row that is not `ready`, plus the `ready` ones whose health report has
+    aged past the interval.
+
+    Only ids travel: the reconcile activity re-reads the row it is about to act
+    on, because a scan is a snapshot and acting on a snapshot is how a runtime
+    someone released thirty seconds ago gets provisioned again."""
+
+    workspace_ids: list[str] = Field(default_factory=list)
+
+
+class RuntimeReconcileInput(BaseModel):
+    """One workspace's runtime, reconciled: desired state applied to the
+    cluster, the pod dialed, observed state written back."""
+
+    workspace_id: str
+
+
+class RuntimeReconcileResult(BaseModel):
+    """What the row says after this reconcile.
+
+    `changed` is whether the status moved, which is what a tick reports and what
+    an operator watching a rollout actually wants to see; a steady-state fleet
+    reconciles every runtime and changes none of them."""
+
+    workspace_id: str
+    status: str
+    changed: bool = False
+    reason: str | None = None
+
+
+class RuntimeSweepResult(BaseModel):
+    """How much one tick touched. `failed` counts runtimes whose reconcile
+    raised — the sweep continues past them rather than abandoning the fleet for
+    one unreachable pod, and the count is what makes that visible."""
+
+    scanned: int = 0
+    reconciled: int = 0
+    changed: int = 0
+    failed: int = 0
+
+
 # -- P7.6 online quality (tamtree-system) ----------------------------------------
 
 

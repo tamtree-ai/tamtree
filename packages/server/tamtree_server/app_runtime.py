@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
@@ -41,10 +42,17 @@ from tamtree_sdk.workspace_runtime import CONTRACT_MAJOR, RuntimeEndpoint
 
 __all__ = [
     "APP_RUNTIME_FEATURE",
+    "STATUS_DEPROVISIONING",
+    "STATUS_FAILED",
+    "STATUS_PROVISIONING",
     "STATUS_READY",
+    "STATUS_REQUESTED",
+    "STATUS_SLEEPING",
+    "STATUS_UNHEALTHY",
     "LiftDecision",
     "PostgresEndpointResolver",
     "WorkspaceRuntime",
+    "build_channel_credentials",
     "evaluate_lift",
     "isolation_shortfall",
     "load_runtime",
@@ -73,7 +81,7 @@ KERNEL_ISOLATED_CLASSES = frozenset({"gvisor", "runsc"})
 _COLUMNS = (
     "workspace_id, status, status_reason, endpoint, contract_version, agent_version,"
     " image_digest, isolation, cpu_millis, memory_mb, max_timeout_s, idle_gc_seconds,"
-    " last_health_at, last_used_at, created_at, updated_at"
+    " last_health_at, last_used_at, status_since, created_at, updated_at"
 )
 
 
@@ -97,6 +105,10 @@ class WorkspaceRuntime:
     idle_gc_seconds: int
     last_health_at: datetime | None
     last_used_at: datetime | None
+    #: When the current `status` began. Distinct from `updated_at`, which moves
+    #: on every reconcile tick: this is what makes "stuck provisioning" a
+    #: question with an answer.
+    status_since: datetime
     created_at: datetime
     updated_at: datetime
 
@@ -173,6 +185,7 @@ async def load_runtime(conn: AsyncConnection, workspace_id: str) -> WorkspaceRun
         idle_gc_seconds=int(row.idle_gc_seconds),
         last_health_at=row.last_health_at,
         last_used_at=row.last_used_at,
+        status_since=row.status_since,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -277,3 +290,48 @@ class PostgresEndpointResolver:
         if runtime_refusal(runtime, contract_major=self._contract_major) is not None:
             return None
         return RuntimeEndpoint(target=runtime.endpoint, credentials=self._credentials)
+
+
+def build_channel_credentials(settings: Any) -> Any | None:
+    """Edge ⑦'s client half: the mTLS material every dial to a runtime carries.
+
+    Three files, all three or none — the platform CA that signs the runtime
+    pods' server certificates, and this worker's own certificate and key, which
+    the pod's Envoy sidecar requires (`require_client_certificate`). Built once
+    at boot and shared by the two things that dial a pod: the dispatch path's
+    `PostgresEndpointResolver` and the reconciler's health probe. One object
+    means the reconciler cannot end up trusting a runtime the dispatch path
+    would refuse to speak to.
+
+    **Hosted refuses to boot without it.** Elsewhere `None` is a legitimate
+    answer — a Compose profile on a private network, a `kind` cluster, a test —
+    and the channel is then insecure, which is exactly what it looks like. What
+    must not happen is a hosted deployment quietly dialing tenant runtimes in
+    plaintext because a path was mistyped, so a partial configuration is an
+    error rather than a downgrade.
+    """
+    ca = (getattr(settings, "app_runtime_ca_file", "") or "").strip()
+    cert = (getattr(settings, "app_runtime_cert_file", "") or "").strip()
+    key = (getattr(settings, "app_runtime_key_file", "") or "").strip()
+    supplied = [bool(ca), bool(cert), bool(key)]
+    if not any(supplied):
+        if settings.is_hosted_profile():
+            raise RuntimeError(
+                "hosted multi-tenant requires mTLS to the App Runtime: set "
+                "TAMTREE_APP_RUNTIME_CA_FILE, TAMTREE_APP_RUNTIME_CERT_FILE and "
+                "TAMTREE_APP_RUNTIME_KEY_FILE (SEC-D3, edge ⑦)"
+            )
+        return None
+    if not all(supplied):
+        raise RuntimeError(
+            "App Runtime mTLS needs all three of TAMTREE_APP_RUNTIME_CA_FILE, "
+            "TAMTREE_APP_RUNTIME_CERT_FILE and TAMTREE_APP_RUNTIME_KEY_FILE — "
+            "a partial configuration would dial tenant runtimes unauthenticated"
+        )
+    import grpc
+
+    return grpc.ssl_channel_credentials(
+        root_certificates=Path(ca).read_bytes(),
+        private_key=Path(key).read_bytes(),
+        certificate_chain=Path(cert).read_bytes(),
+    )

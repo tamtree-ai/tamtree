@@ -1,0 +1,698 @@
+"""The App Runtime's actuator (D16, §17.6, batch 3) — what makes
+`workspace_runtimes` describe a cluster rather than an intention.
+
+Everything else in this subproject reads that table. The admin surface writes
+desired state into it, the resolver reads an endpoint out of it, admission reads
+the isolation floor off it. Until this module existed, a row reached `ready` only
+because someone typed it — which is to say the ledger was a document, and every
+guarantee built on it was a guarantee about a document.
+
+Three seams, deliberately separate:
+
+* **`RuntimeProvisioner`** — makes the cluster match the row. The Helm
+  implementation shells `helm upgrade --install` per workspace, which is the
+  whole of "install the runtime chart": Helm is already an idempotent
+  declarative apply, and re-implementing that inside an activity would be
+  re-implementing the thing whose idempotence the retry policy depends on.
+* **`RuntimeProbe`** — dials the pod and asks what it is. This is the only
+  component in the control plane that opens a channel to a tenant's runtime for
+  a reason other than running their code, and it is why the *isolation report is
+  stored rather than probed at admission* (see the 1787519060 migration).
+* **`PgWorkspaceRuntimeReconciler`** — the state machine over the two, and the
+  only writer of observed state.
+
+**Fail towards refusal, never towards execution.** Every ambiguous outcome here
+moves a runtime *away* from `ready`: a probe that times out, a contract major we
+do not speak, an isolation report missing an element. The cost of being wrong in
+that direction is a workspace that cannot run code and can see exactly why; the
+cost of being wrong in the other is tenant code running somewhere that was never
+verified to contain it.
+
+**What this module deliberately does not do.** It mints no certificates (the
+chart asks cert-manager, or the platform's PKI does it — see the chart's
+`certificate.yaml`), it wakes nothing (`sleeping` is scale-to-zero, the next
+task in this batch), and it never fabricates an endpoint for a runtime it did
+not provision: a deployment with no chart configured still probes and records,
+because that is the self-host and dev shape where something else owns the pod.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import shlex
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol, runtime_checkable
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_engine.models import RuntimeReconcileResult
+from tamtree_sdk.workspace_runtime import CONTRACT_MAJOR
+
+from tamtree_server.app_runtime import (
+    STATUS_DEPROVISIONING,
+    STATUS_FAILED,
+    STATUS_PROVISIONING,
+    STATUS_READY,
+    STATUS_REQUESTED,
+    STATUS_SLEEPING,
+    STATUS_UNHEALTHY,
+    WorkspaceRuntime,
+    isolation_shortfall,
+    load_runtime,
+)
+from tamtree_server.settings import Settings
+
+__all__ = [
+    "GrpcRuntimeProbe",
+    "HelmRuntimeProvisioner",
+    "PgWorkspaceRuntimeReconciler",
+    "RuntimeObservation",
+    "RuntimePlan",
+    "RuntimeProbe",
+    "RuntimeProvisioner",
+    "build_workspace_runtime_reconciler",
+    "runtime_endpoint",
+    "runtime_release_name",
+]
+
+logger = logging.getLogger("tamtree.app_runtime")
+
+#: The gRPC port the chart's mTLS sidecar listens on. One constant rather than a
+#: setting: it is fixed by the chart this control plane installs, and a
+#: deployment that changed it would have to change both, which is a coupling
+#: better expressed as a shared number than as two settings that can disagree.
+RUNTIME_PORT = 50051
+
+#: Statuses the reconciler will not act on. `failed` is terminal by design — an
+#: operator has to look — and `sleeping` belongs to scale-to-zero.
+_INERT = frozenset({STATUS_FAILED, STATUS_SLEEPING})
+
+
+def runtime_release_name(workspace_id: str) -> str:
+    """The Helm release, and therefore every object's name. Derived rather than
+    stored so a row and its cluster objects cannot drift apart; matches the
+    chart's own `workspace-runtime.name` helper, which is what makes the
+    endpoint below predictable without asking the cluster."""
+    return f"tamtree-rt-{workspace_id}"
+
+
+def runtime_endpoint(workspace_id: str, *, namespace: str, port: int = RUNTIME_PORT) -> str:
+    """Where the chart's Service answers, as a gRPC target.
+
+    `dns:///` because gRPC re-resolves a `dns:` target on reconnect: a pod that
+    is rolled keeps the same Service name and gets a new address, and a client
+    holding the resolved IP would keep dialing a pod that no longer exists.
+    """
+    release = runtime_release_name(workspace_id)
+    return f"dns:///{release}.{namespace}.svc.cluster.local:{port}"
+
+
+@dataclass(frozen=True)
+class RuntimePlan:
+    """The desired shape of one workspace's runtime — the row's columns, turned
+    into the values the chart takes. Everything here is control-plane state; the
+    pod is told its own limits and nothing about anyone else's."""
+
+    workspace_id: str
+    namespace: str
+    image_digest: str
+    cpu_millis: int
+    memory_mb: int
+    idle_gc_seconds: int
+    mtls_secret: str
+
+
+@dataclass(frozen=True)
+class RuntimeObservation:
+    """What a pod said about itself, or why it could not be asked.
+
+    `error` and `serving` are separate because they are different facts: a pod
+    that answers `NOT_SERVING` is up and honest about not being ready, and a pod
+    that cannot be dialed at all may not exist. Both refuse work; only the
+    second is a reason to keep provisioning.
+    """
+
+    serving: bool = False
+    contract_version: int | None = None
+    agent_version: str | None = None
+    isolation: dict[str, Any] = field(default_factory=dict)
+    error: str | None = None
+
+
+@runtime_checkable
+class RuntimeProvisioner(Protocol):
+    """Makes the cluster match one row. Both methods are idempotent, because the
+    activity that calls them is retried and the schedule that starts it ticks
+    again regardless."""
+
+    async def ensure(self, plan: RuntimePlan) -> None: ...
+
+    async def remove(self, workspace_id: str, *, namespace: str) -> None: ...
+
+
+@runtime_checkable
+class RuntimeProbe(Protocol):
+    """Dials a runtime's `Health` and reports what it said."""
+
+    async def probe(self, endpoint: str) -> RuntimeObservation: ...
+
+
+class HelmRuntimeProvisioner:
+    """`helm upgrade --install` per workspace, one release each.
+
+    Shelling out rather than driving the Kubernetes API is the deliberate
+    choice. The chart is the artifact the runtime repo versions, signs and
+    publishes alongside the agent image (Pipeline A stage 7) — installing it any
+    other way would mean the control plane maintaining a second, unversioned
+    description of the same pod, and the two would disagree exactly once, in
+    production, about something like `runtimeClassName`.
+
+    `--atomic` matters more here than in an ordinary deploy: a partial apply
+    could leave a pod running without the NetworkPolicy that arrived after it.
+    Rolling back on failure means the cluster is either fully at the new shape
+    or fully at the old one, and both of those are shapes we have described.
+    """
+
+    def __init__(
+        self,
+        chart: str,
+        *,
+        helm_bin: str = "helm",
+        timeout_s: float = 45.0,
+        extra_values: dict[str, str] | None = None,
+    ) -> None:
+        self._chart = chart
+        self._helm = helm_bin
+        self._timeout_s = timeout_s
+        self._extra_values = dict(extra_values or {})
+
+    async def ensure(self, plan: RuntimePlan) -> None:
+        values = {
+            "workspace.id": plan.workspace_id,
+            "image.digest": plan.image_digest,
+            "resources.cpuMillis": str(plan.cpu_millis),
+            "resources.memoryMb": str(plan.memory_mb),
+            "idleGcSeconds": str(plan.idle_gc_seconds),
+            "mtls.secretName": plan.mtls_secret,
+            **self._extra_values,
+        }
+        args = [
+            "upgrade",
+            "--install",
+            runtime_release_name(plan.workspace_id),
+            self._chart,
+            "--namespace",
+            plan.namespace,
+            "--create-namespace",
+            "--atomic",
+            "--wait",
+            f"--timeout={int(self._timeout_s)}s",
+        ]
+        for key, value in values.items():
+            args += ["--set", f"{key}={value}"]
+        await self._run(args)
+
+    async def remove(self, workspace_id: str, *, namespace: str) -> None:
+        # `--ignore-not-found`: the reconciler retries, and the second attempt
+        # after a successful uninstall must not be an error — "it is not there"
+        # is the outcome this method exists to produce.
+        await self._run(
+            [
+                "uninstall",
+                runtime_release_name(workspace_id),
+                "--namespace",
+                namespace,
+                "--ignore-not-found",
+                "--wait",
+                f"--timeout={int(self._timeout_s)}s",
+            ]
+        )
+
+    async def _run(self, args: list[str]) -> None:
+        process = await asyncio.create_subprocess_exec(
+            self._helm,
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            _out, err = await asyncio.wait_for(process.communicate(), timeout=self._timeout_s + 15)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            raise RuntimeError(f"helm {args[0]} timed out after {self._timeout_s:.0f}s") from None
+        if process.returncode != 0:
+            # Helm's stderr is operator-facing and can be long; the tail is where
+            # the actual failure is, and the whole of it does not belong in a
+            # `status_reason` a workspace admin reads.
+            detail = (err or b"").decode(errors="replace").strip().splitlines()
+            tail = detail[-1] if detail else "no output"
+            logger.warning("helm %s failed: %s", shlex.join(args[:2]), "\n".join(detail[-10:]))
+            raise RuntimeError(f"helm {args[0]} failed: {tail}")
+
+
+class GrpcRuntimeProbe:
+    """`Health` over edge ⑦, with the same credentials the dispatch path uses.
+
+    Sharing one `ChannelCredentials` object with `PostgresEndpointResolver` is
+    not a micro-optimisation: it means the reconciler cannot certify a runtime
+    the dispatch path would refuse to speak to, which is a way for a workspace
+    to be `ready` and unusable at the same time.
+
+    grpc and the generated stubs are imported lazily, exactly as the driver
+    imports them, so a worker without the optional extra installed still boots
+    and simply reports every runtime unreachable — a refusal, and a legible one.
+    """
+
+    def __init__(self, *, credentials: Any | None = None, timeout_s: float = 5.0) -> None:
+        self._credentials = credentials
+        self._timeout_s = timeout_s
+
+    async def probe(self, endpoint: str) -> RuntimeObservation:
+        try:
+            import grpc
+            import tamtree_runtime_proto as rt
+        except ImportError:
+            return RuntimeObservation(
+                error="the App Runtime client is not installed on this worker"
+            )
+        channel = (
+            grpc.aio.secure_channel(endpoint, self._credentials)
+            if self._credentials is not None
+            else grpc.aio.insecure_channel(endpoint)
+        )
+        try:
+            reply = await channel.unary_unary(
+                "/tamtree.runtime.v1.RuntimeService/Health",
+                request_serializer=rt.HealthRequest.SerializeToString,
+                response_deserializer=rt.HealthResponse.FromString,
+            )(rt.HealthRequest(), timeout=self._timeout_s)
+        except grpc.aio.AioRpcError as error:
+            return RuntimeObservation(error=_explain_probe(grpc, error))
+        finally:
+            await channel.close()
+        report = reply.isolation
+        return RuntimeObservation(
+            serving=reply.status == rt.ServingStatus.SERVING_STATUS_SERVING,
+            contract_version=reply.contract_version,
+            agent_version=reply.agent_version or None,
+            isolation={
+                "runtime_class": report.runtime_class,
+                "network_policy_enforced": report.network_policy_enforced,
+                "seccomp_enforced": report.seccomp_enforced,
+                "read_only_root_fs": report.read_only_root_fs,
+            },
+        )
+
+
+def _explain_probe(grpc: Any, error: Any) -> str:
+    """Why the pod could not be asked, in the words a workspace admin sees on
+    the App Runtime panel. Never the gRPC debug string: it carries the target
+    address and the peer's certificate subject."""
+    code = error.code()
+    if code == grpc.StatusCode.UNAVAILABLE:
+        return "its App Runtime is not answering yet"
+    if code == grpc.StatusCode.DEADLINE_EXCEEDED:
+        return "its App Runtime did not answer a health check in time"
+    if code == grpc.StatusCode.UNAUTHENTICATED:
+        return "its App Runtime rejected this cluster's client certificate"
+    return f"its App Runtime failed a health check ({code.name.lower()})"
+
+
+class PgWorkspaceRuntimeReconciler:
+    """`WorkspaceRuntimeReconciler` seam, on the worker's engine login.
+
+    The engine role holds a **column-scoped** UPDATE over the observed columns
+    (migration 1787519060) plus DELETE (1787605460), and nothing else: this
+    class structurally cannot rewrite a workspace's limits or its `requested_by`,
+    which is the division the table was designed around — the admin surface
+    decides, the reconciler observes.
+    """
+
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        *,
+        settings: Settings | None = None,
+        provisioner: RuntimeProvisioner | None = None,
+        probe: RuntimeProbe | None = None,
+        contract_major: int = CONTRACT_MAJOR,
+    ) -> None:
+        self._engine = engine
+        self._settings = settings or Settings()
+        self._provisioner = provisioner
+        self._probe = probe or GrpcRuntimeProbe()
+        self._contract_major = contract_major
+
+    # --- the sweep ---------------------------------------------------------
+
+    async def scan(self, *, limit: int) -> list[str]:
+        """Workspaces needing attention, most stale first.
+
+        `workspace_runtimes` carries FORCE RLS, so there is no cross-tenant read
+        to make: the sweep sets `app.workspace_id` per workspace exactly as the
+        KB and retention sweeps do. It does so inside **one** transaction rather
+        than one per workspace — the per-workspace read is a primary-key lookup,
+        and paying a connection checkout for each of them is what would make
+        this cadence expensive rather than the lookups themselves.
+
+        Two kinds of row come back: anything not `ready` (there is work to do)
+        and `ready` rows whose health report has aged past the interval. The
+        second is the security-relevant half — see the migration — so it is not
+        an optimisation to be tuned away.
+        """
+        cutoff = datetime.now(UTC) - timedelta(seconds=self._settings.app_runtime_health_interval_s)
+        actionable: list[tuple[datetime, str]] = []
+        async with self._engine.begin() as conn:
+            for workspace_id in await self._workspaces(conn):
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+                )
+                row = (
+                    await conn.execute(
+                        text(
+                            "SELECT status, last_health_at, updated_at FROM workspace_runtimes"
+                            " WHERE workspace_id = :ws"
+                        ),
+                        {"ws": workspace_id},
+                    )
+                ).first()
+                if row is None or row.status in _INERT:
+                    continue
+                stale = row.last_health_at is None or row.last_health_at < cutoff
+                if row.status != STATUS_READY or stale:
+                    actionable.append((row.last_health_at or row.updated_at, workspace_id))
+        # Oldest observation first: a runtime nobody has heard from in ten
+        # minutes is more urgent than one checked a minute ago, and a capped tick
+        # must not starve it by processing whichever ids sort first.
+        actionable.sort(key=lambda item: item[0])
+        return [workspace_id for _, workspace_id in actionable[:limit]]
+
+    async def _workspaces(self, conn: AsyncConnection) -> list[str]:
+        """Every workspace id. `workspaces` is the tenant root and carries no
+        RLS — the policy column *is* its id — which is what makes this the one
+        cross-workspace read the sweep is allowed."""
+        rows = (await conn.execute(text("SELECT id FROM workspaces"))).all()
+        return [str(row.id) for row in rows]
+
+    # --- one runtime -------------------------------------------------------
+
+    async def reconcile(self, workspace_id: str) -> RuntimeReconcileResult:
+        """Apply, dial, record — in that order, and never inside a transaction.
+
+        Helm applies and gRPC dials take seconds; holding a workspace-scoped
+        transaction open across them would idle a connection per runtime for the
+        whole tick. The row is re-read at the start and written at the end, and
+        the writes are all last-writer-wins on observed columns, so a release
+        that landed mid-reconcile is respected by the *next* tick rather than
+        fought over by this one.
+        """
+        runtime = await self._load(workspace_id)
+        if runtime is None:
+            return RuntimeReconcileResult(
+                workspace_id=workspace_id, status="absent", reason="no runtime row"
+            )
+        if runtime.status in _INERT:
+            return RuntimeReconcileResult(workspace_id=workspace_id, status=runtime.status)
+
+        if runtime.status == STATUS_DEPROVISIONING:
+            return await self._release(runtime)
+        return await self._converge(runtime)
+
+    async def _release(self, runtime: WorkspaceRuntime) -> RuntimeReconcileResult:
+        """Tear the pod down, then drop the row.
+
+        Order is the whole of it. Deleting the row first would leave a pod
+        running for a tenant the control plane no longer believes has one —
+        untracked compute, executing whatever was already dispatched to it, with
+        nothing left that knows to go and stop it.
+        """
+        if self._provisioner is not None:
+            await self._provisioner.remove(
+                runtime.workspace_id, namespace=self._settings.app_runtime_namespace
+            )
+        async with self._scoped(runtime.workspace_id) as conn:
+            await conn.execute(
+                text("DELETE FROM workspace_runtimes WHERE workspace_id = :ws"),
+                {"ws": runtime.workspace_id},
+            )
+        logger.info("app runtime released for workspace %s", runtime.workspace_id)
+        return RuntimeReconcileResult(
+            workspace_id=runtime.workspace_id, status=STATUS_DEPROVISIONING, changed=True
+        )
+
+    async def _converge(self, runtime: WorkspaceRuntime) -> RuntimeReconcileResult:
+        endpoint = runtime.endpoint or self._endpoint_for(runtime.workspace_id)
+        if self._needs_apply(runtime):
+            if runtime.status == STATUS_REQUESTED:
+                # Written before the apply, not after: an apply that takes
+                # thirty seconds and a worker that dies at second twenty must not
+                # leave the row saying `requested`, or the next tick starts a
+                # second install of a release that is already half in.
+                await self._write(runtime, status=STATUS_PROVISIONING, endpoint=endpoint)
+                runtime = await self._reload(runtime)
+            try:
+                await self._apply(runtime)
+            except RuntimeError as error:
+                return await self._provision_failed(runtime, str(error), endpoint)
+        if endpoint is None:
+            return await self._record(
+                runtime,
+                status=STATUS_PROVISIONING,
+                reason="this deployment does not provision App Runtimes and none is registered",
+                endpoint=None,
+            )
+
+        observation = await self._probe.probe(endpoint)
+        refusal = self._refusal(observation)
+        if refusal is None:
+            return await self._record(
+                runtime, status=STATUS_READY, reason=None, endpoint=endpoint, observed=observation
+            )
+        if not observation.serving and observation.error is not None:
+            # Unreachable. A runtime that was `ready` is now `unhealthy`; one
+            # that was still coming up stays `provisioning` until it runs out of
+            # patience, because "not answering yet" is the normal first ten
+            # seconds of a pod's life.
+            if runtime.status in (STATUS_REQUESTED, STATUS_PROVISIONING):
+                return await self._provision_failed(runtime, refusal, endpoint)
+            return await self._record(
+                runtime, status=STATUS_UNHEALTHY, reason=refusal, endpoint=endpoint
+            )
+        # It answered, and what it said disqualifies it: a contract major we do
+        # not speak, or an isolation floor it no longer meets. That is a
+        # *reported* state, not a transient one, so it is recorded as unhealthy
+        # immediately rather than waited out — admission is reading this row.
+        return await self._record(
+            runtime,
+            status=STATUS_UNHEALTHY,
+            reason=refusal,
+            endpoint=endpoint,
+            observed=observation,
+        )
+
+    def _refusal(self, observation: RuntimeObservation) -> str | None:
+        """Why this observation does not make a runtime `ready`.
+
+        The same three questions admission asks of the stored row, asked here of
+        the live answer — deliberately, because a reconciler with a laxer
+        standard than admission would certify runtimes that then refuse every
+        step, and the row would be the only place the disagreement showed.
+        """
+        if observation.error is not None:
+            return observation.error
+        if not observation.serving:
+            return "its App Runtime is up but reports that it is not serving"
+        if observation.contract_version != self._contract_major:
+            return (
+                f"its App Runtime speaks contract v{observation.contract_version}"
+                f" and this build speaks v{self._contract_major}"
+            )
+        return isolation_shortfall(observation.isolation)
+
+    def _needs_apply(self, runtime: WorkspaceRuntime) -> bool:
+        """Whether the cluster is asked to converge this tick.
+
+        A steady-state `ready` runtime is probed and nothing more: re-applying a
+        chart for every workspace every health interval would make the sweep's
+        cadence a load on the API server rather than on this worker. The two
+        cases that do apply are the ones where the cluster might not match — a
+        runtime that is not ready, and a rollout (the desired digest is not the
+        one the pod reported).
+        """
+        if self._provisioner is None:
+            return False
+        if runtime.status != STATUS_READY:
+            return True
+        desired = (self._settings.app_runtime_image_digest or "").strip()
+        return bool(desired) and runtime.image_digest != desired
+
+    async def _apply(self, runtime: WorkspaceRuntime) -> None:
+        provisioner = self._provisioner
+        if provisioner is None:  # pragma: no cover - guarded by `_needs_apply`
+            return
+        await provisioner.ensure(
+            RuntimePlan(
+                workspace_id=runtime.workspace_id,
+                namespace=self._settings.app_runtime_namespace,
+                image_digest=self._settings.app_runtime_image_digest,
+                cpu_millis=runtime.cpu_millis,
+                memory_mb=runtime.memory_mb,
+                idle_gc_seconds=runtime.idle_gc_seconds,
+                mtls_secret=f"{runtime_release_name(runtime.workspace_id)}-tls",
+            )
+        )
+
+    async def _provision_failed(
+        self, runtime: WorkspaceRuntime, reason: str, endpoint: str | None
+    ) -> RuntimeReconcileResult:
+        """Still coming up, or out of patience.
+
+        `failed` exists so that "provisioning" cannot mean "forever". A tenant
+        told their runtime is starting for an hour has been told nothing; a
+        tenant told it failed, with the reason, can act — and so can the
+        operator whose alert fires on the status rather than on its age.
+        """
+        stuck_for = datetime.now(UTC) - runtime.status_since
+        if stuck_for.total_seconds() >= self._settings.app_runtime_provision_timeout_s:
+            return await self._record(
+                runtime, status=STATUS_FAILED, reason=reason, endpoint=endpoint
+            )
+        return await self._record(
+            runtime, status=STATUS_PROVISIONING, reason=reason, endpoint=endpoint
+        )
+
+    def _endpoint_for(self, workspace_id: str) -> str | None:
+        """The address this control plane's own chart would answer on, or `None`
+        where it installs nothing — a deployment that did not provision a pod has
+        no business inventing an address for one, and `None` is what the resolver
+        already treats as a refusal."""
+        if self._provisioner is None:
+            return None
+        return runtime_endpoint(workspace_id, namespace=self._settings.app_runtime_namespace)
+
+    # --- the ledger --------------------------------------------------------
+
+    async def _record(
+        self,
+        runtime: WorkspaceRuntime,
+        *,
+        status: str,
+        reason: str | None,
+        endpoint: str | None,
+        observed: RuntimeObservation | None = None,
+    ) -> RuntimeReconcileResult:
+        changed = runtime.status != status
+        await self._write(
+            runtime, status=status, reason=reason, endpoint=endpoint, observed=observed
+        )
+        if changed:
+            logger.info(
+                "app runtime for workspace %s: %s -> %s (%s)",
+                runtime.workspace_id,
+                runtime.status,
+                status,
+                reason or "healthy",
+            )
+        return RuntimeReconcileResult(
+            workspace_id=runtime.workspace_id, status=status, changed=changed, reason=reason
+        )
+
+    async def _write(
+        self,
+        runtime: WorkspaceRuntime,
+        *,
+        status: str,
+        reason: str | None = None,
+        endpoint: str | None = None,
+        observed: RuntimeObservation | None = None,
+    ) -> None:
+        """The observed columns, and only ever those.
+
+        `status_since` moves when the status does and not otherwise — that is
+        what makes it answer "how long has this been stuck", which `updated_at`
+        (which moves every tick) cannot. `last_health_at` is stamped only when
+        the pod actually answered: a probe that timed out has not told us
+        anything about the isolation floor, and leaving the old timestamp would
+        make an unreachable runtime look freshly verified.
+        """
+        params: dict[str, Any] = {
+            "ws": runtime.workspace_id,
+            "status": status,
+            "reason": reason,
+            "endpoint": endpoint,
+        }
+        sets = [
+            "status = :status",
+            "status_reason = :reason",
+            "endpoint = :endpoint",
+            "updated_at = now()",
+            "status_since = CASE WHEN status = :status THEN status_since ELSE now() END",
+        ]
+        if observed is not None and observed.error is None:
+            sets += [
+                "contract_version = :contract",
+                "agent_version = :agent",
+                "isolation = CAST(:isolation AS jsonb)",
+                "last_health_at = now()",
+            ]
+            params |= {
+                "contract": observed.contract_version,
+                "agent": observed.agent_version,
+                "isolation": json.dumps(observed.isolation),
+            }
+        async with self._scoped(runtime.workspace_id) as conn:
+            await conn.execute(
+                text(f"UPDATE workspace_runtimes SET {', '.join(sets)} WHERE workspace_id = :ws"),
+                params,
+            )
+
+    async def _load(self, workspace_id: str) -> WorkspaceRuntime | None:
+        async with self._scoped(workspace_id) as conn:
+            return await load_runtime(conn, workspace_id)
+
+    async def _reload(self, runtime: WorkspaceRuntime) -> WorkspaceRuntime:
+        """Re-read after a status write, so the rest of the reconcile compares
+        against what the row now says rather than against the snapshot it was
+        entered with — `status_since` in particular, which the provisioning
+        timeout is measured from."""
+        return await self._load(runtime.workspace_id) or runtime
+
+    @asynccontextmanager
+    async def _scoped(self, workspace_id: str) -> AsyncIterator[AsyncConnection]:
+        """One workspace-scoped transaction. RLS — not a WHERE clause someone
+        could forget — is what keeps another tenant's row out of reach."""
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            yield conn
+
+
+def build_workspace_runtime_reconciler(
+    engine: AsyncEngine, *, settings: Settings, credentials: Any | None = None
+) -> PgWorkspaceRuntimeReconciler:
+    """Worker boot's one call.
+
+    The provisioner is present only when a chart is configured. That is the
+    difference between "this deployment owns a fleet of tenant runtimes" and
+    "something else owns the one runtime there is" (Compose, a `kind` cluster, a
+    test), and it is a difference worth expressing as the absence of the
+    component rather than as a flag inside it — an absent provisioner cannot be
+    called by mistake.
+    """
+    chart = (settings.app_runtime_chart or "").strip()
+    provisioner: RuntimeProvisioner | None = None
+    if chart:
+        provisioner = HelmRuntimeProvisioner(chart, helm_bin=settings.app_runtime_helm_bin)
+    return PgWorkspaceRuntimeReconciler(
+        engine,
+        settings=settings,
+        provisioner=provisioner,
+        probe=GrpcRuntimeProbe(credentials=credentials),
+    )

@@ -46,6 +46,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.knowledge import KbIngestActivities
     from tamtree_engine.activities.pipeline import PipelineActivities
     from tamtree_engine.activities.promotions import PromotionActivities
+    from tamtree_engine.activities.runtimes import WorkspaceRuntimeActivities
     from tamtree_engine.activities.skillscan import SkillScanActivities
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
@@ -113,6 +114,11 @@ with workflow.unsafe.imports_passed_through():
         RunInput,
         RunOutput,
         RunStatus,
+        RuntimeReconcileInput,
+        RuntimeReconcileResult,
+        RuntimeSweepInput,
+        RuntimeSweepResult,
+        RuntimeSweepScan,
         ScheduleFireInput,
         SegmentResult,
         SkillScanFail,
@@ -149,6 +155,7 @@ __all__ = [
     "ScheduleFireWorkflow",
     "SkillScanWorkflow",
     "TraceRetentionWorkflow",
+    "WorkspaceRuntimeSweepWorkflow",
 ]
 
 _INGEST_RETRY = RetryPolicy(
@@ -1814,6 +1821,85 @@ class KbSyncSweepWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         return KbSyncSweepResult(knowledge_bases=len(scan.kbs), documents=started)
+
+
+# D16 batch 3: reconciling one runtime is a Helm apply plus a gRPC handshake
+# against a pod that may be pulling an image on a cold node. A minute is roomy
+# for the steady-state case (one dial) and still short enough that a wedged
+# apply is retried rather than holding the tick.
+_RUNTIME_RECONCILE_TIMEOUT = timedelta(seconds=60)
+# Two attempts, not three: the sweep runs every health interval, so a runtime
+# that fails both attempts is retried in under a minute anyway by the next tick.
+# Burning more attempts here only lengthens the tick that is already failing.
+_RUNTIME_RECONCILE_RETRY = RetryPolicy(maximum_attempts=2)
+#: Concurrent reconciles per tick. Each is one Helm apply and one dial, so the
+#: ceiling is about being polite to the API server rather than about this
+#: worker's CPU.
+_RUNTIME_FAN_OUT = 8
+
+
+@workflow.defn
+class WorkspaceRuntimeSweepWorkflow:
+    """D16 batch 3 App Runtime reconciliation (tamtree-system): the actuator
+    behind `workspace_runtimes`.
+
+    Every tick asks which runtimes need attention — anything not `ready`, plus
+    the `ready` ones whose health report has aged out — and reconciles each one:
+    install or roll the workspace's chart, dial the pod, write back what it
+    said about itself. Nothing else writes observed state, which is what lets
+    every reader treat the row as fact rather than as an intention.
+
+    **The health interval is a security parameter.** SEC-D3's isolation floor is
+    checked at admission against the *stored* isolation report, so a runtime
+    that stops meeting the floor keeps admitting work until this sweep notices.
+    That is the trade the ledger makes deliberately (admission runs on the API
+    process, which has no business dialing a tenant's pod), and this tick is the
+    other half of it.
+
+    **One failing runtime is not the fleet's problem.** Each workspace gets its
+    own activity, its own retry budget and its own failure: a tenant whose
+    cluster is having a bad minute does not delay anyone else's reconcile, and
+    the tick reports how many failed rather than failing itself. A sweep that
+    raised would be retried whole by the schedule, re-reconciling every healthy
+    runtime to get back to the one that was broken.
+    """
+
+    @workflow.run
+    async def run(self, inp: RuntimeSweepInput) -> RuntimeSweepResult:
+        scan: RuntimeSweepScan = await workflow.execute_activity_method(
+            WorkspaceRuntimeActivities.scan_runtimes,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        semaphore = asyncio.Semaphore(_RUNTIME_FAN_OUT)
+
+        async def _one(workspace_id: str) -> RuntimeReconcileResult | None:
+            async with semaphore:
+                try:
+                    return await workflow.execute_activity_method(
+                        WorkspaceRuntimeActivities.reconcile_runtime,
+                        RuntimeReconcileInput(workspace_id=workspace_id),
+                        start_to_close_timeout=_RUNTIME_RECONCILE_TIMEOUT,
+                        retry_policy=_RUNTIME_RECONCILE_RETRY,
+                    )
+                except ActivityError:
+                    # Counted, not raised, and deliberately not written to the
+                    # row from here: a workflow that could not reach the
+                    # reconciler cannot know whether the runtime is unhealthy or
+                    # the *worker* is, and marking a healthy tenant's runtime
+                    # unhealthy would take their `code_node` away for a fault
+                    # that was ours.
+                    return None
+
+        outcomes = list(await asyncio.gather(*(_one(ws) for ws in scan.workspace_ids)))
+        reconciled = [outcome for outcome in outcomes if outcome is not None]
+        return RuntimeSweepResult(
+            scanned=len(scan.workspace_ids),
+            reconciled=len(reconciled),
+            changed=sum(1 for outcome in reconciled if outcome.changed),
+            failed=len(outcomes) - len(reconciled),
+        )
 
 
 @workflow.defn

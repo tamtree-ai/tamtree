@@ -12,7 +12,16 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | Variable | Type | Default | Notes |
 |---|---|---|---|
 | `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). |
+| `TAMTREE_APP_RUNTIME_CA_FILE` | `str` | — | Edge ⑦'s client identity (D16, external-runtime batch 3). All three or none: the platform CA that signs runtime pods, and this process's own certificate and key, which the pod's mTLS sidecar requires. A hosted deployment refuses to boot without them — dialing a tenant's executor in plaintext is not a degraded mode, it is a different security posture. |
+| `TAMTREE_APP_RUNTIME_CERT_FILE` | `str` | — |  |
+| `TAMTREE_APP_RUNTIME_CHART` | `str` | — |  |
 | `TAMTREE_APP_RUNTIME_ENDPOINT` | `str \| None` | — | D16, external-runtime batch 2. When set, Code steps dispatch to the App Runtime agent at this address (`GrpcWorkspaceRuntime`) instead of to the worker's own subprocess sandbox. One address for the whole deployment is the *self-host* shape — a Compose profile running one agent container beside the app, where every workspace is the same tenant. Hosted multi-tenant reads a per-workspace endpoint from `workspace_runtimes` instead, so setting this there would put every tenant in one pod — the boot refuses it outright rather than letting it look configured. |
+| `TAMTREE_APP_RUNTIME_HEALTH_INTERVAL_S` | `int` | `60` | **A security parameter, not a polling preference** (see the 1787519060 migration): the isolation floor is read from the pod's last health report, so a runtime that stops meeting it keeps admitting work for at most this long. Shortening it costs one gRPC call per runtime per interval. |
+| `TAMTREE_APP_RUNTIME_HELM_BIN` | `str` | `helm` |  |
+| `TAMTREE_APP_RUNTIME_IMAGE_DIGEST` | `str` | — |  |
+| `TAMTREE_APP_RUNTIME_KEY_FILE` | `str` | — |  |
+| `TAMTREE_APP_RUNTIME_NAMESPACE` | `str` | `tamtree-runtimes` | How the reconciler actuates the cluster. Empty `chart` means it does not: it still probes and records observed state, which is the self-host and dev shape where something else (Compose, a human, an operator) owns the pod's lifecycle. Hosted sets all of these. |
+| `TAMTREE_APP_RUNTIME_PROVISION_TIMEOUT_S` | `int` | `600` | How long a runtime may sit in `provisioning` before the reconciler calls it `failed` and stops retrying. Long enough for an image pull on a cold node, short enough that a workspace is not told "starting…" for an hour. |
 | `TAMTREE_ASSET_PRESIGN` | `bool` | `False` | P14 T9.4: when on (SaaS S3 deployments opt in), asset downloads redirect to a short-TTL presigned S3 URL instead of proxying bytes through the API. Default OFF so OSS/self-hosted and `file://` keep the proxy-stream path and no bearer URL is ever minted. The URL is a bearer capability, so the TTL is deliberately short (seconds). |
 | `TAMTREE_ASSET_URL_TTL_S` | `int` | `300` |  |
 | `TAMTREE_BINARY_GC_TTL_DAYS` | `int` | `30` | P14 T9.2: age (days) an orphan `ws/{ws}/binary/{id}` scratch object must exceed before the daily GC sweep reclaims it. Must stay well above the max run/conversation lifetime so a still-live BinaryRef is never reclaimed. |

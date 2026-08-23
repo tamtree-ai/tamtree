@@ -320,6 +320,43 @@ class Settings(BaseSettings):
         default=None, validation_alias="TAMTREE_APP_RUNTIME_ENDPOINT"
     )
 
+    # Edge ⑦'s client identity (D16, external-runtime batch 3). All three or
+    # none: the platform CA that signs runtime pods, and this process's own
+    # certificate and key, which the pod's mTLS sidecar requires. A hosted
+    # deployment refuses to boot without them — dialing a tenant's executor in
+    # plaintext is not a degraded mode, it is a different security posture.
+    app_runtime_ca_file: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_CA_FILE")
+    app_runtime_cert_file: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_CERT_FILE")
+    app_runtime_key_file: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_KEY_FILE")
+
+    # How the reconciler actuates the cluster. Empty `chart` means it does not:
+    # it still probes and records observed state, which is the self-host and
+    # dev shape where something else (Compose, a human, an operator) owns the
+    # pod's lifecycle. Hosted sets all of these.
+    app_runtime_namespace: str = Field(
+        default="tamtree-runtimes", validation_alias="TAMTREE_APP_RUNTIME_NAMESPACE"
+    )
+    app_runtime_chart: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_CHART")
+    app_runtime_image_digest: str = Field(
+        default="", validation_alias="TAMTREE_APP_RUNTIME_IMAGE_DIGEST"
+    )
+    app_runtime_helm_bin: str = Field(
+        default="helm", validation_alias="TAMTREE_APP_RUNTIME_HELM_BIN"
+    )
+    # **A security parameter, not a polling preference** (see the 1787519060
+    # migration): the isolation floor is read from the pod's last health report,
+    # so a runtime that stops meeting it keeps admitting work for at most this
+    # long. Shortening it costs one gRPC call per runtime per interval.
+    app_runtime_health_interval_s: int = Field(
+        default=60, validation_alias="TAMTREE_APP_RUNTIME_HEALTH_INTERVAL_S"
+    )
+    # How long a runtime may sit in `provisioning` before the reconciler calls
+    # it `failed` and stops retrying. Long enough for an image pull on a cold
+    # node, short enough that a workspace is not told "starting…" for an hour.
+    app_runtime_provision_timeout_s: int = Field(
+        default=600, validation_alias="TAMTREE_APP_RUNTIME_PROVISION_TIMEOUT_S"
+    )
+
     # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
     # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).
     code_run_rate_per_min: int = Field(default=20, validation_alias="TAMTREE_CODE_RUN_RATE_PER_MIN")

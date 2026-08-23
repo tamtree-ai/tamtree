@@ -40,6 +40,7 @@ from tamtree_engine.stores import (
     SkillScanGateway,
     SkillSource,
     TraceStore,
+    WorkspaceRuntimeReconciler,
 )
 
 NAMESPACE_RUNS = "tamtree-runs"
@@ -116,6 +117,12 @@ class RuntimeContext:
     # one document. None ⇒ the sweep reports zero, exactly like the partition and
     # retention ticks on a worker booted without their seams.
     kb_sync: KbSyncScanner | None = None
+    # D16 batch 3: the App Runtime's actuator, swept in `tamtree-system`. Like
+    # `kb_sync` it reads across workspaces rather than acting on one. None ⇒ this
+    # deployment has no App Runtime fleet to reconcile (self-host, the CLI local
+    # runner, the kernel smoke), and the sweep reports an empty tick rather than
+    # failing its schedule.
+    workspace_runtimes: WorkspaceRuntimeReconciler | None = None
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)

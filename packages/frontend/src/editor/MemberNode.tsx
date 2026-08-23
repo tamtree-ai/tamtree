@@ -45,9 +45,18 @@ import {
   NodeLabelStack,
   NodeMetaLine,
 } from './node-label';
-import { KIND_TILE, TILE_RADIUS, TILE_SIZE, tileStyle } from './tiles';
+import { MemberIcon } from './node-icons';
+import { MEMBER_TILE, TILE_RADIUS, TILE_SIZE, tileStyle } from './tiles';
 
-const tile = KIND_TILE.ai_sub;
+/* CF5: the member's own colour and its own drawing, both shared with the
+   inspector band and the crew catalogue's cards. It was `KIND_TILE.ai_sub` — the
+   grey this app paints a node it ships no colour for — and a `◈` that meant
+   nothing, on a canvas where the only other thing present is the lead. */
+const tile = MEMBER_TILE;
+/** A hair under the step tile's 26: `Bot` is a wide drawing (a head and two
+ *  antennae) where `Users` is a tall one, and matched by number it reads a size
+ *  larger than the lead beside it. */
+const ICON_SIZE = 24;
 
 /** The tile box, shared by a member and by the ghost that stands where the
  *  first one will. Only the border differs, which is the whole difference
@@ -108,7 +117,7 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
         )}
         style={{ borderRadius: TILE_RADIUS, ...tileStyle(tile) }}
       >
-        <span aria-hidden>{tile.glyph}</span>
+        <MemberIcon size={ICON_SIZE} />
       </div>
 
       <NodeLabelStack>

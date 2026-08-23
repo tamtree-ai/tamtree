@@ -43,19 +43,43 @@ describe('partitionCanvasChanges', () => {
     expect(subflowChanges.get('each_ticket')).toHaveLength(2);
   });
 
-  it('leaves crew members exactly as they were — nothing routes for them', () => {
-    /* A member has no stored layout of its own (its position is derived from
-       the lead's), so it has no document to route to and its position change is
-       still dropped. The crew projection must be untouched by the rename. */
+  it('routes a crew member’s own changes to the canvas, never to a document', () => {
+    /* A member's position is not in any document — the editor keeps it per user
+       per flow (`crew-layout.ts`) — so a drag comes out as a `memberMove` and
+       nothing is routed to a child. The crew projection must otherwise be
+       untouched by the sub-workflow rename. */
     const changes: Change[] = [
-      { id: 'member:a:0', type: 'position', position: { x: 1, y: 2 } },
+      { id: 'member:a:0', type: 'position', position: { x: 1, y: 2 }, dragging: true },
       { id: 'delegate:a:0', type: 'remove' },
       { id: 'member:a:0', type: 'select', selected: true },
     ];
-    const { realChanges, memberSelection, subflowChanges } = partitionCanvasChanges(changes);
+    const { realChanges, memberSelection, memberMoves, subflowChanges } =
+      partitionCanvasChanges(changes);
     expect(realChanges).toEqual([]);
     expect(subflowChanges.size).toBe(0);
     expect(memberSelection).toEqual({ id: 'member:a:0', selected: true });
+    expect(memberMoves).toEqual([{ id: 'member:a:0', position: { x: 1, y: 2 }, dragging: true }]);
+  });
+
+  /* CF5: the frame that ends the gesture is the one worth storing, so the flag
+     has to survive the partition rather than being folded away here. */
+  it('reports the settled frame of a member drag as dragging: false', () => {
+    const changes: Change[] = [
+      { id: 'member:agent_1:0', type: 'position', position: { x: 9, y: 9 } },
+    ];
+    const { memberMoves } = partitionCanvasChanges(changes);
+    expect(memberMoves).toEqual([
+      { id: 'member:agent_1:0', position: { x: 9, y: 9 }, dragging: false },
+    ]);
+  });
+
+  it('never mistakes a child’s drag for a member’s — a `sub:` position is the child’s', () => {
+    const changes: Change[] = [
+      { id: 'sub:each_ticket:fetch', type: 'position', position: { x: 40, y: 10 } },
+    ];
+    const { memberMoves, subflowChanges } = partitionCanvasChanges(changes);
+    expect(memberMoves).toEqual([]);
+    expect(subflowChanges.get('each_ticket')).toHaveLength(1);
   });
 
   it('forwards real-node changes untouched and captures no member dims', () => {
@@ -79,15 +103,18 @@ describe('partitionCanvasChanges', () => {
     expect(memberDims).toEqual({ 'member:agent_1:0': { width: 180, height: 92 } });
   });
 
-  it('drops synthetic changes that belong to no state (position, remove)', () => {
-    const changes: Change[] = [
-      { id: 'member:agent_1:1', type: 'position', position: { x: 1, y: 2 } },
-      { id: 'member:agent_1:0', type: 'remove' },
-    ];
-    const { realChanges, memberDims, memberSelection } = partitionCanvasChanges(changes);
+  it('drops synthetic changes that belong to no state (remove)', () => {
+    /* A member is removed through the inspector's confirm flow, never by React
+       Flow — `crewMemberGraph` marks it `deletable: false` — so a `remove` here
+       has no state to apply to and no store to route to. Its *position* does
+       have somewhere to go now (CF5), which is the test above. */
+    const changes: Change[] = [{ id: 'member:agent_1:0', type: 'remove' }];
+    const { realChanges, memberDims, memberSelection, memberMoves } =
+      partitionCanvasChanges(changes);
     expect(realChanges).toEqual([]);
     expect(memberDims).toEqual({});
     expect(memberSelection).toBeNull();
+    expect(memberMoves).toEqual([]);
   });
 
   /* The 2026-07-20 defect: a member's `select` change used to be dropped here.

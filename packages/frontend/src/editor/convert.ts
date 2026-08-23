@@ -10,6 +10,7 @@ import type { Edge, Node } from '@xyflow/react';
 import { isProjectedId } from './projection-ids';
 
 import type { TriggerHealth } from '../lib/flows';
+import { EMPTY_CREW_LAYOUT, memberPosition, type CrewLayout } from './crew-layout';
 import { CREW_LEAD_TYPES } from './flow-lint';
 import type { LastRunTelemetry } from './last-run';
 import {
@@ -338,6 +339,10 @@ export function crewLeadCanvasNode(
 export function crewMemberGraph(
   flowType: FlowDefinition['flow_type'],
   nodes: CanvasNode[],
+  /** CF5: where members have been dragged to, as offsets from the lead. Empty
+   *  for every crew nobody has rearranged, which is the common case — a member
+   *  without an entry sits at the slot `memberSlot` gives it. */
+  layout: CrewLayout = EMPTY_CREW_LAYOUT,
   leadTypes: ReadonlySet<string> = CREW_LEAD_TYPES,
 ): { nodes: (MemberCanvasNode | MemberGhostCanvasNode)[]; edges: Edge[] } {
   if (flowType !== 'crew') return { nodes: [], edges: [] };
@@ -393,12 +398,19 @@ export function crewMemberGraph(
     nodes: memberNodes.map((member) => ({
       id: member.id,
       type: MEMBER_NODE_TYPE,
-      position: member.position,
+      /* The auto-layout slot, unless this member has been dragged off it (CF5).
+         The offset is measured from the lead, so the crew still travels as one
+         when the lead moves — see `crew-layout.ts`. */
+      position: memberPosition(member.position, lead.data.instance.position, layout[member.id]),
       data: { member },
       // Removed only through the inspector's confirm flow, never the Delete key
-      // (its confirm is destructive); positions are deterministic auto-layout.
+      // (its confirm is destructive).
       deletable: false,
-      draggable: false,
+      /* CF5: a member moves like anything else on the canvas. Its position is
+         *not* in the document — `crew-layout.ts` says why it cannot be — so the
+         drag is routed to the editor's own layout store by
+         `partitionCanvasChanges` rather than to `useNodesState`. */
+      draggable: true,
       // Seed dimensions so the node paints on the first frame; the measured size
       // (fed back via member-dims) takes over once the ResizeObserver reports it.
       initialWidth: MEMBER_NODE_INITIAL_WIDTH,

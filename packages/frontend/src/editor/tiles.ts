@@ -137,6 +137,28 @@ export const KIND_TILE: Record<NodeManifest['kind'], Tile> = {
   ai_sub: tile('◈', 'var(--ink-2)'),
 };
 
+/**
+ * The crew member's tile (CF5) — its own entry rather than a category or a kind.
+ *
+ * A member is not a node type: it is a projection of one entry in the lead's
+ * `params.members`, so it has no manifest, no category and no kind to look up.
+ * It took `KIND_TILE.ai_sub` for want of anything better, which painted every
+ * delegate in the grey this app reserves for "a node we ship no colour for" —
+ * on a canvas whose *only* two species are the lead and its members, that grey
+ * was the member's identity, and it said nothing.
+ *
+ * One colour, `--node-member`, derived like every other tile: see the token's
+ * own note in `tokens.css` for why the hue is violet. Exported from here rather
+ * than re-declared at each site, because the canvas tile, the inspector's
+ * identity band and the crew catalogue's cards are supposed to be the same
+ * picture — the three-way drift in this module's header is what happens when
+ * they are not.
+ *
+ * The glyph stays as the last-resort text mark. What actually draws a member is
+ * `MemberIcon` (`node-icons.tsx`), the same way a step draws `NodeIcon`.
+ */
+export const MEMBER_TILE: Tile = tile('◈', 'var(--node-member)');
+
 /** Keyed on the `CATEGORY_ORDER` strings. Deliberately a plain string-keyed
  *  record, not a map over `CATEGORY_ORDER` — the point of `tileFor`'s fallback
  *  is that a category *absent* from this table is a supported case.

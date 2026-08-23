@@ -37,7 +37,7 @@
 
 import type { Dimensions, Node, NodeChange } from '@xyflow/react';
 
-import { isProjectedId } from './projection-ids';
+import { isProjectedId, isSyntheticMemberId } from './projection-ids';
 import { parseSubflowNodeId } from './subflow-projection';
 
 /** Measured dimensions of synthetic member nodes, keyed by their synthetic id. */
@@ -47,6 +47,15 @@ export type MemberDims = Record<string, Dimensions>;
 export interface MemberSelection {
   id: string;
   selected: boolean;
+}
+
+/** A member node being dragged, or having just been dropped (CF5). `dragging`
+ *  is React Flow's own flag: true for every frame of the gesture, false on the
+ *  one that ends it — which is the frame the arrangement is worth storing. */
+export interface MemberMove {
+  id: string;
+  position: { x: number; y: number };
+  dragging: boolean;
 }
 
 /**
@@ -72,10 +81,12 @@ export interface MemberSelection {
  * frame it happened in and stripped back to the child's own node id, ready to
  * apply against that child's own node array.
  *
- * `member:` and `delegate:` ids keep today's behaviour exactly — a crew member
- * still has no stored layout of its own (its position is derived from the
- * lead's), so its position changes are still dropped, and the crew projection
- * is untouched by any of this.
+ * `member:` ids gained the third bucket in CF5. A member is draggable now, and
+ * its position is still not in any document — the editor keeps it, per user per
+ * flow (`crew-layout.ts`) — so its position changes are routed out here as
+ * `memberMoves` rather than dropped on the floor. `delegate:` ids keep today's
+ * behaviour exactly: an edge emits no node changes, and the crew projection is
+ * otherwise untouched by any of this.
  *
  * The name changed with the job. It has not been member-specific since the
  * sub-workflow projection landed, and a second projection routing through
@@ -87,6 +98,9 @@ export function partitionCanvasChanges<NodeType extends Node>(
   realChanges: NodeChange<NodeType>[];
   memberDims: MemberDims;
   memberSelection: MemberSelection | null;
+  /** Member drags, in the order React Flow reported them (CF5). A list rather
+   *  than one entry: a marquee can move several members in a single batch. */
+  memberMoves: MemberMove[];
   /** Changes bound for an open child's own document, keyed by the parent step
    *  whose frame they happened in, de-prefixed to the child's node ids. */
   subflowChanges: Map<string, NodeChange<NodeType>[]>;
@@ -94,6 +108,7 @@ export function partitionCanvasChanges<NodeType extends Node>(
   const realChanges: NodeChange<NodeType>[] = [];
   const memberDims: MemberDims = {};
   let memberSelection: MemberSelection | null = null;
+  const memberMoves: MemberMove[] = [];
   const subflowChanges = new Map<string, NodeChange<NodeType>[]>();
   for (const change of changes) {
     const id = 'id' in change ? change.id : undefined;
@@ -102,6 +117,11 @@ export function partitionCanvasChanges<NodeType extends Node>(
         memberDims[id] = change.dimensions;
       } else if (change.type === 'select') {
         memberSelection = { id, selected: change.selected };
+      } else if (change.type === 'position' && change.position && isSyntheticMemberId(id)) {
+        /* Only a real member: a `sub:` child's position belongs to its own
+           document and is routed below, and the ghost is not draggable at all
+           (`crewMemberGraph`), so nothing here can be one. */
+        memberMoves.push({ id, position: change.position, dragging: Boolean(change.dragging) });
       }
       /* Dimensions and selection are *also* routed on, not instead: the side
          map keeps the node visible and the canvas owns the selection, while the
@@ -117,7 +137,7 @@ export function partitionCanvasChanges<NodeType extends Node>(
     }
     realChanges.push(change);
   }
-  return { realChanges, memberDims, memberSelection, subflowChanges };
+  return { realChanges, memberDims, memberSelection, memberMoves, subflowChanges };
 }
 
 /**

@@ -48,7 +48,7 @@ import { RECENT_CREW_KEY } from './editor-prefs';
 import { CREW_LEAD_TYPES } from './flow-lint';
 import { NodeIcon } from './node-icons';
 import { CREW_ADD_LEAD_FIRST, CREW_ALREADY_HAS_LEAD, crewLeadNode } from './palette-mode';
-import { KIND_TILE, tileFor } from './tiles';
+import { MEMBER_TILE, tileFor } from './tiles';
 import type { FlowDefinition, NodeManifest } from './types';
 
 /** What picking a card asks the canvas to do. A discriminated union rather than
@@ -135,7 +135,7 @@ export function AddMemberDialog({
           title: 'Blank member',
           description: 'Start empty and describe the job in the panel.',
           keywords: 'blank empty new member subagent',
-          tile: KIND_TILE.ai_sub,
+          tile: MEMBER_TILE,
           icon: <UserPlus className="size-[22px]" aria-hidden />,
           disabledReason: needsLead,
           // The name is minted against the crew's current size at *pick* time,
@@ -186,7 +186,7 @@ function agentItem(agent: Agent, disabledReason: string | null): CatalogueItem<C
     title: agent.name,
     description: agent.description ?? 'No description yet.',
     keywords: agent.id,
-    tile: KIND_TILE.ai_sub,
+    tile: MEMBER_TILE,
     icon: <UserRound className="size-[22px]" aria-hidden />,
     disabledReason,
     value: {

@@ -375,6 +375,28 @@ describe('crewMemberGraph (Task 2.2 projection)', () => {
     expect(graph.nodes[0].initialHeight).toBe(MEMBER_NODE_INITIAL_HEIGHT);
   });
 
+  /* CF5: a member drags like anything else on the canvas. Its position is not
+     in the document — `crew-layout.ts` says why it cannot be — so the projection
+     takes it from the editor's own layout store. */
+  it('places a dragged member at its stored offset from the lead, and draws the rest at their slots', () => {
+    const canvas = [agentCanvas([{ name: 'A' }, { name: 'B' }])];
+    const lead = canvas[0].data.instance.position;
+    const plain = members(crewMemberGraph('crew', canvas));
+    const placed = members(
+      crewMemberGraph('crew', canvas, { [memberNodeId('agent_1', 1)]: { dx: 400, dy: 260 } }),
+    );
+    expect(placed[0].position).toEqual(plain[0].position); // untouched: still its slot
+    expect(placed[1].position).toEqual({ x: lead[0] + 400, y: lead[1] + 260 });
+  });
+
+  it('makes members draggable, and the ghost not', () => {
+    expect(members(crewMemberGraph('crew', [agentCanvas([{ name: 'A' }])]))[0].draggable).toBe(
+      true,
+    );
+    // Nothing is there to move — the ghost is an absence standing in a slot.
+    expect(crewMemberGraph('crew', [agentCanvas([])]).nodes[0].draggable).toBe(false);
+  });
+
   it('carries the opaque member object by reference for the inspector', () => {
     const member = { name: 'ref', instructions: 'be nice', extra: 1 };
     const graph = crewMemberGraph('crew', [agentCanvas([member])]);

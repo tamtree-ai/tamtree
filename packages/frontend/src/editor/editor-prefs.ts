@@ -20,6 +20,10 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+/* Type-only, and so erased at compile time: `crew-layout.ts` imports the two
+   functions below, and a value import back would be a real cycle. */
+import type { CrewLayout } from './crew-layout';
+
 const DOCK_KEY = 'tamtree.editor.dock';
 const FOCUS_PREFIX = 'tamtree.editor.focus.';
 const RECENT_KEY = 'tamtree.editor.recent-steps';
@@ -27,6 +31,7 @@ const DRAWER_HEIGHT_KEY = 'tamtree.editor.drawer-h';
 const CODE_HEIGHT_KEY = 'tamtree.editor.code-h';
 const CODE_SPLIT_KEY = 'tamtree.editor.code-split';
 const INSPECTOR_WIDTH_KEY = 'tamtree.editor.inspector-w';
+const CREW_LAYOUT_PREFIX = 'tamtree.editor.crew-layout.';
 
 /**
  * The keys **Reset layout** clears (E6) — the docks' sizes and open states, and
@@ -301,6 +306,52 @@ export const RECENT_CREW_KEY = 'tamtree.editor.recent-crew';
  *  thing that distinguishes them from the crew's. */
 export const readRecentSteps = () => readRecent(RECENT_STEPS_KEY);
 export const pushRecentStep = (typeName: string) => pushRecent(RECENT_STEPS_KEY, typeName);
+
+/**
+ * Where this flow's crew members have been dragged (CF5) — offsets from the
+ * lead, keyed by synthetic member id. Per user per flow, like focus mode, and
+ * for a harder reason than taste: `crew-layout.ts` explains why the document
+ * itself cannot carry a member's position.
+ *
+ * The parse is defensive to the point of paranoia because this is the one
+ * preference read straight into geometry: a hand-edited or half-written value
+ * that got through as `NaN` would put a member at `translate(NaN, NaN)` and
+ * take it off the canvas with no way back. Anything that is not a finite
+ * `{dx, dy}` pair is dropped, entry by entry — one bad key never costs you the
+ * others.
+ */
+export function readCrewLayout(flowId: string): CrewLayout {
+  try {
+    const raw = localStorage.getItem(`${CREW_LAYOUT_PREFIX}${flowId}`);
+    if (raw === null) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const layout: CrewLayout = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (value === null || typeof value !== 'object') continue;
+      const { dx, dy } = value as { dx?: unknown; dy?: unknown };
+      if (typeof dx !== 'number' || typeof dy !== 'number') continue;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+      layout[id] = { dx, dy };
+    }
+    return layout;
+  } catch {
+    return {};
+  }
+}
+
+/** Remember the arrangement. An empty layout removes the key rather than
+ *  writing `{}` — "nothing has been dragged" is the absence of a preference,
+ *  and a flow deleted tomorrow should not leave a record behind. */
+export function writeCrewLayout(flowId: string, layout: CrewLayout): void {
+  const key = `${CREW_LAYOUT_PREFIX}${flowId}`;
+  try {
+    if (Object.keys(layout).length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(layout));
+  } catch {
+    // storage unavailable: the arrangement still holds for this editor session
+  }
+}
 
 /** Whether this flow opens in focus mode. */
 export function readFocusMode(flowId: string): boolean {

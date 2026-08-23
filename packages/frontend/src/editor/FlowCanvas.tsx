@@ -128,6 +128,7 @@ import { runSummary } from './run-progress';
 import { isRunInFlight, shortRunId, useEditorRun } from './use-editor-run';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
+  crewLeadCanvasNode,
   crewMemberGraph,
   edgeId,
   flowToGraph,
@@ -188,6 +189,7 @@ import {
   reconnectInChild,
 } from './subflow-edit';
 import { canRedo, canUndo, docSnapshot, historyReducer, initHistory } from './history';
+import { useCrewLayout } from './crew-layout';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionCanvasChanges, type MemberDims } from './member-dims';
 import { addMember, applyMemberEdit, removeMember, type MemberRecord } from './members-projection';
@@ -1467,6 +1469,18 @@ function FlowCanvasInner({
      stay `visibility:hidden` forever (v12 can't retain measured dims for our
      re-projected, unmeasured node objects). Real-node changes never land here. */
   const [memberDims, setMemberDims] = useState<MemberDims>({});
+  /* CF5: where this crew's members have been dragged, per user per flow. Not in
+     the document — `crew-layout.ts` explains why a member's position cannot be —
+     so it lives beside `memberDims` rather than in `nodes` state, and it is
+     applied to the projection at display time exactly as the measured dims are. */
+  const { layout: crewLayout, place: placeMember, forget: forgetMemberLayout } =
+    useCrewLayout(flowId);
+  /* The crew lead, mirrored for `handleNodesChange`. A drop is stored as an
+     offset from the lead, and that callback is React Flow's own — rebuilding it
+     on every node edit would re-register the canvas's change handler on every
+     keystroke, which is the churn `docRegistryRef` exists to avoid. */
+  const crewLeadRef = useRef<CanvasNode | null>(null);
+  crewLeadRef.current = crewLeadCanvasNode(nodes);
   /* Task 3.2: the agent-config drawer, opened by a read-through tile. Holds the
      agent to configure and the facet whose section to scroll to — null when the
      drawer is closed, so the editor route (and the crew chat) never unmounts. */
@@ -3471,6 +3485,7 @@ function FlowCanvasInner({
         realChanges,
         memberDims: measured,
         memberSelection,
+        memberMoves,
         subflowChanges,
       } = partitionCanvasChanges(changes);
       /* A child's steps are edited in place now, so their changes land in that
@@ -3538,6 +3553,18 @@ function FlowCanvasInner({
       if (Object.keys(measured).length > 0) {
         setMemberDims((prev) => mergeMemberDims(prev, measured));
       }
+      /* CF5: a dragged member goes to the crew layout, which is where its
+         position lives. Every frame moves the state so the tile follows the
+         cursor; only the frame that ends the gesture (`dragging === false`) is
+         written to storage — the same one-gesture/one-commit granularity a
+         child's drag uses above. Without a lead there is nothing to measure the
+         offset from, and there is also no member on screen to have dragged. */
+      const lead = crewLeadRef.current;
+      if (lead && memberMoves.length > 0) {
+        for (const move of memberMoves) {
+          placeMember(move.id, lead.data.instance.position, move.position, !move.dragging);
+        }
+      }
       /* Owning member selection here is what lets a member node be selected at
          all: its `selected` flag is stamped from `selectedId` below, so if this
          change were dropped the flag could never turn true and
@@ -3553,7 +3580,7 @@ function FlowCanvasInner({
       }
       if (realChanges.length > 0) onNodesChange(realChanges);
     },
-    [onNodesChange],
+    [onNodesChange, placeMember],
   );
 
   /* Track selection for the inspector; React Flow reports the full selection,
@@ -4039,8 +4066,8 @@ function FlowCanvasInner({
      ONLY into the React Flow display graph below — never into `nodes` state —
      so `graphToFlow` never sees them and IC1 holds by construction. */
   const memberGraph = useMemo(
-    () => crewMemberGraph(definition.flow_type, nodes),
-    [definition.flow_type, nodes],
+    () => crewMemberGraph(definition.flow_type, nodes, crewLayout),
+    [definition.flow_type, nodes, crewLayout],
   );
   const displayNodes = useMemo<DisplayNode[]>(() => {
     /* An expanded step becomes the frame: same node, same id, same handles,
@@ -4388,9 +4415,13 @@ function FlowCanvasInner({
           : node,
       ),
     );
+    /* The ids of every member after this one shift down by one, so the layout
+       has to shift with them or a dropped position lands on the wrong member
+       (CF5). `withMemberRemoved` does both halves. */
+    forgetMemberLayout(memberId);
     pendingCommit.current = true;
     setSelectedId(null); // the member node is gone
-  }, [selectedMember, setNodes, composerBusy]);
+  }, [selectedMember, setNodes, composerBusy, forgetMemberLayout]);
 
   /* Append a member to the crew lead — the one place a member is created, from
      any card in the crew catalogue. The seed is the card's whole contribution:

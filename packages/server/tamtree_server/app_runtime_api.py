@@ -1,0 +1,244 @@
+"""App Runtime admin surface — `/api/app-runtime` (D16, batch 3).
+
+The one screen that answers "where does this workspace's code actually run?".
+SEC-D3 requires it in as many words — *the admin surface must state which tier
+is active* — because the difference between a subprocess sandbox and a
+per-workspace pod is invisible from the editor and decides what the workspace
+may safely run.
+
+**Desired state here, observed state from the reconciler.** A `POST` records
+that this workspace wants a runtime; a `DELETE` records that it no longer does.
+Neither touches a cluster: the reconciler (the next task in this batch) watches
+these rows and makes the world match, then writes back what it saw. So `status`
+never reads `ready` because someone asked nicely — it reads `ready` because a
+pod answered a health check, which is the only claim worth showing an admin.
+
+**Reading is a viewer act, changing it is an admin one.** The status is
+operational transparency — an editor whose Code step just failed should be able
+to see that the runtime is `provisioning` without asking anyone. Provisioning
+one spends money and moves a tenant onto a different execution substrate, so it
+sits with the other governance acts at `admin`, and both mutations are audited.
+
+The endpoint is reported as a **host, never a full target**: an in-cluster
+address is not a secret, but it is not a workspace admin's business either, and
+the connectors surface set the precedent (host only, never credential material).
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from tamtree_server.app_runtime import (
+    APP_RUNTIME_FEATURE,
+    STATUS_DEPROVISIONING,
+    STATUS_FAILED,
+    STATUS_REQUESTED,
+    LiftDecision,
+    WorkspaceRuntime,
+    evaluate_lift,
+    load_runtime,
+)
+from tamtree_server.audit import record_audit
+from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.settings import Settings
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+
+__all__ = ["app_runtime_router"]
+
+app_runtime_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
+
+
+@asynccontextmanager
+async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]:
+    async with deps.db.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": workspace_id},
+        )
+        yield conn
+
+
+class AppRuntimeOut(BaseModel):
+    """What this workspace's compute looks like, in the order an admin asks it.
+
+    `tier` is the answer to the SEC-D3 question and takes three values, not two:
+    `app_runtime` (the pod runs this workspace's code), `subprocess` (the
+    self-host sandbox does), and `unavailable` — a hosted workspace with no
+    usable runtime, where the honest answer is that nothing may run code here.
+    Reporting that third state as `subprocess` would be the exact lie the
+    no-fallback rule exists to prevent.
+    """
+
+    tier: str
+    entitled: bool
+    available: bool
+    reason: str | None = None
+    status: str | None = None
+    status_reason: str | None = None
+    endpoint_host: str | None = None
+    contract_version: int | None = None
+    agent_version: str | None = None
+    image_digest: str | None = None
+    isolation: dict[str, Any] = {}
+    cpu_millis: int | None = None
+    memory_mb: int | None = None
+    max_timeout_s: int | None = None
+    idle_gc_seconds: int | None = None
+    last_health_at: datetime | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+def _principal_user_id(principal: str) -> str | None:
+    """The acting user's id when the principal is a user, else None — the same
+    helper the other admin surfaces carry, for the same nullable column."""
+    return principal[len("user:") :] if principal.startswith("user:") else None
+
+
+def _endpoint_host(endpoint: str | None) -> str | None:
+    """`dns:///runtime-abc.tenants:8443` → `runtime-abc.tenants`. Deliberately
+    string surgery rather than a URL parse: a gRPC target is not a URL, and the
+    only thing being shown is the part before the port."""
+    if not endpoint:
+        return None
+    target = endpoint.rsplit("/", 1)[-1]
+    host, _, _port = target.rpartition(":")
+    return host or target
+
+
+def _out(runtime: WorkspaceRuntime | None, *, tier: str, lift: LiftDecision) -> AppRuntimeOut:
+    if runtime is None:
+        return AppRuntimeOut(
+            tier=tier, entitled=lift.entitled, available=lift.lifted, reason=lift.reason
+        )
+    return AppRuntimeOut(
+        tier=tier,
+        entitled=lift.entitled,
+        available=lift.lifted,
+        reason=lift.reason,
+        status=runtime.status,
+        status_reason=runtime.status_reason,
+        endpoint_host=_endpoint_host(runtime.endpoint),
+        contract_version=runtime.contract_version,
+        agent_version=runtime.agent_version,
+        image_digest=runtime.image_digest,
+        isolation=runtime.isolation,
+        cpu_millis=runtime.cpu_millis,
+        memory_mb=runtime.memory_mb,
+        max_timeout_s=runtime.max_timeout_s,
+        idle_gc_seconds=runtime.idle_gc_seconds,
+        last_health_at=runtime.last_health_at,
+        created_at=runtime.created_at,
+        updated_at=runtime.updated_at,
+    )
+
+
+def _tier(lifted: bool) -> str:
+    if lifted:
+        return "app_runtime"
+    return "unavailable" if Settings().is_hosted_profile() else "subprocess"
+
+
+@app_runtime_router.get("/app-runtime")
+async def get_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut:
+    """This workspace's runtime and the tier it puts it on. The lift is
+    evaluated here the same way admission evaluates it, so what this screen says
+    and what a publish does cannot disagree."""
+    lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        runtime = await load_runtime(conn, ctx.workspace_id)
+    return _out(runtime, tier=_tier(lift.lifted), lift=lift)
+
+
+@app_runtime_router.post("/app-runtime", status_code=201)
+async def request_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut:
+    """Ask for a runtime. Writes the row the reconciler acts on and nothing else.
+
+    A workspace that is already deprovisioning or has failed gets its existing
+    row reset to `requested` rather than a 409: "ask again" is the intent in
+    both cases, and making the caller delete a failed row first would be
+    ceremony. A live row (`requested` through `ready`) is a 409, because a
+    second request for a runtime that exists is a mistake worth naming.
+    """
+    gate = deps.registry.entitlement_gate()
+    if not await gate.check(ctx.workspace_id, APP_RUNTIME_FEATURE):
+        # 402, not 403: the feature exists and is being withheld by plan, which
+        # is the distinction the connectors surface draws for the same reason.
+        raise ApiError(
+            402, "entitlement_denied", "this workspace's plan does not include the App Runtime"
+        )
+    async with _tx(deps, ctx.workspace_id) as conn:
+        existing = await load_runtime(conn, ctx.workspace_id)
+        if existing is not None and existing.status not in (
+            STATUS_DEPROVISIONING,
+            STATUS_FAILED,
+        ):
+            raise ApiError(409, "conflict", "this workspace already has an App Runtime")
+        await conn.execute(
+            text(
+                "INSERT INTO workspace_runtimes (workspace_id, status, requested_by)"
+                " VALUES (:ws, :status, :by)"
+                " ON CONFLICT (workspace_id) DO UPDATE SET"
+                "  status = EXCLUDED.status, status_reason = NULL,"
+                "  requested_by = EXCLUDED.requested_by, updated_at = now()"
+            ),
+            {
+                "ws": ctx.workspace_id,
+                "status": STATUS_REQUESTED,
+                "by": _principal_user_id(ctx.principal),
+            },
+        )
+        runtime = await load_runtime(conn, ctx.workspace_id)
+        await record_audit(
+            conn,
+            ctx,
+            action="app_runtime.requested",
+            target_type="app_runtime",
+            target_id=ctx.workspace_id,
+            metadata={"previous_status": existing.status if existing else None},
+        )
+    # Nothing is provisioned yet, so nothing is lifted yet — say so rather than
+    # implying the tier changed the moment the row was written.
+    lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
+    return _out(runtime, tier=_tier(lift.lifted), lift=lift)
+
+
+@app_runtime_router.delete("/app-runtime", status_code=204)
+async def release_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    """Give the runtime back. Marks the row `deprovisioning`; the reconciler
+    deletes it once the pod is gone, which is what makes "no row" mean "nothing
+    is running for this tenant" rather than "nobody has written a row yet".
+
+    Code steps stop being admitted immediately — the lift reads `status` — while
+    in-flight work finishes against the pod that is still up. That ordering is
+    deliberate: admission failing closed is the control, killing a running step
+    is not.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        existing = await load_runtime(conn, ctx.workspace_id)
+        if existing is None:
+            raise ApiError(404, "not_found", "this workspace has no App Runtime")
+        await conn.execute(
+            text(
+                "UPDATE workspace_runtimes SET status = :status, updated_at = now()"
+                " WHERE workspace_id = :ws"
+            ),
+            {"ws": ctx.workspace_id, "status": STATUS_DEPROVISIONING},
+        )
+        await record_audit(
+            conn,
+            ctx,
+            action="app_runtime.released",
+            target_type="app_runtime",
+            target_id=ctx.workspace_id,
+            metadata={"previous_status": existing.status},
+        )
+    return Response(status_code=204)

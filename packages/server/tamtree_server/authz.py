@@ -252,6 +252,14 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/code-egress-policy"): _ADMIN,
     ("PUT", "/api/code-egress-policy"): _ADMIN,
     ("DELETE", "/api/code-egress-policy"): _ADMIN,
+    # D16 App Runtime: reading the tier is operational transparency — an editor
+    # whose Code step just failed should be able to see that the runtime is
+    # `provisioning` without filing a ticket. Asking for one spends money and
+    # moves the workspace onto a different execution substrate, so it sits with
+    # the other governance acts.
+    ("GET", "/api/app-runtime"): _VIEWER,
+    ("POST", "/api/app-runtime"): _ADMIN,
+    ("DELETE", "/api/app-runtime"): _ADMIN,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     # export walks prompts/skills across the closure — an editor concern, not
     # read-only browsing (P9.4)

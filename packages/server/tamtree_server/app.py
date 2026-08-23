@@ -27,6 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from tamtree_server.agents_api import agents_router
+from tamtree_server.app_runtime_api import app_runtime_router
 from tamtree_server.assets_api import assets_router
 from tamtree_server.audit_sink import PgAuditSink, record_plugin_inventory
 from tamtree_server.audit_sweep import audit_sweep_middleware
@@ -453,6 +454,7 @@ def create_app(
         personas_router,  # personas CRUD (P4.7)
         policies_router,  # policies CRUD (P4.7)
         code_egress_router,  # workspace Code-node egress policy (D-CN8)
+        app_runtime_router,  # per-workspace App Runtime status + provisioning (D16)
         composer_router,  # workflow-composer chat turns (§20.3)
         budgets_router,  # budgets + usage summary (P4.9)
         credentials_router,  # credentials store (P5.2)

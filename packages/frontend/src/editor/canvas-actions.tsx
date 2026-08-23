@@ -11,29 +11,14 @@
 
 import { createContext, useContext } from 'react';
 
-import { DEFAULT_CANVAS_TOOL } from './canvas-tool';
-import type { CanvasTool } from './canvas-tool';
-
 export interface CanvasActions {
   /** T4.3 follow-on: open the add-step dialog with this step as the anchor, so
    *  the chosen node lands *after* it and wired to its main output. */
   onAddAfter?: (nodeId: string) => void;
-  /** The pointer mode. A tile needs it for exactly one thing — whether its name
-   *  is editable in place — and it arrives here rather than in node data
-   *  because a mode switch would otherwise rewrite every node's `data` object
-   *  and re-run every memo on the canvas. */
-  tool?: CanvasTool;
   /** Open this step's panel: the pencil on the tile, and what a double-click
    *  does. The same select-then-reopen pair the canvas uses everywhere else, so
    *  there stays one way in. */
   onEditNode?: (nodeId: string) => void;
-  /** Commit an inline rename of `nodeId`. Routed to the same body the panel's
-   *  rename box uses — a step's id *is* its name, so this is a refactor, and
-   *  two implementations of it is how one of them misses a reference. */
-  onRenameNode?: (nodeId: string, nextId: string) => void;
-  /** Why a proposed inline name is refused, or null. The tile shows the same
-   *  sentence the panel does rather than inventing its own. */
-  renameProblem?: (nodeId: string, nextId: string) => string | null;
 }
 
 const CanvasActionsContext = createContext<CanvasActions>({});
@@ -42,10 +27,4 @@ export const CanvasActionsProvider = CanvasActionsContext.Provider;
 
 export function useCanvasActions(): CanvasActions {
   return useContext(CanvasActionsContext);
-}
-
-/** The pointer mode, defaulted — a tile rendered outside a canvas (a test, a
- *  storybook) is in the resting mode, not in an undefined one. */
-export function useCanvasTool(): CanvasTool {
-  return useContext(CanvasActionsContext).tool ?? DEFAULT_CANVAS_TOOL;
 }

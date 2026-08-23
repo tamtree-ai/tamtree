@@ -3716,6 +3716,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "ruff" },
+    { name = "tamtree-connector-minio" },
     { name = "tamtree-embeddings-fastembed" },
     { name = "tamtree-vectorstore-opensearch" },
     { name = "tamtree-vectorstore-qdrant" },
@@ -3752,6 +3753,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-xdist", specifier = ">=3.6" },
     { name = "ruff" },
+    { name = "tamtree-connector-minio", editable = "plugins/tamtree-connector-minio" },
     { name = "tamtree-embeddings-fastembed", editable = "plugins/tamtree-embeddings-fastembed" },
     { name = "tamtree-vectorstore-opensearch", editable = "plugins/tamtree-vectorstore-opensearch" },
     { name = "tamtree-vectorstore-qdrant", editable = "plugins/tamtree-vectorstore-qdrant" },
@@ -4016,6 +4018,9 @@ dependencies = [
 fastembed = [
     { name = "tamtree-embeddings-fastembed" },
 ]
+minio = [
+    { name = "tamtree-connector-minio" },
+]
 opensearch = [
     { name = "tamtree-vectorstore-opensearch" },
 ]
@@ -4046,6 +4051,7 @@ requires-dist = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "redis", specifier = ">=5.2" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.51" },
+    { name = "tamtree-connector-minio", marker = "extra == 'minio'", editable = "plugins/tamtree-connector-minio" },
     { name = "tamtree-embeddings-fastembed", marker = "extra == 'fastembed'", editable = "plugins/tamtree-embeddings-fastembed" },
     { name = "tamtree-engine", editable = "packages/engine" },
     { name = "tamtree-sdk", editable = "packages/sdk" },
@@ -4053,7 +4059,7 @@ requires-dist = [
     { name = "tamtree-vectorstore-qdrant", marker = "extra == 'qdrant'", editable = "plugins/tamtree-vectorstore-qdrant" },
     { name = "uvicorn", specifier = ">=0.50.0" },
 ]
-provides-extras = ["qdrant", "opensearch", "fastembed", "s3"]
+provides-extras = ["qdrant", "opensearch", "fastembed", "minio", "s3"]
 
 [[package]]
 name = "tamtree-testkit"

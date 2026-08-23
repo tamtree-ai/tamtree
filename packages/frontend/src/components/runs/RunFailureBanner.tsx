@@ -14,19 +14,24 @@
 
 import { Link } from 'react-router';
 
-import { LogBlock } from '../ui';
+import { Button, LogBlock, buttonClass } from '../ui';
+import { noticeBox } from '../ui';
 import { cn } from '../../lib/utils';
 import type { RunErrorDetails } from '../../lib/flows';
 import { failureCopy, type RunFailure } from '../../lib/run-errors';
+import { humaniseNodeId } from './runtree/run-tree';
 
+/* The design's two banner borders, and they are not the same number:
+   `.banner.failure` is `--danger-ink` at 28%, `.banner.approval` is
+   `--warn-ink` at 30%. Both were 35% here. */
 const TONE = {
   warn: {
-    box: 'border-warn-ink/35 bg-warn-soft',
+    box: noticeBox('warn'),
     title: 'text-warn-ink',
     body: 'text-ink-2',
   },
   danger: {
-    box: 'border-danger-ink/35 bg-danger-soft',
+    box: noticeBox('error'),
     title: 'text-danger-ink',
     body: 'text-ink-2',
   },
@@ -40,6 +45,7 @@ export function RunFailureBanner({
   inputItems,
   onFocusStep,
   dense,
+  stepName,
 }: {
   failure: RunFailure;
   /** Enables the "Open the step" link — omit where there is no canvas to open. */
@@ -76,71 +82,95 @@ export function RunFailureBanner({
   onFocusStep?: () => void;
   /** The run drawer's scale — the precedent `ApprovalBanner dense` set. */
   dense?: boolean;
+  /**
+   * What the failed step is *called* — `Enrich with AI`, not `enrich`. The
+   * design's identity line reads `provider_rate_limited · at “Enrich with AI”`,
+   * and only a caller holding the run tree can say the right-hand half. Falls
+   * back to humanising the node id, which is honest: a step nobody named comes
+   * back barely changed rather than invented.
+   */
+  stepName?: string;
 }) {
   const copy = failureCopy(failure);
   const tone = TONE[copy.tone];
+  const at = failure.nodeId ? stepName || humaniseNodeId(failure.nodeId) : null;
   return (
     <div
       role="alert"
       data-testid="run-failure-banner"
       data-category={failure.category}
-      className={cn('rounded border', dense ? 'px-3 py-2' : 'mt-6 px-6 py-3.5', tone.box)}
+      /* `.banner{padding:16px 18px}` — a banner is far wider than it is tall
+         and it was `px-6 py-3.5`, which is the tile's proportions on a shape
+         that is not a tile. No `mt-6`: the run page stacks at a flat `gap-5`
+         and a margin on a flex child *adds* to the container's gap, which is
+         the same six characters session 16 deleted off six `<Section>`s. */
+      className={cn('rounded border', dense ? 'px-3 py-2' : 'px-[18px] py-4', tone.box)}
     >
-      <h2 className={cn('font-[650]', dense ? 'text-sm' : 'text-base', tone.title)}>
-        {copy.title}
-      </h2>
-      <p className={cn('mt-0.5', dense ? 'text-xs' : 'text-sm', tone.body)}>{copy.lead}</p>
-      {/* Shown only where the worker's own sentence is domain language the
-          tenant can act on — never for a platform fault, whose message is the
-          fixed template and repeats the ref below. */}
-      {copy.showMessage && (
-        <p
-          className={cn('text-ink', dense ? 'mt-1 text-xs' : 'mt-2 text-sm')}
-          data-testid="run-failure-message"
-        >
-          {failure.message}
-        </p>
-      )}
-      <BatchLoss inputItems={inputItems} dense={dense} />
-      <div
-        className={cn(
-          'flex flex-wrap items-center',
-          dense ? 'mt-1.5 gap-x-3 gap-y-0.5 text-xs' : 'mt-2.5 gap-3 text-sm',
-        )}
-      >
-        {failure.ref && (
-          <span className="text-ink-3">
-            Reference{' '}
-            {/* Selectable on its own: this is what gets pasted into a support
-                ticket, and a ref half-copied out of a sentence is worse than
-                none. */}
-            <span className="select-all font-mono text-ink-2">{failure.ref}</span>
-          </span>
-        )}
+      {/* `.banner .top` — the copy, and the one thing to do about it held out
+          to the right where the design puts it. It was a text link at the foot
+          of a meta row, which is where a banner puts its small print. */}
+      <div className={cn('flex flex-wrap items-start', dense ? 'gap-2' : 'gap-3')}>
+        <div className="min-w-0 flex-[1_1_380px]">
+          <h2 className={cn('font-[650]', dense ? 'text-base' : 'text-lg', tone.title)}>
+            {copy.title}
+          </h2>
+          <p className={cn('mt-1', dense ? 'text-sm' : 'text-base', tone.body)}>{copy.lead}</p>
+          {/* Shown only where the worker's own sentence is domain language the
+              tenant can act on — never for a platform fault, whose message is the
+              fixed template and repeats the ref below. */}
+          {copy.showMessage && (
+            <p
+              className={cn('text-ink', dense ? 'mt-1 text-sm' : 'mt-2 text-base')}
+              data-testid="run-failure-message"
+            >
+              {failure.message}
+            </p>
+          )}
+          <BatchLoss inputItems={inputItems} dense={dense} />
+          {/* `.ident` — one mono line at 13px, naming the fault, the step it
+              happened at and the handle to quote. The step's *name*: the code
+              alone told a reader which fault it was and never where. */}
+          <p className={cn('mt-1.5 font-mono text-ink-3', dense ? 'text-xs' : 'text-sm')}>
+            {failure.code}
+            {at && <> · at “{at}”</>}
+            {failure.ref && (
+              <>
+                {' · '}
+                {/* Selectable on its own: this is what gets pasted into a
+                    support ticket, and a ref half-copied out of a sentence is
+                    worse than none. */}
+                <span className="select-all text-ink-2">{failure.ref}</span>
+              </>
+            )}
+          </p>
+        </div>
         {/* One affordance, never two: a surface that owns the canvas reveals the
             step in place, and only a surface without one navigates to it. */}
         {failure.nodeId &&
           (onFocusStep ? (
-            <button
-              type="button"
-              className="font-semibold text-brand hover:underline"
+            <Button
+              variant="secondary"
+              size={dense ? 'sm' : 'md'}
+              className="ml-auto shrink-0"
               onClick={onFocusStep}
               data-testid="run-failure-focus-step"
             >
-              Show me the step that failed
-            </button>
+              See the step that failed
+            </Button>
           ) : flowId ? (
             <Link
               to={
                 `/flows/${flowId}/edit?node=${encodeURIComponent(failure.nodeId)}` +
                 (runId ? `&run=${encodeURIComponent(runId)}` : '')
               }
-              className="font-semibold text-brand hover:underline"
+              className={cn(
+                buttonClass({ variant: 'secondary', size: dense ? 'sm' : 'md' }),
+                'ml-auto shrink-0',
+              )}
             >
               Open the step that failed
             </Link>
           ) : null)}
-        <span className="font-mono text-ink-3">{failure.code}</span>
       </div>
       {details && <TechnicalDetails details={details} dense={dense} />}
     </div>
@@ -187,7 +217,7 @@ function BatchLoss({ inputItems, dense }: { inputItems?: number; dense?: boolean
   if (inputItems === undefined || inputItems < 2) return null;
   return (
     <p
-      className={cn('text-ink-2', dense ? 'mt-1 text-xs' : 'mt-2 text-sm')}
+      className={cn('text-ink-2', dense ? 'mt-1 text-sm' : 'mt-2 text-base')}
       data-testid="run-failure-batch-loss"
     >
       {dense ? (

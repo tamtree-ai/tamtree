@@ -526,6 +526,35 @@ class NodeOutputOut(BaseModel):
     ports: dict[str, list[dict[str, Any]]]
 
 
+class RunDefinitionOut(BaseModel):
+    """**The workflow this run actually executed**, whatever it was published as.
+
+    Two things can be true of a run: it came from an immutable `flow_versions`
+    row (`flow_version > 0`), or it was a draft test-run whose definition was
+    snapshotted into the object store at launch and recorded as `runs.input_ref`
+    (`flow_version = 0` — see this module's docstring). Both are frozen records
+    of what ran; only the first had a route.
+
+    That gap was visible in the product. `/runs/:id` draws its run map from the
+    version that ran, so it withheld the map for every draft test-run — the
+    commonest kind of run there is while a workflow is being built — and the
+    page said why only in a widget at the bottom of the details fold. The reader
+    saw a section quietly change shape with nothing accounting for it.
+
+    `source` is part of the contract rather than an implementation note: a
+    caller that falls back to the live draft (as the frontend did for every
+    draft run) is showing a workflow that may have been edited since, and it can
+    only say so honestly if the server tells it which of the three it got.
+    """
+
+    #: `version` — an immutable published version. `snapshot` — the draft as it
+    #: stood when this run launched, read from `input_ref`. Both are exact.
+    source: Literal["version", "snapshot"]
+    #: The published version number, or 0 for a draft test-run's snapshot.
+    flow_version: int
+    definition: FlowDefinition
+
+
 class RunOutputOut(BaseModel):
     """The run's own assembled output (`runs.output_ref`) — the explicit
     `respond_to_webhook` step if the flow has one, else the last step that
@@ -2818,6 +2847,75 @@ async def get_node_output(
         if isinstance(payload, dict):
             ports = payload
     return NodeOutputOut(node_id=node_id, output_ref=row.output_ref, ports=ports)
+
+
+@studio_flows_router.get("/runs/{run_id}/definition")
+async def get_run_definition(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RunDefinitionOut:
+    """The workflow this run executed — the published version, or the draft
+    snapshot a test-run froze at launch.
+
+    One route for both, because "which workflow did this run" is one question
+    and the caller should not have to know that the answer lives in two places.
+    The frontend asked it in two halves and could only answer one, so every
+    draft test-run fell back to the *live* draft — a workflow that may have been
+    edited a dozen times since — and the run map refused to draw rather than
+    draw something that did not happen. It can now draw, because the thing that
+    happened is available.
+
+    A pre-snapshot draft run (no `input_ref`) is a 404: there is genuinely no
+    record of what it ran, and saying so is the honest answer. Callers that want
+    to approximate with the live draft can still do it, knowing that is what
+    they are doing.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT flow_id, flow_version, input_ref FROM runs"
+                    " WHERE id = :run AND workspace_id = :ws"
+                ),
+                {"run": run_id, "ws": ctx.workspace_id},
+            )
+        ).first()
+        if row is None:
+            raise ApiError(404, "not_found", f"run {run_id} not found")
+        version = int(row.flow_version or 0)
+        if version > 0:
+            found = (
+                await conn.execute(
+                    text(
+                        "SELECT definition FROM flow_versions"
+                        " WHERE flow_id = :fid AND version = :ver AND workspace_id = :ws"
+                    ),
+                    {"fid": str(row.flow_id), "ver": version, "ws": ctx.workspace_id},
+                )
+            ).first()
+            if found is None:
+                # A pruned version. The run is still readable; its workflow is not.
+                raise ApiError(
+                    404, "not_found", f"run {run_id} ran version {version}, which is gone"
+                )
+            return RunDefinitionOut(
+                source="version",
+                flow_version=version,
+                definition=FlowDefinition.model_validate(found.definition),
+            )
+
+    # A draft test-run: the snapshot `create_test_run` wrote before the run
+    # started, which is exactly what the worker executed. Read outside the
+    # transaction — it is an object-store fetch, not a query.
+    if not row.input_ref:
+        raise ApiError(404, "not_found", f"run {run_id} is a draft run with no recorded definition")
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    payload = await deps.object_store.get_json(str(row.input_ref))
+    if not isinstance(payload, dict):
+        raise ApiError(404, "not_found", f"run {run_id} has no readable definition snapshot")
+    return RunDefinitionOut(
+        source="snapshot",
+        flow_version=0,
+        definition=FlowDefinition.model_validate(payload),
+    )
 
 
 @studio_flows_router.get("/runs/{run_id}/output")

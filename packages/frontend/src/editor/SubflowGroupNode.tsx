@@ -26,9 +26,10 @@ import {
   useCanvasCounterScale,
 } from './canvas-touch';
 import { useDrillInLink } from './drill-in';
+import { NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES } from './ports';
 import { PortHandle } from './TamtreeNode';
-import { TILE_RADIUS } from './tiles';
+import { TILE_RADIUS, tileFor } from './tiles';
 import type { SubflowGroupNodeType } from './subflow-types';
 
 /** The header strip's own class, kept beside the component that draws it.
@@ -46,6 +47,9 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
   // control that grows out of its own bar is not an improvement. See
   // `canvas-touch.ts` for why capping beats raising `FRAME_HEADER`.
   const counter = useCanvasCounterScale(FRAME_HEADER_COUNTER_CAP);
+  /* The step's own hue, from the one place every tile chip in the app takes it
+     (`tiles.ts`) — so changing a category's colour moves the frame with it. */
+  const tile = tileFor(manifest ?? { category: '', kind: 'action' });
   const inputs = manifest?.inputs ?? [];
   const outputs = manifest?.outputs ?? [];
   const dataIn = inputs.filter((port) => DATA_PORT_TYPES.has(port.type));
@@ -81,16 +85,45 @@ export const SubflowGroupNode = memo(function SubflowGroupNode({
         className="pointer-events-none absolute border border-dashed border-line-strong opacity-40"
         style={{ inset: -6, borderRadius: TILE_RADIUS + 6 }}
       />
+      {/* The header wears the step's own colour, the same wash `tileStyle` puts
+          behind every tile chip in the app. A plain `bg-surface` strip made an
+          expanded Loop and an expanded Sub-workflow the same object with
+          different words in it; the hue is how every other surface in this
+          product says which kind of step it belongs to, and the frame is the
+          only one that was not saying it. */}
       <div
-        className={`${SUBFLOW_HEADER_CLASS} flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line bg-surface px-3`}
+        className={[
+          SUBFLOW_HEADER_CLASS,
+          'flex h-14 items-center gap-2 rounded-t-[inherit] border-b border-line px-3',
+          'transition-opacity duration-moderate ease-standard',
+          /* On the way out the frame is shrinking to a tile, and a header full
+             of text squeezed into 60px reads as a rendering fault rather than
+             as a close. It goes first; the box follows. */
+          subflow.closing ? 'opacity-0' : 'opacity-100',
+        ].join(' ')}
+        style={{ background: tile.soft }}
       >
-        {/* Read-only, including in edit mode where a *step's* name is editable
-            in place. This name is the **child flow's**, not a step's — renaming
+        {/* Read-only. This name is the **child flow's**, not a step's — renaming
             it is a write to a different document, and nothing here can save one
             yet. Making it look editable before that exists would be the worse
             of the two options. The pencil beside it opens the child, which is
             where it can be renamed today. */}
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          {/* Which *kind* of step this frame is, in the step's own icon. The
+              header named the child flow and nothing named the parent, so an
+              expanded Loop and an expanded Sub-workflow looked identical — and
+              they are not: one runs its child once, the other runs it per item.
+              That difference decides how everything inside is read, so it
+              belongs at the top of the frame rather than only on the tile the
+              frame replaced. */}
+          <span
+            aria-label={manifest?.display_name ?? instance.type}
+            title={manifest?.display_name ?? instance.type}
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-surface"
+            style={{ color: tile.ink }}
+          >
+            <NodeIcon type={instance.type} manifest={manifest} size={16} />
+          </span>
           <span className="min-w-0 truncate text-sm font-medium text-ink" title={subflow.childName}>
             {subflow.childName}
           </span>

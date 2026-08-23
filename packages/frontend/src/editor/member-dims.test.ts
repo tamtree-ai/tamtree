@@ -37,9 +37,9 @@ describe('partitionCanvasChanges', () => {
       { id: 'sub:each_ticket:fetch', type: 'dimensions', dimensions: { width: 60, height: 60 } },
       { id: 'sub:each_ticket:fetch', type: 'select', selected: true },
     ];
-    const { memberDims, memberSelection, subflowChanges } = partitionCanvasChanges(changes);
+    const { memberDims, projectedSelection, subflowChanges } = partitionCanvasChanges(changes);
     expect(memberDims['sub:each_ticket:fetch']).toEqual({ width: 60, height: 60 });
-    expect(memberSelection).toEqual({ id: 'sub:each_ticket:fetch', selected: true });
+    expect(projectedSelection).toEqual([{ id: 'sub:each_ticket:fetch', selected: true }]);
     expect(subflowChanges.get('each_ticket')).toHaveLength(2);
   });
 
@@ -52,10 +52,10 @@ describe('partitionCanvasChanges', () => {
       { id: 'delegate:a:0', type: 'remove' },
       { id: 'member:a:0', type: 'select', selected: true },
     ];
-    const { realChanges, memberSelection, subflowChanges } = partitionCanvasChanges(changes);
+    const { realChanges, projectedSelection, subflowChanges } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual([]);
     expect(subflowChanges.size).toBe(0);
-    expect(memberSelection).toEqual({ id: 'member:a:0', selected: true });
+    expect(projectedSelection).toEqual([{ id: 'member:a:0', selected: true }]);
   });
 
   it('forwards real-node changes untouched and captures no member dims', () => {
@@ -84,10 +84,10 @@ describe('partitionCanvasChanges', () => {
       { id: 'member:agent_1:1', type: 'position', position: { x: 1, y: 2 } },
       { id: 'member:agent_1:0', type: 'remove' },
     ];
-    const { realChanges, memberDims, memberSelection } = partitionCanvasChanges(changes);
+    const { realChanges, memberDims, projectedSelection } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual([]);
     expect(memberDims).toEqual({});
-    expect(memberSelection).toBeNull();
+    expect(projectedSelection).toEqual([]);
   });
 
   /* The 2026-07-20 defect: a member's `select` change used to be dropped here.
@@ -98,37 +98,49 @@ describe('partitionCanvasChanges', () => {
      unreachable in a real browser (jsdom can't click a React Flow node, U27). */
   it('diverts a member select so the canvas can own selection', () => {
     const changes: Change[] = [{ id: 'member:agent_1:0', type: 'select', selected: true }];
-    const { realChanges, memberSelection } = partitionCanvasChanges(changes);
+    const { realChanges, projectedSelection } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual([]);
-    expect(memberSelection).toEqual({ id: 'member:agent_1:0', selected: true });
+    expect(projectedSelection).toEqual([{ id: 'member:agent_1:0', selected: true }]);
   });
 
   it('reports a deselect too, so clicking away clears the inspector', () => {
     const changes: Change[] = [{ id: 'member:agent_1:0', type: 'select', selected: false }];
-    expect(partitionCanvasChanges(changes).memberSelection).toEqual({
-      id: 'member:agent_1:0',
-      selected: false,
-    });
+    expect(partitionCanvasChanges(changes).projectedSelection).toEqual([
+      { id: 'member:agent_1:0', selected: false },
+    ]);
   });
 
   /* Moving the selection emits a deselect for the old node and a select for the
-     new one in ONE batch; the last is what the user clicked. */
-  it('takes the last selection change when a click moves the selection', () => {
+     new one in ONE batch, and BOTH halves have to come out. Keeping only the
+     last was the 2026-08-21 defect: the deselect never reached `selectedIds`,
+     and a projected node's `selected` flag is stamped from `selectedIds`, so the
+     node the user clicked away from was re-reported as selected on the next
+     render. Inside a frame that meant clicking through a child's steps piled
+     them up instead of moving between them. */
+  it('reports both halves when a click moves the selection', () => {
     const changes: Change[] = [
-      { id: 'member:agent_1:0', type: 'select', selected: false },
-      { id: 'member:agent_1:1', type: 'select', selected: true },
+      { id: 'sub:each_ticket:fetch', type: 'select', selected: false },
+      { id: 'sub:each_ticket:store', type: 'select', selected: true },
     ];
-    expect(partitionCanvasChanges(changes).memberSelection).toEqual({
-      id: 'member:agent_1:1',
-      selected: true,
-    });
+    expect(partitionCanvasChanges(changes).projectedSelection).toEqual([
+      { id: 'sub:each_ticket:fetch', selected: false },
+      { id: 'sub:each_ticket:store', selected: true },
+    ]);
+  });
+
+  it('reports a whole batch of deselects, so clicking the pane clears them all', () => {
+    const changes: Change[] = [
+      { id: 'sub:each_ticket:fetch', type: 'select', selected: false },
+      { id: 'sub:each_ticket:store', type: 'select', selected: false },
+    ];
+    expect(partitionCanvasChanges(changes).projectedSelection).toHaveLength(2);
   });
 
   it('leaves a real node select to useNodesState', () => {
     const changes: Change[] = [{ id: 'agent_1', type: 'select', selected: true }];
-    const { realChanges, memberSelection } = partitionCanvasChanges(changes);
+    const { realChanges, projectedSelection } = partitionCanvasChanges(changes);
     expect(realChanges).toEqual(changes);
-    expect(memberSelection).toBeNull();
+    expect(projectedSelection).toEqual([]);
   });
 
   it('ignores a synthetic dimensions change with no dimensions payload', () => {

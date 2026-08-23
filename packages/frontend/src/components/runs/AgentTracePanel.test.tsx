@@ -41,14 +41,14 @@ const event = (overrides: Partial<RunEventOut> & { event: string }): RunEventOut
   ...overrides,
 });
 
-function mount(events: RunEventOut[], props: Partial<{ step: StepOut; loading: boolean }> = {}) {
+function mount(events: RunEventOut[], props: Partial<{ stepId: string | null; loading: boolean }> = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
         <AgentTracePanel
           runId={RUN_ID}
-          step={props.step ?? step()}
+          stepId={props.stepId === undefined ? step().node_id : props.stepId}
           events={events}
           loading={props.loading ?? false}
         />
@@ -61,10 +61,13 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('hasAgentTrace', () => {
   it('claims crew and agent steps, and nothing else', () => {
-    expect(hasAgentTrace(step({ node_type: 'crew.iteration' }))).toBe(true);
-    expect(hasAgentTrace(step({ node_type: 'crew.delegate' }))).toBe(true);
-    expect(hasAgentTrace(step({ node_type: 'tamtree.agent' }))).toBe(true);
-    expect(hasAgentTrace(step({ node_type: 'tamtree.set' }))).toBe(false);
+    expect(hasAgentTrace('crew.iteration')).toBe(true);
+    expect(hasAgentTrace('crew.delegate')).toBe(true);
+    expect(hasAgentTrace('tamtree.agent')).toBe(true);
+    expect(hasAgentTrace('tamtree.set')).toBe(false);
+    // A row whose own `run_steps` row has not landed, or one that never ran,
+    // has no type — and therefore makes no claim.
+    expect(hasAgentTrace(undefined)).toBe(false);
   });
 });
 
@@ -72,14 +75,14 @@ describe('eventsForStep', () => {
   it('takes the events stamped with this step’s node id', () => {
     const mine = event({ event: 'think', step_id: 'lead' });
     const theirs = event({ event: 'think', seq: 2, step_id: 'other' });
-    expect(eventsForStep([mine, theirs], step({ node_id: 'lead' }))).toEqual([mine]);
+    expect(eventsForStep([mine, theirs], 'lead')).toEqual([mine]);
   });
 
   it('falls back to the crew segment’s events when no node id matches', () => {
     // A crew segment stamps `step_id: "crew"` — it is an agent loop, not a
     // graph node — so a crew step would otherwise show an empty panel.
     const crew = event({ event: 'think', step_id: 'crew' });
-    expect(eventsForStep([crew], step({ node_id: 'lead' }))).toEqual([crew]);
+    expect(eventsForStep([crew], 'lead')).toEqual([crew]);
   });
 
   it('takes the whole run when there is no step to slice by', () => {

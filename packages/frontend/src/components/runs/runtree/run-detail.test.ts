@@ -56,12 +56,12 @@ describe('statusWord', () => {
 describe('detailSentence', () => {
   it('says what a step produced and how long it took', () => {
     expect(detailSentence(node({ itemsOut: 2, durationMs: 7 }), FINISHED)).toBe(
-      'format produced 2 items in 7ms',
+      'format produced 2 items in 7 ms',
     );
   });
 
   it('drops the count when nothing measured it, rather than claiming zero', () => {
-    expect(detailSentence(node({ durationMs: 7 }), FINISHED)).toBe('format finished in 7ms');
+    expect(detailSentence(node({ durationMs: 7 }), FINISHED)).toBe('format finished in 7 ms');
   });
 
   it('gives a skipped step its reason in the same breath', () => {
@@ -145,9 +145,9 @@ describe('the row’s own labels', () => {
   });
 
   it('never reports a fast run as having taken no time', () => {
-    // `0.0 s` is what one decimal place has left for a 22ms run, and it was on
+    // `0.0 s` is what one decimal place has left for a 22 ms run, and it was on
     // screen before the browser pass caught it.
-    expect(runDurationLabel(22)).toBe('22ms');
+    expect(runDurationLabel(22)).toBe('22 ms');
     expect(runDurationLabel(900)).toBe('0.9 s');
     expect(runDurationLabel(74_000)).toBe('1 m 14 s');
   });
@@ -159,7 +159,7 @@ describe('the row’s own labels', () => {
   });
 
   it('says what a row without a duration is doing instead of printing a dash', () => {
-    expect(durationLabel(node({ durationMs: 41 }), true)).toBe('41ms');
+    expect(durationLabel(node({ durationMs: 41 }), true)).toBe('41 ms');
     expect(durationLabel(node({ status: 'running' }), false)).toBe('running…');
     expect(durationLabel(node({ status: 'idle' }), false)).toBe('queued');
     expect(durationLabel(node({ status: 'idle' }), true)).toBe('—');
@@ -173,7 +173,7 @@ describe('the row’s own labels', () => {
     // And only that row.
     expect(durationLabel(node({ status: 'running' }), false, 'gate')).toBe('running…');
     // A row that did finish reports its duration whatever the run is waiting on.
-    expect(durationLabel({ ...gate, durationMs: 41 }, false, 'gate')).toBe('41ms');
+    expect(durationLabel({ ...gate, durationMs: 41 }, false, 'gate')).toBe('41 ms');
   });
 });
 
@@ -210,7 +210,7 @@ describe('logLines', () => {
     expect(lines.map((line) => line.text)).toEqual([
       'started',
       'received 2 items',
-      'finished in 41ms, 2 items out',
+      'finished in 41 ms, 2 items out',
     ]);
     // Milliseconds, because steps here routinely finish inside one second and a
     // transcript where every line shares a timestamp has stopped being one.
@@ -405,12 +405,16 @@ describe('variableValueText', () => {
 });
 
 describe('the pane’s vocabulary', () => {
-  it('names the fourth view Values, and keeps the other three where they were', () => {
+  it('keeps every view’s name where it was, and gives the fifth the page’s', () => {
     expect(DETAIL_VIEW_LABEL).toEqual({
       output: 'Output',
       input: 'Input',
       logs: 'Logs',
       values: 'Values',
+      /* §2.4's view. One word, like the four beside it — the browser found
+         the sentence-length label clipping against the dock's edge, and the
+         inconsistency it exposed was the better reason to drop it. */
+      trace: 'Agent',
     });
   });
 });

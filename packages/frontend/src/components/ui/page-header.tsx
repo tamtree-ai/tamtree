@@ -106,6 +106,30 @@ export interface PageHeaderProps {
    *  For **static** ledes only: the detail pages whose lede is the record's own
    *  click-to-edit description must not put a link inside an editable region. */
   docs?: string;
+  /**
+   * One more row of hero, under the lede, folding with it.
+   *
+   * For a **measure of the record itself** that belongs above the fold and
+   * cannot be said in the lede's prose — `/runs/:id`'s segmented progress track
+   * (§4.5) is what this exists for, and it is a picture of the run, not another
+   * sentence about it.
+   *
+   * **It spans the hero, not the left column** — the one slot here that does.
+   * The left column is the title's measure, sized by what is left after the
+   * action cluster, and on a run with four buttons in it that is 600px of a
+   * 1145px hero: a track drawn there stopped halfway across the page and read
+   * as half a bar rather than as a whole run. The design draws it edge to edge
+   * under the lede (`tamtreerundetail.html`, `.prog-track{flex:1}` inside a
+   * full-width `.hero-in`), which is also the only width at which one segment
+   * per step stays a segment. A prose lede has the opposite need and keeps its
+   * `max-w`, so this is a property of the slot, not of the hero.
+   *
+   * Not a general escape hatch. Anything that is a *control* belongs in
+   * `actions`, and anything that is a fact about the record belongs in
+   * `eyebrow` or in the page's stat strip; a hero that grows a third slot per
+   * page is a hero with no shape.
+   */
+  below?: ReactNode;
   /** Buttons, right-aligned on wide viewports and wrapped underneath on narrow.
    *  Rendered through `PageActions`, whose cluster order they must follow:
    *  secondaries, then any overflow menu, then the one primary, last. */
@@ -299,6 +323,7 @@ export function PageHeader({
   title,
   lede,
   docs,
+  below,
   actions,
   sticky = false,
   className,
@@ -537,6 +562,25 @@ export function PageHeader({
           The title steps down one notch at the same moment and for the same
           reason, so the two stay in proportion to each other in both states. */}
       {actions && <PageActions size={condensed ? 'md' : 'lg'}>{actions}</PageActions>}
+      {/* Last child and `basis-full`, so the hero's own `flex-wrap` puts it on a
+          line of its own under both columns — the full width the slot is for
+          (see `below`). `-mt-4` cancels the row gap the wrap introduces: the
+          fold owns its own `pt-3`, and the two together left a band of nothing
+          between the lede and the track. */}
+      {below && (
+        <div
+          className={cn(
+            'basis-full',
+            HERO_FOLD,
+            condensed ? HERO_FOLD_SHUT : HERO_FOLD_OPEN,
+            '-mt-4',
+          )}
+        >
+          <div className="-mx-1.5 overflow-hidden px-1.5">
+            <div className="-mb-1.5 pt-3 pb-1.5">{below}</div>
+          </div>
+        </div>
+      )}
     </header>
   );
 }

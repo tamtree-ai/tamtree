@@ -88,6 +88,15 @@ dev = [
     # start a single-node OpenSearch container; nothing here reaches a cluster
     # unless that container is running.
     "tamtree-vectorstore-opensearch",
+    # The `tamtree-server[minio]` extra, on the same terms. Being a workspace
+    # *member* is what makes ruff/mypy/import-linter cover a plugin; it is not
+    # what installs it. `uv sync` installs only what the root project's
+    # dependencies and groups reach, and it prunes everything else — so until
+    # this line existed, a fresh `make bootstrap` uninstalled the connector and
+    # every `minio.*` node, its knowledge source and its credential type
+    # vanished from the running app. Its tests need no container: the S3 client
+    # is faked in `tests/conftest.py`.
+    "tamtree-connector-minio",
 ]
 
 [tool.ruff]

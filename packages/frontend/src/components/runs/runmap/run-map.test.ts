@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import {
   cardStateWord,
-  connectorLabel,
   loopPasses,
   MAP_X_SCALE,
   runMapCards,
@@ -50,37 +49,6 @@ const GRAPH: RunGraph = {
   },
 };
 
-describe('connectorLabel', () => {
-  it('says what crossed, and calls a measured nothing what it is', () => {
-    expect(connectorLabel({ state: 'taken', count: 42 })).toEqual({
-      label: '42 items',
-      tone: 'taken',
-    });
-    // The most useful thing on a failed run's map: a decision, not a failure.
-    expect(connectorLabel({ state: 'skipped', count: 0 })).toEqual({
-      label: '0 items',
-      tone: 'empty',
-    });
-  });
-
-  it('pluralises only where it matters', () => {
-    expect(connectorLabel({ state: 'taken', count: 1 }).label).toBe('1 item');
-  });
-
-  it('distinguishes “not yet” from a measured zero', () => {
-    // Printing `0 items` over a connector nothing has reached yet is a claim
-    // about a decision the flow has not made.
-    expect(connectorLabel({ state: 'idle' })).toEqual({ label: 'not yet', tone: 'pending' });
-    expect(connectorLabel({ state: 'blocked' })).toEqual({ label: 'not yet', tone: 'pending' });
-  });
-
-  it('says “items” without a number where a pre-count run carried some', () => {
-    // `done` is run-graph's pre-S2 heuristic: the source finished and the
-    // target started, with nothing to say how much.
-    expect(connectorLabel({ state: 'done' })).toEqual({ label: 'items', tone: 'taken' });
-  });
-});
-
 describe('runMapCards', () => {
   it('draws the position the author placed, not one it computed', () => {
     const cards = runMapCards(input(GRAPH));
@@ -114,24 +82,83 @@ describe('runMapCards', () => {
   });
 });
 
+describe('runMapCards — the handles every edge lands on', () => {
+  /* One handle per port a connection actually uses, which is what spreads a
+     gate's two branches down its right edge instead of merging them into one
+     trunk. Derived from the connections rather than the manifest so a map
+     whose `/api/node-types` has not landed still draws its lines — React Flow
+     drops an edge whose named handle does not exist. */
+  it('gives a branching step one out-port per branch, and a plain step one', () => {
+    const cards = runMapCards(input(GRAPH));
+    const ports = (id: string) => {
+      const found = cards.find((card) => card.id === id)!;
+      return {
+        in: found.inPorts.map((port) => port.name),
+        out: found.outPorts.map((port) => port.name),
+      };
+    };
+    expect(ports('gate')).toEqual({ in: ['main'], out: ['true', 'false'] });
+    expect(ports('start')).toEqual({ in: [], out: ['main'] });
+    // A leaf has somewhere for a line to land and nowhere for one to leave.
+    expect(ports('decline')).toEqual({ in: ['main'], out: [] });
+  });
+
+  it('assumes a data port for a connection no manifest declares', () => {
+    const cards = runMapCards(input(GRAPH));
+    expect(cards.find((card) => card.id === 'gate')!.outPorts.map((port) => port.type)).toEqual([
+      'main',
+      'main',
+    ]);
+  });
+
+  it('does not repeat a port two connections leave from', () => {
+    const cards = runMapCards(
+      input(GRAPH, {
+        definition: {
+          nodes: [node('start', 0), node('a', 200), node('b', 200)],
+          connections: [link('start', 'a'), link('start', 'b')],
+        },
+      }),
+    );
+    expect(cards.find((card) => card.id === 'start')!.outPorts).toHaveLength(1);
+  });
+});
+
 describe('runMapLinks', () => {
+  /* The edge says which handle it runs between, always — `port` is what the
+     reader sees on the chip and is absent for `main`; these are what React
+     Flow anchors to and are never absent. */
+  it('names the handles at both ends, the same way the canvas does', () => {
+    const links = runMapLinks(input(GRAPH));
+    expect(links.map((edge) => `${edge.sourcePort}→${edge.targetPort}`)).toEqual([
+      'main→main',
+      'true→main',
+      'false→main',
+    ]);
+  });
+
   it('carries the port only where it was a choice', () => {
     const links = runMapLinks(input(GRAPH));
     expect(links.map((edge) => edge.port)).toEqual([undefined, 'true', 'false']);
   });
 
+  /* The verdict and the count, **unformatted** — the map hands both to the
+     canvas's own `DataEdge`, which is where a number becomes `1 item` and
+     where a measured `0` becomes the most useful chip on a failed run's map.
+     This module used to format it here, which is one of the two places the map
+     and the canvas had drifted apart. */
   it('reads each connector’s verdict and count from the same graph the canvas paints from', () => {
     const links = runMapLinks(input(GRAPH));
-    expect(links.map((edge) => `${edge.state}:${edge.label}`)).toEqual([
-      'taken:1 item',
-      'taken:1 item',
-      'skipped:0 items',
+    expect(links.map((edge) => `${edge.state}:${edge.count}`)).toEqual([
+      'taken:1',
+      'taken:1',
+      'skipped:0',
     ]);
   });
 
-  it('falls back to idle for a connector the graph never judged', () => {
+  it('falls back to idle, with nothing to say about a connector the graph never judged', () => {
     const links = runMapLinks(input({ nodes: {}, edges: {} }));
-    expect(links.every((edge) => edge.state === 'idle' && edge.label === 'not yet')).toBe(true);
+    expect(links.every((edge) => edge.state === 'idle' && edge.count === undefined)).toBe(true);
   });
 });
 

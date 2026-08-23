@@ -116,6 +116,39 @@ export interface RunNode {
   error?: Record<string, unknown>;
   /** The step's output document ref, for the detail pane's lazy fetch. */
   outputRef?: string;
+  /**
+   * §2.2 — what this row spent. Straight off the `run_steps` row for a step,
+   * and **summed** over the subtree for a group.
+   *
+   * Summed, where `itemsIn`/`itemsOut` deliberately are not. The counts stop at
+   * a group that has its own: a sub-flow's invoking row reports what it handed
+   * back to *this* flow, and adding up what moved between the child flow's own
+   * steps would report items that never arrived here. Cost has no such reading
+   * — an invoking row's own `cost_usd` is `0` because the money was spent
+   * inside, so a group that did not sum would report the one number that is
+   * certainly wrong.
+   *
+   * `undefined` is *this row spent nothing measurable* — a `never-ran` row, or
+   * a group whose rows have not landed. `0` is a measured nothing, and unlike
+   * the counts the server draws that line for us: these fields default to `0`
+   * rather than `null` (`StepOut`), so the distinction is only ever about
+   * whether a row exists at all.
+   */
+  tokensIn?: number;
+  tokensOut?: number;
+  costUsd?: number;
+  /**
+   * The model and provider behind the row — and on a group, **only when its
+   * whole subtree agrees**.
+   *
+   * A sub-flow whose four steps all ran one model ran that model. One that ran
+   * three has no single answer, and naming the first would be a claim the
+   * reader has no way to see through: unlike a sum, a wrong model name looks
+   * exactly like a right one. Disagreement reports nothing, which the usage
+   * line renders as no model rather than as a guess.
+   */
+  model?: string;
+  provider?: string;
   /** B8: on a `never-ran` row, the upstream steps that *did* run and whose
    *  branch went elsewhere. The answer to "skipped by what?", taken from
    *  `run-graph`'s verdict rather than inferred a second time here. */
@@ -225,6 +258,15 @@ function sumDefined(values: readonly (number | undefined)[]): number | undefined
   return known.length === 0 ? undefined : known.reduce((total, value) => total + value, 0);
 }
 
+/** The one value everybody named, or `undefined` where they disagreed — or
+ *  where nobody said. A group's model name is only true of the group when its
+ *  whole subtree ran the same one; see `RunNode.model`. */
+function unanimous(values: readonly (string | undefined)[]): string | undefined {
+  const known = values.filter((value): value is string => value !== undefined);
+  if (known.length === 0) return undefined;
+  return known.every((value) => value === known[0]) ? known[0] : undefined;
+}
+
 /**
  * A mutable node under construction, before children are ordered and rolled up.
  *
@@ -328,7 +370,20 @@ export function buildRunTree(
   const root = makeBuilding({
     id: '',
     kind: 'run',
+    /* The **technical** name, as on every other row: the run's short id, which
+       is what a person greps a log for and pastes into a ticket. It rides along
+       in the row's `title` rather than being replaced (§4.3). */
     label: options.runLabel ?? 'Run',
+    /* §4.3 for the one row that is not a step. It read `run_019ffdca · Done`,
+       which is an identifier and a status where the tree's every other row has
+       a name and a sentence — and the words for it already existed, in the
+       *detail pane*, where the same node is described as "The whole run · 6
+       steps". They simply never reached the row.
+       Set here rather than by the caller because the run root is not a node of
+       anybody's canvas: there is no surface that could name it better, so the
+       drawer gets it too — one tree, one root row. */
+    displayName: 'The whole run',
+    description: 'Every step together',
     path: '',
     status: 'idle',
   });
@@ -534,6 +589,13 @@ function fillFromStep(
   if (step.ports !== null) node.ports = step.ports;
   if (step.error !== null) node.error = step.error;
   if (step.output_ref !== null) node.outputRef = step.output_ref;
+  /* §2.2. Not guarded on `!== null` like the fields around it: the server sends
+     numbers here, never nulls, and a row that spent nothing sends zeros. */
+  node.tokensIn = step.tokens_in;
+  node.tokensOut = step.tokens_out;
+  node.costUsd = step.cost_usd;
+  if (step.model !== null) node.model = step.model;
+  if (step.provider !== null) node.provider = step.provider;
   if (step.started_at !== null) node.startedAt = step.started_at;
   if (step.finished_at !== null) node.finishedAt = step.finished_at;
   /* Absent stays absent, like the counts above: `null` is *never captured* and
@@ -580,6 +642,31 @@ function finalize(building: Building): Building {
     building.node.itemsIn = sumDefined(children.map((child) => child.node.itemsIn));
     building.node.itemsOut = sumDefined(children.map((child) => child.node.itemsOut));
   }
+  /* §2.2. Usage rolls up **including the group's own row**, where the counts
+     above roll up only in its absence — see `RunNode.costUsd` for why the two
+     rules differ. A sub-flow's invoking row spent nothing itself and the steps
+     under it spent everything, so `own + subtree` is the only sum that answers
+     "what did this cost". */
+  building.node.tokensIn = sumDefined([
+    building.node.tokensIn,
+    ...children.map((child) => child.node.tokensIn),
+  ]);
+  building.node.tokensOut = sumDefined([
+    building.node.tokensOut,
+    ...children.map((child) => child.node.tokensOut),
+  ]);
+  building.node.costUsd = sumDefined([
+    building.node.costUsd,
+    ...children.map((child) => child.node.costUsd),
+  ]);
+  building.node.model = unanimous([
+    building.node.model,
+    ...children.map((child) => child.node.model),
+  ]);
+  building.node.provider = unanimous([
+    building.node.provider,
+    ...children.map((child) => child.node.provider),
+  ]);
   return building;
 }
 

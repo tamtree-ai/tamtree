@@ -138,14 +138,20 @@ describe('tile geometry', () => {
     const wrapper = tile(container).parentElement!;
     expect(wrapper.style.width).toBe('60px');
     expect(wrapper.style.height).toBe('60px');
-    expect(tile(container).className).toContain('border-brand');
+    /* That the selected variant is the one rendered — its ring is an outline,
+       which is exactly why the box does not move: an outline takes no layout
+       and the border it used to repaint is still the category's. */
+    expect(tile(container).className).toContain('outline:3px_solid_var(--brand)');
     expect(tile(container).className).not.toContain('scale-[1.06]');
   });
 
-  /* Every state is a 1px hairline, per the prototype — colour tells them
-     apart, never thickness. At 60px a heavier edge competes with the glyph's
-     own stroke, which is the whole reason the 2px/3px vocabulary was dropped. */
-  it('keeps a hairline border in every state', () => {
+  /* Every state is a 2px edge at a low alpha — the run detail design's
+     `.mn-tile`, adopted for both surfaces once the canvas prototype's literal
+     1px turned out to disappear at map zoom (see `STATE_CLASS`). **Colour
+     tells the states apart, never thickness**, and that is what this pins: one
+     width everywhere, and nothing heavier than 2px, which is where a border
+     starts competing with the glyph's own stroke. */
+  it('keeps one 2px border in every state', () => {
     const states: Partial<TamtreeNodeData>[] = [
       {},
       { runStatus: 'running' },
@@ -158,14 +164,14 @@ describe('tile geometry', () => {
     for (const state of states) {
       const { container, unmount } = renderNode(state);
       const classes = tile(container).className.split(' ');
-      expect(classes, JSON.stringify(state)).toContain('border');
-      for (const heavy of ['border-2', 'border-[3px]']) {
+      expect(classes, JSON.stringify(state)).toContain('border-2');
+      for (const heavy of ['border-[3px]', 'border-4']) {
         expect(classes, JSON.stringify(state)).not.toContain(heavy);
       }
       unmount();
     }
     const { container } = renderNode({}, true);
-    expect(tile(container).className.split(' ')).toContain('border');
+    expect(tile(container).className.split(' ')).toContain('border-2');
   });
 });
 
@@ -284,8 +290,13 @@ describe('state precedence', () => {
     expect(tile(running.container).className).not.toContain('border-brand');
     running.unmount();
 
+    /* Selection is a ring *outside* the tile now, not a repaint of its border
+       — both prototypes draw it that way, and a selected Trigger that stopped
+       being green was the tell. */
     const selected = renderNode({}, true);
-    expect(tile(selected.container).className).toContain('border-brand');
+    expect(tile(selected.container).dataset.state).toBe('selected');
+    expect(tile(selected.container).className).toContain('outline:3px_solid_var(--brand)');
+    expect(tile(selected.container).className).not.toContain('border-brand');
     selected.unmount();
   });
 
@@ -607,7 +618,7 @@ describe('the trailing +', () => {
    same zoom threshold as every other label-stack element, and is
    selection-driven first — a mouse hover is only ever an accelerator. */
 describe('last-run telemetry (W1)', () => {
-  const lastRun = { label: 'ran 2m ago · 180ms · $0.002', tone: 'normal' as const };
+  const lastRun = { label: 'ran 2m ago · 180 ms · $0.002', tone: 'normal' as const };
 
   it('shows at full opacity once selected', () => {
     renderNode({ lastRun }, true);
@@ -643,13 +654,13 @@ describe('last-run telemetry (W1)', () => {
   });
 
   it('reads a failed last step in danger tone', () => {
-    renderNode({ lastRun: { label: 'failed 2m ago · 180ms', tone: 'danger' } }, true);
-    const pill = screen.getByText('failed 2m ago · 180ms');
+    renderNode({ lastRun: { label: 'failed 2m ago · 180 ms', tone: 'danger' } }, true);
+    const pill = screen.getByText('failed 2m ago · 180 ms');
     expect(pill.className).toContain('text-danger-ink');
   });
 });
 
-/* W2: the ticking elapsed pill — "1.2s", live, while the step actually runs.
+/* W2: the ticking elapsed pill — "1.2 s", live, while the step actually runs.
    Unlike the W1 history pill this one is not selection-gated: a run in
    progress is the moment the canvas is meant to be watched. */
 describe('ticking elapsed (W2)', () => {
@@ -659,15 +670,15 @@ describe('ticking elapsed (W2)', () => {
   it('ticks once a second while the step is running', () => {
     const t0 = Date.now();
     renderNode({ runStatus: 'running', startedAt: t0 });
-    expect(screen.getByText('0ms')).toBeInTheDocument();
+    expect(screen.getByText('0 ms')).toBeInTheDocument();
 
     // The interval fires *at* each 1s mark, not continuously — one tick
     // inside an 1800ms window lands the clock at the 1000ms mark it fired on.
     act(() => vi.advanceTimersByTime(1_800));
-    expect(screen.getByText('1.0s')).toBeInTheDocument();
+    expect(screen.getByText('1.0 s')).toBeInTheDocument();
 
     act(() => vi.advanceTimersByTime(1_000));
-    expect(screen.getByText('2.0s')).toBeInTheDocument();
+    expect(screen.getByText('2.0 s')).toBeInTheDocument();
   });
 
   it('renders nothing when the step has no startedAt', () => {
@@ -716,11 +727,32 @@ describe('the edit affordances', () => {
     expect(screen.getByTestId('node-edit').className).not.toContain('opacity-0');
   });
 
-  it('stays out of the flow when there is a pill, so the pill keeps the centre', () => {
-    /* The reveal is an opacity fade, so a hidden pencil still holds its width.
-       In flow it pushed the Expand pill 15px off the tile's centre on every
-       child-flow step — measured in a browser — and a pill visibly off-centre
-       under a centred name reads as a rendering fault. */
+  it('hangs off the tile’s outer top-left corner', () => {
+    /* Moved there 2026-08-22. In the meta row it read as part of the *label*,
+       and on a child-flow step it shared the row with the Expand pill and had
+       to be pulled out of the flow to stop shoving that pill 15px off centre.
+       On the corner it belongs to the tile, which is what it acts on. */
+    renderNode({}, false, 1, undefined, { onEditNode: vi.fn() });
+    const pencil = screen.getByTestId('node-edit');
+    expect(pencil.className).toContain('absolute');
+    expect(pencil.className).toContain('rounded-full');
+    expect(pencil.style.left).toBe('-10px');
+    expect(pencil.style.top).toBe('-10px');
+  });
+
+  it('steps along the top edge when the pinned badge has that corner', () => {
+    /* A control must not cover a state. The pinned badge sits at
+       `-left-[9px] -top-[9px]`, so on a pinned step the pencil moves along
+       rather than sitting on top of it. */
+    renderNode({ pinned: true }, false, 1, undefined, { onEditNode: vi.fn() });
+    const pencil = screen.getByTestId('node-edit');
+    expect(pencil.style.left).toBe('16px');
+    expect(pencil.style.top).toBe('-10px');
+  });
+
+  it('leaves the Expand pill alone in the meta row, dead centre', () => {
+    // The pill was the reason the old placement needed an escape hatch; with
+    // the pencil gone from that row it is simply the only thing in it.
     renderNode(
       { instance: { ...nodeData().instance, params: { flow_id: 'child-1' } },
         expansion: { expanded: false, onToggle: () => {} } },
@@ -729,12 +761,7 @@ describe('the edit affordances', () => {
       [{ id: 'child-1', name: 'Enrich', steps: 7 }],
       { onEditNode: vi.fn() },
     );
-    expect(screen.getByTestId('node-edit').className).toContain('absolute');
-  });
-
-  it('sits in the flow on a step with no pill, where it is the only thing there', () => {
-    renderNode({}, false, 1, undefined, { onEditNode: vi.fn() });
-    expect(screen.getByTestId('node-edit').className).not.toContain('absolute');
+    expect(screen.getByTestId('subflow-expand').className).not.toContain('absolute');
   });
 
   it('hides with every other label below the collapse zoom', () => {
@@ -742,85 +769,16 @@ describe('the edit affordances', () => {
     expect(screen.queryByTestId('node-edit')).toBeNull();
   });
 
-  const editing = { tool: 'edit' as const, onRenameNode: vi.fn(), renameProblem: () => null };
-
-  it('leaves the name as plain text in hand and select mode', () => {
-    for (const tool of ['hand', 'select'] as const) {
-      const { unmount } = renderNode({}, false, 1, undefined, { ...editing, tool });
-      fireEvent.click(screen.getByText('each_ticket'));
-      expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
-      unmount();
-    }
-  });
-
-  it('renames in place in edit mode, committing on Enter', () => {
-    const onRenameNode = vi.fn();
-    renderNode({}, false, 1, undefined, { ...editing, onRenameNode });
+  it('draws the name as plain text, with no way to start a rename from it', () => {
+    /* The tile's inline rename went with edit mode (2026-08-22). It was that
+       mode's only real content, and it was only ever safe *because* of the
+       mode: a name that turns into an input under a click makes every mis-aimed
+       click on a busy canvas start a rename. Renaming lives in the step panel's
+       header, which is where you are when you are naming a step. */
+    renderNode({}, false, 1, undefined, { onEditNode: vi.fn() });
     fireEvent.click(screen.getByText('each_ticket'));
-    const field = screen.getByLabelText('Rename each_ticket');
-    fireEvent.change(field, { target: { value: 'per_ticket' } });
-    fireEvent.keyDown(field, { key: 'Enter' });
-    // Through the canvas's one rename path — a step's name is its id, so this
-    // is a refactor and a second implementation of it would miss a reference.
-    expect(onRenameNode).toHaveBeenCalledWith('each_ticket', 'per_ticket');
     expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
-  });
-
-  it('commits on blur too, so clicking away is not a silent discard', () => {
-    const onRenameNode = vi.fn();
-    renderNode({}, false, 1, undefined, { ...editing, onRenameNode });
-    fireEvent.click(screen.getByText('each_ticket'));
-    const field = screen.getByLabelText('Rename each_ticket');
-    fireEvent.change(field, { target: { value: 'per_ticket' } });
-    fireEvent.blur(field);
-    expect(onRenameNode).toHaveBeenCalledWith('each_ticket', 'per_ticket');
-  });
-
-  it('cancels on Escape, and stands the editor\u2019s chain down', () => {
-    /* The canvas's escape chain clears the selection, and a cancel that also
-       throws away the step you were working on costs more than the thing it
-       cancels. `preventDefault` is the documented way a field claims the press
-       (`keyboard.ts`) — the chain checks `defaultPrevented` and stops. */
-    const onRenameNode = vi.fn();
-    renderNode({}, false, 1, undefined, { ...editing, onRenameNode });
-    fireEvent.click(screen.getByText('each_ticket'));
-    const field = screen.getByLabelText('Rename each_ticket');
-    fireEvent.change(field, { target: { value: 'per_ticket' } });
-    const delivered = fireEvent.keyDown(field, { key: 'Escape', cancelable: true });
-    expect(delivered).toBe(false); // preventDefault was called
-    expect(onRenameNode).not.toHaveBeenCalled();
-    expect(screen.getByText('each_ticket')).toBeInTheDocument();
-  });
-
-  it('refuses a name the canvas rejects, saying the same sentence the panel does', () => {
-    const onRenameNode = vi.fn();
-    renderNode({}, false, 1, undefined, {
-      tool: 'edit',
-      onRenameNode,
-      renameProblem: (_id, next) => (next === 'taken' ? 'A step is already called “taken”.' : null),
-    });
-    fireEvent.click(screen.getByText('each_ticket'));
-    const field = screen.getByLabelText('Rename each_ticket');
-    fireEvent.change(field, { target: { value: 'taken' } });
-    expect(screen.getByText('A step is already called “taken”.')).toBeInTheDocument();
-    expect(field).toHaveAttribute('aria-invalid', 'true');
-
-    // Enter does not commit and does not close: the session stays open on the
-    // text that needs fixing rather than dropping it on the floor.
-    fireEvent.keyDown(field, { key: 'Enter' });
-    expect(onRenameNode).not.toHaveBeenCalled();
-    expect(screen.getByLabelText('Rename each_ticket')).toBeInTheDocument();
-  });
-
-  it('abandons an open rename when the canvas leaves edit mode', () => {
-    const { unmount } = renderNode({}, false, 1, undefined, editing);
-    fireEvent.click(screen.getByText('each_ticket'));
-    expect(screen.getByLabelText('Rename each_ticket')).toBeInTheDocument();
-    unmount();
-    // Re-rendered in hand mode, the field is gone rather than stranded in a
-    // mode that no longer explains it.
-    renderNode({}, false, 1, undefined, { ...editing, tool: 'hand' });
-    expect(screen.queryByLabelText('Rename each_ticket')).toBeNull();
+    expect(screen.getByText('each_ticket').tagName).toBe('SPAN');
   });
 });
 

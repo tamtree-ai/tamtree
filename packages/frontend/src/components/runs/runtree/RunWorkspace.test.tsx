@@ -25,8 +25,10 @@ const ROOT: RunNode = {
 function controller(overrides: Partial<RunTreeController> = {}): RunTreeController {
   return {
     root: ROOT,
+    steps: [],
     rows: visibleRows(ROOT, { overrides: {} }),
     canvasFacts: new Map(),
+    nodeStates: new Map(),
     graph: { nodes: new Map(), edges: new Map() } as unknown as RunTreeController['graph'],
     loading: false,
     failed: false,
@@ -55,7 +57,7 @@ function mount(tree: RunTreeController = controller()) {
   return {
     ...render(
       <QueryClientProvider client={client}>
-        <RunWorkspace runId="run-1" tree={tree} />
+        <RunWorkspace runId="run-1" tree={tree} expanded={false} />
       </QueryClientProvider>,
     ),
     tree,

@@ -60,3 +60,37 @@ export const WORKSPACE_DETAIL_STOWED = 'hidden @[640px]/detail:block';
  *  threshold the list never left, so an arrow pointing at it is a control that
  *  does nothing. */
 export const WORKSPACE_DRILLDOWN_ONLY = '@[640px]/detail:hidden';
+
+/*
+ * ---------------------------------------------------------------------------
+ * The two shells' sizes, side by side.
+ *
+ * `RunWorkspace` and `RunBody` assemble the same tree and the same detail pane
+ * into two frames, and each used to hold its own numbers — a `TREE_W` in the
+ * drawer, a `RESTING_H` on the page, a `'56%'` inline. Together they are one
+ * decision (*how much of the split is the list*) answered three times, and the
+ * only way to see that the docked drawer's 366px and the page's 38% are the
+ * same judgement was to open both files. They live here now, with the threshold
+ * whose arithmetic already cites the drawer's 366.
+ *
+ * The *drawer frame*'s geometry — how tall the drawer is, when it collapses,
+ * what it gives up to the step panel — stays in `drawer-layout.ts`. That is the
+ * drawer's own, not the split's.
+ */
+
+/** The page panel's resting height, and the one **Expand** gives it. Both are
+ *  `clamp`ed rather than fixed: `100vh - 360px` is the room left once the shell
+ *  bar, the hero, the tiles and the page's own padding have taken theirs. */
+export const WORKSPACE_RESTING_H = 'clamp(430px, calc(100vh - 360px), 740px)';
+export const WORKSPACE_EXPANDED_H = 'calc(100vh - 150px)';
+
+/** The docked drawer's tree width. Wide enough for a four-deep row with its
+ *  label and duration intact, narrow enough that the answer beside it is the
+ *  larger thing — the tree is how you choose, not what you read. It is also the
+ *  number `SPLIT_MIN_PX`'s arithmetic calls "the narrowest anybody has called
+ *  readable". */
+export const SPLIT_TREE_DOCKED_PX = 366;
+
+/** Expanded, the drawer's tree takes a share instead — the overlay is the whole
+ *  workspace, so a fixed 366px would leave the list a gutter beside it. */
+export const SPLIT_TREE_EXPANDED_W = '56%';

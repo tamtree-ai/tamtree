@@ -87,6 +87,11 @@ const RULES: Record<string, RegExp> = {
   'private-frame': /^const (?:DETAIL|LIST)_[A-Z_]+\s*=/m,
   'inline-grid-cols': /gridTemplateColumns/,
   'loading-text': />\s*Loading[….]/,
+  /* A tinted box's edge, spelled by hand. Six components were drawing one and
+     no two agreed — `--warn` at 34%, `--warn-ink` at 30%, at 35%, a flat
+     `--line`, a private `FRAME` string. `noticeBox(tone)` is the one answer;
+     this is what stops a seventh. */
+  'banner-edge': /border-(?:warn|danger|good|running)(?:-ink)?\/\d/,
 };
 
 /**
@@ -462,6 +467,16 @@ const ALLOW: Record<string, string[]> = {
      for. */
   'no-save-in-bar': [],
   'detail-shell-header': [],
+  /* What is left is not a banner: a monogram tile's ring, a settings page's
+     danger well, a step card's tone and the drawer header's warn *button* —
+     which W6 folds into the primitives with the rest of that cluster. Each is
+     a box that happens to be tinted rather than a callout, and each is one
+     entry away from being reviewed rather than assumed. */
+  'banner-edge': [
+    'src/editor/FlowCanvas.tsx',
+    'src/editor/steppanel/StepCard.tsx',
+    'src/pages/SettingsPage.tsx',
+  ],
   'loading-text': [
     'src/components/knowledge/KnowledgeGraph.tsx',
     'src/components/runs/AgentTracePanel.tsx',

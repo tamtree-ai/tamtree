@@ -5,12 +5,12 @@
 
 Every node type registered in a stock instance, straight from its `NodeManifest` — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.
 
-**50 node types** in 9 palette categories.
+**52 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
 | AI | 6 |
-| Connectors | 10 |
+| Connectors | 12 |
 | Data | 5 |
 | Files & media | 4 |
 | Flow | 7 |
@@ -101,6 +101,33 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `prompt` | `string` | yes | — |  |
 
 ## Connectors
+
+### `minio.list_objects`
+
+**MinIO — List objects** — List objects in a MinIO or S3-compatible bucket, one item per object. Pages through the whole prefix.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `minio`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `bucket` | `string` | yes | — |  |
+| `prefix` | `string` | no | — | Only list objects whose key starts with this, e.g. docs/2026/. |
+| `extensions` | `string` | no | — | Comma-separated extensions, e.g. md, pdf, txt. Blank lists every object. |
+| `max_objects` | `number` | no | `1000` | Stop after this many objects (hard cap 10,000). Guards against a mistyped prefix matching a whole data lake. |
+
+### `minio.read_object`
+
+**MinIO — Read object** — Download an object from MinIO or an S3-compatible store as extracted text plus a binary attachment.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `minio`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `bucket` | `string` | yes | — |  |
+| `key` | `string` | yes | — | Usually {{ $json.key }} from a List objects node. |
+| `extract_text` | `boolean` | no | `True` | Parse PDF, HTML and text objects into a `text` field for chunking and indexing. Turn off to move bytes without reading them. |
+| `output_binary_property` | `string` | no | `data` | Attachment name to store the downloaded bytes under. |
+| `max_bytes` | `number` | no | `26214400` | Refuse objects larger than this. The bytes are held in memory to store and parse, so this bounds worker memory. |
 
 ### `tamtree.github_create_issue`
 

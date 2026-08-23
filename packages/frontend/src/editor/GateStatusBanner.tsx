@@ -12,6 +12,8 @@ import { useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 
 import { getPublishStatus, type GateResult } from '../lib/flows';
+import { noticeBox, noticeInk } from '../components/ui';
+import { cn } from '../lib/utils';
 
 export interface GateStatusBannerProps {
   flowId: string;
@@ -64,9 +66,15 @@ export function GateStatusBanner({ flowId, publishStatus, onSettled }: GateStatu
        pushing it down — see `FlowIssuesBanner` for why. */
     <div
       data-testid="gate-status-banner"
-      className={`pointer-events-auto flex w-full max-w-2xl flex-wrap items-center gap-x-4 gap-y-1 rounded-btn border border-line px-4 py-2 text-sm shadow-pop backdrop-blur ${
-        blocked ? 'bg-danger-soft text-danger-ink' : 'bg-warn-soft text-warn-ink'
-      }`}
+      /* The shared box. This banner carried a flat `border-line` — the one
+         callout in the product whose edge said nothing about what it was
+         announcing, so a blocked promotion and a passed one were told apart by
+         their fill alone. */
+      className={cn(
+        'pointer-events-auto flex w-full max-w-2xl flex-wrap items-center gap-x-4 gap-y-1 rounded-btn border px-4 py-2 text-sm shadow-pop backdrop-blur',
+        noticeBox(blocked ? 'error' : 'warn'),
+        noticeInk(blocked ? 'error' : 'warn'),
+      )}
     >
       <span className="font-semibold">{headline}</span>
       {(status?.gates ?? []).map((gate) => {

@@ -1016,6 +1016,25 @@ button[role='combobox']:focus-visible,
   outline: none;
 }
 
+/* And the row that is *already* marked opts out too.
+
+   A tree row carries its selection as the design's band — `brand-soft` behind
+   it with a 3px brand bar down its inside edge — and the ring is the same
+   colour, drawn 2px *outside* the row. Together they read as a box around the
+   row rather than as a row that is picked: the reported symptom was "a broader
+   highlighted box" with orange borders above and below it.
+
+   Only the selected row. A tree's arrow keys move focus without selecting
+   (`RunTree`'s `move()`), so a focused-but-unselected row has nothing else
+   marking it and keeps the ring — which is the case the ring is for.
+
+   Here rather than as `outline-none` at the call site for the reason above:
+   the rule it is excusing itself from is unlayered, and a utility class cannot
+   outrank it however specific it looks. */
+[role='treeitem'][aria-selected='true']:focus-visible {
+  outline: none;
+}
+
 /* Animations — the overlay layer consumes these. */
 @keyframes fadeIn {
   from {
@@ -1146,6 +1165,15 @@ button[role='combobox']:focus-visible,
   background: transparent;
   color: var(--ink-3);
 }
+/* The per-node selection ring is the whole selection affordance. React Flow
+   draws its own dotted bounding box over a multi-selection on top of that, and
+   two overlapping ways of saying "these are selected" reads as a stray square
+   rather than as a group. Kept in the tree (not `display: none`) because the
+   box is also the drag handle for moving the whole selection at once. */
+.react-flow__nodesselection-rect {
+  background: transparent;
+  border: none;
+}
 
 /* Canvas cursor: it names the pointer mode (`canvas-tool.ts`), which is most
    of the point of having modes — the cursor is the only thing on screen that
@@ -1154,11 +1182,11 @@ button[role='combobox']:focus-visible,
    **Every rule here has to outrank React Flow's own**, and that is not a
    theoretical concern: `base.css` ships `.react-flow__pane.draggable{cursor:
    grab}` and `.react-flow__pane.selection{cursor:pointer}`, both two classes
-   deep. `draggable` tracks whether `panOnDrag` is literally `true` — which is
-   now the case in *two* of the three modes and whenever space is held — so it
-   can no longer tell a hand from a pointer, and a one-class rule of ours loses
-   to it outright. Caught in a browser: edit mode showed a grab hand while its
-   left button was spent on clicking and renaming, which is the exact wrong
+   deep. `draggable` tracks whether `panOnDrag` is literally `true` — the case
+   in hand mode and whenever space is held — so it cannot tell a hand from a
+   pointer on its own, and a one-class rule of ours loses to it outright. Caught
+   in a browser, on the mode that has since been removed: it showed a grab hand
+   while its left button was spent on clicking, which is the exact wrong
    promise. So each mode rule names React Flow's class too and wins on
    specificity rather than on load order, which for a stylesheet the library
    also injects at runtime is not ours to rely on.
@@ -1173,12 +1201,6 @@ button[role='combobox']:focus-visible,
 [data-tool='hand'] .react-flow__pane.draggable {
   cursor: grab;
 }
-/* `edit` is the mode where the pointer picks things: a hand would promise a
-   pan the left button is not spending on panning. */
-[data-tool='edit'] .react-flow__pane,
-[data-tool='edit'] .react-flow__pane.draggable {
-  cursor: default;
-}
 /* Through the marquee drag too — React Flow switches to its own `pointer` the
    moment a box starts, and a cursor that changes mid-gesture reads as the mode
    having ended. */
@@ -1189,10 +1211,58 @@ button[role='combobox']:focus-visible,
 /* A pan actually in flight, whichever button started it. */
 .react-flow__pane.dragging,
 [data-tool='hand'] .react-flow__pane.dragging,
-[data-tool='edit'] .react-flow__pane.dragging,
 [data-tool='select'] .react-flow__pane.dragging {
   cursor: grabbing;
 }
+/* Expanding or collapsing a sub-workflow, animated — and only then.
+
+   The frame replaces a 60px tile with a box several hundred pixels across and
+   every neighbour after it steps aside at the same instant. As a jump cut there
+   is nothing for the eye to follow and no way to tell which step grew.
+
+   Scoped to `[data-settling]`, which `FlowCanvas` holds for the length of the
+   motion and no longer. A standing transition on `transform` would put 350ms of
+   lag on every node drag — the canvas would follow the pointer instead of
+   tracking it — which is the same reason the inspector drops its width
+   transition while its grip is held.
+
+   `width`/`height` carry the frame itself; `transform` carries the neighbours,
+   because that is what React Flow writes a node's position as. */
+[data-settling] .react-flow__node {
+  transition:
+    transform var(--motion-duration-moderate) var(--motion-easing-standard),
+    width var(--motion-duration-moderate) var(--motion-easing-standard),
+    height var(--motion-duration-moderate) var(--motion-easing-standard),
+    opacity var(--motion-duration-moderate) var(--motion-easing-standard);
+}
+/* A child's steps are positioned *inside* the frame, so they do not move when
+   it opens — they arrive. Fading them in stops a whole workflow appearing in
+   one frame inside a box that is still growing.
+
+   Not while a frame is *shutting*: on the way out those same nodes are being
+   taken to `opacity: 0` by the transition above, and a fade-in keyframe would
+   fight it and win. */
+[data-settling]:not([data-closing]) .react-flow__node[data-id^='sub:'] {
+  animation: subflowStepIn var(--motion-duration-moderate) var(--motion-easing-standard);
+}
+@keyframes subflowStepIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* Someone who has asked for less motion gets the jump cut, which is the honest
+   fallback: the layout is correct at both ends and only the travel is dropped. */
+@media (prefers-reduced-motion: reduce) {
+  [data-settling] .react-flow__node,
+  [data-settling] .react-flow__node[data-id^='sub:'] {
+    transition: none;
+    animation: none;
+  }
+}
+
 /* Space-hold: panning regardless of mode, so these come last and match the
    depth of every mode rule above. */
 [data-pan-armed] .react-flow__pane,

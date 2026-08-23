@@ -198,6 +198,52 @@ describe('RunTree', () => {
       expect(within(enrich as HTMLElement).getByText('Done')).toBeTruthy();
     });
 
+    /* **W3: one row, at one scale, whatever the mount.** This component had
+       carried three type scales and three fixed heights for one list — 14px on
+       the page, 13 expanded, 11 docked — with `text-xs` as the base and the
+       larger sizes layered on as exceptions, so the surface with 38% of a page
+       column to spend drew the densest rows in the product. What a caller
+       chooses now is which *facts* a row prints (`subtitles`, `columns`), never
+       how big it is, and this is what stops a fourth scale appearing. */
+    it('draws one row at one scale, whichever content the caller asks for', () => {
+      const measures = (['docked', 'subtitles', 'columns'] as const).map((mount_) => {
+        const { unmount } = mount({
+          rows: visibleRows(NAMED, { overrides: {} }),
+          subtitles: mount_ === 'subtitles',
+          columns: mount_ === 'columns',
+        });
+        const name = screen.getByText('Fetch orders');
+        const row = name.closest('[role="treeitem"]') as HTMLElement;
+        const measure = { name: name.className, row: row.className };
+        unmount();
+        return measure;
+      });
+
+      for (const measure of measures) {
+        // The design's `.sr-name` — 14px, on every mount.
+        expect(measure.name).toContain('text-base');
+        // `.srow`: content-derived height (D10) over a hairline, never an
+        // `h-[46px]` clipping the two lines it was drawing.
+        expect(measure.row).toContain('py-[9px]');
+        expect(measure.row).toContain('border-b');
+        expect(measure.row).not.toMatch(/\bh-\[/);
+        // The old exceptions, by name: neither may come back.
+        expect(measure.row).not.toContain('text-xs');
+        expect(measure.row).not.toContain('text-sm');
+      }
+    });
+
+    it('gives the subtitled row its second line, and the docked row none', () => {
+      const { unmount } = mount({ rows: visibleRows(NAMED, { overrides: {} }) });
+      const docked = screen.getByText('Fetch orders').closest('[role="treeitem"]');
+      expect(within(docked as HTMLElement).queryByText('Reads new orders from the store')).toBeNull();
+      unmount();
+
+      mount({ rows: visibleRows(NAMED, { overrides: {} }), subtitles: true });
+      const named = screen.getByText('Fetch orders').closest('[role="treeitem"]');
+      expect(within(named as HTMLElement).getByText('Reads new orders from the store')).toBeTruthy();
+    });
+
     it('gives a row that never ran the reason, not its own status twice', () => {
       // `node.description || status` was written before B8 had anywhere to draw
       // a never-ran row. On `/runs/:id` it now does, and such a row has no
@@ -216,7 +262,7 @@ describe('RunTree', () => {
           }),
         ],
       });
-      mount({ rows: visibleRows(branched, { overrides: {} }), subtitles: true, wide: true });
+      mount({ rows: visibleRows(branched, { overrides: {} }), subtitles: true, columns: true });
       const row = screen.getByText('Decline').closest('[role="treeitem"]');
       expect(within(row as HTMLElement).getByText('Gate sent nothing this way')).toBeTruthy();
       // Once, in the column where a status belongs.
@@ -230,7 +276,7 @@ describe('RunTree', () => {
       expect(screen.queryByText('Items in → out')).toBeNull();
       narrow.unmount();
 
-      mount({ wide: true });
+      mount({ columns: true });
       for (const header of ['Step', 'Status', 'Items in → out', 'Duration', 'Started']) {
         expect(screen.getByText(header)).toBeInTheDocument();
       }
@@ -242,7 +288,7 @@ describe('RunTree', () => {
     it('prints a start time to the second, and nothing where there is none', () => {
       mount(
         {
-          wide: true,
+          columns: true,
           rows: visibleRows(
             node('', {
               kind: 'run',

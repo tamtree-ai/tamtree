@@ -32,11 +32,16 @@ import { formatStepDuration } from '../../../editor/last-run';
 import type { RunStatus } from '../../../editor/types';
 import { nodeName, type RunNode, type Siblings } from './run-tree';
 
-/** Which of the detail pane's four views is showing. `output` is always the
+/** Which of the detail pane's views is showing. `output` is always the
  *  default: the first question about a step that ran is what came out of it.
- *  `values` is last because it is the only one that is not about this step's
- *  own data — it is the run's, seen from here. */
-export type DetailView = 'output' | 'input' | 'logs' | 'values';
+ *  `values` is the only one that is not about this step's own data — it is the
+ *  run's, seen from here.
+ *
+ *  `trace` is last and is the only **conditional** one: it exists on agent and
+ *  crew rows and nowhere else, because nothing else has internals to show
+ *  (`hasAgentTrace`). It is a view rather than an expanded-mode region because
+ *  what the agent did is a *step* fact, like every other tab here — D-B1. */
+export type DetailView = 'output' | 'input' | 'logs' | 'values' | 'trace';
 
 /** A run's own status. `cancelled` and `awaiting_human` are run-level outcomes
  *  with no per-step equivalent — no step is "cancelled", the run stopped and
@@ -50,6 +55,15 @@ export const DETAIL_VIEW_LABEL: Record<DetailView, string> = {
   input: 'Input',
   logs: 'Logs',
   values: 'Values',
+  /* **Agent**, not *What the agent did* — which is the page's section heading
+     and was the first label tried here. The browser settled it: five words in a
+     row of one-word tabs clipped against the dock's right edge the moment the
+     step panel took its inset, so the tab that says what happened was the one
+     you could not read. And the width was the smaller half of the problem. Tabs
+     here name their *subject* — Output, Input, Logs, Values — and a tab phrased
+     as a sentence reads as a different kind of control from the four beside it.
+     The panel says the rest. */
+  trace: 'Agent',
 };
 
 /** How the Output and Input views draw the items they are showing: as records
@@ -150,12 +164,21 @@ export function rowItemLabel(node: RunNode): string | null {
   return itemCount(node.itemsOut);
 }
 
-/** Every row under the root that is a step someone ran — groups and passes are
- *  scaffolding, and counting them would inflate "6 steps" into "11". */
+/**
+ * Every row under the root that is a **step of the workflow** — groups and
+ * passes are scaffolding, and counting them would inflate "6 steps" into "11".
+ *
+ * `never-ran` counts. It is a step the run went around, and it is still one of
+ * the steps the workflow has: excluding it made the tree's root say *4 steps*
+ * over a list of five rows, under a section heading and a hero progress track
+ * that both said five. That exclusion was never a decision — B8 added the kind
+ * after this was written, and a row with no `run_steps` behind it simply fell
+ * out of a test for the two kinds that have one.
+ */
 function countSteps(node: RunNode): number {
   const children = node.children ?? [];
-  const self = node.kind === 'step' || node.kind === 'subrun' ? 1 : 0;
-  return self + children.reduce((total, child) => total + countSteps(child), 0);
+  const counts = node.kind === 'step' || node.kind === 'subrun' || node.kind === 'never-ran';
+  return (counts ? 1 : 0) + children.reduce((total, child) => total + countSteps(child), 0);
 }
 
 /** `2 → 5`, with `—` for either half that was never measured. The arrow is the

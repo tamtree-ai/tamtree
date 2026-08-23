@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_server.app_runtime import (
+    APP_RUNTIME_FEATURE,
     PostgresEndpointResolver,
     evaluate_lift,
     isolation_shortfall,
@@ -238,3 +239,110 @@ async def test_a_runtime_below_the_isolation_floor_does_not_lift(
     decision = await evaluate_lift(app_engine, Gate("app_runtime"), ws)
     assert decision.lifted is False
     assert decision.status == "ready"  # serving, and still not admissible
+
+
+# --- scale-to-zero on the two paths that read the row (D-RT1) -----------------
+
+
+async def test_an_idle_workspace_does_not_lose_code_node_for_being_idle(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """The correction scale-to-zero forced. Admission asks whether a workspace
+    *may* run code, and a sleeping runtime may: it exists, it met the floor when
+    it last served, and a dispatch brings it back. Refusing here would make the
+    entitlement flicker with traffic — a publish screen that says "no code
+    nodes" because nobody ran anything for five minutes."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, status="sleeping")
+    decision = await evaluate_lift(app_engine, Gate(APP_RUNTIME_FEATURE), ws)
+    assert decision.lifted is True
+
+
+async def test_a_sleeping_runtime_a_dispatch_cannot_wake_still_refuses(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """Self-host, or a control plane that provisions nothing: there is no way to
+    bring the pod back, so the step fails with a reason rather than dialing an
+    address where nothing is listening."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, status="sleeping")
+    assert await PostgresEndpointResolver(app_engine).resolve(ws) is None
+
+
+async def test_a_dispatch_wakes_a_sleeping_runtime_before_returning_its_address(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """Synchronous on the dispatch path on purpose: refusing the step and asking
+    the user to try again once their runtime is up would turn a cost
+    optimisation nobody asked for into a visible failure.
+
+    The row is marked `waking` *before* the wake, so a second dispatch arriving
+    behind this one sees one in progress rather than starting another."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, status="sleeping")
+    woke: list[tuple[str, str]] = []
+    seen_status: list[str] = []
+
+    async def waker(workspace_id: str, endpoint: str) -> bool:
+        woke.append((workspace_id, endpoint))
+        async with app_engine.begin() as conn:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+            )
+            runtime = await load_runtime(conn, workspace_id)
+        seen_status.append(runtime.status if runtime else "gone")
+        return True
+
+    endpoint = await PostgresEndpointResolver(app_engine, waker=waker).resolve(ws)
+
+    assert endpoint is not None
+    assert woke == [(ws, "dns:///runtime.tenants:8443")]
+    assert seen_status == ["waking"]
+
+
+async def test_a_wake_that_does_not_land_resolves_to_nothing(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """No fallback here either: a runtime that would not come back is a failed
+    step, not a reason to run the code somewhere weaker."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, status="sleeping")
+
+    async def waker(workspace_id: str, endpoint: str) -> bool:
+        return False
+
+    assert await PostgresEndpointResolver(app_engine, waker=waker).resolve(ws) is None
+
+
+async def test_dispatch_records_that_the_runtime_was_wanted(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """`last_used_at` is how the reconciler tells an idle runtime from a busy
+    one, so the thing that uses it is the thing that stamps it."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws)
+    assert await PostgresEndpointResolver(app_engine).resolve(ws) is not None
+    async with app_engine.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
+        runtime = await load_runtime(conn, ws)
+    assert runtime is not None and runtime.last_used_at is not None
+
+
+async def test_a_busy_workspace_is_not_stamped_on_every_step(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """The column is compared against `idle_gc_seconds`, which is measured in
+    minutes. Stamping every step would put a write on the hot path of every Code
+    node in the product for no extra truth."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws)
+    resolver = PostgresEndpointResolver(app_engine)
+    await resolver.resolve(ws)
+    async with app_engine.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
+        first = (await load_runtime(conn, ws)).last_used_at  # type: ignore[union-attr]
+    await resolver.resolve(ws)
+    async with app_engine.begin() as conn:
+        await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
+        second = (await load_runtime(conn, ws)).last_used_at  # type: ignore[union-attr]
+    assert first == second

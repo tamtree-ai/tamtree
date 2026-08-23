@@ -30,8 +30,9 @@ silently schedules on the default one) and a cheap one to catch.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -49,14 +50,22 @@ __all__ = [
     "STATUS_REQUESTED",
     "STATUS_SLEEPING",
     "STATUS_UNHEALTHY",
+    "STATUS_WAKING",
     "LiftDecision",
     "PostgresEndpointResolver",
+    "RuntimeWake",
     "WorkspaceRuntime",
     "build_channel_credentials",
     "evaluate_lift",
     "isolation_shortfall",
     "load_runtime",
 ]
+
+#: Bring a workspace's scaled-to-zero runtime back and wait for it to serve;
+#: `False` when it did not come back in time. A callable rather than a Protocol
+#: because it is one verb, and because the thing that implements it lives with
+#: the reconciler — which imports this module, so the arrow only points one way.
+RuntimeWake = Callable[[str, str], Awaitable[bool]]
 
 #: The entitlement key SEC-D3 (a) checks. Named for the capability, not the
 #: tier: if product names the plan something else, the plan's mapping changes
@@ -67,6 +76,7 @@ STATUS_REQUESTED = "requested"
 STATUS_PROVISIONING = "provisioning"
 STATUS_READY = "ready"
 STATUS_SLEEPING = "sleeping"
+STATUS_WAKING = "waking"
 STATUS_UNHEALTHY = "unhealthy"
 STATUS_DEPROVISIONING = "deprovisioning"
 STATUS_FAILED = "failed"
@@ -191,21 +201,39 @@ async def load_runtime(conn: AsyncConnection, workspace_id: str) -> WorkspaceRun
     )
 
 
-def runtime_refusal(runtime: WorkspaceRuntime | None, *, contract_major: int) -> str | None:
+#: States a dispatch can bring back by itself. A scaled-to-zero runtime is not a
+#: broken one — it is the steady state of an idle workspace (D-RT1) — and the
+#: row keeps the endpoint, contract major and isolation report it had when it
+#: last served, so everything except "is a process listening" is still knowable
+#: about it. See `runtime_refusal(wakeable=...)`.
+WAKEABLE_STATUSES = frozenset({STATUS_SLEEPING, STATUS_WAKING})
+
+
+def runtime_refusal(
+    runtime: WorkspaceRuntime | None, *, contract_major: int, wakeable: bool = False
+) -> str | None:
     """SEC-D3 (b) and (c) against one row, or why the runtime cannot take work.
 
     Split out from `evaluate_lift` because the dispatch path asks exactly this
     question and has no entitlement to check: by the time a step is dispatching,
     admission has already answered (a).
+
+    `wakeable` is the difference between two questions that look like one.
+    *May this workspace run code* (admission, and the resolver before it wakes a
+    pod) is true of a sleeping runtime: it exists, it met the floor when it last
+    served, and a dispatch brings it back. *Is there something listening right
+    now* is not. Conflating them would mean an idle workspace losing `code_node`
+    on its publish screen for the crime of not having run anything for five
+    minutes — the entitlement flickering with traffic, which is not what SEC-D3
+    is about.
     """
     if runtime is None:
         return "no App Runtime is provisioned for this workspace"
-    if runtime.status != STATUS_READY:
-        # Every non-ready state lands here, including `sleeping`: waking a
-        # scaled-to-zero runtime is the reconciler's job (batch 3's scale-to-zero
-        # work), and until it reports `ready` there is nothing to dispatch to.
+    if runtime.status != STATUS_READY and not (wakeable and runtime.status in WAKEABLE_STATUSES):
         return runtime.status_reason or f"its App Runtime is {runtime.status}, not ready"
     if not runtime.endpoint:
+        # A sleeping runtime keeps its address — the Service outlives the pod —
+        # so this stays the same check for both questions.
         return "its App Runtime is ready but has no address"
     if runtime.contract_version != contract_major:
         # Refused rather than probed, for the reason the client refuses it on
@@ -242,13 +270,24 @@ async def evaluate_lift(
             text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
         )
         runtime = await load_runtime(conn, workspace_id)
-    refusal = runtime_refusal(runtime, contract_major=contract_major)
+    # `wakeable=True`: admission asks whether this workspace *may* run code, and
+    # a scaled-to-zero runtime may. Whether anything is listening this instant is
+    # the dispatch path's question, and it has a way to change the answer.
+    refusal = runtime_refusal(runtime, contract_major=contract_major, wakeable=True)
     return LiftDecision(
         lifted=refusal is None,
         reason=refusal,
         status=runtime.status if runtime is not None else None,
         entitled=True,
     )
+
+
+#: How stale `last_used_at` must be before a dispatch rewrites it. The column
+#: exists so the reconciler can tell an idle runtime from a busy one, and it is
+#: compared against `idle_gc_seconds` (minutes) — so a minute's resolution is all
+#: it needs, and stamping every step would put a write on the hot path of every
+#: Code node in the product for no extra truth.
+USE_STAMP_INTERVAL_S = 60
 
 
 class PostgresEndpointResolver:
@@ -262,6 +301,16 @@ class PostgresEndpointResolver:
     that into a failed step with an operator-legible message, which is the
     behaviour SEC-D3 requires and the reason this resolver deliberately has no
     fallback to hand back.
+
+    **It writes demand, never observation.** Two columns, and they are the same
+    fact twice: `last_used_at` (throttled) is what lets the reconciler tell an
+    idle runtime from a busy one, and `waking` is what a dispatch to a
+    scaled-to-zero runtime says out loud so that a second dispatch arriving
+    behind it can see one is already in progress. Everything the *pod* claims —
+    `status = ready`, the contract major, the isolation report — stays the
+    reconciler's to write, because those are observations and this class does
+    not observe: it dials nothing, it only asks the waker to bring something
+    back and waits for the answer.
     """
 
     def __init__(
@@ -270,6 +319,7 @@ class PostgresEndpointResolver:
         *,
         credentials: Any | None = None,
         contract_major: int = CONTRACT_MAJOR,
+        waker: RuntimeWake | None = None,
     ) -> None:
         self._engine = engine
         # In-cluster mTLS material (edge ⑦), built once at boot by the caller.
@@ -278,6 +328,11 @@ class PostgresEndpointResolver:
         # resolver is wired without one being required of it later.
         self._credentials = credentials
         self._contract_major = contract_major
+        # D-RT1 scale-to-zero. `None` where nothing can be woken — self-host, a
+        # test, a deployment that provisions no pods — in which case a sleeping
+        # runtime resolves to `None` and the step fails, which is the truthful
+        # answer for a deployment with no way to bring one back.
+        self._waker = waker
 
     async def resolve(self, workspace_id: str) -> RuntimeEndpoint | None:
         async with self._engine.begin() as conn:
@@ -285,11 +340,66 @@ class PostgresEndpointResolver:
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
             )
             runtime = await load_runtime(conn, workspace_id)
+            if runtime is not None:
+                await self._stamp_use(conn, runtime)
         if runtime is None or not runtime.endpoint:
             return None
-        if runtime_refusal(runtime, contract_major=self._contract_major) is not None:
+        wakeable = self._waker is not None
+        if (
+            runtime_refusal(runtime, contract_major=self._contract_major, wakeable=wakeable)
+            is not None
+        ):
+            return None
+        if runtime.status in WAKEABLE_STATUSES and not await self._wake(runtime):
             return None
         return RuntimeEndpoint(target=runtime.endpoint, credentials=self._credentials)
+
+    async def _stamp_use(self, conn: AsyncConnection, runtime: WorkspaceRuntime) -> None:
+        """Record that this workspace's runtime was wanted, at minute
+        resolution. Written in the transaction that just read the row, so a
+        dispatch costs one round trip rather than two."""
+        last = runtime.last_used_at
+        if last is not None and (datetime.now(UTC) - last).total_seconds() < USE_STAMP_INTERVAL_S:
+            return
+        await conn.execute(
+            text("UPDATE workspace_runtimes SET last_used_at = now() WHERE workspace_id = :ws"),
+            {"ws": runtime.workspace_id},
+        )
+
+    async def _wake(self, runtime: WorkspaceRuntime) -> bool:
+        """Bring a scaled-to-zero runtime back, and wait for it to serve.
+
+        Synchronous on the dispatch path on purpose. The alternative — refuse the
+        step and tell the user to try again once their runtime is up — turns a
+        cost optimisation nobody asked for into a visible failure, and the whole
+        premise of D-RT1 is that scaling to zero is invisible except in the bill.
+        The wait is bounded by the waker; past that the step fails with a reason
+        rather than hanging until its own timeout.
+
+        The row is marked `waking` **before** the wake, so a second dispatch
+        arriving behind this one sees a wake in progress rather than starting a
+        second one.
+        """
+        assert self._waker is not None  # guarded by the `wakeable` check above
+        if runtime.status != STATUS_WAKING:
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": runtime.workspace_id},
+                )
+                await conn.execute(
+                    text(
+                        "UPDATE workspace_runtimes SET status = :status, status_since = now(),"
+                        " status_reason = NULL, updated_at = now()"
+                        " WHERE workspace_id = :ws AND status = :from_status"
+                    ),
+                    {
+                        "ws": runtime.workspace_id,
+                        "status": STATUS_WAKING,
+                        "from_status": STATUS_SLEEPING,
+                    },
+                )
+        return await self._waker(runtime.workspace_id, runtime.endpoint or "")
 
 
 def build_channel_credentials(settings: Any) -> Any | None:

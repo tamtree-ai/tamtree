@@ -356,6 +356,13 @@ class Settings(BaseSettings):
     app_runtime_provision_timeout_s: int = Field(
         default=600, validation_alias="TAMTREE_APP_RUNTIME_PROVISION_TIMEOUT_S"
     )
+    # D-RT1: how long a dispatch waits for a scaled-to-zero runtime to come back
+    # before failing the step. Generous, because a cold node has an image to
+    # pull, and bounded, because holding a worker slot until the step's own
+    # timeout tells the user nothing.
+    app_runtime_wake_timeout_s: int = Field(
+        default=90, validation_alias="TAMTREE_APP_RUNTIME_WAKE_TIMEOUT_S"
+    )
 
     # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
     # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).

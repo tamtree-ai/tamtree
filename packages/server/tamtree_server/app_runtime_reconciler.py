@@ -42,6 +42,7 @@ import asyncio
 import json
 import logging
 import shlex
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -61,6 +62,7 @@ from tamtree_server.app_runtime import (
     STATUS_REQUESTED,
     STATUS_SLEEPING,
     STATUS_UNHEALTHY,
+    STATUS_WAKING,
     WorkspaceRuntime,
     isolation_shortfall,
     load_runtime,
@@ -75,7 +77,9 @@ __all__ = [
     "RuntimePlan",
     "RuntimeProbe",
     "RuntimeProvisioner",
+    "RuntimeWaker",
     "build_workspace_runtime_reconciler",
+    "build_workspace_runtime_waker",
     "runtime_endpoint",
     "runtime_release_name",
 ]
@@ -89,7 +93,10 @@ logger = logging.getLogger("tamtree.app_runtime")
 RUNTIME_PORT = 50051
 
 #: Statuses the reconciler will not act on. `failed` is terminal by design — an
-#: operator has to look — and `sleeping` belongs to scale-to-zero.
+#: operator has to look — and `sleeping` is a runtime doing exactly what it was
+#: told: there is nothing listening, so probing it would report "unreachable"
+#: and demote a healthy idle workspace every minute. A sleeping runtime is woken
+#: by *demand*, on the dispatch path, not by a sweep.
 _INERT = frozenset({STATUS_FAILED, STATUS_SLEEPING})
 
 
@@ -146,13 +153,19 @@ class RuntimeObservation:
 
 @runtime_checkable
 class RuntimeProvisioner(Protocol):
-    """Makes the cluster match one row. Both methods are idempotent, because the
+    """Makes the cluster match one row. Every method is idempotent, because the
     activity that calls them is retried and the schedule that starts it ticks
     again regardless."""
 
     async def ensure(self, plan: RuntimePlan) -> None: ...
 
     async def remove(self, workspace_id: str, *, namespace: str) -> None: ...
+
+    async def scale(self, workspace_id: str, *, namespace: str, awake: bool) -> None:
+        """D-RT1: zero replicas or one. Deliberately not an integer — one pod per
+        workspace is a correctness property (the agent's idempotency ledger is
+        per process), so the only scaling this system does is on and off."""
+        ...
 
 
 @runtime_checkable
@@ -216,6 +229,30 @@ class HelmRuntimeProvisioner:
         for key, value in values.items():
             args += ["--set", f"{key}={value}"]
         await self._run(args)
+
+    async def scale(self, workspace_id: str, *, namespace: str, awake: bool) -> None:
+        """`helm upgrade --reuse-values --set sleeping=<bool>`.
+
+        `--reuse-values` is what makes this safe to call from the dispatch path:
+        it changes the one value and leaves the workspace's limits, digest and
+        Secret name exactly as the last full apply left them. Setting them again
+        from here would mean a wake silently re-applying a digest the reconciler
+        had not yet decided to roll to.
+        """
+        await self._run(
+            [
+                "upgrade",
+                runtime_release_name(workspace_id),
+                self._chart,
+                "--namespace",
+                namespace,
+                "--reuse-values",
+                "--set",
+                f"sleeping={'false' if awake else 'true'}",
+                "--wait",
+                f"--timeout={int(self._timeout_s)}s",
+            ]
+        )
 
     async def remove(self, workspace_id: str, *, namespace: str) -> None:
         # `--ignore-not-found`: the reconciler retries, and the second attempt
@@ -448,6 +485,8 @@ class PgWorkspaceRuntimeReconciler:
 
     async def _converge(self, runtime: WorkspaceRuntime) -> RuntimeReconcileResult:
         endpoint = runtime.endpoint or self._endpoint_for(runtime.workspace_id)
+        if self._should_sleep(runtime):
+            return await self._sleep(runtime, endpoint)
         if self._needs_apply(runtime):
             if runtime.status == STATUS_REQUESTED:
                 # Written before the apply, not after: an apply that takes
@@ -479,7 +518,7 @@ class PgWorkspaceRuntimeReconciler:
             # that was still coming up stays `provisioning` until it runs out of
             # patience, because "not answering yet" is the normal first ten
             # seconds of a pod's life.
-            if runtime.status in (STATUS_REQUESTED, STATUS_PROVISIONING):
+            if runtime.status in (STATUS_REQUESTED, STATUS_PROVISIONING, STATUS_WAKING):
                 return await self._provision_failed(runtime, refusal, endpoint)
             return await self._record(
                 runtime, status=STATUS_UNHEALTHY, reason=refusal, endpoint=endpoint
@@ -494,6 +533,48 @@ class PgWorkspaceRuntimeReconciler:
             reason=refusal,
             endpoint=endpoint,
             observed=observation,
+        )
+
+    def _should_sleep(self, runtime: WorkspaceRuntime) -> bool:
+        """D-RT1: a `ready` runtime nobody has used for `idle_gc_seconds`.
+
+        Only from `ready`, and only with a provisioner: sleeping is an *action*
+        on the cluster, so a deployment that cannot scale a pod must not record
+        that it did. `idle_gc_seconds = 0` is the opt-out — a workspace that
+        wants its runtime always warm, which is a real request and a settable
+        one rather than an argument to have.
+
+        A runtime that has never been used counts its idleness from when it
+        became ready. Otherwise a workspace that provisioned one and did not
+        immediately run anything would keep a pod forever, which is precisely
+        the bill this decision exists to stop.
+        """
+        if self._provisioner is None or runtime.status != STATUS_READY:
+            return False
+        if runtime.idle_gc_seconds <= 0:
+            return False
+        idle_since = runtime.last_used_at or runtime.status_since
+        return (datetime.now(UTC) - idle_since).total_seconds() >= runtime.idle_gc_seconds
+
+    async def _sleep(
+        self, runtime: WorkspaceRuntime, endpoint: str | None
+    ) -> RuntimeReconcileResult:
+        """Scale to zero. The row keeps its endpoint, contract major and
+        isolation report — the Service outlives the pod, and everything else the
+        row knows was true when it last served and will be true again when it
+        wakes. Discarding them would make a sleeping runtime indistinguishable
+        from one that never worked, and admission reads exactly those fields."""
+        provisioner = self._provisioner
+        if provisioner is None:  # pragma: no cover - guarded by `_should_sleep`
+            return RuntimeReconcileResult(workspace_id=runtime.workspace_id, status=runtime.status)
+        await provisioner.scale(
+            runtime.workspace_id, namespace=self._settings.app_runtime_namespace, awake=False
+        )
+        return await self._record(
+            runtime,
+            status=STATUS_SLEEPING,
+            reason="idle, scaled to zero — the next step wakes it",
+            endpoint=endpoint,
         )
 
     def _refusal(self, observation: RuntimeObservation) -> str | None:
@@ -559,13 +640,18 @@ class PgWorkspaceRuntimeReconciler:
         operator whose alert fires on the status rather than on its age.
         """
         stuck_for = datetime.now(UTC) - runtime.status_since
-        if stuck_for.total_seconds() >= self._settings.app_runtime_provision_timeout_s:
-            return await self._record(
-                runtime, status=STATUS_FAILED, reason=reason, endpoint=endpoint
-            )
-        return await self._record(
-            runtime, status=STATUS_PROVISIONING, reason=reason, endpoint=endpoint
-        )
+        if stuck_for.total_seconds() < self._settings.app_runtime_provision_timeout_s:
+            # Still within its patience: keep the status it already has, so a
+            # wake that is taking its time is not reported as a fresh install.
+            keep = STATUS_WAKING if runtime.status == STATUS_WAKING else STATUS_PROVISIONING
+            return await self._record(runtime, status=keep, reason=reason, endpoint=endpoint)
+        # Out of patience, and *where* it lands matters. A provision that never
+        # succeeded ends in `failed`: there may be nothing there, and an operator
+        # has to look. A wake that never landed ends in `unhealthy`: the runtime
+        # exists and was working an hour ago, so the next tick rolls it rather
+        # than writing it off.
+        terminal = STATUS_UNHEALTHY if runtime.status == STATUS_WAKING else STATUS_FAILED
+        return await self._record(runtime, status=terminal, reason=reason, endpoint=endpoint)
 
     def _endpoint_for(self, workspace_id: str) -> str | None:
         """The address this control plane's own chart would answer on, or `None`
@@ -695,4 +781,85 @@ def build_workspace_runtime_reconciler(
         settings=settings,
         provisioner=provisioner,
         probe=GrpcRuntimeProbe(credentials=credentials),
+    )
+
+
+class RuntimeWaker:
+    """D-RT1's other half: bring a scaled-to-zero runtime back, on demand.
+
+    This is the one piece of actuation that does **not** belong to the sweep.
+    Waking is on the critical path of a user's step — someone clicked Run and is
+    watching — and a reconcile tick is a minute wide. Waiting for one would make
+    the cost saving visible as a minute of nothing happening, which is exactly
+    the trade D-RT1 was not making. So the resolver holds this: one verb, one
+    direction, and no ability to create, roll or destroy anything.
+
+    It reports serving by dialing `Health` itself rather than by waiting for the
+    row to say `ready`. The row is the reconciler's to write and its next tick
+    will write it; the dispatch waiting on that would add up to a minute to every
+    cold start for a fact this object has already established.
+    """
+
+    def __init__(
+        self,
+        provisioner: RuntimeProvisioner,
+        probe: RuntimeProbe,
+        *,
+        namespace: str,
+        timeout_s: float = 90.0,
+        poll_interval_s: float = 1.0,
+    ) -> None:
+        self._provisioner = provisioner
+        self._probe = probe
+        self._namespace = namespace
+        # Generous, and bounded. A pod that has to pull an image onto a cold node
+        # takes tens of seconds; past this the step fails with a reason, which is
+        # better than holding a worker slot until the step's own timeout.
+        self._timeout_s = timeout_s
+        self._poll_interval_s = poll_interval_s
+
+    async def __call__(self, workspace_id: str, endpoint: str) -> bool:
+        if not endpoint:
+            return False
+        started = time.monotonic()
+        try:
+            await self._provisioner.scale(workspace_id, namespace=self._namespace, awake=True)
+        except RuntimeError:
+            logger.warning("app runtime wake failed to scale up for workspace %s", workspace_id)
+            return False
+        while time.monotonic() - started < self._timeout_s:
+            observation = await self._probe.probe(endpoint)
+            if observation.serving:
+                logger.info(
+                    "app runtime for workspace %s woke in %.1fs",
+                    workspace_id,
+                    time.monotonic() - started,
+                )
+                return True
+            await asyncio.sleep(self._poll_interval_s)
+        logger.warning(
+            "app runtime for workspace %s did not wake within %.0fs", workspace_id, self._timeout_s
+        )
+        return False
+
+
+def build_workspace_runtime_waker(
+    *, settings: Settings, credentials: Any | None = None
+) -> RuntimeWaker | None:
+    """The dispatch path's waker, or `None` where nothing can be woken.
+
+    `None` is not a degraded wake — it is a deployment with no way to bring a pod
+    back, where a sleeping runtime is a failed step with a legible reason. That
+    is the honest answer for self-host and for a control plane that provisions
+    nothing, and it is why the absence is a `None` rather than a no-op object
+    that would quietly return `False` forever.
+    """
+    chart = (settings.app_runtime_chart or "").strip()
+    if not chart:
+        return None
+    return RuntimeWaker(
+        HelmRuntimeProvisioner(chart, helm_bin=settings.app_runtime_helm_bin),
+        GrpcRuntimeProbe(credentials=credentials),
+        namespace=settings.app_runtime_namespace,
+        timeout_s=float(settings.app_runtime_wake_timeout_s),
     )

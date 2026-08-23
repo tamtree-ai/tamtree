@@ -25,7 +25,9 @@ from tamtree_server.app_runtime_reconciler import (
     PgWorkspaceRuntimeReconciler,
     RuntimeObservation,
     RuntimePlan,
+    RuntimeWaker,
     build_workspace_runtime_reconciler,
+    build_workspace_runtime_waker,
     runtime_endpoint,
 )
 from tamtree_server.settings import Settings
@@ -44,13 +46,24 @@ class FakeProvisioner:
     def __init__(self, *, fails: int = 0) -> None:
         self.applied: list[RuntimePlan] = []
         self.removed: list[str] = []
+        self.scaled: list[bool] = []
         self._fails = fails
 
+    async def scale(self, workspace_id: str, *, namespace: str, awake: bool) -> None:
+        self._maybe_fail()
+        self.scaled.append(awake)
+
     async def ensure(self, plan: RuntimePlan) -> None:
+        self._maybe_fail()
+        self.applied.append(plan)
+
+    def _maybe_fail(self) -> None:
+        """`fails=n` makes the next n helm calls raise, the way a real one does
+        when the cluster refuses — shared by both verbs, because a cluster that
+        will not take an apply will not take a scale either."""
         if self._fails:
             self._fails -= 1
             raise RuntimeError("helm upgrade failed: timed out waiting for the condition")
-        self.applied.append(plan)
 
     async def remove(self, workspace_id: str, *, namespace: str) -> None:
         self.removed.append(workspace_id)
@@ -114,6 +127,8 @@ async def _seed(engine: AsyncEngine, workspace_id: str, **columns: Any) -> None:
         "isolation": None,
         "image_digest": None,
         "last_health_at": None,
+        "last_used_at": None,
+        "idle_gc_seconds": 300,
         **columns,
     }
     async with engine.begin() as conn:
@@ -123,9 +138,11 @@ async def _seed(engine: AsyncEngine, workspace_id: str, **columns: Any) -> None:
         await conn.execute(
             text(
                 "INSERT INTO workspace_runtimes (workspace_id, status, status_since, endpoint,"
-                " contract_version, isolation, image_digest, last_health_at)"
+                " contract_version, isolation, image_digest, last_health_at, last_used_at,"
+                " idle_gc_seconds)"
                 " VALUES (:ws, :status, :status_since, :endpoint, :contract_version,"
-                " CAST(:isolation AS jsonb), :image_digest, :last_health_at)"
+                " CAST(:isolation AS jsonb), :image_digest, :last_health_at, :last_used_at,"
+                " :idle_gc_seconds)"
             ),
             {
                 "ws": workspace_id,
@@ -563,3 +580,231 @@ async def test_the_reconciler_is_built_without_a_provisioner_unless_a_chart_is_s
         settings=settings(TAMTREE_APP_RUNTIME_CHART="oci://ghcr.io/tamtree/workspace-runtime"),
     )
     assert configured._provisioner is not None
+
+
+# --- scale to zero, and back (D-RT1) ------------------------------------------
+
+
+async def test_an_idle_runtime_is_scaled_to_zero(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """D-RT1 closes here: a runtime nobody has used for `idle_gc_seconds` costs
+    its tenant nothing until the next step. The row keeps its endpoint, contract
+    major and isolation report, because all three were true when it last served
+    and will be true again — and admission reads exactly those fields."""
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="ready",
+        endpoint="dns:///rt:50051",
+        contract_version=1,
+        isolation=FLOOR,
+        last_used_at=datetime.now(UTC) - timedelta(hours=1),
+    )
+    provisioner = FakeProvisioner()
+
+    result = await _reconciler(engine_role_engine, provisioner=provisioner).reconcile(ws)
+
+    assert (result.status, result.changed) == ("sleeping", True)
+    assert provisioner.scaled == [False]
+    row = await _row(engine_role_engine, ws)
+    assert row.endpoint == "dns:///rt:50051"
+    assert row.isolation == FLOOR
+
+
+async def test_a_busy_runtime_is_left_alone(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="ready",
+        endpoint="dns:///rt:50051",
+        last_used_at=datetime.now(UTC),
+    )
+    provisioner = FakeProvisioner()
+
+    result = await _reconciler(engine_role_engine, provisioner=provisioner).reconcile(ws)
+
+    assert result.status == "ready"
+    assert provisioner.scaled == []
+
+
+async def test_a_workspace_can_opt_out_of_sleeping(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """`idle_gc_seconds = 0` is "keep it warm" — a real request, and a settable
+    one rather than an argument to have."""
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="ready",
+        endpoint="dns:///rt:50051",
+        idle_gc_seconds=0,
+        last_used_at=datetime.now(UTC) - timedelta(days=7),
+    )
+    provisioner = FakeProvisioner()
+
+    result = await _reconciler(engine_role_engine, provisioner=provisioner).reconcile(ws)
+
+    assert result.status == "ready"
+    assert provisioner.scaled == []
+
+
+async def test_a_runtime_that_was_never_used_still_sleeps(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Otherwise a workspace that provisioned a runtime and never ran anything
+    keeps a pod forever, which is precisely the bill D-RT1 exists to stop.
+    Idleness counts from when it became ready."""
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="ready",
+        endpoint="dns:///rt:50051",
+        status_since=datetime.now(UTC) - timedelta(hours=2),
+        last_used_at=None,
+    )
+
+    result = await _reconciler(engine_role_engine, provisioner=FakeProvisioner()).reconcile(ws)
+
+    assert result.status == "sleeping"
+
+
+async def test_a_deployment_that_cannot_scale_never_records_that_it_did(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Sleeping is an action on a cluster. A control plane with no provisioner
+    would be writing down a pod state it has no way to have caused."""
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="ready",
+        endpoint="dns:///rt:50051",
+        last_used_at=datetime.now(UTC) - timedelta(hours=1),
+    )
+
+    result = await _reconciler(engine_role_engine, provisioner=None).reconcile(ws)
+
+    assert result.status != "sleeping"
+
+
+async def test_the_sweep_does_not_probe_a_sleeping_runtime(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """There is nothing listening — that is the point. Probing it would report
+    "unreachable" and demote a perfectly healthy idle workspace every minute."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="sleeping", endpoint="dns:///rt:50051")
+
+    assert ws not in await _reconciler(engine_role_engine).scan(limit=50)
+
+
+async def test_a_wake_that_never_lands_ends_unhealthy_not_failed(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Where it lands matters. A provision that never succeeded may have created
+    nothing and needs an operator; a wake that never landed is a runtime that
+    existed an hour ago, so the next tick rolls it rather than writing it off."""
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="waking",
+        endpoint="dns:///rt:50051",
+        status_since=datetime.now(UTC) - timedelta(hours=1),
+    )
+    probe = FakeProbe(RuntimeObservation(error="its App Runtime is not answering yet"))
+
+    result = await _reconciler(
+        engine_role_engine, provisioner=FakeProvisioner(), probe=probe
+    ).reconcile(ws)
+
+    assert result.status == "unhealthy"
+
+
+async def test_a_wake_still_in_progress_is_reported_as_waking(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Not `provisioning`: nothing is being created. Saying so would tell an
+    admin watching the panel that their runtime is being rebuilt."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="waking", endpoint="dns:///rt:50051")
+    probe = FakeProbe(RuntimeObservation(error="its App Runtime is not answering yet"))
+
+    result = await _reconciler(
+        engine_role_engine, provisioner=FakeProvisioner(), probe=probe
+    ).reconcile(ws)
+
+    assert result.status == "waking"
+
+
+async def test_a_woken_runtime_is_recorded_ready_by_the_next_tick(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The dispatch path does not write `ready` — it wakes the pod and gets on
+    with the step. Confirming what the pod is remains the reconciler's, so the
+    row catches up here with the full observation."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="waking", endpoint="dns:///rt:50051")
+
+    result = await _reconciler(
+        engine_role_engine, provisioner=FakeProvisioner(), probe=FakeProbe(healthy())
+    ).reconcile(ws)
+
+    assert (result.status, result.changed) == ("ready", True)
+
+
+# --- the waker ---------------------------------------------------------------
+
+
+async def test_the_waker_scales_up_and_waits_for_the_pod_to_serve() -> None:
+    provisioner = FakeProvisioner()
+    probe = FakeProbe(RuntimeObservation(error="not yet"), healthy())
+    waker = RuntimeWaker(
+        provisioner, probe, namespace="tamtree-runtimes", timeout_s=5, poll_interval_s=0.01
+    )
+
+    assert await waker("ws-1", "dns:///rt:50051") is True
+    assert provisioner.scaled == [True]
+    assert len(probe.dialed) == 2
+
+
+async def test_the_waker_gives_up_rather_than_holding_the_step_forever() -> None:
+    """Past the bound the step fails with a reason. Holding a worker slot until
+    the step's own timeout would tell the user nothing they can act on."""
+    probe = FakeProbe(RuntimeObservation(error="not yet"))
+    waker = RuntimeWaker(
+        FakeProvisioner(), probe, namespace="ns", timeout_s=0.05, poll_interval_s=0.01
+    )
+
+    assert await waker("ws-1", "dns:///rt:50051") is False
+
+
+async def test_a_wake_that_cannot_scale_up_fails_rather_than_polls() -> None:
+    """There is nothing to wait for: the scale is what would have started the
+    pod. Polling anyway would burn the whole timeout to reach the same answer."""
+    probe = FakeProbe(healthy())
+    waker = RuntimeWaker(
+        FakeProvisioner(fails=99), probe, namespace="ns", timeout_s=5, poll_interval_s=0.01
+    )
+
+    assert await waker("ws-1", "dns:///rt:50051") is False
+    assert probe.dialed == []
+
+
+def test_no_chart_means_nothing_can_be_woken() -> None:
+    """Not a degraded wake — a deployment with no way to bring a pod back, where
+    a sleeping runtime is a failed step with a legible reason."""
+    assert build_workspace_runtime_waker(settings=settings()) is None
+    assert (
+        build_workspace_runtime_waker(
+            settings=settings(TAMTREE_APP_RUNTIME_CHART="oci://ghcr.io/tamtree/workspace-runtime")
+        )
+        is not None
+    )

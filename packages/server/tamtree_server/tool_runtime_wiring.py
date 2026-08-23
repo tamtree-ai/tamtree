@@ -24,6 +24,7 @@ from tamtree_sdk.tools import ToolRuntime, ToolSpec
 from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime, StaticEndpointResolver
 
 from tamtree_server.app_runtime import PostgresEndpointResolver, build_channel_credentials
+from tamtree_server.app_runtime_reconciler import build_workspace_runtime_waker
 from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
@@ -126,8 +127,17 @@ def build_code_runtime(
         # Edge ⑦ is mutually authenticated on hosted, or the boot fails: a
         # plaintext dial to a tenant's executor is not a degraded mode of this
         # design, it is a different one.
+        credentials = build_channel_credentials(settings)
         return GrpcWorkspaceRuntime(
-            PostgresEndpointResolver(db_engine, credentials=build_channel_credentials(settings))
+            PostgresEndpointResolver(
+                db_engine,
+                credentials=credentials,
+                # D-RT1: a scaled-to-zero runtime is woken by the dispatch that
+                # wants it, not by the next sweep — a minute of nothing happening
+                # would be the cost saving made visible, which is the one thing
+                # scale-to-zero must not be.
+                waker=build_workspace_runtime_waker(settings=settings, credentials=credentials),
+            )
         )
     if not endpoint:
         return subprocess_runtime

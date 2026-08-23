@@ -11,6 +11,7 @@
 
 import { useState } from 'react';
 
+import { SegmentedTabs } from '../../components/ui';
 import type { Connection, PinnedItem } from '../types';
 import type { RunEventOut } from '../../lib/flows';
 import { RunBannerStrip } from '../../components/runs/runtree/RunBannerStrip';
@@ -24,7 +25,6 @@ import {
   SPLIT_TREE_DOCKED_PX,
   SPLIT_TREE_EXPANDED_W,
 } from '../../components/runs/runtree/workspace-layout';
-import { SegmentedTabs } from '../../components/ui/segmented-tabs';
 import type { RunTreeController } from './useRunTree';
 
 export interface RunBodyProps {

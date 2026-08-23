@@ -4329,40 +4329,6 @@ function FlowCanvasInner({
     return offsets;
   }, [subflowGraph, nodes, collapsing]);
 
-  /**
-   * The open frame a flow-coordinate point falls inside, or null for the
-   * parent's own ground.
-   *
-   * The frame's box is the step node's position plus the size the projection
-   * gave it — both already in state, so no measuring. This is what decides
-   * which document a palette drop lands in, and a drop 10px either side of the
-   * edge has to land in different flows for the frame to mean anything.
-   */
-  const frameAt = useCallback(
-    (point: { x: number; y: number }): string | null => {
-      for (const [stepId, frame] of subflowGraph.frames) {
-        if (frame.kind !== 'expanded') continue;
-        const node = nodes.find((candidate) => candidate.id === stepId);
-        if (!node) continue;
-        /* Where the frame is *drawn*, which is where the pointer was: a frame
-           to the right of another open frame is itself reflowed, and hit-testing
-           its stored position would put its box a few hundred pixels left of the
-           thing the user aimed at. */
-        const origin = toDisplay(node.position, offsetOf(nodeOffsets, stepId));
-        if (
-          point.x >= origin.x &&
-          point.x <= origin.x + frame.width &&
-          point.y >= origin.y &&
-          point.y <= origin.y + frame.height
-        ) {
-          return stepId;
-        }
-      }
-      return null;
-    },
-    [subflowGraph, nodes, nodeOffsets],
-  );
-
   /** Add a step to the child `stepId`'s frame, at a point in flow coordinates,
    *  optionally wired after one of that child's own steps. */
   const addStepInFrame = useCallback(

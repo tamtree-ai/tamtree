@@ -1855,6 +1855,13 @@ function FlowCanvasInner({
     [manifests],
   );
 
+  /* The same map, as the lookup the run surfaces take (`RunNodeTile`'s
+     `ManifestLookup`). Memoised on `manifests` and not written inline at the
+     call site: the drawer's tree memoises on the props it is given, and a fresh
+     lambda every render would rebuild the tree every render and take the
+     reader's expand state with it. */
+  const manifestOf = useCallback((type: string) => manifests.get(type), [manifests]);
+
   const onComposerHighlight = useCallback((nodeIds: readonly string[] | null) => {
     setChangeScope(nodeIds && nodeIds.length > 0 ? new Set(nodeIds) : null);
   }, []);
@@ -5696,6 +5703,10 @@ function FlowCanvasInner({
           tree={runTree}
           connections={definition.connections}
           expanded={isOverlayMode(runDrawer.mode)}
+          /* W7: the editor holds the manifests the canvas paints from, so the
+             pane's header tile wears the step's category hue rather than
+             drawing grey beside the canvas tile for the same step. */
+          manifestOf={manifestOf}
           /* A3 — the one control that can answer the gate, at the drawer's
              scale. The same component `/runs/:id` mounts: the 409 "someone
              already answered" path is subtle, already correct, and a second

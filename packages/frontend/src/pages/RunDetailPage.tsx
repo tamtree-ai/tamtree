@@ -36,6 +36,7 @@ import { ApprovalBanner } from '../components/runs/ApprovalBanner';
 import { RunAnnouncer } from '../components/runs/RunAnnouncer';
 import { runAnnouncement } from '../components/runs/run-announcement';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
+import { RunBannerStrip } from '../components/runs/runtree/RunBannerStrip';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 /* V4 (§4.5, §4.6) — the hero the phase table dropped. The words and the tiles
@@ -1076,43 +1077,53 @@ export function RunDetailPage() {
       {/* **Above the tiles, as the design stacks it** (`banner → stats → map`).
           The tiles are four measurements; the banner is the question the run is
           asking or the reason it stopped, and it is why the page was opened.
-          Under the strip it was the fifth thing read. */}
-      {pending && (
-        <div ref={bannerRef}>
-          <ApprovalBanner
-            runId={run.id}
-            pending={pending}
-            stepName={waitingStepName}
-            onAnswered={() => {
-              void refetchRun();
-              void refetchSteps();
-              void refetchTrace();
-            }}
-          />
-        </div>
-      )}
+          Under the strip it was the fifth thing read.
 
-      {/* "Whose fault was this" is the question a reader arrives with — the
-          steps answer "where", which only matters once they know the run was
-          not theirs to fix (or that it was). */}
-      {failure && (
-        <RunFailureBanner
-          failure={failure}
-          runId={run.id}
-          stepName={tree.failure ? nodeName(tree.failure) : undefined}
-          /* The design's banner button reveals the step *on this page* rather
-             than navigating to the editor for it — the same move the hero
-             primary makes, which is also how the design draws the pair. The
-             `flowId` link stays the fallback for a surface with no workspace to
-             scroll to. */
-          onFocusStep={tree.failure ? showTheFailure : undefined}
-          flowId={run.flow_id}
-          // D-E8: only ever populated by a deployment that set
-          // `TAMTREE_SHOW_ERROR_DETAILS`; elsewhere the API does not send it.
-          details={run.error_details}
-          inputItems={Number.isFinite(failedItems) ? failedItems : undefined}
-        />
-      )}
+          The strip is the drawer's too — it is what fixes *approval before
+          failure* in one place. Uncapped here: a page column scrolls, so a long
+          traceback is simply long, where in a 229px drawer body it would push
+          the tree off the bottom. */}
+      <RunBannerStrip
+        approval={
+          pending ? (
+            <div ref={bannerRef}>
+              <ApprovalBanner
+                runId={run.id}
+                pending={pending}
+                stepName={waitingStepName}
+                onAnswered={() => {
+                  void refetchRun();
+                  void refetchSteps();
+                  void refetchTrace();
+                }}
+              />
+            </div>
+          ) : undefined
+        }
+        failure={
+          failure ? (
+            /* "Whose fault was this" is the question a reader arrives with —
+               the steps answer "where", which only matters once they know the
+               run was not theirs to fix (or that it was). */
+            <RunFailureBanner
+              failure={failure}
+              runId={run.id}
+              stepName={tree.failure ? nodeName(tree.failure) : undefined}
+              /* The design's banner button reveals the step *on this page*
+                 rather than navigating to the editor for it — the same move the
+                 hero primary makes, which is also how the design draws the
+                 pair. The `flowId` link stays the fallback for a surface with no
+                 workspace to scroll to. */
+              onFocusStep={tree.failure ? showTheFailure : undefined}
+              flowId={run.flow_id}
+              // D-E8: only ever populated by a deployment that set
+              // `TAMTREE_SHOW_ERROR_DETAILS`; elsewhere the API does not send it.
+              details={run.error_details}
+              inputItems={Number.isFinite(failedItems) ? failedItems : undefined}
+            />
+          ) : undefined
+        }
+      />
 
       {/* C3: `StatTile`, not the private `Stat` this page used to declare. That
           fork was visible, not merely structural — its label was

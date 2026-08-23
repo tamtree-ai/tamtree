@@ -36,6 +36,13 @@
  * but the frame — a 300px dock beside a canvas and a 1280px page column want
  * different heights, different chrome and different empty states, and one
  * component with an `isPage` flag would be both of them badly.
+ *
+ * **Separate shells, shared parts.** What that argument does *not* license is
+ * two answers to the same question, which is what had accumulated: the three
+ * empty states written twice, the split's widths in two files, the banner stack
+ * in two shapes. Those now live in `RunTreeStates`, `workspace-layout.ts` and
+ * `RunBannerStrip`, and what is left in here is composition — the frame, the
+ * drill-down, and the props only a page can supply.
  */
 
 import { useCallback, useState } from 'react';
@@ -45,12 +52,15 @@ import type { RunTreeController } from '../../../editor/rundrawer/useRunTree';
 import { RunDetail } from './RunDetail';
 import type { ManifestLookup } from './RunNodeTile';
 import { RunTree } from './RunTree';
+import { RunTreeState, runTreeState } from './RunTreeStates';
 import type { RunNode } from './run-tree';
 import {
   WORKSPACE_DETAIL_PANE,
   WORKSPACE_DETAIL_SHOWN,
   WORKSPACE_DETAIL_STOWED,
   WORKSPACE_DRILLDOWN_ONLY,
+  WORKSPACE_EXPANDED_H,
+  WORKSPACE_RESTING_H,
   WORKSPACE_SPLIT,
   WORKSPACE_TREE_PANE,
   WORKSPACE_TREE_SHOWN,
@@ -58,12 +68,6 @@ import {
 } from './workspace-layout';
 import { cn } from '../../../lib/utils';
 import type { RunEventOut } from '../../../lib/flows';
-
-/** Resting height, and the expanded one. Both are `clamp`ed rather than fixed:
- *  `100vh - 360px` is the room left once the shell bar, the hero, the tiles and
- *  the page's own padding have taken theirs. */
-const RESTING_H = 'clamp(430px, calc(100vh - 360px), 740px)';
-const EXPANDED_H = 'calc(100vh - 150px)';
 
 export interface RunWorkspaceProps {
   runId: string;
@@ -139,27 +143,14 @@ export function RunWorkspace({
   const frame = (body: React.ReactNode) => (
     <div
       className="flex flex-col overflow-hidden rounded border border-line bg-surface"
-      style={{ height: expanded ? EXPANDED_H : RESTING_H }}
+      style={{ height: expanded ? WORKSPACE_EXPANDED_H : WORKSPACE_RESTING_H }}
     >
       <div className="min-h-0 flex-1">{body}</div>
     </div>
   );
 
-  if (tree.loading && !tree.root) {
-    return frame(<p className="px-4 py-3 text-sm text-ink-3">Loading this run…</p>);
-  }
-  if (tree.failed) {
-    return frame(
-      <p className="px-4 py-3 text-sm text-danger-ink">
-        Couldn’t load this run’s steps. The run itself is unaffected.
-      </p>,
-    );
-  }
-  if (!tree.root || !tree.focused) {
-    return frame(
-      <p className="px-4 py-3 text-sm text-ink-3">No steps have been recorded for this run yet.</p>,
-    );
-  }
+  const { state, ready } = runTreeState(tree);
+  if (state) return frame(<RunTreeState state={state} />);
 
   return frame(
     <div className={WORKSPACE_SPLIT}>
@@ -172,7 +163,7 @@ export function RunWorkspace({
       >
         <RunTree
           rows={tree.rows}
-          focusedId={tree.focused.id}
+          focusedId={ready.focused.id}
           onSelect={selectAndDrillIn}
           onToggle={tree.toggle}
           onSetExpanded={tree.setExpanded}
@@ -203,7 +194,7 @@ export function RunWorkspace({
       >
         <RunDetail
           runId={runId}
-          node={tree.focused}
+          node={ready.focused}
           context={tree.context}
           view={tree.view}
           onViewChange={tree.setView}
@@ -213,7 +204,7 @@ export function RunWorkspace({
           /* §4.7: the page's pane wears the inspector's header — the tile, the
              name, the id and the walk through this row's siblings. The tree is
              what the walk walks, so the pane needs it. */
-          root={tree.root}
+          root={ready.root}
           onSelect={tree.select}
           /* §4.10: the way back to the list, drawn only where the list is gone.
              The pane's own prev/next walk keeps calling `tree.select` above —

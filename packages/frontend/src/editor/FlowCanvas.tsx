@@ -6508,10 +6508,25 @@ function FlowCanvasInner({
         onSettingsChange={onSettingsChange}
         onNoteInput={onNoteInput}
         onNoteCommit={onNoteCommit}
-        selectedRunState={panelId ? live?.nodes[panelId] : undefined}
+        /* The stream first, the fetched rows behind it.
+           `live` covers only a run *this session started*, so on its own it left
+           the panel blank for every pinned run: the status chip and the run
+           banner said nothing while the tiles beside them were fully painted,
+           because those read `canvasFacts` off the fetched rows. `nodeStates` is
+           that same record in the panel's shape.
+           Live still wins where it has an answer — it is ahead of the 1.5 s poll
+           and it is the only source carrying the client-stamped `startedAt` the
+           running banner ticks from. */
+        selectedRunState={
+          panelId ? (live?.nodes[panelId] ?? runTree.nodeStates.get(panelId)) : undefined
+        }
         /* P0.3: `undefined` while no run is in view — the chip's "not run yet".
-           Once one is, §6.2's terminal statuses are the ones that mean over. */
-        selectedRunFinished={live ? !isRunInFlight(live.status) : undefined}
+           Once one is, §6.2's terminal statuses are the ones that mean over.
+           With a run pinned and no stream, the tree's own verdict is the
+           answer: it reads the run record, where `live` was never opened. */
+        selectedRunFinished={
+          live ? !isRunInFlight(live.status) : pinnedRunId ? runTree.context.runFinished : undefined
+        }
         /* Structural editing inside a frame is phase 6's, and these are exactly
            that: duplicate and delete change the child's shape, and a rename is a
            refactor of every `$node("…")` in the child. Dropping the callbacks

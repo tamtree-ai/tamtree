@@ -227,6 +227,35 @@ function Note({ children }: { children: React.ReactNode }) {
   return <p className="text-sm text-ink-3">{children}</p>;
 }
 
+/** An inline text action — brand ink, underline on hover, no button chrome.
+ *  For a decline/reset affordance that reads better as part of the sentence
+ *  beside it than as a boxed control competing with Add/Remove for
+ *  attention (the "Setup guide" link's treatment, `ExtensionConfigForm`). */
+function TextAction({
+  onClick,
+  className,
+  ariaLabel,
+  children,
+}: {
+  onClick: () => void;
+  className?: string;
+  /** The tools/skills empty states share the visible label "give it none" —
+   *  this disambiguates them for assistive tech and `getByRole` alike. */
+  ariaLabel?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={ariaLabel}
+      className={cn('font-semibold text-brand hover:underline', className)}
+    >
+      {children}
+    </button>
+  );
+}
+
 /**
  * Where this section's value comes from, in two words. The design's chip, in
  * this system's `Badge` — a state label, caps, square radius, tone never the
@@ -288,9 +317,9 @@ function MemberSection({
       <p className="-mt-2 mb-3 text-sm text-ink-3">{hint}</p>
       <div className="flex flex-col gap-3">{children}</div>
       {origin === 'own' && onReset && (
-        <Button variant="ghost" size="sm" className="mt-2" onClick={onReset}>
+        <TextAction className="mt-2 self-start" onClick={onReset}>
           Reset to base agent
-        </Button>
+        </TextAction>
       )}
     </Section>
   );
@@ -531,7 +560,7 @@ export function MemberInspector({
           <MemberSection
             title="Role"
             icon={UserRound}
-            hint="Who this member is in the crew. The lead addresses it by this name, so a name that says what it does is worth more than a clever one."
+            hint="Who this member is in the crew."
           >
             <Field label="Based on">
               <AgentReferenceControl
@@ -541,12 +570,11 @@ export function MemberInspector({
               />
               {basedOnId ? (
                 <Note>
-                  Everything below that says <span className="font-medium text-ink-2">Same as base</span>{' '}
-                  comes from <span className="font-medium text-ink-2">{baseLabel}</span>. What you
-                  change here applies only in this crew.
+                  <span className="font-medium text-ink-2">Same as base</span> fields inherit from{' '}
+                  <span className="font-medium text-ink-2">{baseLabel}</span>; edits apply only here.
                 </Note>
               ) : (
-                <Note>Optional. Reuse a published agent, or configure this member below.</Note>
+                <Note>Optional — reuse a published agent, or configure below.</Note>
               )}
             </Field>
 
@@ -576,7 +604,7 @@ export function MemberInspector({
           <MemberSection
             title="Instructions"
             icon={FileText}
-            hint="The brief this member reads before every reply. Write it like you'd brief a new hire."
+            hint="The brief this member reads before every reply."
             origin={origin('instructions')}
             onReset={reset('instructions')}
           >
@@ -594,10 +622,7 @@ export function MemberInspector({
               onBlur={onCommit}
             />
             {origin('instructions') === 'base' && (
-              <Note>
-                Empty here means it follows {baseLabel}'s own brief. Anything you type replaces that
-                brief for this crew — it does not add to it.
-              </Note>
+              <Note>Empty follows {baseLabel}'s brief; typing replaces it here.</Note>
             )}
           </MemberSection>
 
@@ -626,16 +651,14 @@ export function MemberInspector({
                 reaches `_resolve_route`'s encode/decode contract (invariant
                 I4), which is more than this card is worth on its own. */}
             {origin('model') === 'base' && (
-              <Note>
-                Following {baseLabel}'s own model. Picking one here pins it for this crew only.
-              </Note>
+              <Note>Following {baseLabel}'s model. Picking one pins it here.</Note>
             )}
           </MemberSection>
 
           <MemberSection
             title="Tools"
             icon={Wrench}
-            hint="What this member is allowed to do. Add or remove any time."
+            hint="What this member is allowed to do."
             anchorId={MEMBER_FACET_ANCHORS.tools}
             origin={toolsOrigin}
             onReset={reset('tools')}
@@ -699,17 +722,18 @@ export function MemberInspector({
                    wrong about what the run would do. */
                 empty={
                   toolsOrigin === 'base' ? (
-                    <div className="flex flex-col items-start gap-2">
-                      <p>
-                        Uses {baseLabel}'s tools. Add one here and this member uses only what you
-                        add instead.
-                      </p>
-                      <Button variant="ghost" size="sm" onClick={() => commit(noToolsPatch())}>
-                        Give this member no tools
-                      </Button>
-                    </div>
+                    <p>
+                      Uses {baseLabel}'s tools until you add one, or{' '}
+                      <TextAction
+                        ariaLabel="Give this member no tools"
+                        onClick={() => commit(noToolsPatch())}
+                      >
+                        give it none
+                      </TextAction>
+                      .
+                    </p>
                   ) : (
-                    <p>No tools yet — this member can only read and write text.</p>
+                    <p>No tools attached.</p>
                   )
                 }
               />
@@ -719,7 +743,7 @@ export function MemberInspector({
           <MemberSection
             title="Skills"
             icon={BookOpen}
-            hint="Written know-how it follows. Attaching pins the version shown."
+            hint="Written know-how it follows."
             anchorId={MEMBER_FACET_ANCHORS.skills}
             origin={skillsOrigin}
             onReset={reset('skills')}
@@ -749,17 +773,18 @@ export function MemberInspector({
                 }
                 empty={
                   skillsOrigin === 'base' ? (
-                    <div className="flex flex-col items-start gap-2">
-                      <p>
-                        Uses {baseLabel}'s skills. Add one here and this member follows only what
-                        you add instead.
-                      </p>
-                      <Button variant="ghost" size="sm" onClick={() => commit(noSkillsPatch())}>
-                        Give this member no skills
-                      </Button>
-                    </div>
+                    <p>
+                      Uses {baseLabel}'s skills until you add one, or{' '}
+                      <TextAction
+                        ariaLabel="Give this member no skills"
+                        onClick={() => commit(noSkillsPatch())}
+                      >
+                        give it none
+                      </TextAction>
+                      .
+                    </p>
                   ) : (
-                    <p>No skills yet — it works from its instructions alone.</p>
+                    <p>No skills attached.</p>
                   )
                 }
               />
@@ -769,7 +794,7 @@ export function MemberInspector({
           <MemberSection
             title="Voice & rules"
             icon={Mic2}
-            hint="How it sounds, and the rules it must always follow."
+            hint="How it sounds, and which rules apply."
             anchorId={MEMBER_FACET_ANCHORS.guardrails}
             origin={personaOrigin}
             onReset={reset('persona')}
@@ -841,8 +866,8 @@ export function MemberInspector({
                   one, so this list is an addition to what already binds it and
                   must never be read as the whole set. */}
               <Note>
-                Policies add up: the crew's rules, {basedOnId ? `${baseLabel}'s, ` : ''}and anything
-                you attach here all apply to this member.
+                Policies stack: the crew's{basedOnId ? `, ${baseLabel}'s,` : ''} and anything added
+                here all apply.
               </Note>
             </div>
           </MemberSection>
@@ -856,7 +881,7 @@ export function MemberInspector({
           onCommit={(picked: PickerOption[]) =>
             commit(attachToolsPatch(record, picked.map((option) => option.id)))
           }
-          description="Only approved tools can be attached. Search, or browse by where they come from."
+          description="Search or browse approved tools."
         />
         <PickerDialog
           isOpen={picking === 'skills'}
@@ -866,7 +891,7 @@ export function MemberInspector({
           onCommit={(picked: PickerOption[]) =>
             commit(attachSkillsPatch(record, picked.map((option) => option.id)))
           }
-          description="Attaching pins the version shown — a later edit won’t change this member until you re-attach."
+          description="Attaching pins this version; edits won’t apply until you re-attach."
         />
         <PickerDialog
           isOpen={picking === 'policies'}
@@ -882,7 +907,7 @@ export function MemberInspector({
             commit(attachPoliciesPatch(record, picked.map((option) => option.id)))
           }
           title="Add policies"
-          description="Optional guidance this member follows — mandatory policies always apply and aren’t listed here."
+          description="Optional guidance — mandatory policies aren’t listed here."
         />
 
         {/* C5's rhythm, for a member: the verb pinned at the foot where a primary
@@ -936,7 +961,7 @@ export function MemberInspector({
                      chat with the member named in it. A button that claimed to
                      run one agent and quietly ran the whole crew would be the
                      worse half of that trade. */
-                  title={`Opens the crew's test chat with ${name} named in it. A crew runs as one conversation, so a member can't yet be tested on its own.`}
+                  title={`Opens the crew's test chat with ${name} named in it.`}
                   className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
                 >
                   Test this member

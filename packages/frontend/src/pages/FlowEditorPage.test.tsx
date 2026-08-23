@@ -484,6 +484,10 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
     });
     renderAt('/flows/flow-1/edit');
 
+    // The drawer opens collapsed when the URL pins no run — a header bar, not
+    // the list itself (see FlowCanvas's `useRunDrawer` call).
+    fireEvent.click(await screen.findByRole('button', { name: 'Show run drawer' }));
+
     fireEvent.click((await screen.findByText('#aaaaaa')).closest('tr') as HTMLElement);
     await waitFor(() => expect(search()).toBe('?run=01a00f00-0000-7000-8000-000000aaaaaa'));
     expect(await screen.findByRole('region', { name: 'Run' })).toBeInTheDocument();

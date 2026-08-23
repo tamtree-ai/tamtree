@@ -111,8 +111,11 @@ test('the panel is one scroll, with the primary pinned under it', async ({ page 
   /* D1: the fields and the run are on screen *together*. This is the assertion
      the old shell could not satisfy at all — they were two tabs. The output card
      that first answered it has since gone; the run drawer under the canvas is
-     the surface that carries a run now, and it is up beside the open panel. */
+     the surface that carries a run now, and it can sit up beside the open
+     panel — folded to a one-line summary until asked for, since a plain visit
+     with no run pinned opens on the canvas rather than the run history. */
   await expect(page.getByText('Name')).toBeVisible();
+  await page.getByRole('button', { name: 'Show run drawer' }).click();
   await expect(page.getByRole('region', { name: 'Runs', exact: true })).toBeVisible();
 
   // -- 2. Advanced is a closed disclosure at the foot (D5) -------------------

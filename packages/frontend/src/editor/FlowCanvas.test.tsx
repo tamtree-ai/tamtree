@@ -2294,6 +2294,25 @@ describe('the live run layer', () => {
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
 
+  /* The run drawer's opening mode: folded on a plain visit, since a run is
+     not what the reader came to look at; already open when `?run=` says
+     otherwise, since a deep link or "reveal the failed step" landed here to
+     show that run, not to hide it behind a header bar. */
+  it('opens the run drawer collapsed on a plain visit, with nothing pinned', async () => {
+    renderWithRun(null, { pinned: false });
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: 'Show run drawer' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Collapse run drawer' })).toBeNull();
+  });
+
+  it('opens the run drawer already docked when the URL pins a run', async () => {
+    const run = play([{ event: 'step_start', step_id: 'trigger_1' }]);
+    renderWithRun(run, { pinned: true });
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: 'Collapse run drawer' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show run drawer' })).toBeNull();
+  });
+
   it('advances the bar by completed steps, never by elapsed time', async () => {
     const run = play([
       { event: 'step_start', step_id: 'trigger_1' },

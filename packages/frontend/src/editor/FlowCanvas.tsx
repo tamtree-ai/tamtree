@@ -225,6 +225,7 @@ import type { NodeRunState, RunProgress } from './run';
 import { RunBody } from './rundrawer/RunBody';
 import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
+import { RunsSummary } from './rundrawer/RunsSummary';
 import { RunListView } from './rundrawer/RunListView';
 import { drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
 import { RUN_HISTORY_ENABLED, runListPageSize } from './rundrawer/run-list';
@@ -2000,12 +2001,48 @@ function FlowCanvasInner({
     void setViewport(restoreViewport);
   }, [restoreViewport, nodes.length, setViewport]);
 
+  /* A1/A3: the run this editor is showing — `?run=`, and nothing else.
+     `drawerRunId = run?.runId ?? latestRunId` used to decide this further down,
+     and that one line is what let a schedule firing (or a teammate pressing
+     Run) repaint the whole canvas from a different execution between two
+     refetches. There is no fallback now: no `?run=` is *build mode*, which
+     paints nothing (D4).
+
+     `live` is this session's stream only while it *is* the pinned run — pin an
+     older run mid-flight and the stream stops describing what is on screen, so
+     it is withheld rather than blended in.
+
+     Declared ahead of `useRunDrawer` (moved up from its A3 neighbours below)
+     because the drawer's opening mode needs the answer at mount. */
+  const editorRun = useEditorRun(run);
+  const pinnedRunId = editorRun.runId;
+  const live = editorRun.live;
+
   /* A1: the run drawer's mode and height. Owned here, not by the drawer, because
      the drawer has two mount points — a row of the canvas column when docked,
      an overlay of the whole editor grid when expanded — and a component that
      moves between them unmounts on the way. See `useRunDrawer`. Declared above
-     the key handlers because the escape chain below reads it. */
-  const runDrawer = useRunDrawer();
+     the key handlers because the escape chain below reads it. Opens docked when
+     the URL already pins a run — a deep link or "reveal the failed step" landed
+     here to show that run, not to hide it — and collapsed otherwise, for both
+     flow types, so a plain visit to the editor starts on the canvas rather than
+     the run history. */
+  const runDrawer = useRunDrawer(pinnedRunId ? 'docked' : 'collapsed');
+
+  /* Pinning a run after mount — pressing Run, stepping Newer/Older, picking a
+     row once the list is open — opens a folded drawer the same way
+     `jumpToFailure`/`showApproval` already do for a failure or a parked gate:
+     a fresh `?run=` is the reader asking to see that run, and a drawer that
+     stayed collapsed under it would answer with silence. Only the empty→set
+     edge fires, so stepping between two already-pinned runs (Newer/Older)
+     leaves a manually-collapsed drawer alone. */
+  const wasPinned = useRef(Boolean(pinnedRunId));
+  useEffect(() => {
+    if (pinnedRunId && !wasPinned.current && runDrawer.mode === 'collapsed') {
+      runDrawer.setMode('docked');
+    }
+    wasPinned.current = Boolean(pinnedRunId);
+  }, [pinnedRunId, runDrawer]);
 
   /* C3: the mount point full-editor overlays portal into — see
      `EditorSidePanelProps.overlayHost`. State rather than a ref, because the
@@ -2224,20 +2261,6 @@ function FlowCanvasInner({
     },
     [composerBusy],
   );
-
-  /* A1/A3: the run this editor is showing — `?run=`, and nothing else.
-     `drawerRunId = run?.runId ?? latestRunId` used to decide this further down,
-     and that one line is what let a schedule firing (or a teammate pressing
-     Run) repaint the whole canvas from a different execution between two
-     refetches. There is no fallback now: no `?run=` is *build mode*, which
-     paints nothing (D4).
-
-     `live` is this session's stream only while it *is* the pinned run — pin an
-     older run mid-flight and the stream stops describing what is on screen, so
-     it is withheld rather than blended in. */
-  const editorRun = useEditorRun(run);
-  const pinnedRunId = editorRun.runId;
-  const live = editorRun.live;
 
   /* Live run progress → the tile's state layer, plus the failure reason and
      the run it belongs to (so the failed tile's chip can link to the trace).
@@ -5291,6 +5314,11 @@ function FlowCanvasInner({
             itemsOut={runTree.root?.itemsOut}
             ranOnVersion={ranOnVersion}
           />
+        ) : runDrawer.mode === 'collapsed' ? (
+          // Folded, "Newest first" is a fact about a list nobody can see.
+          // What is worth a glance without opening the drawer is the same
+          // thing a run detail page opens with: the last run's own status.
+          <RunsSummary latest={latestRun.data ? (latestRun.data.items[0] ?? null) : undefined} />
         ) : (
           <span className="truncate text-xs text-ink-3">Newest first</span>
         )

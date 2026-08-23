@@ -258,7 +258,7 @@ describe('MemberInspector agent reference (CW-MC 2.2)', () => {
     setup({ name: 'Researcher' });
     expect(await screen.findByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
     expect(
-      screen.getByText('Optional. Reuse a published agent, or configure this member below.'),
+      screen.getByText('Optional — reuse a published agent, or configure below.'),
     ).toBeInTheDocument();
   });
 
@@ -268,7 +268,7 @@ describe('MemberInspector agent reference (CW-MC 2.2)', () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
     // The name appears in the select trigger and again in the note under it.
     await waitFor(() => expect(screen.getAllByText('Billing Specialist').length).toBe(2));
-    expect(screen.getByText(/applies only in this crew/)).toBeInTheDocument();
+    expect(screen.getByText(/edits apply only here/)).toBeInTheDocument();
   });
 });
 
@@ -304,9 +304,9 @@ describe('MemberInspector persona and policies (CW-MC 2.3)', () => {
   /* CF6: policies are the one facet that never overrides. `_merge_policies`
      concatenates the crew's, the base agent's, the member's own and every
      mandatory one, so this list must not read as the whole set. */
-  it('says policies add up rather than replace', async () => {
+  it('says policies stack rather than replace', async () => {
     setup({ name: 'Researcher', agent_id: 'ag-1' });
-    const note = await screen.findByText(/Policies add up/);
+    const note = await screen.findByText(/Policies stack/);
     await waitFor(() => expect(note.textContent).toContain('Billing Specialist'));
   });
 
@@ -445,7 +445,7 @@ describe('MemberInspector "Test this member" (CF3.2)', () => {
     setup({ name: 'Researcher' }, undefined, { onTest: vi.fn() });
     const button = await screen.findByRole('button', { name: 'Test this member' });
     expect(button.getAttribute('title')).toContain("crew's test chat");
-    expect(button.getAttribute('title')).toContain("can't yet be tested on its own");
+    expect(button.getAttribute('title')).toContain('Researcher');
   });
 
   it('carries no test verb where there is no chat to focus', async () => {
@@ -508,7 +508,7 @@ describe('MemberInspector inheritance (CF6)', () => {
   it('says which agent the model follows, in the card if not yet in the trigger', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
     expect(
-      await screen.findByText(/Following Billing Specialist's own model/),
+      await screen.findByText(/Following Billing Specialist's model/),
     ).toBeInTheDocument();
     const card = screen.getByRole('heading', { name: 'Model' }).closest('section')!;
     expect(within(card).getByText('Same as base')).toBeInTheDocument();

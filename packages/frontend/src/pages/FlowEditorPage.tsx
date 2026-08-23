@@ -15,6 +15,7 @@ import {
   History,
   LayoutDashboard,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Moon,
   MoreHorizontal,
@@ -910,7 +911,9 @@ export function FlowEditorPage() {
             icon={
               affordance.kind === 'test_run' ? (
                 <Play className="h-4 w-4 fill-current" aria-hidden />
-              ) : undefined
+              ) : (
+                <MessageSquare className="h-4 w-4" aria-hidden />
+              )
             }
           >
             {affordance.label}

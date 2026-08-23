@@ -72,13 +72,17 @@ class FakeProbe:
 
 
 def healthy(**overrides: Any) -> RuntimeObservation:
-    return RuntimeObservation(
-        serving=True,
-        contract_version=1,
-        agent_version="0.1.0",
-        isolation={**FLOOR, **overrides.pop("isolation", {})},
+    """A pod answering the way a healthy one does, with whatever this test needs
+    changed. Defaults go under the overrides, not beside them, so asking for a
+    different contract major is an override rather than a duplicate argument."""
+    fields: dict[str, Any] = {
+        "serving": True,
+        "contract_version": 1,
+        "agent_version": "0.1.0",
         **overrides,
-    )
+    }
+    fields["isolation"] = {**FLOOR, **overrides.get("isolation", {})}
+    return RuntimeObservation(**fields)
 
 
 def settings(**overrides: Any) -> Settings:

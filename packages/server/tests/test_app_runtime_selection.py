@@ -90,12 +90,12 @@ def test_a_single_endpoint_is_refused_on_hosted_multi_tenant() -> None:
         )
 
 
-async def test_hosted_resolves_per_workspace(app_engine: AsyncEngine) -> None:
+async def test_hosted_resolves_per_workspace(app_engine: AsyncEngine, mtls: dict[str, str]) -> None:
     """Batch 3's seam: on hosted the driver is always the App Runtime one, and
     its resolver reads `workspace_runtimes` — one answer per tenant, not one per
     deployment."""
     selected = build_code_runtime(
-        _settings(TAMTREE_DEPLOYMENT_PROFILE="hosted"),
+        _settings(TAMTREE_DEPLOYMENT_PROFILE="hosted", **mtls),
         FakeSubprocessRuntime(),
         db_engine=app_engine,
     )
@@ -137,12 +137,18 @@ def test_whitespace_is_not_configuration() -> None:
 # --- edge ⑦'s client identity (mTLS) ------------------------------------------
 
 
-def test_hosted_refuses_to_boot_without_mtls_material() -> None:
+async def test_hosted_refuses_to_boot_without_mtls_material(app_engine: AsyncEngine) -> None:
     """Dialing a tenant's executor in plaintext is not a degraded mode of this
     design, it is a different one — so a hosted deployment that forgot the
-    certificates fails at boot rather than at the first step."""
+    certificates fails at boot rather than at the first step. The database is
+    supplied because its own refusal is checked first, and a test that tripped
+    that one would prove nothing about this one."""
     with pytest.raises(RuntimeError, match="requires mTLS"):
-        build_code_runtime(_settings(TAMTREE_DEPLOYMENT_PROFILE="hosted"), FakeSubprocessRuntime())
+        build_code_runtime(
+            _settings(TAMTREE_DEPLOYMENT_PROFILE="hosted"),
+            FakeSubprocessRuntime(),
+            db_engine=app_engine,
+        )
 
 
 def test_a_partial_mtls_configuration_is_an_error_not_a_downgrade(tmp_path: Any) -> None:

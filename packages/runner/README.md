@@ -8,9 +8,11 @@ string. No CLI, no classes, no logic.
 
 **Don't confuse this with the real sandboxed-execution code**, which already
 ships and lives elsewhere: `packages/nodes/tamtree_nodes/code.py`
-(`SubprocessToolRuntime`) and `packages/nodes/tamtree_nodes/sandbox.py` (UID
-drop, rlimits, network-namespace isolation, per §SEC-D1). Anything you came
-here looking for — Code-node execution, tool sandboxing — is there instead.
+(`SubprocessToolRuntime`) and `packages/sdk/tamtree_sdk/sandbox.py` (UID drop,
+rlimits, network-namespace isolation, per §SEC-D1 — moved into the SDK by D16 so
+the out-of-repo App Runtime agent installs the same controls rather than forking
+them). Anything you came here looking for — Code-node execution, tool
+sandboxing — is there instead.
 
 ## Depends on / depended on by
 
@@ -21,7 +23,8 @@ nothing — no other package or plugin imports `tamtree_runner`.
 
 It's a reserved package name and slot in `root_packages`
 (import-linter, layers Rule 1) — the boundary is drawn even though nothing
-fills it yet. If you're picking up work that would give this package real
-content, check with the team first: it isn't clear from the code alone
-whether the sandboxed-execution logic in `packages/nodes` is meant to move
-here eventually, or whether this package should be retired.
+fills it yet. **D16 settled what it was reserved for, in the negative:** the
+out-of-process runtime ships from the separate `tamtree-runtime` repo, not from
+here, and the sandbox primitives went up into the SDK rather than sideways into
+this package. Nothing is now planned to fill it; retiring it is a loose end for
+a later batch of `changes/2026-08-21-external-runtime/`.

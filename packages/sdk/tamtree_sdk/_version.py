@@ -335,4 +335,23 @@ from typing import Final
 # longer a candidate for that fallback, so a body whose steps all emitted
 # nothing now returns nothing instead of the pass's own input echoed back as
 # though it were output. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.31.0"
+# 1.32.0 (external-runtime batch 1, D16): additive — a new `tamtree_sdk.sandbox`
+# module. The SEC-D1 primitives (`run_sandboxed`, `sandbox_env`,
+# `safe_workdir_path`, `SandboxResult`, `PayloadTooLarge`, `UnsafeWorkdirPath`,
+# `netns_isolation_available`, `MAX_PAYLOAD_BYTES`, `DEFAULT_FSIZE_BYTES`) move
+# here unchanged from `tamtree_nodes.sandbox` — same code, same behaviour, both
+# in-tree callers (`code.py`, `curated.py`) repointed. The bump is for 1.25.0's
+# and 1.22.0's reason: new importable surface, even where the objects are not
+# new.
+# It moves because the App Runtime agent (D16) ships from `tamtree-runtime`, a
+# different repo, and applies these controls inside the workspace pod. It gets
+# them by installing this wheel — which is what keeps "the isolation logic is
+# not forked" true across a repo boundary, as a pinned dependency rather than a
+# promise. Stdlib-only, so `packages/sdk` gained no dependency and the §20.1
+# kernel boot is unaffected.
+# Unlike 1.22.0's `kb_config`, no re-export is left behind under the old
+# spelling: `tamtree_nodes.sandbox` was never plugin-facing vocabulary, it is
+# the SEC-D1 machinery itself, and a second importable name for the security
+# boundary is the one thing this move exists to prevent. An out-of-tree importer
+# (there is no known one) updates the import path. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.32.0"

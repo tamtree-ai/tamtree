@@ -86,8 +86,8 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_PKG_CACHE` | `server/tamtree_server/code_package_store.py` |
 | `TAMTREE_QDRANT_API_KEY` | `server/tamtree_server/host_services.py` |
 | `TAMTREE_QDRANT_URL` | `server/tamtree_server/host_services.py` |
-| `TAMTREE_SANDBOX_GID` | `nodes/tamtree_nodes/sandbox.py` |
-| `TAMTREE_SANDBOX_PASSTHROUGH` | `nodes/tamtree_nodes/sandbox.py` |
-| `TAMTREE_SANDBOX_UID` | `nodes/tamtree_nodes/sandbox.py` |
+| `TAMTREE_SANDBOX_GID` | `sdk/tamtree_sdk/sandbox.py` |
+| `TAMTREE_SANDBOX_PASSTHROUGH` | `sdk/tamtree_sdk/sandbox.py` |
+| `TAMTREE_SANDBOX_UID` | `sdk/tamtree_sdk/sandbox.py` |
 | `TAMTREE_SKILL_GENERATOR_FLOW_ID` | `server/tamtree_server/skillgen_gateway.py` |
 | `TAMTREE_SKIP_SCHEMA_CHECK` | `server/tamtree_server/db/preflight.py` |

@@ -11,6 +11,14 @@ where it doesn't.
 The controls live here rather than in `code.py` because they are
 language-agnostic: the JavaScript runtime (T2.2) spawns a different binary
 through the *same* wrapper, so neither language can drift onto a weaker sandbox.
+
+They live in the **SDK** rather than in `packages/nodes` for the same reason one
+layer out (D16, external-runtime batch 1): the App Runtime agent ships from its
+own repo and applies these exact controls inside the workspace pod, and it gets
+them by installing the published `tamtree-sdk` wheel. A repo boundary that
+forked the isolation logic would be two implementations of one security
+boundary, drifting apart at exactly the speed a CVE fix travels. Stdlib-only by
+construction, so the kernel-only boot (§20.1) is unaffected.
 """
 
 from __future__ import annotations

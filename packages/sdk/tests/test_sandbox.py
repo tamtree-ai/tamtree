@@ -1,4 +1,4 @@
-"""T2.1 acceptance: the SEC-D1 controls in `tamtree_nodes.sandbox`.
+"""T2.1 acceptance: the SEC-D1 controls in `tamtree_sdk.sandbox`.
 
 Mechanism tests — that each control is applied and that its failure mode is a
 clean node error. The hostile-payload escape attempts (fork bomb, worker-path
@@ -6,6 +6,12 @@ reads, socket probes) are the ST-x security suite, seeded in T2.5.
 
 Linux-only behaviour is skipped on macOS dev but still runs on CI, per SEC-D1's
 "logged warning where the platform doesn't support it".
+
+These live beside the module rather than beside the Code node since the
+external-runtime move (D16): the sandbox is SDK surface now, and the App
+Runtime agent — another repo — installs this wheel to get the same controls.
+The three node-level assertions about the *message* a Code node reports stayed
+with the node, in `packages/nodes/tests/test_code_sandbox_errors.py`.
 """
 
 import asyncio
@@ -17,8 +23,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from tamtree_nodes import CodeNode
-from tamtree_nodes.sandbox import (
+from tamtree_sdk.sandbox import (
     MAX_PAYLOAD_BYTES,
     PayloadTooLarge,
     SandboxResult,
@@ -28,16 +33,8 @@ from tamtree_nodes.sandbox import (
     safe_workdir_path,
     sandbox_env,
 )
-from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item
 
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="SEC-D1 control is Linux-only")
-
-
-def _ctx(code: str, **params: object) -> NodeTestContext:
-    return NodeTestContext(
-        inputs={"main": []}, params={"language": "python", "code": code, **params}
-    )
 
 
 async def _python(script: str, *, timeout_s: int = 10, memory_mb: int = 512) -> SandboxResult:
@@ -200,12 +197,6 @@ async def test_oversized_stdout_is_an_error_not_a_truncation() -> None:
     assert excinfo.value.channel == "stdout"
 
 
-async def test_code_node_reports_oversized_output_in_plain_language() -> None:
-    code = "items = [{'json': {'blob': 'x' * 1024 * 1024}} for _ in range(12)]"
-    with pytest.raises(RuntimeError, match="more than 10 MB of output"):
-        await CodeNode().execute(_ctx(code))
-
-
 # --- network isolation -----------------------------------------------------
 
 
@@ -219,26 +210,6 @@ def test_netns_isolation_is_probed_not_assumed() -> None:
 def test_netns_isolation_is_unavailable_off_linux() -> None:
     if sys.platform != "linux":
         assert netns_isolation_available() is False
-
-
-async def test_network_is_still_denied_where_namespaces_are_unavailable() -> None:
-    # macOS dev has no netns; the audit hook must still fail the connection
-    # closed, which is exactly the defense-in-depth SEC-D1 asks for.
-    code = "import socket\nsocket.create_connection(('127.0.0.1', 9), timeout=1)"
-    with pytest.raises(RuntimeError, match="network access is disabled"):
-        await CodeNode().execute(_ctx(code))
-
-
-async def test_items_still_round_trip_under_the_hardened_sandbox() -> None:
-    ctx = NodeTestContext(
-        inputs={"main": [Item.model_validate({"json": {"n": 3}})]},
-        params={
-            "language": "python",
-            "code": "items = [{'json': {'n': item['json']['n'] + 1}} for item in items]",
-        },
-    )
-    outputs = await CodeNode().execute(ctx)
-    assert [item.json_ for item in outputs["main"]] == [{"n": 4}]
 
 
 # --- P14 T7 materialize seams (binary_files / collect / fsize / path safety) --

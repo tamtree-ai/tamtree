@@ -35,25 +35,89 @@
  * sides). What differs from a step's panel is content and only content: a
  * member has no run of its own to chip, and no id other steps reference, so its
  * name is a field in the body rather than an editable title.
+ *
+ * ## CF6: it speaks the agent editor's language, and tells the truth about
+ * inheritance
+ *
+ * The body was a flat stack of eight micro-labels — Based on, Name,
+ * Description, Instructions, Model, Tools, Skills, Persona, Policies — with a
+ * raw checkbox column for two of them. The panel that edits the *lead* on this
+ * same canvas (`AgentConfigDrawer` → `AgentConfigSections`) had long since
+ * become titled cards with an icon, one plain sentence of explanation, and
+ * `PickerDialog` behind an "Add" button. Two editors of two agents on one
+ * canvas, in two dialects.
+ *
+ * This adopts the drawer's dialect verbatim — `Section density="compact"`, the
+ * same headings ("Tools", "Skills", "Voice & rules"), the same explainer copy
+ * where it applies, `AttachmentRow` + `PickerDialog` in place of the checkbox
+ * columns. Nothing here is new drawing; the member panel simply stopped being
+ * the one surface that hand-rolled its own.
+ *
+ * The other half is not cosmetic. A member with a base agent **inherits**
+ * instructions, model, tools, skills and persona from it, field by field, on
+ * key presence (`_resolve_member_agents`) — and the panel used to describe that
+ * runtime in words that were, in two places, simply false: a persona dropdown
+ * reading "No persona" for a member that speaks in its agent's voice, and
+ * "Nothing attached" over a tools list the runtime fills from the agent. Every
+ * section that can inherit now carries a state chip and, where it is the
+ * member's own, a way to hand it back. `member-capabilities.ts` owns the
+ * derivation and states each rule against the harness function it mirrors.
+ *
+ * What this panel deliberately did **not** take from the crew-panel design
+ * (`changes/2026-08-22-crew-flow-ux/04-member-panel.md` has the full table):
+ * a footer Save + dirty count (the editor is live-edit with one Publish), a
+ * per-member colour picker (tile hue is derived from node kind), an inline
+ * editable name in the header (CF3.1 decided that), an in-panel capability
+ * strip and jump rail (`MemberReadthrough` already puts both on the canvas), a
+ * Knowledge card (members have no knowledge field), and client-side skill tiles
+ * (`PickerDialog` is this app's answer to the same problem, and it is
+ * search-first).
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { MessagesSquare, Plus, Trash2, X } from 'lucide-react';
+import {
+  BookOpen,
+  Cpu,
+  FileText,
+  MessagesSquare,
+  Mic2,
+  Plus,
+  ScrollText,
+  Trash2,
+  UserRound,
+  Wrench,
+  X,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 
-import { AttachmentPicker } from '../components/attachments/AttachmentPicker';
 import { AttachmentRow } from '../components/attachments/AttachmentRow';
 import {
   buildAttachmentItems,
   itemLookup,
   pendingItem,
+  policyItem,
+  skillBadge,
+  skillItem,
   toolItem,
+  type AttachmentItem,
 } from '../components/attachments/attachment-items';
+import { catalogPickerAdapter } from '../components/attachments/catalog-picker';
 import { PickerDialog, type PickerOption } from '../components/attachments/PickerDialog';
 import { toolPickerAdapter } from '../components/attachments/tool-picker';
 import { useAttachedTools } from '../components/attachments/useAttachedTools';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
-import { Button, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui';
+import {
+  Badge,
+  Button,
+  IconChip,
+  Label,
+  Section,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../components/ui';
 import { listTools } from '../lib/tools';
 import { cn } from '../lib/utils';
 import { AgentReferenceControl, useAgentName } from './AgentReferenceControl';
@@ -62,28 +126,38 @@ import { focusMemberFacet, MEMBER_FACET_ANCHORS } from './inspector-focus';
 import { FLOAT_INSET_CLASS } from './inspector-layout';
 import type { MemberFacet } from './member-readthrough';
 import {
+  attachPoliciesPatch,
+  attachSkillsPatch,
   attachToolsPatch,
+  clearPersonaPatch,
   hasLegacyTools,
   hasUnreadableSkills,
   legacyToolIdsInCatalog,
   legacyToolsLostOnSwitch,
   memberAgentId,
+  memberFacetOrigin,
   memberPersonaId,
   memberPolicyIds,
   memberSkillIds,
   memberToolIds,
+  noSkillsPatch,
+  noToolsPatch,
+  resetFacetPatch,
   setAgentPatch,
   setPersonaPatch,
   switchToPickerTools,
   toggleSkillPatch,
   togglePolicyPatch,
   toggleToolPatch,
+  type InheritableFacet,
+  type MemberFacetOrigin,
 } from './member-capabilities';
 import type { MemberRecord, SyntheticMemberNode } from './members-projection';
 import { ModelPickerControl } from './ModelPickerControl';
+import { MemberIcon } from './node-icons';
 import { PanelIdentityBand } from './panel-identity';
 import { StepPanelShell } from './StepPanelShell';
-import { KIND_TILE } from './tiles';
+import { MEMBER_TILE, PANEL_TILE_ICON_SIZE } from './tiles';
 
 export interface MemberInspectorProps {
   member: SyntheticMemberNode;
@@ -116,8 +190,15 @@ export interface MemberInspectorProps {
   readOnly?: boolean;
 }
 
-/** Radix Select has no empty-string value, so "none" needs a sentinel. */
-const NO_PERSONA = '__none__';
+/* Radix Select has no empty-string value, so both "nothing" answers need a
+   sentinel — and there are two of them for a member, which is the whole CF6
+   point in one control. `SAME_AS_BASE` leaves the key off and lets the agent
+   supply the voice; `OWN_VOICE` writes the deliberate blank that stops it. */
+const OWN_VOICE = '__none__';
+const SAME_AS_BASE = '__base__';
+
+/** Which picker is open, if any — one at a time, by the list it fills. */
+type OpenPicker = 'tools' | 'skills' | 'policies' | null;
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -146,9 +227,128 @@ function Note({ children }: { children: React.ReactNode }) {
   return <p className="text-sm text-ink-3">{children}</p>;
 }
 
-/** The member's canvas tile, so the panel's band is the colour of the thing
- *  that was clicked — `MemberNode` draws from this same entry. */
-const MEMBER_TILE = KIND_TILE.ai_sub;
+/**
+ * Where this section's value comes from, in two words. The design's chip, in
+ * this system's `Badge` — a state label, caps, square radius, tone never the
+ * only signal (TC-D9): the words carry it and the colour agrees.
+ *
+ * Brand ink for the member's own value is the design's own token logic and
+ * happens to be right here for a second reason: on a crew canvas, brand is the
+ * ink of the thing you edited, and these chips exist to answer "what did I
+ * change in this crew?" at a glance. A member with no base agent gets no chip
+ * at all — a state with one possible value is decoration.
+ */
+function InheritanceBadge({ origin }: { origin: MemberFacetOrigin }) {
+  if (origin === 'standalone') return null;
+  return origin === 'base' ? (
+    <Badge tone="neutral">Same as base</Badge>
+  ) : (
+    <Badge tone="brand">Overridden here</Badge>
+  );
+}
+
+/**
+ * One card of the member's config — the lead's config drawer, at the member's
+ * scale.
+ *
+ * `Section density="compact"` is used exactly as `AgentConfigSections` uses it,
+ * with one departure: the explainer goes *under* the heading rather than into
+ * `description`. Compact density renders `actions ?? description`, so a card
+ * carrying a state chip would have to give up its teaching sentence to show it
+ * — and the sentence is the half of the design's move that survives contact
+ * with this codebase. Both fit when the sentence is a row of its own.
+ */
+function MemberSection({
+  title,
+  icon,
+  hint,
+  anchorId,
+  origin,
+  onReset,
+  children,
+}: {
+  title: string;
+  icon: React.ComponentProps<typeof Section>['icon'];
+  hint: React.ReactNode;
+  anchorId?: string;
+  /** Omit for a card with nothing to inherit (Role — a member's name and
+   *  description are its own however it was made). */
+  origin?: MemberFacetOrigin;
+  onReset?: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Section
+      title={title}
+      icon={icon}
+      anchorId={anchorId}
+      density="compact"
+      actions={origin ? <InheritanceBadge origin={origin} /> : undefined}
+    >
+      <p className="-mt-2 mb-3 text-sm text-ink-3">{hint}</p>
+      <div className="flex flex-col gap-3">{children}</div>
+      {origin === 'own' && onReset && (
+        <Button variant="ghost" size="sm" className="mt-2" onClick={onReset}>
+          Reset to base agent
+        </Button>
+      )}
+    </Section>
+  );
+}
+
+/** The attached-rows body every capability card shares: how many, the add verb,
+ *  then the rows or the one sentence that says what having none means. Lifted
+ *  from `AttachmentSection`'s compact arm rather than imported from it, because
+ *  a member's count line and empty state both have to vary by inheritance —
+ *  three member-only props on a component the agent page also renders is the
+ *  eleven-optional-props mistake `node-label.tsx` names. */
+function Attached({
+  items,
+  summary,
+  addLabel,
+  onAdd,
+  onRemove,
+  icon,
+  empty,
+  children,
+}: {
+  items: AttachmentItem[];
+  summary: React.ReactNode;
+  addLabel: string;
+  onAdd: () => void;
+  onRemove?: (id: string) => void;
+  icon?: (item: AttachmentItem) => React.ReactNode;
+  /** Shown in place of the rows when there are none — never the word "none". */
+  empty: React.ReactNode;
+  /** Extra controls under the list, e.g. the refuse-the-inheritance button. */
+  children?: React.ReactNode;
+}) {
+  return (
+    <>
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm text-ink-3">{summary}</span>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onAdd}
+          icon={<Plus className="h-3.5 w-3.5" />}
+        >
+          {addLabel}
+        </Button>
+      </div>
+      {items.length === 0 ? (
+        <div className="text-sm text-ink-3">{empty}</div>
+      ) : (
+        <div className="flex flex-col">
+          {items.map((item) => (
+            <AttachmentRow key={item.id} item={item} icon={icon?.(item)} onRemove={onRemove} />
+          ))}
+        </div>
+      )}
+      {children}
+    </>
+  );
+}
 
 /** What a crew member *is*, in the header's subtitle slot — the step panel's
  *  `display_name · description`, for an object that has no manifest to read
@@ -172,7 +372,7 @@ export function MemberInspector({
   const [confirming, setConfirming] = useState(false);
   const [switching, setSwitching] = useState(false);
   const { personas, policies, skills } = useAttachmentCatalogs();
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<OpenPicker>(null);
 
   /* Keyed on the nonce alone: clicking the same tile twice must re-focus, and
      the facet is read fresh each time. Catalogs may still be loading, but the
@@ -189,9 +389,17 @@ export function MemberInspector({
   const policyItems = policies.data?.items ?? [];
   const basedOnId = memberAgentId(record);
   const basedOnName = useAgentName(basedOnId);
+  /* The agent's name is what every inherited-state sentence below is about, so
+     it needs a stand-in for the moment before the lookup lands — "the base
+     agent" is true, unlike a blank. */
+  const baseLabel = basedOnName ?? 'the base agent';
 
   const legacyTools = hasLegacyTools(record);
   const unreadableSkills = hasUnreadableSkills(record);
+
+  const origin = (facet: InheritableFacet) => memberFacetOrigin(record, facet);
+  const commit = (patch: Partial<MemberRecord>) => onCommitPatch?.(patch);
+  const reset = (facet: InheritableFacet) => () => commit(resetFacetPatch(facet));
 
   /* The whole workspace tool catalog, fetched ONLY for a legacy member: deciding
      which of its inline dicts survive the switch genuinely needs every valid id.
@@ -214,7 +422,52 @@ export function MemberInspector({
     ? buildAttachmentItems(toolIds, itemLookup(attachedTools.map(toolItem)))
     : toolIds.map(pendingItem);
 
-  const commit = (patch: Partial<MemberRecord>) => onCommitPatch?.(patch);
+  const skillIds = memberSkillIds(record);
+  const skillRows = buildAttachmentItems(skillIds, itemLookup(skillItems.map(skillItem)));
+
+  const mandatoryPolicies = policyItems.filter((policy) => policy.enforcement === 'mandatory');
+  const advisoryPolicies = policyItems.filter((policy) => policy.enforcement !== 'mandatory');
+  /* Advisory only, matching `AgentConfigSections`: a mandatory policy binds
+     every member with no opt-out (P7.2) and is reported by the block below, so
+     a removable row for one would offer a choice that does not exist. */
+  const policyRows = buildAttachmentItems(
+    memberPolicyIds(record).filter((id) => advisoryPolicies.some((policy) => policy.id === id)),
+    itemLookup(advisoryPolicies.map(policyItem)),
+  );
+
+  const toolIcon = (item: AttachmentItem) => (
+    <IconChip icon={Wrench} tone={item.badge?.tone ?? 'neutral'} size={30} />
+  );
+  const skillIcon = (item: AttachmentItem) => (
+    <IconChip icon={BookOpen} tone={item.badge?.tone ?? 'neutral'} size={30} />
+  );
+  const policyIcon = () => <IconChip icon={ScrollText} tone="neutral" size={30} />;
+
+  const skillOptions: PickerOption[] = skillItems.map((skill) => ({
+    id: skill.skill_version_id,
+    name: skill.name,
+    detail: [`v${skill.version}`, skill.description || null].filter(Boolean).join(' · '),
+    badge: skillBadge(skill),
+    // IA4: only a clean scan can be attached; say so rather than hiding the row.
+    disabledReason:
+      skill.scan_status === 'clean'
+        ? undefined
+        : skill.scan_status === 'pending'
+          ? 'Still being checked — try again shortly'
+          : 'Quarantined — cannot be attached',
+  }));
+
+  const policyOptions: PickerOption[] = advisoryPolicies.map((policy) => ({
+    id: policy.id,
+    name: policy.name,
+    detail: 'Optional guidance this member follows',
+  }));
+
+  const toolsOrigin = origin('tools');
+  const skillsOrigin = origin('skills');
+  const personaOrigin = origin('persona');
+  const personaValue =
+    personaOrigin === 'base' ? SAME_AS_BASE : (memberPersonaId(record) ?? OWN_VOICE);
 
   const name = str(record.name) || 'Unnamed member';
 
@@ -232,11 +485,10 @@ export function MemberInspector({
       <StepPanelShell>
         <PanelIdentityBand
           tile={MEMBER_TILE}
-          icon={
-            <span className="text-xl leading-none" aria-hidden>
-              {MEMBER_TILE.glyph}
-            </span>
-          }
+          /* The same drawing the canvas tile carries (CF5), at the band's own
+             icon size — the panel is supposed to be the tile you clicked,
+             enlarged, and a different mark here breaks that. */
+          icon={<MemberIcon size={PANEL_TILE_ICON_SIZE} />}
           /* Plain text, not `StepName`. A member's name is a label, not an id
              another step references, so it is edited where it is *read* — the
              Name field a few rows down — and an editable title here would be a
@@ -272,71 +524,110 @@ export function MemberInspector({
         <div
           inert={readOnly || undefined}
           className={cn(
-            'flex w-full flex-1 flex-col gap-4 overflow-y-auto p-4',
+            'flex w-full flex-1 flex-col gap-5 overflow-y-auto p-4',
             readOnly && 'opacity-60',
           )}
         >
-          <Field label="Based on">
-            <AgentReferenceControl
-              value={basedOnId ?? ''}
-              label="Based on agent"
-              onChange={(next) => commit(setAgentPatch(next ? String(next) : null))}
-            />
-            {basedOnId ? (
-              <Note>
-                Based on <span className="font-medium text-ink-2">{basedOnName ?? 'an agent'}</span> —
-                changes here apply only in this crew.
-              </Note>
-            ) : (
-              <Note>Optional. Reuse a published agent, or configure this member below.</Note>
-            )}
-          </Field>
+          <MemberSection
+            title="Role"
+            icon={UserRound}
+            hint="Who this member is in the crew. The lead addresses it by this name, so a name that says what it does is worth more than a clever one."
+          >
+            <Field label="Based on">
+              <AgentReferenceControl
+                value={basedOnId ?? ''}
+                label="Based on agent"
+                onChange={(next) => commit(setAgentPatch(next ? String(next) : null))}
+              />
+              {basedOnId ? (
+                <Note>
+                  Everything below that says <span className="font-medium text-ink-2">Same as base</span>{' '}
+                  comes from <span className="font-medium text-ink-2">{baseLabel}</span>. What you
+                  change here applies only in this crew.
+                </Note>
+              ) : (
+                <Note>Optional. Reuse a published agent, or configure this member below.</Note>
+              )}
+            </Field>
 
-          <Field label="Name">
-            <input
-              className={CONTROL_CLASS}
-              value={str(record.name)}
-              aria-label="Member name"
-              placeholder="e.g. Researcher"
-              onChange={(event) => onInput({ name: event.target.value })}
-              onBlur={onCommit}
-            />
-          </Field>
+            <Field label="Name">
+              <input
+                className={CONTROL_CLASS}
+                value={str(record.name)}
+                aria-label="Member name"
+                placeholder="e.g. Researcher"
+                onChange={(event) => onInput({ name: event.target.value })}
+                onBlur={onCommit}
+              />
+            </Field>
 
-          <Field label="Description">
-            <input
-              className={CONTROL_CLASS}
-              value={str(record.description)}
-              aria-label="Member description"
-              placeholder="What this member is for"
-              onChange={(event) => onInput({ description: event.target.value })}
-              onBlur={onCommit}
-            />
-          </Field>
+            <Field label="Description">
+              <input
+                className={CONTROL_CLASS}
+                value={str(record.description)}
+                aria-label="Member description"
+                placeholder="What this member is for"
+                onChange={(event) => onInput({ description: event.target.value })}
+                onBlur={onCommit}
+              />
+            </Field>
+          </MemberSection>
 
-          <Field label="Instructions">
+          <MemberSection
+            title="Instructions"
+            icon={FileText}
+            hint="The brief this member reads before every reply. Write it like you'd brief a new hire."
+            origin={origin('instructions')}
+            onReset={reset('instructions')}
+          >
             <textarea
               rows={4}
               className={cn(CONTROL_CLASS, 'leading-relaxed')}
               value={str(record.instructions)}
               aria-label="Member instructions"
-              placeholder="How this member should work"
+              placeholder={
+                origin('instructions') === 'base'
+                  ? `Reading ${baseLabel}'s brief — type to replace it in this crew`
+                  : 'How this member should work'
+              }
               onChange={(event) => onInput({ instructions: event.target.value })}
               onBlur={onCommit}
             />
-          </Field>
+            {origin('instructions') === 'base' && (
+              <Note>
+                Empty here means it follows {baseLabel}'s own brief. Anything you type replaces that
+                brief for this crew — it does not add to it.
+              </Note>
+            )}
+          </MemberSection>
 
-          <Field label="Model" anchor={MEMBER_FACET_ANCHORS.model}>
+          <MemberSection
+            title="Model"
+            icon={Cpu}
+            hint="Which model this member thinks with."
+            anchorId={MEMBER_FACET_ANCHORS.model}
+            origin={origin('model')}
+            onReset={reset('model')}
+          >
             <ModelPickerControl
               profileValue={record.model_profile}
               tierValue={record.model_tier}
               hasTier
               onChange={onChange}
+              placeholder={
+                origin('model') === 'base' ? `Same as ${baseLabel}` : 'Workspace default'
+              }
             />
-          </Field>
+          </MemberSection>
 
-          <div id={MEMBER_FACET_ANCHORS.tools} className="flex scroll-mt-2 flex-col gap-2">
-            <Label>Tools</Label>
+          <MemberSection
+            title="Tools"
+            icon={Wrench}
+            hint="What this member is allowed to do. Add or remove any time."
+            anchorId={MEMBER_FACET_ANCHORS.tools}
+            origin={toolsOrigin}
+            onReset={reset('tools')}
+          >
             {legacyTools ? (
               <>
                 <Note>This member's tools are managed as JSON.</Note>
@@ -369,112 +660,218 @@ export function MemberInspector({
                     Switch to picker-managed tools
                   </Button>
                 )}
+                <div className="flex flex-col">
+                  {toolRows.map((item) => (
+                    <AttachmentRow key={item.id} item={item} icon={toolIcon(item)} />
+                  ))}
+                </div>
               </>
-            ) : null}
-            {!legacyTools && (
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm text-ink-3">
-                  {toolRows.length === 0 ? 'Nothing attached' : `${toolRows.length} attached`}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setPicking(true)}
-                  icon={<Plus className="h-3.5 w-3.5" />}
-                >
-                  Add tool
-                </Button>
-              </div>
-            )}
-            {toolRows.length === 0 ? (
-              <p className="text-sm text-ink-3">
-                No tools yet — this member can only read and write text.
-              </p>
             ) : (
-              <div className="flex flex-col">
-                {toolRows.map((item) => (
-                  <AttachmentRow
-                    key={item.id}
-                    item={item}
-                    onRemove={
-                      legacyTools ? undefined : (id) => commit(toggleToolPatch(record, id))
-                    }
-                  />
-                ))}
+              <Attached
+                items={toolRows}
+                icon={toolIcon}
+                addLabel="Add tool"
+                onAdd={() => setPicking('tools')}
+                onRemove={(id) => commit(toggleToolPatch(record, id))}
+                summary={
+                  toolRows.length > 0
+                    ? `${toolRows.length} attached`
+                    : toolsOrigin === 'base'
+                      ? `From ${baseLabel}`
+                      : 'Nothing attached'
+                }
+                /* The lie CF6 was opened to fix. `_resolve_member_tool_ids`
+                   skips a member whose `tool_ids` is EMPTY, so an empty list
+                   under a base agent does not mean "no tools" — it means the
+                   agent's tools, unchanged. Saying "Nothing attached" there was
+                   wrong about what the run would do. */
+                empty={
+                  toolsOrigin === 'base' ? (
+                    <div className="flex flex-col items-start gap-2">
+                      <p>
+                        Uses {baseLabel}'s tools. Add one here and this member uses only what you
+                        add instead.
+                      </p>
+                      <Button variant="ghost" size="sm" onClick={() => commit(noToolsPatch())}>
+                        Give this member no tools
+                      </Button>
+                    </div>
+                  ) : (
+                    <p>No tools yet — this member can only read and write text.</p>
+                  )
+                }
+              />
+            )}
+          </MemberSection>
+
+          <MemberSection
+            title="Skills"
+            icon={BookOpen}
+            hint="Written know-how it follows. Attaching pins the version shown."
+            anchorId={MEMBER_FACET_ANCHORS.skills}
+            origin={skillsOrigin}
+            onReset={reset('skills')}
+          >
+            {unreadableSkills ? (
+              <>
+                <Note>This member's skills are managed as JSON.</Note>
+                <div className="flex flex-col">
+                  {skillRows.map((item) => (
+                    <AttachmentRow key={item.id} item={item} icon={skillIcon(item)} />
+                  ))}
+                </div>
+              </>
+            ) : (
+              <Attached
+                items={skillRows}
+                icon={skillIcon}
+                addLabel="Add skill"
+                onAdd={() => setPicking('skills')}
+                onRemove={(id) => commit(toggleSkillPatch(record, id))}
+                summary={
+                  skillRows.length > 0
+                    ? `${skillRows.length} attached`
+                    : skillsOrigin === 'base'
+                      ? `From ${baseLabel}`
+                      : 'Nothing attached'
+                }
+                empty={
+                  skillsOrigin === 'base' ? (
+                    <div className="flex flex-col items-start gap-2">
+                      <p>
+                        Uses {baseLabel}'s skills. Add one here and this member follows only what
+                        you add instead.
+                      </p>
+                      <Button variant="ghost" size="sm" onClick={() => commit(noSkillsPatch())}>
+                        Give this member no skills
+                      </Button>
+                    </div>
+                  ) : (
+                    <p>No skills yet — it works from its instructions alone.</p>
+                  )
+                }
+              />
+            )}
+          </MemberSection>
+
+          <MemberSection
+            title="Voice & rules"
+            icon={Mic2}
+            hint="How it sounds, and the rules it must always follow."
+            anchorId={MEMBER_FACET_ANCHORS.guardrails}
+            origin={personaOrigin}
+            onReset={reset('persona')}
+          >
+            <div
+              id={MEMBER_FACET_ANCHORS.persona}
+              className="flex scroll-mt-2 flex-col gap-1.5"
+            >
+              <Label>How it sounds</Label>
+              <Select
+                value={personaValue}
+                onValueChange={(next) => {
+                  if (next === SAME_AS_BASE) return commit(resetFacetPatch('persona'));
+                  if (next === OWN_VOICE) return commit(clearPersonaPatch());
+                  return commit(setPersonaPatch(next));
+                }}
+              >
+                <SelectTrigger aria-label="Member persona">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {/* Offered only where it is true. `persona` is one of
+                      `_AGENT_INHERITED_FIELDS`, so a member that names no
+                      persona speaks in its agent's voice — which is what the
+                      old "No persona" was silently describing. */}
+                  {basedOnId && <SelectItem value={SAME_AS_BASE}>Same as {baseLabel}</SelectItem>}
+                  <SelectItem value={OWN_VOICE}>Its own voice</SelectItem>
+                  {personaItems.map((persona) => (
+                    <SelectItem key={persona.id} value={persona.id}>
+                      {persona.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {mandatoryPolicies.length > 0 && (
+              <div className="rounded-btn border border-line-2 bg-neutral-soft/40 p-3">
+                <p className="mb-1.5 text-xs font-semibold tracking-wide text-ink-3 uppercase">
+                  Always applied
+                </p>
+                <ul className="flex flex-col gap-1">
+                  {mandatoryPolicies.map((policy) => (
+                    <li key={policy.id} className="flex items-center gap-2 text-sm text-ink-2">
+                      <Badge tone="danger">Mandatory</Badge>
+                      <span>{policy.name}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             )}
-            <PickerDialog
-              isOpen={picking}
-              onClose={() => setPicking(false)}
-              adapter={toolPickerAdapter()}
-              attached={toolIds}
-              onCommit={(picked: PickerOption[]) =>
-                commit(attachToolsPatch(record, picked.map((option) => option.id)))
-              }
-              description="Only approved tools can be attached. Search, or browse by where they come from."
-            />
-          </div>
 
-          <div id={MEMBER_FACET_ANCHORS.skills} className="flex scroll-mt-2 flex-col gap-2">
-            <Label>Skills</Label>
-            {unreadableSkills && <Note>This member's skills are managed as JSON.</Note>}
-            <AttachmentPicker
-              choices={skillItems.map((skill) => ({
-                value: skill.skill_version_id,
-                label: `${skill.name} · v${skill.version}`,
-                disabled: unreadableSkills || skill.scan_status !== 'clean',
-                note:
-                  skill.scan_status === 'clean'
-                    ? undefined
-                    : skill.scan_status === 'pending'
-                      ? 'still checking'
-                      : 'quarantined',
-              }))}
-              selected={memberSkillIds(record)}
-              onToggle={(value) => commit(toggleSkillPatch(record, value))}
-              empty="No skills yet."
-            />
-          </div>
-
-          <Field label="Persona" anchor={MEMBER_FACET_ANCHORS.persona}>
-            <Select
-              value={memberPersonaId(record) ?? NO_PERSONA}
-              onValueChange={(next) =>
-                commit(setPersonaPatch(next === NO_PERSONA ? null : next))
-              }
-            >
-              <SelectTrigger aria-label="Member persona">
-                <SelectValue placeholder="No persona" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NO_PERSONA}>No persona</SelectItem>
-                {personaItems.map((persona) => (
-                  <SelectItem key={persona.id} value={persona.id}>
-                    {persona.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-
-          <div id={MEMBER_FACET_ANCHORS.guardrails} className="flex scroll-mt-2 flex-col gap-2">
-            <Label>Policies</Label>
-            <AttachmentPicker
-              choices={policyItems.map((policy) => ({
-                value: policy.id,
-                label: policy.name,
-                note: policy.enforcement === 'mandatory' ? 'always applies' : undefined,
-                // A mandatory policy binds every member with no opt-out (P7.2), so
-                // offering a checkbox for it would be a lie.
-                disabled: policy.enforcement === 'mandatory',
-              }))}
-              selected={memberPolicyIds(record)}
-              onToggle={(value) => commit(togglePolicyPatch(record, value))}
-              empty="No policies yet."
-            />
-            <Note>This member also follows the crew's policies.</Note>
-          </div>
+            <div className="flex flex-col gap-2">
+              <Label>Optional policies</Label>
+              <Attached
+                items={policyRows}
+                icon={policyIcon}
+                addLabel="Add policy"
+                onAdd={() => setPicking('policies')}
+                onRemove={(id) => commit(togglePolicyPatch(record, id))}
+                summary={
+                  policyRows.length > 0 ? `${policyRows.length} attached` : 'Nothing attached'
+                }
+                empty={<p>No optional policies attached.</p>}
+              />
+              {/* Policies are the one facet that never overrides — see
+                  `POLICIES_ARE_ADDITIVE`. `_merge_policies` concatenates the
+                  crew's, the base agent's, the member's own and every mandatory
+                  one, so this list is an addition to what already binds it and
+                  must never be read as the whole set. */}
+              <Note>
+                Policies add up: the crew's rules, {basedOnId ? `${baseLabel}'s, ` : ''}and anything
+                you attach here all apply to this member.
+              </Note>
+            </div>
+          </MemberSection>
         </div>
+
+        <PickerDialog
+          isOpen={picking === 'tools'}
+          onClose={() => setPicking(null)}
+          adapter={toolPickerAdapter()}
+          attached={toolIds}
+          onCommit={(picked: PickerOption[]) =>
+            commit(attachToolsPatch(record, picked.map((option) => option.id)))
+          }
+          description="Only approved tools can be attached. Search, or browse by where they come from."
+        />
+        <PickerDialog
+          isOpen={picking === 'skills'}
+          onClose={() => setPicking(null)}
+          adapter={catalogPickerAdapter({ noun: 'skill', keyPrefix: 'skills', options: skillOptions })}
+          attached={skillIds}
+          onCommit={(picked: PickerOption[]) =>
+            commit(attachSkillsPatch(record, picked.map((option) => option.id)))
+          }
+          description="Attaching pins the version shown — a later edit won’t change this member until you re-attach."
+        />
+        <PickerDialog
+          isOpen={picking === 'policies'}
+          onClose={() => setPicking(null)}
+          adapter={catalogPickerAdapter({
+            noun: 'policy',
+            plural: 'policies',
+            keyPrefix: 'policies',
+            options: policyOptions,
+          })}
+          attached={memberPolicyIds(record)}
+          onCommit={(picked: PickerOption[]) =>
+            commit(attachPoliciesPatch(record, picked.map((option) => option.id)))
+          }
+          title="Add policies"
+          description="Optional guidance this member follows — mandatory policies always apply and aren’t listed here."
+        />
 
         {/* C5's rhythm, for a member: the verb pinned at the foot where a primary
             action belongs, so it is reachable without scrolling past however many
@@ -484,7 +881,13 @@ export function MemberInspector({
 
             The remove confirm takes the whole strip rather than opening a dialog:
             it is a question about the thing the panel is already showing, and the
-            answer is two buttons. */}
+            answer is two buttons.
+
+            CF6 kept this footer as it is. The design proposed **Save changes**
+            with a dirty count beside it, which is right for the agent editor it
+            was borrowed from and wrong here: the flow editor is live-edit with
+            undo history and one Publish, so a per-panel save would be a second,
+            competing save model on the same screen. */}
         <footer className="flex shrink-0 flex-col gap-2 border-t border-line bg-surface px-3 py-2.5">
           {confirming ? (
             <>

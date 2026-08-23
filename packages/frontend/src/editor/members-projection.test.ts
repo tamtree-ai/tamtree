@@ -261,6 +261,29 @@ describe('applyMemberEdit', () => {
     expect(Object.keys(edited)).toEqual(['name', 'description', 'instructions']);
   });
 
+  /* CF6: `undefined` unsets. The runtime decides a member's inheritance on key
+     PRESENCE, so "put this field back under the base agent's control" is a
+     deletion — writing `undefined` in place would leave the key there for
+     `'instructions' in member` to find, and `JSON.stringify` would drop it
+     later anyway, so the in-memory record and the saved one would disagree. */
+  it('removes a key whose patch value is undefined, and only that key', () => {
+    const agent = agentNode([{ name: 'x', instructions: 'mine', model_profile: 'gpt' }]);
+    const next = applyMemberEdit(agent, memberNodeId('agent_1', 0), {
+      instructions: undefined,
+      description: 'kept',
+    });
+    const edited = (next.params.members as MemberRecord[])[0];
+    expect(edited).toEqual({ name: 'x', model_profile: 'gpt', description: 'kept' });
+    expect('instructions' in edited).toBe(false);
+  });
+
+  it('unsetting a key the member never had is a no-op, not an undefined value', () => {
+    const agent = agentNode([{ name: 'x' }]);
+    const next = applyMemberEdit(agent, memberNodeId('agent_1', 0), { skills: undefined });
+    const edited = (next.params.members as MemberRecord[])[0];
+    expect(Object.keys(edited)).toEqual(['name']);
+  });
+
   it('does not mutate the input agent node', () => {
     const members = [{ name: 'a' }, { name: 'b' }];
     const agent = agentNode(members);

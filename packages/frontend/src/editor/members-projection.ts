@@ -224,6 +224,30 @@ function asEditableBase(entry: MemberRecord): MemberRecord {
  * new key appends (standard object-spread order — the same rule the raw-JSON
  * editor would follow by hand). Every OTHER member keeps its reference, so only
  * this entry's JSON changes. Throws on an out-of-range or foreign id.
+ *
+ * ## CF6: a patch value of `undefined` DELETES the key
+ *
+ * Overlaying was the only thing this could do, and that made one edit
+ * inexpressible: putting a field back under the base agent's control. The
+ * runtime decides inheritance on **key presence** (`model_fields_set`, see
+ * `_resolve_member_agents`), so a member that has ever been given its own
+ * instructions could never go back to reading the agent's — the closest the
+ * panel could get was writing `''`, which the runtime reads as "the author
+ * deliberately blanked this" and is the opposite of what was asked for. The
+ * same trap is why `addMember` may not seed `instructions: ''`; the warning on
+ * that function is the same fact from the other side.
+ *
+ * So `undefined` means *unset*, not "write undefined": the key is removed and
+ * the field inherits again. It is spelled this way rather than as a second
+ * `unset: string[]` argument because a patch is already the vocabulary every
+ * caller speaks, and one call must be able to both set and unset (picking a
+ * persona sets `persona_id` and unsets the inherited-blocking `persona` in the
+ * same commit, which is one undo step).
+ *
+ * `JSON.stringify` would have dropped an `undefined` value anyway; deleting it
+ * here means the *in-memory* record agrees with what will be serialized, so
+ * `'instructions' in member` — which is what every inheritance read asks — is
+ * true only when the key really is there.
  */
 export function applyMemberEdit(
   agentNode: NodeInstance,
@@ -236,7 +260,11 @@ export function applyMemberEdit(
     throw new Error(`member index ${index} out of range (${members.length} members)`);
   }
   const next = members.slice();
-  next[index] = { ...asEditableBase(members[index]), ...patch };
+  const edited: MemberRecord = { ...asEditableBase(members[index]), ...patch };
+  for (const key of Object.keys(patch)) {
+    if (patch[key] === undefined) delete edited[key];
+  }
+  next[index] = edited;
   return withMembers(agentNode, next);
 }
 

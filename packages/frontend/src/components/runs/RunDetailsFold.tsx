@@ -23,6 +23,8 @@
  */
 
 import {
+  Check,
+  ChevronRight,
   Clock,
   DollarSign,
   ExternalLink,
@@ -34,7 +36,6 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 
-import { Disclosure } from '../ui';
 import { cn } from '../../lib/utils';
 import { formatTimestamp, formatTokens, formatUsd } from '../../lib/format';
 import { runDurationLabel } from './runtree/run-detail';
@@ -78,17 +79,42 @@ export function RunDetailsFold({
   className,
 }: RunDetailsFoldProps) {
   return (
-    <Disclosure
-      className={className}
-      icon={Link2}
-      title="Run details"
-      description="Cost, checks, version, timing"
+    /* The design's `.more`, drawn here rather than through the shared
+       `Disclosure` — this is the one fold in the product whose header the
+       design specifies, and `Disclosure` has eight other callers whose header
+       is the shared one. Still native `<details>`/`<summary>`, so keyboard
+       operation, the state for assistive tech and find-in-page stay free and
+       correct; only the summary's shape is the design's:
+       chevron at the **left**, the caption right-aligned **in the same row**,
+       and no icon chip in front of the words. The chip plus a title plus a
+       stacked caption drew a 76px header where the design draws 47. */
+    <details
+      open
       /* Open by default, as the prototype has it: this is the run's own record
          and every field in it was on the page before the fold existed. A
          disclosure that starts closed *removes* information in the change that
          was supposed to reorganise it. */
-      defaultOpen
+      className={cn('group rounded border border-line-2 bg-surface', className)}
     >
+      <summary
+        className={cn(
+          'flex cursor-pointer list-none items-center gap-[9px] px-[18px] py-[13px] text-base font-[650] text-ink hover:bg-hover',
+          // The design's `.more[open]>summary{border-bottom:1px solid var(--line)}`
+          // — a hairline only once there is something under it to divide from.
+          'border-b border-transparent group-open:border-line',
+          // Safari still paints the default triangle without this.
+          '[&::-webkit-details-marker]:hidden',
+        )}
+      >
+        <ChevronRight
+          aria-hidden
+          className="size-4 shrink-0 text-ink-3 transition-transform group-open:rotate-90"
+        />
+        Run details
+        <span className="ml-auto text-sm font-normal text-ink-3">
+          cost, checks, version, timing
+        </span>
+      </summary>
       {/* A container query, not a breakpoint: the shell rail and the page
           padding take ~300px of the window, so the same viewport gives a
           different number of columns depending on chrome the grid cannot see.
@@ -122,7 +148,18 @@ export function RunDetailsFold({
             k="Result"
             v={
               run.trust_status === 'clean' || !trustStatusLabel(run.trust_status) ? (
-                <span className="text-ink-2">{trustStatusLabel(run.trust_status) || 'Clean'}</span>
+                /* The design draws this as a badge — `✓ ALL PASSED` — not as a
+                   word. `TrustStatusBadge` renders nothing for `clean` and that
+                   is right where it lives (a badge on every row of the runs
+                   list would spend attention on the runs that need none); this
+                   is the one cell in the product that is *headed* "Safety
+                   checks → Result", where the answer having a shape is the
+                   whole point. Same `.badge.good` treatment as
+                   `RunStatusBadge`: soft fill, outlined in its own colour. */
+                <span className="inline-flex h-[22px] items-center gap-[5px] rounded-full border border-current bg-good-soft px-2 text-xs font-bold tracking-[0.04em] text-good-ink uppercase">
+                  <Check aria-hidden strokeWidth={2.5} className="size-3.5" />
+                  {trustStatusLabel(run.trust_status) || 'All passed'}
+                </span>
               ) : (
                 <TrustStatusBadge status={run.trust_status} />
               )
@@ -134,9 +171,17 @@ export function RunDetailsFold({
 
         <Widget icon={GitBranch} label="Which version ran" note="at run time">
           <Row k="Version" v={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`} />
+          {/* Both notes name the same risk from opposite sides: what you are
+              reading is the workflow that ran, and the one you would edit is
+              somewhere else. The draft note used to double as an apology for
+              the missing run map — the page could not fetch what a test run
+              executed, so it drew no map and said so here, two screens below
+              the section that had quietly changed shape. The map draws for a
+              draft run now (`GET /api/runs/{id}/definition`), so this is back
+              to being one fact about one run. */}
           <Note>
             {run.flow_version === 0
-              ? 'A test run of the draft as it stood at the time. The draft has probably moved on.'
+              ? 'A test run of the draft. Everything here is the draft as it stood at the time — the draft itself has probably moved on.'
               : 'A published version. The draft may have changed since this ran.'}
           </Note>
           {/* `?history=` is the same kind of link as `?node=`: a URL that opens
@@ -180,7 +225,7 @@ export function RunDetailsFold({
           )}
         </Widget>
       </div>
-    </Disclosure>
+    </details>
   );
 }
 
@@ -257,10 +302,15 @@ function Widget({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-1 bg-surface p-4">
-      <div className="mb-1 flex items-center gap-1.5">
+    /* `.rw{padding:15px 18px}` and `.rw-h{gap:7px;margin-bottom:9px}`. */
+    <div className="flex flex-col gap-1 bg-surface px-[18px] py-[15px]">
+      <div className="mb-[9px] flex items-center gap-[7px]">
         <Icon className="size-4 shrink-0 text-ink-3" aria-hidden />
-        <span className="text-xs font-semibold tracking-wide text-ink-2 uppercase">{label}</span>
+        {/* `.rw-h .lab` — 11px at **700** on `.06em`, in `--ink-3`. It had been
+            600 on Tailwind's `tracking-wide` (.025em) in `--ink-2`: a heading
+            one ink step too dark for the values it labels, which is what made
+            each cell read as two competing lines. */}
+        <span className="text-xs font-bold tracking-[0.06em] text-ink-3 uppercase">{label}</span>
         {note && <span className="ml-auto text-xs text-ink-3">{note}</span>}
       </div>
       {children}
@@ -270,7 +320,8 @@ function Widget({
 
 function Row({ k, v, mono }: { k: string; v: React.ReactNode; mono?: boolean }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 text-sm">
+    /* `.rs{padding:3px 0}` — the design's rows breathe; they had been flush. */
+    <div className="flex items-baseline justify-between gap-3 py-[3px] text-sm">
       <span className={cn('truncate text-ink-3', mono && 'font-mono text-xs')}>{k}</span>
       <span className="shrink-0 font-semibold text-ink tabular-nums">{v}</span>
     </div>

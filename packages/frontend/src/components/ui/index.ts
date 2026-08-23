@@ -86,6 +86,8 @@ export { Row, RowAddButton, RowList } from './row-list';
 export type { RowAddButtonProps, RowProps } from './row-list';
 export { Section } from './section';
 export type { SectionProps } from './section';
+export { SegmentedTabs } from './segmented-tabs';
+export type { SegmentedTabOption, SegmentedTabsProps } from './segmented-tabs';
 export { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from './select';
 export { Skeleton } from './skeleton';
 export { SlidePanel } from './slide-panel';

@@ -56,7 +56,7 @@ function mount(tree: RunTreeController = controller()) {
   return {
     ...render(
       <QueryClientProvider client={client}>
-        <RunWorkspace runId="run-1" tree={tree} />
+        <RunWorkspace runId="run-1" tree={tree} expanded={false} />
       </QueryClientProvider>,
     ),
     tree,

@@ -198,6 +198,24 @@ describe('RunTree', () => {
       expect(within(enrich as HTMLElement).getByText('Done')).toBeTruthy();
     });
 
+    /* The page's tree and the drawer's are one component with two measures,
+       and the subtitled one is the page's: the design's `.srow` is a 22px mark
+       beside a 14px name over an 11px line, divided from the row below. It had
+       been drawing the drawer's 11px name in a column with 38% of a page to
+       spend, which is what "the steps view is different" was reporting. */
+    it('gives the subtitled row the page\'s measure, and leaves the docked one alone', () => {
+      const { unmount } = mount({ rows: visibleRows(NAMED, { overrides: {} }) });
+      const docked = screen.getByText('Fetch orders');
+      expect(docked.className).not.toContain('text-base');
+      expect(docked.closest('[role="treeitem"]')?.className).not.toContain('border-b');
+      unmount();
+
+      mount({ rows: visibleRows(NAMED, { overrides: {} }), subtitles: true });
+      const named = screen.getByText('Fetch orders');
+      expect(named.className).toContain('text-base');
+      expect(named.closest('[role="treeitem"]')?.className).toContain('border-b');
+    });
+
     it('gives a row that never ran the reason, not its own status twice', () => {
       // `node.description || status` was written before B8 had anywhere to draw
       // a never-ran row. On `/runs/:id` it now does, and such a row has no

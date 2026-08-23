@@ -164,12 +164,21 @@ export function rowItemLabel(node: RunNode): string | null {
   return itemCount(node.itemsOut);
 }
 
-/** Every row under the root that is a step someone ran — groups and passes are
- *  scaffolding, and counting them would inflate "6 steps" into "11". */
+/**
+ * Every row under the root that is a **step of the workflow** — groups and
+ * passes are scaffolding, and counting them would inflate "6 steps" into "11".
+ *
+ * `never-ran` counts. It is a step the run went around, and it is still one of
+ * the steps the workflow has: excluding it made the tree's root say *4 steps*
+ * over a list of five rows, under a section heading and a hero progress track
+ * that both said five. That exclusion was never a decision — B8 added the kind
+ * after this was written, and a row with no `run_steps` behind it simply fell
+ * out of a test for the two kinds that have one.
+ */
 function countSteps(node: RunNode): number {
   const children = node.children ?? [];
-  const self = node.kind === 'step' || node.kind === 'subrun' ? 1 : 0;
-  return self + children.reduce((total, child) => total + countSteps(child), 0);
+  const counts = node.kind === 'step' || node.kind === 'subrun' || node.kind === 'never-ran';
+  return (counts ? 1 : 0) + children.reduce((total, child) => total + countSteps(child), 0);
 }
 
 /** `2 → 5`, with `—` for either half that was never measured. The arrow is the

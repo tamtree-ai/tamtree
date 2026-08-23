@@ -21,6 +21,7 @@ import { Button, Input } from '../ui';
 import { ApiError } from '../../lib/api';
 import { postRunDecision } from '../../lib/flows';
 import type { PendingApproval } from '../../lib/run-approval';
+import { humaniseNodeId } from './runtree/run-tree';
 import { cn } from '../../lib/utils';
 
 export function ApprovalBanner({
@@ -29,6 +30,7 @@ export function ApprovalBanner({
   onAnswered,
   onFocusStep,
   dense,
+  stepName,
   className,
 }: {
   runId: string;
@@ -38,6 +40,14 @@ export function ApprovalBanner({
   onFocusStep?: () => void;
   /** The run drawer's scale. */
   dense?: boolean;
+  /**
+   * What the gate is *called* — `Approve refund`, not `approve_refund`. The
+   * design's identity line reads `Approve refund · 3 items waiting`; only a
+   * caller holding the run tree can name the step, so this falls back to
+   * humanising the node id. Same prop, same fallback, same reason as
+   * `RunFailureBanner.stepName`.
+   */
+  stepName?: string;
   className?: string;
 }) {
   const [note, setNote] = useState('');
@@ -50,30 +60,34 @@ export function ApprovalBanner({
 
   return (
     <div
+      /* `.banner.approval` — `--warn-ink` at 30%, `padding:16px 18px`. */
       className={cn(
-        'rounded border border-warn-ink/25 bg-warn-soft',
-        dense ? 'p-3' : 'p-4.5',
+        'rounded border border-warn-ink/30 bg-warn-soft',
+        dense ? 'p-3' : 'px-[18px] py-4',
         className,
       )}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className={cn('font-[650] text-warn-ink', dense ? 'text-sm' : 'text-base')}>
+      <div className={cn('flex flex-wrap items-start', dense ? 'gap-2' : 'gap-3')}>
+        <div className="min-w-0 flex-[1_1_380px]">
+          <h2 className={cn('font-[650] text-warn-ink', dense ? 'text-base' : 'text-lg')}>
             {pending.title}
           </h2>
-          <p className={cn('mt-1 text-ink-2', dense ? 'text-xs' : 'text-sm')}>
+          <p className={cn('mt-1 text-ink-2', dense ? 'text-sm' : 'text-base')}>
             {pending.message || 'This run is waiting for you before it goes any further.'}
-            {pending.itemsCount !== null && (
-              /* A gate holding one item and a gate holding four hundred are
-                 different decisions, and the payload has always said which. */
-              <span className="text-ink-3">
-                {pending.message ? ' ' : ''}
-                {pending.itemsCount} item{pending.itemsCount === 1 ? '' : 's'} waiting.
-              </span>
-            )}
           </p>
-          <p className="mt-1 flex items-center gap-2 font-mono text-xs text-ink-3">
-            {pending.nodeId}
+          {/* `.ident` — the step by the name it has in the workflow, and what
+              it is holding. It printed the raw `node_id` and pushed the count
+              into the paragraph above: the one line whose job is to say *where*
+              and *how much* was saying neither in the design's words. */}
+          <p className={cn('mt-1.5 flex flex-wrap items-center gap-2 font-mono text-ink-3', dense ? 'text-xs' : 'text-sm')}>
+            <span>
+              {stepName || humaniseNodeId(pending.nodeId)}
+              {/* A gate holding one item and a gate holding four hundred are
+                  different decisions, and the payload has always said which. */}
+              {pending.itemsCount !== null && (
+                <> · {pending.itemsCount} item{pending.itemsCount === 1 ? '' : 's'} waiting</>
+              )}
+            </span>
             {onFocusStep && (
               <button
                 type="button"
@@ -85,17 +99,26 @@ export function ApprovalBanner({
             )}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        {/* `.acts` — the design's two answers, and they are answers rather than
+            verbs: a reader deciding on a refund is being asked a question, and
+            "Reject" beside "Approve" reads as a pair of controls. Both are real
+            bordered buttons at the design's `.btn` height; the reject was a
+            `ghost`, which is the shape the product uses for *dismiss*. */}
+        <div className={cn('flex shrink-0 items-center', dense ? 'ml-auto gap-1.5' : 'ml-auto gap-2')}>
           <Button
-            variant="ghost"
-            size="sm"
+            variant="secondary"
+            size={dense ? 'sm' : 'md'}
             disabled={decide.isPending}
             onClick={() => decide.mutate('reject')}
           >
-            Reject
+            No, reject
           </Button>
-          <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate('approve')}>
-            {decide.isPending ? 'Sending…' : 'Approve'}
+          <Button
+            size={dense ? 'sm' : 'md'}
+            disabled={decide.isPending}
+            onClick={() => decide.mutate('approve')}
+          >
+            {decide.isPending ? 'Sending…' : 'Yes, approve'}
           </Button>
         </div>
       </div>
@@ -108,7 +131,7 @@ export function ApprovalBanner({
         onChange={(event) => setNote(event.target.value)}
       />
       {decide.isError && (
-        <p className={cn('mt-2 text-danger-ink', dense ? 'text-xs' : 'text-sm')}>
+        <p className={cn('mt-2 text-danger-ink', dense ? 'text-sm' : 'text-base')}>
           {raced
             ? 'Someone already answered this — refreshing.'
             : decide.error instanceof Error

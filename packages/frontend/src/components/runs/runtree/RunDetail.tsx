@@ -55,7 +55,8 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Copy, Download, GitBranch } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { Button, Tooltip } from '../../ui';
+import { Button, SegmentedTabs, Tooltip } from '../../ui';
+import type { SegmentedTabOption } from '../../ui';
 import { downloadJson, fileSlug } from '../../../lib/download';
 import { getNodeOutput, type RunEventOut } from '../../../lib/flows';
 import { parseStepFailure } from '../../../lib/run-errors';
@@ -87,6 +88,14 @@ import {
 } from './run-detail';
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../../lib/flows';
 import { nodeName, parsePath, siblingsOf, type RunNode, type Siblings } from './run-tree';
+
+/** *Readable* or *JSON*, as the tray draws them. At module scope because the
+ *  pair never changes and a fresh array per render is a fresh prop for a
+ *  control that is on screen the whole time a step is open. */
+const ITEM_SHAPE_OPTIONS: SegmentedTabOption<ItemShape>[] = [
+  { value: 'items', label: ITEM_SHAPE_LABEL.items },
+  { value: 'json', label: ITEM_SHAPE_LABEL.json },
+];
 
 export interface RunDetailProps {
   runId: string | null;
@@ -339,17 +348,13 @@ export function RunDetail({
             there say which data to look at and what to keep. Two button groups
             touching would read as one six-button bar. */}
         {showsItems && (
-          <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Item view">
-            {(['items', 'json'] as ItemShape[]).map((candidate) => (
-              <PaneTab
-                key={candidate}
-                active={shape === candidate}
-                onClick={() => setShape(candidate)}
-              >
-                {ITEM_SHAPE_LABEL[candidate]}
-              </PaneTab>
-            ))}
-          </div>
+          <SegmentedTabs
+            aria-label="Item view"
+            size="sm"
+            value={shape}
+            onChange={setShape}
+            options={ITEM_SHAPE_OPTIONS}
+          />
         )}
         {/* Wraps for the same reason the row does, and it has to be said twice:
             a `flex-wrap` row still treats each child as one unbreakable unit, so
@@ -370,17 +375,16 @@ export function RunDetail({
             />
           )}
           {!isRoot && !neverRan && (
-          <div className="flex shrink-0 items-center gap-1" role="group" aria-label="View">
-            {views.map((candidate) => (
-              <PaneTab
-                key={candidate}
-                active={view === candidate}
-                onClick={() => onViewChange(candidate)}
-              >
-                {DETAIL_VIEW_LABEL[candidate]}
-              </PaneTab>
-            ))}
-          </div>
+            <SegmentedTabs
+              aria-label="View"
+              size="sm"
+              value={view}
+              onChange={onViewChange}
+              options={views.map((candidate) => ({
+                value: candidate,
+                label: DETAIL_VIEW_LABEL[candidate],
+              }))}
+            />
           )}
         </div>
       </div>
@@ -1087,35 +1091,6 @@ function Items({
   /* The 50-item cap is `ItemRecords`', and the footer now has somewhere to
      point: the JSON above is every item the run wrote, uncapped. */
   return <ItemRecords items={items} label={label} footerHint="the JSON view has them all" />;
-}
-
-/** A button in one of the header's groups. Both groups are the same control in
- *  two vocabularies, so they are the same button — a second copy of these
- *  classes is how the two end up a padding value apart. */
-function PaneTab({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        'rounded-btn px-2 py-0.5 text-xs font-bold',
-        active
-          ? 'border border-line-2 bg-surface text-ink'
-          : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
-      )}
-    >
-      {children}
-    </button>
-  );
 }
 
 /** P3.4's pin, carried over from the strip this pane replaced. Pinned data is

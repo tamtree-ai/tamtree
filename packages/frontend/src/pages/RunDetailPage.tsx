@@ -14,7 +14,21 @@
 
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CircleStop, Download, Gauge, GitBranch, Pause } from 'lucide-react';
+import {
+  AlertTriangle,
+  Bot,
+  CircleStop,
+  Copy,
+  Download,
+  Gauge,
+  GitBranch,
+  ListTree,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  Pause,
+  Workflow,
+} from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { AgentTracePanel } from '../components/runs/AgentTracePanel';
@@ -24,10 +38,17 @@ import { runAnnouncement } from '../components/runs/run-announcement';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
+/* V4 (§4.5, §4.6) — the hero the phase table dropped. The words and the tiles
+   are arithmetic over the run, in a module of their own, because four states of
+   a sentence are cheap to unit-test and expensive to eyeball. */
+import { runHeroTiles, runLede, runProgress, type RunHeroInput } from '../components/runs/run-hero';
+import { RunProgressTrack } from '../components/runs/RunProgressTrack';
+import { RunSwitcher } from '../components/runs/RunSwitcher';
 import { TrustStatusBadge } from '../trust/TrustStatusBadge';
 import { RunTimeline } from '../components/runs/RunTimeline';
 import { RunMap, useMapFits } from '../components/runs/runmap/RunMap';
-import { loopPasses } from '../components/runs/runmap/run-map';
+import { loopPasses, stepDurations } from '../components/runs/runmap/run-map';
+import { RunMapFoot, RunMapLegend } from '../components/runs/runmap/RunMapLegend';
 import {
   Button,
   ConfirmDialog,
@@ -35,23 +56,29 @@ import {
   DETAIL_PAGE_WRAPPER,
   Field,
   Label,
-  LogBlock,
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
   MetaBar,
   Modal,
   Skeleton,
   PageHeader,
   Section,
+  SegmentedTabs,
   StatStrip,
   StatTile,
   Textarea,
+  Tooltip,
   buttonClass,
   fieldClass,
 } from '../components/ui';
+import type { SegmentedTabOption } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import { useRunTree } from '../editor/rundrawer/useRunTree';
 import { isRunInFlight } from '../editor/use-editor-run';
-import { humaniseNodeId, parsePath } from '../components/runs/runtree/run-tree';
-import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
+import { humaniseNodeId, nodeName, parsePath } from '../components/runs/runtree/run-tree';
+import { rowItemLabel, type RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
 import type { Connection, FlowDefinition, NodeManifest } from '../editor/types';
 import { edgeId } from '../editor/convert';
@@ -64,22 +91,14 @@ import { downloadJson } from '../lib/download';
 import { pendingApproval } from '../lib/run-approval';
 import {
   cancelRun,
-  getFlow,
-  getFlowVersion,
+  getRunDefinition,
   getRun,
   getRunEvents,
   getRunOutput,
   getRunSteps,
-  type RunOutput,
   type StepOut,
 } from '../lib/flows';
-import {
-  formatDuration,
-  formatTimestamp,
-  formatTokens,
-  formatUsd,
-  runDurationMs,
-} from '../lib/format';
+import { formatDuration, formatTimestamp, runDurationMs } from '../lib/format';
 import { createProposal, type CreateProposalBody } from '../lib/proposals';
 import { parseRunFailure } from '../lib/run-errors';
 /* B3: `runUsage` and its `TERMINAL_RUN` moved to `components/runs/`, so the
@@ -96,8 +115,36 @@ const EMPTY_CONNECTIONS: Connection[] = [];
 const noopSelect = () => {};
 const POLL_MS = 1000;
 
+/* The design's own frame, as a page-local override of the shared constants
+ * (`08-visual-parity-audit.md` A1/A4/A5). `tamtreerundetail.html` draws
+ * `.frame{padding:28px 32px 96px}` inside a `.wrapper{max-width:1320px}` whose
+ * `.stack` is `gap:20px` — three measurements the shared constants round to
+ * 32/1280/24. Overridden here rather than in `detail-layout.ts` because every
+ * other detail page is built to those roundings and moving them moves all of
+ * them; `cn`'s `twMerge` is what makes an override of a shared constant win
+ * rather than merely follow it in the class list.
+ *
+ * The 96px bottom is not decoration: without it the last section butts against
+ * the viewport edge and the page has no run-out to scroll into.
+ */
+const RUN_PAGE_FRAME = cn(DETAIL_PAGE_FRAME, 'pt-7 pb-24');
+
+/* …and the 20px rhythm. **No `<Section>` on this page may carry `mt-6`.** The
+ * wrapper is a flex column, so a margin on a child *adds* to the container's
+ * gap: with both, the measured rhythm was 24/48/24/48px — two different section
+ * spacings on one page, and neither of them the design's flat 20. */
+const RUN_PAGE_WRAPPER = cn(DETAIL_PAGE_WRAPPER, 'max-w-[1320px] gap-5');
+
 /** Stream frames that mean the step rows have changed underneath us. */
 const STEP_EVENTS = new Set(['step_start', 'step_complete', 'run_complete', 'run_failed']);
+
+/** §4.2's two answers to one question, as the segmented tray draws them. At
+ *  module scope so the array is not a new object on every render — `map` and
+ *  `timing` are as fixed as the two components behind them. */
+const MAP_VIEW_OPTIONS: SegmentedTabOption<'map' | 'timing'>[] = [
+  { value: 'map', label: 'Map' },
+  { value: 'timing', label: 'Timing' },
+];
 
 /** Where a "suggest a fix" on this step should land (P7.7 trace-to-fix):
  *  a crew delegation step targets that member's instructions, any other crew
@@ -338,54 +385,6 @@ function StepActions({ runId, step }: { runId: string; step: StepOut }) {
   );
 }
 
-/**
- * The run's own output — what "Finished, no output" used to mean before
- * `runs.output_ref` was assembled: a succeeded run whose result is not
- * obvious from the step list (the last step's output, or an explicit
- * respond-to-webhook step) now has a place to show it, once instead of
- * per-step. Silent for a run with nothing to point at — not every flow
- * shape produces one, and that is a legitimate state, not a bug.
- *
- * The fetch moved out to the page in V9: §5 makes **Download the output** the
- * hero's primary for a finished run, and a hero that downloads what a section
- * further down the page fetched separately is two requests for one answer —
- * with a window where the button is enabled and the bytes are not there yet.
- */
-function RunOutputSection({ output }: { output: RunOutput | null }) {
-  const ports = output ? Object.entries(output.ports) : [];
-  if (ports.length === 0) return null;
-
-  return (
-    <Section
-      className="mt-6"
-      title="Output"
-      description="What this run produced."
-    >
-      <div className="p-5">
-        {ports.map(([port, portItems]) => (
-          <div key={port} className={port === 'main' && ports.length === 1 ? '' : 'mt-2'}>
-            {!(port === 'main' && ports.length === 1) && (
-              <p className="text-sm font-semibold text-ink-2">
-                {port} → {portItems.length} item{portItems.length === 1 ? '' : 's'}
-              </p>
-            )}
-            {/* C6: `LogBlock`, which the step inspector in this same file was
-                already using for the same payload. One file rendering one shape
-                two ways is how the two drift. */}
-            <LogBlock className="mt-1">
-              {JSON.stringify(
-                portItems.map((item) => item.json),
-                null,
-                2,
-              )}
-            </LogBlock>
-          </div>
-        ))}
-      </div>
-    </Section>
-  );
-}
-
 export function RunDetailPage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
@@ -428,6 +427,10 @@ export function RunDetailPage() {
   // fire-and-forget: cancelling is a request, so the badge only flips once
   // the run's own status says so.
   const [confirmingStop, setConfirmingStop] = useState(false);
+  /* §4.9: the workspace panel's height, lifted out of `RunWorkspace` when its
+     heading moved into a `Section` — the button that changes it now sits on
+     that section's actions row. */
+  const [workspaceExpanded, setWorkspaceExpanded] = useState(false);
   /* §4.2's Map / Timing. Map is the default: "where in my workflow" is the
      question a reader who did not write the workflow arrives with, and the
      timeline answers a follow-up. */
@@ -488,9 +491,13 @@ export function RunDetailPage() {
     enabled: !terminal && !streamFailed,
   });
 
-  /* The run's assembled output — read once, by the page, for the two things
-     that need it: the section that prints it and §5's hero primary that saves
-     it. `succeeded` only, because that is when `runs.output_ref` is written. */
+  /* The run's assembled output, for §5's hero primary that saves it — the one
+     thing left that needs it. The page-level **Output** section that printed it
+     inline is gone: the prototype has no such section, because a run's output
+     is its last step's output and the tree already draws every step's. Keeping
+     both meant the same JSON twice on one page, once above the map and once in
+     the workspace below it. `succeeded` only, because that is when
+     `runs.output_ref` is written. */
   const runOutput = useQuery({
     queryKey: ['run-output', id],
     queryFn: () => getRunOutput(id),
@@ -516,42 +523,43 @@ export function RunDetailPage() {
   /**
    * F2 — **the workflow that actually ran**, not the one it would run today.
    *
-   * A published version's definition is immutable, so `staleTime: Infinity` is
-   * a statement about the data rather than cache tuning: there is nothing to
-   * refetch. It carries the wiring the detail pane needs to name where a step's
-   * input came from — until now the page passed `connections={[]}` and the pane
-   * degraded to not naming sources, which was honest and unhelpful.
+   * One query, because "which workflow did this run" is one question. It used
+   * to be asked in two halves — `getFlowVersion` for a published run, and the
+   * *live draft* for a test run — and the second half was an approximation the
+   * page could not stand behind: a draft edited a dozen times since the run is
+   * not the workflow that ran. So the map declined to draw for every draft
+   * test-run, which is the commonest kind of run there is while a workflow is
+   * being built, and the page explained itself only in a widget at the bottom
+   * of the details fold.
    *
-   * `flow_version === 0` is a manual test of the draft, which has no stored
-   * version to fetch and may have been edited since. `getFlow` is the closest
-   * thing that exists, and it is the draft *now* — so this one case can name a
-   * source the run did not have. It is the same approximation the editor makes
-   * for every run it draws, and unlike the editor this page makes it for one
-   * kind of run only.
+   * `GET /api/runs/{id}/definition` answers both cases: the immutable version,
+   * or the snapshot a test-run froze at launch and the worker executed. Both
+   * are exact, `source` says which, and the map can draw either.
+   *
+   * Whatever it returns is immutable — a published version by definition, a
+   * snapshot because it is a record of a past event — so `staleTime: Infinity`
+   * is a statement about the data rather than cache tuning.
    */
-  const flowId = runQuery.data?.flow_id;
-  const ranVersion = runQuery.data?.flow_version ?? 0;
   const definitionQuery = useQuery({
-    queryKey: ['run-definition', flowId, ranVersion],
-    queryFn: () =>
-      ranVersion > 0
-        ? getFlowVersion(flowId as string, ranVersion).then((found) => found.definition)
-        : getFlow(flowId as string).then((flow) => flow.definition),
-    enabled: Boolean(flowId),
+    queryKey: ['run-definition', id],
+    queryFn: () => getRunDefinition(id as string),
+    enabled: Boolean(id),
     staleTime: Infinity,
-    // A version that has been pruned, or a draft since deleted, is a 404 — and
-    // the page's job is the run, which is unaffected. It degrades to what it
-    // did before this query existed rather than reporting a failure.
+    // A pruned version, or a draft run from before snapshots: there is no
+    // record of what ran, and the page's job is the run, which is unaffected.
+    // It degrades to what it did before this query existed rather than
+    // reporting a failure.
     retry: false,
   });
-  const ranConnections = definitionQuery.data?.connections ?? EMPTY_CONNECTIONS;
+  const ranDefinition = definitionQuery.data?.definition;
+  const ranConnections = ranDefinition?.connections ?? EMPTY_CONNECTIONS;
   /* The three things `useRunTree` was built to take from a canvas, taken here
-     from the version that ran instead. Memoised on the query's own data, which
+     from the workflow that ran instead. Memoised on the query's own data, which
      react-query keeps referentially stable, so the tree is not rebuilt each
      render — the tree owns the reader's expand state and selection. */
   const ranNodeIds = useMemo(
-    () => (definitionQuery.data?.nodes ?? []).map((node) => node.id),
-    [definitionQuery.data],
+    () => (ranDefinition?.nodes ?? []).map((node) => node.id),
+    [ranDefinition],
   );
   const ranEdges = useMemo<RunGraphEdge[]>(
     () =>
@@ -639,11 +647,13 @@ export function RunDetailPage() {
        the editor's canvas *is* the draft, so it can only ever hope. This page
        fetched the executed version, so the claim is a fact.
 
-       Except for a draft test run (`flow_version === 0`), where there is no
-       stored version and the draft may have been edited since. There the page
-       is in exactly the editor's position and says so by declining: the rows
-       the run recorded, and nothing invented around them. */
-    versionMatches: ranVersion > 0 && Boolean(definitionQuery.data),
+       That now includes a draft test run, whose snapshot is as exact a record
+       as a published version's row — it is what the worker was handed. What
+       still declines is a run with *no* recorded definition (a pruned version,
+       or a draft run from before snapshots): there the page is in exactly the
+       editor's position and says so by showing the rows the run recorded and
+       nothing invented around them. */
+    versionMatches: Boolean(ranDefinition),
     /* §4.3 reaches B8's rows too, now that this page can draw them: a step the
        run went around is a step, and `refuse` beside *Pay* is the inconsistency
        that rule exists to remove. `humaniseNodeId` alone, because a row the run
@@ -690,8 +700,8 @@ export function RunDetailPage() {
        detail-page skill's zone 4 it is a single column inside the wrapper —
        no `DETAIL_GRID`. That is conformance, not an exception. */
     return (
-      <div className={DETAIL_PAGE_FRAME}>
-        <div className={DETAIL_PAGE_WRAPPER}>
+      <div className={RUN_PAGE_FRAME}>
+        <div className={RUN_PAGE_WRAPPER}>
           <div className="flex flex-col gap-3">
             <Skeleton className="h-4 w-40" />
             <Skeleton className="h-8 w-72" />
@@ -760,16 +770,23 @@ export function RunDetailPage() {
     );
     if (row?.kind === 'node') tree.select(row.node);
   };
-  /* §4.2's map needs the version that ran, so it is offered only where F2 had
-     a stored one to fetch. A draft test run keeps the timeline it always had
-     rather than being shown a map of a workflow that may have been edited since
-     — a picture of something that did not happen is worse than no picture. */
-  const canMap = mapFits && ranVersion > 0 && Boolean(definitionQuery.data?.nodes.length);
+  /* §4.2's map needs the workflow that ran, so it is offered wherever F2 found
+     one — a published version or a draft run's snapshot alike. Only a run with
+     no recorded definition keeps the timeline alone, which is the one case
+     where a map really would be a picture of something that did not happen. */
+  const canMap = mapFits && Boolean(ranDefinition?.nodes.length);
   /* What is on screen, which is not the same as what the reader last chose: a
      window narrowed below the map's width keeps their choice and shows the
-     timeline, and the heading has to say the timeline. The browser found this
-     one — "Where the run went" over a list of bars. */
+     timeline. The browser once found the heading saying "Where the run went"
+     over a list of bars because of it; §4.9's single heading removes the class
+     of bug rather than the instance, and this still decides the *description*
+     and the legend, which do have to follow what is drawn. */
   const showingMap = canMap && mapView === 'map';
+  /* What the legend has to explain: the state of every tile actually on the
+     map, which is the executed version's nodes seen through the run graph. */
+  const mapStates = (ranDefinition?.nodes ?? []).map(
+    (node) => tree.graph.nodes[node.id] ?? 'idle',
+  );
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
   // T3.2: null unless the run row carries a classified failure — a cancel's
   // reason lives in the same column and is not a fault to assign blame for.
@@ -780,6 +797,17 @@ export function RunDetailPage() {
      it was carrying — and a run from before the field simply has none, which
      reads as "no hint" rather than as "zero items". */
   const failedItems = Number(steps[failedIndex]?.error?.input_items);
+  /* The overflow's one occupant, and it is only ever there when the state did
+     not already put it in the primary's slot (§5): downloading a run's output
+     is a real action on a run that failed or is still going, and it is far too
+     rare to spend a button on beside the thing that state is actually for. */
+  const downloadOutput = () =>
+    downloadJson(
+      `run-${run.id.slice(0, 8)}.json`,
+      Object.fromEntries(
+        runOutputPorts.map(([port, items]) => [port, items.map((item) => item.json)]),
+      ),
+    );
   /**
    * §5 — **exactly one primary, and the state picks it.**
    *
@@ -795,6 +823,29 @@ export function RunDetailPage() {
    * execution — see the detail pane's footer, which makes the same argument for
    * every step.
    */
+  /**
+   * Reveal the step that failed: select its row and bring the workspace to it.
+   *
+   * Named once because two controls do it — §5's hero primary and the failure
+   * banner's own button, which is exactly the pair the design draws on a failed
+   * run. The tree walks children-first, so on a run that died three levels down
+   * this lands on the step that actually threw rather than the sub-flow row
+   * that reported it.
+   */
+  const showTheFailure = () => {
+    if (!tree.failure) return;
+    tree.select(tree.failure);
+    workspaceRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+
+  /* §4.3's name for the step a gate has parked on — `Approve refund`, not
+     `approve_refund`. Only this page holds both the gate and the tree, and the
+     banner's identity line is the design's one place that says where the
+     decision is being asked. */
+  const waitingStepName = pending
+    ? (tree.root?.children ?? []).find((node) => node.path === pending.nodeId)?.displayName
+    : undefined;
+
   const heroPrimary = !terminal ? (
     run.status === 'awaiting_human' ? (
       <Button
@@ -830,14 +881,8 @@ export function RunDetailPage() {
       variant="danger"
       size="sm"
       icon={<AlertTriangle className="h-4 w-4" aria-hidden />}
-      onClick={() => {
-        /* Navigational, not destructive: it selects the row that failed and
-           brings the workspace to it. The tree walks children-first, so on a
-           run that died three levels down this lands on the step that actually
-           threw rather than the sub-flow row that reported it. */
-        tree.select(tree.failure as NonNullable<typeof tree.failure>);
-        workspaceRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-      }}
+      /* Navigational, not destructive. */
+      onClick={showTheFailure}
     >
       Take me to the problem
     </Button>
@@ -851,31 +896,30 @@ export function RunDetailPage() {
       icon={<Download className="h-4 w-4" aria-hidden />}
       disabled={!runOutputPorts.length}
       title={runOutputPorts.length ? undefined : 'This run assembled no output'}
-      onClick={() =>
-        downloadJson(
-          `run-${run.id.slice(0, 8)}.json`,
-          Object.fromEntries(
-            runOutputPorts.map(([port, items]) => [port, items.map((item) => item.json)]),
-          ),
-        )
-      }
+      onClick={downloadOutput}
     >
       Download the output
     </Button>
   );
 
-  const progressDetail =
-    run.status === 'running' || run.status === 'queued'
-      ? 'still working…'
-      : run.status === 'awaiting_human'
-        ? 'waiting on your decision'
-        : failedIndex >= 0
-          ? `stopped at step ${failedIndex + 1}`
-          : 'all steps finished';
+  /* §4.5 / §4.6 — one description of the run, read three ways: the lede's
+     sentence, the progress track's segments and the four tiles. One input so
+     they cannot disagree about the same run, which is exactly how the old strip
+     came to say "9 steps · all steps finished" over a run that had failed. */
+  const hero: RunHeroInput = {
+    status: run.status as RunOverallStatus,
+    root: tree.root,
+    durationMs: runDurationMs(run),
+    usage,
+    waitingStepId: pending?.nodeId ?? null,
+    waitingItems: pending?.itemsCount ?? null,
+  };
+  const progress = runProgress(hero);
+  const tiles = runHeroTiles(hero);
 
   return (
-    <div className={DETAIL_PAGE_FRAME}>
-      <div className={DETAIL_PAGE_WRAPPER}>
+    <div className={RUN_PAGE_FRAME}>
+      <div className={RUN_PAGE_WRAPPER}>
       {/* §8.3: the one thing on this page that a reader who cannot see it
           change would otherwise miss — that the run parked, failed or
           finished while they were reading it. First in the wrapper because a
@@ -924,8 +968,27 @@ export function RunDetailPage() {
           />
         }
         title={run.flow_name}
+        /* §4.5's lede — the run in one sentence, four states of it. **Not** the
+           flow's description: this hero is a record, and what orients a reader
+           of one execution is what that execution did.
+
+           D-P2: no flow avatar before the title. The prototype draws an `EL`
+           tile there; `PageHeader` paints the destination's own icon as a
+           watermark *behind* the title (`navIconFor`), and a tile in front of
+           the words plus a mark behind them is two things competing in one
+           line. The prototype was drawn before the watermark existed. */
+        lede={runLede(hero)}
+        /* §4.5's progress track, inside the hero and folding with it — a
+           picture of the run, above the fold, where "did all of it run" is
+           answered before a word is read. */
+        below={<RunProgressTrack progress={progress} status={run.status as RunOverallStatus} />}
         actions={
           <>
+            {/* §4.5's `‹ Newer · Older ›`. First in the cluster: it is
+                navigation between records rather than an action on this one,
+                which is the quietest thing here and belongs furthest from the
+                primary. */}
+            <RunSwitcher flowId={run.flow_id} runId={run.id} />
             {/* §5: a parked run can still be stopped, but stopping is not what
                 the page is for while it is holding a question — the decision
                 is. So Stop keeps its place among the secondaries here and takes
@@ -962,6 +1025,47 @@ export function RunDetailPage() {
               <GitBranch className="h-4 w-4" aria-hidden />
               Open workflow
             </Link>
+            {/* **D-P1 — the overflow goes before the primary, not after it.**
+                The prototype draws `⋯` last, hard against the edge;
+                `PageHeaderProps.actions` states the order the whole product
+                follows — secondaries, then any overflow, then the one primary,
+                last — and a hero whose cluster orders differently from every
+                other detail page is a worse outcome than one that differs from
+                a mockup. This is the single place in the parity plan where the
+                design system wins over the prototype. */}
+            <Menu>
+              <Tooltip content="More actions for this run">
+                <MenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label="More actions for this run"
+                    className="rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink"
+                  >
+                    <MoreHorizontal size={15} aria-hidden />
+                  </button>
+                </MenuTrigger>
+              </Tooltip>
+              <MenuContent align="end">
+                {/* Only where the state put something else in the primary's
+                    slot — the same action twice in one cluster is worse than
+                    a short menu. */}
+                {(!terminal || run.status === 'failed') && (
+                  <MenuItem
+                    icon={<Download className="h-4 w-4" aria-hidden />}
+                    disabled={!runOutputPorts.length}
+                    onSelect={downloadOutput}
+                  >
+                    Download the output
+                  </MenuItem>
+                )}
+                <MenuItem
+                  icon={<Copy className="h-4 w-4" aria-hidden />}
+                  onSelect={() => void navigator.clipboard?.writeText(run.id)}
+                >
+                  Copy the run ID
+                </MenuItem>
+              </MenuContent>
+            </Menu>
             {/* Last child, hard against the edge — the cluster's one primary,
                 whichever it turned out to be. */}
             {heroPrimary}
@@ -969,67 +1073,76 @@ export function RunDetailPage() {
         }
       />
 
-      {/* C3: `StatTile`, not the private `Stat` this page used to declare. That
-          fork was visible, not merely structural — its label was
-          `text-xs font-semibold uppercase tracking-wide` against the tile's
-          `text-xs font-medium`, and its value `text-lg` against the tile's 26px
-          — so a run's tiles were a different size from every other page's. */}
-      <StatStrip>
-        <StatTile
-          label="Progress"
-          value={`${steps.length} step${steps.length === 1 ? '' : 's'}`}
-          detail={progressDetail}
-          /* A failed run's step count is not neutral information. */
-          tone={failedIndex >= 0 ? 'alert' : undefined}
-        />
-        <StatTile
-          label="Duration"
-          value={formatDuration(runDurationMs(run))}
-          detail={run.status === 'running' ? 'and counting' : 'from start to finish'}
-        />
-        <StatTile
-          label="Usage"
-          value={formatUsd(usage.cost)}
-          detail={usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls'}
-          /* IA10: a run that called no model has nothing to report here, and
-             `$0.00` in full ink reads as a measurement rather than an absence. */
-          tone={usage.tokens === 0 && usage.cost === 0 ? 'muted' : undefined}
-        />
-        {/* §4.8: **Version left this strip** for the fold below, where it can
-            say what a draft run or a published one actually means. A tile can
-            print `v3`; the question a reader has is whether the workflow has
-            changed since, and that needs a sentence. */}
-      </StatStrip>
-
+      {/* **Above the tiles, as the design stacks it** (`banner → stats → map`).
+          The tiles are four measurements; the banner is the question the run is
+          asking or the reason it stopped, and it is why the page was opened.
+          Under the strip it was the fifth thing read. */}
       {pending && (
         <div ref={bannerRef}>
-        <ApprovalBanner
-          className="mt-6"
-          runId={run.id}
-          pending={pending}
-          onAnswered={() => {
-            void refetchRun();
-            void refetchSteps();
-            void refetchTrace();
-          }}
-        />
+          <ApprovalBanner
+            runId={run.id}
+            pending={pending}
+            stepName={waitingStepName}
+            onAnswered={() => {
+              void refetchRun();
+              void refetchSteps();
+              void refetchTrace();
+            }}
+          />
         </div>
       )}
 
-      {/* Above the timeline, because "whose fault was this" is the question a
-          reader arrives with — the steps answer "where", which only matters
-          once they know the run was not theirs to fix (or that it was). */}
+      {/* "Whose fault was this" is the question a reader arrives with — the
+          steps answer "where", which only matters once they know the run was
+          not theirs to fix (or that it was). */}
       {failure && (
         <RunFailureBanner
           failure={failure}
-          flowId={run.flow_id}
           runId={run.id}
+          stepName={tree.failure ? nodeName(tree.failure) : undefined}
+          /* The design's banner button reveals the step *on this page* rather
+             than navigating to the editor for it — the same move the hero
+             primary makes, which is also how the design draws the pair. The
+             `flowId` link stays the fallback for a surface with no workspace to
+             scroll to. */
+          onFocusStep={tree.failure ? showTheFailure : undefined}
+          flowId={run.flow_id}
           // D-E8: only ever populated by a deployment that set
           // `TAMTREE_SHOW_ERROR_DETAILS`; elsewhere the API does not send it.
           details={run.error_details}
           inputItems={Number.isFinite(failedItems) ? failedItems : undefined}
         />
       )}
+
+      {/* C3: `StatTile`, not the private `Stat` this page used to declare. That
+          fork was visible, not merely structural — its label was
+          `text-xs font-semibold uppercase tracking-wide` against the tile's
+          `text-xs font-medium`, and its value `text-lg` against the tile's 26px
+          — so a run's tiles were a different size from every other page's. */}
+      {/* §4.6 — **`Result · Time taken · Items produced · Cost`**, in place of
+          `Progress · Duration · Usage`. Three measurements became four answers:
+          the first tile now says what happened in words (*Finished*, *Stopped
+          at step 4*, *Waiting for you*) rather than counting the steps, which
+          is a number the progress track above already draws.
+
+          The labels move with the state — a run still going has spent *time so
+          far*, and `Time taken` over a number still climbing is the same lie as
+          a full progress bar. `run-hero.ts` owns every word of it. */}
+      <StatStrip>
+        {tiles.map((tile) => (
+          <StatTile
+            key={tile.label}
+            label={tile.label}
+            value={tile.value}
+            detail={tile.detail}
+            tone={tile.tone}
+          />
+        ))}
+        {/* §4.8: **Version left this strip** for the fold below, where it can
+            say what a draft run or a published one actually means. A tile can
+            print `v3`; the question a reader has is whether the workflow has
+            changed since, and that needs a sentence. */}
+      </StatStrip>
 
       <ConfirmDialog
         isOpen={confirmingStop}
@@ -1051,8 +1164,6 @@ export function RunDetailPage() {
         onConfirm={() => cancel.mutate()}
       />
 
-      <RunOutputSection output={runOutput.data ?? null} />
-
       {steps.length > 0 && (
         /* §4.2. **Map or Timing, never both stacked** — they are two answers to
            one question (*what happened where*) and a page that prints both
@@ -1067,61 +1178,111 @@ export function RunDetailPage() {
            edited since — which would be a picture of something that did not
            happen. */
         <Section
-          className="mt-6"
-          title={showingMap ? 'Where the run went' : 'Where the time went'}
+          /* §4.9 — **one title, and the toggle names the view.** It used to
+             swap between *Where the run went* and *Where the time went*, so the
+             heading changed under a reader who had only pressed a segmented
+             control; and a window narrowed below the map's width changed it
+             without anyone pressing anything. The map and the timeline are two
+             answers to one question, and the question is the heading. */
+          icon={Workflow}
+          title="The run, start to finish"
+          /* The map and the timeline each draw their own panel — see the map's
+             `className` for why. */
+          frame={false}
+          /* §4.2's teaching sentence, in the prop that exists for it. It used
+             to ride in `actions` behind a `hidden sm:inline` — the page said so
+             at this line, on the belief that `Section` draws `actions` instead
+             of `description`. That is true of `density="compact"` and this
+             section is `page`, which draws both. */
+          description={
+            showingMap
+              ? 'The same picture as the flow editor. Each tile is a step, and the number on an arrow is how many items moved between them — click one to read what it did, below.'
+              : 'Each bar is one step, drawn to scale against the run’s own wall clock — where the time actually went, rather than where the steps are.'
+          }
+          /* §4.2's legend, as small print under the picture rather than as a row
+             taken out of it. Only the states this run actually put on the map —
+             a legend of seven entries teaches a reader six things they cannot
+             see. */
+          /* No `footnote`: the legend is the design's `.legend`, a strip
+             *inside* the panel's bottom edge, and it is drawn with the picture
+             below — see `RunMapFoot`. */
           actions={
             canMap ? (
-              /* `Section` draws `actions` *instead of* `description`, so the
-                 sentence rides along here rather than disappearing the moment
-                 this section gained a control. */
-              <div className="flex items-center gap-2">
-                <span className="hidden text-xs text-ink-3 sm:inline">
-                  {showingMap
-                    ? 'Your workflow, with what this run did to it.'
-                    : 'Each bar is one step, to scale.'}
-                </span>
-                <div className="flex items-center gap-0.5" role="group" aria-label="View">
-                  {(['map', 'timing'] as const).map((candidate) => (
-                    <button
-                      key={candidate}
-                      type="button"
-                      aria-pressed={mapView === candidate}
-                      onClick={() => setMapView(candidate)}
-                      className={cn(
-                        'rounded-btn px-2 py-0.5 text-xs font-bold',
-                        mapView === candidate
-                          ? 'bg-surface-2 text-ink'
-                          : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
-                      )}
-                    >
-                      {candidate === 'map' ? 'Map' : 'Timing'}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              /* The design's `.viewtabs` — a tinted tray with the showing view
+                 lifted out of it as a white card. It had been two bare buttons
+                 with the chosen one tinted, which is the same pixels the tray
+                 is made of arranged so that nothing says the two are
+                 alternatives. */
+              <SegmentedTabs
+                aria-label="View"
+                value={mapView}
+                onChange={setMapView}
+                options={MAP_VIEW_OPTIONS}
+              />
             ) : undefined
           }
         >
-          {showingMap ? (
-            <RunMap
-              className="h-[clamp(240px,36vh,420px)]"
-              definition={definitionQuery.data as FlowDefinition}
-              graph={tree.graph}
-              passes={loopPasses(tree.root)}
-              manifestOf={(type) => manifests.get(type)}
-              nameOf={humaniseNodeId}
-              runFinished={terminal}
-              selectedId={tree.focused?.path ?? null}
-              onSelect={selectByNodeId}
-            />
-          ) : (
-            <RunTimeline
-              steps={steps}
-              label={stepLabel}
-              selectedNodeId={selectedStep?.node_id ?? null}
-              onSelect={selectByNodeId}
-            />
-          )}
+          {/* **One box, with the picture and its key inside it** — the
+              design's `.panel`, which wraps `#mapbody` and `.legend` together.
+              `overflow-hidden` so the map's dotted field stops at the radius
+              rather than squaring off the corners of the frame around it.
+
+              The section draws no frame of its own (`frame={false}`) because
+              of the **interior**: the design's map is a field of its own inside
+              the box (`.map-wrap{background:<dots>,var(--nested)}`), and a
+              picture on the same white as the page has no edge to speak of no
+              matter what its border is. `border-line` and `rounded` are the
+              workspace panel's own, so the two boxes on this page are one box
+              drawn twice rather than two designs. */}
+          <div className="overflow-hidden rounded border border-line bg-surface">
+            {showingMap ? (
+              <RunMap
+                /* No height here: `RunMap` sizes its own box to the picture
+                   inside it (`mapContentHeight`). `clamp(240px,36vh,420px)`
+                   measured the *window*, so a five-step run in a straight line
+                   was centred in 360px of panel with two thirds of it dotted
+                   background. */
+                className="bg-nested"
+                definition={ranDefinition as FlowDefinition}
+                graph={tree.graph}
+                passes={loopPasses(tree.root)}
+                /* §4.2: how long each step took, under its tile. Off the tree,
+                   which already rolled a loop's passes and a sub-flow's rows
+                   into one duration per step. */
+                durations={stepDurations(tree.root)}
+                manifestOf={(type) => manifests.get(type)}
+                nameOf={humaniseNodeId}
+                runFinished={terminal}
+                selectedId={tree.focused?.path ?? null}
+                onSelect={selectByNodeId}
+              />
+            ) : (
+              <RunTimeline
+                className="bg-surface"
+                steps={steps}
+                label={stepLabel}
+                /* The axis's right-hand mark — the design's `.tl-axis`, which
+                   labels the span the bars are drawn against. Without it a bar
+                   two thirds of the way along the track is a proportion of
+                   nothing a reader can name. */
+                totalLabel={formatDuration(runDurationMs(run))}
+                selectedNodeId={selectedStep?.node_id ?? null}
+                onSelect={selectByNodeId}
+              />
+            )}
+            {/* The design's `.legend`: a strip on the panel's bottom edge, and
+                the same strip whichever view is showing. */}
+            <RunMapFoot>
+              {showingMap ? (
+                <RunMapLegend states={mapStates} runFinished={terminal} />
+              ) : (
+                <span>
+                  Gaps are time nobody spent working. The run took{' '}
+                  {formatDuration(runDurationMs(run))} in all.
+                </span>
+              )}
+            </RunMapFoot>
+          </div>
         </Section>
       )}
 
@@ -1131,9 +1292,9 @@ export function RunDetailPage() {
           be unreachable for exactly the runs it was written for. */}
       {steps.length === 0 && traceEvents.length > 0 && (
         <Section
-          className="mt-6"
+          icon={Bot}
           title="What the agent did"
-          description="This run worked as one agent rather than as steps."
+          description="This run worked as one agent rather than as steps, so there is a transcript here instead of a list — what it was asked, what it reached for, and what it decided."
         >
           <div className="p-5">
             <AgentTracePanel
@@ -1161,7 +1322,7 @@ export function RunDetailPage() {
           the page rather than the shape of the run), and a genuinely empty
           one. */}
       {steps.length === 0 ? (
-        <Section className="mt-6" title="What happened, step by step">
+        <Section icon={ListTree} title="Step by step">
           <p className="px-5 py-5 text-sm text-ink-3">
             {!terminal
               ? 'Waiting for the first step…'
@@ -1172,9 +1333,51 @@ export function RunDetailPage() {
         </Section>
       ) : (
       <div ref={workspaceRef}>
+      {/* §4.9 — the heading is out here now, where every other section on the
+          page keeps its own: a 22px title with the glyph, the count beside it
+          and the sentence under it. `RunWorkspace` drew a 14px `<h2>` and a
+          hint *inside* its card, which is the treatment `Section`'s docstring
+          says it replaced. `frame={false}` because the panel is already a
+          bordered box with a measured height, and a second border round a
+          first is what that prop exists to avoid. */}
+      <Section
+        icon={ListTree}
+        title="Step by step"
+        /* The tree's own count, not a second one: `rowItemLabel` is what the
+           root row prints, so the heading and the first row under it cannot
+           disagree about how big this run is. */
+        count={tree.root ? `· ${rowItemLabel(tree.root)}` : undefined}
+        description="Pick a step on the left and read what it received and produced on the right. Nothing moves off screen when you change your mind."
+        frame={false}
+        actions={
+          /* The one control that has to cross the boundary — it belongs on this
+             row and the height it changes belongs to the panel, so the state is
+             the page's and the panel takes it as a prop. */
+          <Button
+            /* The design's `.btn.sm` — a bordered 28px button, not a ghost.
+               Beside a section heading with nothing else on the row, a
+               borderless label reads as part of the copy; the box is what says
+               it is a control. */
+            variant="secondary"
+            size="sm"
+            aria-expanded={workspaceExpanded}
+            onClick={() => setWorkspaceExpanded((open) => !open)}
+            icon={
+              workspaceExpanded ? (
+                <Minimize2 className="h-4 w-4" aria-hidden />
+              ) : (
+                <Maximize2 className="h-4 w-4" aria-hidden />
+              )
+            }
+          >
+            {workspaceExpanded ? 'Shrink' : 'Expand'}
+          </Button>
+        }
+      >
       <RunWorkspace
         runId={run.id}
         tree={tree}
+        expanded={workspaceExpanded}
         /* F2: the wiring of the version that ran, so the pane can say *where*
            a step's input came from. Empty while it loads, and empty for good
            if the version is gone — which is what the pane already degraded to
@@ -1213,6 +1416,7 @@ export function RunDetailPage() {
           )
         }
       />
+      </Section>
       </div>
       )}
 
@@ -1221,7 +1425,6 @@ export function RunDetailPage() {
           cluster of ghost buttons — competing with the answer for the reader's
           attention. */}
       <RunDetailsFold
-        className="mt-6"
         run={run}
         steps={steps}
         usage={usage}

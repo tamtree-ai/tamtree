@@ -24,12 +24,22 @@ import type { StepOut } from '../../lib/flows';
 import { formatDuration } from '../../lib/format';
 import { cn } from '../../lib/utils';
 
-/** Reserved status tokens — the same vocabulary `RunStatusBadge` speaks. */
+/**
+ * Reserved status tokens — the same vocabulary `RunStatusBadge` speaks, at the
+ * design's own weights (`tamtreerundetail.html`, `.tl-bar`).
+ *
+ * **A finished step is `--line-strong`, not green.** That is the design's
+ * choice and it is the same argument the corner badge makes: *success is the
+ * expected outcome — it is marked, not shouted.* Every bar green is a chart
+ * with one colour on it, and the failed step it exists to help you find has to
+ * compete with forty of them. Neutral bars leave red, amber and blue meaning
+ * something.
+ */
 const BAR_COLOR: Record<string, string> = {
-  succeeded: 'var(--good-ink)',
-  failed: 'var(--danger-ink)',
-  running: 'var(--running-ink)',
-  awaiting_human: 'var(--warn-ink)',
+  succeeded: 'var(--line-strong)',
+  failed: 'var(--danger)',
+  running: 'var(--running)',
+  awaiting_human: 'var(--warn)',
   cancelled: 'var(--ink-3)',
   skipped: 'var(--ink-3)',
   queued: 'var(--ink-3)',
@@ -88,13 +98,46 @@ interface Props {
   label: (step: StepOut) => string;
   selectedNodeId: string | null;
   onSelect: (nodeId: string) => void;
+  /**
+   * What the axis's right-hand end is worth — the run's own wall clock, already
+   * formatted. The bars are drawn as proportions of it, and a proportion with
+   * nothing named at either end is a picture of a ratio nobody can convert back
+   * into seconds.
+   *
+   * Optional: a caller with no total to name draws the rows and no axis, which
+   * is what an unlabelled axis would have been anyway.
+   */
+  totalLabel?: string;
+  /** The panel around it. Its section draws no frame — the map beside it needs
+   *  an interior of its own — so the two views each carry theirs. */
+  className?: string;
 }
 
-export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
+/** The design's `.tl-row` / `.tl-axis`: a fixed name column, the track, and a
+ *  fixed number column. One declaration, because the axis under the rows is
+ *  only an axis if its ends line up with the track above it — which is what a
+ *  second copy of these widths eventually stops doing. */
+const ROW_GRID = 'grid grid-cols-[150px_minmax(0,1fr)_76px] items-center gap-2.5';
+
+export function RunTimeline({
+  steps,
+  label,
+  selectedNodeId,
+  onSelect,
+  totalLabel,
+  className,
+}: Props) {
   const rows = timelineRows(steps, label);
 
   return (
-    <div className="px-6 py-3" data-testid="run-timeline">
+    /* `.tl` — 18px/20px of padding and a 7px rhythm between rows, which is
+       three of the row's own vertical padding plus the gap. A stack of
+       flush-touching tracks reads as one striped block rather than as a row per
+       step. */
+    <div
+      className={cn('flex flex-col gap-px px-5 pt-4.5 pb-3.5', className)}
+      data-testid="run-timeline"
+    >
       {rows.map((row, index) => {
         const { step } = row;
         const isSelected = step.node_id != null && step.node_id === selectedNodeId;
@@ -107,15 +150,23 @@ export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
             onClick={() => step.node_id && onSelect(step.node_id)}
             aria-label={`${row.label}, ${step.status}, ${duration}`}
             className={cn(
-              'flex w-full items-center gap-3 rounded px-1.5 py-1 text-left hover:bg-surface-2',
+              /* The design's row: 13px type on a 7px rhythm, the name in a
+                 column of its own so every track starts on the same pixel. A
+                 flex row with a `w-28` name sized each track to its own label
+                 and left the bars stepping in and out down the panel. */
+              ROW_GRID,
+              'w-full rounded px-1 py-[3px] text-left text-sm hover:bg-surface-2',
               isSelected && 'bg-surface-2',
             )}
           >
-            <span className="w-28 shrink-0 truncate text-sm text-ink-2">{row.label}</span>
-            <span className="relative h-2.5 grow rounded-full bg-neutral-soft">
+            <span className="truncate text-ink-2">{row.label}</span>
+            {/* `.tl-track` — 14px on the small radius, not a pill. A capsule
+                track reads as a progress meter that is partly full; this is an
+                axis with a span drawn on it. */}
+            <span className="relative h-3.5 rounded-sm bg-surface-2">
               {row.placed ? (
                 <span
-                  className="absolute inset-y-0 rounded-full"
+                  className="absolute inset-y-0 rounded-sm"
                   style={{
                     left: `${row.offsetPct}%`,
                     width: `${row.widthPct}%`,
@@ -124,18 +175,30 @@ export function RunTimeline({ steps, label, selectedNodeId, onSelect }: Props) {
                 />
               ) : (
                 <span
-                  className="absolute inset-y-0 right-0 w-1 rounded-full opacity-60"
+                  className="absolute inset-y-0 right-0 w-1 rounded-sm opacity-60"
                   style={{ backgroundColor: BAR_COLOR[step.status] ?? 'var(--ink-3)' }}
                   title="No duration was recorded for this step."
                 />
               )}
             </span>
-            <span className="w-14 shrink-0 text-right tabular-nums text-sm text-ink-3">
-              {duration}
-            </span>
+            <span className="text-right tabular-nums text-ink-3">{duration}</span>
           </button>
         );
       })}
+
+      {/* `.tl-axis` — the two ends of the span the bars are proportions of,
+          under the track column and nowhere else, so `start` sits on the same
+          pixel every bar starts from. */}
+      {totalLabel && (
+        <div className={cn(ROW_GRID, 'px-1 pt-1.5 text-xs text-ink-3')} aria-hidden>
+          <span />
+          <span className="flex justify-between tabular-nums">
+            <span>start</span>
+            <span>{totalLabel}</span>
+          </span>
+          <span />
+        </div>
+      )}
     </div>
   );
 }

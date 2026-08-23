@@ -60,7 +60,7 @@ const frame = (page: Page) =>
     top: document.getElementById('main-content')!.scrollTop,
     docHeight: document.getElementById('main-content')!.scrollHeight,
     panelHeight: Math.round(
-      document.querySelector('section[aria-label="What happened, step by step"]')!.getBoundingClientRect().height,
+      document.querySelector('[data-pane=tree]')!.closest('div[style*="height"]')!.getBoundingClientRect().height,
     ),
   }));
 
@@ -102,7 +102,7 @@ test('picking a step never moves the page behind the workspace', async ({ page }
   // clicks at real coordinates, and the panel starts well below the fold.
   const park = async () => {
     const top = await page.evaluate(
-      () => document.querySelector('section[aria-label="What happened, step by step"]')!.getBoundingClientRect().top,
+      () => document.querySelector('section[aria-labelledby]:has([data-pane=tree])')!.getBoundingClientRect().top,
     );
     await page.mouse.move(720, 400);
     await page.mouse.wheel(0, Math.round(top - 90));

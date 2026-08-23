@@ -102,11 +102,22 @@ export function RunStatusBadge({
   return (
     <span
       className={cn(
-        'inline-flex items-center whitespace-nowrap rounded-full py-0.5 font-semibold',
+        'inline-flex items-center whitespace-nowrap rounded-full font-semibold',
         // `dense` is the run drawer's scale (see `Table`'s density note): the
         // badge sits in a 12px row beside a 12px tree, and a 14px pill in it is
         // the loudest thing on a surface where status is not the headline.
-        dense ? 'gap-1 px-1.5 text-xs' : 'gap-1.5 px-2 text-sm',
+        dense
+          ? 'gap-1 px-1.5 py-0.5 text-xs'
+          : /* The design's `.badge` (`tamtreerundetail.html`): a 22px pill of
+               11px/700 uppercase on `.04em`, outlined in its own colour.
+               **The outline is the point.** The soft fills are 4–6% tints, and
+               against the hero's `--band` ground a borderless one is invisible
+               — which is why the shipped hero read as the plain word *Done*
+               where the design reads as a chip. `border-current` rather than a
+               tint per state: one rule, and it cannot drift from the fill.
+               `dense` keeps sentence case at its own scale; uppercase tracking
+               in a 12px drawer row buys width the drawer has not got. */
+            'h-[22px] gap-[5px] border border-current px-2 text-xs font-bold tracking-[0.04em] uppercase',
         tint,
       )}
     >

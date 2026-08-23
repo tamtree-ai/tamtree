@@ -69,7 +69,7 @@ test('builds, runs, and inspects a flow in the browser', async ({ page }) => {
   await page.getByRole('button', { name: 'Run details' }).click();
   await page.getByRole('menuitem', { name: 'View details' }).click();
   await page.waitForURL('**/runs/*');
-  await expect(page.getByText('What happened, step by step')).toBeVisible();
+  await expect(page.getByText('Step by step')).toBeVisible();
   await expect(page.getByText('1 · Manual Trigger', { exact: true })).toBeVisible();
   await expect(page.getByText('2 · Set Fields', { exact: true })).toBeVisible();
   // the failing-free run auto-selects the last step and shows its items

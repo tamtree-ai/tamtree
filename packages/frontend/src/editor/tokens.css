@@ -128,17 +128,32 @@
      they're the same colour family and AI already owns the brand hue
      deliberately (see the subproject plan §3). `--node-flow` is invented —
      the mock has seven categories, Tamtree has nine (`CATEGORY_TILE`), and
-     this is a saturated mid-tone picked to sit clear of Data's blue and
-     Knowledge's teal. */
-  --node-triggers: #15a35b;
+     this is a mid-tone picked to sit clear of Data's blue and Knowledge's
+     teal.
+
+     **Softened 2026-08-23** (owner's call, off a screenshot of the run map
+     against `tamtreerundetail.html`). The hues and the scheme are unchanged —
+     nine categories, one token each, Triggers still green and Data still blue.
+     What changed is saturation: every one is capped at **55%** (dark: 60%),
+     the register the design prototypes actually paint in. Their whole accent
+     family sits there — `--good #2f9e8b` is S54, `--running #5b8ed6` S60,
+     `--warn #be7f2d` S62 — and beside them W2.6's S77–S95 mock hues read as a
+     different product. Nothing was relit: hue and lightness are untouched and
+     the cap alone did it, so contrast against white **rose** in every case that
+     moved (3.19–4.66 before, 3.44–4.94 after) and no tile lost legibility.
+
+     `--node-ai` is exempt because it is not a hue here, it is `var(--brand)` —
+     and the prototype paints its own `.mn-tile.ai` from brand for the same
+     reason. It stays the most saturated tile on the canvas, in both. */
+  --node-triggers: #298f5b;
   --node-ai: var(--brand);
-  --node-logic: #6d5ef0;
-  --node-data: #3b82f6;
-  --node-connectors: #8b5cf6;
-  --node-human: #d6489a;
-  --node-knowledge: #0d9488;
-  --node-files: #d97706;
-  --node-flow: #0891b2;
+  --node-logic: #8177d7;
+  --node-data: #608bd1;
+  --node-connectors: #977ad8;
+  --node-human: #cd5199;
+  --node-knowledge: #247d75;
+  --node-files: #ad7432;
+  --node-flow: #2a7c90;
 
   /* The capability strip's per-facet icon inks (`mock/agent-rail-footer`
      option 1a, agent-orchestrator repo), lifted from the mock's own three
@@ -169,14 +184,14 @@
        other eight get a lighter/brighter step, the same shift `--identity-*`
        makes, so a border or icon at this size stays legible on a dark tile
        wash instead of just inheriting the light hue's now-lower contrast. */
-    --node-triggers: #22c55e;
-    --node-logic: #8b7ff5;
-    --node-data: #60a5fa;
-    --node-connectors: #a78bfa;
-    --node-human: #ec6cb5;
-    --node-knowledge: #2dd4bf;
-    --node-files: #f59e0b;
-    --node-flow: #22d3ee;
+    --node-triggers: #2eb961;
+    --node-logic: #9991e3;
+    --node-data: #7ca8de;
+    --node-connectors: #b19ee7;
+    --node-human: #de7ab3;
+    --node-knowledge: #35ccb9;
+    --node-files: #cc9434;
+    --node-flow: #41bccf;
     --facet-model: #a78bfa;
     --facet-tools: #60a5fa;
     --facet-memory: #34d399;
@@ -189,14 +204,14 @@
   --canvas-dot: #2c3947;
   --canvas-bg: #0a0f1a;
   --port-in: #7c8698;
-  --node-triggers: #22c55e;
-  --node-logic: #8b7ff5;
-  --node-data: #60a5fa;
-  --node-connectors: #a78bfa;
-  --node-human: #ec6cb5;
-  --node-knowledge: #2dd4bf;
-  --node-files: #f59e0b;
-  --node-flow: #22d3ee;
+  --node-triggers: #2eb961;
+  --node-logic: #9991e3;
+  --node-data: #7ca8de;
+  --node-connectors: #b19ee7;
+  --node-human: #de7ab3;
+  --node-knowledge: #35ccb9;
+  --node-files: #cc9434;
+  --node-flow: #41bccf;
   --facet-model: #a78bfa;
   --facet-tools: #60a5fa;
   --facet-memory: #34d399;

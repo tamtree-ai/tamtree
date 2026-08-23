@@ -370,7 +370,20 @@ export function buildRunTree(
   const root = makeBuilding({
     id: '',
     kind: 'run',
+    /* The **technical** name, as on every other row: the run's short id, which
+       is what a person greps a log for and pastes into a ticket. It rides along
+       in the row's `title` rather than being replaced (§4.3). */
     label: options.runLabel ?? 'Run',
+    /* §4.3 for the one row that is not a step. It read `run_019ffdca · Done`,
+       which is an identifier and a status where the tree's every other row has
+       a name and a sentence — and the words for it already existed, in the
+       *detail pane*, where the same node is described as "The whole run · 6
+       steps". They simply never reached the row.
+       Set here rather than by the caller because the run root is not a node of
+       anybody's canvas: there is no surface that could name it better, so the
+       drawer gets it too — one tree, one root row. */
+    displayName: 'The whole run',
+    description: 'Every step together',
     path: '',
     status: 'idle',
   });

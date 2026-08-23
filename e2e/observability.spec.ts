@@ -131,7 +131,7 @@ test('a crew run shows what the agent did, with the prompt behind it', async ({
   await expect(page.getByRole('heading', { name: 'What the agent did' })).toBeVisible({
     timeout: 30_000,
   });
-  await expect(page.getByText('Where the time went')).toHaveCount(0);
+  await expect(page.getByText('The run, start to finish')).toHaveCount(0);
   await expect(page.getByText(/worked as a single agent/)).toBeVisible();
 
   const trace = page.getByTestId('agent-trace');
@@ -178,7 +178,7 @@ test('a pipeline run shows the timeline and its steps', async ({ page, request }
   await login(page);
   await page.goto(`/runs/${runId}`);
 
-  await expect(page.getByText('Where the time went')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText('The run, start to finish')).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('run-timeline')).toBeVisible();
   await expect(page.getByTestId('step-list')).toBeVisible();
   // Clicking a bar selects that step, the same state the list drives.

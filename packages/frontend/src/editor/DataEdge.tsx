@@ -99,14 +99,29 @@ export interface DataEdgeData {
  *  skipped edge is a decision the flow made and stays legible enough to read
  *  the `0 items` on it, a blocked one is collateral and recedes furthest.
  *
- *  `taken` takes green rather than the neutral `--edge-done`: it is the only
- *  state backed by a measurement, and following the green is how you read where
- *  the data actually went on a canvas with three branches. `done` — the same
- *  claim without a count behind it — keeps the old neutral. */
+ *  **`taken` is neutral, not green** (2026-08-23, owner's call). It was green
+ *  on the argument that it is the only state backed by a measurement, and that
+ *  following the green is how you read where the data went on a canvas with
+ *  three branches. The run detail design disagrees and it is the surface that
+ *  makes the case: `.medge .ln.good` is `--line-2` with a `--line-strong` head
+ *  and `.medge .pill.good` is a plain `--surface` chip, because on a *finished*
+ *  run nearly every edge is taken — so green marks nothing and only makes the
+ *  failed branch compete with forty successes to be found. The same argument
+ *  the corner badge already makes: success is marked, not shouted.
+ *
+ *  What still says "the data went this way" is the part that was never colour:
+ *  `taken` keeps `--edge-w-done`'s heavier stroke and a solid line, against the
+ *  dashed and faded `skipped`/`blocked`, and it is the only state that prints a
+ *  measured count on the line.
+ *
+ *  It shares its paint with `done` — the same claim without a count behind it —
+ *  and the two stay separate entries because they are separate sentences, and
+ *  the next thing that wants to tell them apart should find the seam already
+ *  cut. */
 const STROKE: Record<EdgeRunState, { color: string; width: string; opacity: number }> = {
   idle: { color: 'var(--edge)', width: 'var(--edge-w)', opacity: 1 },
   hot: { color: 'var(--running)', width: 'var(--edge-w-hot)', opacity: 1 },
-  taken: { color: 'var(--good)', width: 'var(--edge-w-done)', opacity: 1 },
+  taken: { color: 'var(--edge-done)', width: 'var(--edge-w-done)', opacity: 1 },
   done: { color: 'var(--edge-done)', width: 'var(--edge-w-done)', opacity: 1 },
   skipped: { color: 'var(--edge)', width: 'var(--edge-w)', opacity: 0.4 },
   blocked: { color: 'var(--edge)', width: 'var(--edge-w)', opacity: 0.22 },
@@ -136,7 +151,7 @@ const PROPOSED_STROKE: Record<'added' | 'removed', { color: string; width: strin
 const CHIP: Record<EdgeRunState, string> = {
   idle: 'border-line-2 bg-surface text-ink-2',
   hot: 'border-running bg-running-soft text-running-ink',
-  taken: 'border-good bg-good-soft text-good-ink',
+  taken: 'border-line-2 bg-surface text-ink-2',
   done: 'border-line-2 bg-surface text-ink-2',
   skipped: 'border-line-2 bg-surface text-ink-3',
   blocked: 'border-line-2 bg-surface text-ink-3',

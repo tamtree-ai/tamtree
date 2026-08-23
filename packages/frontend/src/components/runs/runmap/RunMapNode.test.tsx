@@ -1,6 +1,6 @@
 import { ReactFlowProvider } from '@xyflow/react';
 import type { ComponentProps } from 'react';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { RunMapNode, type RunMapNodeData } from './RunMapNode';
@@ -12,6 +12,8 @@ const card = (overrides: Partial<RunMapCard> = {}): RunMapCard => ({
   type: 'tamtree.set',
   state: 'succeeded',
   position: { x: 0, y: 0 },
+  inPorts: [{ name: 'main', type: 'main', required: true }],
+  outPorts: [{ name: 'main', type: 'main', required: false }],
   ...overrides,
 });
 
@@ -44,9 +46,80 @@ function mount(data: Overrides = {}) {
 }
 
 describe('RunMapNode', () => {
-  it('says its state in words, not only in colour (§4.4)', () => {
+  /* §4.4 — never colour alone. On a 60px tile the word has nowhere to go, so
+     the three carriers are the tile's colour, the corner badge's **shape**, and
+     the state in the accessible name. That is the canvas's own arrangement, and
+     drawing the canvas's tile is the point of this component (F3). */
+  it('names its state to a reader who cannot see the colour', () => {
     mount({ card: card({ state: 'failed' }) });
-    expect(screen.getByRole('button', { name: /Pay/ })).toHaveTextContent('Failed');
+    expect(screen.getByRole('button', { name: 'Pay — Failed' })).toBeInTheDocument();
+  });
+
+  it('draws the canvas tile, not a card of its own: 60px, and the name below it', () => {
+    mount();
+    const box = screen.getByRole('button');
+    /* The **node box** is the tile, which is what keeps the ports on the
+       tile's edges — see `step-tile.tsx`. The tile itself fills it, so its own
+       size is `h-full w-full` rather than a second copy of the number. */
+    expect(box.style.width).toBe('60px');
+    expect(box.style.height).toBe('60px');
+    const tile = box.firstElementChild as HTMLElement;
+    expect(tile.className).toContain('h-full');
+    expect(tile.style.borderRadius).toBe('18px');
+    // The name is a sibling *after* the tile — the canvas's label-below, not a
+    // label beside a glyph.
+    expect(box.lastElementChild).toHaveTextContent('Pay');
+  });
+
+  /* The fix for a gate whose two branches left from one pixel and read as a
+     single line that forked later. React Flow anchors an edge to a *named*
+     handle, so one anonymous handle per side is one anchor per side however
+     many ports the step has — and `offsetPercent` is what spreads them down
+     the edge on the canvas. Same handles, same ids, same offsets here. */
+  it('gives every connected port its own handle, at the canvas’s ids and spread', () => {
+    mount({
+      card: card({
+        name: 'Gate',
+        outPorts: [
+          { name: 'approved', type: 'main', required: false },
+          { name: 'rejected', type: 'main', required: false },
+        ],
+      }),
+    });
+    const handles = Array.from(document.querySelectorAll('.react-flow__handle'));
+    const ids = handles.map((handle) => handle.getAttribute('data-handleid'));
+    expect(ids).toEqual(['in-main', 'out-approved', 'out-rejected']);
+    // A third and two thirds down the right edge — never the same pixel.
+    const outs = handles.filter((handle) => handle.getAttribute('data-handleid')?.startsWith('out-'));
+    expect(outs.map((handle) => (handle as HTMLElement).style.top)).toEqual([
+      '33.33333333333333%',
+      '66.66666666666666%',
+    ]);
+  });
+
+  /* The design's rule, and the one it states in its own words: *success is the
+     expected outcome — it is marked, not shouted*. A washed badge is what lets
+     the one failure on a map of forty finished tiles be found without reading
+     any of them, so it is worth a test rather than a comment. */
+  it('washes the badge on the outcomes nobody has to act on, and fills the rest', () => {
+    mount();
+    expect(screen.getByTitle('Done').className).not.toContain('text-white');
+    expect(screen.getByTitle('Done').style.background).toContain('var(--surface)');
+    cleanup();
+
+    mount({ card: card({ state: 'failed' }) });
+    expect(screen.getByTitle('Failed').className).toContain('text-white');
+    expect(screen.getByTitle('Failed').style.background).toBe('var(--danger)');
+  });
+
+  it('prints how long the step took — the number a map of a run can give', () => {
+    mount({ card: card({ durationMs: 1200 }) });
+    expect(screen.getByRole('button')).toHaveTextContent('1.2s');
+  });
+
+  it('says why there is no duration rather than printing nothing', () => {
+    mount({ card: card({ state: 'running' }) });
+    expect(screen.getByRole('button')).toHaveTextContent('running…');
   });
 
   it('is a real button, and says which step the reader is on', () => {
@@ -66,8 +139,10 @@ describe('RunMapNode', () => {
     // have not been taken.
     mount({ card: card({ id: 'decline', name: 'Decline', state: 'skipped' }) });
     const button = screen.getByRole('button');
-    expect(button.className).toContain('opacity-60');
-    expect(button).toHaveTextContent('Skipped');
+    // The canvas's own dim for the branch not taken, borrowed rather than
+    // restated — `STATE_CLASS.skipped`.
+    expect((button.firstElementChild as HTMLElement).className).toContain('opacity-[.42]');
+    expect(button).toHaveAccessibleName('Decline — Skipped');
   });
 
   it('says how many passes a loop ran, which the tree needs opening to show', () => {
@@ -82,6 +157,8 @@ describe('RunMapNode', () => {
 
   it('reads an unreached step differently once the run is over', () => {
     mount({ card: card({ state: 'idle' }), runFinished: false });
-    expect(screen.getByRole('button')).toHaveTextContent('Queued');
+    expect(screen.getByRole('button')).toHaveAccessibleName('Pay — Queued');
+    mount({ card: card({ state: 'idle' }), runFinished: true });
+    expect(screen.getAllByRole('button').at(-1)).toHaveAccessibleName('Pay — Didn’t run');
   });
 });

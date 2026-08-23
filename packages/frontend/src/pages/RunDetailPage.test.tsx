@@ -345,7 +345,10 @@ describe('run detail usage and timeline', () => {
 
     await screen.findByText('No steps were recorded for this run.');
     expect(screen.queryByTestId('run-timeline')).toBeNull();
-    expect(screen.queryByText('Where the time went')).toBeNull();
+    // The whole section, not just the bars: with no steps there is neither a
+    // map nor a timeline to head. (It used to name the old swapping heading,
+    // which after §4.9 would have passed whatever the page did.)
+    expect(screen.queryByText('The run, start to finish')).toBeNull();
   });
 
   it('shows a stepless run’s agent trace at run level', async () => {
@@ -562,7 +565,12 @@ describe('RunDetailPage', () => {
     expect(screen.getByText('hello')).toBeTruthy();
   });
 
-  it('shows the run-level Output section for a succeeded run with an assembled output', async () => {
+  /* The page-level **Output** section is gone, and this is the test that says
+     so rather than the one that has quietly stopped asserting anything: an
+     assembled output no longer draws a second copy of the run's JSON above the
+     map. What it still does is enable the hero's *Download the output*, which
+     is what the fetch is now for. */
+  it('draws no page-level Output section, even with an assembled output', async () => {
     stubApi(
       baseRoutes({
         [`/api/runs/${RUN_ID}/output`]: {
@@ -573,20 +581,11 @@ describe('RunDetailPage', () => {
     );
     mount();
 
-    expect(await screen.findByText('Output')).toBeTruthy();
-    expect(await screen.findByText('What this run produced.')).toBeTruthy();
-  });
-
-  it('shows no Output section for a run with nothing assembled', async () => {
-    stubApi(
-      baseRoutes({
-        [`/api/runs/${RUN_ID}/output`]: { output_ref: null, ports: {} },
-      }),
-    );
-    mount();
-
     expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
     expect(screen.queryByText('What this run produced.')).toBeNull();
+    expect(
+      await screen.findByRole('button', { name: /Download the output/i }),
+    ).not.toHaveAttribute('disabled');
   });
 
   it('auto-selects the failed step and shows its error', async () => {
@@ -1069,7 +1068,7 @@ describe('the approval banner', () => {
     expect(await screen.findByText('Refund 40?')).toBeTruthy();
     expect(screen.getByText(/Refunds go out tonight\./)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, approve' }));
 
     await vi.waitFor(() => {
       const posted = fetchMock.mock.calls.find(
@@ -1091,7 +1090,7 @@ describe('the approval banner', () => {
     mount();
 
     expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Yes, approve' })).toBeNull();
   });
 
   it('does not tell a parked run that all its steps finished', async () => {
@@ -1320,8 +1319,15 @@ const DEFINITION = {
   nodes_in_order: ['start', 'greet'],
 };
 
-describe('the version that ran', () => {
-  it('reads a published run’s own version, and the pane can say where a step’s input came from', async () => {
+describe('the workflow that ran', () => {
+  /** `GET /api/runs/{id}/definition` — one route for both a published version
+   *  and a draft test-run's snapshot. The page used to ask in two halves and
+   *  could only answer one. */
+  const ranDefinition = (definition: unknown, source = 'version', flow_version = 3) => ({
+    [`/api/runs/${RUN_ID}/definition`]: { source, flow_version, definition },
+  });
+
+  it('reads the workflow the run executed, and the pane can say where a step’s input came from', async () => {
     // Until F2 the page passed no canvas node ids at all, so **every row had an
     // empty `stepId`** — and `Input`'s first branch is `if (!node.stepId)`, the
     // one written for a row inside a sub-flow. So the second step of a two-step
@@ -1330,11 +1336,7 @@ describe('the version that ran', () => {
     // missing feature: a false sentence.
     const fetchMock = stubApi(
       baseRoutes({
-        [`/api/runs/${RUN_ID}`]: {
-          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
-          flow_version: 3,
-        },
-        '/api/flows/flow-1/versions/3': { version: 3, definition: DEFINITION },
+        ...ranDefinition(DEFINITION),
         [`/api/runs/${RUN_ID}/steps`]: {
           items: [
             step({}),
@@ -1360,24 +1362,28 @@ describe('the version that ran', () => {
     expect(await screen.findByText('Greet received 1 item from Start.')).toBeTruthy();
     expect(screen.queryByText(/ran inside another flow/)).toBeNull();
     expect(
-      fetchMock.mock.calls.some(([url]) => String(url).includes('/api/flows/flow-1/versions/3')),
+      fetchMock.mock.calls.some(([url]) => String(url).endsWith(`/api/runs/${RUN_ID}/definition`)),
     ).toBe(true);
   });
 
-  it('falls back to the draft for a test run, which has no stored version', async () => {
-    // `flow_version === 0` is a manual test of the draft. The draft is the only
-    // thing there is to read, and it may have moved on since — which is why
-    // this is the one case that does not claim the graph is the one that ran.
-    const fetchMock = stubApi(baseRoutes({ '/api/flows/flow-1': { id: 'flow-1', definition: DEFINITION } }));
+  it('asks one route, never the flow it belongs to', async () => {
+    // The old page asked `/api/flows/{id}` for a draft test run — the live
+    // draft, which may have been edited any number of times since. That request
+    // is the bug, not a fallback: whatever it returned, the page could not say
+    // it was the workflow that ran.
+    const fetchMock = stubApi(baseRoutes(ranDefinition(DEFINITION, 'snapshot', 0)));
     mount();
 
     await screen.findByRole('tree', { name: 'Execution tree' });
     await vi.waitFor(() =>
-      expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/flows/flow-1'))).toBe(true),
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).endsWith(`/api/runs/${RUN_ID}/definition`)),
+      ).toBe(true),
     );
-    expect(
-      fetchMock.mock.calls.some(([url]) => String(url).includes('/versions/')),
-    ).toBe(false);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/flows/flow-1'))).toBe(
+      false,
+    );
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/versions/'))).toBe(false);
   });
 
   /** `start → gate`, and the gate's two ports going to `pay` and `refuse`. */
@@ -1414,19 +1420,14 @@ describe('the version that ran', () => {
   };
 
   it('draws the step the run went around, because it knows the graph that ran', async () => {
-    // B8's synthesised rows were unreachable from this page: they are gated on
-    // `versionMatches`, which the editor can only hope for — its canvas *is*
-    // the draft — and which is true by construction here, because the page
-    // fetched the version the run executed. Without the row, a branch a run
-    // never took simply is not in the tree, and the reader is left to notice
-    // an absence.
+    // B8's synthesised rows are gated on `versionMatches`, which the editor can
+    // only hope for — its canvas *is* the draft — and which is a fact here,
+    // because the page fetched the workflow the run executed. Without the row,
+    // a branch a run never took simply is not in the tree, and the reader is
+    // left to notice an absence.
     stubApi(
       baseRoutes({
-        [`/api/runs/${RUN_ID}`]: {
-          ...(baseRoutes()[`/api/runs/${RUN_ID}`] as object),
-          flow_version: 3,
-        },
-        '/api/flows/flow-1/versions/3': { version: 3, definition: BRANCHED },
+        ...ranDefinition(BRANCHED),
         [`/api/runs/${RUN_ID}/steps`]: BRANCHED_STEPS,
       }),
     );
@@ -1437,26 +1438,29 @@ describe('the version that ran', () => {
     expect(within(tree).getByText('Pay')).toBeTruthy();
   });
 
-  it('invents nothing for a draft test run, whose graph may have moved on', async () => {
-    // Same run, same shape, read from the draft rather than a stored version.
-    // The draft is what the flow looks like *now*, so a "never ran" row would
-    // be a claim about a workflow this run may never have seen.
+  it('draws the untaken branch for a draft test run too, from its snapshot', async () => {
+    // This is the inversion the snapshot route bought. A draft run's definition
+    // used to be read from the *live* draft, which may have moved on — so the
+    // page refused to synthesise a row it could not stand behind. The snapshot
+    // is what the worker was handed, so the claim is as good as a version's and
+    // the run reads the same either way.
     stubApi(
       baseRoutes({
-        '/api/flows/flow-1': { id: 'flow-1', definition: BRANCHED },
+        ...ranDefinition(BRANCHED, 'snapshot', 0),
         [`/api/runs/${RUN_ID}/steps`]: BRANCHED_STEPS,
       }),
     );
     mount();
 
     const tree = await screen.findByRole('tree', { name: 'Execution tree' });
-    await vi.waitFor(() => expect(within(tree).getByText('Pay')).toBeTruthy());
-    expect(within(tree).queryByText('Refuse')).toBeNull();
+    await vi.waitFor(() => expect(within(tree).getByText('Refuse')).toBeTruthy());
+    expect(within(tree).getByText('Pay')).toBeTruthy();
   });
 
-  it('draws the run anyway when the version it ran is gone', async () => {
-    // A pruned version is a 404, and the page's subject is the run, which is
-    // unaffected. It degrades to what it drew before this query existed.
+  it('draws the run anyway when the workflow it ran is gone', async () => {
+    // A pruned version, or a draft run from before snapshots: the route 404s,
+    // and the page's subject is the run, which is unaffected. It degrades to
+    // what it drew before this query existed.
     stubApi(
       baseRoutes({
         [`/api/runs/${RUN_ID}`]: {

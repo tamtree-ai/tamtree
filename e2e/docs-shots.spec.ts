@@ -66,8 +66,8 @@ async function shootRunDetail(page: Page, scheme: string) {
   await page.goto('/runs');
   await expect(page.getByRole('row', { name: /Done/ }).first()).toBeVisible();
   await page.getByRole('row', { name: /Done/ }).first().click();
-  await expect(page.getByText('Where the time went')).toBeVisible();
-  await expect(page.getByText('What happened, step by step')).toBeVisible();
+  await expect(page.getByText('The run, start to finish')).toBeVisible();
+  await expect(page.getByText('Step by step')).toBeVisible();
   await settled(page);
   await page.screenshot({ path: `${SHOTS}/run-detail-${scheme}.png` });
 }

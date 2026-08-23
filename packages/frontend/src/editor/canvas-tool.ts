@@ -1,5 +1,5 @@
 /**
- * canvas-tool — the three pointer modes and the gestures each one binds.
+ * canvas-tool — the two pointer modes and the gestures each one binds.
  *
  * This module reverses the 2026-08-05 "no hand tool" decision. That decision
  * kept the pointer as the canvas's one resting tool so a plain click on blank
@@ -14,14 +14,26 @@
  * component, the `<ReactFlow>` props and the tests all read one source.
  */
 
-export type CanvasTool = 'hand' | 'edit' | 'select';
+/**
+ * Hand or select, and nothing else.
+ *
+ * There used to be a third, `edit`, whose whole job was to make a single click
+ * open a step's panel and a click on a name start a rename. Both turned out to
+ * be worse than what they replaced: the panel already opens on double-click and
+ * on the tile's pencil, so edit mode's click was a fourth way in that behaved
+ * differently from the other three, and it kept re-opening a panel the user had
+ * just closed. Renaming lives in the step panel's header, which is where you
+ * are when you are naming something. A mode whose only content is a shortcut to
+ * two things that were already reachable is chrome, so it is gone.
+ */
+export type CanvasTool = 'hand' | 'select';
 
 /** D5 — hand every visit, deliberately not persisted. A pointer mode is a
  *  posture you take for the next minute, not a preference; `subflow-expansion`
  *  is the pattern if that is ever reversed, but do not pre-build it. */
 export const DEFAULT_CANVAS_TOOL: CanvasTool = 'hand';
 
-export const CANVAS_TOOLS: readonly CanvasTool[] = ['select', 'edit', 'hand'];
+export const CANVAS_TOOLS: readonly CanvasTool[] = ['hand', 'select'];
 
 export interface ToolGestures {
   /** React Flow's `panOnDrag`. `true` = any button including left;
@@ -48,7 +60,6 @@ export function gesturesFor(tool: CanvasTool): ToolGestures {
  *  is the whole safety mechanism at the listener. */
 const SHORTCUTS: Readonly<Record<string, CanvasTool>> = {
   KeyV: 'select',
-  KeyE: 'edit',
   KeyH: 'hand',
 };
 
@@ -61,12 +72,10 @@ export function toolForKeyCode(code: string): CanvasTool | null {
 
 export const TOOL_LABELS: Readonly<Record<CanvasTool, string>> = {
   select: 'Select',
-  edit: 'Edit',
   hand: 'Hand',
 };
 
 export const TOOL_HINTS: Readonly<Record<CanvasTool, string>> = {
   select: 'Select (V) — drag a box to select several steps',
-  edit: 'Edit (E) — click a step to open it, click its name to rename',
   hand: 'Hand (H) — drag anywhere to pan the canvas',
 };

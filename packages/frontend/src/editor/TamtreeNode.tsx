@@ -70,169 +70,41 @@
  * top, accents from `PORT_COLORS`. Only the box they are anchored to changed.
  */
 
-import {
-  Handle,
-  Position,
-  useConnection,
-  useNodeConnections,
-  useStore,
-  type NodeProps,
-} from '@xyflow/react';
+import { useNodeConnections, useStore, type NodeProps } from '@xyflow/react';
 import { useQuery } from '@tanstack/react-query';
-import { Pencil, Pin, StickyNote, TriangleAlert } from 'lucide-react';
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { Layers, Pencil, Pin, StickyNote, TriangleAlert } from 'lucide-react';
+import { memo, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Input } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
-import { useCanvasActions, useCanvasTool } from './canvas-actions';
+import { useCanvasActions } from './canvas-actions';
 import { canvasTapProps, counterScaleStyle, useCanvasCounterScale } from './canvas-touch';
 import type { CanvasNode, TamtreeNodeData } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
 import { formatStepDuration } from './last-run';
 import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow-nodes';
-import { NodeIcon } from './node-icons';
-import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
+import { DATA_PORT_TYPES } from './ports';
 import { tileFromStatus, type TileRunState } from './run-graph';
 import { splitTags, tileTags } from './tile-tags';
-import { NODE_NAME_CLASS, NodeLabelStack, NodeMetaLine } from './node-label';
-import { LABEL_COLLAPSE_ZOOM, TILE_RADIUS, TILE_SIZE, tileFor, tileWash } from './tiles';
+import { NodeLabelStack, NodeMetaLine } from './node-label';
+import {
+  LABEL_COLLAPSE_ZOOM,
+  TILE_RADIUS,
+  TILE_SIZE,
+  tileFor,
+  tileState,
+} from './tiles';
+import { badgeFor } from './tile-status-badge';
+/* The tile, its label and its ports are **one drawing shared with the run
+   map**, not a convention two components each follow — see `step-tile.tsx`.
+   `PortHandle` is re-exported below because `SubflowGroupNode` has imported it
+   from here since W2.5 and the import path is not what this change is about. */
+import { PortHandle, StepTile } from './step-tile';
+
+export { PortHandle };
 import { TONE_DOT, healthBadge } from './trigger-health';
-import type { PortSpec } from './types';
-
-/** The icon:tile ratio. W2.5: 26 on 60 (was 44 on 72) — the mock's own value.
- *  The ratio drops from 61% to 43%, which is what gives the mock's tile its
- *  airy, less-cramped feel next to the old icon-filled square. */
-const ICON_SIZE = 26;
-
-type TileState =
-  | 'running'
-  /** D4: an approval gate is parked here. Warn-toned and still, not running:
-   *  a spinner on a step that has stopped and is waiting for a person is the
-   *  one claim a run surface must not make. */
-  | 'waiting'
-  | 'errored'
-  | 'selected'
-  | 'succeeded'
-  /** E1: the run is coming here but hasn't arrived. */
-  | 'queued'
-  /** E1: a branch decision means it never will. */
-  | 'skipped'
-  /** B1: a step the composer proposes adding. Not a run state and not in the
-   *  precedence list below — a ghost has no run to report and cannot be
-   *  selected, so it is the whole of what this tile is. */
-  | 'proposed'
-  | 'idle';
-
-/** The single active state, in precedence order (see the header). `hover` is
- *  left to CSS — it is the one state that doesn't need to beat anything.
- *  Lint is not in this list: it never owns the border.
- *
- *  E1 adds `queued` and `skipped` *below* selection, where the outcome states
- *  sit above it: an outcome is a fact worth interrupting a selection to show,
- *  whereas "hasn't run" and "won't run" are exactly the states you select a
- *  tile to ask about, so the selection ring has to survive them. */
-function tileState(
-  runState: TileRunState,
-  selected: boolean,
-  proposed: TamtreeNodeData['proposed'],
-): TileState {
-  /* B1: a ghost is drawn from the proposal, not from the document — there is
-     no run row behind it and React Flow never lets it be selected, so nothing
-     below can apply. The *other* proposal marks (`edited`, `removed`,
-     `applied`) are deliberately **not** here: they sit on a tile that has a
-     real run state and a real selection, and swallowing either would mean
-     clicking a change row lit a tile that then refused to show it was
-     selected. They are an outline and a tag over whatever this says. */
-  if (proposed === 'added') return 'proposed';
-  if (runState === 'running') return 'running';
-  /* Above selection, with the other outcomes: "this is why the run stopped"
-     is a fact worth interrupting a selection to show. */
-  if (runState === 'waiting') return 'waiting';
-  if (runState === 'failed') return 'errored';
-  if (selected) return 'selected';
-  if (runState === 'succeeded') return 'succeeded';
-  if (runState === 'queued') return 'queued';
-  if (runState === 'skipped') return 'skipped';
-  return 'idle';
-}
-
-/** Border and shadow per state. **Every state is a 1px hairline** — the
- *  prototype's own geometry (`.box` in `tamtreecanvas.html`: `border:1px solid
- *  rgba(96,44,186,.3)` at rest, nothing heavier in any state). This replaced
- *  the earlier vocabulary — 2px full-ink idle borders, 3px outcome borders and
- *  a 4px halo on every tile — after review against the prototype: at 60px the
- *  tile is small enough that a 2px edge at full saturation is a third of the
- *  glyph's own stroke weight, so the border competed with the drawing instead
- *  of framing it, and rings on every tile turned a run into a wall of haloes.
- *  Widths never move the box regardless: `box-sizing: border-box` keeps the
- *  60×60 constant, so the only thing at stake here is weight.
- *
- *  Two rules carry the whole set:
- *
- *  - **Colour, not thickness, tells the states apart.** Idle is the tile's own
- *    ink at 30% (`currentColor`, resolving against the `color: tile.ink` set
- *    below — a static Tailwind class rather than a per-render inline string);
- *    outcomes take `--good`/`--danger`/`--running` at the prototype's alphas.
- *  - **Only a state that is *about* this instant rings.** Done gets a 2px
- *    ring at 20%, errored a 3px one (`--danger-ring`), selected a 3px brand
- *    one plus the lift; idle, queued and skipped carry no ring at all, which
- *    is what lets the three that do read as emphasis.
- *
- *  Ring colours are `color-mix(… %, transparent)` off the saturated source
- *  token — **not** the `-soft` tokens, which are pre-mixed near-white pastels
- *  (`--good-soft` renders barely distinguishable from `--canvas-bg`) meant for
- *  opaque fills like the failure-text badge below. Mixing against a saturated
- *  source is what keeps a low-alpha ring visible on the near-white canvas; do
- *  not swap back to a `-soft` token here. */
-/*  D2 (answered 2026-08-17), and the reason this map changed: brand orange
- *  used to mean *running* and *selected* at once, so the one moment you most
- *  need to tell them apart — clicking the step that is running — was the one
- *  moment the tile could not. Running now takes `--running` (the same blue
- *  `RunChip` already uses for it, so the two surfaces agree), and selection
- *  keeps brand. Brand is the app's action colour and selection is the closest
- *  thing on a canvas to an action; a status has no business borrowing it. */
-const STATE_CLASS: Record<TileState, string> = {
-  /* The halo (`tamtree-tile-running`) is applied at the call site, not here —
-     it is conditional on the stream still being live (A7). */
-  running: 'border border-running',
-  /* Solid, not dashed, and no halo: something *is* here, it is simply not
-     moving. The ring is warn's, at succeeded's weight, so a parked gate reads
-     as a state of its own beside a finished step rather than as a variant of
-     running. */
-  waiting:
-    'border border-warn shadow-[0_0_0_3px_color-mix(in_srgb,var(--warn)_22%,transparent)]',
-  errored: 'border border-danger shadow-[0_0_0_3px_var(--danger-ring)]',
-  selected:
-    'border border-brand -translate-y-0.5 shadow-[0_0_0_3px_rgba(var(--brand-rgb),.26),0_8px_18px_-10px_rgba(17,24,39,.22)]',
-  succeeded:
-    'border [border-color:color-mix(in_srgb,var(--good)_55%,transparent)] shadow-[0_0_0_2px_color-mix(in_srgb,var(--good)_20%,transparent)]',
-  /* E1: both are *absences*, and both say so by going dashed and quiet rather
-     than by taking a colour — a colour would claim something happened here.
-     Queued keeps the tile's own ink (it is still going to run, and which step
-     it is still matters); skipped drops further and loses the ring entirely,
-     because the branch not taken is the single most common thing a person
-     misreads on a canvas and it needs to recede, not compete. */
-  queued: 'border border-dashed border-current opacity-[.55]',
-  skipped: 'border border-dashed border-line-2 opacity-[.42]',
-  /* B1: compose violet, dashed, and lighter than anything real. Violet because
-     the Composer is the only thing on this canvas that speaks in it, and a
-     proposal is the one thing here that is not yours yet. It used to be
-     `brand` — the hue the selection and the running step already own — which
-     left a ghost distinguishable from your own state by dash pattern alone.
-     Dashed for the same reason E1's absences are (this step is not there yet)
-     and translucent so a ghost never reads as a step someone forgot to
-     configure. No ring: idle's halo is what makes a real tile sit on the
-     canvas, and a ghost is supposed to hover above it. */
-  proposed: 'border-[1.5px] border-dashed border-compose opacity-[.62]',
-  /* No resting shadow: the prototype's tiles sit flat on the canvas and are
-     lifted only by the pointer, which is what makes the hover read as an
-     affordance rather than as decoration every tile already wears. */
-  idle:
-    'border [border-color:color-mix(in_srgb,currentColor_30%,transparent)] hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]',
-};
 
 /** B1's *additive* marks, for the three states that sit on a tile that is
  *  really there. An `outline` rather than a border: the border is spoken for by
@@ -256,127 +128,6 @@ const PROPOSAL_TAG: Record<NonNullable<TamtreeNodeData['proposed']>, { text: str
   removed: { text: '✦ Removing', className: 'bg-danger-soft text-danger-ink' },
   applied: { text: '✦ Added', className: 'bg-good-soft text-good-ink' },
 };
-
-function offsetPercent(index: number, count: number): string {
-  return `${((index + 1) / (count + 1)) * 100}%`;
-}
-
-/** Exported so `SubflowGroupNode` draws the *same* handles from the same
- *  manifest: an expanded step keeps its id and its ports, which is what lets
- *  the frame inherit every edge without a single connection being rewritten.
- *  Two copies of this convention is how those edges would drift apart. */
-export function PortHandle({
-  port,
-  index,
-  count,
-  direction,
-  labeled,
-  ink,
-}: {
-  port: PortSpec;
-  index: number;
-  count: number;
-  direction: 'in' | 'out';
-  labeled: boolean;
-  /** W2.5: the tile's category ink, for the "out" border rule below. Omitted
-   *  by `SubflowGroupNode` (a frame, not a tile) — its ports just keep the
-   *  neutral `PORT_COLORS.main` they always had. */
-  ink?: string;
-}) {
-  /* A boolean selector, not the whole connection object: this subscribes every
-     port on the canvas, and anything finer-grained would re-render all of them
-     on every pointer move of a drag. */
-  const connecting = useConnection((c) => c.inProgress);
-  const isData = DATA_PORT_TYPES.has(port.type);
-  const position = isData
-    ? direction === 'in'
-      ? Position.Left
-      : Position.Right
-    : direction === 'in'
-      ? Position.Bottom
-      : Position.Top;
-  const offset = offsetPercent(index, count);
-  const placement =
-    position === Position.Left || position === Position.Right
-      ? { top: offset }
-      : { left: offset };
-  /* W2.5: 11×11 (was 10). The *in* border keeps `PORT_COLORS.main`, which
-     W2.6 moved onto the mock's own literal in-port grey (`--port-in`, was
-     `--ink-3` — see `ports.ts`).
-     The *out* border on a data port takes the category ink instead — a new
-     rule the mock introduces — so the port you leave from reads as "this
-     step", not as a generic data-port grey. `error`/`ai_*` ports keep their
-     own semantic colour (danger red, brand) in both directions; that
-     distinction predates the mock and isn't something it covers. */
-  const borderColor = direction === 'out' && port.type === 'main' && ink ? ink : PORT_COLORS[port.type];
-  /* Flush, not standing off. The port used to sit 10.5px clear of the tile on
-     an earlier mock's advice, which put a visible dot in the gap and started
-     every connection from *it* rather than from the step: a tile, a floating
-     circle, and then a line. `tamtreecanvas.html` draws no port at all and
-     every path leaves the tile's own edge (`M112,242` against a tile whose
-     right edge is x=112), so the dot's centre moves onto the border — half its
-     11px on each side — and the edge it anchors now touches the step.
-     Left/right only; the `ai_*` cluster ports (top/bottom) are not part of the
-     prototype's model and keep React Flow's default placement. */
-  const standoff =
-    position === Position.Left
-      ? { left: -5.5 }
-      : position === Position.Right
-        ? { right: -5.5 }
-        : {};
-
-  return (
-    <>
-      <Handle
-        id={`${direction}-${port.name}`}
-        type={direction === 'in' ? 'target' : 'source'}
-        position={position}
-        title={`${port.name} (${port.type})`}
-        /* Invisible until wanted — see `tamtree-port` in `tokens.css`. The
-           prototype has no ports on its canvas, but it is a drawing and this
-           is a graph you build: something has to be draggable, so the dot
-           resolves on hovering the step and while a connection is in flight,
-           and is not there the rest of the time.
-
-           `connecting` is the second half of that: React Flow's own
-           `connectionindicator` marks *valid ends* mid-drag, but at rest it
-           marks every startable handle too, so it cannot tell the two apart
-           on its own. Pairing it with the store's `inProgress` is what lets
-           the whole canvas show you where a dragged connection can land
-           without lighting every port on the canvas the rest of the time. */
-        className={cn('tamtree-port', connecting && 'tamtree-port-connecting')}
-        style={{
-          ...placement,
-          ...standoff,
-          width: 11,
-          height: 11,
-          background: 'var(--surface)',
-          border: `2px solid ${borderColor}`,
-        }}
-      />
-      {/* Multi-port labels sit *outside* the tile now — inside a 72px box they
-          would collide with the icon. They keep their existing geometry
-          (offset along the edge, centred on the handle), only the anchor
-          changed. */}
-      {labeled && (
-        <span
-          className="pointer-events-none absolute whitespace-nowrap text-xs font-semibold text-ink-3"
-          style={
-            position === Position.Right
-              ? { left: TILE_SIZE + 8, top: offset, transform: 'translateY(-50%)' }
-              : position === Position.Left
-                ? { right: TILE_SIZE + 8, top: offset, transform: 'translateY(-50%)' }
-                : position === Position.Bottom
-                  ? { left: offset, top: TILE_SIZE + 8, transform: 'translateX(-50%)' }
-                  : { left: offset, bottom: TILE_SIZE + 8, transform: 'translateX(-50%)' }
-          }
-        >
-          {port.name}
-        </span>
-      )}
-    </>
-  );
-}
 
 /** A corner badge. Each caller supplies its own `placement` (position, size,
  *  radius) as a literal Tailwind string — pinned is the mock's 22px/radius-7
@@ -448,99 +199,6 @@ function Badge({
   );
 }
 
-/**
- * The run-status corner badge.
- *
- * History worth keeping, because this has now moved twice. It began as a 19px
- * icon-in-circle; W2.5 shrank it to a 13px colour-only dot, on the grounds that
- * the *lucide* icon inside it did not survive the tile shrinking from 72px to
- * 60px. E1 restores a glyph, because colour alone is the whole problem: a
- * running tile, a succeeded tile and a failed tile were told apart by hue and
- * nothing else, which fails anyone who cannot separate those hues and fails
- * everyone at the zoom where a tile is 30px and its border is one pixel.
- *
- * What makes it work this time is that the glyph is *text* — `✓` at `text-xs`,
- * extrabold, white on a filled disc — not a stroked icon at that size, which is
- * what actually stopped reading. The prototype draws the same badge at the same
- * proportion (21px on its ~68px tile; 19 on 60 here), so this is a return to a
- * size that has been looked at, not a revert. Its 11px type becomes `text-xs`:
- * D7's scale is six steps and only six, and `page-conformance` enforces it.
- *
- * `role="status"` and the label are unchanged: `Running` / `Done` /
- * `Failed` / `Skipped` still announce, and now the glyph says the same thing
- * to the eye.
- */
-function StatusBadge({
-  color,
-  label,
-  glyph,
-  pulse = false,
-}: {
-  color: string;
-  label: string;
-  glyph?: ReactNode;
-  pulse?: boolean;
-}) {
-  /* No glyph — `idle`'s "Ready" — stays the quiet 13px dot it has been. There
-     is no outcome to spell out, and a badge that shouts "nothing has happened"
-     on every tile of an unrun flow is the loudest thing on the canvas. */
-  const bare = glyph === undefined;
-  return (
-    <span
-      role="status"
-      aria-label={label}
-      title={label}
-      className={cn(
-        'absolute z-[2] grid place-items-center rounded-full border-page',
-        bare
-          ? '-right-[4px] -top-[4px] h-[13px] w-[13px] border-[2.5px]'
-          : '-right-[6px] -top-[6px] h-[19px] w-[19px] border-2 text-xs font-extrabold leading-none text-white',
-        pulse && 'tamtree-status-pulse',
-      )}
-      style={{ background: color, boxShadow: `0 0 0 2px color-mix(in srgb, ${color} 22%, transparent)` }}
-    >
-      {glyph}
-    </span>
-  );
-}
-
-/** The badge's spinner. Two turning arcs would be a lucide icon at 9px; this is
- *  a bordered circle with one contrasting edge, which is legible at any size
- *  because it is a shape rather than a drawing. */
-function BadgeSpinner() {
-  return (
-    <span
-      aria-hidden
-      className="tamtree-badge-spin block h-[9px] w-[9px] rounded-full border-2 border-white/45 border-t-white"
-    />
-  );
-}
-
-/** The corner badge for a tile's run state, or nothing. `queued` deliberately
- *  has none — see the call site. */
-function badgeFor(runState: TileRunState): ReactNode {
-  switch (runState) {
-    case 'running':
-      return <StatusBadge color="var(--running)" label="Running" glyph={<BadgeSpinner />} pulse />;
-    /* No spinner and no pulse — the two things that say "working". A pause
-       glyph, because that is what a gate does to a run. */
-    case 'waiting':
-      return <StatusBadge color="var(--warn)" label="Waiting for you" glyph="⏸" />;
-    case 'succeeded':
-      return <StatusBadge color="var(--good)" label="Done" glyph="✓" />;
-    case 'failed':
-      return <StatusBadge color="var(--danger)" label="Failed" glyph="!" />;
-    /* An en dash, not a hyphen: at this size a hyphen is three pixels and reads
-       as a speck of dirt on the badge. */
-    case 'skipped':
-      return <StatusBadge color="var(--ink-3)" label="Skipped — the run went another way" glyph="–" />;
-    case 'idle':
-      return <StatusBadge color="var(--line-2)" label="Ready" />;
-    default:
-      return null;
-  }
-}
-
 /** W2: the same 1s-resolution clock `RunChip` ticks the header with, scoped
  *  to one node — starts and stops with the step, not the component's own
  *  mount/unmount. */
@@ -556,124 +214,61 @@ function useTickingElapsed(startedAt: number | null | undefined): string | null 
 }
 
 /**
- * The tile's name, editable in place while the canvas is in edit mode.
+ * The tile's name.
  *
- * A step's name **is** its id, so committing one is a refactor of the whole
- * definition — which is why this owns no rename logic at all and hands the text
- * to the canvas's one rename path. It owns exactly the editing session: the
- * draft, the refusal, and the three ways out.
+ * Plain text, and only ever that. It used to turn into an input while the canvas
+ * was in edit mode — a mode that has since gone, because its only two powers
+ * (a click that opens the panel, a click that starts a rename) were both
+ * reachable without it and both made a plain click on a busy canvas do something
+ * the user had not asked for.
  *
- * `Escape` stops here rather than travelling on. The canvas's escape chain
- * clears the selection, and cancelling a rename you started by mistake must not
- * also throw away the step you were working on — a cancel that costs more than
- * the thing it cancels is one people learn not to press.
+ * Renaming lives in the step panel's header, which is the one rename path and
+ * the place you already are when you are naming a step. A step's name **is** its
+ * id, so committing one is a refactor of the whole definition; that is not a
+ * thing to start by clicking a label.
  */
-function InlineName({
+function TileName({
   name,
   collapsedInitial,
-  editable,
   tooltip,
-  problemFor,
-  onCommit,
 }: {
   name: string;
-  /** Zoomed out the tile shows one letter; there is nothing to rename there. */
+  /** Zoomed out the tile shows one letter instead of the name. */
   collapsedInitial: string | null;
-  editable: boolean;
   tooltip?: string;
-  problemFor: (next: string) => string | null;
-  onCommit: (next: string) => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-
-  // Leaving edit mode (or a soft freeze arriving) abandons an open session
-  // rather than stranding an input the mode no longer explains.
-  useEffect(() => {
-    if (!editable) setDraft(null);
-  }, [editable]);
-
-  /* Focus on mount, via the ref callback rather than an effect: the input only
-     exists while a session is open, so "mounted" and "just started editing" are
-     the same moment and there is no second signal to keep in step. Selecting
-     the text too — the common rename replaces the name rather than appends. */
-  const focusOnMount = (el: HTMLInputElement | null) => {
-    if (!el) return;
-    el.focus();
-    el.select();
-  };
-
-  if (draft === null || collapsedInitial !== null) {
-    return (
-      <span
-        title={tooltip}
-        onClick={
-          editable
-            ? (event) => {
-                // The click still selects the node underneath — this only stops
-                // it reaching the pane and clearing the selection first.
-                event.stopPropagation();
-                setDraft(name);
-              }
-            : undefined
-        }
-        className={cn(
-          NODE_NAME_CLASS,
-          collapsedInitial !== null ? '' : 'truncate',
-          editable &&
-            'nodrag nopan pointer-events-auto cursor-text rounded-sm px-1 hover:bg-surface-2',
-        )}
-      >
-        {collapsedInitial ?? name}
-      </span>
-    );
-  }
-
-  const problem = problemFor(draft);
-  const commit = () => {
-    if (problem) return; // stay open; the sentence below says why
-    if (draft.trim() !== name) onCommit(draft);
-    setDraft(null);
-  };
-
   return (
-    <span className="flex flex-col items-center gap-[2px]">
-      {/* The app's field recipe, worn down to the tile's own type. The shared
-          `Input`, not a bare element, so the invalid state paints the same
-          danger border and glow it does in every panel — a rename refused on
-          the canvas and a rename refused in the inspector are one thing. */}
-      <Input
-        ref={focusOnMount}
-        value={draft}
-        aria-label={`Rename ${name}`}
-        aria-invalid={problem ? true : undefined}
-        onChange={(event) => setDraft(event.target.value)}
-        onClick={(event) => event.stopPropagation()}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          event.stopPropagation();
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            commit();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            setDraft(null);
-          }
-        }}
-        className={cn(
-          'nodrag nopan pointer-events-auto w-[150px] px-1 py-[2px]',
-          'text-center text-sm font-bold leading-none tracking-[-0.01em]',
-        )}
-      />
-      {problem && (
-        <span className="max-w-[180px] rounded-sm bg-danger-soft px-[6px] py-[2px] text-center text-xs font-medium leading-snug text-danger-ink">
-          {problem}
-        </span>
+    <span
+      title={tooltip}
+      className={cn(
+        'text-sm font-bold leading-none tracking-[-0.01em] text-ink',
+        collapsedInitial !== null ? '' : 'truncate',
       )}
+    >
+      {collapsedInitial ?? name}
     </span>
   );
 }
 
-export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodeProps<CanvasNode>) {
+/* `id` is React Flow's, and it is deliberately not `data.instance.id`.
+
+   For a step in the parent's own graph the two are the same string. For a step
+   *projected into a frame* they are not: the node is `sub:{step}:{child}` while
+   `data.instance` is the child's own record, carrying its bare id. Every canvas
+   action is addressed in the *canvas's* namespace — `openNodePanel` parses the
+   prefix to know which document a step belongs to, and `addAfterStep` the same —
+   so a tile handing over `instance.id` names a node the canvas cannot find.
+
+   That was a real defect twice over: the pencil on a step inside a frame looked
+   dead (the panel reopened on whatever was selected before, which is often
+   nothing), and `+` inside a frame took the parent branch and did nothing. The
+   bare id is still the right thing for the *label* — it is what expressions
+   reference — so `label` keeps it and only the actions changed. */
+export const TamtreeNode = memo(function TamtreeNode({
+  data,
+  id: nodeId,
+  selected,
+}: NodeProps<CanvasNode>) {
   const {
     instance,
     manifest,
@@ -720,8 +315,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
   // control counter-scales; the tile does not, because the tile shrinking is
   // the whole point of zooming out.
   const counter = useCanvasCounterScale();
-  const { onAddAfter, onEditNode, onRenameNode, renameProblem } = useCanvasActions();
-  const tool = useCanvasTool();
+  const { onAddAfter, onEditNode } = useCanvasActions();
 
   // P12.2 TR10e: only registered triggers carry health, so the dot's presence
   // is itself the "this is live" signal.
@@ -840,8 +434,14 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
         // preventDefaults the touch sequence to own panning.
         {...canvasTapProps(expansion.onToggle)}
         style={counterScaleStyle(counter, 'top center')}
-        className="canvas-counter nodrag nopan pointer-events-auto rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
+        className="canvas-counter nodrag nopan pointer-events-auto flex items-center gap-1 rounded-sm bg-surface-2 px-[7px] py-[2px] text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink pointer-coarse:h-11 pointer-coarse:px-3"
       >
+        {/* The glyph carries the "there is a workflow in here" half, so the pill
+            says what it opens rather than only that it opens. "Expand" alone is
+            true of a disclosure triangle on anything; a collapsed child-flow
+            step needs to be legible as a container before anyone thinks to
+            press it. */}
+        <Layers className="h-3 w-3" aria-hidden />
         {expansion.expanded ? 'Collapse ▴' : 'Expand ▾'}
       </button>
     ) : null;
@@ -899,13 +499,65 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           there you are reading the *shape* of the workflow, and that is exactly
           where a loop must not look like a plain step. Pure CSS off the tile's
           own category hue, no new data, and `pointer-events-none` so it can
-          never eat a click meant for the tile. */}
+          never eat a click meant for the tile.
+
+          Opacities raised from 0.3/0.15 on 2026-08-22: at those values the
+          stack was invisible against the canvas dot grid at anything but full
+          zoom, so a collapsed loop read as an ordinary step and the one thing
+          this decoration exists to say went unsaid. */}
       {/* D2 — this step's child flow has edits that are not on the server.
           Deliberately drawn even when the frame is *collapsed*, which is the
           case it exists for: collapsing hides the edits, and without a mark
           here there is nothing anywhere on screen saying unsaved work exists.
           It sits on the layered stack's own corner rather than taking a badge
           slot, because all four of those are spoken for. */}
+      {/* Ask 5 — the way into a step's panel that does not require knowing about
+          double-click. A bubble hung off the tile's outer top-left corner.
+
+          It used to sit in the meta row beside the Expand pill, on the rule
+          that all four tile corners were spoken for (pinned TL, run status TR,
+          note BL, lint BR). Down there it read as part of the *label*, and on a
+          child-flow step it shared a row with the Expand pill and had to be
+          pulled out of the flow to stop shoving that pill off centre. On the
+          corner it reads as belonging to the tile, which is what it acts on.
+
+          The corners rule still holds — this is *outside* the box, where only
+          the child-dirty dot lives (outer bottom-left). The one real collision
+          is the pinned badge at `-left-[9px] -top-[9px]`, so when a step is
+          pinned the pencil steps along the top edge instead of sitting on it: a
+          control must not cover a state, and a state a decoration can hide is a
+          state nobody trusts. */}
+      {onEditNode && !collapsed && (
+        <button
+          type="button"
+          data-testid="node-edit"
+          aria-label={`Edit ${label}`}
+          title={`Edit ${label}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onEditNode(nodeId);
+          }}
+          // F3: a tap never became a click inside the canvas — React Flow
+          // preventDefaults the touch sequence to own panning.
+          {...canvasTapProps(() => onEditNode(nodeId))}
+          style={{
+            left: pinned ? 16 : -10,
+            top: -10,
+            ...counterScaleStyle(counter, 'bottom right'),
+          }}
+          className={cn(
+            'canvas-counter nodrag nopan pointer-events-auto absolute z-[6]',
+            'flex size-[22px] items-center justify-center rounded-full',
+            'border border-line bg-surface text-ink-2 shadow-pop',
+            'hover:bg-hover hover:text-ink',
+            'transition-opacity duration-short ease-standard',
+            'pointer-coarse:size-11',
+            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+          )}
+        >
+          <Pencil className="h-3 w-3" aria-hidden />
+        </button>
+      )}
       {childDirty && (
         <span
           role="status"
@@ -930,22 +582,23 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
               fact about how far back a layer stands. */}
           <span
             className="absolute border border-dashed border-current"
-            style={{ inset: -4, borderRadius: TILE_RADIUS + 4, opacity: 0.3 }}
+            style={{ inset: -4, borderRadius: TILE_RADIUS + 4, opacity: 0.55 }}
           />
           <span
             className="absolute border border-dashed border-current"
-            style={{ inset: -8, borderRadius: TILE_RADIUS + 8, opacity: 0.15 }}
+            style={{ inset: -9, borderRadius: TILE_RADIUS + 9, opacity: 0.3 }}
           />
         </div>
       )}
-      <div
-        data-state={state}
-        data-proposed={proposed}
+      <StepTile
+        dataState={state}
+        dataProposed={proposed}
         title={tooltip}
+        state={state}
+        ink={tile.ink}
+        type={instance.type}
+        manifest={manifest}
         className={cn(
-          'relative flex h-full w-full items-center justify-center border-solid',
-          'transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard',
-          STATE_CLASS[state],
           /* A7: the halo is an assertion that something is happening *right
              now*, so it is kept out of `STATE_CLASS` and applied only while the
              stream is actually delivering. With the connection down the border
@@ -959,25 +612,11 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
              measures each handle's offset inside the node element, so a
              transform on anything the handles sit inside is measured along
              with them — and a tile caught mid-entrance anchors its edges
-             inside itself, permanently. The handles are siblings of this div,
+             inside itself, permanently. The handles are siblings of this box,
              so they are out of its way. */
           entering && 'tamtree-tile-in',
-          /* The entrance scales *this* box, never the wrapper. React Flow
-             measures each handle's offset inside the node element, so a
-             transform on anything the handles sit inside is measured along
-             with them — and a tile caught mid-entrance anchors its edges
-             inside itself, permanently. The handles are siblings of this div,
-             so they are out of its way. */
         )}
-        style={{
-          borderRadius: TILE_RADIUS,
-          background: tileWash(tile.ink),
-          /* Also what idle's `border-current`/`currentColor` ring resolve
-             against — see `STATE_CLASS`'s comment. */
-          color: tile.ink,
-        }}
       >
-        <NodeIcon type={instance.type} manifest={manifest} size={ICON_SIZE} />
 
         {/* -- badges: one per corner, ever (see header) -------------------- */}
         {pinned && (
@@ -1024,7 +663,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             <StickyNote size={11} strokeWidth={2} aria-hidden />
           </Badge>
         )}
-      </div>
+      </StepTile>
 
       {/* The trailing `+`: add the next step from the step it follows.
           T4.3 made adding `+`-driven, but every `+` was a *global* one — the
@@ -1054,9 +693,9 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           title={`Add a step after ${label}`}
           onClick={(event) => {
             event.stopPropagation();
-            onAddAfter(instance.id);
+            onAddAfter(nodeId);
           }}
-          {...canvasTapProps(() => onAddAfter(instance.id))}
+          {...canvasTapProps(() => onAddAfter(nodeId))}
           style={{
             left: TILE_SIZE + 10,
             top: TILE_SIZE / 2 - 14,
@@ -1086,17 +725,11 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
             right after it, just without the pill around either. */}
         <span className="flex max-w-[150px] items-center gap-1">
           {/* Zoomed out, the name is unreadable — so it says one letter and the
-              tiles carry the shape of the workflow on their own. Plain text in
-              hand and select mode; only edit mode makes it a field, because a
-              name that turns into an input under any click would make every
-              mis-aimed click on a busy canvas start a rename. */}
-          <InlineName
+              tiles carry the shape of the workflow on their own. */}
+          <TileName
             name={label}
             collapsedInitial={collapsed ? label.charAt(0) : null}
-            editable={tool === 'edit' && Boolean(onRenameNode)}
             tooltip={tooltip}
-            problemFor={(next) => renameProblem?.(instance.id, next) ?? null}
-            onCommit={(next) => onRenameNode?.(instance.id, next)}
           />
           {badge && !collapsed && (
             <span
@@ -1117,56 +750,7 @@ export const TamtreeNode = memo(function TamtreeNode({ data, selected }: NodePro
           </span>
         )}
 
-        {/* Ask 5 — the way into a step's panel that does not require knowing
-            about double-click. It sits in the meta row beside the Expand pill
-            rather than on the tile: all four tile corners are spoken for
-            (pinned TL, run status TR, note BL, lint BR) and that rule is worth
-            more than this button's proximity to the icon.
-
-            Revealed on hover or selection, the same split the last-run line
-            uses two blocks down — a tablet's tap selects, a mouse can hover —
-            so nothing new is being taught here. */}
-        {onEditNode && !collapsed ? (
-          <span className="relative flex items-center justify-center">
-            {expansionPill}
-            <button
-              type="button"
-              data-testid="node-edit"
-              aria-label={`Edit ${label}`}
-              title={`Edit ${label}`}
-              onClick={(event) => {
-                event.stopPropagation();
-                onEditNode(instance.id);
-              }}
-              // F3: a tap never became a click inside the canvas — React Flow
-              // preventDefaults the touch sequence to own panning.
-              {...canvasTapProps(() => onEditNode(instance.id))}
-              style={counterScaleStyle(counter, 'top center')}
-              className={cn(
-                'canvas-counter nodrag nopan pointer-events-auto flex items-center rounded-sm',
-                'bg-surface-2 px-[7px] py-[4px] text-ink-2 hover:bg-hover hover:text-ink',
-                'transition-opacity duration-short ease-standard',
-                'pointer-coarse:h-11 pointer-coarse:px-3',
-                /* Beside the pill, but *out of the flow* when there is one. The
-                   reveal is an opacity fade, so a hidden pencil still holds its
-                   width — in flow it pushed the Expand pill 15px off the tile's
-                   centre on every child-flow step, measured in a browser, and a
-                   pill visibly off-centre under a centred name reads as a
-                   rendering fault. Hanging it off the pill's left edge leaves
-                   the pill exactly where it has always been.
-
-                   With no pill it is the row's only child and centres itself,
-                   which is what a plain step wants. */
-                expansionPill && 'absolute right-full mr-1',
-                selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-              )}
-            >
-              <Pencil className="h-3 w-3" aria-hidden />
-            </button>
-          </span>
-        ) : (
-          expansionPill
-        )}
+{expansionPill}
 
         {/* W2.5: the meta slot. One line, chosen by precedence — (1) running
             → the W2 ticking elapsed, mono + brand-ink; (2) otherwise → the W1

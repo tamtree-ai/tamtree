@@ -18,18 +18,29 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { getRunEventPayload, type RunEventOut, type StepOut } from '../../lib/flows';
+import { getRunEventPayload, type RunEventOut } from '../../lib/flows';
 import { getObservabilityConfig } from '../../lib/observability';
 import { formatDuration, formatTokens, formatUsd } from '../../lib/format';
 import { cn } from '../../lib/utils';
 
-/** Does this step have agent internals worth a trace panel? */
-export function hasAgentTrace(step: StepOut): boolean {
-  return step.node_type.startsWith('crew.') || step.node_type === 'tamtree.agent';
+/**
+ * Does a step of this **type** have agent internals worth a trace panel?
+ *
+ * Takes the type rather than the row (Bucket 2, B5). The editor's drawer has no
+ * `StepOut` — its model is the run tree, whose `RunNode.nodeType` is the same
+ * string off the same row — so a predicate over `StepOut` could only ever have
+ * served `/runs/:id`, which is how one gap analysis's central finding (two
+ * renderings of one run drift) reproduces itself. `undefined` is a row whose
+ * own `run_steps` row has not landed, or a `never-ran` row that has none: no
+ * type, no claim.
+ */
+export function hasAgentTrace(nodeType: string | undefined): boolean {
+  if (!nodeType) return false;
+  return nodeType.startsWith('crew.') || nodeType === 'tamtree.agent';
 }
 
 /**
- * The events belonging to one step — or, for `step: null`, to the whole run.
+ * The events belonging to one step — or, for `stepId: null`, to the whole run.
  *
  * The run-level case is not a convenience: a **crew run records no steps at
  * all** (a crew flow only runs through a conversation, and a crew segment
@@ -38,10 +49,18 @@ export function hasAgentTrace(step: StepOut): boolean {
  *
  * A crew segment's events carry `step_id: "crew"` rather than a node id, so a
  * step with no id match falls back to those rather than showing nothing.
+ *
+ * The id, not the row (B5). `StepOut.node_id` and `RunNode.path` are the same
+ * qualified node id — a sub-flow's steps and a loop's passes namespace theirs
+ * with a dot-terminated prefix, and the events are keyed by exactly that — so
+ * both surfaces can ask this question with what they already hold.
  */
-export function eventsForStep(events: RunEventOut[], step: StepOut | null): RunEventOut[] {
-  if (step === null) return events;
-  const exact = events.filter((event) => event.step_id === step.node_id);
+export function eventsForStep(
+  events: readonly RunEventOut[],
+  stepId: string | null,
+): RunEventOut[] {
+  if (stepId === null) return [...events];
+  const exact = events.filter((event) => event.step_id === stepId);
   return exact.length > 0 ? exact : events.filter((event) => event.step_id === 'crew');
 }
 
@@ -235,17 +254,18 @@ function TraceRow({ runId, event }: { runId: string; event: RunEventOut }) {
 
 interface Props {
   runId: string;
-  /** The step whose slice to show, or `null` for the whole run (crew runs). */
-  step: StepOut | null;
-  events: RunEventOut[];
+  /** The qualified node id whose slice to show, or `null` for the whole run
+   *  (crew runs, which record no steps to hang a trace off). */
+  stepId: string | null;
+  events: readonly RunEventOut[];
   /** True while the run's events are still loading. */
   loading: boolean;
   /** Standalone, rather than nested inside a step inspector. */
   standalone?: boolean;
 }
 
-export function AgentTracePanel({ runId, step, events, loading, standalone = false }: Props) {
-  const mine = eventsForStep(events, step);
+export function AgentTracePanel({ runId, stepId, events, loading, standalone = false }: Props) {
+  const mine = eventsForStep(events, stepId);
   // Capture-off does not produce empty `llm_call` rows — OB-T2 emits the event
   // only when capture is on — so the absence of model calls is silent unless we
   // go and ask why. Viewer-readable, and cached across every step's panel.

@@ -53,20 +53,44 @@ export interface MetaBarProps {
   /** Short facts, rendered in order and separated by `·`. Falsy entries are
    *  dropped, so a caller can inline a condition without building an array. */
   items: ReactNode[];
+  /**
+   * `md` is the page measure this was extracted at — 13px facts above a title,
+   * with room to breathe.
+   *
+   * `sm` is the same row inside a strip of chrome: the run drawer's header is a
+   * 38px bar carrying a summary, a version chip and three controls, and 13px
+   * facts at `gap-2` wrap it onto a second line. `RunHeadline` had forked the
+   * whole component over exactly this — its own `<Dot/>`, its own flex row — so
+   * one dotted fact row was two components that disagreed about the separator's
+   * colour. A size is the honest difference; a second component was not.
+   */
+  size?: 'sm' | 'md';
+  /** Keep the row on one line, clipping rather than wrapping. For a fact row in
+   *  a fixed-height bar, where a wrap would push the bar's controls out of it. */
+  nowrap?: boolean;
   className?: string;
 }
 
 /** A `·`-separated row of small facts. The separators are decorative — screen
  *  readers get the items, not the punctuation. */
-export function MetaBar({ items, className }: MetaBarProps) {
+export function MetaBar({ items, size = 'md', nowrap, className }: MetaBarProps) {
   const shown = items.filter(Boolean);
   if (shown.length === 0) return null;
+  const gap = size === 'sm' ? 'gap-1.5' : 'gap-2';
   return (
-    <div className={cn('flex flex-wrap items-center gap-2 text-sm text-ink-3', className)}>
+    <div
+      className={cn(
+        'flex items-center text-ink-3',
+        gap,
+        size === 'sm' ? 'text-xs' : 'text-sm',
+        nowrap ? 'min-w-0 flex-nowrap' : 'flex-wrap',
+        className,
+      )}
+    >
       {shown.map((item, i) => (
         // Index keys are correct here: these are positional facts with no
         // identity of their own, and the list is never reordered in place.
-        <span key={i} className="inline-flex items-center gap-2">
+        <span key={i} className={cn('inline-flex min-w-0 items-center', gap)}>
           {i > 0 && (
             <span aria-hidden className="text-ink-3/60">
               ·

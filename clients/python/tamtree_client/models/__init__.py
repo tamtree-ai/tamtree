@@ -373,6 +373,8 @@ from .resource_summary import ResourceSummary
 from .rollout_out import RolloutOut
 from .run_decision_in import RunDecisionIn
 from .run_decision_in_decision import RunDecisionInDecision
+from .run_definition_out import RunDefinitionOut
+from .run_definition_out_source import RunDefinitionOutSource
 from .run_detail import RunDetail
 from .run_event_out import RunEventOut
 from .run_event_out_payload import RunEventOutPayload
@@ -889,6 +891,8 @@ __all__ = (
     "RolloutOut",
     "RunDecisionIn",
     "RunDecisionInDecision",
+    "RunDefinitionOut",
+    "RunDefinitionOutSource",
     "RunDetail",
     "RunEventOut",
     "RunEventOutPayload",

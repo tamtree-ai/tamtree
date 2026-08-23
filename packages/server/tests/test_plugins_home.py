@@ -106,6 +106,32 @@ def test_every_plugin_is_a_workspace_member(distribution: str) -> None:
 
 
 @pytest.mark.parametrize("distribution", [d.name for d in _distributions()] or [""])
+def test_every_plugin_is_installed_by_a_dev_sync(distribution: str) -> None:
+    """Membership lints a plugin; only a dependency edge *installs* it.
+
+    `uv sync` resolves the root project's dependencies and groups and prunes
+    everything else, so a workspace member nothing depends on is not merely
+    skipped — it is uninstalled from an environment that already had it. That is
+    exactly how `make bootstrap` silently removed `tamtree-connector-minio`,
+    taking the `minio.*` nodes, its knowledge source and its credential type out
+    of the running app, and taking its tests out of `pytest` with a collection
+    error. The `dev` group is where the siblings earn their install, and a
+    plugin missing from it announces nothing.
+    """
+    if not distribution:
+        pytest.skip("no plugins/ distributions yet")
+    name = tomllib.loads((PLUGINS_DIR / distribution / "pyproject.toml").read_text())["project"][
+        "name"
+    ]
+    dev_group = ROOT_PYPROJECT["dependency-groups"]["dev"]
+    declared = {str(entry).split("[")[0].strip() for entry in dev_group if isinstance(entry, str)}
+    assert name in declared, (
+        f"{distribution} is a workspace member but nothing in the root project depends on it, "
+        f"so `uv sync` uninstalls it — add {name!r} to [dependency-groups] dev"
+    )
+
+
+@pytest.mark.parametrize("distribution", [d.name for d in _distributions()] or [""])
 def test_every_plugin_ships_a_manifest_and_tests(distribution: str) -> None:
     """The README's "full distribution" rule, checked rather than asserted."""
     if not distribution:

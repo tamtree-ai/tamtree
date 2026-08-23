@@ -131,10 +131,16 @@ describe('DataEdge', () => {
   });
 
   /* The state S2 exists to make possible: a measured count, not an inference
-     from whether the target happened to start. */
+     from whether the target happened to start.
+
+     Neutral, not green (2026-08-23): on a finished run nearly every edge is
+     taken, so green marked nothing and made the one failed branch compete with
+     forty successes. What says "taken" is the weight and the count — the parts
+     that were never colour. */
   it('marks a measured branch as taken and prints its count', () => {
     const { container } = renderEdge({ runState: 'taken', count: 5 });
-    expect(path(container).style.stroke).toBe('var(--good)');
+    expect(path(container).style.stroke).toBe('var(--edge-done)');
+    expect(path(container).style.strokeWidth).toBe('var(--edge-w-done)');
     expect(screen.getByText('5 items')).toBeInTheDocument();
   });
 

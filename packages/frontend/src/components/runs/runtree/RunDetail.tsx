@@ -53,13 +53,16 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { ChevronLeft, ChevronRight, Copy, Download, GitBranch } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import { Button, Tooltip } from '../../ui';
+import { Button, SegmentedTabs, Tooltip } from '../../ui';
+import type { SegmentedTabOption } from '../../ui';
 import { downloadJson, fileSlug } from '../../../lib/download';
-import { getNodeOutput } from '../../../lib/flows';
+import { getNodeOutput, type RunEventOut } from '../../../lib/flows';
 import { parseStepFailure } from '../../../lib/run-errors';
 import { cn } from '../../../lib/utils';
+import { StepUsage } from '../StepUsage';
+import { AgentTracePanel, hasAgentTrace } from '../AgentTracePanel';
 import type { Connection, PinnedItem } from '../../../editor/types';
 import { ItemRecords } from './ItemRecords';
 import { RunNodeTile, type ManifestLookup } from './RunNodeTile';
@@ -85,6 +88,14 @@ import {
 } from './run-detail';
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../../lib/flows';
 import { nodeName, parsePath, siblingsOf, type RunNode, type Siblings } from './run-tree';
+
+/** *Readable* or *JSON*, as the tray draws them. At module scope because the
+ *  pair never changes and a fresh array per render is a fresh prop for a
+ *  control that is on screen the whole time a step is open. */
+const ITEM_SHAPE_OPTIONS: SegmentedTabOption<ItemShape>[] = [
+  { value: 'items', label: ITEM_SHAPE_LABEL.items },
+  { value: 'json', label: ITEM_SHAPE_LABEL.json },
+];
 
 export interface RunDetailProps {
   runId: string | null;
@@ -152,6 +163,20 @@ export interface RunDetailProps {
    */
   slot?: React.ReactNode;
   /**
+   * §2.4 — the run's §17.4 event log, from which this pane slices the focused
+   * row's. **Given, the pane offers a `What the agent did` view on rows that
+   * have one** (`hasAgentTrace`); omitted, it does not, which is what keeps a
+   * dead tab off a surface that never fetched the events.
+   *
+   * The whole list, not the slice: a run's trace is one cursor-paged fetch and
+   * a step is a window onto it, so slicing per step here costs nothing and
+   * fetching per step would turn opening four rows into four round trips for
+   * the same data. `AgentTracePanel` was written that way already.
+   */
+  traceEvents?: readonly RunEventOut[];
+  /** True while those events are still in flight. */
+  traceLoading?: boolean;
+  /**
    * §4.10 — return to the step list. Set only by a caller whose two panes take
    * turns; the drawer shows both at once and passes nothing, which is what
    * keeps a back arrow off a header that never left anything behind.
@@ -167,9 +192,11 @@ export function RunDetail({
   runId,
   node,
   context,
-  view,
+  view: requestedView,
   onViewChange,
   connections,
+  traceEvents,
+  traceLoading,
   root,
   onSelect,
   manifestOf,
@@ -190,6 +217,33 @@ export function RunDetail({
      to switch views over — Output, Input and Logs are all questions about an
      execution, and there was not one. The sentence above is the whole answer. */
   const neverRan = node.kind === 'never-ran';
+  /* §2.4 — the fifth tab, and the only conditional one. It appears on the rows
+     that have internals to show and nowhere else: a `set_fields` step with a
+     `What the agent did` tab that says "no agent trace was recorded" is a
+     question the surface invented and then failed to answer. */
+  const showsTrace = traceEvents !== undefined && hasAgentTrace(node.nodeType);
+  const views = useMemo<DetailView[]>(
+    () =>
+      showsTrace
+        ? ['output', 'input', 'logs', 'values', 'trace']
+        : ['output', 'input', 'logs', 'values'],
+    [showsTrace],
+  );
+  /* The view is the *surface's* state, and `trace` is the only one that does
+     not exist on every row — so the pane has to be able to be asked for a view
+     it cannot draw, and answer with something rather than nothing.
+
+     Both surfaces reset to `output` when the reader picks a different row
+     (`useRunTree.select`, on the deliberate rule that carrying *Logs* onto the
+     next row answers a question nobody asked), so the common walk never reaches
+     this. What reaches it is the row changing *under* a chosen view — a refetch
+     that lands a `node_type`, a tree rebuilt mid-run — and there the choice is
+     between the default view and a blank pane with no tab to leave by.
+
+     A fallback, not a write: nothing here calls `onViewChange`. Correcting the
+     surface's state from inside the render would fight the surface for
+     ownership of it, and this pane does not own it. */
+  const view = views.includes(requestedView) ? requestedView : 'output';
   const sources = inputSources(node, connections);
   /* §4.3 for the step a row *received from*, which is the one name on this pane
      the reader did not choose. Read off the tree rather than through a new prop:
@@ -269,7 +323,16 @@ export function RunDetail({
           backClassName={backClassName}
         />
       )}
-      <div className="flex shrink-0 items-center gap-2 overflow-hidden px-3 py-2 text-sm text-ink-2">
+      {/* `flex-wrap`, and the browser is why. This row carries the sentence, the
+          technical id, the item-shape group, the pin control and — since §2.4 —
+          **five** view tabs, in a pane the open step panel narrows to ~340px by
+          taking the drawer's right inset. `overflow-hidden` on a row of
+          `shrink-0` controls does not compress them, it *clips* them: the fifth
+          tab was cut in half against the drawer's edge, silently, with the
+          sentence beside it already truncated to nothing. Wrapping spends one
+          line on the case that does not fit and nothing on the case that does,
+          where clipping spends a control. */}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 overflow-hidden px-3 py-2 text-sm text-ink-2">
         <span className="truncate">{detailSentence(node, context)}</span>
         {/* §4.3: the sentence above now says *Fetch orders*, so this is the one
             place left on the page that says `fetch_orders` — and it is the name
@@ -285,19 +348,23 @@ export function RunDetail({
             there say which data to look at and what to keep. Two button groups
             touching would read as one six-button bar. */}
         {showsItems && (
-          <div className="flex shrink-0 items-center gap-1" role="group" aria-label="Item view">
-            {(['items', 'json'] as ItemShape[]).map((candidate) => (
-              <PaneTab
-                key={candidate}
-                active={shape === candidate}
-                onClick={() => setShape(candidate)}
-              >
-                {ITEM_SHAPE_LABEL[candidate]}
-              </PaneTab>
-            ))}
-          </div>
+          <SegmentedTabs
+            aria-label="Item view"
+            size="sm"
+            value={shape}
+            onChange={setShape}
+            options={ITEM_SHAPE_OPTIONS}
+          />
         )}
-        <div className="ml-auto flex shrink-0 items-center gap-2">
+        {/* Wraps for the same reason the row does, and it has to be said twice:
+            a `flex-wrap` row still treats each child as one unbreakable unit, so
+            a cluster of `shrink-0` controls that is wider than the pane
+            overflows it whole. At 1440 with the step panel open this pane is
+            334px and the pin control plus five tabs want ~370px — which is how
+            the fifth tab was still being sliced *after* the row learned to
+            wrap. `justify-end` keeps every line of it right-aligned, which is
+            what `ml-auto` was doing for the single line it used to be. */}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {!isRoot && node.stepId && (isPinned?.(node.stepId) || items.length > 0) && (
             <PinControl
               stepId={node.stepId}
@@ -308,23 +375,31 @@ export function RunDetail({
             />
           )}
           {!isRoot && !neverRan && (
-          <div className="flex shrink-0 items-center gap-1" role="group" aria-label="View">
-            {(['output', 'input', 'logs', 'values'] as DetailView[]).map((candidate) => (
-              <PaneTab
-                key={candidate}
-                active={view === candidate}
-                onClick={() => onViewChange(candidate)}
-              >
-                {DETAIL_VIEW_LABEL[candidate]}
-              </PaneTab>
-            ))}
-          </div>
+            <SegmentedTabs
+              aria-label="View"
+              size="sm"
+              value={view}
+              onChange={onViewChange}
+              options={views.map((candidate) => ({
+                value: candidate,
+                label: DETAIL_VIEW_LABEL[candidate],
+              }))}
+            />
           )}
         </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto px-3 pb-3">
         <InsideStrip node={node} onOpenSubflow={onOpenSubflow} onReveal={onReveal} />
+
+        {/* §2.2 — what this row spent, above whichever view is showing.
+            Above rather than in the header line, which already carries the
+            sentence, the technical id and two button groups and is the first
+            thing to crowd at drawer scale; and above rather than in the footer,
+            which is `consequenceCaption`'s and answers *what happened next*.
+            On the run's own row this is the run's bill, which is where §2.3
+            first becomes visible in the editor. */}
+        <StepUsage node={node} className="mb-2" />
 
         {isRoot ? (
           <div className="flex flex-col gap-3">
@@ -343,6 +418,20 @@ export function RunDetail({
             This step never ran, so there is nothing it received or produced. Its tile on the
             canvas says the same thing.
           </p>
+        ) : view === 'trace' ? (
+          /* §2.4 — the largest gap in the audit, and the one that matters most
+             for an agent-first product: until now the editor could say a
+             `tamtree.agent` step took 4.2 s and produced 3 items, and nothing
+             whatsoever about how. The **Logs** view is not this and never
+             claimed to be — `logLines` derives four lines from the row's own
+             timestamps, because the engine sends no stdout. */
+          <AgentTracePanel
+            runId={runId ?? ''}
+            stepId={node.path}
+            events={traceEvents ?? []}
+            loading={Boolean(traceLoading)}
+            standalone
+          />
         ) : view === 'logs' ? (
           <Logs node={node} context={context} />
         ) : view === 'values' ? (
@@ -1002,35 +1091,6 @@ function Items({
   /* The 50-item cap is `ItemRecords`', and the footer now has somewhere to
      point: the JSON above is every item the run wrote, uncapped. */
   return <ItemRecords items={items} label={label} footerHint="the JSON view has them all" />;
-}
-
-/** A button in one of the header's groups. Both groups are the same control in
- *  two vocabularies, so they are the same button — a second copy of these
- *  classes is how the two end up a padding value apart. */
-function PaneTab({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      onClick={onClick}
-      className={cn(
-        'rounded-btn px-2 py-0.5 text-xs font-bold',
-        active
-          ? 'border border-line-2 bg-surface text-ink'
-          : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
-      )}
-    >
-      {children}
-    </button>
-  );
 }
 
 /** P3.4's pin, carried over from the strip this pane replaced. Pinned data is

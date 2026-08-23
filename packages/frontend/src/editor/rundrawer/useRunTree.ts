@@ -27,8 +27,14 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { getRunSteps, RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../lib/flows';
-import type { RunProgress } from '../run';
+import {
+  getRunSteps,
+  RUN_STEP_PASS_SEP,
+  RUN_STEP_PATH_SEP,
+  type StepOut,
+} from '../../lib/flows';
+import type { NodeRunState, RunProgress } from '../run';
+import { parseStepFailure } from '../../lib/run-errors';
 import { isRunInFlight } from '../use-editor-run';
 import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
 import type {
@@ -67,6 +73,11 @@ const LIVE_POLL_MS = 1500;
  *  this whole file as binary and print `Bin 13636 -> 17545 bytes` where a diff
  *  belongs. Same value, same behaviour, reviewable. */
 const ID_SEP = '\0';
+
+/** A stable empty for a drawer with no run pinned. Module-level so it keeps its
+ *  identity across renders — the components that take these rows memoise on
+ *  them, and a fresh `[]` each render is a new prop every render. */
+const EMPTY_STEPS: readonly StepOut[] = [];
 
 /** Stable identity for "this canvas has no edges", so the graph memo does not
  *  rebuild on every render of a flow that is one node long. */
@@ -158,10 +169,43 @@ export interface UseRunTreeArgs {
 
 export interface RunTreeController {
   root: RunNode | null;
+  /**
+   * The rows the tree was built from, verbatim.
+   *
+   * Exposed reluctantly and for three named readers, all of which are shared
+   * components that predate the tree and are typed over `StepOut`: `runUsage`
+   * (§2.3, which sums the steps while a run is still going), `RunDetailsFold`
+   * (§4.8) and `RunTimeline` (§2.8). Rebuilding any of them over `RunNode`
+   * would fork arithmetic that is already tested, which is the mistake
+   * `01-gap-analysis.md` exists to stop.
+   *
+   * Not an invitation to read a row where a node would do. Everything the
+   * *drawer itself* renders goes through `RunNode`, which is the model that
+   * knows about nesting, loop passes and steps that never ran — none of which
+   * a flat list of rows can express.
+   */
+  steps: readonly StepOut[];
   rows: VisibleRow[];
   /** E1/E2: what this run did to each step of *this* canvas, keyed by canvas
    *  node id — the input `run-graph.ts` turns into tile and edge state. */
   canvasFacts: ReadonlyMap<string, NodeRunFact>;
+  /**
+   * The same run, in the shape the **step panel** reads — keyed by canvas node
+   * id, like `canvasFacts`.
+   *
+   * It exists because the panel had only one source and it was the wrong one.
+   * `FlowCanvas` handed it `live?.nodes[selectedId]`, and `live` is the SSE
+   * stream: it exists only for a run *this browser session started*. The tiles
+   * never had that problem — they paint from `canvasFacts`, off the fetched
+   * rows — so opening `?run=<an older id>` in a fresh tab coloured every tile
+   * correctly and left the panel's status chip and run banner blank.
+   *
+   * Derived from `measured` for the same reason `canvasFacts` is: the
+   * synthesised never-ran rows are the graph's own verdict, not something the
+   * run recorded, and a panel that reported them would be quoting an inference
+   * back as evidence.
+   */
+  nodeStates: ReadonlyMap<string, NodeRunState>;
   /** E1/E2: that input, turned. Every tile's state and every edge's state for
    *  the pinned run — the canvas renders this rather than deriving its own. */
   graph: RunGraph;
@@ -305,6 +349,42 @@ export function useRunTree({
     }
     return out;
   }, [measured, live?.nodes, finished]);
+
+  /**
+   * The panel's half of the same facts — see `nodeStates` on the controller for
+   * why it exists.
+   *
+   * **`startedAt` is always `null`, and that is the honest answer.** It is a
+   * *client* clock (`editor/run.ts`), stamped when this browser watched the
+   * step begin, and it drives one thing: the running banner's ticking "started
+   * 4 s ago". A run we did not stream has no such stamp, and `StepOut` cannot
+   * supply one — the server derives `started_at` from the step's finish minus
+   * its duration, so a step that is *still running* has neither and reports
+   * `null` anyway. The banner already handles the absence by dropping the
+   * elapsed clause rather than inventing a start.
+   *
+   * `error` is flattened to its message through `parseStepFailure`, which is
+   * the same function the detail pane and the failure banner read it with — a
+   * second way of turning an error bag into a sentence is a second sentence.
+   */
+  const nodeStates = useMemo(() => {
+    const out = new Map<string, NodeRunState>();
+    const walk = (node: RunNode): void => {
+      if (node.stepId) {
+        out.set(node.stepId, {
+          status: node.status,
+          outputRef: node.outputRef ?? null,
+          durationMs: node.durationMs ?? null,
+          stepStatus: node.status,
+          error: node.error ? parseStepFailure(node.error).message : null,
+          startedAt: null,
+        });
+      }
+      (node.children ?? []).forEach(walk);
+    };
+    if (measured) walk(measured);
+    return out;
+  }, [measured]);
 
   /* E1/E2: the facts, turned into what the graph draws — every tile's state and
      every edge's state, in one pass (`run-graph.ts` owns the rules). It lives
@@ -601,8 +681,10 @@ export function useRunTree({
 
   return {
     root,
+    steps: steps.data?.items ?? EMPTY_STEPS,
     rows,
     canvasFacts,
+    nodeStates,
     graph,
     loading: steps.isLoading,
     failed: steps.isError,

@@ -43,6 +43,7 @@ function mount(props: Partial<Parameters<typeof ApprovalBanner>[0]> = {}) {
         onAnswered={props.onAnswered ?? (() => {})}
         onFocusStep={props.onFocusStep}
         dense={props.dense}
+        stepName={props.stepName}
       />
     </QueryClientProvider>,
   );
@@ -58,13 +59,14 @@ describe('ApprovalBanner', () => {
 
     expect(screen.getByText('Refund 40?')).toBeTruthy();
     expect(screen.getByText(/Refunds go out tonight\./)).toBeTruthy();
-    // The gate's size is part of the decision, not a detail.
-    expect(screen.getByText(/3 items waiting\./)).toBeTruthy();
+    // The gate's size is part of the decision, not a detail — and it rides the
+    // identity line beside the step's name, as the design draws it.
+    expect(screen.getByText(/Gate · 3 items waiting/)).toBeTruthy();
 
     fireEvent.change(screen.getByPlaceholderText(/Add a note/), {
       target: { value: 'checked with finance' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, approve' }));
 
     await vi.waitFor(() => {
       const posted = fetchMock.mock.calls.find(
@@ -85,7 +87,7 @@ describe('ApprovalBanner', () => {
     const fetchMock = stubDecision();
     mount();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No, reject' }));
 
     await vi.waitFor(() => {
       const posted = fetchMock.mock.calls.at(-1);
@@ -98,7 +100,7 @@ describe('ApprovalBanner', () => {
     stubDecision(409);
     mount();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No, reject' }));
     expect(await screen.findByText('Someone already answered this — refreshing.')).toBeTruthy();
   });
 
@@ -106,7 +108,7 @@ describe('ApprovalBanner', () => {
     stubDecision(422);
     mount();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, approve' }));
     expect(await screen.findByText(/run is not waiting for anyone/)).toBeTruthy();
   });
 
@@ -121,6 +123,13 @@ describe('ApprovalBanner', () => {
     expect(screen.queryByRole('button', { name: 'Show me the step' })).toBeNull();
   });
 
+  it('names the step the way the workflow does, when the caller can say', () => {
+    mount({ stepName: 'Approve refund' });
+    expect(screen.getByText(/Approve refund · 3 items waiting/)).toBeTruthy();
+    // …and humanises the node id when nobody can, rather than printing it raw.
+    expect(screen.queryByText(/approve_refund/)).toBeNull();
+  });
+
   it('says nothing about items when the engine sent no count', () => {
     mount({ pending: { ...PENDING, itemsCount: null } });
     expect(screen.queryByText(/items waiting/)).toBeNull();
@@ -128,6 +137,6 @@ describe('ApprovalBanner', () => {
 
   it('drops to the drawer’s scale when asked', () => {
     const { container } = mount({ dense: true });
-    expect(container.querySelector('h2')!.className).toContain('text-sm');
+    expect(container.querySelector('h2')!.className).toContain('text-base');
   });
 });

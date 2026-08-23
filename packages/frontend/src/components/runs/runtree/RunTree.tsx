@@ -40,7 +40,8 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { Input } from '../../ui';
 import { cn } from '../../../lib/utils';
-import { RUN_STATUS_ICON } from '../RunStatusBadge';
+import { runStatusTone } from '../run-status';
+import { RunStatusMark } from '../run-status-mark';
 import {
   clockTime,
   durationLabel,
@@ -104,18 +105,30 @@ export interface RunTreeProps {
    * two inches from a root row saying "Running".
    */
   runStatus?: RunOverallStatus;
-  /** Expanded mode prints the status, counts and start time as columns (A6).
-   *  Docked shows only what fits. */
-  wide?: boolean;
+  /**
+   * Print the status, item counts and start time as columns (A6).
+   *
+   * **Renamed from `wide`, and the rename is the point.** `wide` had come to
+   * gate two unrelated things — these four columns, *and* a type scale — so a
+   * caller asking for the columns silently got a different sized row, and W3's
+   * one row could not exist while a prop meant both. `columns` is content:
+   * which facts the row prints. It may not touch type size or row height
+   * again, and neither may `subtitles`.
+   */
+  columns?: boolean;
   /**
    * §4.3: give every row a second line — its one-line description, or its
    * status where it has none.
    *
-   * A prop rather than "print it whenever there is one", for two reasons. Rows
-   * that mix one-line and two-line heights inside one tree read as a list that
-   * has lost its rhythm, and only the caller knows whether the width is there:
-   * the drawer's tree is 366px beside a canvas already naming every node, and
-   * `/runs/:id` gives it 38% of a page column and has no canvas at all.
+   * Content, like `columns`, and for the same reason: a caller who wants the
+   * description must not be choosing a density by saying so.
+   *
+   * Off is the *shorter* row, never a smaller one. The docked drawer takes it
+   * off (2026-08-23, owner) because 229px of body at the design's two-line row
+   * is four steps, where the one-line row shows about six — and the canvas
+   * beside it is already naming every node, so the line it loses is the line it
+   * needs least. Expanded and `/runs/:id` both take it: neither has a canvas to
+   * lean on.
    */
   subtitles?: boolean;
 }
@@ -153,7 +166,7 @@ export function RunTree({
   runFinished,
   waitingStepId = null,
   runStatus,
-  wide = false,
+  columns = false,
   subtitles = false,
 }: RunTreeProps) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -258,10 +271,12 @@ export function RunTree({
           </div>
         </div>
       )}
+      {/* §4.9: the filters, and **no caption**. This bar used to open with
+          `EXECUTION TREE` in small caps — a label for a panel that is already
+          under a heading saying `Step by step`, in a column whose first row now
+          says `The whole run`. The prototype's left column starts at the search
+          box, and so does this: the strip is a toolbar, not a title. */}
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-2.5 py-1">
-        <span className="text-xs font-bold tracking-[0.05em] text-ink-3 uppercase">
-          Execution tree
-        </span>
         <div className="ml-auto flex items-center gap-0.5">
           {/* In the toolbar, not behind an overflow menu: on a failed run this
               is the first thing anyone reaches for, and a filter you have to
@@ -296,7 +311,7 @@ export function RunTree({
         </div>
       </div>
 
-      {wide && (
+      {columns && (
         <div className="flex h-[26px] shrink-0 items-center border-b border-line bg-nested pr-3 pl-2.5 text-xs font-bold tracking-[0.05em] text-ink-3 uppercase">
           <span className="flex-1">Step</span>
           <span className="w-[88px]">Status</span>
@@ -364,7 +379,7 @@ export function RunTree({
               runFinished={runFinished}
               waitingStepId={waitingStepId}
               runStatus={runStatus}
-              wide={wide}
+              columns={columns}
               subtitles={subtitles}
               onSelect={onSelect}
               onToggle={onToggle}
@@ -387,7 +402,7 @@ interface TreeRowProps {
   runFinished: boolean;
   waitingStepId: string | null;
   runStatus?: RunOverallStatus;
-  wide: boolean;
+  columns: boolean;
   subtitles: boolean;
   onSelect: (node: RunNode) => void;
   onToggle: (node: RunNode) => void;
@@ -402,7 +417,7 @@ function TreeRow({
   runFinished,
   waitingStepId,
   runStatus,
-  wide,
+  columns,
   subtitles,
   onSelect,
   onToggle,
@@ -450,13 +465,36 @@ function TreeRow({
       onKeyDown={(event) => onKeyDown(event, row, index)}
       style={{ paddingLeft: GUTTER_PX + level * INDENT_PX }}
       className={cn(
-        'relative flex cursor-pointer items-center gap-[7px] pr-3 text-xs',
-        wide ? 'h-[30px] text-sm' : subtitles ? 'h-[38px]' : 'h-[26px]',
+        /* **One row, at the design's measure** (`.srow`): a 9px gutter, 9px of
+           padding above and below, and a hairline to the next row.
+
+           This carried three type scales and three fixed heights for one list —
+           14px on the page, 13 expanded, 11 docked — with `text-xs` as the
+           *base* and the larger sizes layered on as exceptions. That had the
+           tree backwards: the drawer was the default and the page the special
+           case, so the surface with 38% of a page column to spend drew the
+           densest rows in the product.
+
+           **Height is content-derived**, which is deferred task D10 and the
+           design's own rule: `.srow` has padding and no height, so a second
+           line makes the row taller instead of being clipped by an `h-[46px]`
+           that was 8px short of the two lines it was drawing. What a caller
+           chooses now is *how many lines*, never how big they are. */
+        'relative flex cursor-pointer items-center gap-[9px] border-b border-line py-[9px] pr-3',
         'hover:bg-nested focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
-        // The selected row is a tinted band with a bar down its inside edge —
-        // not brand orange, which in this editor means *running* on a tile and
-        // must not also mean *chosen* in the tree beside it.
-        focused && 'bg-focus-ring shadow-[inset_2px_0_0_var(--focus)]',
+        /* The selected row is a tinted band with a bar down its inside edge,
+           and the tint is the design's: `.srow[aria-selected=true]` is
+           `background:var(--brand-soft)` over `border-left:3px solid var(--brand)`.
+           
+           This row had been focus-blue, on the argument that brand orange means
+           *running* on an editor tile and must not also mean *chosen* in the
+           tree beside it. The owner overruled it (2026-08-23): brand is the
+           product's selection colour everywhere else a row is picked, and a
+           tree that alone says *chosen* in blue is the more confusing of the
+           two collisions. Nothing else changed — the bar is 3px because the
+           design draws 3, and it is still an inset shadow rather than a border
+           so the row's height does not move when it is picked. */
+        focused && 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]',
       )}
     >
       {level > 0 && (
@@ -486,14 +524,33 @@ function TreeRow({
         />
       </span>
 
-      <StatusDot status={waiting ? 'awaiting_human' : state} />
+      {/* 24px, the design's `.sr-ico`, on every row of every mount. It had been
+          22 on the page and 14 in the drawer — one mark at three sizes, which
+          is the same fork the type scale was. */}
+      <RunStatusMark status={waiting ? 'awaiting_human' : state} size={24} />
 
-      <span className={cn('flex min-w-0 flex-col justify-center', wide && 'flex-1')}>
+      <span className={cn('flex min-w-0 flex-col justify-center', columns && 'flex-1')}>
         <span
           className={cn(
             'truncate',
-            node.kind === 'run' ? 'font-extrabold text-ink' : 'font-bold text-ink-2',
-            (node.status === 'idle' || node.status === 'skipped') && 'font-semibold text-ink-3',
+            /* `.sr-name` — 14px (`text-base`, per `index.css`'s remap of the
+               Tailwind names onto Meridian's six steps), unconditionally. The
+               name is the row; there is no mount where it should be smaller
+               than the row's own name is anywhere else. */
+            'text-base leading-snug',
+            /* **Bold is the selection, not the default.** The design says it in
+               one line — `.sr-name` takes the body weight and
+               `.srow[aria-selected=true] .sr-name{font-weight:700}` — and a
+               tree drawn bold throughout has spent its only emphasis before
+               anything is picked: forty rows all shouting, and the chosen one
+               indistinguishable except by the tint behind it. The run root
+               keeps a step up on its children because it is the group they all
+               hang from, not a peer of theirs. */
+            focused ? 'font-bold text-ink' : node.kind === 'run' ? 'font-semibold text-ink' : 'text-ink',
+            /* A row that did not run recedes — the one exception, and it is
+               about *colour*, not weight: it says "nothing happened here", not
+               "this is less important than the row above it". */
+            (node.status === 'idle' || node.status === 'skipped') && 'text-ink-3',
           )}
         >
           {name}
@@ -521,15 +578,18 @@ function TreeRow({
       {node.kind === 'subrun' && <KindBadge tone="subrun">SUB-FLOW</KindBadge>}
       {node.kind === 'loop' && <KindBadge tone="loop">LOOP</KindBadge>}
 
-      {!wide && items && <span className="shrink-0 text-xs text-ink-3">{items}</span>}
+      {!columns && !subtitles && items && (
+        <span className="shrink-0 text-xs text-ink-3">{items}</span>
+      )}
 
-      {wide && (
+      {columns && (
         <>
           <span
-            className={cn(
-              'w-[88px] shrink-0 text-xs font-bold',
-              STATUS_TEXT[state] ?? 'text-ink-3',
-            )}
+            /* The shared ink. This column had a fifth copy of the table, and
+               being partial it fell to `text-ink-3` for `queued`, `cancelled`
+               and `skipped` — which is right for the last of those and wrong
+               for the first two. */
+            className={cn('w-[88px] shrink-0 text-xs font-bold', runStatusTone(state).ink)}
           >
             {status}
           </span>
@@ -539,16 +599,29 @@ function TreeRow({
         </>
       )}
 
-      <span
-        className={cn(
-          'shrink-0 text-xs text-ink-3 tabular-nums',
-          wide ? 'w-[74px]' : 'ml-auto',
-        )}
-      >
-        {durationLabel(node, runFinished, waitingStepId)}
-      </span>
+      {/* Two lines on a two-line row (`.sr-num`): what came out over how long
+          it took, right-aligned. Side by side they read as one run-on figure —
+          `1 item 5 ms` — and the row above already gave the name two lines to
+          be read against. The one-line rows keep them inline, because there is
+          only the one line. Stacking follows `subtitles` and not a density,
+          because that is exactly the question it answers. */}
+      {subtitles && !columns ? (
+        <span className="ml-auto flex shrink-0 flex-col items-end text-xs leading-tight tabular-nums">
+          {items && <span className="font-semibold text-ink-2">{items}</span>}
+          <span className="text-ink-3">{durationLabel(node, runFinished, waitingStepId)}</span>
+        </span>
+      ) : (
+        <span
+          className={cn(
+            'shrink-0 text-xs text-ink-3 tabular-nums',
+            columns ? 'w-[74px]' : 'ml-auto',
+          )}
+        >
+          {durationLabel(node, runFinished, waitingStepId)}
+        </span>
+      )}
 
-      {wide && (
+      {columns && (
         <span className="w-[92px] shrink-0 text-xs text-ink-3 tabular-nums">
           {/* Seconds, no milliseconds — the detail pane's transcript is where
               sub-second ordering is read, and three fractional digits down a
@@ -568,58 +641,14 @@ function upperFirst(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const STATUS_TEXT: Partial<Record<RunOverallStatus, string>> = {
-  succeeded: 'text-good-ink',
-  failed: 'text-danger-ink',
-  running: 'text-running-ink',
-  awaiting_human: 'text-warn-ink',
-};
+/* The row's status mark moved to `components/runs/run-status-mark.tsx` as
+   `RunStatusMark` — the vocabulary it was already drawing from, plus the disc
+   itself, in one place the map legend can reach too.
 
-/**
- * 14px of status. A glyph inside the dot, not colour alone: `succeeded` and
- * `failed` at 14px are two circles that differ only in hue, which is exactly
- * the case 1.4.1 exists for.
- *
- * §4.4: the glyph comes from `RUN_STATUS_ICON`, the same map the badge draws
- * from — a run marked with a check on the page and an alert in the tree would
- * be worse than either. `running` and `idle` keep hand-drawn *shapes* rather
- * than glyphs, and that is not a fork: a pulsing ring and a dashed outline say
- * "in progress" and "nothing here yet" at 14px in a way no 10px icon does.
- */
-function StatusDot({ status }: { status: RunOverallStatus }) {
-  if (status === 'running') {
-    return (
-      <span
-        aria-hidden
-        className="h-3.5 w-3.5 shrink-0 animate-pulse rounded-full border-2 border-running bg-running-soft"
-      />
-    );
-  }
-  if (status === 'idle') {
-    return (
-      <span
-        aria-hidden
-        className="h-3.5 w-3.5 shrink-0 rounded-full border-[1.5px] border-dashed border-line-2"
-      />
-    );
-  }
-  const tone =
-    status === 'succeeded'
-      ? 'bg-good text-white'
-      : status === 'failed'
-        ? 'bg-danger text-white'
-        : // A gate is the one non-terminal state a reader is meant to act on,
-          // and grey is what every other "nothing to do here" state is.
-          status === 'awaiting_human'
-          ? 'bg-warn text-white'
-          : 'bg-line-2 text-white';
-  const Glyph = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.skipped;
-  return (
-    <span aria-hidden className={cn('grid h-3.5 w-3.5 shrink-0 place-items-center rounded-full', tone)}>
-      <Glyph className="h-2.5 w-2.5" strokeWidth={3} />
-    </span>
-  );
-}
+   Renamed on the way out: `components/ui/meta-bar.tsx` exports a `StatusDot` of
+   its own — a 7px haloed dot on a different tone type — and both of them
+   appeared on this page. Two components with one name read correctly in every
+   file and wrongly across them. */
 
 function KindBadge({ tone, children }: { tone: 'subrun' | 'loop'; children: React.ReactNode }) {
   return (

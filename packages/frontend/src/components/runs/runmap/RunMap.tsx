@@ -32,15 +32,16 @@ import { Background, Controls, ReactFlow, type Edge } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useEffect, useMemo, useState } from 'react';
 
+import { EDGE_TYPES, type DataEdgeData } from '../../../editor/DataEdge';
 import { RunMapNode, type RunMapFlowNode } from './RunMapNode';
-import { runMapCards, runMapLinks, type RunMapInput, type RunMapLink } from './run-map';
+import { mapContentHeight, runMapCards, runMapLinks, type RunMapInput } from './run-map';
 
 const NODE_TYPES = { runMapCard: RunMapNode };
 
 /**
  * Below this the map is a keyhole, and the timeline is the view that fits.
  *
- * A branching run needs two columns of 168px cards side by side with a
+ * A branching run needs two `NODE_SLOT_W` columns side by side with a
  * connector label between them — call it 700px of workspace, which after the
  * shell's 232px rail and the page's 64px frame is about 1000px of window. 900
  * is the same threshold read a little generously, because `fitView` will shrink
@@ -68,25 +69,6 @@ export function useMapFits(): boolean {
   return fits;
 }
 
-/** The line's colour per state, from the same tokens the canvas's edges use.
- *  `skipped` is the one worth looking at twice: a decision the flow made is not
- *  a failure, so it is drawn quiet rather than red — the `0 items` on it is
- *  what says what happened. */
-const LINK_STROKE: Record<RunMapLink['state'], string> = {
-  hot: 'var(--running)',
-  taken: 'var(--good)',
-  done: 'var(--good)',
-  skipped: 'var(--line-2)',
-  blocked: 'var(--line-2)',
-  idle: 'var(--line-2)',
-};
-
-const LABEL_INK: Record<RunMapLink['tone'], string> = {
-  taken: 'var(--ink-2)',
-  empty: 'var(--danger-ink)',
-  pending: 'var(--ink-3)',
-};
-
 export interface RunMapProps extends RunMapInput {
   /** Whether the run has ended — `cardStateWord` needs it to tell *Queued* from
    *  *Didn't run*, which is the same absence read at two different times. */
@@ -98,10 +80,30 @@ export interface RunMapProps extends RunMapInput {
   className?: string;
 }
 
+/** `fitViewOptions.padding`, as the fraction it is — shared with the height
+ *  below so the box is sized to the picture *plus the air fitView will insist
+ *  on*, rather than to the picture and then padded again inside it. */
+const FIT_PADDING = 0.15;
+
+/** The floor and the ceiling on the panel (`mapContentHeight` explains why the
+ *  middle is content-derived). The floor is the design's own `.map-wrap` at a
+ *  short run; the ceiling is where a picture stops being a panel on a page. */
+const MAP_MIN_H = 200;
+const MAP_MAX_H = 460;
+
 export function RunMap({ runFinished, selectedId, onSelect, className, ...input }: RunMapProps) {
+  const cards = useMemo(
+    () => runMapCards(input),
+    [input.definition, input.graph, input.passes, input.durations, input.manifestOf, input.nameOf],
+  );
+
+  const height = Math.round(
+    Math.min(MAP_MAX_H, Math.max(MAP_MIN_H, mapContentHeight(cards) * (1 + 2 * FIT_PADDING))),
+  );
+
   const nodes = useMemo<RunMapFlowNode[]>(
     () =>
-      runMapCards(input).map((card) => ({
+      cards.map((card) => ({
         id: card.id,
         type: 'runMapCard' as const,
         position: card.position,
@@ -112,40 +114,64 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
         // one selected step and the workspace owns it.
         selectable: false,
       })),
-    /* The fields, not `input`: it is a rest-spread of props and so a new object
-       every render, which would make this memo do nothing at all. Each field
-       here is one `runMapCards` reads. */
-    [input.definition, input.graph, input.passes, input.manifestOf, input.nameOf, runFinished, selectedId, onSelect],
+    /* `cards` is memoised on the fields it reads — not on `input`, which is a
+       rest-spread of props and so a new object every render, which would make
+       both memos do nothing at all. */
+    [cards, runFinished, selectedId, onSelect],
   );
 
+  /**
+   * **The canvas's own connection** (`EDGE_TYPES.data`), not a styled default.
+   *
+   * F3 applied to the other half of the picture. `RunMapNode` was rebuilt to
+   * draw the canvas's *tile*, and the lines between the tiles stayed what they
+   * had always been: a bezier hairline with the port name and the count
+   * concatenated into one flat SVG label. Put the two windows side by side and
+   * the workflow was drawn twice — orthogonal with an arrowhead and two chips
+   * in the editor, curved and captioned here.
+   *
+   * `DataEdge` needs nothing this map does not already have: `runState` is the
+   * same `EdgeRunState` `run-graph` decides for both surfaces, `count` is the
+   * same measured number, and `portLabel` is the same port name. The two
+   * behaviours it adds on the canvas both stay off here by construction —
+   * `insertable` is unset, so no "+"; and `useEdgeInsert` returns `null` with
+   * no canvas listening, so it could not act on one anyway.
+   */
   const edges = useMemo<Edge[]>(
     () =>
       runMapLinks(input).map((link) => ({
         id: link.id,
+        type: 'data' as const,
         source: link.source,
+        /* Named, exactly as `convert.ts` names them on the canvas. An edge
+           anchored to the node rather than to a port leaves every branch from
+           the same pixel, so a gate's `approved` and `rejected` share a trunk
+           and read as one line that forks — which is not what the flow does. */
+        sourceHandle: `out-${link.sourcePort}`,
         target: link.target,
-        // The port name rides with the count, because a reader asking "which
-        // way did it go" and one asking "how much went" are asking once.
-        label: link.port ? `${link.port} · ${link.label}` : link.label,
-        animated: link.state === 'hot',
-        style: { stroke: LINK_STROKE[link.state], strokeWidth: 1.5 },
-        labelStyle: { fill: LABEL_INK[link.tone], fontSize: 11, fontWeight: 600 },
-        labelBgStyle: { fill: 'var(--surface)' },
-        labelBgPadding: [4, 2] as [number, number],
-        labelBgBorderRadius: 4,
+        targetHandle: `in-${link.targetPort}`,
+        data: {
+          runState: link.state,
+          count: link.count,
+          portLabel: link.port,
+        } satisfies DataEdgeData,
       })),
     // Likewise — and `runMapLinks` reads only these two.
     [input.definition, input.graph],
   );
 
   return (
-    <div className={className}>
+    /* The height is the picture's, not the window's — see `mapContentHeight`.
+       Inline rather than a class because it is a computed number, and the
+       caller's `className` still owns the frame and may cap it. */
+    <div className={className} style={{ height }}>
       <ReactFlow
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
+        edgeTypes={EDGE_TYPES}
         fitView
-        fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
+        fitViewOptions={{ padding: FIT_PADDING, maxZoom: 1 }}
         proOptions={{ hideAttribution: true }}
         nodesDraggable={false}
         nodesConnectable={false}
@@ -157,7 +183,7 @@ export function RunMap({ runFinished, selectedId, onSelect, className, ...input 
         panOnScroll={false}
         minZoom={0.2}
         maxZoom={1.5}
-        aria-label="Where the run went"
+        aria-label="The run, start to finish"
       >
         <Background gap={16} />
         <Controls showInteractive={false} position="bottom-right" />

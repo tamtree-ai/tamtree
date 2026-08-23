@@ -70,7 +70,14 @@ export const FRAME_HEADER_COUNTER_CAP = FRAME_HEADER / TAP_FLOOR_PX;
  *  grow away from the tile, not over it. */
 export function counterScaleStyle(
   scale: number,
-  origin: 'center' | 'left center' | 'right center' | 'top center' = 'center',
+  origin:
+    | 'center'
+    | 'left center'
+    | 'right center'
+    | 'top center'
+    /** A control hung off a tile's outer top-left corner: it has to grow up and
+     *  left, away from the tile, which is an origin at its own bottom-right. */
+    | 'bottom right' = 'center',
 ): React.CSSProperties {
   return {
     ['--canvas-counter' as string]: String(scale),

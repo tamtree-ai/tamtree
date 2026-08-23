@@ -61,7 +61,9 @@ describe('RunDetailsFold — §4.8', () => {
     // A disclosure that starts closed *removes* information in the change that
     // was supposed to reorganise it.
     mount();
-    expect(screen.getByText('Cost, checks, version, timing')).toBeInTheDocument();
+    // Lower case, as the design's summary caption is drawn — it is an aside
+    // to the title beside it, not a heading of its own.
+    expect(screen.getByText('cost, checks, version, timing')).toBeInTheDocument();
     expect(screen.getByText('What it cost')).toBeVisible();
   });
 
@@ -96,7 +98,7 @@ describe('RunDetailsFold — §4.8', () => {
   it('prints a sub-second wait at a scale that has digits for it', () => {
     // "0.0 s waiting" beside a meter showing 14% reads as a contradiction.
     mount({ created_at: '2026-07-06T10:00:00.000', started_at: '2026-07-06T10:00:00.030' });
-    expect(screen.getByText('30ms')).toBeInTheDocument();
+    expect(screen.getByText('30 ms')).toBeInTheDocument();
   });
 
   it('splits the wall clock into waiting and working', () => {
@@ -127,6 +129,6 @@ describe('RunDetailsFold — §4.8', () => {
   it('says a draft run ran the draft, and a published one may be stale', () => {
     mount({ flow_version: 0 });
     expect(screen.getByText('Draft')).toBeInTheDocument();
-    expect(screen.getByText(/The draft has probably moved on/)).toBeInTheDocument();
+    expect(screen.getByText(/the draft itself has probably moved on/)).toBeInTheDocument();
   });
 });

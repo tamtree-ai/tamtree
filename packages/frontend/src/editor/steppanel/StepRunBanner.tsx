@@ -22,7 +22,7 @@
 
 import { AlertTriangle, Loader2, Play } from 'lucide-react';
 
-import { Button } from '../../components/ui';
+import { Button, noticeBox, noticeInk } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { formatElapsed } from '../run-progress';
 import type { NodeRunState } from '../run';
@@ -45,6 +45,13 @@ export interface StepRunBannerProps {
   now?: number;
 }
 
+/* Shape and scale only — the paint comes from `noticeBox`. This file used to
+   spell its own tone classes here too, a sixth answer to an edge that five
+   other components were already answering differently.
+   (Written without quoting the old class: `page-conformance`'s `banner-edge`
+   rule scans source text, and a comment naming the thing it forbids trips it.
+   That is the rule working, and worth leaving a note about rather than an
+   allowlist entry.) */
 const FRAME = 'flex items-start gap-2 rounded-md border px-2.5 py-2 text-xs leading-snug';
 
 export function StepRunBanner({
@@ -61,7 +68,7 @@ export function StepRunBanner({
   if (state?.status === 'running') {
     const since = state.startedAt != null ? formatElapsed(Math.max(0, now - state.startedAt)) : null;
     return (
-      <div className={cn(FRAME, 'border-running/40 bg-running-soft text-running-ink')} role="status">
+      <div className={cn(FRAME, noticeBox('info'), noticeInk('info'))} role="status">
         <Loader2 className="mt-px size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
         <span className="min-w-0 flex-1 font-[650]">
           Running{since ? ` — started ${since} ago` : '…'}
@@ -73,7 +80,7 @@ export function StepRunBanner({
   if (state?.status === 'failed') {
     return (
       <div
-        className={cn(FRAME, 'flex-col border-danger/40 bg-danger-soft text-danger-ink')}
+        className={cn(FRAME, 'flex-col', noticeBox('error'), noticeInk('error'))}
         role="alert"
       >
         <span className="flex items-start gap-2">
@@ -100,7 +107,7 @@ export function StepRunBanner({
 
   if (otherRunningStep) {
     return (
-      <div className={cn(FRAME, 'flex-col border-warn/40 bg-warn-soft text-warn-ink')} role="status">
+      <div className={cn(FRAME, 'flex-col', noticeBox('warn'), noticeInk('warn'))} role="status">
         <span className="flex items-start gap-2">
           <Loader2 className="mt-px size-3.5 shrink-0 motion-safe:animate-spin" aria-hidden />
           <span className="min-w-0 flex-1">

@@ -132,10 +132,10 @@ test('the run map draws the workflow the author drew, with the run on it', async
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByRole('heading', { name: /^Refund 240/ })).toBeHidden({ timeout: 60_000 });
 
-  const map = page.getByRole('region', { name: 'Where the run went' }).or(
-    page.locator('section', { hasText: 'Where the run went' }).first(),
+  const map = page.getByRole('region', { name: 'The run, start to finish' }).or(
+    page.locator('section', { hasText: 'The run, start to finish' }).first(),
   );
-  await expect(page.getByRole('heading', { name: 'Where the run went' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'The run, start to finish' })).toBeVisible();
 
   // A card per node of the executed definition — including the one the run
   // went around, which is the whole reason the map is worth drawing.
@@ -149,9 +149,16 @@ test('the run map draws the workflow the author drew, with the run on it', async
     await expect(map.getByRole('button', { name: `${name} — ${word}` })).toBeVisible();
   }
 
-  // §4.2's connectors: the branch that carried, and the one that did not.
-  await expect(map.getByText('approved · 1 item')).toBeVisible();
-  await expect(map.getByText('rejected · 0 items')).toBeVisible();
+  /* §4.2's connectors: the branch that carried, and the one that did not —
+     drawn by the **canvas's own `DataEdge`**, which is why they are now two
+     chips per edge rather than one concatenated `approved · 1 item` label. A
+     port name and a count are two facts and the editor has always drawn them
+     as two; the map spelling them as one string was the second half of the
+     fork `RunMapNode` closed for tiles. */
+  await expect(map.getByText('approved', { exact: true })).toBeVisible();
+  await expect(map.getByText('1 item').first()).toBeVisible();
+  await expect(map.getByText('rejected', { exact: true })).toBeVisible();
+  await expect(map.getByText('0 items')).toBeVisible();
 
   // Clicking a card selects that step in the workspace below — one selection,
   // two surfaces.
@@ -159,7 +166,9 @@ test('the run map draws the workflow the author drew, with the run on it', async
   await expect(page.locator('[data-pane=detail]')).toContainText('Pay');
   await expect(map.getByRole('button', { name: 'Pay — Done' })).toHaveAttribute('aria-current', 'true');
 
-  // And Timing is still one click away.
+  // And Timing is still one click away. The heading no longer changes with it
+  // (§4.9 — the toggle names the view); the description under it does.
   await page.getByRole('button', { name: 'Timing', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Where the time went' })).toBeVisible();
+  await expect(page.getByText(/Each bar is one step, drawn to scale/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'The run, start to finish' })).toBeVisible();
 });

@@ -63,11 +63,19 @@ export interface MemberMove {
  * nodes and the parts of a synthetic member node's state the canvas owns itself.
  * `realChanges` is forwarded to `useNodesState`'s `onNodesChange`; `memberDims`
  * is merged into the side map (see `mergeMemberDims`) and fed back as `measured`;
- * `memberSelection` drives the canvas's `selectedId`.
+ * `projectedSelection` drives the canvas's `selectedId` and `selectedIds`.
  *
- * Only the LAST selection change is returned. React Flow emits one per node when
- * a click moves the selection (`select:false` on the old, `select:true` on the
- * new), and in that batch the newly clicked node is what the user meant.
+ * **Every** selection change in the batch is returned, in order. This used to
+ * keep only the last, on the reasoning that React Flow emits one per node when a
+ * click moves the selection (`select:false` on the old, `select:true` on the
+ * new) and the newly clicked node is what the user meant. That is true of a crew
+ * member, which is single-select — and wrong of a sub-workflow's steps, which
+ * are not. Dropping the `select:false` half of the batch left the old node in
+ * `selectedIds`, and because a projected node's `selected` flag is *stamped from
+ * `selectedIds`* the canvas then re-reported it as selected on the next render.
+ * The selection could be added to and never taken from, so clicking through a
+ * child's steps piled them all up and clicking the empty pane cleared none of
+ * them. The caller folds the whole batch instead.
  */
 /**
  * Sub-workflow children (T2.7) travel this channel too: they are projected the
@@ -97,7 +105,10 @@ export function partitionCanvasChanges<NodeType extends Node>(
 ): {
   realChanges: NodeChange<NodeType>[];
   memberDims: MemberDims;
-  memberSelection: MemberSelection | null;
+  /** Every select/deselect on a projected node in this batch, in the order
+   *  React Flow emitted them. Folded — not replaced — into the canvas's
+   *  selection, which is the only way a deselect can survive the trip. */
+  projectedSelection: MemberSelection[];
   /** Member drags, in the order React Flow reported them (CF5). A list rather
    *  than one entry: a marquee can move several members in a single batch. */
   memberMoves: MemberMove[];
@@ -107,7 +118,7 @@ export function partitionCanvasChanges<NodeType extends Node>(
 } {
   const realChanges: NodeChange<NodeType>[] = [];
   const memberDims: MemberDims = {};
-  let memberSelection: MemberSelection | null = null;
+  const projectedSelection: MemberSelection[] = [];
   const memberMoves: MemberMove[] = [];
   const subflowChanges = new Map<string, NodeChange<NodeType>[]>();
   for (const change of changes) {
@@ -116,7 +127,7 @@ export function partitionCanvasChanges<NodeType extends Node>(
       if (change.type === 'dimensions' && change.dimensions) {
         memberDims[id] = change.dimensions;
       } else if (change.type === 'select') {
-        memberSelection = { id, selected: change.selected };
+        projectedSelection.push({ id, selected: change.selected });
       } else if (change.type === 'position' && change.position && isSyntheticMemberId(id)) {
         /* Only a real member: a `sub:` child's position belongs to its own
            document and is routed below, and the ghost is not draggable at all
@@ -137,7 +148,7 @@ export function partitionCanvasChanges<NodeType extends Node>(
     }
     realChanges.push(change);
   }
-  return { realChanges, memberDims, memberSelection, memberMoves, subflowChanges };
+  return { realChanges, memberDims, projectedSelection, memberMoves, subflowChanges };
 }
 
 /**

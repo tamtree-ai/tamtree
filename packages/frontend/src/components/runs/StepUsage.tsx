@@ -1,0 +1,51 @@
+/**
+ * What a row spent — `claude-opus-5 · 1,020 tokens · $0.0042`.
+ *
+ * §2.2 of `01-gap-analysis.md`, and the smallest of its twelve gaps: the fields
+ * have been on the wire since OB-T5, `/runs/:id` has always printed them, and
+ * the editor's drawer fetched the identical rows and dropped them in the tree
+ * builder. What was missing was never data.
+ *
+ * Two things about it are deliberate.
+ *
+ * **It takes a `RunNode`, not a `StepOut`.** The page has the raw row and the
+ * drawer does not — the drawer's model is the tree — so a component over
+ * `StepOut` could only ever have served one of the two surfaces, which is how
+ * `01-gap-analysis.md`'s central finding (two renderings of one run drift, and
+ * the one nobody is looking at is the wrong one) reproduces itself one gap at a
+ * time. Over `RunNode` it serves both, and it inherits the rollup for free: on
+ * a sub-flow's row it prints what the sub-flow cost, and on the run's own row
+ * it prints the whole run's bill.
+ *
+ * **It renders nothing rather than zeros.** A step that called no model has no
+ * cost story, and `$0.00 · 0 tokens` under every `set_fields` row in a
+ * forty-row run is a column of noise to look past. Absence here means *this row
+ * spent nothing*, which is exactly what the reader would conclude anyway.
+ */
+
+import { formatTokens, formatUsd } from '../../lib/format';
+import { cn } from '../../lib/utils';
+import type { RunNode } from './runtree/run-tree';
+
+export interface StepUsageProps {
+  node: Pick<RunNode, 'tokensIn' | 'tokensOut' | 'costUsd' | 'model'>;
+  className?: string;
+}
+
+export function StepUsage({ node, className }: StepUsageProps) {
+  const tokens = (node.tokensIn ?? 0) + (node.tokensOut ?? 0);
+  const cost = node.costUsd ?? 0;
+  if (tokens === 0 && cost === 0 && !node.model) return null;
+  return (
+    <span
+      data-testid="step-usage"
+      className={cn('flex flex-wrap items-center gap-1.5 text-xs text-ink-3', className)}
+    >
+      {node.model && (
+        <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono">{node.model}</span>
+      )}
+      {tokens > 0 && <span className="tabular-nums">{formatTokens(tokens)} tokens</span>}
+      {cost > 0 && <span className="tabular-nums">{formatUsd(cost)}</span>}
+    </span>
+  );
+}

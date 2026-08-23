@@ -13,17 +13,17 @@
  * writes a test for. So the child's steps are lifted into the shape React Flow
  * expects, run through its reducer, and written back.
  *
- * The frame's two offsets (`FRAME_PADDING`, `FRAME_HEADER`) are imported from
- * the projection rather than repeated, because they *are* the frame's
- * coordinate system and a copy that drifts by a pixel moves every step in every
- * child by a pixel per drag.
+ * The frame's coordinate system is *called*, never repeated: `framePositionFor`
+ * going in, `childPositionFor` coming out, both owned by the projection. This
+ * module used to open-code the forward half, and it drifted the moment the frame
+ * was widened to hold the tiles' labels — a copy that is off by 45px moves every
+ * step in every child by 45px per drag.
  *
  * **Coordinates cross a boundary here.** A projected node's position is
  * relative to its frame (React Flow's `extent: 'parent'` contract); the child
- * stores absolute coordinates of its own. `childPositionFor` is the one
- * conversion, and it is the exact inverse of the one `projectSubflow` applies —
- * see the note there about why a drag that saves at an offset is worse than one
- * that fails outright.
+ * stores absolute coordinates of its own. Those two functions are the one
+ * conversion and the exact inverse of each other — see the note there about why
+ * a drag that saves at an offset is worse than one that fails outright.
  *
  * Pure and React-free (IC5).
  */
@@ -34,8 +34,7 @@ import { edgeId, newNodeInstance } from './convert';
 
 import {
   childPositionFor,
-  FRAME_HEADER,
-  FRAME_PADDING,
+  framePositionFor,
   type FrameOrigin,
 } from './subflow-projection';
 import type { FlowDefinition, NodeInstance, NodeManifest } from './types';
@@ -46,14 +45,10 @@ import type { FlowDefinition, NodeInstance, NodeManifest } from './types';
 type PositionalNode = Node<Record<string, unknown>>;
 
 function toRelative(instance: NodeInstance, origin: FrameOrigin): PositionalNode {
-  return {
-    id: instance.id,
-    position: {
-      x: instance.position[0] - origin.x + FRAME_PADDING,
-      y: instance.position[1] - origin.y + FRAME_HEADER,
-    },
-    data: {},
-  };
+  /* `framePositionFor`, not the arithmetic again. This used to be a third copy
+     of the frame's coordinate system and it silently fell out of step the moment
+     the frame was widened to hold the tiles' labels. */
+  return { id: instance.id, position: framePositionFor(instance.position, origin), data: {} };
 }
 
 /**

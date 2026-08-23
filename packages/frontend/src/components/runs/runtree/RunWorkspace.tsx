@@ -36,45 +36,69 @@
  * but the frame — a 300px dock beside a canvas and a 1280px page column want
  * different heights, different chrome and different empty states, and one
  * component with an `isPage` flag would be both of them badly.
+ *
+ * **Separate shells, shared parts.** What that argument does *not* license is
+ * two answers to the same question, which is what had accumulated: the three
+ * empty states written twice, the split's widths in two files, the banner stack
+ * in two shapes. Those now live in `RunTreeStates`, `workspace-layout.ts` and
+ * `RunBannerStrip`, and what is left in here is composition — the frame, the
+ * drill-down, and the props only a page can supply.
  */
 
-import { Maximize2, Minimize2 } from 'lucide-react';
 import { useCallback, useState } from 'react';
 
-import { Button } from '../../ui';
 import type { Connection } from '../../../editor/types';
 import type { RunTreeController } from '../../../editor/rundrawer/useRunTree';
 import { RunDetail } from './RunDetail';
 import type { ManifestLookup } from './RunNodeTile';
 import { RunTree } from './RunTree';
+import { RunTreeState, runTreeState } from './RunTreeStates';
 import type { RunNode } from './run-tree';
 import {
   WORKSPACE_DETAIL_PANE,
   WORKSPACE_DETAIL_SHOWN,
   WORKSPACE_DETAIL_STOWED,
   WORKSPACE_DRILLDOWN_ONLY,
+  WORKSPACE_EXPANDED_H,
+  WORKSPACE_RESTING_H,
   WORKSPACE_SPLIT,
   WORKSPACE_TREE_PANE,
   WORKSPACE_TREE_SHOWN,
   WORKSPACE_TREE_STOWED,
 } from './workspace-layout';
 import { cn } from '../../../lib/utils';
-
-/** Resting height, and the expanded one. Both are `clamp`ed rather than fixed:
- *  `100vh - 360px` is the room left once the shell bar, the hero, the tiles and
- *  the page's own padding have taken theirs. */
-const RESTING_H = 'clamp(430px, calc(100vh - 360px), 740px)';
-const EXPANDED_H = 'calc(100vh - 150px)';
+import type { RunEventOut } from '../../../lib/flows';
 
 export interface RunWorkspaceProps {
   runId: string;
   tree: RunTreeController;
+  /**
+   * §4.9 — **the heading is the page's, not this panel's.**
+   *
+   * This drew its own 14px `<h2>` and a hint inside its own card, which is the
+   * pattern `Section`'s docstring says it exists to replace: every section
+   * carrying the same visual weight and none of them explaining itself. The
+   * page now wraps this in a `Section` (`Step by step · 6 steps`, with the
+   * sentence under it), so the only thing left that has to cross the boundary
+   * is **Expand** — the control belongs on the section's actions row and the
+   * height it changes belongs here.
+   *
+   * Controlled rather than internal for exactly that reason, and for one more:
+   * a panel that owns a piece of state its own heading has to render is a panel
+   * whose heading cannot move out.
+   */
+  expanded: boolean;
   /** This flow's wiring, for naming where a step's input came from. Empty on a
    *  page that has not fetched the executed definition — the pane degrades to
    *  not naming sources, which is honest, rather than naming the wrong ones. */
   connections?: readonly Connection[];
   /** Page-only content for the bottom of the detail pane — see `RunDetail.slot`. */
   detailSlot?: React.ReactNode;
+  /** §2.4: the run's event log, for the pane's `What the agent did` view.
+   *  Passed straight through — see `RunDetail.traceEvents` for why it is the
+   *  whole list rather than one row's slice. */
+  traceEvents?: readonly RunEventOut[];
+  traceLoading?: boolean;
   /** §4.7: how to tint a step's tile — the page's `/api/node-types` map, as a
    *  lookup. Absent, the header's tile keeps the glyph and drops the colour. */
   manifestOf?: ManifestLookup;
@@ -86,12 +110,14 @@ export interface RunWorkspaceProps {
 export function RunWorkspace({
   runId,
   tree,
+  expanded,
   connections = [],
   detailSlot,
+  traceEvents,
+  traceLoading,
   manifestOf,
   onReveal,
 }: RunWorkspaceProps) {
-  const [expanded, setExpanded] = useState(false);
   /*
    * §4.10: which pane the drill-down is showing. Ignored above the threshold —
    * the classes there show both panes whatever this says, so a reader who
@@ -115,50 +141,16 @@ export function RunWorkspace({
      while it loads and springs back to 600px when it arrives is the reflow this
      component exists to remove, just moved to a different moment. */
   const frame = (body: React.ReactNode) => (
-    <section
-      aria-label="What happened, step by step"
-      className="mt-6 flex flex-col overflow-hidden rounded border border-line bg-surface"
-      style={{ height: expanded ? EXPANDED_H : RESTING_H }}
+    <div
+      className="flex flex-col overflow-hidden rounded border border-line bg-surface"
+      style={{ height: expanded ? WORKSPACE_EXPANDED_H : WORKSPACE_RESTING_H }}
     >
-      <div className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-2.5">
-        <h2 className="text-sm font-[650] text-ink">What happened, step by step</h2>
-        <p className="truncate text-sm text-ink-3">Pick a step to see what it received and produced.</p>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="ml-auto shrink-0"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((open) => !open)}
-          icon={
-            expanded ? (
-              <Minimize2 className="h-4 w-4" aria-hidden />
-            ) : (
-              <Maximize2 className="h-4 w-4" aria-hidden />
-            )
-          }
-        >
-          {expanded ? 'Shrink' : 'Expand'}
-        </Button>
-      </div>
       <div className="min-h-0 flex-1">{body}</div>
-    </section>
+    </div>
   );
 
-  if (tree.loading && !tree.root) {
-    return frame(<p className="px-4 py-3 text-sm text-ink-3">Loading this run…</p>);
-  }
-  if (tree.failed) {
-    return frame(
-      <p className="px-4 py-3 text-sm text-danger-ink">
-        Couldn’t load this run’s steps. The run itself is unaffected.
-      </p>,
-    );
-  }
-  if (!tree.root || !tree.focused) {
-    return frame(
-      <p className="px-4 py-3 text-sm text-ink-3">No steps have been recorded for this run yet.</p>,
-    );
-  }
+  const { state, ready } = runTreeState(tree);
+  if (state) return frame(<RunTreeState state={state} />);
 
   return frame(
     <div className={WORKSPACE_SPLIT}>
@@ -171,7 +163,7 @@ export function RunWorkspace({
       >
         <RunTree
           rows={tree.rows}
-          focusedId={tree.focused.id}
+          focusedId={ready.focused.id}
           onSelect={selectAndDrillIn}
           onToggle={tree.toggle}
           onSetExpanded={tree.setExpanded}
@@ -202,15 +194,17 @@ export function RunWorkspace({
       >
         <RunDetail
           runId={runId}
-          node={tree.focused}
+          node={ready.focused}
           context={tree.context}
           view={tree.view}
           onViewChange={tree.setView}
           connections={connections}
+          traceEvents={traceEvents}
+          traceLoading={traceLoading}
           /* §4.7: the page's pane wears the inspector's header — the tile, the
              name, the id and the walk through this row's siblings. The tree is
              what the walk walks, so the pane needs it. */
-          root={tree.root}
+          root={ready.root}
           onSelect={tree.select}
           /* §4.10: the way back to the list, drawn only where the list is gone.
              The pane's own prev/next walk keeps calling `tree.select` above —

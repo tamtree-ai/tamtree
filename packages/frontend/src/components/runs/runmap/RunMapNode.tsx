@@ -1,30 +1,52 @@
 /**
- * One card on the run map — a **real `<button>`** (§6), which is most of what
- * makes this different from the canvas tile it borrows its colours from.
+ * One step on the run map — **the canvas's own tile**, with what the run did to
+ * it, drawn as a real `<button>` (§6).
  *
- * The canvas draws a 60px squircle with the name below it, because on a canvas
- * the picture is the subject and the name is a caption. Here the reader is
- * usually not the person who drew the workflow, and often not a person who
- * would call it a workflow: the name is the subject, the glyph is the caption,
- * and the state is spelled out in words beside them (§4.4 — status is never
- * colour alone, and "amber" is not a status anyone can name).
+ * F3, restated because this component is where it was broken: *the map must
+ * derive its tiles from `editor/tiles.ts` or it forks the canvas's vocabulary.*
+ * The section's own description promises "the same picture as the flow editor",
+ * and what shipped was a 168px horizontal card with a `size-8` icon and the
+ * name inside it — borrowing `tileFor` for the **colour** and nothing else. Put
+ * the two windows side by side and they were two different products.
  *
- * **The colour and the glyph are `tileFor` and `NodeIcon`, always** (F3). A run
- * surface that draws its own picture of a node type forks the vocabulary the
- * editor spent a phase making consistent, and the fork is invisible until
- * somebody puts the two windows side by side.
+ * The fork was argued in code, and the argument rested on a false premise:
+ * `run-map.ts` said the card is wide "because a map is read by someone who did
+ * not draw the workflow and needs the name, not the glyph" — and the canvas
+ * **already prints the name**, under every tile, which is what `NODE_SLOT_W`'s
+ * own docstring is about. So the fork bought nothing that conformance would not
+ * have given for free.
+ *
+ * What this adds to the canvas's tile, and all of it is about a *run* rather
+ * than about a workflow:
+ *
+ * - the **duration under the name** — `60ms`, `1.2s` — which is the one number
+ *   a map of an execution can give that a map of a workflow cannot;
+ * - the state as a **word**, in the accessible name and the tooltip. The tile
+ *   carries it as colour and the badge carries it as a glyph (§4.4: never
+ *   colour alone), and on a 60px tile the word itself has nowhere to go.
  *
  * The handles are anchors, not ports. A map has one line into a card and one
  * out of it whatever the flow's ports are — which branch a line left by is
- * carried on the line's own label (`rejected · 0 items`), where a reader can
- * read it, rather than by which pixel it starts from.
+ * carried on the line's own chip (`rejected`), where a reader can read it,
+ * rather than by which pixel it starts from.
+ *
+ * **The box is the tile, and the name hangs below it** — `TamtreeNode`'s own
+ * arrangement (`style={{ width: TILE_SIZE, height: TILE_SIZE }}` with the name
+ * absolutely placed at `top: TILE_SIZE + 10`), and it is load-bearing rather
+ * than cosmetic. React Flow anchors a handle to the *node box*, so a node sized
+ * to `NODE_SLOT_W` puts its handles 55px clear of the tile on each side and
+ * every edge stops in mid-air short of the step it points at. That is what
+ * `NODE_SLOT_W` is still for — the horizontal room a step *occupies*, which is
+ * `MAP_X_SCALE`'s business — not the size of the box.
  */
 
-import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
+import type { NodeProps, Node } from '@xyflow/react';
 
 import { cn } from '../../../lib/utils';
-import { NodeIcon } from '../../../editor/node-icons';
-import { tileFor, tileStyle } from '../../../editor/tiles';
+import { formatStepDuration } from '../../../editor/last-run';
+import { PortHandle, StepTile, StepTileLabel } from '../../../editor/step-tile';
+import { badgeFor } from '../../../editor/tile-status-badge';
+import { TILE_SIZE, tileFor, tileState } from '../../../editor/tiles';
 import type { RunMapCard } from './run-map';
 import { cardStateWord } from './run-map';
 
@@ -37,40 +59,67 @@ export interface RunMapNodeData extends Record<string, unknown> {
 
 export type RunMapFlowNode = Node<RunMapNodeData, 'runMapCard'>;
 
-/** Border and text weight per state. Colour carries the state and the word
- *  beside it carries the same fact, so neither is load-bearing alone. */
-const STATE_RING: Record<RunMapCard['state'], string> = {
-  running: 'border-running text-running-ink',
-  waiting: 'border-warn text-warn-ink',
-  failed: 'border-danger text-danger-ink',
-  succeeded: 'border-good text-good-ink',
-  skipped: 'border-line-2 text-ink-3',
-  queued: 'border-line-2 text-ink-3',
-  idle: 'border-line-2 text-ink-3',
+/** What the second line under the name says when there is no duration to
+ *  print — a run map's cards are not all steps that ran. */
+const NO_DURATION: Partial<Record<RunMapCard['state'], string>> = {
+  running: 'running…',
+  waiting: 'waiting…',
+  queued: 'not started',
+  idle: 'not started',
+  skipped: 'skipped',
 };
-
-/** A step the run went around, or never reached, is **dimmed rather than
- *  hidden** (§4.2): the shape of the whole workflow is the thing the map is
- *  for, and a run that took one of two branches is only legible if the other
- *  branch is on screen to have not been taken. */
-const FADED = new Set<RunMapCard['state']>(['skipped', 'idle', 'queued']);
 
 export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
   const { card, runFinished, selected, onSelect } = data;
   const word = cardStateWord(card.state, runFinished);
+  const tile = card.manifest ? tileFor(card.manifest) : undefined;
+  /* The canvas's own precedence, borrowed rather than restated: an outcome
+     beats the selection ring, and "hasn't run"/"won't run" lose to it — those
+     are exactly the states you click a step to ask about.
+
+     **With one deliberate exception: a finished step is not tinted green.**
+     The two prototypes disagree here and each is right about its own surface.
+     The canvas draws `.node[data-s=success] .box{border-color:rgba(47,158,139,.55)}`
+     — worth it there, where a *live* run is being watched and the green edge
+     creeping through the flow is the progress bar. This page is a picture of a
+     run that is over, where all-but-one tile is green by definition; the design
+     (`.mn-tile` has trigger/action/ai/loop/gate and no success variant) marks
+     the outcome on the corner badge alone and leaves the tile carrying what
+     kind of step it is. That is the same argument `badgeFor` already makes
+     about washing success rather than filling it: *marked, not shouted* — and
+     it is what makes the one failed tile on a map of forty findable.
+
+     Only `succeeded` folds. `failed`, `waiting` and `running` keep the ring
+     they share with the canvas: those are the states worth interrupting a
+     reader for, and they are never the whole map. */
+  const state = tileState(card.state === 'succeeded' ? 'idle' : card.state, selected);
+  /* The canvas's own corner badge (§4.4: the state as a *shape*, so the tile
+     survives greyscale and a screenshot in a ticket). Two adjustments, both
+     because this is a picture of a run and the canvas's is not: a step the run
+     never reached takes `skipped`'s dash rather than idle's bare "Ready" dot
+     once the run is over, and the announced word is the run's own — `Didn't
+     run`, not `Ready`. `decorative`, because the button's `aria-label` already
+     says it. */
+  const badge = badgeFor(card.state === 'idle' && runFinished ? 'skipped' : card.state, {
+    label: word,
+    decorative: true,
+  });
+  const sub =
+    card.durationMs !== undefined
+      ? formatStepDuration(card.durationMs)
+      : (NO_DURATION[card.state] ?? '');
 
   return (
     <>
-      <Handle type="target" position={Position.Left} isConnectable={false} className="!opacity-0" />
       <button
         type="button"
         onClick={() => onSelect(card.id)}
         aria-current={selected ? 'true' : undefined}
         /* Both, and they say the same thing. The visible text is a name over a
-           state, which a screen reader would otherwise read as two fragments
+           duration, which a screen reader would otherwise read as two fragments
            run together; the label makes it the sentence a sighted reader
-           assembles from the layout. The `title` is the mouse's version of the
-           same (§6). */
+           assembles from the tile's colour and its badge. The `title` is the
+           mouse's version of the same (§6). */
         aria-label={`${card.name} — ${word}`}
         title={`${card.name} — ${word}`}
         className={cn(
@@ -80,36 +129,66 @@ export function RunMapNode({ data }: NodeProps<RunMapFlowNode>) {
              card was visible, focusable by keyboard, and unclickable by mouse.
              `nopan` stops a press on the card panning the map underneath it. */
           'nopan pointer-events-auto',
-          'flex w-[168px] items-center gap-2 rounded border bg-surface px-2.5 py-2 text-left',
-          'hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
-          STATE_RING[card.state],
-          FADED.has(card.state) && 'opacity-60',
-          selected && 'ring-2 ring-focus',
+          'relative rounded focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
         )}
+        style={{ width: TILE_SIZE, height: TILE_SIZE }}
       >
-        <span
-          aria-hidden
-          className="grid size-8 shrink-0 place-items-center rounded-btn border border-line"
-          style={card.manifest ? tileStyle(tileFor(card.manifest)) : undefined}
-        >
-          <NodeIcon type={card.type} manifest={card.manifest} size={18} />
-        </span>
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate text-xs font-[650] text-ink">{card.name}</span>
-          {/* `text-xs`, the same step the tree's second line uses. D7's scale
-              is six steps and the conformance suite keeps it that way — the
-              name and the state are told apart by weight and ink, which is how
-              the tree tells them apart too. */}
-          <span className="truncate text-xs leading-tight">
-            {word}
-            {/* §4.2's `3 passes`. On the card rather than in the tree, because
+        <StepTile as="span" decorative state={state} ink={tile?.ink} type={card.type} manifest={card.manifest}>
+          {badge}
+        </StepTile>
+        {/* The canvas's own label block — its placement, its measure and the
+            fact that it is out of the box React Flow measures are all
+            `StepTileLabel`'s, not restated here. */}
+        <StepTileLabel as="span">
+          {/* The design's `.mn-name`: 13px at **650** on a 1.25 line box. It
+              had been 700 on `leading-none` — a step bolder than the drawing
+              and with no line box to sit in, so the duration under it read as
+              a second half of the same word rather than as a caption. */}
+          <span className="max-w-full truncate text-sm leading-[1.25] font-[650] tracking-[-0.01em] text-ink">
+            {card.name}
+          </span>
+          <span className="flex max-w-full items-center gap-1 text-xs leading-tight text-ink-3">
+            {/* §4.2's `3 passes`. On the tile rather than in the tree, because
                 the tree already draws each pass as a row — what the map adds is
                 how many there were without opening anything. */}
-            {card.passes !== undefined && ` · ${card.passes} pass${card.passes === 1 ? '' : 'es'}`}
+            {card.passes !== undefined && (
+              <span className="shrink-0 rounded-sm bg-surface-2 px-[5px] py-px font-semibold">
+                {card.passes} pass{card.passes === 1 ? '' : 'es'}
+              </span>
+            )}
+            {sub && <span className="truncate tabular-nums">{sub}</span>}
           </span>
-        </span>
+        </StepTileLabel>
       </button>
-      <Handle type="source" position={Position.Right} isConnectable={false} className="!opacity-0" />
+      {/* **One handle per port the flow actually connects**, at the canvas's
+          own spread — `card.inPorts`/`outPorts`, read off the definition's
+          connections so a step's two branches leave from two pixels rather
+          than sharing one. Outside the `<button>`, because a `<Handle>` is a
+          positioned div and a button may only contain phrasing content; the
+          canvas puts its ports outside the tile box for the same reason. */}
+      {card.inPorts.map((port, index) => (
+        <PortHandle
+          key={`in-${port.name}`}
+          port={port}
+          index={index}
+          count={card.inPorts.length}
+          direction="in"
+          labeled={false}
+          decorative
+        />
+      ))}
+      {card.outPorts.map((port, index) => (
+        <PortHandle
+          key={`out-${port.name}`}
+          port={port}
+          index={index}
+          count={card.outPorts.length}
+          direction="out"
+          labeled={false}
+          ink={tile?.ink}
+          decorative
+        />
+      ))}
     </>
   );
 }

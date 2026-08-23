@@ -98,7 +98,7 @@ describe('RunDetailsFold — §4.8', () => {
   it('prints a sub-second wait at a scale that has digits for it', () => {
     // "0.0 s waiting" beside a meter showing 14% reads as a contradiction.
     mount({ created_at: '2026-07-06T10:00:00.000', started_at: '2026-07-06T10:00:00.030' });
-    expect(screen.getByText('30ms')).toBeInTheDocument();
+    expect(screen.getByText('30 ms')).toBeInTheDocument();
   });
 
   it('splits the wall clock into waiting and working', () => {

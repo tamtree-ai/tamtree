@@ -29,13 +29,21 @@ export function formatRelativeTime(finishedAt: string, now: number): string {
   return `${days}d ago`;
 }
 
-/** `Nms` under a second, else `N.Ns` — finer-grained than `formatElapsed`
- *  (whole seconds) because most steps live in the 100ms–2s range, where a
- *  floored "1s" would flatten every step in that band to the same label. */
+/**
+ * `N ms` under a second, else `N.N s` — finer-grained than `formatElapsed`
+ * (whole seconds) because most steps live in the 100ms–2s range, where a
+ * floored "1 s" would flatten every step in that band to the same label.
+ *
+ * **The space is D12**, and it is not a preference: the design writes
+ * `277 ms` and `4.2 s` (`tamtreerundetail.html:1112` and every `.sr-num`), and
+ * `lib/format.ts`'s `formatDuration` — the *other* duration in this product —
+ * has always spaced its unit. This one was the outlier, so a run's tree row
+ * said `60ms` two inches from a fold saying `4.2 s`.
+ */
 export function formatStepDuration(ms: number): string {
   const clamped = Math.max(0, ms);
-  if (clamped < 1000) return `${Math.round(clamped)}ms`;
-  return `${(clamped / 1000).toFixed(1)}s`;
+  if (clamped < 1000) return `${Math.round(clamped)} ms`;
+  return `${(clamped / 1000).toFixed(1)} s`;
 }
 
 /** `$0.001`-style 3 decimals; below half a tenth-of-a-cent reads `<$0.001`

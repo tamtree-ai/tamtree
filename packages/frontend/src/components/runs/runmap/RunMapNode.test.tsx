@@ -114,7 +114,7 @@ describe('RunMapNode', () => {
 
   it('prints how long the step took — the number a map of a run can give', () => {
     mount({ card: card({ durationMs: 1200 }) });
-    expect(screen.getByRole('button')).toHaveTextContent('1.2s');
+    expect(screen.getByRole('button')).toHaveTextContent('1.2 s');
   });
 
   it('says why there is no duration rather than printing nothing', () => {

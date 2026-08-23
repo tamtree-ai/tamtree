@@ -240,11 +240,20 @@ export function RunBody({
             runFinished={tree.context.runFinished}
             waitingStepId={tree.context.waitingStepId}
             runStatus={tree.context.runStatus}
-            wide={expanded}
-            /* The same width argument `wide` is made of: expanded, the tree is
-               56% of the whole workspace and a search box is a strip it can
-               afford; docked at 366px the box would take the room the rows are
-               for, and the run in a dock is short enough to read. */
+            columns={expanded}
+            /* **The reversal, recorded at the call site as W3 asked.**
+               `subtitles`' own doc argues against a second line in the drawer
+               on two grounds — the tree is 366px, and a canvas beside it is
+               already naming every node. Expanded, both are false: the tree is
+               56% of the editor grid and the drawer is covering the canvas it
+               was deferring to. Docked, both still hold, and there the owner's
+               ruling is the shorter row (2026-08-23): ~6 steps in 229px of
+               body rather than 4. */
+            subtitles={expanded}
+            /* The same width argument, and the same two halves of it: expanded,
+               the tree is 56% of the whole workspace and a search box is a strip
+               it can afford; docked at 366px the box would take the room the
+               rows are for, and a run read in a dock is short enough to scan. */
             searchable={expanded}
             query={tree.query}
             onQueryChange={tree.setQuery}

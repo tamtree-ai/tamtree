@@ -54,15 +54,15 @@ describe('formatRelativeTime', () => {
 
 describe('formatStepDuration', () => {
   it('reports sub-second durations in ms', () => {
-    expect(formatStepDuration(0)).toBe('0ms');
-    expect(formatStepDuration(180)).toBe('180ms');
-    expect(formatStepDuration(999)).toBe('999ms');
+    expect(formatStepDuration(0)).toBe('0 ms');
+    expect(formatStepDuration(180)).toBe('180 ms');
+    expect(formatStepDuration(999)).toBe('999 ms');
   });
 
   it('reports a second or more with one decimal', () => {
-    expect(formatStepDuration(1000)).toBe('1.0s');
-    expect(formatStepDuration(1800)).toBe('1.8s');
-    expect(formatStepDuration(12_340)).toBe('12.3s');
+    expect(formatStepDuration(1000)).toBe('1.0 s');
+    expect(formatStepDuration(1800)).toBe('1.8 s');
+    expect(formatStepDuration(12_340)).toBe('12.3 s');
   });
 });
 
@@ -85,7 +85,7 @@ describe('lastRunTelemetry', () => {
   it('renders relative time, duration and cost for a succeeded step', () => {
     const steps = [step({ node_id: 'seed', duration_ms: 180, cost_usd: 0.002 })];
     expect(lastRunTelemetry(steps, 'seed', T0)).toEqual({
-      label: 'ran 2m ago · 180ms · $0.002',
+      label: 'ran 2m ago · 180 ms · $0.002',
       tone: 'normal',
     });
   });
@@ -93,7 +93,7 @@ describe('lastRunTelemetry', () => {
   it('omits the cost segment for a step that spent nothing', () => {
     const steps = [step({ node_id: 'seed', duration_ms: 180, cost_usd: 0 })];
     expect(lastRunTelemetry(steps, 'seed', T0)).toEqual({
-      label: 'ran 2m ago · 180ms',
+      label: 'ran 2m ago · 180 ms',
       tone: 'normal',
     });
   });
@@ -101,7 +101,7 @@ describe('lastRunTelemetry', () => {
   it('reads "failed" in danger tone for a failed last step', () => {
     const steps = [step({ node_id: 'seed', status: 'failed', duration_ms: 180 })];
     expect(lastRunTelemetry(steps, 'seed', T0)).toEqual({
-      label: 'failed 2m ago · 180ms',
+      label: 'failed 2m ago · 180 ms',
       tone: 'danger',
     });
   });

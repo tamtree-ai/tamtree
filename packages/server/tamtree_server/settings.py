@@ -308,6 +308,18 @@ class Settings(BaseSettings):
         """True only for the hosted multi-tenant profile (SEC-D3 refusal)."""
         return self.deployment_profile.strip().lower() == "hosted"
 
+    # D16, external-runtime batch 2. When set, Code steps dispatch to the App
+    # Runtime agent at this address (`GrpcWorkspaceRuntime`) instead of to the
+    # worker's own subprocess sandbox. One address for the whole deployment is
+    # the *self-host* shape — a Compose profile running one agent container
+    # beside the app, where every workspace is the same tenant. Hosted
+    # multi-tenant resolves an endpoint per workspace from `workspace_runtimes`
+    # (batch 3); until that lands, setting this on a hosted deployment would
+    # put every tenant in one pod, so the boot refuses it.
+    app_runtime_endpoint: str | None = Field(
+        default=None, validation_alias="TAMTREE_APP_RUNTIME_ENDPOINT"
+    )
+
     # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
     # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).
     code_run_rate_per_min: int = Field(default=20, validation_alias="TAMTREE_CODE_RUN_RATE_PER_MIN")

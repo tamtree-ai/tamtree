@@ -318,6 +318,52 @@ services:
     ports:
       - "6333:6333"
 
+  # ---- profile: app-runtime — Code steps run in the App Runtime agent -------
+  # (D16, external-runtime batch 2.) Without this profile a Code step runs in a
+  # subprocess *inside the worker*: fine for a single-tenant install, which is
+  # what self-host is, and refused outright on hosted multi-tenant (SEC-D3).
+  # With it, code leaves the worker and runs in a container of its own — the
+  # same execution (`tamtree_sdk.code_execution`, byte for byte) behind a
+  # process and image boundary instead of a `fork` in the worker.
+  #
+  #   docker compose --profile app-runtime up -d
+  #
+  # then point the app at it in .env:
+  #
+  #   TAMTREE_APP_RUNTIME_ENDPOINT=app-runtime:50051
+  #
+  # This is deliberately a *single-tenant* shape: one agent, every workspace on
+  # this deployment. Hosted multi-tenant needs one pod per workspace and resolves
+  # the address per workspace, which is why the app refuses this setting when
+  # TAMTREE_DEPLOYMENT_PROFILE=hosted.
+  #
+  # The image is built from the `tamtree-runtime` repo (`make image`) until it is
+  # published — see that repo's README. Nothing here reaches a public registry.
+  app-runtime:
+    image: ${TAMTREE_APP_RUNTIME_IMAGE:-tamtree-runtime-agent:dev}
+    profiles: ["app-runtime"]
+    environment:
+      TAMTREE_RUNTIME_ADDRESS: 0.0.0.0:50051
+      # One agent for the deployment, so it is not pinned to a workspace id.
+      # In the hosted shape this is set per pod and the agent refuses work
+      # addressed to any other workspace.
+      TAMTREE_RUNTIME_WORKSPACE_ID: ""
+    # No ports published: the agent is reachable from the app over the compose
+    # network and from nowhere else. It executes tenant code — the last thing
+    # it should have is a route in from the host.
+    expose:
+      - "50051"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      # The per-invocation work dir (SEC-D1 makes a fresh one per execution and
+      # deletes it after); `exec` because a code step may write and run a file
+      # inside its own scratch.
+      - /tmp:exec,mode=1777
+
 # File-backed secrets. Docker mounts each at /run/secrets/<name> inside the
 # containers that ask for it, so the value never appears in `docker inspect`.
 # The files are gitignored; secrets/README.md says how to create them.

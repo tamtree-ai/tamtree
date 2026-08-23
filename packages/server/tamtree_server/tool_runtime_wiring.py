@@ -5,6 +5,12 @@ Both the Temporal worker (`cli.build_runtime_context`) and the studio web tier
 wiring — subprocess (code) + MCP HTTP + managed native tools (knowledge.search,
 memory.read/memory.write) with Postgres idempotency — so the composition lives
 here once rather than being duplicated per entry point.
+
+**This is also the driver selection point** (D16, §17.6 driver model): whether a
+Code step runs in this worker's subprocess sandbox or in the workspace's App
+Runtime pod is decided here and nowhere else. That is what keeps the studio's
+Run-Code test and a published run on the same driver — a step must never behave
+differently because of where it was run from.
 """
 
 from __future__ import annotations
@@ -15,6 +21,7 @@ from tamtree_ai.mcp_client import AuthResolver
 from tamtree_ai.tool_runtime import CompositeToolRuntime
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolRuntime, ToolSpec
+from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime, StaticEndpointResolver
 
 from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credential_types import merged_credential_types
@@ -30,7 +37,7 @@ from tamtree_server.memory_tools import MemoryReadRuntime, MemoryWriteRuntime
 from tamtree_server.modelresolver import PostgresModelResolver
 from tamtree_server.settings import Settings
 
-__all__ = ["build_tool_runtime"]
+__all__ = ["build_code_runtime", "build_tool_runtime"]
 
 
 def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -> AuthResolver:
@@ -70,6 +77,31 @@ def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -
     return resolve
 
 
+def build_code_runtime(settings: Settings, subprocess_runtime: ToolRuntime) -> ToolRuntime:
+    """Which driver runs a Code step on this deployment (D16).
+
+    Two answers, one decision point. Without `TAMTREE_APP_RUNTIME_ENDPOINT` the
+    step runs in this worker's subprocess sandbox, exactly as it always has.
+    With it, the step is dispatched to the App Runtime agent instead — and the
+    subprocess driver is not kept as a fallback, deliberately: falling back to a
+    weaker boundary when the stronger one is unreachable is precisely what
+    SEC-D3 forbids, so an unreachable runtime fails the step.
+    """
+    endpoint = (settings.app_runtime_endpoint or "").strip()
+    if not endpoint:
+        return subprocess_runtime
+    if settings.is_hosted_profile():
+        # One address for every workspace is one pod for every tenant. On
+        # hosted multi-tenant that is the failure this subproject exists to
+        # prevent, so it is refused at boot rather than discovered later.
+        raise RuntimeError(
+            "TAMTREE_APP_RUNTIME_ENDPOINT is a single-tenant setting and this "
+            "deployment is hosted multi-tenant: per-workspace runtime resolution "
+            "is required (SEC-D3)"
+        )
+    return GrpcWorkspaceRuntime(StaticEndpointResolver(endpoint))
+
+
 def build_tool_runtime(
     *,
     db_engine: AsyncEngine,
@@ -101,7 +133,7 @@ def build_tool_runtime(
     if Settings().env != "prod":
         native_runtimes[DEV_ACTION_ENTRYPOINT] = DevActionRuntime()
     return CompositeToolRuntime(
-        code_runtime=subprocess_runtime,
+        code_runtime=build_code_runtime(Settings(), subprocess_runtime),
         idempotency_factory=lambda workspace_id: PostgresIdempotencyStore(
             db_engine, workspace_id=workspace_id
         ),

@@ -12,6 +12,7 @@ machinery lands (batch 4) it is installed from a locally built wheel, so CI
 skips this file and a developer with the wheel does not.
 """
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -47,9 +48,9 @@ class FakeAgent:
             import asyncio
 
             await asyncio.sleep(self.stall_s)
-        result = rt.ExecutionResult(ok=True, duration_ms=7)
-        result.output.update(dict(request.spec.input))
-        return rt.ExecuteResponse(result=result)
+        return rt.ExecuteResponse(
+            result=rt.ExecutionResult(ok=True, duration_ms=7, output_json=request.spec.input_json)
+        )
 
     async def Submit(self, request: Any, context: Any) -> Any:
         return await self._not_yet(context)
@@ -168,8 +169,9 @@ async def test_code_and_payload_are_separated(agent: FakeAgent) -> None:
     assert spec.inline.source == "items = items"
     assert spec.inline.language == rt.Language.LANGUAGE_PYTHON
     assert spec.inline.package_set_hash == "sha256:abc"
-    assert set(spec.input.keys()) == {"items", "variables"}
-    assert "code" not in spec.input
+    payload = json.loads(spec.input_json)
+    assert set(payload) == {"items", "variables"}
+    assert "code" not in payload
 
 
 async def test_network_level_survives_the_wire(agent: FakeAgent) -> None:

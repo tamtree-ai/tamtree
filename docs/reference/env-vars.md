@@ -12,6 +12,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | Variable | Type | Default | Notes |
 |---|---|---|---|
 | `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). |
+| `TAMTREE_APP_RUNTIME_ENDPOINT` | `str \| None` | — | D16, external-runtime batch 2. When set, Code steps dispatch to the App Runtime agent at this address (`GrpcWorkspaceRuntime`) instead of to the worker's own subprocess sandbox. One address for the whole deployment is the *self-host* shape — a Compose profile running one agent container beside the app, where every workspace is the same tenant. Hosted multi-tenant resolves an endpoint per workspace from `workspace_runtimes` (batch 3); until that lands, setting this on a hosted deployment would put every tenant in one pod, so the boot refuses it. |
 | `TAMTREE_ASSET_PRESIGN` | `bool` | `False` | P14 T9.4: when on (SaaS S3 deployments opt in), asset downloads redirect to a short-TTL presigned S3 URL instead of proxying bytes through the API. Default OFF so OSS/self-hosted and `file://` keep the proxy-stream path and no bearer URL is ever minted. The URL is a bearer capability, so the TTL is deliberately short (seconds). |
 | `TAMTREE_ASSET_URL_TTL_S` | `int` | `300` |  |
 | `TAMTREE_BINARY_GC_TTL_DAYS` | `int` | `30` | P14 T9.2: age (days) an orphan `ws/{ws}/binary/{id}` scratch object must exceed before the daily GC sweep reclaims it. Must stay well above the max run/conversation lifetime so a still-live BinaryRef is never reclaimed. |
@@ -73,7 +74,7 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_CODE_PKG_SET_MAX_MB` | `server/tamtree_server/code_package_store.py` |
 | `TAMTREE_CONFIG_DIR` | `server/tamtree_server/cli.py`, `server/tamtree_server/contexts.py` |
 | `TAMTREE_CONTEXT_KEYRING` | `server/tamtree_server/contexts.py` |
-| `TAMTREE_DENO_BIN` | `nodes/tamtree_nodes/code.py` |
+| `TAMTREE_DENO_BIN` | `sdk/tamtree_sdk/code_execution.py` |
 | `TAMTREE_DEPLOYMENT_PROFILE` | `nodes/tamtree_nodes/runtime_base.py` |
 | `TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS` | `nodes/tamtree_nodes/skills.py` |
 | `TAMTREE_ENV` | `nodes/tamtree_nodes/skills.py` |

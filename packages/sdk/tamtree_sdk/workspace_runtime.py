@@ -23,6 +23,7 @@ Three properties this module exists to hold:
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ __all__ = [
     "EndpointResolver",
     "GrpcWorkspaceRuntime",
     "RuntimeEndpoint",
+    "StaticEndpointResolver",
 ]
 
 #: The contract major this client speaks. An agent advertising anything else in
@@ -70,6 +72,24 @@ class EndpointResolver(Protocol):
     an error to retry."""
 
     async def resolve(self, workspace_id: str) -> RuntimeEndpoint | None: ...
+
+
+class StaticEndpointResolver:
+    """One runtime for every workspace on this deployment.
+
+    The self-host shape: a Compose profile runs a single agent container beside
+    the app, and every workspace on that deployment is the same tenant. It is
+    deliberately *not* the hosted shape — there, one endpoint for all workspaces
+    would be one pod for all tenants, which is the boundary this whole
+    subproject exists to draw. The per-workspace resolver reads
+    `workspace_runtimes` and lands in batch 3.
+    """
+
+    def __init__(self, target: str, *, credentials: Any | None = None) -> None:
+        self._endpoint = RuntimeEndpoint(target=target, credentials=credentials)
+
+    async def resolve(self, workspace_id: str) -> RuntimeEndpoint | None:
+        return self._endpoint
 
 
 class GrpcWorkspaceRuntime:
@@ -227,7 +247,11 @@ class GrpcWorkspaceRuntime:
                     package_set_hash=str(input.get("package_set_hash") or ""),
                 )
             )
-        spec.input.update(payload)
+        # JSON, not a protobuf Struct: a Struct stores every number as a
+        # double, so an item carrying `{"n": 2}` would come back `{"n": 2.0}`
+        # and the two drivers would disagree about a customer's data. The
+        # subprocess driver writes this same JSON to the sandbox's stdin.
+        spec.input_json = json.dumps(payload).encode()
         # The §6.11/§19.4 payload rule, applied to the wire. Over the cap the
         # step fails here rather than at the agent: a 10 MB refusal is cheaper
         # to explain than a truncated result is to debug, and truncation is what
@@ -243,7 +267,7 @@ class GrpcWorkspaceRuntime:
         if result.ok:
             return ToolResult(
                 ok=True,
-                output=dict(result.output),
+                output=json.loads(result.output_json or b"{}"),
                 error=None,
                 duration_ms=duration,
                 deduplicated=result.deduplicated,

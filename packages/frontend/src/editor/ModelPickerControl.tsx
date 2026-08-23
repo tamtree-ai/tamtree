@@ -46,17 +46,6 @@ export interface ModelPickerControlProps {
    *  been modality-filtered and narrowing it would drop a profile a live step
    *  is pinned to. */
   modality?: Modality;
-  /**
-   * What the trigger reads when neither param is set. Defaults to "Choose a
-   * model", which is right for a step: an empty pair there means the workspace
-   * default and nothing else can supply one.
-   *
-   * A crew member can (CF6). With both keys *absent* its model comes from the
-   * base agent it references, so the trigger has to say which agent — the
-   * default wording would name the wrong source, in the one control whose whole
-   * job is naming a source.
-   */
-  placeholder?: string;
 }
 
 function asText(value: unknown): string {
@@ -97,7 +86,6 @@ export function ModelPickerControl({
   allowCollections = hasTier,
   allowExpression = true,
   modality,
-  placeholder = 'Choose a model',
 }: ModelPickerControlProps) {
   /* The same query `ModelChoiceSelect` runs — react-query dedupes it to one
      request. Read here because two of this component's states are decided
@@ -167,7 +155,7 @@ export function ModelPickerControl({
       allowExpression={allowExpression}
       modality={modality}
       ariaLabel="Model"
-      placeholder={placeholder}
+      placeholder="Choose a model"
       footer={
         /* The one state the picker cannot help with: the answer is on another
            page. */

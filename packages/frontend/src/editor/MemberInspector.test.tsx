@@ -338,7 +338,7 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
   it('scrolls to and flashes the facet a tile named', async () => {
     setup({ name: 'Researcher' }, { facet: 'skills', nonce: 1 });
-    await screen.findByRole('checkbox', { name: /Tone/ });
+    await screen.findByRole('button', { name: 'Add skill' });
 
     const skills = document.getElementById(MEMBER_FACET_ANCHORS.skills)!;
     expect(skills.classList.contains(FACET_FLASH_CLASS)).toBe(true);
@@ -469,9 +469,14 @@ describe('MemberInspector inheritance (CF6)', () => {
 
   it('marks every untouched facet as the base agent’s', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    // Instructions, Model, Tools, Skills and Voice & rules — five cards, and
-    // every one of them inherits until this member says otherwise.
-    await waitFor(() => expect(screen.getAllByText('Same as base').length).toBe(5));
+    await screen.findByRole('button', { name: 'Add tool' });
+    /* Scoped per card rather than counted: Role's note quotes the chip's own
+       words back ("everything below that says Same as base comes from …"), so a
+       global count would be asserting the prose as well as the state. */
+    for (const heading of ['Instructions', 'Model', 'Tools', 'Skills', 'Voice & rules']) {
+      const card = screen.getByRole('heading', { name: heading }).closest('section')!;
+      expect(within(card).getByText('Same as base')).toBeInTheDocument();
+    }
     expect(screen.queryByText('Overridden here')).not.toBeInTheDocument();
   });
 
@@ -481,7 +486,10 @@ describe('MemberInspector inheritance (CF6)', () => {
   it('does not call an inherited tool list "nothing attached"', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
     expect(await screen.findByText(/Uses Billing Specialist's tools/)).toBeInTheDocument();
-    expect(screen.queryByText('Nothing attached')).not.toBeInTheDocument();
+    const tools = screen.getByRole('heading', { name: 'Tools' }).closest('section')!;
+    expect(within(tools).queryByText('Nothing attached')).not.toBeInTheDocument();
+    // Policies keep it, and correctly: that list really can be empty.
+    expect(screen.getByText('Nothing attached')).toBeInTheDocument();
   });
 
   /* And the way to actually mean it. `tool_ids: []` alone is not a refusal —
@@ -492,10 +500,18 @@ describe('MemberInspector inheritance (CF6)', () => {
     expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [], tools: [] });
   });
 
-  it('names the base agent in the model control rather than claiming a workspace default', async () => {
+  /* The residue, asserted so it stays a known shape rather than drifting: the
+     Model card says where the model comes from in its chip and its note, but
+     the select TRIGGER still reads "Workspace default", because an empty pair
+     decodes to that option and `ModelChoice` has no "inherit" kind. See the
+     comment beside this control for why relabelling the option is not the fix. */
+  it('says which agent the model follows, in the card if not yet in the trigger', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    expect(await screen.findByText('Same as Billing Specialist')).toBeInTheDocument();
-    expect(screen.queryByText('Workspace default')).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/Following Billing Specialist's own model/),
+    ).toBeInTheDocument();
+    const card = screen.getByRole('heading', { name: 'Model' }).closest('section')!;
+    expect(within(card).getByText('Same as base')).toBeInTheDocument();
   });
 
   it('flips to overridden, and hands the facet back on reset', async () => {

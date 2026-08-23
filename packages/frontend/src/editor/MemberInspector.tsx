@@ -614,10 +614,22 @@ export function MemberInspector({
               tierValue={record.model_tier}
               hasTier
               onChange={onChange}
-              placeholder={
-                origin('model') === 'base' ? `Same as ${baseLabel}` : 'Workspace default'
-              }
             />
+            {/* The trigger cannot say this for itself, and the reason is worth
+                recording. With both keys absent the effective model is the base
+                agent's — but `ModelChoiceSelect` has no "inherit" choice kind,
+                so an empty pair decodes to the *Workspace default* option and
+                that is what the trigger shows. Relabelling that option was
+                tried and rejected: it is a real, separately choosable answer,
+                and renaming it would leave a member with no way to ask for it.
+                Teaching `ModelChoice` a fourth kind is the actual fix and it
+                reaches `_resolve_route`'s encode/decode contract (invariant
+                I4), which is more than this card is worth on its own. */}
+            {origin('model') === 'base' && (
+              <Note>
+                Following {baseLabel}'s own model. Picking one here pins it for this crew only.
+              </Note>
+            )}
           </MemberSection>
 
           <MemberSection

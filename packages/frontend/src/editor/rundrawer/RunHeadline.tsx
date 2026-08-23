@@ -15,6 +15,7 @@ import { formatRelativeTime } from '../last-run';
 import { formatUsd } from '../../lib/format';
 import { TrustStatusBadge } from '../../trust/TrustStatusBadge';
 import { itemCount, runDurationLabel, statusWord, type RunOverallStatus } from '../../components/runs/runtree/run-detail';
+import { runStatusTone } from '../../components/runs/run-status';
 import { cn } from '../../lib/utils';
 
 export interface RunHeadlineProps {
@@ -71,13 +72,6 @@ export interface RunHeadlineProps {
   now?: number;
 }
 
-const STATUS_TONE: Record<string, string> = {
-  succeeded: 'text-good-ink',
-  failed: 'text-danger-ink',
-  running: 'text-running-ink',
-  cancelled: 'text-ink-2',
-};
-
 export function RunHeadline({
   label,
   startedIso,
@@ -100,7 +94,11 @@ export function RunHeadline({
         </>
       )}
       <Dot />
-      <span className={cn('font-semibold', STATUS_TONE[status] ?? 'text-ink-2')}>
+      {/* The shared ink, and it fixes a hole: this file's own table had four
+          entries, so `awaiting_human` fell through to `text-ink-2` — the one
+          state a reader has to act on rendered as neutral grey, in the header
+          of the drawer that is supposed to be telling them to act. */}
+      <span className={cn('font-semibold', runStatusTone(status).ink)}>
         {statusWord(status, runFinished)}
       </span>
       {durationMs !== undefined && (

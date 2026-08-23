@@ -40,7 +40,8 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { Input } from '../../ui';
 import { cn } from '../../../lib/utils';
-import { RUN_STATUS_ICON } from '../RunStatusBadge';
+import { runStatusTone } from '../run-status';
+import { RunStatusMark } from '../run-status-mark';
 import {
   clockTime,
   durationLabel,
@@ -504,7 +505,12 @@ function TreeRow({
         />
       </span>
 
-      <StatusDot status={waiting ? 'awaiting_human' : state} large={subtitles && !wide} />
+      {/* 22px on the page's subtitled row, 14 in a docked one — a size, never
+          a change of vocabulary. */}
+      <RunStatusMark
+        status={waiting ? 'awaiting_human' : state}
+        size={subtitles && !wide ? 22 : 14}
+      />
 
       <span className={cn('flex min-w-0 flex-col justify-center', wide && 'flex-1')}>
         <span
@@ -561,10 +567,11 @@ function TreeRow({
       {wide && (
         <>
           <span
-            className={cn(
-              'w-[88px] shrink-0 text-xs font-bold',
-              STATUS_TEXT[state] ?? 'text-ink-3',
-            )}
+            /* The shared ink. This column had a fifth copy of the table, and
+               being partial it fell to `text-ink-3` for `queued`, `cancelled`
+               and `skipped` — which is right for the last of those and wrong
+               for the first two. */
+            className={cn('w-[88px] shrink-0 text-xs font-bold', runStatusTone(state).ink)}
           >
             {status}
           </span>
@@ -615,72 +622,14 @@ function upperFirst(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const STATUS_TEXT: Partial<Record<RunOverallStatus, string>> = {
-  succeeded: 'text-good-ink',
-  failed: 'text-danger-ink',
-  running: 'text-running-ink',
-  awaiting_human: 'text-warn-ink',
-};
+/* The row's status mark moved to `components/runs/run-status-mark.tsx` as
+   `RunStatusMark` — the vocabulary it was already drawing from, plus the disc
+   itself, in one place the map legend can reach too.
 
-/**
- * The row's status mark. A glyph inside the dot, not colour alone: `succeeded`
- * and `failed` at 14px are two circles that differ only in hue, which is
- * exactly the case 1.4.1 exists for.
- *
- * §4.4: the glyph comes from `RUN_STATUS_ICON`, the same map the badge draws
- * from — a run marked with a check on the page and an alert in the tree would
- * be worse than either. `running` and `idle` keep hand-drawn *shapes* rather
- * than glyphs, and that is not a fork: a pulsing ring and a dashed outline say
- * "in progress" and "nothing here yet" at 14px in a way no 10px icon does.
- *
- * **Two fills, and it is the same rule the tile badge follows**
- * (`tile-status-badge.tsx`, and the design's own words at `.sr-ico`): *success
- * is the expected outcome — it is marked, not shouted*, so `succeeded` and
- * `skipped` are a wash with their own ink on top, and the three states that
- * need a person keep the solid disc. Down a column of forty rows that is what
- * lets the one failure be found without reading any of them.
- *
- * `large` is the page's row (`.sr-ico` is 22px there against the drawer's 14),
- * and it is a size only — the vocabulary is one.
- */
-function StatusDot({ status, large = false }: { status: RunOverallStatus; large?: boolean }) {
-  const box = large ? 'h-[22px] w-[22px]' : 'h-3.5 w-3.5';
-  if (status === 'running') {
-    return (
-      <span
-        aria-hidden
-        className={cn(
-          'shrink-0 animate-pulse rounded-full border-2 border-running bg-running-soft',
-          box,
-        )}
-      />
-    );
-  }
-  if (status === 'idle') {
-    return (
-      <span
-        aria-hidden
-        className={cn('shrink-0 rounded-full border-[1.5px] border-dashed border-line-2', box)}
-      />
-    );
-  }
-  const tone =
-    status === 'succeeded'
-      ? 'bg-good-soft text-good-ink [box-shadow:inset_0_0_0_1px_color-mix(in_srgb,var(--good)_32%,transparent)]'
-      : status === 'failed'
-        ? 'bg-danger text-white'
-        : // A gate is the one non-terminal state a reader is meant to act on,
-          // and grey is what every other "nothing to do here" state is.
-          status === 'awaiting_human'
-          ? 'bg-warn text-white'
-          : 'bg-surface-2 text-ink-3 [box-shadow:inset_0_0_0_1px_var(--line-2)]';
-  const Glyph = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.skipped;
-  return (
-    <span aria-hidden className={cn('grid shrink-0 place-items-center rounded-full', box, tone)}>
-      <Glyph className={large ? 'h-3.5 w-3.5' : 'h-2.5 w-2.5'} strokeWidth={3} />
-    </span>
-  );
-}
+   Renamed on the way out: `components/ui/meta-bar.tsx` exports a `StatusDot` of
+   its own — a 7px haloed dot on a different tone type — and both of them
+   appeared on this page. Two components with one name read correctly in every
+   file and wrongly across them. */
 
 function KindBadge({ tone, children }: { tone: 'subrun' | 'loop'; children: React.ReactNode }) {
   return (

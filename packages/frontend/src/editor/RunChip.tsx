@@ -21,21 +21,12 @@
  * nothing extra to hide.
  */
 
-import {
-  ChevronDown,
-  CircleCheck,
-  CircleDashed,
-  CirclePause,
-  CircleStop,
-  CircleX,
-  ExternalLink,
-  LoaderCircle,
-  X,
-} from 'lucide-react';
-import { useEffect, useState, type ComponentType } from 'react';
+import { ChevronDown, ExternalLink, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { RUN_STATUS_WORD, startedByLabel } from '../components/runs/RunStatusBadge';
+import { startedByLabel } from '../components/runs/RunStatusBadge';
+import { RUN_STATUS_ICON, RUN_STATUS_WORD, runStatusTone } from '../components/runs/run-status';
 import { Button, Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tooltip } from '../components/ui';
 import type { StudioRun } from '../lib/flows';
 import { cn } from '../lib/utils';
@@ -44,45 +35,13 @@ import { runSummary } from './run-progress';
 import type { RunProgress } from './run';
 import { shortRunId } from './use-editor-run';
 
-/* Keyed by string rather than by `RunProgress['status']`: the stream knows four
-   statuses, but a *pinned* run is described by its record, and §6.2 has six —
-   `queued` and `awaiting_human` are states a run this session did not start can
-   perfectly well be sitting in. The words are `RunStatusBadge`'s, so the
-   editor and the runs list call the same state the same thing. */
-const CHIP: Record<string, string> = {
-  queued: 'bg-surface-2 text-ink-2',
-  running: 'bg-running-soft text-running-ink',
-  awaiting_human: 'bg-warn-soft text-warn-ink',
-  succeeded: 'bg-good-soft text-good-ink',
-  failed: 'bg-danger-soft text-danger-ink',
-  // Neutral, not danger: a stopped run is not a fault — see `run.ts`'s
-  // `run_complete` reducer.
-  cancelled: 'bg-surface-2 text-ink-2',
-};
-
-const HEADLINE_INK: Record<string, string> = {
-  queued: 'text-ink-2',
-  running: 'text-running-ink',
-  awaiting_human: 'text-warn-ink',
-  succeeded: 'text-good-ink',
-  failed: 'text-danger-ink',
-  cancelled: 'text-ink-2',
-};
-
-const ICON: Record<string, ComponentType<{ className?: string }>> = {
-  queued: CircleDashed,
-  running: LoaderCircle,
-  awaiting_human: CirclePause,
-  succeeded: CircleCheck,
-  failed: CircleX,
-  cancelled: CircleStop,
-};
-
-/** What a run with no live stream is called. `RunStatusBadge`'s copy — and now
- *  literally its map (D-V1), because a second copy is how the chip came to say
- *  *Succeeded* about the run the page beside it called *Done*. */
-const STATUS_WORD = RUN_STATUS_WORD;
-
+/* The tones, the glyphs and the words all come from `components/runs/run-status`
+   now. This file kept three tables of its own — `CHIP`, `HEADLINE_INK` and an
+   `ICON` map drawn from a *different* lucide set than the badge's — so the same
+   run wore a a circled check here and a bare one on the page beside it, and a
+   `queued` chip sat on `bg-surface-2` where the badge painted `bg-neutral-soft`.
+   The words were unified in D-V1 for exactly this reason; everything else about
+   a status went on being re-typed. */
 export interface RunChipProps {
   /** The live run — handed in only while it *is* the pinned one, so the ticker
    *  can never describe an execution the canvas is not showing. */
@@ -159,10 +118,10 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
   // `runSummary` is the richer answer where it exists — "Failed at \"enrich\""
   // rather than "Failed" — so the record's plain word is the fallback, not the
   // other way round.
-  const headline = summary?.headline ?? (run ? (STATUS_WORD[status] ?? status) : 'Run failed');
+  const headline = summary?.headline ?? (run ? (RUN_STATUS_WORD[status] ?? status) : 'Run failed');
   const error = progress?.error ?? triggerError ?? null;
-  const Icon = ICON[status] ?? CircleX;
-  const tone = CHIP[status] ?? 'bg-surface-2 text-ink-2';
+  const Icon = RUN_STATUS_ICON[status] ?? RUN_STATUS_ICON.idle;
+  const tone = runStatusTone(status).soft;
   const runId = progress?.runId ?? run?.id ?? null;
   const label = runId ? `#${shortRunId(runId)}` : null;
   /* Who started it and when — only the record can say, so a session run shows
@@ -249,7 +208,7 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
         </Tooltip>
         <MenuContent className="min-w-[240px]" align="end">
           <div className="px-4 py-2">
-            <div className={cn('text-sm font-semibold', HEADLINE_INK[status])}>{headline}</div>
+            <div className={cn('text-sm font-semibold', runStatusTone(status).ink)}>{headline}</div>
             {summary && (
               <>
                 <p className="mt-0.5 text-xs leading-snug text-ink-3 tabular-nums">{summary.detail}</p>
@@ -260,7 +219,7 @@ export function RunChip({ progress, run, isLatest, onClear, triggerError }: RunC
                     it. */}
                 <ChipProgress
                   fraction={summary.fraction}
-                  className={cn('relative mt-2 block h-1 rounded-full', HEADLINE_INK[status])}
+                  className={cn('relative mt-2 block h-1 rounded-full', runStatusTone(status).ink)}
                 />
               </>
             )}

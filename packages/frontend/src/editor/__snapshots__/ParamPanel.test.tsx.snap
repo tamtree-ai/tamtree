@@ -43,7 +43,7 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -142,7 +142,7 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -396,7 +396,7 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -480,7 +480,7 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -603,7 +603,7 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -687,7 +687,7 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -794,7 +794,7 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -889,7 +889,7 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -963,7 +963,7 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -1053,7 +1053,7 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -1160,7 +1160,7 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"
@@ -1304,7 +1304,7 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
           class="flex shrink-0 items-center gap-1.5 self-start"
         >
           <span
-            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-2"
+            class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-line/60 bg-surface px-2.5 py-1 text-xs font-bold text-ink-3"
           >
             <span
               aria-hidden="true"

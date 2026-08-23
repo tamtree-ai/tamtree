@@ -416,6 +416,29 @@ export const listFlowVersions = (id: string) =>
 export const getFlowVersion = (id: string, version: number) =>
   api<FlowVersionDetail>(`/api/flows/${id}/versions/${version}`);
 
+/**
+ * **The workflow a run actually executed**, whichever way it was recorded.
+ *
+ * A run either came from an immutable published version, or was a draft
+ * test-run whose definition was snapshotted at launch. Both are exact records;
+ * only the first used to have a route, so every draft run fell back to the
+ * *live* draft and `/runs/:id` refused to draw its map rather than draw a
+ * workflow that may have been edited since.
+ *
+ * `source` says which was served, so a caller can be honest about what it is
+ * showing. A 404 means there is genuinely no record — a draft run from before
+ * snapshots, or a pruned version — and the caller may approximate with the live
+ * draft *knowing* that is what it is doing.
+ */
+export interface RunDefinition {
+  source: 'version' | 'snapshot';
+  flow_version: number;
+  definition: FlowDefinition;
+}
+
+export const getRunDefinition = (runId: string) =>
+  api<RunDefinition>(`/api/runs/${runId}/definition`);
+
 /** Republish an older version through the promotion gate (P9.1): copies its
  *  definition into the draft and stages a new candidate. Responds like publish,
  *  so the caller refetches the flow and resumes `publish-status` polling. */

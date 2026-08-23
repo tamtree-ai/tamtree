@@ -171,9 +171,17 @@ export function RunDetailsFold({
 
         <Widget icon={GitBranch} label="Which version ran" note="at run time">
           <Row k="Version" v={run.flow_version === 0 ? 'Draft' : `v${run.flow_version}`} />
+          {/* Both notes name the same risk from opposite sides: what you are
+              reading is the workflow that ran, and the one you would edit is
+              somewhere else. The draft note used to double as an apology for
+              the missing run map — the page could not fetch what a test run
+              executed, so it drew no map and said so here, two screens below
+              the section that had quietly changed shape. The map draws for a
+              draft run now (`GET /api/runs/{id}/definition`), so this is back
+              to being one fact about one run. */}
           <Note>
             {run.flow_version === 0
-              ? 'A test run of the draft as it stood at the time. The draft has probably moved on.'
+              ? 'A test run of the draft. Everything here is the draft as it stood at the time — the draft itself has probably moved on.'
               : 'A published version. The draft may have changed since this ran.'}
           </Note>
           {/* `?history=` is the same kind of link as `?node=`: a URL that opens

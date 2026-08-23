@@ -11446,6 +11446,33 @@
         "title": "RunDecisionIn",
         "type": "object"
       },
+      "RunDefinitionOut": {
+        "description": "**The workflow this run actually executed**, whatever it was published as.\n\nTwo things can be true of a run: it came from an immutable `flow_versions`\nrow (`flow_version > 0`), or it was a draft test-run whose definition was\nsnapshotted into the object store at launch and recorded as `runs.input_ref`\n(`flow_version = 0` \u2014 see this module's docstring). Both are frozen records\nof what ran; only the first had a route.\n\nThat gap was visible in the product. `/runs/:id` draws its run map from the\nversion that ran, so it withheld the map for every draft test-run \u2014 the\ncommonest kind of run there is while a workflow is being built \u2014 and the\npage said why only in a widget at the bottom of the details fold. The reader\nsaw a section quietly change shape with nothing accounting for it.\n\n`source` is part of the contract rather than an implementation note: a\ncaller that falls back to the live draft (as the frontend did for every\ndraft run) is showing a workflow that may have been edited since, and it can\nonly say so honestly if the server tells it which of the three it got.",
+        "properties": {
+          "definition": {
+            "$ref": "#/components/schemas/FlowDefinition"
+          },
+          "flow_version": {
+            "title": "Flow Version",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "version",
+              "snapshot"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "flow_version",
+          "definition"
+        ],
+        "title": "RunDefinitionOut",
+        "type": "object"
+      },
       "RunDetail": {
         "properties": {
           "run": {

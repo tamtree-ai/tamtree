@@ -1031,6 +1031,84 @@ async def test_draft_test_run_executes_the_snapshot(api: httpx.AsyncClient) -> N
     assert items[0]["json"]["greeting"] == "hello"
 
 
+async def test_run_definition_serves_the_draft_snapshot(api: httpx.AsyncClient) -> None:
+    """A draft test-run can say what it executed, which is the whole point.
+
+    The snapshot has always been written (`draft_definition_key`, recorded as
+    `input_ref`); nothing served it, so `/runs/:id` could not draw a run map for
+    any draft run and fell back to the live draft for everything else it needed
+    the wiring for.
+
+    The draft is edited *after* the run here on purpose: the assertion is not
+    that the endpoint returns a definition, it is that it returns the one the
+    run was handed rather than the one the flow has now.
+    """
+    flow = await _create_flow(api)
+    started = await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)
+    run = started.json()
+    await _wait_terminal(api, run["id"])
+
+    edited = await api.put(
+        f"/api/flows/{flow['id']}",
+        json={
+            "definition": {
+                "flow_type": "pipeline",
+                "nodes": [
+                    {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]}
+                ],
+                "connections": [],
+                "nodes_in_order": ["start"],
+            }
+        },
+        headers=CSRF,
+    )
+    assert edited.status_code == 200, edited.text
+
+    served = await api.get(f"/api/runs/{run['id']}/definition")
+    assert served.status_code == 200, served.text
+    body = served.json()
+    assert body["source"] == "snapshot"
+    assert body["flow_version"] == 0
+    assert [node["id"] for node in body["definition"]["nodes"]] == ["start", "greet"]
+
+
+async def test_run_definition_serves_the_published_version(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """The other half of the same question, through the same route.
+
+    The run row is written directly because starting a *published* run needs a
+    trigger or `/v1`, and what is under test is which definition the route
+    reaches for — not how the run came to exist.
+    """
+    flow = await _create_flow(api)
+    published = await api.post(f"/api/flows/{flow['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    run_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        ws = (
+            await conn.execute(
+                text("SELECT workspace_id FROM flows WHERE id = :id"), {"id": flow["id"]}
+            )
+        ).scalar_one()
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type) VALUES (:id, :ws, :flow, 1, 'succeeded', 'api')"
+            ),
+            {"id": run_id, "ws": ws, "flow": flow["id"]},
+        )
+    served = (await api.get(f"/api/runs/{run_id}/definition")).json()
+    assert served["source"] == "version"
+    assert served["flow_version"] == 1
+    assert [node["id"] for node in served["definition"]["nodes"]] == ["start", "greet"]
+
+
+async def test_run_definition_on_unknown_run_is_404(api: httpx.AsyncClient) -> None:
+    response = await api.get(f"/api/runs/{uuid.uuid4()}/definition")
+    assert response.status_code == 404
+
+
 async def test_test_run_on_unknown_flow_is_404(api: httpx.AsyncClient) -> None:
     response = await api.post(f"/api/flows/{uuid.uuid4()}/test-run", headers=CSRF)
     assert response.status_code == 404

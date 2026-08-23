@@ -5059,6 +5059,37 @@ export interface components {
             /** Node Id */
             node_id: string;
         };
+        /**
+         * RunDefinitionOut
+         * @description **The workflow this run actually executed**, whatever it was published as.
+         *
+         *     Two things can be true of a run: it came from an immutable `flow_versions`
+         *     row (`flow_version > 0`), or it was a draft test-run whose definition was
+         *     snapshotted into the object store at launch and recorded as `runs.input_ref`
+         *     (`flow_version = 0` — see this module's docstring). Both are frozen records
+         *     of what ran; only the first had a route.
+         *
+         *     That gap was visible in the product. `/runs/:id` draws its run map from the
+         *     version that ran, so it withheld the map for every draft test-run — the
+         *     commonest kind of run there is while a workflow is being built — and the
+         *     page said why only in a widget at the bottom of the details fold. The reader
+         *     saw a section quietly change shape with nothing accounting for it.
+         *
+         *     `source` is part of the contract rather than an implementation note: a
+         *     caller that falls back to the live draft (as the frontend did for every
+         *     draft run) is showing a workflow that may have been edited since, and it can
+         *     only say so honestly if the server tells it which of the three it got.
+         */
+        RunDefinitionOut: {
+            definition: components["schemas"]["FlowDefinition"];
+            /** Flow Version */
+            flow_version: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "version" | "snapshot";
+        };
         /** RunDetail */
         RunDetail: {
             run: components["schemas"]["RunOut"];

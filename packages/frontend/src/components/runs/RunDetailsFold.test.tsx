@@ -129,6 +129,6 @@ describe('RunDetailsFold — §4.8', () => {
   it('says a draft run ran the draft, and a published one may be stale', () => {
     mount({ flow_version: 0 });
     expect(screen.getByText('Draft')).toBeInTheDocument();
-    expect(screen.getByText(/The draft has probably moved on/)).toBeInTheDocument();
+    expect(screen.getByText(/the draft itself has probably moved on/)).toBeInTheDocument();
   });
 });

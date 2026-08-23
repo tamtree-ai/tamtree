@@ -91,8 +91,7 @@ import { downloadJson } from '../lib/download';
 import { pendingApproval } from '../lib/run-approval';
 import {
   cancelRun,
-  getFlow,
-  getFlowVersion,
+  getRunDefinition,
   getRun,
   getRunEvents,
   getRunOutput,
@@ -524,42 +523,43 @@ export function RunDetailPage() {
   /**
    * F2 — **the workflow that actually ran**, not the one it would run today.
    *
-   * A published version's definition is immutable, so `staleTime: Infinity` is
-   * a statement about the data rather than cache tuning: there is nothing to
-   * refetch. It carries the wiring the detail pane needs to name where a step's
-   * input came from — until now the page passed `connections={[]}` and the pane
-   * degraded to not naming sources, which was honest and unhelpful.
+   * One query, because "which workflow did this run" is one question. It used
+   * to be asked in two halves — `getFlowVersion` for a published run, and the
+   * *live draft* for a test run — and the second half was an approximation the
+   * page could not stand behind: a draft edited a dozen times since the run is
+   * not the workflow that ran. So the map declined to draw for every draft
+   * test-run, which is the commonest kind of run there is while a workflow is
+   * being built, and the page explained itself only in a widget at the bottom
+   * of the details fold.
    *
-   * `flow_version === 0` is a manual test of the draft, which has no stored
-   * version to fetch and may have been edited since. `getFlow` is the closest
-   * thing that exists, and it is the draft *now* — so this one case can name a
-   * source the run did not have. It is the same approximation the editor makes
-   * for every run it draws, and unlike the editor this page makes it for one
-   * kind of run only.
+   * `GET /api/runs/{id}/definition` answers both cases: the immutable version,
+   * or the snapshot a test-run froze at launch and the worker executed. Both
+   * are exact, `source` says which, and the map can draw either.
+   *
+   * Whatever it returns is immutable — a published version by definition, a
+   * snapshot because it is a record of a past event — so `staleTime: Infinity`
+   * is a statement about the data rather than cache tuning.
    */
-  const flowId = runQuery.data?.flow_id;
-  const ranVersion = runQuery.data?.flow_version ?? 0;
   const definitionQuery = useQuery({
-    queryKey: ['run-definition', flowId, ranVersion],
-    queryFn: () =>
-      ranVersion > 0
-        ? getFlowVersion(flowId as string, ranVersion).then((found) => found.definition)
-        : getFlow(flowId as string).then((flow) => flow.definition),
-    enabled: Boolean(flowId),
+    queryKey: ['run-definition', id],
+    queryFn: () => getRunDefinition(id as string),
+    enabled: Boolean(id),
     staleTime: Infinity,
-    // A version that has been pruned, or a draft since deleted, is a 404 — and
-    // the page's job is the run, which is unaffected. It degrades to what it
-    // did before this query existed rather than reporting a failure.
+    // A pruned version, or a draft run from before snapshots: there is no
+    // record of what ran, and the page's job is the run, which is unaffected.
+    // It degrades to what it did before this query existed rather than
+    // reporting a failure.
     retry: false,
   });
-  const ranConnections = definitionQuery.data?.connections ?? EMPTY_CONNECTIONS;
+  const ranDefinition = definitionQuery.data?.definition;
+  const ranConnections = ranDefinition?.connections ?? EMPTY_CONNECTIONS;
   /* The three things `useRunTree` was built to take from a canvas, taken here
-     from the version that ran instead. Memoised on the query's own data, which
+     from the workflow that ran instead. Memoised on the query's own data, which
      react-query keeps referentially stable, so the tree is not rebuilt each
      render — the tree owns the reader's expand state and selection. */
   const ranNodeIds = useMemo(
-    () => (definitionQuery.data?.nodes ?? []).map((node) => node.id),
-    [definitionQuery.data],
+    () => (ranDefinition?.nodes ?? []).map((node) => node.id),
+    [ranDefinition],
   );
   const ranEdges = useMemo<RunGraphEdge[]>(
     () =>
@@ -647,11 +647,13 @@ export function RunDetailPage() {
        the editor's canvas *is* the draft, so it can only ever hope. This page
        fetched the executed version, so the claim is a fact.
 
-       Except for a draft test run (`flow_version === 0`), where there is no
-       stored version and the draft may have been edited since. There the page
-       is in exactly the editor's position and says so by declining: the rows
-       the run recorded, and nothing invented around them. */
-    versionMatches: ranVersion > 0 && Boolean(definitionQuery.data),
+       That now includes a draft test run, whose snapshot is as exact a record
+       as a published version's row — it is what the worker was handed. What
+       still declines is a run with *no* recorded definition (a pruned version,
+       or a draft run from before snapshots): there the page is in exactly the
+       editor's position and says so by showing the rows the run recorded and
+       nothing invented around them. */
+    versionMatches: Boolean(ranDefinition),
     /* §4.3 reaches B8's rows too, now that this page can draw them: a step the
        run went around is a step, and `refuse` beside *Pay* is the inconsistency
        that rule exists to remove. `humaniseNodeId` alone, because a row the run
@@ -768,11 +770,11 @@ export function RunDetailPage() {
     );
     if (row?.kind === 'node') tree.select(row.node);
   };
-  /* §4.2's map needs the version that ran, so it is offered only where F2 had
-     a stored one to fetch. A draft test run keeps the timeline it always had
-     rather than being shown a map of a workflow that may have been edited since
-     — a picture of something that did not happen is worse than no picture. */
-  const canMap = mapFits && ranVersion > 0 && Boolean(definitionQuery.data?.nodes.length);
+  /* §4.2's map needs the workflow that ran, so it is offered wherever F2 found
+     one — a published version or a draft run's snapshot alike. Only a run with
+     no recorded definition keeps the timeline alone, which is the one case
+     where a map really would be a picture of something that did not happen. */
+  const canMap = mapFits && Boolean(ranDefinition?.nodes.length);
   /* What is on screen, which is not the same as what the reader last chose: a
      window narrowed below the map's width keeps their choice and shows the
      timeline. The browser once found the heading saying "Where the run went"
@@ -782,7 +784,7 @@ export function RunDetailPage() {
   const showingMap = canMap && mapView === 'map';
   /* What the legend has to explain: the state of every tile actually on the
      map, which is the executed version's nodes seen through the run graph. */
-  const mapStates = (definitionQuery.data?.nodes ?? []).map(
+  const mapStates = (ranDefinition?.nodes ?? []).map(
     (node) => tree.graph.nodes[node.id] ?? 'idle',
   );
   const failedIndex = steps.findIndex((step) => step.status === 'failed');
@@ -1241,7 +1243,7 @@ export function RunDetailPage() {
                    was centred in 360px of panel with two thirds of it dotted
                    background. */
                 className="bg-nested"
-                definition={definitionQuery.data as FlowDefinition}
+                definition={ranDefinition as FlowDefinition}
                 graph={tree.graph}
                 passes={loopPasses(tree.root)}
                 /* §4.2: how long each step took, under its tile. Off the tree,

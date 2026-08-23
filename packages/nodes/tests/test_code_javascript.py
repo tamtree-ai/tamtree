@@ -10,9 +10,9 @@ import shutil
 
 import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
-from tamtree_nodes.code import MissingRuntime, _deno_binary
 from tamtree_nodes.testing import NodeTestContext
 from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolSpec
+from tamtree_sdk.code_execution import MissingRuntime, deno_binary
 
 needs_deno = pytest.mark.skipif(
     shutil.which("deno") is None and not os.environ.get("TAMTREE_DENO_BIN"),
@@ -134,7 +134,7 @@ def test_missing_deno_is_a_plain_language_error(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.delenv("TAMTREE_DENO_BIN", raising=False)
     monkeypatch.setattr(shutil, "which", lambda _name: None)
     with pytest.raises(MissingRuntime, match="needs the Deno runtime installed"):
-        _deno_binary()
+        deno_binary()
 
 
 async def test_python_is_unchanged_by_the_javascript_path() -> None:

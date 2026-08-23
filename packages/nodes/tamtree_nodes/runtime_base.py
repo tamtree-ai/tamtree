@@ -19,11 +19,15 @@ from __future__ import annotations
 import os
 
 from tamtree_sdk import ExecutionContext
+
+# Re-exported under its historical name so `ffmpeg.py`, `curated.py` and their
+# callers keep working. It moved to the SDK with the execution core (D16),
+# because `deno_binary` raises it and now lives there — a second definition
+# would mean a caller catching one and missing the other.
+from tamtree_sdk.code_execution import MissingRuntime
 from tamtree_sdk.items import BinaryRef
 
-
-class MissingRuntime(Exception):
-    """The runtime binary a tool needs (Deno, ffmpeg, …) isn't on this worker."""
+__all__ = ["CtxBinaryStore", "MissingRuntime", "is_hosted_profile"]
 
 
 #: SEC-D3 / TI-4. Mirrors `Settings.deployment_profile` rather than importing it:

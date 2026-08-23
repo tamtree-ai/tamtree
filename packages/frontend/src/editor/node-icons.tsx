@@ -41,6 +41,7 @@ import { type ReactElement, useState } from 'react';
 import {
   ArrowDownUp,
   Binary,
+  Bot,
   BookOpen,
   CircleMinus,
   CirclePlay,
@@ -244,6 +245,23 @@ function PluginIcon({
       onError={() => setFailed(true)}
     />
   );
+}
+
+/**
+ * A crew member (CF5) — one delegate the lead can hand work to.
+ *
+ * `Bot` against the lead's `Users`, and the pair is the point: the lead is a
+ * group, a member is one worker in it, and you can tell which is which at the
+ * zoom where the names have already collapsed. It is not `Sparkles`
+ * (`tamtree.agent_step`, one agent called once as a *step*) — a member is not a
+ * step, and the canvas should not say it is.
+ *
+ * A component of its own rather than an entry in `TYPE_ICON`: a member has no
+ * node type to key on, and inventing one so this map could hold it would put a
+ * type that cannot be added to a flow in the table of types that can.
+ */
+export function MemberIcon({ size = 24, className, strokeWidth }: IconProps) {
+  return <Bot size={size} className={className} strokeWidth={strokeWidth} aria-hidden />;
 }
 
 /** The icon for a node: its own brand mark, else its own lucide icon, else

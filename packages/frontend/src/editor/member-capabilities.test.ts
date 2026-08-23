@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  attachPoliciesPatch,
+  attachSkillsPatch,
   attachToolsPatch,
+  clearPersonaPatch,
+  memberFacetOrigin,
+  noSkillsPatch,
+  noToolsPatch,
+  resetFacetPatch,
   hasLegacyTools,
   memberAgentId,
   memberPersonaId,
@@ -261,9 +268,18 @@ describe('persona and policy slots', () => {
     expect(memberPersonaId({})).toBeNull();
   });
 
-  it('sets and clears the persona', () => {
-    expect(setPersonaPatch('p-1')).toEqual({ persona_id: 'p-1' });
-    expect(setPersonaPatch(null)).toEqual({ persona_id: '' });
+  /* CF6: picking a persona clears the resolved `persona` content in the same
+     patch. Leaving it behind would keep blocking inheritance and would be the
+     value the runtime falls back on whenever the id stops resolving. */
+  it('sets a persona and drops the inherited content with it', () => {
+    expect(setPersonaPatch('p-1')).toEqual({ persona_id: 'p-1', persona: undefined });
+  });
+
+  /* "Its own voice" needs BOTH keys: a blank id alone leaves `persona` holding
+     whatever `_resolve_member_agents` copied from the base agent, so the member
+     would go on speaking in the agent's voice while the panel showed none. */
+  it('refusing a persona writes the deliberate blank that stops inheritance', () => {
+    expect(clearPersonaPatch()).toEqual({ persona_id: '', persona: '' });
   });
 
   it('toggles policies, preserving authored order', () => {
@@ -274,5 +290,102 @@ describe('persona and policy slots', () => {
 
   it('ignores non-string policy ids', () => {
     expect(memberPolicyIds({ policy_ids: ['a', 7, null] as unknown[] })).toEqual(['a']);
+  });
+});
+
+/* CF6. Every expectation below is `harness.py::_resolve_member_agents` read
+   back: it copies a field from the referenced agent only when the key is
+   ABSENT from the member (`model_fields_set`, not truthiness). If these
+   disagree, the panel's chips describe a run that does not happen. */
+describe('inheritance from the base agent', () => {
+  it('has no opinion about a member that references no agent', () => {
+    expect(memberFacetOrigin({ name: 'solo' }, 'instructions')).toBe('standalone');
+    expect(memberFacetOrigin({ instructions: 'hi' }, 'instructions')).toBe('standalone');
+    expect(memberFacetOrigin({ agent_id: '' }, 'model')).toBe('standalone');
+  });
+
+  it('reads presence, not truthiness — a deliberate blank is an override', () => {
+    expect(memberFacetOrigin({ agent_id: 'ag-1' }, 'instructions')).toBe('base');
+    expect(memberFacetOrigin({ agent_id: 'ag-1', instructions: '' }, 'instructions')).toBe('own');
+    expect(memberFacetOrigin({ agent_id: 'ag-1', instructions: 'go' }, 'instructions')).toBe('own');
+  });
+
+  it('treats either half of the model pair as the member owning its model', () => {
+    expect(memberFacetOrigin({ agent_id: 'ag-1' }, 'model')).toBe('base');
+    expect(memberFacetOrigin({ agent_id: 'ag-1', model_profile: '' }, 'model')).toBe('own');
+    expect(memberFacetOrigin({ agent_id: 'ag-1', model_tier: 'fast' }, 'model')).toBe('own');
+  });
+
+  /* The asymmetry the panel used to lie about. `_resolve_member_tool_ids`
+     skips a member whose `tool_ids` is empty, so the inherited `tools` survive
+     — an empty picker under a base agent is NOT "no tools". */
+  it('hands tools back to the agent when the picker list is emptied', () => {
+    expect(memberFacetOrigin({ agent_id: 'ag-1' }, 'tools')).toBe('base');
+    expect(memberFacetOrigin({ agent_id: 'ag-1', tool_ids: [] }, 'tools')).toBe('base');
+    expect(memberFacetOrigin({ agent_id: 'ag-1', tool_ids: ['t-alpha'] }, 'tools')).toBe('own');
+    // A legacy member spells `tools` out, which is an override by key presence.
+    expect(memberFacetOrigin({ agent_id: 'ag-1', tools: [] }, 'tools')).toBe('own');
+  });
+
+  /* Skills are NOT symmetrical with tools, and that is the runtime's doing:
+     `skills` is the authored key itself, so an empty array is already the
+     explicit refusal. */
+  it('treats an emptied skills list as the member owning it', () => {
+    expect(memberFacetOrigin({ agent_id: 'ag-1' }, 'skills')).toBe('base');
+    expect(memberFacetOrigin({ agent_id: 'ag-1', skills: [] }, 'skills')).toBe('own');
+  });
+
+  it('counts either persona key as the member owning its voice', () => {
+    expect(memberFacetOrigin({ agent_id: 'ag-1' }, 'persona')).toBe('base');
+    expect(memberFacetOrigin({ agent_id: 'ag-1', persona_id: 'p-1' }, 'persona')).toBe('own');
+    expect(memberFacetOrigin({ agent_id: 'ag-1', persona_id: '' }, 'persona')).toBe('base');
+    // The deliberate blank `clearPersonaPatch` writes.
+    expect(memberFacetOrigin({ agent_id: 'ag-1', persona_id: '', persona: '' }, 'persona')).toBe('own');
+  });
+
+  it('resets a facet by removing every key that blocks inheritance', () => {
+    expect(resetFacetPatch('instructions')).toEqual({ instructions: undefined });
+    expect(resetFacetPatch('model')).toEqual({ model_profile: undefined, model_tier: undefined });
+    expect(resetFacetPatch('tools')).toEqual({ tool_ids: undefined, tools: undefined });
+    expect(resetFacetPatch('skills')).toEqual({ skills: undefined });
+    expect(resetFacetPatch('persona')).toEqual({ persona_id: undefined, persona: undefined });
+  });
+
+  /* The round trip the chip promises: override, reset, and the member is back
+     to inheriting — which only holds because `applyMemberEdit` deletes on
+     `undefined` rather than writing it. */
+  it('reset really returns the member to the base agent, through the real edit path', () => {
+    const node = agentNode([{ name: 'A', agent_id: 'ag-1', instructions: 'mine' }]);
+    const id = memberNodeId('agent_1', 0);
+    expect(memberFacetOrigin(
+      (applyMemberEdit(node, id, resetFacetPatch('instructions')).params.members as MemberRecord[])[0],
+      'instructions',
+    )).toBe('base');
+  });
+
+  it('refusing the inherited tools takes both keys, refusing skills takes one', () => {
+    const refused = { agent_id: 'ag-1', ...noToolsPatch() };
+    expect(memberFacetOrigin(refused, 'tools')).toBe('own');
+    expect(noToolsPatch()).toEqual({ tool_ids: [], tools: [] });
+    expect(memberFacetOrigin({ agent_id: 'ag-1', ...noSkillsPatch() }, 'skills')).toBe('own');
+  });
+});
+
+/* The picker stages several and commits once (one undo step), so the batch
+   builders have to fold every pick into a single patch — the per-id toggles
+   would each compute from the same pre-commit member and only the last would
+   land. */
+describe('batch attach patches', () => {
+  it('appends skills without duplicating what is already attached', () => {
+    expect(attachSkillsPatch({ skills: ['sv-1'] }, ['sv-2', 'sv-1', 'sv-3'])).toEqual({
+      skills: ['sv-1', 'sv-2', 'sv-3'],
+    });
+    expect(attachSkillsPatch({}, ['sv-1'])).toEqual({ skills: ['sv-1'] });
+  });
+
+  it('appends policies the same way', () => {
+    expect(attachPoliciesPatch({ policy_ids: ['po-1'] }, ['po-1', 'po-2'])).toEqual({
+      policy_ids: ['po-1', 'po-2'],
+    });
   });
 });

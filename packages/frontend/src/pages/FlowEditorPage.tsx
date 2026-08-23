@@ -15,6 +15,7 @@ import {
   History,
   LayoutDashboard,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Moon,
   MoreHorizontal,
@@ -910,7 +911,9 @@ export function FlowEditorPage() {
             icon={
               affordance.kind === 'test_run' ? (
                 <Play className="h-4 w-4 fill-current" aria-hidden />
-              ) : undefined
+              ) : (
+                <MessageSquare className="h-4 w-4" aria-hidden />
+              )
             }
           >
             {affordance.label}
@@ -1141,6 +1144,10 @@ export function FlowEditorPage() {
           onEditVariables={() => setSettingsOpen(true)}
           manifests={manifests}
           chatFocusSignal={chatFocusSignal}
+          /* CF3.2: the member panel's "Test this member" asks for the same
+             bump the header's "Test chat" makes, so both routes into the Test
+             tab are one counter and one behaviour. */
+          onTestChat={() => setChatFocusSignal((signal) => signal + 1)}
           onDefinitionChange={onDefinitionChange}
           onLintChange={setLintIssues}
           run={progress}

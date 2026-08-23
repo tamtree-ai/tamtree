@@ -8,11 +8,13 @@ import {
   flowToGraph,
   graphToConnections,
   graphToFlow,
+  MEMBER_GHOST_NODE_TYPE,
   MEMBER_NODE_INITIAL_HEIGHT,
   MEMBER_NODE_INITIAL_WIDTH,
   MEMBER_NODE_TYPE,
   newNodeInstance,
   type CanvasNode,
+  type MemberCanvasNode,
 } from './convert';
 import { DELEGATE_EDGE_LABEL, memberNodeId } from './members-projection';
 import type { FlowDefinition, NodeManifest, PortSpec } from './types';
@@ -286,6 +288,12 @@ describe('crewMemberGraph (Task 2.2 projection)', () => {
     },
   });
 
+  /** CF1.4 put a dashed ghost in the same array for a member-less crew, so the
+   *  node union no longer implies `data.member`. Narrow on the type, which is
+   *  the thing that is actually true. */
+  const members = (graph: ReturnType<typeof crewMemberGraph>) =>
+    graph.nodes.filter((node): node is MemberCanvasNode => node.type === MEMBER_NODE_TYPE);
+
   it('projects a crew lead with 2 members into 2 member nodes + 2 delegate edges', () => {
     const graph = crewMemberGraph('crew', [agentCanvas([{ name: 'A' }, { name: 'B' }])]);
     expect(graph.nodes).toHaveLength(2);
@@ -295,11 +303,17 @@ describe('crewMemberGraph (Task 2.2 projection)', () => {
       memberNodeId('agent_1', 1),
     ]);
     expect(graph.nodes.every((n) => n.type === MEMBER_NODE_TYPE)).toBe(true);
-    expect(graph.nodes[0].data.member.name).toBe('A');
+    expect(members(graph)[0].data.member.name).toBe('A');
     for (const edge of graph.edges) {
       expect(edge.source).toBe('agent_1');
-      expect(edge.label).toBe(DELEGATE_EDGE_LABEL);
+      // CF2.3: `DataEdge`'s own label chip, not a hand-rolled `label` — a crew
+      // edge and a pipeline data edge are the same drawing.
+      expect(edge.type).toBe('data');
+      expect((edge.data as { portLabel?: string }).portLabel).toBe(DELEGATE_EDGE_LABEL);
+      expect(edge.label).toBeUndefined();
       expect(edge.deletable).toBe(false);
+      // The projection is derived; there is no connection here to re-aim.
+      expect(edge.reconnectable).toBe(false);
     }
     expect(graph.edges.map((e) => e.target)).toEqual(graph.nodes.map((n) => n.id));
   });
@@ -327,6 +341,31 @@ describe('crewMemberGraph (Task 2.2 projection)', () => {
     expect(crewMemberGraph('crew', [step]).nodes).toEqual([]);
   });
 
+  /* CF1.4: a lead with nobody beside it is a canvas with one tile on it and no
+     sign it is supposed to have people. */
+  it('stands a dashed ghost at the first member’s slot while a crew has none', () => {
+    const graph = crewMemberGraph('crew', [agentCanvas([])]);
+    expect(graph.nodes).toHaveLength(1);
+    expect(graph.nodes[0].type).toBe(MEMBER_GHOST_NODE_TYPE);
+    expect(graph.nodes[0].selectable).toBe(false);
+    // Exactly where the first member will appear — that is the whole point of
+    // it standing there.
+    const withOne = crewMemberGraph('crew', [agentCanvas([{ name: 'A' }])]);
+    expect(graph.nodes[0].position).toEqual(withOne.nodes[0].position);
+  });
+
+  it('drops the ghost the moment there is a member', () => {
+    const graph = crewMemberGraph('crew', [agentCanvas([{ name: 'A' }])]);
+    expect(graph.nodes.some((node) => node.type === MEMBER_GHOST_NODE_TYPE)).toBe(false);
+  });
+
+  it('draws the ghost’s edge dashed and unlabelled — nothing delegates here yet', () => {
+    const [edge] = crewMemberGraph('crew', [agentCanvas([])]).edges;
+    expect(edge.type).toBe('data');
+    expect(edge.data).toBeUndefined();
+    expect(edge.style).toMatchObject({ strokeDasharray: '4 4' });
+  });
+
   it('seeds first-paint dimensions so the node is not hidden before measurement', () => {
     // React Flow v12 hides a node until it has dimensions, and it can't retain
     // measured dims for our re-projected (fresh-reference) synthetic nodes — so
@@ -336,11 +375,33 @@ describe('crewMemberGraph (Task 2.2 projection)', () => {
     expect(graph.nodes[0].initialHeight).toBe(MEMBER_NODE_INITIAL_HEIGHT);
   });
 
+  /* CF5: a member drags like anything else on the canvas. Its position is not
+     in the document — `crew-layout.ts` says why it cannot be — so the projection
+     takes it from the editor's own layout store. */
+  it('places a dragged member at its stored offset from the lead, and draws the rest at their slots', () => {
+    const canvas = [agentCanvas([{ name: 'A' }, { name: 'B' }])];
+    const lead = canvas[0].data.instance.position;
+    const plain = members(crewMemberGraph('crew', canvas));
+    const placed = members(
+      crewMemberGraph('crew', canvas, { [memberNodeId('agent_1', 1)]: { dx: 400, dy: 260 } }),
+    );
+    expect(placed[0].position).toEqual(plain[0].position); // untouched: still its slot
+    expect(placed[1].position).toEqual({ x: lead[0] + 400, y: lead[1] + 260 });
+  });
+
+  it('makes members draggable, and the ghost not', () => {
+    expect(members(crewMemberGraph('crew', [agentCanvas([{ name: 'A' }])]))[0].draggable).toBe(
+      true,
+    );
+    // Nothing is there to move — the ghost is an absence standing in a slot.
+    expect(crewMemberGraph('crew', [agentCanvas([])]).nodes[0].draggable).toBe(false);
+  });
+
   it('carries the opaque member object by reference for the inspector', () => {
     const member = { name: 'ref', instructions: 'be nice', extra: 1 };
     const graph = crewMemberGraph('crew', [agentCanvas([member])]);
-    expect(graph.nodes[0].data.member.member).toBe(member);
-    expect(graph.nodes[0].data.member.agentNodeId).toBe('agent_1');
+    expect(members(graph)[0].data.member.member).toBe(member);
+    expect(members(graph)[0].data.member.agentNodeId).toBe('agent_1');
   });
 });
 

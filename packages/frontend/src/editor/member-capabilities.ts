@@ -107,6 +107,29 @@ export function attachToolsPatch(
   return { tool_ids: [...current, ...toolIds.filter((id) => !current.includes(id))] };
 }
 
+/**
+ * The same one-patch commit for skills and policies (CF6). Both lists moved
+ * from a checkbox column to `PickerDialog`, which stages several picks and
+ * hands them over together — and the per-id toggles above would each compute
+ * their patch from the same pre-commit member, so only the last would survive.
+ * Already-attached ids are skipped rather than duplicated.
+ */
+export function attachSkillsPatch(
+  member: MemberRecord,
+  skillIds: readonly string[],
+): Partial<MemberRecord> {
+  const current = memberSkillIds(member);
+  return { skills: [...current, ...skillIds.filter((id) => !current.includes(id))] };
+}
+
+export function attachPoliciesPatch(
+  member: MemberRecord,
+  policyIds: readonly string[],
+): Partial<MemberRecord> {
+  const current = memberPolicyIds(member);
+  return { policy_ids: [...current, ...policyIds.filter((id) => !current.includes(id))] };
+}
+
 /** The catalog ids behind a legacy member's `tools` dicts — what the switch
  *  below can carry over. A dict with no `id`, or an id the workspace catalog no
  *  longer has, is dropped: the switch may only produce ids that resolve. */
@@ -170,14 +193,155 @@ export function togglePolicyPatch(member: MemberRecord, policyId: string): Parti
   return { policy_ids: toggle(memberPolicyIds(member), policyId) };
 }
 
-/** Set or clear the member's persona. Clearing writes an empty string rather
- *  than removing the key — `applyMemberEdit` overlays, it cannot delete — and
- *  the runtime treats a blank id as "no persona". */
-export function setPersonaPatch(personaId: string | null): Partial<MemberRecord> {
-  return { persona_id: personaId ?? '' };
+/**
+ * Give this member a persona of its own — slot ①, and an override of whatever
+ * the base agent supplied.
+ *
+ * It clears `persona` in the same patch, because that key is the *resolved
+ * content* and a member carrying one blocks `_resolve_member_agents` from
+ * inheriting the agent's. Setting an id while leaving a stale content string
+ * behind would work by luck (`_resolve_member_prompt_parts` overwrites
+ * `persona` from the id afterwards) and break the moment the id stops
+ * resolving — the warning path leaves `persona` exactly as it found it.
+ */
+export function setPersonaPatch(personaId: string): Partial<MemberRecord> {
+  return { persona_id: personaId, persona: undefined };
+}
+
+/**
+ * "Its own voice" — no persona at all, and *don't* fall back to the base
+ * agent's.
+ *
+ * This needs both keys and the reason is the runtime's, not the editor's. A
+ * blank `persona_id` alone only means "this member names no persona"; inherit-
+ * ance already ran by then and `persona` still holds the agent's content, so
+ * the member would speak in the agent's voice while the panel showed none. The
+ * explicit `persona: ''` is what `model_fields_set` reads as a deliberate
+ * blank. For a member with no base agent the second key is harmless and kept
+ * anyway, so one patch means one thing everywhere.
+ */
+export function clearPersonaPatch(): Partial<MemberRecord> {
+  return { persona_id: '', persona: '' };
 }
 
 /** Set or clear the member's agent reference (same blanking rule). */
 export function setAgentPatch(agentId: string | null): Partial<MemberRecord> {
   return { agent_id: agentId ?? '' };
+}
+
+// -- CF6: what comes from the base agent, and what this crew overrides --------
+
+/**
+ * Where a facet's value comes from, as the panel has to say it out loud.
+ *
+ * - `standalone` — this member references no agent, so there is nothing to
+ *   inherit and nothing to override. No chip: a state with one possible value
+ *   is noise.
+ * - `base` — the member leaves the field alone and the referenced agent
+ *   supplies it at build time.
+ * - `own` — the member sets it itself, and the agent's value does not apply.
+ */
+export type MemberFacetOrigin = 'standalone' | 'base' | 'own';
+
+/** The facets `_AGENT_INHERITED_FIELDS` can supply, grouped the way the panel
+ *  groups them. `policies` is deliberately absent — see `POLICIES_ARE_ADDITIVE`. */
+export type InheritableFacet = 'instructions' | 'model' | 'tools' | 'skills' | 'persona';
+
+/**
+ * Policies do not belong in the type above and this is the note that says why,
+ * so nobody adds them later "for symmetry".
+ *
+ * `_resolve_member_prompt_parts` ends with
+ * `_merge_policies(crew, member.policies, own, mandatory)`: the crew's policies,
+ * whatever the member inherited from its agent, the member's own `policy_ids`,
+ * and every workspace-mandatory policy — concatenated, de-duplicated by
+ * content. A member's policies are therefore **added to** what already binds
+ * it, never instead of. An "Overridden here" chip over that list would be a
+ * lie in the one section where a lie is a governance bug.
+ */
+export const POLICIES_ARE_ADDITIVE = true;
+
+/**
+ * Which facet a member sets for itself, and which it takes from its base agent.
+ *
+ * Every rule below is `_resolve_member_agents` read back: it copies a field
+ * from the agent only when the key is **absent** from the member (precedence is
+ * `model_fields_set`, not truthiness), so presence — not value — is the whole
+ * question. `'instructions' in member` is the literal test, and a member whose
+ * instructions are `''` is overriding with a blank, which is a thing an author
+ * may legitimately mean.
+ *
+ * Two facets are not a plain key check, because two later passes run over the
+ * inherited value:
+ *
+ * - **tools.** The UI authors `tool_ids` and never writes `tools`, so `tools`
+ *   is essentially always absent and always inherited. `_resolve_member_tool_ids`
+ *   then REPLACES it — but only for a member whose `tool_ids` is *non-empty*
+ *   (`if member.tool_ids` is falsy for `[]`). So removing a member's last tool
+ *   does not leave it with none: it hands the field back to the agent. That is
+ *   the runtime's behaviour, and the panel's job is to say so rather than
+ *   report "Nothing attached".
+ * - **persona.** `persona` holds resolved content and is what inherits;
+ *   `persona_id` is what the author picks, and it only wins when non-empty.
+ */
+export function memberFacetOrigin(
+  member: MemberRecord,
+  facet: InheritableFacet,
+): MemberFacetOrigin {
+  if (!memberAgentId(member)) return 'standalone';
+  return facetIsOwn(member, facet) ? 'own' : 'base';
+}
+
+function facetIsOwn(member: MemberRecord, facet: InheritableFacet): boolean {
+  switch (facet) {
+    case 'instructions':
+      return 'instructions' in member;
+    case 'model':
+      return 'model_profile' in member || 'model_tier' in member;
+    case 'tools':
+      return 'tools' in member || memberToolIds(member).length > 0;
+    case 'skills':
+      return 'skills' in member;
+    case 'persona':
+      return 'persona' in member || memberPersonaId(member) !== null;
+  }
+}
+
+/**
+ * Hand a facet back to the base agent — the patch behind "Reset to base".
+ *
+ * Every value is `undefined`, i.e. delete the key (see `applyMemberEdit`).
+ * `tools` and `persona` clear the pair, not just the id: leaving the content
+ * key behind would go on blocking inheritance and the reset would appear to do
+ * nothing.
+ */
+export function resetFacetPatch(facet: InheritableFacet): Partial<MemberRecord> {
+  switch (facet) {
+    case 'instructions':
+      return { instructions: undefined };
+    case 'model':
+      return { model_profile: undefined, model_tier: undefined };
+    case 'tools':
+      return { tool_ids: undefined, tools: undefined };
+    case 'skills':
+      return { skills: undefined };
+    case 'persona':
+      return { persona_id: undefined, persona: undefined };
+  }
+}
+
+/**
+ * "No tools at all" — the counterpart to the trap in `memberFacetOrigin`'s
+ * note. `tool_ids: []` alone means "nothing to replace the inherited set
+ * with"; the explicit empty `tools` is what stops the agent's set arriving in
+ * the first place. Offered only where there is a base agent to refuse.
+ */
+export function noToolsPatch(): Partial<MemberRecord> {
+  return { tool_ids: [], tools: [] };
+}
+
+/** Likewise for skills — but `skills` is the authored key itself, so an empty
+ *  array is already the explicit refusal and this is just its name. */
+export function noSkillsPatch(): Partial<MemberRecord> {
+  return { skills: [] };
 }

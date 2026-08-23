@@ -851,7 +851,12 @@ describe('EditorSidePanel', () => {
       onMemberInput,
     });
 
-    expect(screen.getByText('Crew member')).toBeInTheDocument();
+    // CF3.1: what the panel *is* moved from a heading at the top of the scroll
+    // into the identity band, which names the member and cannot scroll away.
+    expect(screen.getByText('Researcher')).toBeInTheDocument();
+    expect(
+      screen.getByText('Crew member · a delegate the lead can hand work to'),
+    ).toBeInTheDocument();
     const nameField = screen.getByLabelText('Member name') as HTMLInputElement;
     expect(nameField.value).toBe('Researcher');
     fireEvent.change(nameField, { target: { value: 'Analyst' } });
@@ -1582,7 +1587,12 @@ describe('the Composer on the canvas (§20.3)', () => {
     mountCrewCanvas(drafts);
 
     const stream = await startTurn('give the crew a model');
-    fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
+    // CF1.2: the crew's standing pill, disabled by the soft freeze exactly as
+    // the pipeline's Add step is. Clicked anyway — a disabled control that
+    // still fires is the failure this is watching for.
+    const pill = screen.getByRole('button', { name: /Add member/i });
+    expect(pill).toBeDisabled();
+    fireEvent.click(pill);
 
     // A member is an edit to the lead's `params.members` — it would be
     // overwritten by the turn's apply, and its commit would cost the
@@ -1602,8 +1612,12 @@ describe('the Composer on the canvas (§20.3)', () => {
     await applyProposal();
     await waitFor(() => expect(drafts.at(-1)!.nodes).toHaveLength(2));
 
-    // Thawed: the same click now lands.
+    // Thawed: the same gesture now lands — the pill opens the catalogue and a
+    // card in it creates the member.
     fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
+    /* `findAll`, not `find`: once a crew pick is remembered the catalogue
+       leads "All" with a recents row, so the same card is on screen twice. */
+    fireEvent.click((await screen.findAllByRole('button', { name: /Blank member/ }))[0]);
     await waitFor(() =>
       expect(drafts.at(-1)!.nodes[0].params.members as unknown[]).toHaveLength(1),
     );
@@ -1658,7 +1672,7 @@ describe('crew members on the canvas (Task 2.2)', () => {
     } as unknown as FlowDefinition;
   }
 
-  it('palette "Add member" appends a member to the lead and emits the draft', async () => {
+  it('"Blank member" appends a member to the lead and emits the draft', async () => {
     stubResizeObserver();
     stubChatApi();
     const drafts: FlowDefinition[] = [];
@@ -1678,7 +1692,13 @@ describe('crew members on the canvas (Task 2.2)', () => {
       </QueryClientProvider>,
     );
 
+    // CF1.1: the standing pill opens the crew catalogue; the member is created
+    // by picking a card in it. The palette column that used to do this in one
+    // click is gone.
     fireEvent.click(screen.getByRole('button', { name: /Add member/i }));
+    /* `findAll`, not `find`: once a crew pick is remembered the catalogue
+       leads "All" with a recents row, so the same card is on screen twice. */
+    fireEvent.click((await screen.findAllByRole('button', { name: /Blank member/ }))[0]);
 
     await waitFor(() => {
       const members = drafts.at(-1)!.nodes[0].params.members as { name: string }[];
@@ -2318,6 +2338,25 @@ describe('the live run layer', () => {
     renderWithRun(null);
     await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
     expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+
+  /* The run drawer's opening mode: folded on a plain visit, since a run is
+     not what the reader came to look at; already open when `?run=` says
+     otherwise, since a deep link or "reveal the failed step" landed here to
+     show that run, not to hide it behind a header bar. */
+  it('opens the run drawer collapsed on a plain visit, with nothing pinned', async () => {
+    renderWithRun(null, { pinned: false });
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: 'Show run drawer' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Collapse run drawer' })).toBeNull();
+  });
+
+  it('opens the run drawer already docked when the URL pins a run', async () => {
+    const run = play([{ event: 'step_start', step_id: 'trigger_1' }]);
+    renderWithRun(run, { pinned: true });
+    await waitFor(() => expect(screen.getByText('trigger_1')).toBeInTheDocument());
+    expect(await screen.findByRole('button', { name: 'Collapse run drawer' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show run drawer' })).toBeNull();
   });
 
   it('advances the bar by completed steps, never by elapsed time', async () => {

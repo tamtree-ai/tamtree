@@ -34,6 +34,13 @@ export interface CrewChatPanelProps {
   flowId: string;
   /** Bumped by the header's "Test chat" control to focus the input (Task 1.1). */
   focusSignal?: number;
+  /** CF3.2 — a crew member the author just pressed **Test this member** on.
+   *  It names that member in the placeholder and **does nothing else**: a crew
+   *  runs as one conversation, so the message still goes to the crew. There is
+   *  no per-member run route on the server (deferred #3), and a placeholder is
+   *  the honest size of what this can promise — the panel's own title attribute
+   *  in `MemberInspector` says so in words. */
+  testMember?: string | null;
   /** R2-F-004: 0 or undefined means never published — the badge read this
    *  rather than hardcoding "Draft" regardless of publish state. */
   publishedVersion?: number;
@@ -43,7 +50,12 @@ function optimisticUserMessage(content: string, seq: number): ChatItem {
   return { id: `optimistic-${Date.now()}`, seq, type: 'user', content };
 }
 
-export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewChatPanelProps) {
+export function CrewChatPanel({
+  flowId,
+  focusSignal,
+  testMember,
+  publishedVersion,
+}: CrewChatPanelProps) {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [progress, setProgress] = useState<RunProgress | null>(null);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
@@ -215,12 +227,18 @@ export function CrewChatPanel({ flowId, focusSignal, publishedVersion }: CrewCha
           enabled={inputEnabled}
           pending={pending}
           focusSignal={focusSignal}
+          /* The member named only in the resting slot. Mid-conversation the
+             prompt is answering the agent in front of you, and overwriting
+             that with a member's name would be the panel talking about itself
+             while somebody is waiting on a question. */
           placeholder={
             progress?.chatStatus === 'awaiting_human'
               ? 'Reply as the customer, or answer the agent…'
-              : inputEnabled
-                ? 'Send a message…'
-                : 'Waiting for the agent…'
+              : !inputEnabled
+                ? 'Waiting for the agent…'
+                : testMember
+                  ? `Ask the crew to put ${testMember} to work…`
+                  : 'Send a message…'
           }
           onSend={(content) => void postMessage({ content })}
         />

@@ -22,8 +22,13 @@
 import { Layers, Minus, Repeat, RotateCw, Workflow } from 'lucide-react';
 
 import { cn } from '../../../lib/utils';
-import { tileFor, tileStyle } from '../../../editor/tiles';
-import { NodeIcon } from '../../../editor/node-icons';
+import {
+  ROW_TILE_ICON_SIZE,
+  ROW_TILE_RADIUS,
+  ROW_TILE_SIZE,
+  tileFor,
+} from '../../../editor/tiles';
+import { StepTile } from '../../../editor/step-tile';
 import type { NodeManifest } from '../../../editor/types';
 import type { RunNode } from './run-tree';
 
@@ -51,32 +56,43 @@ export function RunNodeTile({
   manifestOf?: ManifestLookup;
   className?: string;
 }) {
-  const shell = cn(
-    'grid size-8 shrink-0 place-items-center rounded-btn border border-line',
-    className,
-  );
-
   const glyph = KIND_GLYPH[node.kind as keyof typeof KIND_GLYPH];
   if (glyph || !node.nodeType) {
-    // A step with no type is the one case with nothing to say: a row whose
-    // `run_steps` row has not landed yet. `Layers` is the neutral shape — a
-    // dash would read as *skipped*, which is a claim about the run.
+    /* The rows that are not a node type at all — the run root, a loop, a pass, a
+       sub-flow, a step that never ran. They get a glyph for what they *are*, on
+       neutral ground: borrowing a category's colour would say they belonged to
+       one. `StepTile` draws node types, so this half stays here, and it borrows
+       only the geometry so the two are the same square.
+
+       A step with no type is the one case with nothing to say: a row whose
+       `run_steps` row has not landed yet. `Layers` is the neutral shape — a
+       dash would read as *skipped*, which is a claim about the run. */
     const Glyph = glyph ?? Layers;
     return (
-      <span aria-hidden className={cn(shell, 'bg-surface-2 text-ink-3')}>
-        <Glyph className="size-4" />
+      <span
+        aria-hidden
+        style={{ width: ROW_TILE_SIZE, height: ROW_TILE_SIZE, borderRadius: ROW_TILE_RADIUS }}
+        className={cn(
+          'grid shrink-0 place-items-center border-2 border-line bg-surface-2 text-ink-3',
+          className,
+        )}
+      >
+        <Glyph style={{ width: ROW_TILE_ICON_SIZE, height: ROW_TILE_ICON_SIZE }} />
       </span>
     );
   }
 
   const manifest = manifestOf?.(node.nodeType);
   return (
-    <span
-      aria-hidden
-      className={shell}
-      style={manifest ? tileStyle(tileFor(manifest)) : undefined}
-    >
-      <NodeIcon type={node.nodeType} manifest={manifest} size={18} />
-    </span>
+    <StepTile
+      as="span"
+      size="row"
+      state="idle"
+      decorative
+      type={node.nodeType}
+      manifest={manifest}
+      ink={manifest ? tileFor(manifest).ink : undefined}
+      className={className}
+    />
   );
 }

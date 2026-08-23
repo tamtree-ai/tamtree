@@ -14,8 +14,8 @@ exports[`ParamPanel field rendering > renders the boolean field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -113,8 +113,8 @@ exports[`ParamPanel field rendering > renders the code field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -367,8 +367,8 @@ exports[`ParamPanel field rendering > renders the collection field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -451,8 +451,8 @@ exports[`ParamPanel field rendering > renders the credential field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -574,8 +574,8 @@ exports[`ParamPanel field rendering > renders the json field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -658,8 +658,8 @@ exports[`ParamPanel field rendering > renders the load_options field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -765,8 +765,8 @@ exports[`ParamPanel field rendering > renders the multi_options field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -860,8 +860,8 @@ exports[`ParamPanel field rendering > renders the notice field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -934,8 +934,8 @@ exports[`ParamPanel field rendering > renders the number field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -1024,8 +1024,8 @@ exports[`ParamPanel field rendering > renders the options field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -1131,8 +1131,8 @@ exports[`ParamPanel field rendering > renders the string field 1`] = `
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"
@@ -1275,8 +1275,8 @@ exports[`manifest credential slots > matches the snapshot for a credential slot 
       >
         <span
           aria-hidden="true"
-          class="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style="width: 42px; height: 42px; border-radius: 12px; color: var(--running-ink); border-color: color-mix(in srgb, var(--running-ink) 30%, transparent); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
+          class="relative flex items-center justify-center border-solid shrink-0 transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard [border-color:color-mix(in_srgb,currentColor_30%,transparent)] border"
+          style="border-radius: 12px; width: 42px; height: 42px; background: var(--surface); color: var(--running-ink); box-shadow: 0 4px 12px color-mix(in srgb, var(--running-ink) 16%, transparent);"
         >
           <span
             aria-hidden="true"

@@ -6,15 +6,10 @@ import { statusWord } from '../components/runs/runtree/run-detail';
 import { runStatusTone } from '../components/runs/run-status';
 import { cn } from '../lib/utils';
 import { nodeIdProblem } from './node-rename';
-import { NodeIcon } from './node-icons';
 import { formatElapsed } from './run-progress';
 import type { NodeRunState } from './run';
-import {
-  PANEL_TILE_ICON_SIZE,
-  PANEL_TILE_RADIUS,
-  PANEL_TILE_SIZE,
-  type Tile,
-} from './tiles';
+import { StepTile } from './step-tile';
+import { type Tile } from './tiles';
 import type { NodeManifest } from './types';
 
 /**
@@ -242,20 +237,24 @@ export function StepPanelHeader({
       style={{ background: tile.soft, borderBottomColor: tile.line }}
     >
       <div className="flex items-start gap-3">
-        <span
-          className="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style={{
-            width: PANEL_TILE_SIZE,
-            height: PANEL_TILE_SIZE,
-            borderRadius: PANEL_TILE_RADIUS,
-            color: tile.ink,
-            borderColor: `color-mix(in srgb, ${tile.ink} 30%, transparent)`,
-            boxShadow: `0 4px 12px color-mix(in srgb, ${tile.ink} 16%, transparent)`,
-          }}
-          aria-hidden
-        >
-          <NodeIcon type={manifest.name} manifest={manifest} size={PANEL_TILE_ICON_SIZE} />
-        </span>
+        {/* The canvas's own square at the inspector's size, rather than a third
+            drawing of it. `ground="surface"` is this call site's one deviation
+            and it is local: the tile sits *on* a washed band of its own category
+            (`background: tile.soft` above), and a wash on a wash has no edge.
+            The lift is the panel header's too — a tile on a band wants to sit
+            above it, and one on a canvas does not. */}
+        <StepTile
+          as="span"
+          size="panel"
+          state="idle"
+          decorative
+          ground="surface"
+          ink={tile.ink}
+          type={manifest.name}
+          manifest={manifest}
+          className="border"
+          style={{ boxShadow: `0 4px 12px color-mix(in srgb, ${tile.ink} 16%, transparent)` }}
+        />
         <div className="min-w-0 flex-1 pt-0.5">
           <StepName
             id={instanceId}

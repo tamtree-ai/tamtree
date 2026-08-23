@@ -49,6 +49,12 @@ import { cn } from '../lib/utils';
 import { NodeIcon } from './node-icons';
 import { DATA_PORT_TYPES, PORT_COLORS } from './ports';
 import {
+  PANEL_TILE_ICON_SIZE,
+  PANEL_TILE_RADIUS,
+  PANEL_TILE_SIZE,
+  ROW_TILE_ICON_SIZE,
+  ROW_TILE_RADIUS,
+  ROW_TILE_SIZE,
   STATE_CLASS,
   TILE_ICON_SIZE,
   TILE_RADIUS,
@@ -56,7 +62,32 @@ import {
   tileWash,
   type TileState,
 } from './tiles';
+
+/**
+ * The three sizes a step square is drawn at, and the only thing that differs
+ * between them.
+ *
+ * `tile` is the canvas and the run map — the box React Flow measures, so it is
+ * also the one whose caller sizes the *node* rather than the square.
+ * `panel` is the inspector header. `row` is the head of the run detail pane, on
+ * `/runs/:id` and in the editor's run drawer alike.
+ *
+ * A radius is not a linear function of a size (18px on 72 is a squircle; 18px
+ * on 56 is a lozenge), which is why each is a judged triple rather than a scale
+ * factor — the reasoning `PANEL_TILE_*` already carried, now with somewhere to
+ * put the third one.
+ */
+export const STEP_TILE_SIZES = {
+  tile: { box: TILE_SIZE, radius: TILE_RADIUS, icon: TILE_ICON_SIZE },
+  panel: { box: PANEL_TILE_SIZE, radius: PANEL_TILE_RADIUS, icon: PANEL_TILE_ICON_SIZE },
+  row: { box: ROW_TILE_SIZE, radius: ROW_TILE_RADIUS, icon: ROW_TILE_ICON_SIZE },
+} as const;
+
+export type StepTileSize = keyof typeof STEP_TILE_SIZES;
 import type { NodeManifest, PortSpec } from './types';
+
+/** What a tile needs of a manifest, which is exactly what `NodeIcon` needs. */
+type NodeIconManifest = Pick<NodeManifest, 'category' | 'kind'> & Partial<Pick<NodeManifest, 'icon'>>;
 
 /** Where the `index`-th of `count` handles sits along its edge. `1/(n+1)`
  *  rather than `i/n`, so a single port lands at the middle rather than at a
@@ -87,6 +118,8 @@ export function StepTile({
   decorative,
   dataState,
   dataProposed,
+  size = 'tile',
+  ground,
 }: {
   /** `span` where the tile is inside a `<button>` — a `<div>` there is not
    *  phrasing content and the browser reparents it. */
@@ -98,7 +131,10 @@ export function StepTile({
    *  guessing a hue. */
   ink?: string;
   type: string;
-  manifest?: NodeManifest;
+  /* The same shape `NodeIcon` takes, not the full manifest: this only ever
+     forwards it, and requiring the whole record made a caller holding a
+     `ManifestLookup` result cast a truth into a lie to pass it. */
+  manifest?: NodeIconManifest;
   className?: string;
   style?: CSSProperties;
   /** Corner badges. Each surface has its own set and its own rules about
@@ -112,7 +148,23 @@ export function StepTile({
    *  a rest object, so a typo is a type error. */
   dataState?: string;
   dataProposed?: string;
+  /**
+   * Which of `STEP_TILE_SIZES` to draw at. `tile` — the canvas and the run map —
+   * is the default and the only one whose caller sizes the node box itself
+   * (React Flow measures it, so the square fills its parent at `h-full w-full`).
+   * The other two are drawn at their own dimensions.
+   */
+  size?: StepTileSize;
+  /**
+   * Draw on the surface instead of the category wash.
+   *
+   * One caller wants this and its reason is local: the inspector header's tile
+   * sits *on* a washed band of its own category, and a wash on a wash has no
+   * edge. Everywhere else the wash is the point.
+   */
+  ground?: 'surface';
 }) {
+  const dims = STEP_TILE_SIZES[size];
   return (
     <Tag
       data-state={dataState}
@@ -120,21 +172,30 @@ export function StepTile({
       title={title}
       aria-hidden={decorative || undefined}
       className={cn(
-        'relative flex h-full w-full items-center justify-center border-solid',
+        'relative flex items-center justify-center border-solid',
+        /* `tile` fills the node box React Flow measured; the other two are their
+           own size, because nothing has measured a box for them. */
+        size === 'tile'
+          ? /* The lift belongs to the sizes you point at — a canvas node and a
+               run-map card, both of which the prototypes lift on hover. */
+            'h-full w-full hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]'
+          : 'shrink-0',
         'transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard',
         STATE_CLASS[state],
         className,
       )}
       style={{
-        borderRadius: TILE_RADIUS,
-        ...(ink ? { background: tileWash(ink) } : {}),
+        borderRadius: dims.radius,
+        ...(size === 'tile' ? {} : { width: dims.box, height: dims.box }),
+        ...(ink && ground !== 'surface' ? { background: tileWash(ink) } : {}),
+        ...(ground === 'surface' ? { background: 'var(--surface)' } : {}),
         /* Also what idle's `border-current`/`currentColor` ring resolves
            against — see `STATE_CLASS`. */
         color: ink,
         ...style,
       }}
     >
-      <NodeIcon type={type} manifest={manifest} size={TILE_ICON_SIZE} />
+      <NodeIcon type={type} manifest={manifest} size={dims.icon} />
       {children}
     </Tag>
   );

@@ -71,6 +71,26 @@ export const PANEL_TILE_SIZE = 42;
 export const PANEL_TILE_RADIUS = 12;
 export const PANEL_TILE_ICON_SIZE = 25;
 
+/**
+ * The same tile again, at the size a **row** can carry — the head of the run
+ * detail pane, on `/runs/:id` and in the editor's run drawer alike.
+ *
+ * It is the run detail design's `.dh-tile` (`tamtreerundetail.html`), which is
+ * 34px on `var(--r)` with its border at the category ink. What shipped was
+ * `size-8` and `rounded-btn` written inline — 32 on 8, with a flat
+ * `var(--line)` edge — so the one square that appears on *both* surfaces in
+ * this subproject was the only one that dropped the category from its edge.
+ *
+ * Named constants for the same reason the panel's are, and stated in
+ * `tileStyle`'s own note long before this: "the palette row, the picker popup's
+ * chip, the crew member tile, the run's step list and the canvas tile are
+ * supposed to be the same picture, and five call sites each choosing their own
+ * pair is how they stopped being one."
+ */
+export const ROW_TILE_SIZE = 34;
+export const ROW_TILE_RADIUS = 10;
+export const ROW_TILE_ICON_SIZE = 18;
+
 /** Horizontal room one step occupies. Wider than the tile because the *pill*
  *  below it is what's widest — space two tiles a tile's width apart and their
  *  names run into each other, which is what actually makes a canvas unreadable
@@ -158,11 +178,43 @@ export function tileWash(ink: string): string {
 }
 
 /** The hairline that goes with a wash — the prototype's `--id-*-ln`, which is
- *  its category ink at 20%. Used where the wash meets an untinted surface and
- *  would otherwise end in nothing (the inspector band's foot). */
+ *  its category ink at 20%. Used where a wash **band** meets an untinted surface
+ *  and would otherwise end in nothing (the inspector band's foot).
+ *
+ *  Not the same job as `tileEdge` below, which is the border of a *tile*. Two
+ *  functions and two numbers, because they answer different questions: one is
+ *  where a fill stops, the other is what holds a square together. */
 export function tileLine(ink: string): string {
   return `color-mix(in srgb, ${ink} 20%, transparent)`;
 }
+
+/**
+ * A tile's own border — its category ink at 30%.
+ *
+ * The number is not new; it was typed three times. `STATE_CLASS` spelled it
+ * inline for the canvas tile, `StepPanelHeader` spelled it inline again for the
+ * inspector's, and `RunNodeTile` used `var(--line)` instead — a flat grey where
+ * the other two carried the category. Both prototypes paint the edge from the
+ * hue (`.mn-tile` at 26–45%, `.dh-tile` at 35–40%); 30 is the product's single
+ * answer across them, and now there is one place to change it.
+ */
+export function tileEdge(ink: string): string {
+  return `color-mix(in srgb, ${ink} ${TILE_EDGE_PCT}%, transparent)`;
+}
+
+/** How much of the ink the edge takes. One number, two spellings — see
+ *  `TILE_EDGE_CLASS`. */
+export const TILE_EDGE_PCT = 30;
+
+/**
+ * `tileEdge` as a Tailwind class, resolved against the tile's own `color`.
+ *
+ * Two spellings of one number is not ideal and is unavoidable: Tailwind
+ * compiles from literal source text, so an interpolated class would never be
+ * generated. They are kept adjacent, and `tiles.test.ts` asserts they agree —
+ * which is the part that actually prevents drift.
+ */
+export const TILE_EDGE_CLASS = '[border-color:color-mix(in_srgb,currentColor_30%,transparent)]';
 
 /** The engine's four kinds, for a node whose category we ship no colour for.
  *  Their inks are the app's own status/brand tokens rather than `--node-*`: a
@@ -368,8 +420,7 @@ export const STATE_CLASS: Record<TileState, string> = {
      (owner, 2026-08-23 — see `RunTree`'s row). Written as an arbitrary property
      so the width, colour and offset stay one declaration; `outline-*` utilities
      would be three classes that `cn` can merge apart. */
-  selected:
-    'border-2 [border-color:color-mix(in_srgb,currentColor_30%,transparent)] [outline:3px_solid_var(--brand)] [outline-offset:3px]',
+  selected: `border-2 ${TILE_EDGE_CLASS} [outline:3px_solid_var(--brand)] [outline-offset:3px]`,
   succeeded:
     'border-2 [border-color:color-mix(in_srgb,var(--good)_55%,transparent)] shadow-[0_0_0_2px_color-mix(in_srgb,var(--good)_20%,transparent)]',
   /* E1: both are *absences*, and both say so by going dashed and quiet rather
@@ -393,6 +444,10 @@ export const STATE_CLASS: Record<TileState, string> = {
   /* No resting shadow: the prototype's tiles sit flat on the canvas and are
      lifted only by the pointer, which is what makes the hover read as an
      affordance rather than as decoration every tile already wears. */
-  idle:
-    'border-2 [border-color:color-mix(in_srgb,currentColor_30%,transparent)] hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]',
+  /* The hover lift used to live here. It moved to `StepTile`, gated on the
+     `tile` size: a canvas node and a run-map card are things you point at (the
+     prototype lifts both — `.mnode:hover .mn-tile`), and the inspector header's
+     square and the detail pane's are not. A static tile that rose under the
+     cursor read as clickable and was not. */
+  idle: `border-2 ${TILE_EDGE_CLASS}`,
 };

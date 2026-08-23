@@ -11,13 +11,16 @@
  * failed run (T3.2). One error language, and one gesture for acting on it.
  */
 
+import { noticeBox, noticeInk } from '../components/ui';
 import { cn } from '../lib/utils';
 import { flowIssuesLead, type FlowIssue } from '../lib/flow-issues';
 
 /** Amber for "you can fix this here", neutral-red for a missing referent. */
+/* 35% was this file's own invention; the shared box carries the design's 30/28
+   and the ink with it. */
 const TONE = {
-  workflow: 'border-warn-ink/35 bg-warn-soft text-warn-ink',
-  resource: 'border-danger-ink/35 bg-danger-soft text-danger-ink',
+  workflow: cn(noticeBox('warn'), noticeInk('warn')),
+  resource: cn(noticeBox('error'), noticeInk('error')),
 } as const;
 
 export function FlowIssuesBanner({

@@ -434,8 +434,12 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
     });
     renderAt('/flows/flow-1/edit?run=01a00f00-0000-7000-8000-000000bbbbbb');
 
-    const newer = await screen.findByRole('button', { name: 'Newer' });
-    const older = screen.getByRole('button', { name: 'Older' });
+    /* W6 — the accessible names are `RunSwitcher`'s, which this header now
+       mounts instead of its own pair. "Newer run" rather than "Newer": the
+       control is read out of context by a screen reader, where a bare
+       comparative names nothing. */
+    const newer = await screen.findByRole('button', { name: 'Newer run' });
+    const older = screen.getByRole('button', { name: 'Older run' });
     expect(newer).toBeEnabled();
     expect(older).toBeEnabled();
     // No denominator anywhere: the list is keyset and has no total to count to.
@@ -445,7 +449,7 @@ describe('FlowEditorPage run identity (A1/A2)', () => {
     await waitFor(() => expect(search()).toBe('?run=01a00f00-0000-7000-8000-000000cccccc'));
     // The newest run has nothing newer, and the button says so rather than
     // disappearing — a control that comes and goes is harder to trust.
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Newer' })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Newer run' })).toBeDisabled());
   });
 
   it('Escape with a run open goes back to the list', async () => {

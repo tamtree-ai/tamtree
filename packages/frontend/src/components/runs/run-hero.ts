@@ -92,7 +92,17 @@ function segmentState(node: RunNode, waitingStepId?: string | null): RunOverallS
   return node.status;
 }
 
-export function runProgress(input: RunHeroInput): RunProgress {
+/**
+ * The track, from the run's own rows.
+ *
+ * **Takes only what it reads**, rather than the whole `RunHeroInput` the other
+ * two exports want: the segments come from the tree and the one correction
+ * comes from `waitingStepId`, and nothing here has ever consulted the status,
+ * the duration or the usage. Narrowing it is what lets the *canvas* share this
+ * model — the editor holds a tree and a waiting step, and it does not hold a
+ * hero's input (W6). Callers passing the full thing still fit.
+ */
+export function runProgress(input: Pick<RunHeroInput, 'root' | 'waitingStepId'>): RunProgress {
   const rows = topLevel(input.root);
   const segments = rows.map((node) => ({
     id: node.id,

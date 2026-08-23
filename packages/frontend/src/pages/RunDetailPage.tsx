@@ -37,6 +37,7 @@ import { RunAnnouncer } from '../components/runs/RunAnnouncer';
 import { runAnnouncement } from '../components/runs/run-announcement';
 import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { RunBannerStrip } from '../components/runs/runtree/RunBannerStrip';
+import { StopRunDialog } from '../components/runs/StopRunDialog';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
 import { RunStatusBadge, startedByLabel } from '../components/runs/RunStatusBadge';
 /* V4 (§4.5, §4.6) — the hero the phase table dropped. The words and the tiles
@@ -52,7 +53,6 @@ import { loopPasses, stepDurations } from '../components/runs/runmap/run-map';
 import { RunMapFoot, RunMapLegend } from '../components/runs/runmap/RunMapLegend';
 import {
   Button,
-  ConfirmDialog,
   DETAIL_PAGE_FRAME,
   DETAIL_PAGE_WRAPPER,
   Field,
@@ -1155,15 +1155,9 @@ export function RunDetailPage() {
             changed since, and that needs a sentence. */}
       </StatStrip>
 
-      <ConfirmDialog
+      <StopRunDialog
         isOpen={confirmingStop}
-        title="Stop this run?"
-        description="Temporal cancels it where it stands. Steps that already finished keep their output; nothing after this point runs."
-        confirmLabel="Stop"
-        danger
-        isConfirming={cancel.isPending}
-        // The server's own words when it can be specific — a 409 here means
-        // the run finished underneath the request, which is worth saying.
+        isStopping={cancel.isPending}
         error={
           cancel.isError
             ? cancel.error instanceof Error

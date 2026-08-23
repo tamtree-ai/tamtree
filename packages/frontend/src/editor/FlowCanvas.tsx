@@ -60,6 +60,8 @@ import { RunFailureBanner } from '../components/runs/RunFailureBanner';
 import { runUsage } from '../components/runs/run-usage';
 import { hasAgentTrace } from '../components/runs/AgentTracePanel';
 import { RunDetailsFold } from '../components/runs/RunDetailsFold';
+import { RunSwitcher } from '../components/runs/RunSwitcher';
+import { runProgress } from '../components/runs/run-hero';
 import { listRunTraceLinks } from '../lib/observability';
 import type { RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { Button, useToast } from '../components/ui';
@@ -353,31 +355,51 @@ function handleName(handle: string | null | undefined, prefix: 'in-' | 'out-'): 
  * Deliberately a bare 2px line and nothing else. The step count and elapsed
  * time live in the header chip, which is where a number belongs; a second
  * numeric readout on the canvas would compete with the tiles.
+ *
+ * **W6: the model is the run's, not the stream's.** This read `runSummary` off
+ * the SSE stream, which exists only for a run *this browser session started* —
+ * the same hole W8 found under the step panel. So a run opened with `?run=` and
+ * still going drew every tile in its true state under a canvas with no progress
+ * on it at all. It takes the numbers now, and `FlowCanvas` derives them from
+ * whichever source is authoritative: the stream while it is open (it is ahead of
+ * any fetch), the fetched tree otherwise. The 2px hairline presentation is
+ * unchanged and deliberate — only the model is shared.
  */
 
-function RunProgressBar({ run }: { run: RunProgress | null | undefined }) {
+export interface CanvasRunProgress {
+  /** 0–1, clamped by whoever computed it. */
+  fraction: number;
+  completed: number;
+  total: number;
+  /** `4 of 6 steps`, for `aria-valuetext`. */
+  label: string;
+  failed: boolean;
+  /** The run's own state, for the two non-failure paints. */
+  status: string;
+}
+
+function RunProgressBar({ progress }: { progress: CanvasRunProgress | null }) {
   // Elapsed is not shown here, so this only needs to re-render when the run
   // does — no timer.
-  if (!run) return null;
-  const summary = runSummary(run, run.totalSteps, run.startedAt);
-  const done = run.status === 'succeeded';
-  const stopped = run.status === 'cancelled';
+  if (!progress) return null;
+  const done = progress.status === 'succeeded';
+  const stopped = progress.status === 'cancelled';
   return (
     <div
       role="progressbar"
       aria-label="Run progress"
       aria-valuemin={0}
-      aria-valuemax={run.totalSteps}
-      aria-valuenow={summary.completed}
-      aria-valuetext={summary.label}
+      aria-valuemax={progress.total}
+      aria-valuenow={progress.completed}
+      aria-valuetext={progress.label}
       className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-line-2"
     >
       <div
         className={cn(
           'h-full transition-[width] duration-moderate ease-standard',
-          summary.failed ? 'bg-danger' : done ? 'bg-good' : stopped ? 'bg-ink-3' : 'bg-brand',
+          progress.failed ? 'bg-danger' : done ? 'bg-good' : stopped ? 'bg-ink-3' : 'bg-brand',
         )}
-        style={{ width: `${summary.fraction * 100}%` }}
+        style={{ width: `${progress.fraction * 100}%` }}
       />
     </div>
   );
@@ -5570,31 +5592,52 @@ function FlowCanvasInner({
     flowId,
     pageSize: runListPageSize(runDrawer.height),
     /* A surface nobody can see must not fetch, and must not poll — `RunDrawer`
-       unmounts its body while collapsed. It stays on in *detail* view though,
-       because that is what Newer/Older step through (D7): the loaded page is
-       the neighbourhood, and asking for it twice would be a second request for
-       rows already in hand. */
-    enabled: RUN_HISTORY_ENABLED && runDrawer.mode !== 'collapsed',
-    /* On screen only when no run is pinned — with one, the drawer is showing
-       that run and this list is just the neighbourhood Newer/Older steps
-       through. */
+       unmounts its body while collapsed. **And detail view no longer counts as
+       seeing it:** this list used to stay on with a run pinned, purely to feed
+       Newer/Older, and W6 handed that walk to `RunSwitcher` and its own fixed
+       window. Enabled and visible are therefore the same condition now — the
+       list fetches exactly when it is drawn. */
+    enabled: RUN_HISTORY_ENABLED && runDrawer.mode !== 'collapsed' && !pinnedRunId,
     visible: RUN_HISTORY_ENABLED && runDrawer.mode !== 'collapsed' && !pinnedRunId,
   });
-  /* D7 — stepping between runs from the detail view, over the page the list
-     already loaded. Deliberately **no "Run 12 of 248"**: there is no honest
-     denominator under D1, and a counter that invents one is worse than no
-     counter. A run reached by a deep link may not be on the loaded page at all,
-     in which case there is nothing to step to and the buttons say so. */
-  const runNeighbours = useMemo(() => {
-    if (!pinnedRunId) return { newer: null, older: null };
-    const at = runList.items.findIndex((item) => item.id === pinnedRunId);
-    if (at < 0) return { newer: null, older: null };
-    // Newest-first, so "newer" is up the list.
+  /**
+   * W6 — the hairline's numbers, from whichever source can actually answer.
+   *
+   * The stream first, because while it is open it is ahead of every fetch. The
+   * fetched tree otherwise, which is the half that was missing: a run this
+   * browser did not start has no stream at all, so `?run=<a running id>` in a
+   * fresh tab painted every tile correctly under a canvas with no progress on
+   * it. `runProgress` is the page hero's own model, which is why the two
+   * surfaces now count a run's steps the same way.
+   */
+  const canvasProgress = useMemo<CanvasRunProgress | null>(() => {
+    if (live) {
+      const summary = runSummary(live, live.totalSteps, live.startedAt);
+      return {
+        fraction: summary.fraction,
+        completed: summary.completed,
+        total: live.totalSteps,
+        label: summary.label,
+        failed: summary.failed,
+        status: live.status,
+      };
+    }
+    if (!pinnedRunId || !runTree.root) return null;
+    const progress = runProgress({
+      root: runTree.root,
+      waitingStepId: runTree.context.waitingStepId,
+    });
     return {
-      newer: at > 0 ? runList.items[at - 1].id : null,
-      older: at < runList.items.length - 1 ? runList.items[at + 1].id : null,
+      fraction: progress.total > 0 ? progress.done / progress.total : 0,
+      completed: progress.done,
+      total: progress.total,
+      label: progress.label,
+      failed: progress.segments.some((segment) => segment.state === 'failed'),
+      /* The run record's status, not the tree's rollup — no row is ever
+         `cancelled`, so a rollup calls a stopped run done. */
+      status: runTree.context.runStatus ?? 'running',
     };
-  }, [pinnedRunId, runList.items]);
+  }, [live, pinnedRunId, runTree.root, runTree.context.waitingStepId, runTree.context.runStatus]);
 
   const runDrawerElement =
     pinnedRunId || RUN_HISTORY_ENABLED ? (
@@ -5662,27 +5705,22 @@ function FlowCanvasInner({
                 Runs
               </button>
             )}
-            {RUN_HISTORY_ENABLED && (runNeighbours.newer || runNeighbours.older) && (
-              <span className="flex items-center">
-                <button
-                  type="button"
-                  disabled={!runNeighbours.newer}
-                  onClick={() => runNeighbours.newer && editorRun.pin(runNeighbours.newer)}
-                  title="The next run after this one"
-                  className="rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2 disabled:opacity-40 disabled:hover:bg-transparent"
-                >
-                  Newer
-                </button>
-                <button
-                  type="button"
-                  disabled={!runNeighbours.older}
-                  onClick={() => runNeighbours.older && editorRun.pin(runNeighbours.older)}
-                  title="The run before this one"
-                  className="rounded-btn px-2 py-0.5 text-xs font-semibold text-ink-2 hover:bg-surface-2 disabled:opacity-40 disabled:hover:bg-transparent"
-                >
-                  Older
-                </button>
-              </span>
+            {/* D7 — stepping between runs without leaving the canvas.
+                `RunSwitcher` is the page's control, at the strip's size, and
+                adopting it settles three disagreements this header had with
+                `/runs/:id`: the walk had been over the drawer list's *current
+                page* — whose size follows the drawer's **height** and whose rows
+                follow the drawer's **filters** — and the pair **vanished** at the
+                edge where the page disables it. One window of 50, one rule, and
+                `onGo` pins rather than navigating: the canvas stays, repainted
+                for the run you stepped to. */}
+            {RUN_HISTORY_ENABLED && flowId && (
+              <RunSwitcher
+                flowId={flowId}
+                runId={pinnedRunId}
+                size="sm"
+                onGo={(id) => editorRun.pin(id)}
+              />
             )}
             {onTestRun && !runPending ? (
               <button
@@ -5916,7 +5954,7 @@ function FlowCanvasInner({
           data-settling={settling || undefined}
           data-closing={collapsing.size > 0 || undefined}
         >
-        <RunProgressBar run={live} />
+        <RunProgressBar progress={canvasProgress} />
         {/* The page's floating chrome stops where the step panel begins. The
             canvas is full width again now that the panel floats over it, so a
             layer spanning it would centre the banners across the card and drop

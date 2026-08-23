@@ -77,7 +77,7 @@ import type { SegmentedTabOption } from '../components/ui';
 import { usePageHeader } from '../layouts/AppShell';
 import { useRunTree } from '../editor/rundrawer/useRunTree';
 import { isRunInFlight } from '../editor/use-editor-run';
-import { humaniseNodeId, parsePath } from '../components/runs/runtree/run-tree';
+import { humaniseNodeId, nodeName, parsePath } from '../components/runs/runtree/run-tree';
 import { rowItemLabel, type RunOverallStatus } from '../components/runs/runtree/run-detail';
 import { RunWorkspace } from '../components/runs/runtree/RunWorkspace';
 import type { Connection, FlowDefinition, NodeManifest } from '../editor/types';
@@ -821,6 +821,29 @@ export function RunDetailPage() {
    * execution — see the detail pane's footer, which makes the same argument for
    * every step.
    */
+  /**
+   * Reveal the step that failed: select its row and bring the workspace to it.
+   *
+   * Named once because two controls do it — §5's hero primary and the failure
+   * banner's own button, which is exactly the pair the design draws on a failed
+   * run. The tree walks children-first, so on a run that died three levels down
+   * this lands on the step that actually threw rather than the sub-flow row
+   * that reported it.
+   */
+  const showTheFailure = () => {
+    if (!tree.failure) return;
+    tree.select(tree.failure);
+    workspaceRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  };
+
+  /* §4.3's name for the step a gate has parked on — `Approve refund`, not
+     `approve_refund`. Only this page holds both the gate and the tree, and the
+     banner's identity line is the design's one place that says where the
+     decision is being asked. */
+  const waitingStepName = pending
+    ? (tree.root?.children ?? []).find((node) => node.path === pending.nodeId)?.displayName
+    : undefined;
+
   const heroPrimary = !terminal ? (
     run.status === 'awaiting_human' ? (
       <Button
@@ -856,14 +879,8 @@ export function RunDetailPage() {
       variant="danger"
       size="sm"
       icon={<AlertTriangle className="h-4 w-4" aria-hidden />}
-      onClick={() => {
-        /* Navigational, not destructive: it selects the row that failed and
-           brings the workspace to it. The tree walks children-first, so on a
-           run that died three levels down this lands on the step that actually
-           threw rather than the sub-flow row that reported it. */
-        tree.select(tree.failure as NonNullable<typeof tree.failure>);
-        workspaceRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
-      }}
+      /* Navigational, not destructive. */
+      onClick={showTheFailure}
     >
       Take me to the problem
     </Button>
@@ -1054,6 +1071,47 @@ export function RunDetailPage() {
         }
       />
 
+      {/* **Above the tiles, as the design stacks it** (`banner → stats → map`).
+          The tiles are four measurements; the banner is the question the run is
+          asking or the reason it stopped, and it is why the page was opened.
+          Under the strip it was the fifth thing read. */}
+      {pending && (
+        <div ref={bannerRef}>
+          <ApprovalBanner
+            runId={run.id}
+            pending={pending}
+            stepName={waitingStepName}
+            onAnswered={() => {
+              void refetchRun();
+              void refetchSteps();
+              void refetchTrace();
+            }}
+          />
+        </div>
+      )}
+
+      {/* "Whose fault was this" is the question a reader arrives with — the
+          steps answer "where", which only matters once they know the run was
+          not theirs to fix (or that it was). */}
+      {failure && (
+        <RunFailureBanner
+          failure={failure}
+          runId={run.id}
+          stepName={tree.failure ? nodeName(tree.failure) : undefined}
+          /* The design's banner button reveals the step *on this page* rather
+             than navigating to the editor for it — the same move the hero
+             primary makes, which is also how the design draws the pair. The
+             `flowId` link stays the fallback for a surface with no workspace to
+             scroll to. */
+          onFocusStep={tree.failure ? showTheFailure : undefined}
+          flowId={run.flow_id}
+          // D-E8: only ever populated by a deployment that set
+          // `TAMTREE_SHOW_ERROR_DETAILS`; elsewhere the API does not send it.
+          details={run.error_details}
+          inputItems={Number.isFinite(failedItems) ? failedItems : undefined}
+        />
+      )}
+
       {/* C3: `StatTile`, not the private `Stat` this page used to declare. That
           fork was visible, not merely structural — its label was
           `text-xs font-semibold uppercase tracking-wide` against the tile's
@@ -1083,35 +1141,6 @@ export function RunDetailPage() {
             print `v3`; the question a reader has is whether the workflow has
             changed since, and that needs a sentence. */}
       </StatStrip>
-
-      {pending && (
-        <div ref={bannerRef}>
-        <ApprovalBanner
-          runId={run.id}
-          pending={pending}
-          onAnswered={() => {
-            void refetchRun();
-            void refetchSteps();
-            void refetchTrace();
-          }}
-        />
-        </div>
-      )}
-
-      {/* Above the timeline, because "whose fault was this" is the question a
-          reader arrives with — the steps answer "where", which only matters
-          once they know the run was not theirs to fix (or that it was). */}
-      {failure && (
-        <RunFailureBanner
-          failure={failure}
-          flowId={run.flow_id}
-          runId={run.id}
-          // D-E8: only ever populated by a deployment that set
-          // `TAMTREE_SHOW_ERROR_DETAILS`; elsewhere the API does not send it.
-          details={run.error_details}
-          inputItems={Number.isFinite(failedItems) ? failedItems : undefined}
-        />
-      )}
 
       <ConfirmDialog
         isOpen={confirmingStop}

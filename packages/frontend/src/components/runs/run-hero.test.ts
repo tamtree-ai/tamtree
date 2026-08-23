@@ -186,9 +186,11 @@ describe('runHeroTiles — the four states', () => {
     expect(tiles[0]).toMatchObject({
       value: 'Stopped at step 4',
       detail: '“Enrich with AI” failed',
-      tone: 'alert',
+      // Red, not amber: the design paints a failed run's outcome and the items
+      // it threw away in `--danger-ink`.
+      tone: 'danger',
     });
-    expect(tiles[2]).toMatchObject({ value: '0', tone: 'alert' });
+    expect(tiles[2]).toMatchObject({ value: '0', tone: 'danger' });
   });
 
   it('a parked run counts what is held, and says it is waiting on a person', () => {
@@ -205,8 +207,11 @@ describe('runHeroTiles — the four states', () => {
       }),
     );
     expect(tiles.map((tile) => tile.label)).toEqual(['Result', 'Waiting for', 'Items held', 'Cost']);
-    expect(tiles[0].value).toBe('Waiting for you');
+    expect(tiles[0]).toMatchObject({ value: 'Waiting for you', tone: 'alert' });
+    // Amber on **Result** and nowhere else, as the design draws it — a strip
+    // with two coloured numbers has no emphasis left for the one that matters.
     expect(tiles[2].value).toBe('3');
+    expect(tiles[2].tone).toBeUndefined();
   });
 
   it('a running run says “so far” of every number that is still climbing', () => {

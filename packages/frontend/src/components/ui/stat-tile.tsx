@@ -11,9 +11,18 @@ export interface StatTileProps {
   label: ReactNode;
   value: ReactNode;
   detail: ReactNode;
-  /** `alert` warns (warning-ink number); `muted` de-emphasises (e.g. a
-   * feature that isn't set up yet). Omit for the default ink number. */
-  tone?: 'alert' | 'muted';
+  /**
+   * `alert` warns (warning-ink number); `danger` states a loss (danger-ink);
+   * `muted` de-emphasises (e.g. a feature that isn't set up yet). Omit for the
+   * default ink number.
+   *
+   * `danger` exists because the run detail's design paints two of a failed
+   * run's four tiles red — *Stopped at step 4* and the `0` items that came out
+   * of it — and `alert` was the only non-default tone here, so both rendered
+   * amber. Amber is "look at this"; a run that stopped and threw away 128 items
+   * is not a warning about something that might happen.
+   */
+  tone?: 'alert' | 'danger' | 'muted';
   /** A trend indicator next to the label. `direction` is the caller's
    * semantics, not derived from the sign of a number — e.g. spend going up
    * is not good news — so `StatTile` takes no opinion on which way is good. */
@@ -67,7 +76,13 @@ export function StatTile({ label, value, detail, tone, delta }: StatTileProps) {
              larger sitting a step tighter, which crowds a descender in
              `Stopped at step 4` against the detail line below it. */
           'mt-[5px] text-[24px] leading-[1.15] font-[650] tracking-[-0.02em] tabular-nums',
-          tone === 'alert' ? 'text-warn-ink' : tone === 'muted' ? 'text-ink-3' : 'text-ink',
+          tone === 'alert'
+            ? 'text-warn-ink'
+            : tone === 'danger'
+              ? 'text-danger-ink'
+              : tone === 'muted'
+                ? 'text-ink-3'
+                : 'text-ink',
         )}
       >
         {value}

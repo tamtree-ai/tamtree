@@ -1068,7 +1068,7 @@ describe('the approval banner', () => {
     expect(await screen.findByText('Refund 40?')).toBeTruthy();
     expect(screen.getByText(/Refunds go out tonight\./)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, approve' }));
 
     await vi.waitFor(() => {
       const posted = fetchMock.mock.calls.find(
@@ -1090,7 +1090,7 @@ describe('the approval banner', () => {
     mount();
 
     expect(await screen.findByRole('heading', { name: 'Support Assistant' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Yes, approve' })).toBeNull();
   });
 
   it('does not tell a parked run that all its steps finished', async () => {

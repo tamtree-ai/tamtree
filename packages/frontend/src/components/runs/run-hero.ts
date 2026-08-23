@@ -236,7 +236,7 @@ export interface RunHeroTile {
   label: string;
   value: string;
   detail: string;
-  tone?: 'alert' | 'muted';
+  tone?: 'alert' | 'danger' | 'muted';
 }
 
 /**
@@ -268,7 +268,10 @@ export function runHeroTiles(input: RunHeroInput): RunHeroTile[] {
         label: 'Result',
         value: at ? `Stopped at step ${at.index}` : 'Failed',
         detail: at ? `${QUOTE(at.name)} failed` : 'the run did not finish',
-        tone: 'alert',
+        /* Red, not amber — the design paints a failed run's outcome in
+           `--danger-ink`, and it is the same word the badge and the banner
+           above it are already saying in that colour. */
+        tone: 'danger',
       };
     }
     if (waiting) {
@@ -323,7 +326,9 @@ export function runHeroTiles(input: RunHeroInput): RunHeroTile[] {
         label: 'Items held',
         value: held === null ? '—' : held.toLocaleString(),
         detail: 'waiting on your decision',
-        tone: 'alert',
+        /* Untoned, as the design draws it: on a parked run **Result** is the
+           tile carrying the amber, and a strip with two coloured numbers in it
+           has no emphasis left to spend on the one that matters. */
       };
     }
     const label = over ? 'Items produced' : 'Items so far';
@@ -335,7 +340,7 @@ export function runHeroTiles(input: RunHeroInput): RunHeroTile[] {
         label,
         value: '0',
         detail: failed ? 'nothing came out of it' : 'this run produced nothing',
-        tone: failed ? 'alert' : 'muted',
+        tone: failed ? 'danger' : 'muted',
       };
     }
     return {

@@ -1,0 +1,327 @@
+"""`GrpcWorkspaceRuntime` — the App Runtime client (§17.6 driver model, D16).
+
+The second `ToolRuntime` driver. It runs the same Code node the subprocess
+driver runs, except the code executes in a per-workspace pod reached over mTLS
+gRPC (edge ⑦) instead of in a child process on this worker. Everything above it
+is unchanged: same `execute()` signature, same `ToolResult`, same idempotency
+rule, same limits — which is the entire reason a driver can be swapped at all.
+
+Three properties this module exists to hold:
+
+* **It never falls back.** A workspace with no provisioned runtime, an
+  unreachable pod, or an agent speaking a contract major we do not know gets a
+  failed step with an operator-legible message. Quietly running the code on the
+  subprocess runtime instead would defeat SEC-D3, which is the whole control.
+* **It is not a sandbox.** No isolation decision is made here. The pod's
+  runtimeClass, NetworkPolicy and scoped secret are the boundary; this file is
+  a client that dials it and normalises the reply.
+* **It costs the kernel nothing.** `grpcio` and the generated stubs are an
+  optional extra (`tamtree-sdk[runtime-client]`), imported lazily on first
+  dispatch, so a zero-extension kernel still boots with neither installed
+  (§20.1).
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, ClassVar, Protocol, runtime_checkable
+
+from tamtree_sdk.sandbox import MAX_PAYLOAD_BYTES
+from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+
+__all__ = [
+    "CONTRACT_MAJOR",
+    "EndpointResolver",
+    "GrpcWorkspaceRuntime",
+    "RuntimeEndpoint",
+]
+
+#: The contract major this client speaks. An agent advertising anything else in
+#: its health response is refused rather than probed: a client that negotiates
+#: around a version mismatch is a client that will one day dispatch tenant code
+#: to something it does not understand.
+CONTRACT_MAJOR = 1
+
+_INSTALL_HINT = (
+    "the App Runtime client is not installed on this worker — install tamtree-sdk[runtime-client]"
+)
+
+
+@dataclass(frozen=True)
+class RuntimeEndpoint:
+    """Where a workspace's runtime answers, and how to trust it.
+
+    `credentials` is a `grpc.ChannelCredentials` when the caller has one — the
+    in-cluster mTLS material. It is deliberately typed loosely so importing this
+    module never imports grpc.
+    """
+
+    target: str
+    credentials: Any | None = None
+
+
+@runtime_checkable
+class EndpointResolver(Protocol):
+    """Workspace → runtime endpoint. The control plane owns the answer (it owns
+    `workspace_runtimes`, the entitlement and the reconciler); this driver only
+    asks. `None` means "this workspace has no runtime", which is a refusal, not
+    an error to retry."""
+
+    async def resolve(self, workspace_id: str) -> RuntimeEndpoint | None: ...
+
+
+class GrpcWorkspaceRuntime:
+    """§17.6 `ToolRuntime` over the `tamtree.runtime.v1` contract."""
+
+    name: ClassVar[str] = "grpc_workspace"
+
+    def __init__(
+        self,
+        resolver: EndpointResolver,
+        *,
+        channel_factory: Callable[[RuntimeEndpoint], Any] | None = None,
+        contract_major: int = CONTRACT_MAJOR,
+        handshake_timeout_s: float = 5.0,
+        deadline_grace_s: float = 2.0,
+    ) -> None:
+        self._resolver = resolver
+        self._channel_factory = channel_factory
+        self._contract_major = contract_major
+        self._handshake_timeout_s = handshake_timeout_s
+        # SEC-D1's own +2 s grace, applied to the wire: the agent is expected to
+        # kill the execution at `timeout_s`, so the client waits slightly longer
+        # and reports the agent's own timeout message rather than racing it into
+        # a less informative DEADLINE_EXCEEDED.
+        self._deadline_grace_s = deadline_grace_s
+        # Mirrors `SubprocessToolRuntime`: in-memory, and not the record. The
+        # store of record is Postgres `idempotency_keys` through
+        # `CompositeToolRuntime`; this only absorbs a replay inside one worker's
+        # lifetime, which is what the §17.6 contract tests assert.
+        self._ledger: dict[str, ToolResult] = {}
+        self._verified: dict[str, int] = {}
+
+    async def execute(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        *,
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+        binary_store: BinaryPutter | None = None,
+    ) -> ToolResult:
+        if tool.side_effecting and idempotency_key is None:
+            raise ValueError(f"tool {tool.id!r} is side-effecting: idempotency_key is required")
+        if idempotency_key is not None and idempotency_key in self._ledger:
+            return self._ledger[idempotency_key].model_copy(update={"deduplicated": True})
+        result = await self._dispatch(tool, input, workspace_id, idempotency_key, limits)
+        if idempotency_key is not None:
+            self._ledger[idempotency_key] = result
+        return result
+
+    async def _dispatch(
+        self,
+        tool: ToolSpec,
+        input: dict[str, Any],
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+    ) -> ToolResult:
+        started = time.monotonic()
+
+        def fail(message: str) -> ToolResult:
+            return ToolResult(
+                ok=False,
+                output=None,
+                error=message,
+                duration_ms=int((time.monotonic() - started) * 1000),
+            )
+
+        if tool.kind not in ("code", "app"):
+            return fail(f"the App Runtime executes code and app tools, got {tool.kind!r}")
+
+        try:
+            import grpc
+            import tamtree_runtime_proto as rt
+        except ImportError:
+            return fail(_INSTALL_HINT)
+
+        endpoint = await self._resolver.resolve(workspace_id)
+        if endpoint is None:
+            # Not an error to retry, and explicitly not a reason to run the code
+            # somewhere weaker: SEC-D3's prohibition is lifted by the runtime
+            # existing, so its absence is a refusal.
+            return fail(
+                "no App Runtime is provisioned for this workspace, so this step cannot run here"
+            )
+
+        try:
+            spec = self._build_spec(rt, input, workspace_id, idempotency_key, limits)
+        except _PayloadTooLarge as error:
+            return fail(str(error))
+
+        channel = self._open(grpc, endpoint)
+        try:
+            refusal = await self._verify_contract(rt, channel, endpoint)
+            if refusal is not None:
+                return fail(refusal)
+            reply = await channel.unary_unary(
+                "/tamtree.runtime.v1.RuntimeService/Execute",
+                request_serializer=rt.ExecuteRequest.SerializeToString,
+                response_deserializer=rt.ExecuteResponse.FromString,
+            )(
+                rt.ExecuteRequest(spec=spec),
+                timeout=limits.timeout_s + self._deadline_grace_s,
+            )
+        except grpc.aio.AioRpcError as error:
+            return fail(self._explain(grpc, error, limits))
+        finally:
+            await channel.close()
+
+        return self._to_result(reply.result, started)
+
+    # --- translation -------------------------------------------------------
+
+    def _build_spec(
+        self,
+        rt: Any,
+        input: dict[str, Any],
+        workspace_id: str,
+        idempotency_key: str | None,
+        limits: ToolLimits,
+    ) -> Any:
+        """Tamtree's tool vocabulary → the runtime's execution vocabulary.
+
+        The runtime knows nothing of `ToolSpec.kind`, MCP or native runtimes; it
+        executes code. Translating here rather than widening the contract is
+        what lets the product reshape its own vocabulary without a wire change.
+        """
+        payload = {k: v for k, v in input.items() if k not in _TARGET_KEYS}
+        spec = rt.ExecutionSpec(
+            workspace_id=workspace_id,
+            idempotency_key=idempotency_key or "",
+            limits=rt.Limits(
+                timeout_s=limits.timeout_s,
+                memory_mb=limits.memory_mb,
+                allow_network=limits.allow_network,
+                network=_NETWORK_LEVELS[limits.network](rt),
+                egress_allowlist=list(limits.egress_allowlist),
+            ),
+        )
+        app_id = input.get("app_id")
+        if app_id:
+            spec.app.CopyFrom(
+                rt.AppRef(
+                    app_id=str(app_id),
+                    version=str(input.get("app_version") or ""),
+                    entrypoint=str(input.get("entrypoint") or ""),
+                )
+            )
+        else:
+            spec.inline.CopyFrom(
+                rt.InlineCode(
+                    language=_LANGUAGES[str(input.get("language") or "python")](rt),
+                    source=str(input.get("code") or ""),
+                    package_set_hash=str(input.get("package_set_hash") or ""),
+                )
+            )
+        spec.input.update(payload)
+        # The §6.11/§19.4 payload rule, applied to the wire. Over the cap the
+        # step fails here rather than at the agent: a 10 MB refusal is cheaper
+        # to explain than a truncated result is to debug, and truncation is what
+        # SEC-D1 already refuses to do on stdin/stdout.
+        if spec.ByteSize() > MAX_PAYLOAD_BYTES:
+            raise _PayloadTooLarge(
+                "this step's input is larger than the 10 MB the runtime accepts inline"
+            )
+        return spec
+
+    def _to_result(self, result: Any, started: float) -> ToolResult:
+        duration = result.duration_ms or int((time.monotonic() - started) * 1000)
+        if result.ok:
+            return ToolResult(
+                ok=True,
+                output=dict(result.output),
+                error=None,
+                duration_ms=duration,
+                deduplicated=result.deduplicated,
+                # Binary outputs travel with the agent (batch 2) — the contract
+                # carries the refs, and nothing yet produces them.
+                binary={},
+            )
+        message = result.error.message if result.HasField("error") else "the step failed"
+        return ToolResult(ok=False, output=None, error=message, duration_ms=duration)
+
+    # --- transport ---------------------------------------------------------
+
+    def _open(self, grpc: Any, endpoint: RuntimeEndpoint) -> Any:
+        if self._channel_factory is not None:
+            return self._channel_factory(endpoint)
+        if endpoint.credentials is not None:
+            return grpc.aio.secure_channel(endpoint.target, endpoint.credentials)
+        # Only reachable where the caller resolved an endpoint with no
+        # credentials — a self-host Compose profile or a test. In-cluster the
+        # control plane always supplies mTLS material.
+        return grpc.aio.insecure_channel(endpoint.target)
+
+    async def _verify_contract(
+        self, rt: Any, channel: Any, endpoint: RuntimeEndpoint
+    ) -> str | None:
+        """The §17.6 version handshake. Once per endpoint per client: a pod's
+        contract major cannot change without the pod being replaced, and the
+        reconciler replaces it by rolling a new digest."""
+        known = self._verified.get(endpoint.target)
+        if known == self._contract_major:
+            return None
+        health = await channel.unary_unary(
+            "/tamtree.runtime.v1.RuntimeService/Health",
+            request_serializer=rt.HealthRequest.SerializeToString,
+            response_deserializer=rt.HealthResponse.FromString,
+        )(rt.HealthRequest(), timeout=self._handshake_timeout_s)
+        if health.status != rt.ServingStatus.SERVING_STATUS_SERVING:
+            return "the App Runtime for this workspace is not ready yet"
+        if health.contract_version != self._contract_major:
+            return (
+                f"this worker speaks App Runtime contract v{self._contract_major} and the "
+                f"runtime answers v{health.contract_version} — refusing to dispatch until "
+                "they match"
+            )
+        self._verified[endpoint.target] = health.contract_version
+        return None
+
+    def _explain(self, grpc: Any, error: Any, limits: ToolLimits) -> str:
+        code = error.code()
+        if code == grpc.StatusCode.DEADLINE_EXCEEDED:
+            return f"this step ran longer than its {limits.timeout_s}s timeout and was stopped"
+        if code == grpc.StatusCode.UNAVAILABLE:
+            return "the App Runtime for this workspace could not be reached"
+        if code == grpc.StatusCode.RESOURCE_EXHAUSTED:
+            return "the App Runtime refused this step: it is over its configured limits"
+        if code == grpc.StatusCode.UNIMPLEMENTED:
+            return "the App Runtime does not support this call yet"
+        return f"the App Runtime failed this step ({code.name.lower()})"
+
+
+class _PayloadTooLarge(Exception):
+    pass
+
+
+#: Input keys consumed by the *target* rather than forwarded as payload — the
+#: split mirrors the subprocess driver's own, where `code` is the program and
+#: `items`/`inputs`/`variables` are what it is run against.
+_TARGET_KEYS = frozenset(
+    {"code", "language", "package_set_hash", "app_id", "app_version", "entrypoint"}
+)
+
+_LANGUAGES: dict[str, Callable[[Any], Any]] = {
+    "python": lambda rt: rt.Language.LANGUAGE_PYTHON,
+    "javascript": lambda rt: rt.Language.LANGUAGE_NODE,
+}
+
+_NETWORK_LEVELS: dict[str, Callable[[Any], Any]] = {
+    "off": lambda rt: rt.NetworkLevel.NETWORK_LEVEL_OFF,
+    "allowlist": lambda rt: rt.NetworkLevel.NETWORK_LEVEL_ALLOWLIST,
+    "full": lambda rt: rt.NetworkLevel.NETWORK_LEVEL_FULL,
+}

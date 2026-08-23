@@ -2,6 +2,7 @@ from enum import Enum
 
 
 class ToolSpecKind(str, Enum):
+    APP = "app"
     CODE = "code"
     COMMUNITY = "community"
     CURATED = "curated"

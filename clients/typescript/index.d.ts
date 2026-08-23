@@ -6149,7 +6149,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "native" | "mcp_external" | "community" | "code" | "curated";
+            kind: "native" | "mcp_external" | "community" | "code" | "curated" | "app";
             /** Mcp Server Id */
             mcp_server_id?: string | null;
             /**

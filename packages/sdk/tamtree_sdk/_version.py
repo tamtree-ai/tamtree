@@ -354,4 +354,16 @@ from typing import Final
 # the SEC-D1 machinery itself, and a second importable name for the security
 # boundary is the one thing this move exists to prevent. An out-of-tree importer
 # (there is no known one) updates the import path. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.32.0"
+# 1.33.0 (external-runtime batch 1, D16): additive — `ToolSpec.kind` gains
+# `"app"`, a published versioned App executed in the workspace's own runtime pod
+# through `GrpcWorkspaceRuntime`, and `tamtree_sdk.workspace_runtime` is the new
+# module holding that driver. The kind is the same widening as 1.4.0's
+# `"curated"` and backward-compatible for the same reason: existing plugins
+# never emit it.
+# The driver's dependencies (`grpcio`, `tamtree-runtime-proto`) are an optional
+# extra imported lazily, so a zero-extension kernel boots with neither installed
+# — importing `tamtree_sdk` does not import grpc, and selecting this driver
+# without the extra fails with a message that names it. The App *node* is batch
+# 6; the kind lands here early because a driver branch no ToolSpec can reach is
+# dead code, and dead code is not testable. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.33.0"

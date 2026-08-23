@@ -149,6 +149,17 @@ exclude = [
 module = ["testcontainers.*"]
 ignore_missing_imports = true
 
+# The App Runtime client's optional extra (D16, `tamtree_sdk.workspace_runtime`).
+# Both are absent from a default install — `tamtree-runtime-proto` is published
+# from the separate `tamtree-runtime` repo and its publish machinery lands in
+# batch 4 — so mypy must not read their absence as an error. The driver imports
+# both lazily and its tests skip without them; when the package is published
+# this becomes an ordinary optional dependency and the grpc entry stays, since
+# grpcio ships no stubs either.
+[[tool.mypy.overrides]]
+module = ["grpc.*", "tamtree_runtime_proto.*", "tamtree.runtime.*"]
+ignore_missing_imports = true
+
 # pyflakes ships no stubs. It is the Composer's static gate on generated
 # code-node bodies (`tamtree_ai.composer`); the surface used is two names.
 [[tool.mypy.overrides]]

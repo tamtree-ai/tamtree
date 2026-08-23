@@ -14039,7 +14039,8 @@
               "mcp_external",
               "community",
               "code",
-              "curated"
+              "curated",
+              "app"
             ],
             "title": "Kind",
             "type": "string"

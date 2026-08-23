@@ -1,0 +1,324 @@
+"""`GrpcWorkspaceRuntime` through the §17.6 contract, against a real agent.
+
+The agent is a fake — it echoes rather than executing anything — but the
+transport is not: these tests start an actual gRPC server on a loopback port
+and dial it through the driver, because the half of this driver worth testing
+is the wire (deadlines, status codes, the version handshake), and an in-process
+stub double would test none of it.
+
+Skipped where the optional extra is absent. `tamtree-runtime-proto` is
+published from the separate `tamtree-runtime` repo (D16) and until its publish
+machinery lands (batch 4) it is installed from a locally built wheel, so CI
+skips this file and a developer with the wheel does not.
+"""
+
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+from tamtree_sdk import ToolLimits, ToolSpec
+from tamtree_sdk.testing import ToolRuntimeContract
+from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime, RuntimeEndpoint
+
+grpc = pytest.importorskip("grpc", reason="needs tamtree-sdk[runtime-client]")
+rt = pytest.importorskip("tamtree_runtime_proto", reason="needs tamtree-sdk[runtime-client]")
+
+
+class FakeAgent:
+    """Echoes the execution back as its output, and records what it was sent —
+    so a test can assert what crossed the wire, not merely what came back.
+
+    Deliberately not a subclass of the generated servicer: `add_..._to_server`
+    reads handlers off the object, so duck typing is enough, and inheriting from
+    a stub module with no type information would make every attribute on this
+    class unchecked.
+    """
+
+    def __init__(self, *, contract_version: int = 1, serving: bool = True) -> None:
+        self.seen: list[Any] = []
+        self.address = ""
+        self._contract_version = contract_version
+        self._serving = serving
+        self.stall_s = 0.0
+
+    async def Execute(self, request: Any, context: Any) -> Any:
+        self.seen.append(request.spec)
+        if self.stall_s:
+            import asyncio
+
+            await asyncio.sleep(self.stall_s)
+        result = rt.ExecutionResult(ok=True, duration_ms=7)
+        result.output.update(dict(request.spec.input))
+        return rt.ExecuteResponse(result=result)
+
+    async def Submit(self, request: Any, context: Any) -> Any:
+        return await self._not_yet(context)
+
+    async def Watch(self, request: Any, context: Any) -> Any:
+        return await self._not_yet(context)
+
+    async def Cancel(self, request: Any, context: Any) -> Any:
+        return await self._not_yet(context)
+
+    async def _not_yet(self, context: Any) -> Any:
+        """The async trio is declared in v1 and implemented in batch 7. All five
+        handlers must exist regardless: the generated registration reads every
+        method off the servicer, so a partial fake fails at registration rather
+        than at the call — which is how this one first failed."""
+        await context.abort(grpc.StatusCode.UNIMPLEMENTED, "async execution lands in batch 7")
+
+    async def Health(self, request: Any, context: Any) -> Any:
+        return rt.HealthResponse(
+            status=(
+                rt.ServingStatus.SERVING_STATUS_SERVING
+                if self._serving
+                else rt.ServingStatus.SERVING_STATUS_STARTING
+            ),
+            contract_version=self._contract_version,
+            agent_version="fake",
+        )
+
+
+class StaticResolver:
+    def __init__(self, endpoint: RuntimeEndpoint | None) -> None:
+        self._endpoint = endpoint
+
+    async def resolve(self, workspace_id: str) -> RuntimeEndpoint | None:
+        return self._endpoint
+
+
+async def _serve(agent: FakeAgent) -> tuple[Any, str]:
+    server = grpc.aio.server()
+    port = server.add_insecure_port("127.0.0.1:0")
+    rt.add_RuntimeServiceServicer_to_server(agent, server)
+    await server.start()
+    return server, f"127.0.0.1:{port}"
+
+
+@pytest.fixture
+async def agent() -> AsyncIterator[FakeAgent]:
+    fake = FakeAgent()
+    server, address = await _serve(fake)
+    fake.address = address
+    try:
+        yield fake
+    finally:
+        await server.stop(None)
+
+
+def _runtime(address: str, **kwargs: Any) -> GrpcWorkspaceRuntime:
+    return GrpcWorkspaceRuntime(StaticResolver(RuntimeEndpoint(target=address)), **kwargs)
+
+
+def _code_tool(*, side_effecting: bool = False) -> ToolSpec:
+    return ToolSpec(id="tool_code", kind="code", side_effecting=side_effecting, entrypoint="code")
+
+
+class TestGrpcWorkspaceRuntimeContract(ToolRuntimeContract):
+    """The §17.6 conformance suite, driver-agnostic by construction — the same
+    class `SubprocessToolRuntime` passes in `packages/nodes/tests/test_code.py`.
+    Parity is asserted by both passing it, not by a document claiming they do."""
+
+    address: str
+
+    @pytest.fixture(autouse=True)
+    async def _agent(self) -> AsyncIterator[None]:
+        fake = FakeAgent()
+        server, self.address = await _serve(fake)
+        try:
+            yield
+        finally:
+            await server.stop(None)
+
+    def make_runtime(self) -> GrpcWorkspaceRuntime:
+        return _runtime(self.address)
+
+    def make_tool(self, *, side_effecting: bool = False) -> ToolSpec:
+        # The base's default tool is `kind="native"`, which this driver refuses
+        # by design. Overriding it is what makes the suite meaningful here
+        # rather than passing on refusals.
+        return _code_tool(side_effecting=side_effecting)
+
+
+# --- what actually crosses the wire ----------------------------------------
+
+
+async def test_code_and_payload_are_separated(agent: FakeAgent) -> None:
+    """The program goes into `InlineCode`; what it runs against goes into
+    `input`. Same split the subprocess driver makes when it builds its stdin
+    payload — a driver that blurred it would hand the agent a program to
+    interpret as data."""
+    runtime = _runtime(agent.address)
+    result = await runtime.execute(
+        _code_tool(),
+        {
+            "code": "items = items",
+            "language": "python",
+            "package_set_hash": "sha256:abc",
+            "items": [{"json": {"n": 1}}],
+            "variables": {"greeting": "hi"},
+        },
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is True
+    spec = agent.seen[0]
+    assert spec.workspace_id == "ws_a"
+    assert spec.inline.source == "items = items"
+    assert spec.inline.language == rt.Language.LANGUAGE_PYTHON
+    assert spec.inline.package_set_hash == "sha256:abc"
+    assert set(spec.input.keys()) == {"items", "variables"}
+    assert "code" not in spec.input
+
+
+async def test_network_level_survives_the_wire(agent: FakeAgent) -> None:
+    """`allow_network` alone cannot say whether the allowlist binds. Both fields
+    are sent, and the level is the one that means something."""
+    runtime = _runtime(agent.address)
+    await runtime.execute(
+        _code_tool(),
+        {"code": "pass"},
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(network="allowlist", egress_allowlist=["api.slack.com"]),
+    )
+    spec = agent.seen[0]
+    assert spec.limits.network == rt.NetworkLevel.NETWORK_LEVEL_ALLOWLIST
+    assert spec.limits.allow_network is True
+    assert list(spec.limits.egress_allowlist) == ["api.slack.com"]
+
+
+async def test_an_app_reference_dispatches_as_an_app(agent: FakeAgent) -> None:
+    runtime = _runtime(agent.address)
+    await runtime.execute(
+        ToolSpec(id="tool_app", kind="app", entrypoint="app"),
+        {"app_id": "app_1", "app_version": "3", "entrypoint": "main:handler", "items": []},
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    spec = agent.seen[0]
+    assert spec.WhichOneof("target") == "app"
+    assert (spec.app.app_id, spec.app.version, spec.app.entrypoint) == (
+        "app_1",
+        "3",
+        "main:handler",
+    )
+
+
+# --- the refusals (the reason this driver exists) ---------------------------
+
+
+async def test_an_unprovisioned_workspace_is_refused_not_downgraded() -> None:
+    """SEC-D3 lifts because a runtime exists. Its absence is therefore a
+    refusal — never a quiet fall back to the subprocess driver, which is the
+    exact outcome the control forbids."""
+    runtime = GrpcWorkspaceRuntime(StaticResolver(None))
+    result = await runtime.execute(
+        _code_tool(),
+        {"code": "pass"},
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is False
+    assert result.error is not None
+    assert "no App Runtime is provisioned" in result.error
+
+
+async def test_an_unknown_contract_major_is_refused_before_dispatch() -> None:
+    """§17.6: the client refuses to dispatch to an agent whose major it does not
+    know. The assertion that matters is the second one — the agent was never
+    asked to run anything."""
+    fake = FakeAgent(contract_version=2)
+    server, address = await _serve(fake)
+    try:
+        result = await _runtime(address).execute(
+            _code_tool(),
+            {"code": "pass"},
+            workspace_id="ws_a",
+            idempotency_key=None,
+            limits=ToolLimits(),
+        )
+    finally:
+        await server.stop(None)
+    assert result.ok is False
+    assert result.error is not None and "refusing to dispatch" in result.error
+    assert fake.seen == []
+
+
+async def test_a_starting_runtime_is_not_dispatched_to() -> None:
+    fake = FakeAgent(serving=False)
+    server, address = await _serve(fake)
+    try:
+        result = await _runtime(address).execute(
+            _code_tool(),
+            {"code": "pass"},
+            workspace_id="ws_a",
+            idempotency_key=None,
+            limits=ToolLimits(),
+        )
+    finally:
+        await server.stop(None)
+    assert result.ok is False
+    assert result.error is not None and "not ready yet" in result.error
+    assert fake.seen == []
+
+
+async def test_a_deadline_is_reported_as_the_step_s_own_timeout(agent: FakeAgent) -> None:
+    agent.stall_s = 1.0
+    runtime = _runtime(agent.address, deadline_grace_s=0.05)
+    result = await runtime.execute(
+        _code_tool(),
+        {"code": "pass"},
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(timeout_s=0),
+    )
+    assert result.ok is False
+    assert result.error is not None and "timeout" in result.error
+
+
+async def test_an_unreachable_runtime_says_so() -> None:
+    # Nothing is listening: a closed loopback port, which is what a pod being
+    # rolled looks like from here.
+    result = await _runtime("127.0.0.1:1").execute(
+        _code_tool(),
+        {"code": "pass"},
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is False
+    assert result.error is not None and "could not be reached" in result.error
+
+
+async def test_an_oversized_payload_is_refused_before_dialing(agent: FakeAgent) -> None:
+    """The §6.11 payload rule, applied to the wire — and applied here rather
+    than at the agent, so the refusal costs a serialization instead of a pod."""
+    runtime = _runtime(agent.address)
+    result = await runtime.execute(
+        _code_tool(),
+        {"code": "pass", "items": [{"json": {"blob": "x" * 1024 * 1024}} for _ in range(11)]},
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is False
+    assert result.error is not None and "10 MB" in result.error
+    assert agent.seen == []
+
+
+async def test_a_non_code_tool_is_not_this_driver_s_business(agent: FakeAgent) -> None:
+    runtime = _runtime(agent.address)
+    result = await runtime.execute(
+        ToolSpec(id="t", kind="mcp_external", endpoint="https://example.test"),
+        {},
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is False
+    assert result.error is not None and "mcp_external" in result.error
+    assert agent.seen == []

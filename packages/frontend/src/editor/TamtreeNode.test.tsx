@@ -618,7 +618,7 @@ describe('the trailing +', () => {
    same zoom threshold as every other label-stack element, and is
    selection-driven first — a mouse hover is only ever an accelerator. */
 describe('last-run telemetry (W1)', () => {
-  const lastRun = { label: 'ran 2m ago · 180ms · $0.002', tone: 'normal' as const };
+  const lastRun = { label: 'ran 2m ago · 180 ms · $0.002', tone: 'normal' as const };
 
   it('shows at full opacity once selected', () => {
     renderNode({ lastRun }, true);
@@ -654,13 +654,13 @@ describe('last-run telemetry (W1)', () => {
   });
 
   it('reads a failed last step in danger tone', () => {
-    renderNode({ lastRun: { label: 'failed 2m ago · 180ms', tone: 'danger' } }, true);
-    const pill = screen.getByText('failed 2m ago · 180ms');
+    renderNode({ lastRun: { label: 'failed 2m ago · 180 ms', tone: 'danger' } }, true);
+    const pill = screen.getByText('failed 2m ago · 180 ms');
     expect(pill.className).toContain('text-danger-ink');
   });
 });
 
-/* W2: the ticking elapsed pill — "1.2s", live, while the step actually runs.
+/* W2: the ticking elapsed pill — "1.2 s", live, while the step actually runs.
    Unlike the W1 history pill this one is not selection-gated: a run in
    progress is the moment the canvas is meant to be watched. */
 describe('ticking elapsed (W2)', () => {
@@ -670,15 +670,15 @@ describe('ticking elapsed (W2)', () => {
   it('ticks once a second while the step is running', () => {
     const t0 = Date.now();
     renderNode({ runStatus: 'running', startedAt: t0 });
-    expect(screen.getByText('0ms')).toBeInTheDocument();
+    expect(screen.getByText('0 ms')).toBeInTheDocument();
 
     // The interval fires *at* each 1s mark, not continuously — one tick
     // inside an 1800ms window lands the clock at the 1000ms mark it fired on.
     act(() => vi.advanceTimersByTime(1_800));
-    expect(screen.getByText('1.0s')).toBeInTheDocument();
+    expect(screen.getByText('1.0 s')).toBeInTheDocument();
 
     act(() => vi.advanceTimersByTime(1_000));
-    expect(screen.getByText('2.0s')).toBeInTheDocument();
+    expect(screen.getByText('2.0 s')).toBeInTheDocument();
   });
 
   it('renders nothing when the step has no startedAt', () => {

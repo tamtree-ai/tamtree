@@ -127,7 +127,7 @@ describe('RunDetail', () => {
 
   it('opens with the sentence, then the items', async () => {
     mount({ node: node({ itemsOut: 2, durationMs: 7 }) });
-    expect(screen.getByText('format produced 2 items in 7ms')).toBeInTheDocument();
+    expect(screen.getByText('format produced 2 items in 7 ms')).toBeInTheDocument();
     // One record per item, fields down the left — not a row of a grid.
     const first = await screen.findByRole('region', { name: 'Item 1' });
     expect(screen.getByRole('region', { name: 'Item 2' })).toBeInTheDocument();
@@ -157,7 +157,7 @@ describe('RunDetail', () => {
         },
       }),
     });
-    expect(screen.getByText('format failed after 3ms')).toBeInTheDocument();
+    expect(screen.getByText('format failed after 3 ms')).toBeInTheDocument();
     const trace = screen.getByText(/cannot read property/);
     expect(trace).toHaveTextContent('at step "format"');
     expect(trace).toHaveTextContent('while handling 2 items');

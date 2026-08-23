@@ -3,17 +3,13 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { Button, Input } from '../components/ui';
 import { statusWord } from '../components/runs/runtree/run-detail';
+import { runStatusTone } from '../components/runs/run-status';
 import { cn } from '../lib/utils';
 import { nodeIdProblem } from './node-rename';
-import { NodeIcon } from './node-icons';
 import { formatElapsed } from './run-progress';
 import type { NodeRunState } from './run';
-import {
-  PANEL_TILE_ICON_SIZE,
-  PANEL_TILE_RADIUS,
-  PANEL_TILE_SIZE,
-  type Tile,
-} from './tiles';
+import { StepTile } from './step-tile';
+import { type Tile } from './tiles';
 import type { NodeManifest } from './types';
 
 /**
@@ -47,29 +43,16 @@ export function RunStatusChip({
     status === 'idle' && runFinished === undefined
       ? 'Not run yet'
       : statusWord(status, runFinished ?? true);
-  const ink =
-    status === 'failed'
-      ? 'text-danger-ink'
-      : status === 'running'
-        ? 'text-running-ink'
-        : // `skipped` and `stale` join `idle` in the muted tokens rather than
-          // the green one. The colour ladder stays this file's own — `statusWord`
-          // owns words, not tokens — but leaving them in the `else` branch would
-          // have printed "Skipped" against a success dot, which is the same
-          // untruth the word fix just removed, restated in colour.
-          status === 'idle' || status === 'skipped' || status === 'stale'
-          ? 'text-ink-2'
-          : // `good`, not `positive` — there is no `positive-*` token, so this
-            // chip rendered its succeeded state with no colour at all (C4).
-            'text-good-ink';
-  const dot =
-    status === 'failed'
-      ? 'bg-danger'
-      : status === 'running'
-        ? 'bg-running-ink'
-        : status === 'idle' || status === 'skipped' || status === 'stale'
-          ? 'bg-ink-3'
-          : 'bg-good-ink';
+  /* One table, and it closes a hole this ladder had from the start. There was
+     no `awaiting_human`, `queued` or `cancelled` arm, so all three fell to the
+     `else` and rendered **green**: a parked step said *Waiting for you* in
+     success ink under a success dot. The absences (`idle`, `skipped`, `stale`)
+     recede in the shared table too, which is what the ladder's own comment was
+     reaching for — "leaving them in the else branch would have printed
+     'Skipped' against a success dot, which is the same untruth the word fix
+     just removed, restated in colour." It was right, and incomplete. */
+  const tone = runStatusTone(status);
+  const ink = tone.ink;
   return (
     <span
       className={cn(
@@ -77,7 +60,7 @@ export function RunStatusChip({
         ink,
       )}
     >
-      <span className={cn('size-[7px] shrink-0 rounded-full', dot)} aria-hidden />
+      <span className={cn('size-[7px] shrink-0 rounded-full', tone.fill)} aria-hidden />
       {label}
       {state?.durationMs != null && status !== 'idle' && ` · ${formatElapsed(state.durationMs)}`}
     </span>
@@ -254,20 +237,24 @@ export function StepPanelHeader({
       style={{ background: tile.soft, borderBottomColor: tile.line }}
     >
       <div className="flex items-start gap-3">
-        <span
-          className="flex shrink-0 items-center justify-center border border-solid bg-surface"
-          style={{
-            width: PANEL_TILE_SIZE,
-            height: PANEL_TILE_SIZE,
-            borderRadius: PANEL_TILE_RADIUS,
-            color: tile.ink,
-            borderColor: `color-mix(in srgb, ${tile.ink} 30%, transparent)`,
-            boxShadow: `0 4px 12px color-mix(in srgb, ${tile.ink} 16%, transparent)`,
-          }}
-          aria-hidden
-        >
-          <NodeIcon type={manifest.name} manifest={manifest} size={PANEL_TILE_ICON_SIZE} />
-        </span>
+        {/* The canvas's own square at the inspector's size, rather than a third
+            drawing of it. `ground="surface"` is this call site's one deviation
+            and it is local: the tile sits *on* a washed band of its own category
+            (`background: tile.soft` above), and a wash on a wash has no edge.
+            The lift is the panel header's too — a tile on a band wants to sit
+            above it, and one on a canvas does not. */}
+        <StepTile
+          as="span"
+          size="panel"
+          state="idle"
+          decorative
+          ground="surface"
+          ink={tile.ink}
+          type={manifest.name}
+          manifest={manifest}
+          className="border"
+          style={{ boxShadow: `0 4px 12px color-mix(in srgb, ${tile.ink} 16%, transparent)` }}
+        />
         <div className="min-w-0 flex-1 pt-0.5">
           <StepName
             id={instanceId}

@@ -22,12 +22,46 @@ const TONE_ICON: Record<NoticeTone, LucideIcon> = {
   error: Ban,
 };
 
+/**
+ * **The tinted box, for every callout and every run banner in the product.**
+ *
+ * Six components were drawing this and no two agreed on the edge: `Notice` at
+ * `--warn` 34% / `--danger` 30%, `ApprovalBanner` at `--warn-ink` 30%,
+ * `RunFailureBanner` at 30/28, `FlowIssuesBanner` at 35/35, `GateStatusBanner`
+ * at a flat `--line`, and `StepRunBanner` from a private `FRAME` string. Five
+ * answers to one question, on boxes that sit within inches of each other.
+ *
+ * The numbers here are the **design's**, not an average: `tamtreerundetail.html`
+ * draws `.banner.approval` on `--warn-ink` at 30% and `.banner.error` on
+ * `--danger-ink` at 28%, and session 18 measured both against it in the
+ * browser. `info` and `success` have no banner in that prototype, so they take
+ * the same construction at the same 30%. That also moves `Notice` off `--warn`
+ * onto `--warn-ink`, which is the token the measured banners use.
+ *
+ * Exported as classes rather than as a component because the run banners have
+ * bodies of their own — a heading, a lede, a note field, a fold of technical
+ * detail — and wrapping them in `Notice` would be forcing one composition onto
+ * six. What has to be one thing is the **paint**; padding and radius stay with
+ * the caller, because those are scale decisions and a 270px drawer and a
+ * 1320px page do not share one.
+ */
 const TONE_BOX: Record<NoticeTone, string> = {
-  info: 'bg-running-soft border-[color-mix(in_srgb,var(--running)_22%,transparent)]',
-  success: 'bg-good-soft border-[color-mix(in_srgb,var(--good)_22%,transparent)]',
-  warn: 'bg-warn-soft border-[color-mix(in_srgb,var(--warn)_34%,transparent)]',
-  error: 'bg-danger-soft border-[color-mix(in_srgb,var(--danger)_30%,transparent)]',
+  info: 'bg-running-soft border-running-ink/30',
+  success: 'bg-good-soft border-good-ink/30',
+  warn: 'bg-warn-soft border-warn-ink/30',
+  error: 'bg-danger-soft border-danger-ink/28',
 };
+
+/** The wash and its edge for a tone — see `TONE_BOX`. Add your own border
+ *  width, radius and padding. */
+export function noticeBox(tone: NoticeTone): string {
+  return TONE_BOX[tone];
+}
+
+/** The matching ink, for a heading inside that box. */
+export function noticeInk(tone: NoticeTone): string {
+  return TONE_INK[tone];
+}
 
 const TONE_INK: Record<NoticeTone, string> = {
   info: 'text-running-ink',

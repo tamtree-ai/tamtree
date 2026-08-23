@@ -14,6 +14,17 @@
  *
  * Disabled, never hidden (the detail-page skill's rule): the cluster keeps its
  * width, so the hero does not reflow between one run and the next.
+ *
+ * **W6 gave it a second mount.** The editor's drawer header had typed this walk
+ * a second time, over a different list — the drawer's own paged, *filtered*
+ * `useRunList`, whose page size varies with the drawer's height — and with the
+ * opposite rule at the edge: it **hid** the pair when there was no neighbour
+ * where this one disables it. So the same two buttons meant "there is no newer
+ * run" on one surface and "there is no newer run *on the page the drawer
+ * happens to have loaded, at the height you happen to have dragged it to*" on
+ * the other. One window (`SWITCHER_WINDOW`), one rule, two presentations:
+ * `size` is the honest difference between a page hero and a 38px strip of
+ * chrome, and `onGo` is the other — the editor pins, it does not navigate.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -33,10 +44,27 @@ export interface RunSwitcherProps {
   flowId: string;
   /** The run being read, which is the point the walk starts from. */
   runId: string;
+  /**
+   * `md` is the page hero's control: a bordered tray, 28px tall, 13px labels,
+   * and `hidden sm:flex` — that last one is a *page column* argument (below
+   * 640px this shell leaves ~200px of column, and the title alone wraps to five
+   * lines), so it belongs to this size and not to the component.
+   *
+   * `sm` is the drawer header's: 24px, 11px, no tray. The strip *is* the frame
+   * in there, and a bordered group inside a 38px bar is a box in a box.
+   */
+  size?: 'sm' | 'md';
+  /**
+   * What "go to that run" means here. Default is navigation, which is what a
+   * page does; the editor **pins** instead — it stays on the canvas and repaints
+   * it, so navigating would throw away the workflow the reader is looking at.
+   */
+  onGo?: (runId: string) => void;
 }
 
-export function RunSwitcher({ flowId, runId }: RunSwitcherProps) {
+export function RunSwitcher({ flowId, runId, size = 'md', onGo }: RunSwitcherProps) {
   const navigate = useNavigate();
+  const go = onGo ?? ((id: string) => void navigate(`/runs/${id}`));
   const runs = useQuery({
     queryKey: ['runs', 'switcher', flowId],
     queryFn: () => listRuns({ flowId, limit: SWITCHER_WINDOW }),
@@ -66,7 +94,12 @@ export function RunSwitcher({ flowId, runId }: RunSwitcherProps) {
          there costs the reader the buttons that act on the run they are looking
          at. The way back to the other runs at that width is the `‹` beside the
          title, which is two taps and always present. */
-      className="hidden items-center gap-0.5 rounded-btn border border-line-2 bg-surface p-0.5 sm:flex"
+      className={cn(
+        'items-center gap-0.5',
+        size === 'md'
+          ? 'hidden rounded-btn border border-line-2 bg-surface p-0.5 sm:flex'
+          : 'flex',
+      )}
       role="group"
       aria-label="Other runs of this workflow"
     >
@@ -74,20 +107,24 @@ export function RunSwitcher({ flowId, runId }: RunSwitcherProps) {
         to={newer?.id ?? null}
         label="Newer"
         title={why ?? (newer ? 'The next run after this one' : 'This is the most recent run')}
-        onGo={(id) => void navigate(`/runs/${id}`)}
+        size={size}
+        onGo={go}
       >
-        <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
+        <ChevronLeft className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
         Newer
       </SwitchButton>
-      <span aria-hidden className="h-[18px] w-px bg-line-2" />
+      {/* The divider belongs to the tray; without one the two buttons are
+          already two buttons. */}
+      {size === 'md' && <span aria-hidden className="h-[18px] w-px bg-line-2" />}
       <SwitchButton
         to={older?.id ?? null}
         label="Older"
         title={why ?? (older ? 'The run before this one' : 'This is the earliest run in view')}
-        onGo={(id) => void navigate(`/runs/${id}`)}
+        size={size}
+        onGo={go}
       >
         Older
-        <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+        <ChevronRight className={size === 'md' ? 'h-3.5 w-3.5' : 'h-3 w-3'} aria-hidden />
       </SwitchButton>
     </span>
   );
@@ -97,12 +134,14 @@ function SwitchButton({
   to,
   label,
   title,
+  size,
   onGo,
   children,
 }: {
   to: string | null;
   label: string;
   title: string;
+  size: 'sm' | 'md';
   onGo: (id: string) => void;
   children: React.ReactNode;
 }) {
@@ -114,7 +153,8 @@ function SwitchButton({
       aria-label={`${label} run`}
       onClick={() => to && onGo(to)}
       className={cn(
-        'flex h-7 items-center gap-1 rounded-sm px-2 text-sm font-semibold text-ink-2',
+        'flex items-center gap-1 font-semibold text-ink-2',
+        size === 'md' ? 'h-7 rounded-sm px-2 text-sm' : 'h-6 rounded-btn px-2 text-xs',
         'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus',
         to ? 'hover:bg-surface-2 hover:text-ink' : 'cursor-default text-ink-3 opacity-50',
       )}

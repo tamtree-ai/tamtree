@@ -23,22 +23,23 @@
 
 import type { ReactNode } from 'react';
 
-import { RUN_STATUS_ICON } from '../RunStatusBadge';
+import { RunStatusMark } from '../run-status-mark';
 import { cn } from '../../../lib/utils';
 import { cardStateWord, type RunMapCard } from './run-map';
 
-/** The tint and the glyph per state. **No words here** — `cardStateWord` owns
- *  those, and a second table of them is how a legend comes to read *Didn't run*
- *  under a tile whose own tooltip says *Skipped*. Found in the browser, on the
- *  first run this legend was pointed at. */
-const TONE: Record<RunMapCard['state'], { icon: string; className: string }> = {
-  succeeded: { icon: 'succeeded', className: 'bg-good-soft text-good-ink' },
-  failed: { icon: 'failed', className: 'bg-danger-soft text-danger-ink' },
-  running: { icon: 'running', className: 'bg-running-soft text-running-ink' },
-  waiting: { icon: 'awaiting_human', className: 'bg-warn-soft text-warn-ink' },
-  skipped: { icon: 'skipped', className: 'bg-neutral-soft text-ink-3' },
-  queued: { icon: 'queued', className: 'bg-neutral-soft text-ink-3' },
-  idle: { icon: 'idle', className: 'bg-neutral-soft text-ink-3' },
+/** A card's state under the name the status vocabulary knows it by. **No words
+ *  and no colours here** — `cardStateWord` owns the words, `run-status.ts` owns
+ *  the paint. A second table of either is how a legend comes to read *Didn't
+ *  run* under a tile whose own tooltip says *Skipped*. Found in the browser, on
+ *  the first run this legend was pointed at. */
+const AS_STATUS: Record<RunMapCard['state'], string> = {
+  succeeded: 'succeeded',
+  failed: 'failed',
+  running: 'running',
+  waiting: 'awaiting_human',
+  skipped: 'skipped',
+  queued: 'queued',
+  idle: 'idle',
 };
 
 /**
@@ -70,12 +71,12 @@ export interface RunMapLegendProps {
 }
 
 export function RunMapLegend({ states, runFinished }: RunMapLegendProps) {
-  const seen = new Map<string, { icon: string; className: string }>();
+  const seen = new Map<string, string>();
   for (const state of states) {
     // Keyed on the **word**, so `idle` and `skipped` on a finished run — which
     // resolve to the same sentence — never both appear.
     const word = cardStateWord(state, runFinished);
-    if (!seen.has(word)) seen.set(word, TONE[state]);
+    if (!seen.has(word)) seen.set(word, AS_STATUS[state]);
   }
   if (seen.size === 0) return null;
 
@@ -84,17 +85,16 @@ export function RunMapLegend({ states, runFinished }: RunMapLegendProps) {
      rather than pushing it to the panel's right edge. */
   return (
     <>
-      {[...seen.entries()].map(([word, tone]) => {
-        const Icon = RUN_STATUS_ICON[tone.icon];
-        return (
-          <span key={word} className="flex items-center gap-1.5">
-            <span className={cn('grid size-4 place-items-center rounded-full', tone.className)}>
-              <Icon size={10} strokeWidth={2.5} aria-hidden />
-            </span>
-            {word}
-          </span>
-        );
-      })}
+      {[...seen.entries()].map(([word, status]) => (
+        <span key={word} className="flex items-center gap-1.5">
+          {/* `glyph="text"` — the **tile's** register, not the tree's. This is a
+              key to the marks in the picture directly above it, and those are
+              `badgeFor`'s `✓`/`!`/`⏸`. Drawing a lucide `Check` here made the
+              legend disagree with the thing it was explaining. */}
+          <RunStatusMark status={status} size={16} glyph="text" />
+          {word}
+        </span>
+      ))}
       <span className="ml-auto">
         The number on an arrow is how many items moved to the next step.
       </span>

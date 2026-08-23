@@ -28,6 +28,7 @@ function controller(overrides: Partial<RunTreeController> = {}): RunTreeControll
     steps: [],
     rows: visibleRows(ROOT, { overrides: {} }),
     canvasFacts: new Map(),
+    nodeStates: new Map(),
     graph: { nodes: new Map(), edges: new Map() } as unknown as RunTreeController['graph'],
     loading: false,
     failed: false,

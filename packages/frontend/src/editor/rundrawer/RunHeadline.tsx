@@ -9,12 +9,26 @@
  * majority of runs — which is why the drawer is worth having collapsed. Status
  * is a **word and** a colour, never colour alone: a green dot is not a status
  * anyone can name, and 1.4.1 is not the only reason.
+ *
+ * **The row itself is `MetaBar`** (W6). This file had its own `<Dot/>` and its
+ * own flex row — a second implementation of the app's dotted fact row, at a
+ * different size and a different separator colour, on a page that draws the
+ * primitive twenty pixels away. What was actually different was the *scale*, so
+ * that is what `MetaBar` grew: `size="sm"`. What is still assembled here is the
+ * run's facts and their order, which is this component's whole job.
  */
 
+import { MetaBar } from '../../components/ui';
 import { formatRelativeTime } from '../last-run';
 import { formatUsd } from '../../lib/format';
 import { TrustStatusBadge } from '../../trust/TrustStatusBadge';
-import { itemCount, runDurationLabel, statusWord, type RunOverallStatus } from '../../components/runs/runtree/run-detail';
+import {
+  itemCount,
+  runDurationLabel,
+  statusWord,
+  type RunOverallStatus,
+} from '../../components/runs/runtree/run-detail';
+import { runStatusTone } from '../../components/runs/run-status';
 import { cn } from '../../lib/utils';
 
 export interface RunHeadlineProps {
@@ -71,13 +85,6 @@ export interface RunHeadlineProps {
   now?: number;
 }
 
-const STATUS_TONE: Record<string, string> = {
-  succeeded: 'text-good-ink',
-  failed: 'text-danger-ink',
-  running: 'text-running-ink',
-  cancelled: 'text-ink-2',
-};
-
 export function RunHeadline({
   label,
   startedIso,
@@ -91,36 +98,55 @@ export function RunHeadline({
   now = Date.now(),
 }: RunHeadlineProps) {
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
-      <b className="font-semibold text-ink">{label}</b>
-      {startedIso && (
-        <>
-          <Dot />
-          <span className="truncate">{formatRelativeTime(startedIso, now)}</span>
-        </>
-      )}
-      <Dot />
-      <span className={cn('font-semibold', STATUS_TONE[status] ?? 'text-ink-2')}>
-        {statusWord(status, runFinished)}
-      </span>
-      {durationMs !== undefined && (
-        <>
-          <Dot />
-          <span className="tabular-nums">{runDurationLabel(durationMs)}</span>
-        </>
-      )}
-      {itemsOut !== undefined && (
-        <>
-          <Dot />
-          <span className="truncate tabular-nums">{itemCount(itemsOut)} out</span>
-        </>
-      )}
-      {costUsd !== undefined && costUsd > 0 && (
-        <>
-          <Dot />
-          <span className="tabular-nums">{formatUsd(costUsd)}</span>
-        </>
-      )}
+    <span className="flex min-w-0 items-center gap-1.5">
+      <MetaBar
+        size="sm"
+        /* The drawer's header is a fixed 38px bar carrying this row, a
+           version chip and three controls. A fact row that wraps in there
+           pushes the controls out of the bar, so this one clips instead. */
+        nowrap
+        items={[
+          <b key="id" className="shrink-0 font-semibold text-ink">
+            {label}
+          </b>,
+          startedIso && (
+            <span key="when" className="truncate">
+              {formatRelativeTime(startedIso, now)}
+            </span>
+          ),
+          /* The shared ink, and it fixes a hole: this file's own table had
+             four entries, so `awaiting_human` fell through to `text-ink-2` —
+             the one state a reader has to act on rendered as neutral grey, in
+             the header of the drawer that is supposed to be telling them to
+             act. */
+          <span
+            key="status"
+            className={cn('shrink-0 font-semibold', runStatusTone(status).ink)}
+          >
+            {statusWord(status, runFinished)}
+          </span>,
+          durationMs !== undefined && (
+            <span key="took" className="shrink-0 tabular-nums">
+              {runDurationLabel(durationMs)}
+            </span>
+          ),
+          itemsOut !== undefined && (
+            <span key="items" className="truncate tabular-nums">
+              {itemCount(itemsOut)} out
+            </span>
+          ),
+          costUsd !== undefined && costUsd > 0 && (
+            <span key="cost" className="shrink-0 tabular-nums">
+              {formatUsd(costUsd)}
+            </span>
+          ),
+        ]}
+      />
+      {/* **Outside the dot chain, deliberately.** The rest of the line is
+          dotted facts about the run; a badge and a chip carry their own frame,
+          and a `·` in front of one reads as a fact that has been given a box
+          for no reason. That was true of the hand-rolled row too — this keeps
+          it rather than letting the primitive impose a separator. */}
       {trustStatus && <TrustStatusBadge dense status={trustStatus} />}
       {/* A7. A chip rather than another dotted segment: the rest of this line
           describes the run, and this one sentence is about the *disagreement*
@@ -132,14 +158,6 @@ export function RunHeadline({
           ran on v{ranOnVersion} · canvas shows the draft
         </span>
       )}
-    </span>
-  );
-}
-
-function Dot() {
-  return (
-    <span aria-hidden className="text-line-2">
-      ·
     </span>
   );
 }

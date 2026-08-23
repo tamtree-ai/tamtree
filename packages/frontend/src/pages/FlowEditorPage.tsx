@@ -28,9 +28,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
+import { StopRunDialog } from '../components/runs/StopRunDialog';
 import {
   Button,
-  ConfirmDialog,
   Menu,
   MenuContent,
   MenuItem,
@@ -1265,13 +1265,9 @@ export function FlowEditorPage() {
           editor's Stop now reaches runs this session did not start, and
           cancelling someone else's run on a single unguarded click is not the
           same act as cancelling the test run you fired ten seconds ago. */}
-      <ConfirmDialog
+      <StopRunDialog
         isOpen={confirmingStop}
-        title="Stop this run?"
-        description="Temporal cancels it where it stands. Steps that already finished keep their output; nothing after this point runs."
-        confirmLabel="Stop"
-        danger
-        isConfirming={cancelTestRun.isPending}
+        isStopping={cancelTestRun.isPending}
         onClose={() => setConfirmingStop(false)}
         onConfirm={() => {
           setConfirmingStop(false);

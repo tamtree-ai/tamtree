@@ -11,19 +11,21 @@
 
 import { useState } from 'react';
 
-import { cn } from '../../lib/utils';
+import { SegmentedTabs } from '../../components/ui';
 import type { Connection, PinnedItem } from '../types';
 import type { RunEventOut } from '../../lib/flows';
+import { RunBannerStrip } from '../../components/runs/runtree/RunBannerStrip';
 import { RunDetail } from '../../components/runs/runtree/RunDetail';
 import { RunTimeline } from '../../components/runs/RunTimeline';
 import { RunTree } from '../../components/runs/runtree/RunTree';
+import type { ManifestLookup } from '../../components/runs/runtree/RunNodeTile';
+import { RunTreeState, runTreeState } from '../../components/runs/runtree/RunTreeStates';
 import { parsePath, type RunNode } from '../../components/runs/runtree/run-tree';
+import {
+  SPLIT_TREE_DOCKED_PX,
+  SPLIT_TREE_EXPANDED_W,
+} from '../../components/runs/runtree/workspace-layout';
 import type { RunTreeController } from './useRunTree';
-
-/** The tree's docked width. Wide enough for a four-deep row with its label and
- *  duration intact, narrow enough that the answer beside it is the larger
- *  thing — the tree is how you choose, not what you read. */
-const TREE_W = 366;
 
 export interface RunBodyProps {
   runId: string | null;
@@ -75,6 +77,18 @@ export interface RunBodyProps {
    *  Passed straight through — see `RunDetail.traceEvents`. */
   traceEvents?: readonly RunEventOut[];
   traceLoading?: boolean;
+  /**
+   * How the editor turns a node type into its tile — `FlowCanvas`'s own
+   * manifest map, as a lookup. It is the editor: it holds the same manifests
+   * the canvas paints from, and without this the pane's header tile drew grey
+   * beside a canvas tile in the type's category hue, for the same step.
+   *
+   * Only ever consulted in expanded mode, since that is where the header is
+   * drawn at all (see `root` below); passed unconditionally because a lookup
+   * that is never called costs nothing and gating it here would be a second
+   * place to keep the `expanded` rule.
+   */
+  manifestOf?: ManifestLookup;
   /** P3.4 pinning, passed through to the detail pane. */
   isPinned?: (stepId: string) => boolean;
   onPin?: (stepId: string, items: PinnedItem[]) => void;
@@ -91,13 +105,14 @@ export function RunBody({
   details,
   traceEvents,
   traceLoading,
+  manifestOf,
   onOpenSubflow,
   isPinned,
   onPin,
   onUnpin,
 }: RunBodyProps) {
-  /* The banner sits above whichever of the four bodies below applies, so it is
-     wrapped around them rather than placed inside the split. */
+  /* The banners sit above whichever body applies — the split or one of the
+     three states — so they wrap it rather than sitting inside it. */
   /**
    * §2.8 — **Steps or Timing**, over the left column, in expanded mode only.
    *
@@ -127,24 +142,7 @@ export function RunBody({
   const framed = (body: React.ReactNode) =>
     banners || details ? (
       <div className="flex h-full min-h-0 flex-col">
-        {/* `max-h` + `overflow-auto`: a failure banner carrying an unfolded
-            traceback can outgrow the drawer, and a banner that pushes the tree
-            off the bottom answers "whose fault" by hiding "where".
-
-            50%, from measuring rather than taste. The docked drawer opens at
-            270px (`DRAWER_DEFAULT_PX`), which is 229px of body; a dense failure
-            banner at its fullest — verdict, lead, blast radius, ref and code —
-            measures ~98px, and 8px of strip padding above and below puts it at
-            ~114px. The cap is set just clear of that, so it **binds only once
-            the reader unfolds the traceback** and never clips a banner that is
-            merely doing its job. A first pass at 45% clipped exactly that
-            banner and made it scroll to read, which is worse than either. */}
-        {banners && (
-          <div className="max-h-[50%] shrink-0 space-y-2 overflow-auto border-b border-line p-2">
-            {approval}
-            {failure}
-          </div>
-        )}
+        <RunBannerStrip capped approval={approval} failure={failure} />
         <div className="min-h-0 flex-1">{body}</div>
         {details && (
           /* `max-h` + `overflow-auto` for the same reason the banner strip has
@@ -181,56 +179,31 @@ export function RunBody({
       body
     );
 
-  if (tree.loading && !tree.root) {
-    return framed(<p className="px-3 py-2 text-sm text-ink-3">Loading this run…</p>);
-  }
-  if (tree.failed) {
-    return framed(
-      <p className="px-3 py-2 text-sm text-danger-ink">
-        Couldn’t load this run’s steps. The run itself is unaffected.
-      </p>,
-    );
-  }
-  if (!tree.root || !tree.focused) {
-    return framed(
-      <p className="px-3 py-2 text-sm text-ink-3">
-        No steps have been recorded for this run yet.
-      </p>,
-    );
-  }
+  const { state, ready } = runTreeState(tree);
+  if (state) return framed(<RunTreeState state={state} dense />);
 
   return framed(
     <div className="flex h-full min-h-0">
       <div
-        className={cn('flex min-h-0 shrink-0 flex-col border-r border-line bg-surface')}
-        style={{ width: expanded ? '56%' : TREE_W }}
+        className="flex min-h-0 shrink-0 flex-col border-r border-line bg-surface"
+        style={{ width: expanded ? SPLIT_TREE_EXPANDED_W : SPLIT_TREE_DOCKED_PX }}
       >
         {expanded && (
           /* One 26px strip, and only in the mode that has the room for it. The
              labels are the run's two questions rather than the two components'
              names: `Steps` is what happened, `Timing` is where the time went. */
-          <div
-            className="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1"
-            role="group"
-            aria-label="Left view"
-          >
-            {([false, true] as const).map((candidate) => (
-              <button
-                key={String(candidate)}
-                type="button"
-                aria-pressed={timing === candidate}
-                onClick={() => setTiming(candidate)}
-                className={cn(
-                  'rounded-btn px-2 py-0.5 text-xs font-bold',
-                  timing === candidate
-                    ? 'bg-surface-2 text-ink'
-                    : 'text-ink-3 hover:bg-surface-2 hover:text-ink-2',
-                )}
-              >
-                {candidate ? 'Timing' : 'Steps'}
-              </button>
-            ))}
-            <span className="ml-2 truncate text-xs text-ink-3">
+          <div className="flex shrink-0 items-center gap-2 border-b border-line px-2 py-1">
+            <SegmentedTabs
+              value={timing ? 'timing' : 'steps'}
+              onChange={(next) => setTiming(next === 'timing')}
+              options={[
+                { value: 'steps', label: 'Steps' },
+                { value: 'timing', label: 'Timing' },
+              ]}
+              size="sm"
+              aria-label="Left view"
+            />
+            <span className="truncate text-xs text-ink-3">
               {timing ? 'Each bar is one step, to scale.' : 'What happened, in order.'}
             </span>
           </div>
@@ -245,7 +218,7 @@ export function RunBody({
                  second copy of a calculation is a second thing to get wrong. */
               steps={[...tree.steps]}
               label={timelineLabel}
-              selectedNodeId={tree.focused.path || null}
+              selectedNodeId={ready.focused.path || null}
               onSelect={(nodeId) => {
                 const found = findByPath(tree.root, nodeId);
                 if (found) tree.select(found);
@@ -255,7 +228,7 @@ export function RunBody({
         ) : (
           <RunTree
             rows={tree.rows}
-            focusedId={tree.focused.id}
+            focusedId={ready.focused.id}
             onSelect={tree.select}
             onToggle={tree.toggle}
             onSetExpanded={tree.setExpanded}
@@ -267,20 +240,49 @@ export function RunBody({
             runFinished={tree.context.runFinished}
             waitingStepId={tree.context.waitingStepId}
             runStatus={tree.context.runStatus}
-            wide={expanded}
+            columns={expanded}
+            /* **The reversal, recorded at the call site as W3 asked.**
+               `subtitles`' own doc argues against a second line in the drawer
+               on two grounds — the tree is 366px, and a canvas beside it is
+               already naming every node. Expanded, both are false: the tree is
+               56% of the editor grid and the drawer is covering the canvas it
+               was deferring to. Docked, both still hold, and there the owner's
+               ruling is the shorter row (2026-08-23): ~6 steps in 229px of
+               body rather than 4. */
+            subtitles={expanded}
+            /* The same width argument, and the same two halves of it: expanded,
+               the tree is 56% of the whole workspace and a search box is a strip
+               it can afford; docked at 366px the box would take the room the
+               rows are for, and a run read in a dock is short enough to scan. */
+            searchable={expanded}
+            query={tree.query}
+            onQueryChange={tree.setQuery}
           />
         )}
       </div>
       <div className="min-h-0 min-w-0 flex-1">
         <RunDetail
           runId={runId}
-          node={tree.focused}
+          node={ready.focused}
           context={tree.context}
           view={tree.view}
           onViewChange={tree.setView}
           connections={connections}
           traceEvents={traceEvents}
           traceLoading={traceLoading}
+          manifestOf={manifestOf}
+          /* §4.7's header — the type tile, the name, the id and the walk
+             through this row's siblings — **expanded only**, which is the
+             honest reading of the argument `RunDetail` records for withholding
+             it. That argument is about the *dock*: a 270px row beside a canvas
+             already printing every node's name, where a third of the pane
+             spent repeating it costs the answer the room it was opened for.
+             Expanded, the drawer is the whole workspace and none of that
+             holds — and the sibling walk, which existed on `/runs/:id` and
+             nowhere in the editor, is exactly what a reader going step by step
+             through a large run reaches for. */
+          root={expanded ? ready.root : undefined}
+          onSelect={expanded ? tree.select : undefined}
           onOpenSubflow={onOpenSubflow}
           isPinned={isPinned}
           onPin={onPin}

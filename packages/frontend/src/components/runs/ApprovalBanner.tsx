@@ -22,6 +22,7 @@ import { ApiError } from '../../lib/api';
 import { postRunDecision } from '../../lib/flows';
 import type { PendingApproval } from '../../lib/run-approval';
 import { humaniseNodeId } from './runtree/run-tree';
+import { noticeBox } from '../ui';
 import { cn } from '../../lib/utils';
 
 export function ApprovalBanner({
@@ -60,9 +61,11 @@ export function ApprovalBanner({
 
   return (
     <div
-      /* `.banner.approval` — `--warn-ink` at 30%, `padding:16px 18px`. */
+      /* `.banner.approval` — the shared box (`--warn-ink` at 30%, this
+         banner's measured value and now every callout's), `padding:16px 18px`. */
       className={cn(
-        'rounded border border-warn-ink/30 bg-warn-soft',
+        'rounded border',
+        noticeBox('warn'),
         dense ? 'p-3' : 'px-[18px] py-4',
         className,
       )}

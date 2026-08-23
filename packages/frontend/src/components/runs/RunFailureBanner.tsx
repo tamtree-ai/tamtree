@@ -15,6 +15,7 @@
 import { Link } from 'react-router';
 
 import { Button, LogBlock, buttonClass } from '../ui';
+import { noticeBox } from '../ui';
 import { cn } from '../../lib/utils';
 import type { RunErrorDetails } from '../../lib/flows';
 import { failureCopy, type RunFailure } from '../../lib/run-errors';
@@ -25,12 +26,12 @@ import { humaniseNodeId } from './runtree/run-tree';
    `--warn-ink` at 30%. Both were 35% here. */
 const TONE = {
   warn: {
-    box: 'border-warn-ink/30 bg-warn-soft',
+    box: noticeBox('warn'),
     title: 'text-warn-ink',
     body: 'text-ink-2',
   },
   danger: {
-    box: 'border-danger-ink/28 bg-danger-soft',
+    box: noticeBox('error'),
     title: 'text-danger-ink',
     body: 'text-ink-2',
   },

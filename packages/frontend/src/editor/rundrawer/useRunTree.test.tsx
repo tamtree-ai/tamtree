@@ -359,3 +359,53 @@ describe('useRunTree — the run\u2019s own state, on a surface with no stream',
     expect(result.current.context.runStatus).toBe('succeeded');
   });
 });
+
+/**
+ * The step panel's source, for a run this browser never streamed.
+ *
+ * `mount` passes `live: null` throughout this file, which is exactly the case:
+ * a run reached by `?run=<id>` in a fresh tab. Before `nodeStates` the panel
+ * had only `live?.nodes[…]` to read, so its status chip and run banner were
+ * blank on every such run while the tiles beside them painted correctly off
+ * `canvasFacts`.
+ */
+describe('useRunTree — nodeStates', () => {
+  it('describes a step of this canvas with no stream open', async () => {
+    const { result } = mount([
+      step('fetch', { status: 'succeeded', duration_ms: 180, output_ref: 'ref-1' }),
+    ]);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+
+    const state = result.current.nodeStates.get('fetch');
+    expect(state).toMatchObject({
+      status: 'succeeded',
+      durationMs: 180,
+      outputRef: 'ref-1',
+      error: null,
+    });
+    /* Never invented: it is a clock this browser did not run. See the memo. */
+    expect(state?.startedAt).toBeNull();
+  });
+
+  it('flattens a failed step to the message the pane and the banner print', async () => {
+    const { result } = mount([
+      step('fetch', { status: 'failed', error: { message: 'Connection refused' } }),
+    ]);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+
+    expect(result.current.nodeStates.get('fetch')).toMatchObject({
+      status: 'failed',
+      error: 'Connection refused',
+    });
+  });
+
+  it('leaves out a step that is not on this canvas', async () => {
+    /* Same rule `canvasFacts` follows: a row inside a sub-flow has a path but
+       no `stepId`, and the panel is only ever asked about canvas nodes. */
+    const { result } = mount([step('fetch'), step('enrich.inner')]);
+    await waitFor(() => expect(result.current.root).not.toBeNull());
+
+    expect(result.current.nodeStates.has('fetch')).toBe(true);
+    expect(result.current.nodeStates.has('enrich.inner')).toBe(false);
+  });
+});

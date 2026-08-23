@@ -33,7 +33,8 @@ import {
   RUN_STEP_PATH_SEP,
   type StepOut,
 } from '../../lib/flows';
-import type { RunProgress } from '../run';
+import type { NodeRunState, RunProgress } from '../run';
+import { parseStepFailure } from '../../lib/run-errors';
 import { isRunInFlight } from '../use-editor-run';
 import { runGraph, skippedStepRows, type NodeRunFact, type RunGraph, type RunGraphEdge } from '../run-graph';
 import type {
@@ -188,6 +189,23 @@ export interface RunTreeController {
   /** E1/E2: what this run did to each step of *this* canvas, keyed by canvas
    *  node id — the input `run-graph.ts` turns into tile and edge state. */
   canvasFacts: ReadonlyMap<string, NodeRunFact>;
+  /**
+   * The same run, in the shape the **step panel** reads — keyed by canvas node
+   * id, like `canvasFacts`.
+   *
+   * It exists because the panel had only one source and it was the wrong one.
+   * `FlowCanvas` handed it `live?.nodes[selectedId]`, and `live` is the SSE
+   * stream: it exists only for a run *this browser session started*. The tiles
+   * never had that problem — they paint from `canvasFacts`, off the fetched
+   * rows — so opening `?run=<an older id>` in a fresh tab coloured every tile
+   * correctly and left the panel's status chip and run banner blank.
+   *
+   * Derived from `measured` for the same reason `canvasFacts` is: the
+   * synthesised never-ran rows are the graph's own verdict, not something the
+   * run recorded, and a panel that reported them would be quoting an inference
+   * back as evidence.
+   */
+  nodeStates: ReadonlyMap<string, NodeRunState>;
   /** E1/E2: that input, turned. Every tile's state and every edge's state for
    *  the pinned run — the canvas renders this rather than deriving its own. */
   graph: RunGraph;
@@ -331,6 +349,42 @@ export function useRunTree({
     }
     return out;
   }, [measured, live?.nodes, finished]);
+
+  /**
+   * The panel's half of the same facts — see `nodeStates` on the controller for
+   * why it exists.
+   *
+   * **`startedAt` is always `null`, and that is the honest answer.** It is a
+   * *client* clock (`editor/run.ts`), stamped when this browser watched the
+   * step begin, and it drives one thing: the running banner's ticking "started
+   * 4 s ago". A run we did not stream has no such stamp, and `StepOut` cannot
+   * supply one — the server derives `started_at` from the step's finish minus
+   * its duration, so a step that is *still running* has neither and reports
+   * `null` anyway. The banner already handles the absence by dropping the
+   * elapsed clause rather than inventing a start.
+   *
+   * `error` is flattened to its message through `parseStepFailure`, which is
+   * the same function the detail pane and the failure banner read it with — a
+   * second way of turning an error bag into a sentence is a second sentence.
+   */
+  const nodeStates = useMemo(() => {
+    const out = new Map<string, NodeRunState>();
+    const walk = (node: RunNode): void => {
+      if (node.stepId) {
+        out.set(node.stepId, {
+          status: node.status,
+          outputRef: node.outputRef ?? null,
+          durationMs: node.durationMs ?? null,
+          stepStatus: node.status,
+          error: node.error ? parseStepFailure(node.error).message : null,
+          startedAt: null,
+        });
+      }
+      (node.children ?? []).forEach(walk);
+    };
+    if (measured) walk(measured);
+    return out;
+  }, [measured]);
 
   /* E1/E2: the facts, turned into what the graph draws — every tile's state and
      every edge's state, in one pass (`run-graph.ts` owns the rules). It lives
@@ -630,6 +684,7 @@ export function useRunTree({
     steps: steps.data?.items ?? EMPTY_STEPS,
     rows,
     canvasFacts,
+    nodeStates,
     graph,
     loading: steps.isLoading,
     failed: steps.isError,

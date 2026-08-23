@@ -2390,7 +2390,7 @@ describe('the live run layer', () => {
   });
 });
 
-/* W1 — per-step last-run telemetry: "ran 2m ago · 180ms · $0.002" in the
+/* W1 — per-step last-run telemetry: "ran 2m ago · 180 ms · $0.002" in the
    tile's label stack. Read-only and draft-safe, so what matters here is the
    *wiring*: one fetch for the latest run, one for its steps, none of either
    when the flow has never run, and a refetch when this session's own run
@@ -2518,7 +2518,7 @@ describe('last-run telemetry on the canvas (W1)', () => {
       runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]),
       steps: { 'run-9': { items: [stepOut()] } },
     });
-    expect(await screen.findByText('ran 2m ago · 180ms · $0.002')).toBeInTheDocument();
+    expect(await screen.findByText('ran 2m ago · 180 ms · $0.002')).toBeInTheDocument();
     expect(calls.some((url) => url.includes('/api/runs/run-9/steps'))).toBe(true);
   });
 
@@ -2542,7 +2542,7 @@ describe('last-run telemetry on the canvas (W1)', () => {
      It used to follow the flow's latest run unconditionally, while the tile's
      border followed the drawer's run. During a live run that difference is
      deliberate (W1 is history-only), but once an arbitrary run can be pinned
-     the same tile could carry run A's border over run B's "ran 2m ago · 180ms"
+     the same tile could carry run A's border over run B's "ran 2m ago · 180 ms"
      — two runs on one tile, which is the whole confusion at tile scale. */
   it('reads the pinned run’s steps, not the flow’s latest', async () => {
     const { calls } = renderWithRuns(
@@ -2556,7 +2556,7 @@ describe('last-run telemetry on the canvas (W1)', () => {
       null,
       '/flows/flow-1/edit?run=run-old',
     );
-    expect(await screen.findByText('ran 2m ago · 180ms · $0.002')).toBeInTheDocument();
+    expect(await screen.findByText('ran 2m ago · 180 ms · $0.002')).toBeInTheDocument();
     // And it costs nothing extra: this is the very key the run tree fetched.
     expect(calls.filter((url) => url.includes('/api/runs/run-old/steps')).length).toBe(1);
     expect(calls.some((url) => url.includes('/api/runs/run-9/steps'))).toBe(false);
@@ -2570,7 +2570,7 @@ describe('last-run telemetry on the canvas (W1)', () => {
       runs: runsResponse([{ id: 'run-9', flow_id: 'flow-1', status: 'succeeded' }]),
       steps: { 'run-9': { items: [stepOut()] } },
     });
-    expect(await screen.findByText('ran 2m ago · 180ms · $0.002')).toBeInTheDocument();
+    expect(await screen.findByText('ran 2m ago · 180 ms · $0.002')).toBeInTheDocument();
     expect(calls.some((url) => url.includes('/api/runs/run-9/steps'))).toBe(true);
   });
 

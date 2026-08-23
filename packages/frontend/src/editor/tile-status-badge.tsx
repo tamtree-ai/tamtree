@@ -14,6 +14,7 @@
 import type { ReactNode } from 'react';
 
 import { cn } from '../lib/utils';
+import { RUN_STATUS_GLYPH, RUN_STATUS_WORD } from '../components/runs/run-status';
 import type { TileRunState } from './run-graph';
 
 /**
@@ -146,16 +147,34 @@ export function badgeFor(
     /* No spinner and no pulse — the two things that say "working". A pause
        glyph, because that is what a gate does to a run. */
     case 'waiting':
-      return <StatusBadge {...options} color="var(--warn)" label="Waiting for you" glyph="⏸" />;
+      return (
+        <StatusBadge
+          {...options}
+          color="var(--warn)"
+          label={RUN_STATUS_WORD.awaiting_human}
+          glyph={RUN_STATUS_GLYPH.awaiting_human}
+        />
+      );
     /* Washed, not solid — the expected outcome, marked rather than shouted. */
     case 'succeeded':
       return (
-        <StatusBadge {...options} color="var(--good)" ink="var(--good-ink)" label="Done" glyph="✓" />
+        <StatusBadge
+          {...options}
+          color="var(--good)"
+          ink="var(--good-ink)"
+          label={RUN_STATUS_WORD.succeeded}
+          glyph={RUN_STATUS_GLYPH.succeeded}
+        />
       );
     case 'failed':
-      return <StatusBadge {...options} color="var(--danger)" label="Failed" glyph="!" />;
-    /* An en dash, not a hyphen: at this size a hyphen is three pixels and reads
-       as a speck of dirt on the badge. */
+      return (
+        <StatusBadge
+          {...options}
+          color="var(--danger)"
+          label={RUN_STATUS_WORD.failed}
+          glyph={RUN_STATUS_GLYPH.failed}
+        />
+      );
     case 'skipped':
       return (
         <StatusBadge
@@ -163,7 +182,7 @@ export function badgeFor(
           color="var(--ink-3)"
           ink="var(--ink-3)"
           label="Skipped — the run went another way"
-          glyph="–"
+          glyph={RUN_STATUS_GLYPH.skipped}
         />
       );
     case 'idle':

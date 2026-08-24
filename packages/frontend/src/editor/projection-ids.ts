@@ -17,6 +17,19 @@ export function isSyntheticMemberId(id: string): boolean {
   return id.startsWith('member:') || id.startsWith('delegate:');
 }
 
+/** A real crew member tile — not the dashed ghost, not a delegate edge.
+ *
+ *  Ghost ids are `member:{agent}:ghost` so `isSyntheticMemberId` matches them
+ *  (they must never serialize). Double-click / "open the panel" must not: a
+ *  ghost has no member behind it, and routing it through `openNodePanel` would
+ *  select an id the inspector cannot resolve. */
+export function isCrewMemberNodeId(id: string): boolean {
+  if (!id.startsWith('member:')) return false;
+  const idx = id.lastIndexOf(':');
+  if (idx < 'member:'.length) return false;
+  return /^\d+$/.test(id.slice(idx + 1));
+}
+
 /** Projected sub-workflow child node / edge (`subflow-projection.ts`). */
 export function isSubflowProjectionId(id: string): boolean {
   return id.startsWith('sub:') || id.startsWith('subedge:');

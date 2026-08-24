@@ -43,6 +43,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import (
     TERMINAL_STATUSES,
@@ -220,6 +221,11 @@ class StudioFlowOut(BaseModel):
     # `_SUB_WORKFLOW_IDS`. Ids of deleted flows are not filtered out here; the
     # listing tolerates a dangling id rather than paying for a join.
     sub_workflow_ids: list[str] = []
+    # Origin of an installed template flow (A3). None for hand-built drafts
+    # and for imports that predate `template_installs`. Sibling flows that
+    # share `template_install_id` nest together on `/flows`.
+    template_install_id: str | None = None
+    template_package_name: str | None = None
     folder_id: str | None = None  # flow organization (P9.3)
     description: str | None = None  # EntityCard's description slot (listing conformance)
     tags: list[FlowTagOut] = []
@@ -631,10 +637,19 @@ _FLOW_SELECT = (
     "  ORDER BY lv.version DESC LIMIT 1) AS latest_status,"
     f"{_HAS_SUBWORKFLOW_TRIGGER}"
     f"{_SUB_WORKFLOW_IDS}"
+    " origin.template_install_id, origin.template_package_name,"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
     "   ORDER BY t.name), '[]'::jsonb) FROM flow_tags ft JOIN tags t ON t.id = ft.tag_id"
     "  WHERE ft.flow_id = f.id) AS tags, f.managed_by"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
+    " LEFT JOIN LATERAL ("
+    "  SELECT ti.id AS template_install_id, ti.package_name AS template_package_name"
+    "  FROM template_install_resources tir"
+    "  JOIN template_installs ti ON ti.id = tir.install_id"
+    "  WHERE tir.resource_id = f.id AND tir.kind = 'Flow'"
+    "    AND tir.workspace_id = f.workspace_id"
+    "  ORDER BY tir.created_at DESC LIMIT 1"
+    ") origin ON true"
 )
 
 
@@ -666,6 +681,12 @@ def _flow_out(row: Any) -> StudioFlowOut:
         publish_status=_publish_status(getattr(row, "latest_status", None)),
         has_subworkflow_trigger=bool(row.has_subworkflow_trigger),
         sub_workflow_ids=[str(child) for child in (row.sub_workflow_ids or [])],
+        template_install_id=(
+            str(row.template_install_id)
+            if getattr(row, "template_install_id", None) is not None
+            else None
+        ),
+        template_package_name=getattr(row, "template_package_name", None),
         folder_id=str(row.folder_id) if row.folder_id is not None else None,
         description=row.description,
         tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],
@@ -735,23 +756,30 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
     flow_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _check_skill_attachments(conn, body.definition, deps.registry)
-        await conn.execute(
-            text(
-                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
-                " draft_definition, description)"
-                " VALUES (:id, :ws, :name, :flow_type, :task_queue,"
-                " CAST(:definition AS jsonb), :description)"
-            ),
-            {
-                "id": flow_id,
-                "ws": ctx.workspace_id,
-                "name": body.name,
-                "flow_type": flow_type,
-                "task_queue": task_queue,
-                "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
-                "description": body.description,
-            },
-        )
+        try:
+            await conn.execute(
+                text(
+                    "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                    " draft_definition, description)"
+                    " VALUES (:id, :ws, :name, :flow_type, :task_queue,"
+                    " CAST(:definition AS jsonb), :description)"
+                ),
+                {
+                    "id": flow_id,
+                    "ws": ctx.workspace_id,
+                    "name": body.name,
+                    "flow_type": flow_type,
+                    "task_queue": task_queue,
+                    "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
+                    "description": body.description,
+                },
+            )
+        except IntegrityError as error:
+            raise ApiError(
+                409,
+                "conflict",
+                f"a workflow named {body.name!r} already exists in this workspace",
+            ) from error
         # CN6/T3.1: package sets are ensured after the definition is written, so
         # a save that fails validation never leaves a set behind.
         await sync_code_packages(conn, ctx, body.definition, deps=deps)
@@ -1013,10 +1041,17 @@ async def update_flow(
         if body.definition is not None:
             await _check_skill_attachments(conn, body.definition, deps.registry)
         if body.name is not None:
-            await conn.execute(
-                text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
-                {"name": body.name, "id": flow_id},
-            )
+            try:
+                await conn.execute(
+                    text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
+                    {"name": body.name, "id": flow_id},
+                )
+            except IntegrityError as error:
+                raise ApiError(
+                    409,
+                    "conflict",
+                    f"a workflow named {body.name!r} already exists in this workspace",
+                ) from error
         if body.description is not None:
             await conn.execute(
                 text(
@@ -1061,8 +1096,8 @@ async def delete_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respons
 
 def _duplicate_name(original: str, taken: set[str]) -> str:
     """`"<name> (copy)"`, then `"<name> (copy 2)"`, `"(copy 3)"`… until free.
-    Names aren't unique-constrained, but a predictable free name keeps the
-    flows list readable after repeated duplication."""
+    Names are unique per workspace; a predictable free name keeps duplicate
+    from 409ing and the listing readable after repeated copies."""
     candidate = f"{original} (copy)"
     if candidate not in taken:
         return candidate

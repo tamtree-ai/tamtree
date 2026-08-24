@@ -622,7 +622,11 @@ export const TamtreeNode = memo(function TamtreeNode({
         {pinned && (
           <Badge
             placement="-left-[9px] -top-[9px] h-[22px] w-[22px] rounded-sm"
-            title="Test runs reuse this step’s pinned output"
+            title={
+              manifest?.kind === 'trigger'
+                ? 'Test runs start with this pinned payload'
+                : 'Test runs reuse this step’s pinned output'
+            }
             ariaLabel="Pinned"
             role="img"
             className="border-page bg-surface text-ink-3"

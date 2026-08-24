@@ -34,6 +34,9 @@ export interface FlowChild {
   readonly flow: StudioFlow;
   /** How many listed parents run this child. `> 1` earns the "shared" badge. */
   readonly parentCount: number;
+  /** Package name when this row is a sibling from the same template install,
+   *  not a sub-workflow the parent runs. */
+  readonly fromTemplate?: string;
 }
 
 export interface FlowHierarchy {
@@ -81,10 +84,39 @@ export function buildFlowHierarchy(flows: readonly StudioFlow[]): FlowHierarchy 
     if (children.length > 0) childrenOf.set(parent.id, children);
   }
 
-  const topLevel = flows.filter((flow) => !parentsOf.has(flow.id));
+  const topLevelUnnested = flows.filter((flow) => !parentsOf.has(flow.id));
   const orphanIds = new Set(
-    topLevel.filter((flow) => flow.has_subworkflow_trigger).map((flow) => flow.id),
+    topLevelUnnested.filter((flow) => flow.has_subworkflow_trigger).map((flow) => flow.id),
   );
+
+  /* Template siblings: two or more *top-level* flows from the same install
+     (a package's daily-triage + escalation-crew, not a loop body already nested
+     under its parent). The first in listing order keeps its place; the rest
+     tuck under it with a "from ‹package›" mark so they are not indistinguishable
+     siblings of unrelated drafts. */
+  const byInstall = new Map<string, StudioFlow[]>();
+  for (const flow of topLevelUnnested) {
+    const installId = flow.template_install_id;
+    if (!installId) continue;
+    const group = byInstall.get(installId);
+    if (group) group.push(flow);
+    else byInstall.set(installId, [flow]);
+  }
+  const nestedByInstall = new Set<string>();
+  for (const members of byInstall.values()) {
+    if (members.length < 2) continue;
+    const [head, ...rest] = members;
+    if (!head) continue;
+    const extra: FlowChild[] = rest.map((flow) => ({
+      flow,
+      parentCount: 1,
+      fromTemplate: flow.template_package_name || head.template_package_name || 'template',
+    }));
+    const existing = childrenOf.get(head.id) ?? [];
+    childrenOf.set(head.id, [...existing, ...extra]);
+    for (const flow of rest) nestedByInstall.add(flow.id);
+  }
+  const topLevel = topLevelUnnested.filter((flow) => !nestedByInstall.has(flow.id));
 
   return { topLevel, childrenOf, parentsOf, orphanIds };
 }
@@ -94,4 +126,19 @@ export function buildFlowHierarchy(flows: readonly StudioFlow[]): FlowHierarchy 
  *  only caller and a repeated row would render twice. */
 function dedupe(ids: readonly string[]): string[] {
   return [...new Set(ids)];
+}
+
+/** Chevron copy for a nest that may mix sub-workflows and template siblings. */
+export function nestToggleCopy(children: readonly FlowChild[]): string {
+  const n = children.length;
+  const templates = children.filter((child) => child.fromTemplate);
+  if (n === 0) return '0 sub-workflows';
+  if (templates.length === n) {
+    const pkg = templates[0]?.fromTemplate ?? 'template';
+    return `${n} from ${pkg}`;
+  }
+  if (templates.length === 0) {
+    return `${n} sub-workflow${n === 1 ? '' : 's'}`;
+  }
+  return `${n} nested workflow${n === 1 ? '' : 's'}`;
 }

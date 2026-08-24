@@ -35,7 +35,7 @@ import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { useNow } from '../hooks/useNow';
 import { api, ApiError } from '../lib/api';
 import { flowChips, flowStatus, flowStatusKey, flowTypeLabel, type FlowStatusKey } from '../lib/flow-card';
-import { buildFlowHierarchy, type FlowChild } from '../lib/flow-hierarchy';
+import { buildFlowHierarchy, nestToggleCopy, type FlowChild } from '../lib/flow-hierarchy';
 import {
   createFlow,
   deleteFlow,
@@ -621,21 +621,22 @@ interface NestState {
  *  hover-revealed, and ≥44px on a coarse pointer: this is the only way to
  *  reach a nested child, so a tablet must not have to guess it is there. */
 function SubflowToggle({
-  count,
+  children,
   expanded,
   onToggle,
   flowName,
 }: {
-  count: number;
+  children: readonly FlowChild[];
   expanded: boolean;
   onToggle: () => void;
   flowName: string;
 }) {
+  const copy = nestToggleCopy(children);
   return (
     <button
       type="button"
       aria-expanded={expanded}
-      aria-label={`${expanded ? 'Hide' : 'Show'} the ${count} sub-workflow${count === 1 ? '' : 's'} ${flowName} runs`}
+      aria-label={`${expanded ? 'Hide' : 'Show'} the ${copy} ${flowName} runs`}
       onClick={(event) => {
         // The whole card is a stretched link; without this the chevron
         // navigates instead of expanding.
@@ -653,7 +654,7 @@ function SubflowToggle({
           expanded && 'rotate-90',
         )}
       />
-      {count} sub-workflow{count === 1 ? '' : 's'}
+      {copy}
     </button>
   );
 }
@@ -674,7 +675,8 @@ function SubflowChildRow({ child, onOpen }: { child: FlowChild; onOpen: () => vo
     >
       <CornerDownRight size={13} aria-hidden className="shrink-0 text-ink-3" />
       <span className="min-w-0 flex-1 truncate font-medium text-ink">{child.flow.name}</span>
-      {child.parentCount > 1 && (
+      {child.fromTemplate && <Badge tone="neutral">from {child.fromTemplate}</Badge>}
+      {!child.fromTemplate && child.parentCount > 1 && (
         <Badge tone="neutral">Shared · {child.parentCount} parents</Badge>
       )}
       <Badge tone={status.tone}>{status.label}</Badge>
@@ -768,7 +770,7 @@ function FlowCard({
         nest && nest.children.length > 0 ? (
           <div className="flex flex-col gap-1">
             <SubflowToggle
-              count={nest.children.length}
+              children={nest.children}
               expanded={nest.expanded}
               onToggle={nest.onToggle}
               flowName={flow.name}
@@ -888,7 +890,7 @@ function FlowsTable({
                     <button
                       type="button"
                       aria-expanded={nest.expanded}
-                      aria-label={`${nest.expanded ? 'Hide' : 'Show'} the ${nest.children.length} sub-workflow${nest.children.length === 1 ? '' : 's'} ${flow.name} runs`}
+                      aria-label={`${nest.expanded ? 'Hide' : 'Show'} the ${nestToggleCopy(nest.children)} ${flow.name} runs`}
                       onClick={nest.onToggle}
                       className="flex items-center justify-center rounded-btn p-1.5 text-ink-3 hover:bg-hover hover:text-ink pointer-coarse:size-11"
                     >

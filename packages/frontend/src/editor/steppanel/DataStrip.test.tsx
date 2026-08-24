@@ -336,7 +336,8 @@ describe('the strip’s collapse rule', () => {
   it('rests open when there is nothing yet, and asks', () => {
     render(<DataStrip onChange={vi.fn()} />);
     expect(document.querySelector('details')).toBeNull();
-    expect(screen.getByText(/starts with — nothing yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/no start data pinned yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/later steps read this pin/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /add sample data/i })).toBeInTheDocument();
   });
 

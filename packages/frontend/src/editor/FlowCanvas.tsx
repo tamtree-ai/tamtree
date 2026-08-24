@@ -195,7 +195,7 @@ import {
   EMPTY_REGISTRY,
   type DocRegistry,
 } from './canvas-docs';
-import { isProjectedId } from './projection-ids';
+import { isCrewMemberNodeId, isProjectedId } from './projection-ids';
 import {
   addStepToChild,
   applyChildChanges,
@@ -1860,7 +1860,12 @@ function FlowCanvasInner({
          which is what `handleNodesChange` does for these nodes too — a
          projected node's `selected` is stamped from `selectedIds`/`selectedId`
          every render, so those two *are* its selection. */
-      if (parseSubflowNodeId(nodeId)) {
+      /* Projected ids (`sub:…` child steps, `member:…` crew members) are not
+         in `nodes` state, so `selectNodeById` would return without selecting
+         them — which is how a double-click on a crew member used to do
+         nothing at all. Same branch as a child step: stamp the two selection
+         flags the display graph reads, and drop any real tile that was lit. */
+      if (parseSubflowNodeId(nodeId) || isCrewMemberNodeId(nodeId)) {
         /* The mirror of the note in `selectNodeById`: this branch owns the two
            ids a projected node reads, and the parent's own tiles carry a flag
            it cannot reach. Without clearing them the step you came *from* stays

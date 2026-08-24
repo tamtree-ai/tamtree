@@ -261,6 +261,17 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/app-runtime"): _ADMIN,
     ("PATCH", "/api/app-runtime"): _ADMIN,
     ("DELETE", "/api/app-runtime"): _ADMIN,
+    # D16 batch 6 Apps. Publishing is an editor act: a version is a change to
+    # code the workspace already decided to run, and the person iterating on it
+    # is the developer — routing every publish through an admin would put the
+    # approval on someone who is not reading the diff. Creating an App *is* the
+    # decision to run a new deployable unit, and it is where a git binding (a
+    # repository this workspace will execute from) is set, so it is a
+    # governance act.
+    ("GET", "/api/apps"): _VIEWER,
+    ("POST", "/api/apps"): _ADMIN,
+    ("GET", "/api/apps/{app_id}/versions"): _VIEWER,
+    ("POST", "/api/apps/{app_id}/versions"): _EDITOR,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     # export walks prompts/skills across the closure — an editor concern, not
     # read-only browsing (P9.4)

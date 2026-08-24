@@ -21,8 +21,16 @@ real kube context, and then ask the tenant's own pod what it can reach:
 Both skip without a cluster rather than pass. Provision one with the runtime
 repo's harness and export what it prints:
 
-    eval "$(deploy/kind/up.sh)"            # cluster, two tenants, two runtimes
-    eval "$(deploy/kind/cert-manager.sh)"  # only for the Secret test
+    eval "$(deploy/cluster/up.sh)"            # cluster, two tenants, two runtimes
+    eval "$(deploy/cluster/cert-manager.sh)"  # only for the Secret test
+
+`TAMTREE_ESCAPE_SUBSTRATE=k3s` provisions k3s instead of kind, and this file is
+worth running on both: what it tests is a CNI honouring a NetworkPolicy the
+chart declares, and the CNI is the thing that differs. Both have been run, and
+they do not answer identically — kind drops a refused connection where k3s's
+kube-router rejects it. Every assertion here treats those as the same fact, on
+purpose, because they are.
+
     export TAMTREE_APP_RUNTIME_CHART=~/sites/tamtree-runtime/deploy/charts/workspace-runtime
     export TAMTREE_APP_RUNTIME_EGRESS_CHART=~/sites/tamtree-runtime/deploy/charts/egress-gateway
     uv run pytest packages/server/tests/test_app_runtime_cluster.py
@@ -61,7 +69,7 @@ from tamtree_server.app_runtime_reconciler import (
 )
 from tamtree_server.settings import Settings
 
-#: Exported by `deploy/kind/up.sh`. Absent means no cluster was provisioned for
+#: Exported by `deploy/cluster/up.sh`. Absent means no cluster was provisioned for
 #: this run, and every test here skips — a suite that creates its own cluster is
 #: a suite nobody runs locally, and one that passes without one is worse.
 CONTEXT = os.environ.get("TAMTREE_ESCAPE_CONTEXT", "")
@@ -86,7 +94,7 @@ ALLOWED_B = "iana.org"
 
 pytestmark = pytest.mark.skipif(
     not CONTEXT or shutil.which("kubectl") is None or shutil.which("helm") is None,
-    reason="no cluster: run the runtime repo's deploy/kind/up.sh and export what it prints",
+    reason="no cluster: run the runtime repo's deploy/cluster/up.sh and export what it prints",
 )
 
 
@@ -121,7 +129,7 @@ def pod_of(workspace: str) -> str:
         "jsonpath={.items[0].metadata.name}",
     )
     if not name:
-        pytest.fail(f"workspace {workspace} has no running runtime pod — run deploy/kind/up.sh")
+        pytest.fail(f"workspace {workspace} has no running runtime pod — run deploy/cluster/up.sh")
     return name
 
 
@@ -357,7 +365,7 @@ def cert_manager_runtime() -> Iterator[str]:
     if not RUNTIME_CHART:
         pytest.skip("set TAMTREE_APP_RUNTIME_CHART to the workspace-runtime chart")
     if not ISSUER:
-        pytest.skip("no issuer: run the runtime repo's deploy/kind/cert-manager.sh")
+        pytest.skip("no issuer: run the runtime repo's deploy/cluster/cert-manager.sh")
     release = runtime_release_name(WS_C)
     secret = f"{release}-tls"
     helm(

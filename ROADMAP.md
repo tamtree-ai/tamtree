@@ -5,12 +5,13 @@
 >
 > **Executor protocol** (full version in §19 of the architecture doc):
 > - Per task: read its **Build/Accept** lines + referenced sections → write tests with the code → run all gates → tick the checkbox **in the same commit** → message `type(scope): Px.y summary`.
+> - **Tick bare.** `- [x] Px.y <task name>` and nothing more — no parenthetical summary appended to the line. Detail goes in the session note or stays in `git log`.
 > - Gates: `uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest` (+ `pnpm lint && pnpm typecheck && pnpm test && pnpm build` when JS is touched).
 > - `main` is always green. Accept lines are the *minimum* test set, not the ceiling.
 > - When the spec is silent: contracts §17 → nearest existing pattern → simplest implementation, recorded under **Deviations** in [`ROADMAP-SESSIONS.md`](ROADMAP-SESSIONS.md). Genuinely blocked on a product decision → stop and ask.
 > - Prohibitions (§19.4): no telemetry, no n8n code/packages, no copyleft deps, no payloads through Temporal history, no table without `workspace_id`+RLS (except `users`), no `packages/`→`ee/` imports, no core import of a concrete extension class (registry lookups only, §20), no secret material in template packages.
 > - **Checkpoint every few tasks**: after roughly 2–3 tasks (or sooner at a phase boundary / product-shaping decision), once gates are green and commits have landed, **stop and ask the user** — *proceed with the next batch, or stop and hand over?* On "stop": prepend a note to `ROADMAP-SESSIONS.md`, commit, push. Don't ask between every single task. (Full protocol in `CLAUDE.md`.)
-> - **To resume work** (human or AI): read this file → run the gates to confirm green → start the first unchecked task. At every stopping point **prepend** a note to [`ROADMAP-SESSIONS.md`](ROADMAP-SESSIONS.md) (newest first).
+> - **To resume work** (human or AI): read this file → run the gates to confirm green → start the first unchecked task. **Prepend** one note per batch to [`ROADMAP-SESSIONS.md`](ROADMAP-SESSIONS.md) (newest first), **~600 bytes**, carrying only what `git log` cannot — decision, deviation, loose end, next action. Format in `CLAUDE.md`.
 > - **Reading budget:** this file is the tracker (~524 lines) and is safe to read whole. `ROADMAP-SESSIONS.md` (~54K tokens) and `docs/architecture.md` (~77K) are **grep-only** — never read either in full.
 > - **Only use the latest checkpoint summary**. Do not re-inject previous full task history or prior checkpoints**.
 

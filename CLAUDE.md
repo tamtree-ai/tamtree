@@ -15,9 +15,9 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
   **sequencing**); tick each task's checkbox **in the same commit** as the
   work. ~524 lines; safe to read whole.
 - `ROADMAP-SESSIONS.md` — the session notes, **split out of `ROADMAP.md` on
-  2026-08-24** (they were 61% of it). **Prepend** a note at every stopping
-  point — the file is reverse-chronological, newest first. Historical record:
-  **grep it, never read it whole** (~54K tokens).
+  2026-08-24** (they were 61% of it). **Prepend** one note per batch — the file
+  is reverse-chronological, newest first. Historical record: **grep it, never
+  read it whole** (~54K tokens). Keep notes short; see *Writing a session note*.
 - Executor protocol: §19 of the architecture doc.
 
 ## Reading budget (do not skip)
@@ -27,6 +27,33 @@ The **Tamtree product codebase** (bootstrapped at P0.1 per decision D8).
 e.g. `grep -n 'P10.14' ROADMAP-SESSIONS.md`, then `sed -n` the hit; for the
 architecture doc, grep the `§N` heading and read that section only. `ROADMAP.md`
 is the tracker and is safe to read whole.
+
+## Writing a session note (do not skip)
+
+Notes are **generated** text: they cost output tokens to write, and input
+tokens on every later read. The archive already holds 86 notes averaging
+**2.5 KB each** — most of it restating branch names, base shas, commit counts
+and file lists that `git log` holds losslessly for free.
+
+**Budget: ~600 bytes, one per batch.** Record only what git cannot tell you:
+
+```
+**YYYY-MM-DD — Px.y <subject> (`<merge-sha>`).**
+Decision: <the choice made and why, when it was not forced>
+Deviation: <where the spec was silent or was departed from, or "none">
+Loose end: <what is knowingly unfinished, or "none">
+Next action: <the exact next thing, or "none — closed">
+```
+
+Omit any line that is genuinely "none" rather than writing it out. Note
+`CONTRACTS_VERSION` bumps and migrations explicitly — those are decisions, not
+mechanics. Do **not** restate what the commit message already says; the sha is
+the pointer to it.
+
+**Checkboxes stay bare.** Tick `- [x] Px.y <task name>` and stop. Do not append
+a parenthetical summary — the existing 118 checkbox lines average **713 bytes**
+because that habit went unchecked, and the tracker is read far more often than
+any one task's history. Detail belongs in the note, or in `git log`.
 
 ## Gates (run before every commit; `main` is always green)
 
@@ -65,8 +92,8 @@ task needs a click.
    **stop and ask** (use the AskUserQuestion tool when available) with
    exactly two choices:
    - **Proceed** — continue with the next batch of roadmap tasks.
-   - **Stop & hand over** — prepend a note to `ROADMAP-SESSIONS.md`, commit,
-     push, end the session.
+   - **Stop & hand over** — prepend a note to `ROADMAP-SESSIONS.md` (format
+     below), commit, push, end the session.
 3. When asking, summarize what the batch delivered and name the next few
    tasks (e.g. "P1.3–P1.5 done, gates green. Next batch: P1.6–P1.8.
    Proceed or hand over?").

@@ -7,7 +7,10 @@
 >
 > `ROADMAP.md` remains the tracker and owns sequencing. New notes are **prepended directly under the `## Session notes` heading below** — this file is **reverse-chronological, newest first** (note the planning repo's `ROADMAP-SESSIONS.md` appends at the *end*; the two conventions differ, follow each file's own).
 >
-> Procedure and entry format: `CLAUDE.md` → Session workflow.
+> **New notes: ~600 bytes, one per batch** — decision / deviation / loose end / next action, and nothing `git log` already holds (branch, shas, commit counts, file lists).
+> The 86 notes below average **2.5 KB** and predate that budget; they are history, do not rewrite them, do not copy their length either.
+>
+> Full format: `CLAUDE.md` → *Writing a session note*.
 
 ## Session notes
 

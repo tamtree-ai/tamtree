@@ -176,10 +176,8 @@ export interface MemberInspectorProps {
    *  chat to focus, and the footer then carries no test verb rather than a
    *  dead one. */
   onTest?: () => void;
-  /** Give the track back. Unlike the step panel's close, which keeps the step
-   *  selected because the panel *floats* over the canvas and a lit tile reopens
-   *  it, this one deselects: the member panel holds a real grid column, so
-   *  closing it and deselecting the member are the same act. */
+  /** Give the track back while keeping the member selected on the canvas — the
+   *  same contract as the step panel's close. */
   onClose?: () => void;
   /** A capability tile was clicked on the canvas: scroll to that facet's control
    *  and flash it. The `nonce` is what makes a *repeat* click on the same tile

@@ -565,8 +565,8 @@ export interface EditorSidePanelProps {
    *  test chat with this member named in it. Omitted on a canvas with no crew
    *  chat, where the footer then carries no test verb rather than a dead one. */
   onMemberTest?: () => void;
-  /** CF3.1 — close the member panel, which for a member *is* deselecting it:
-   *  the panel holds a real grid column, unlike the step panel that floats. */
+  /** CF3.1 — shut the member inspector while keeping the member selected on the
+   *  canvas, mirroring the step panel's close. */
   onMemberClose?: () => void;
   /** A member capability tile was clicked — focus that facet in the inspector
    *  (Task 3.3). */
@@ -631,6 +631,10 @@ export interface EditorSidePanelProps {
    *  its own (a close is a look at the workflow, not a deselection, so it
    *  cannot be derived from `selected`). */
   onPanelOpenChange?: (open: boolean) => void;
+  /** Told when the member inspector opens or closes. The right dock track is
+   *  reserved from this, not from canvas selection alone — same split as the
+   *  step panel's `onPanelOpenChange`. */
+  onMemberPanelOpenChange?: (open: boolean) => void;
   /** C7: told the width the panel has been dragged to, and `null` when it has
    *  been reset to "never dragged". Reported *up* rather than applied here
    *  because `--inspector-w` is read by the canvas furniture, the read-through
@@ -1136,6 +1140,7 @@ export function EditorSidePanel({
   reopenSignal,
   closeSignal,
   onPanelOpenChange,
+  onMemberPanelOpenChange,
   onInspectorWidthChange,
   onInsertDockOpenChange,
 }: EditorSidePanelProps) {
@@ -1169,6 +1174,10 @@ export function EditorSidePanel({
      boolean because re-asking on the step already selected changes no other
      prop, and that has to still work. */
   const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(selected));
+  /* Shut until `reopenSignal` asks — the same contract as the step panel. A
+     member used to open on selection alone, which made every pass over the crew
+     canvas throw the dock open under every click. */
+  const [memberPanelOpen, setMemberPanelOpen] = useState(false);
   /* Whether the drawer existed-open from its very first render, which is the
      only case the arrival keyframe is for. Captured once: a later open is a
      transition, not an arrival. */
@@ -1177,8 +1186,9 @@ export function EditorSidePanel({
   useEffect(() => {
     if (reopenSignal === lastReopenSignal.current) return;
     lastReopenSignal.current = reopenSignal;
-    setInspectorOpen(true);
-  }, [reopenSignal]);
+    if (selectedMember) setMemberPanelOpen(true);
+    else if (selected) setInspectorOpen(true);
+  }, [reopenSignal, selectedMember, selected]);
 
   /* And shut again when the canvas says so. Without this the panel was sticky:
      open it on one step and every later single click *showed that step's
@@ -1191,15 +1201,16 @@ export function EditorSidePanel({
     if (closeSignal === lastCloseSignal.current) return;
     lastCloseSignal.current = closeSignal;
     setInspectorOpen(false);
+    setMemberPanelOpen(false);
   }, [closeSignal]);
 
-  /* A crew member and the config facet keep opening on selection, and the
-     asymmetry is the point: neither has a double-click or a pencil to ask with,
-     and this panel is the only place either one exists at all. A step has three
-     other ways in and a canvas you want to see past. */
   useEffect(() => {
-    if (occupant === 'member' || occupant === 'config') setInspectorOpen(true);
-  }, [occupant]);
+    if (!selectedMember) setMemberPanelOpen(false);
+  }, [selectedMember]);
+
+  useEffect(() => {
+    onMemberPanelOpenChange?.(Boolean(selectedMember) && memberPanelOpen);
+  }, [selectedMember, memberPanelOpen, onMemberPanelOpenChange]);
 
   // The canvas moves with the drawer, so it has to be told. Reported from an
   // effect rather than from the close handler because the panel also opens
@@ -1285,7 +1296,7 @@ export function EditorSidePanel({
           onClose={onCloseConfigFacet ?? (() => {})}
         />
       )}
-      {!configFacet && selectedMember && (
+      {!configFacet && selectedMember && memberPanelOpen && (
         <MemberInspector
           member={selectedMember.data.member}
           onInput={onMemberInput ?? (() => {})}
@@ -1298,6 +1309,16 @@ export function EditorSidePanel({
           focusFacet={memberFocus}
           readOnly={composerBusy}
         />
+      )}
+      {!configFacet && selectedMember && !memberPanelOpen && (
+        <button
+          type="button"
+          onClick={() => setMemberPanelOpen(true)}
+          className="absolute right-5 top-1/2 z-30 flex min-h-[40px] -translate-y-1/2 items-center gap-2 rounded-full border border-line-2 bg-surface px-3.5 text-sm font-[650] text-ink-2 shadow-pop hover:border-brand hover:text-brand-ink"
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden />
+          Configure member
+        </button>
       )}
       {stepPanel && (
         <>
@@ -4782,8 +4803,23 @@ function FlowCanvasInner({
         data: { ...edge.data, runState, portLabel, insertable, count, proposed, lane },
       };
     });
-    return [...decorated, ...ghostGraph.edges, ...memberGraph.edges, ...subflowGraph.edges];
-  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy, proposalView, ghostGraph]);
+    /* Projected edges (`member:…`, ghost delegate, sub-flow preview) are not in
+       `useEdgesState` and ship `selectable: false`, so React Flow never marks
+       them selected when their endpoint tile is — which is exactly when the
+       lead's delegate lines should go brand, same as a pipeline edge beside a
+       chosen step. Stamp it here from `selectedId`, the same flag the member
+       tile reads. */
+    const highlightIfConnected = (edge: Edge): Edge => {
+      if (!selectedId || (edge.source !== selectedId && edge.target !== selectedId)) return edge;
+      return edge.selected ? edge : { ...edge, selected: true };
+    };
+    return [
+      ...decorated,
+      ...ghostGraph.edges.map(highlightIfConnected),
+      ...memberGraph.edges.map(highlightIfConnected),
+      ...subflowGraph.edges.map(highlightIfConnected),
+    ];
+  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy, proposalView, ghostGraph, selectedId]);
   /* The ghost is in `memberGraph.nodes` too and is `selectable: false`, so it
      can never be `selectedId` — but the narrowing has to be written down
      anyway: everything downstream reads `data.member`, which a ghost does not
@@ -4857,9 +4893,10 @@ function FlowCanvasInner({
      section of the app rather than a card on the workflow. Same helper the
      panel itself reads, so the two can never disagree about who holds the
      cell. */
+  const [memberPanelOpen, setMemberPanelOpen] = useState(false);
   const rightOccupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
-    selectedMember: Boolean(selectedMember),
+    selectedMember: Boolean(selectedMember) && memberPanelOpen,
     selectedNode: Boolean(selected),
   });
   /* Commit an edit to the selected member back onto its lead Agent node's
@@ -6574,12 +6611,13 @@ function FlowCanvasInner({
         {selectedMember && (
           <MemberReadthrough
             member={selectedMember.data.member.member}
-            onFocusFacet={(tile) =>
+            onFocusFacet={(tile) => {
+              openNodePanel(selectedMember.id);
               setMemberFocus((current) => ({
                 facet: tile.kind,
                 nonce: (current?.nonce ?? 0) + 1,
-              }))
-            }
+              }));
+            }}
             onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
             leftInset={readthroughLeftInset}
             rightInset={readthroughRightInset}
@@ -6701,9 +6739,7 @@ function FlowCanvasInner({
            rather than on the flow type, so a canvas that stops mounting the
            chat stops offering the verb rather than offering a dead one. */
         onMemberTest={showCrewChat ? onMemberTest : undefined}
-        onMemberClose={() => {
-          clearSelection();
-        }}
+        onMemberClose={closePanelNow}
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         /* A child is run *by its parent*, never from here — and the call would
@@ -6770,6 +6806,7 @@ function FlowCanvasInner({
         reopenSignal={inspectorReopen}
         closeSignal={inspectorClose}
         onPanelOpenChange={setPanelOpen}
+        onMemberPanelOpenChange={setMemberPanelOpen}
         onInspectorWidthChange={setInspectorWidth}
       />
       </DrillInProvider>

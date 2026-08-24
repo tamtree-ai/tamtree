@@ -49,6 +49,12 @@ docker compose --profile qdrant up -d      # + Qdrant at :6333 (external vector 
   provider `ollama` and base URL `http://ollama:11434`.
 - **`qdrant`** — bundles Qdrant. Set `TAMTREE_QDRANT_URL=http://qdrant:6333` in
   `.env`; otherwise knowledge bases use the built-in pgvector store.
+- **`app-runtime`** — bundles the App Runtime agent (D16), so a Code step runs
+  in a container of its own instead of a subprocess inside the worker. Set
+  `TAMTREE_APP_RUNTIME_ENDPOINT=app-runtime:50051` in `.env`. ⚠️ **Not usable
+  end-to-end yet:** the image carries no gRPC client until
+  `tamtree-runtime-proto` publishes, so a Code step refuses with a message
+  naming the missing extra — it never falls back to the worker's sandbox.
 
 For **AWS Bedrock**, add the worker's `AWS_*` credentials to the `x-app-env`
 anchor in `docker-compose.yml` and create a `Bedrock (AWS)` model profile — see

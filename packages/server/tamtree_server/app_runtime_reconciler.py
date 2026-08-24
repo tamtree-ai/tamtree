@@ -50,8 +50,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, runtime_checkable
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine.models import EgressGatewayResult, RuntimeReconcileResult
+from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.workspace_runtime import CONTRACT_MAJOR
 
 from tamtree_server.app_runtime import (
@@ -73,22 +75,28 @@ from tamtree_server.app_runtime_egress import (
     build_egress_gateway_reconciler,
     gateway_host,
 )
+from tamtree_server.audit import record_audit
 from tamtree_server.settings import Settings
 
 __all__ = [
+    "MTLS_SECRET_KEYS",
     "GrpcRuntimeProbe",
     "HelmRuntimeProvisioner",
+    "KubectlSecretInspector",
     "PgWorkspaceRuntimeReconciler",
     "RuntimeObservation",
     "RuntimePlan",
     "RuntimeProbe",
     "RuntimeProvisioner",
     "RuntimeWaker",
+    "SecretInspector",
+    "SecretObservation",
     "build_workspace_runtime_reconciler",
     "build_workspace_runtime_waker",
     "run_helm",
     "runtime_endpoint",
     "runtime_release_name",
+    "secret_shortfall",
 ]
 
 logger = logging.getLogger("tamtree.app_runtime")
@@ -107,12 +115,33 @@ RUNTIME_PORT = 50051
 _INERT = frozenset({STATUS_FAILED, STATUS_SLEEPING})
 
 
+def _admits_code(status: str) -> bool:
+    """Whether a row in this status lets admission lift SEC-D3 (T5.5).
+
+    The same set `runtime_refusal(wakeable=True)` accepts, and deliberately the
+    same set: a sleeping runtime *may* run code — it exists, it met the floor
+    when it last served, and a dispatch brings it back — so scaling to zero must
+    not read as the entitlement going away. Written as its own function rather
+    than inlined because two places now depend on the two agreeing, and a
+    boundary that drifts would mean the audit log recording flips that never
+    happened while missing the ones that did.
+    """
+    return status in (STATUS_READY, STATUS_SLEEPING, STATUS_WAKING)
+
+
 def runtime_release_name(workspace_id: str) -> str:
     """The Helm release, and therefore every object's name. Derived rather than
     stored so a row and its cluster objects cannot drift apart; matches the
     chart's own `workspace-runtime.name` helper, which is what makes the
     endpoint below predictable without asking the cluster."""
     return f"tamtree-rt-{workspace_id}"
+
+
+def _mtls_secret_name(workspace_id: str) -> str:
+    """The Secret the chart mounts, derived the same way the release is. Written
+    once here and passed into `RuntimePlan`, so the name the reconciler inspects
+    and the name the chart mounts cannot become two different strings."""
+    return f"{runtime_release_name(workspace_id)}-tls"
 
 
 def runtime_endpoint(workspace_id: str, *, namespace: str, port: int = RUNTIME_PORT) -> str:
@@ -148,6 +177,11 @@ class RuntimePlan:
     #: Where the gateway runs, for the pod's egress NetworkPolicy — a namespace
     #: selector, not an address, because the CNI matches pods and not DNS names.
     egress_namespace: str = ""
+    #: The mTLS Secret's `resourceVersion` (T5.4), carried into a pod annotation
+    #: so a rotated certificate actually reaches the process serving it. A
+    #: mounted Secret updates in place, but Envoy read the files at boot and
+    #: would serve the old chain until something restarted it.
+    mtls_version: str = ""
 
 
 @dataclass(frozen=True)
@@ -189,6 +223,147 @@ class RuntimeProbe(Protocol):
     """Dials a runtime's `Health` and reports what it said."""
 
     async def probe(self, endpoint: str) -> RuntimeObservation: ...
+
+
+#: The only keys a runtime's mTLS Secret may hold, and the only ones its Envoy
+#: reads (`envoy-configmap.yaml`): the pod's own chain, its key, and the CA that
+#: signs the engine workers' client certificates. Anything else in there is
+#: something someone put into the one Secret this pod mounts — overview risk 3
+#: arriving — and it is *checked* rather than trusted precisely because the pod
+#: cannot check it for itself.
+MTLS_SECRET_KEYS = frozenset({"tls.crt", "tls.key", "ca.crt"})
+
+#: The label the chart stamps on every object it owns. On the Secret it answers
+#: the question a name cannot: *whose* identity is this. A Secret named for one
+#: workspace but issued for another is a pod serving another tenant's
+#: certificate, which is the single failure mTLS exists to prevent.
+WORKSPACE_LABEL = "tamtree.io/workspace-id"
+
+
+@dataclass(frozen=True)
+class SecretObservation:
+    """What the cluster says about the one Secret this pod mounts.
+
+    `found` and `error` are separate for the same reason they are on
+    `RuntimeObservation`: a Secret that is not there yet is a runtime waiting on
+    its issuer, and a Secret that could not be *read* is a control plane that
+    cannot see its own cluster. Both refuse work; only the first is a reason to
+    keep waiting rather than to page someone.
+
+    **No values.** `keys` is key names. Nothing here carries secret material,
+    and nothing that produces a `SecretObservation` may start to: the whole
+    point of this object is to assert that a Secret holds a pod's identity and
+    nothing else, and a version of it that read the identity would be a second
+    place the identity lives.
+    """
+
+    found: bool = False
+    resource_version: str | None = None
+    keys: frozenset[str] = frozenset()
+    workspace_id: str | None = None
+    error: str | None = None
+
+
+@runtime_checkable
+class SecretInspector(Protocol):
+    """Reads one Secret and reports its shape — never its contents."""
+
+    async def inspect(self, name: str, *, namespace: str) -> SecretObservation: ...
+
+
+class KubectlSecretInspector:
+    """`kubectl get secret`, for the three facts the floor needs.
+
+    Shelling out rather than taking the `kubernetes` client as a dependency, for
+    the reason `HelmRuntimeProvisioner` already gives: this control plane drives
+    its cluster through the cluster's own CLIs, with the same kubeconfig and the
+    same RBAC. An API client would be a second authentication path to keep in
+    step with the first, for one `GET`.
+
+    The material does cross the pipe — `-o json` is the only output form that
+    can enumerate `data`'s **keys**, and `-o jsonpath` cannot — so it is
+    discarded in the one expression that parses it. It is never stored, never
+    logged, and never put in an exception: the failure paths below report
+    `kubectl`'s stderr and nothing from stdout.
+    """
+
+    def __init__(self, *, kubectl_bin: str = "kubectl", timeout_s: float = 15.0) -> None:
+        self._kubectl = kubectl_bin
+        self._timeout_s = timeout_s
+
+    async def inspect(self, name: str, *, namespace: str) -> SecretObservation:
+        process = await asyncio.create_subprocess_exec(
+            self._kubectl,
+            "get",
+            "secret",
+            name,
+            "--namespace",
+            namespace,
+            "--output",
+            "json",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            out, err = await asyncio.wait_for(process.communicate(), timeout=self._timeout_s)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+            return SecretObservation(error="its mTLS Secret could not be read (timed out)")
+        if process.returncode != 0:
+            detail = (err or b"").decode(errors="replace").strip()
+            if "notfound" in detail.lower().replace(" ", ""):
+                return SecretObservation(found=False)
+            logger.warning("kubectl get secret %s failed: %s", name, detail[-500:])
+            return SecretObservation(error="its mTLS Secret could not be read from the cluster")
+        try:
+            document = json.loads(out or b"{}")
+        except ValueError:
+            return SecretObservation(error="its mTLS Secret came back unreadable")
+        metadata = document.get("metadata") or {}
+        # `.keys()` and nothing else: the values are the pod's private key.
+        return SecretObservation(
+            found=True,
+            resource_version=str(metadata.get("resourceVersion") or "") or None,
+            keys=frozenset((document.get("data") or {}).keys()),
+            workspace_id=(metadata.get("labels") or {}).get(WORKSPACE_LABEL),
+        )
+
+
+def secret_shortfall(
+    observation: SecretObservation, *, workspace_id: str, secret_name: str
+) -> str | None:
+    """SEC-D3's two unobservable floor elements, checked against the cluster.
+
+    Every message here is read by a workspace admin who cannot see a cluster, so
+    each names what is wrong rather than what was expected.
+
+    **The label check is as strong as the platform makes it.** The chart we ship
+    stamps `tamtree.io/workspace-id` onto the Secret through the Certificate's
+    `secretTemplate`, so on that path a Secret issued for the wrong tenant is
+    caught here. A platform running its own PKI may not label its Secrets at
+    all, and that is a supported shape — so an absent label is accepted rather
+    than treated as a mismatch. Refusing it would turn this check into a
+    compatibility break instead of a control, and the deployments it would break
+    are the ones that never had the failure it detects.
+    """
+    if observation.error is not None:
+        return observation.error
+    if not observation.found:
+        return f"its mTLS identity ({secret_name}) has not been issued yet"
+    extra = observation.keys - MTLS_SECRET_KEYS
+    if extra:
+        # Named, because the point is to make the addition visible. The names of
+        # the keys, never their values.
+        return "its mTLS Secret carries material beyond the runtime's own identity: " + ", ".join(
+            sorted(extra)
+        )
+    missing = MTLS_SECRET_KEYS - observation.keys
+    if missing:
+        return "its mTLS identity is incomplete: " + ", ".join(sorted(missing)) + " is missing"
+    if observation.workspace_id is not None and observation.workspace_id != workspace_id:
+        return "its mTLS Secret was issued for a different workspace"
+    return None
 
 
 async def run_helm(args: list[str], *, helm_bin: str, timeout_s: float) -> None:
@@ -259,6 +434,7 @@ class HelmRuntimeProvisioner:
             "resources.memoryMb": str(plan.memory_mb),
             "idleGcSeconds": str(plan.idle_gc_seconds),
             "mtls.secretName": plan.mtls_secret,
+            "mtls.secretVersion": plan.mtls_version,
             **self._egress_values(plan),
             **self._extra_values,
         }
@@ -425,6 +601,7 @@ class PgWorkspaceRuntimeReconciler:
         provisioner: RuntimeProvisioner | None = None,
         probe: RuntimeProbe | None = None,
         egress: PgEgressGatewayReconciler | None = None,
+        secrets: SecretInspector | None = None,
         contract_major: int = CONTRACT_MAJOR,
     ) -> None:
         self._engine = engine
@@ -435,6 +612,13 @@ class PgWorkspaceRuntimeReconciler:
         # deployment has no gateway, in which case tenant pods are installed
         # with no egress at all — see `build_egress_gateway_reconciler`.
         self._egress = egress
+        # T5.4: the floor's two unobservable elements. `None` where nothing can
+        # look — a deployment with no `kubectl`, a test, the self-host shape —
+        # and there the guarantee stays what it was before this landed: a
+        # property of the spec, asserted rather than checked. That is a weaker
+        # claim and the code says so by having no inspector rather than by a
+        # flag that makes an unchecked Secret look checked.
+        self._secrets = secrets
         self._contract_major = contract_major
         #: digest -> (monotonic stamp, verdict). See `_canary_has_soaked`.
         self._soak_cache: dict[str, tuple[float, bool]] = {}
@@ -556,7 +740,11 @@ class PgWorkspaceRuntimeReconciler:
         endpoint = runtime.endpoint or self._endpoint_for(runtime.workspace_id)
         if self._should_sleep(runtime):
             return await self._sleep(runtime, endpoint)
-        if await self._needs_apply(runtime):
+        # Read before the apply, because the apply carries the version into the
+        # pod's annotation and a stale one would roll the pod to the certificate
+        # it already had. `None` where nothing inspects Secrets at all.
+        secret = await self._inspect_secret(runtime)
+        if await self._needs_apply(runtime, secret):
             if runtime.status == STATUS_REQUESTED:
                 # Written before the apply, not after: an apply that takes
                 # thirty seconds and a worker that dies at second twenty must not
@@ -565,7 +753,7 @@ class PgWorkspaceRuntimeReconciler:
                 await self._write(runtime, status=STATUS_PROVISIONING, endpoint=endpoint)
                 runtime = await self._reload(runtime)
             try:
-                await self._apply(runtime)
+                await self._apply(runtime, secret)
             except RuntimeError as error:
                 return await self._provision_failed(runtime, str(error), endpoint)
         if endpoint is None:
@@ -575,12 +763,31 @@ class PgWorkspaceRuntimeReconciler:
                 reason="this deployment does not provision App Runtimes and none is registered",
                 endpoint=None,
             )
+        shortfall = self._secret_refusal(runtime, secret)
+        if shortfall is not None:
+            # The floor's two unobservable elements, and the pod is not dialed:
+            # a runtime whose identity is wrong must not be asked whether it is
+            # healthy, because a healthy answer would be the more convincing of
+            # the two facts and the wrong one to act on.
+            if secret is not None and not secret.found:
+                # Waiting on an issuer is the ordinary first minute of a
+                # runtime's life, so it is bounded by the provisioning patience
+                # rather than called a failure immediately.
+                return await self._provision_failed(runtime, shortfall, endpoint)
+            return await self._record(
+                runtime, status=STATUS_UNHEALTHY, reason=shortfall, endpoint=endpoint, secret=secret
+            )
 
         observation = await self._probe.probe(endpoint)
         refusal = self._refusal(observation)
         if refusal is None:
             return await self._record(
-                runtime, status=STATUS_READY, reason=None, endpoint=endpoint, observed=observation
+                runtime,
+                status=STATUS_READY,
+                reason=None,
+                endpoint=endpoint,
+                observed=observation,
+                secret=secret,
             )
         if not observation.serving and observation.error is not None:
             # Unreachable. A runtime that was `ready` is now `unhealthy`; one
@@ -590,7 +797,11 @@ class PgWorkspaceRuntimeReconciler:
             if runtime.status in (STATUS_REQUESTED, STATUS_PROVISIONING, STATUS_WAKING):
                 return await self._provision_failed(runtime, refusal, endpoint)
             return await self._record(
-                runtime, status=STATUS_UNHEALTHY, reason=refusal, endpoint=endpoint
+                runtime,
+                status=STATUS_UNHEALTHY,
+                reason=refusal,
+                endpoint=endpoint,
+                secret=secret,
             )
         # It answered, and what it said disqualifies it: a contract major we do
         # not speak, or an isolation floor it no longer meets. That is a
@@ -602,6 +813,31 @@ class PgWorkspaceRuntimeReconciler:
             reason=refusal,
             endpoint=endpoint,
             observed=observation,
+            secret=secret,
+        )
+
+    async def _inspect_secret(self, runtime: WorkspaceRuntime) -> SecretObservation | None:
+        """What the cluster says about this workspace's mTLS Secret, or `None`
+        where nothing looks. Only asked of deployments that provision: a control
+        plane that did not install the pod did not install its Secret either,
+        and inspecting one it does not own would report a shortfall it has no
+        way to fix."""
+        if self._secrets is None or self._provisioner is None:
+            return None
+        return await self._secrets.inspect(
+            _mtls_secret_name(runtime.workspace_id),
+            namespace=self._settings.app_runtime_namespace,
+        )
+
+    def _secret_refusal(
+        self, runtime: WorkspaceRuntime, secret: SecretObservation | None
+    ) -> str | None:
+        if secret is None:
+            return None
+        return secret_shortfall(
+            secret,
+            workspace_id=runtime.workspace_id,
+            secret_name=_mtls_secret_name(runtime.workspace_id),
         )
 
     def _should_sleep(self, runtime: WorkspaceRuntime) -> bool:
@@ -665,7 +901,9 @@ class PgWorkspaceRuntimeReconciler:
             )
         return isolation_shortfall(observation.isolation)
 
-    async def _needs_apply(self, runtime: WorkspaceRuntime) -> bool:
+    async def _needs_apply(
+        self, runtime: WorkspaceRuntime, secret: SecretObservation | None = None
+    ) -> bool:
         """Whether the cluster is asked to converge this tick.
 
         A steady-state `ready` runtime is probed and nothing more: re-applying a
@@ -678,6 +916,17 @@ class PgWorkspaceRuntimeReconciler:
         if self._provisioner is None:
             return False
         if runtime.status != STATUS_READY:
+            return True
+        # T5.4: the certificate rotated under a running pod. A mounted Secret
+        # updates in place, but Envoy read those files at boot and would keep
+        # serving the old chain until something restarted it — so a rotation
+        # nobody acts on becomes an expired certificate nobody expected, and
+        # edge ⑦ goes down for this tenant at a moment unrelated to any deploy.
+        if (
+            secret is not None
+            and secret.resource_version is not None
+            and secret.resource_version != runtime.mtls_resource_version
+        ):
             return True
         desired = await self._desired_digest(runtime)
         return bool(desired) and runtime.image_digest != desired
@@ -779,7 +1028,9 @@ class PgWorkspaceRuntimeReconciler:
         self._soak_cache[digest] = (now, verdict)
         return verdict
 
-    async def _apply(self, runtime: WorkspaceRuntime) -> None:
+    async def _apply(
+        self, runtime: WorkspaceRuntime, secret: SecretObservation | None = None
+    ) -> None:
         provisioner = self._provisioner
         if provisioner is None:  # pragma: no cover - guarded by `_needs_apply`
             return
@@ -791,7 +1042,8 @@ class PgWorkspaceRuntimeReconciler:
                 cpu_millis=runtime.cpu_millis,
                 memory_mb=runtime.memory_mb,
                 idle_gc_seconds=runtime.idle_gc_seconds,
-                mtls_secret=f"{runtime_release_name(runtime.workspace_id)}-tls",
+                mtls_secret=_mtls_secret_name(runtime.workspace_id),
+                mtls_version=(secret.resource_version if secret else None) or "",
                 # The pod is told its own port and nothing about anyone else's.
                 # Its NetworkPolicy is what enforces that, and it is rendered
                 # from exactly this value — which is why the port belongs in the
@@ -858,10 +1110,16 @@ class PgWorkspaceRuntimeReconciler:
         reason: str | None,
         endpoint: str | None,
         observed: RuntimeObservation | None = None,
+        secret: SecretObservation | None = None,
     ) -> RuntimeReconcileResult:
         changed = runtime.status != status
         await self._write(
-            runtime, status=status, reason=reason, endpoint=endpoint, observed=observed
+            runtime,
+            status=status,
+            reason=reason,
+            endpoint=endpoint,
+            observed=observed,
+            secret=secret,
         )
         if changed:
             logger.info(
@@ -871,9 +1129,70 @@ class PgWorkspaceRuntimeReconciler:
                 status,
                 reason or "healthy",
             )
+            await self._audit_flip(runtime, status=status, reason=reason)
         return RuntimeReconcileResult(
             workspace_id=runtime.workspace_id, status=status, changed=changed, reason=reason
         )
+
+    async def _audit_flip(
+        self, runtime: WorkspaceRuntime, *, status: str, reason: str | None
+    ) -> None:
+        """T5.5: SEC-D3's per-workspace flip, written down when it happens.
+
+        The lift is deliberately never cached — admission re-evaluates it on
+        every publish and every Run Code — which makes it a *query*, and a query
+        leaves no trace. So a workspace can stop being allowed to run code at
+        14:03 and nothing anywhere says so; the next publish just fails, and the
+        person reading the 403 has no way to learn when or why the ground moved.
+        This is the other half: the transition is an **event**, and this
+        reconciler is the only component that sees a transition rather than a
+        state.
+
+        Written only when the row crosses the boundary admission actually cares
+        about — not on every status change. `ready → sleeping` is a scale-to-zero
+        and admission lifts for both, so auditing it would fill the log with
+        movement that changes nothing about who may run code. `ready →
+        unhealthy` is the entitlement going away, and that is the row worth
+        keeping.
+
+        Entitlement is deliberately not consulted. That half is the plan's, it
+        is the gate's to answer, and it can change without anything happening in
+        a cluster; this row records what the *runtime* did, which is the half
+        this subproject is responsible for and the half nobody else observes.
+
+        Best-effort by construction: the audit row shares the transaction with
+        nothing, and a failure to write it must not turn a correct observation
+        into a failed reconcile that gets retried against a cluster that is fine.
+        """
+        was = _admits_code(runtime.status)
+        now = _admits_code(status)
+        if was == now:
+            return
+        try:
+            async with self._scoped(runtime.workspace_id) as conn:
+                await record_audit(
+                    conn,
+                    WorkspaceContext(
+                        workspace_id=runtime.workspace_id,
+                        principal="system:engine",
+                        role=None,
+                        scopes=[],
+                    ),
+                    action="app_runtime.code_admitted" if now else "app_runtime.code_refused",
+                    target_type="app_runtime",
+                    target_id=runtime.workspace_id,
+                    metadata={
+                        "from_status": runtime.status,
+                        "to_status": status,
+                        # The operator-legible sentence the admin surface shows,
+                        # so the audit row and the panel agree on the why.
+                        "reason": reason,
+                    },
+                )
+        except SQLAlchemyError:
+            logger.warning(
+                "app runtime flip for workspace %s could not be audited", runtime.workspace_id
+            )
 
     async def _write(
         self,
@@ -883,6 +1202,7 @@ class PgWorkspaceRuntimeReconciler:
         reason: str | None = None,
         endpoint: str | None = None,
         observed: RuntimeObservation | None = None,
+        secret: SecretObservation | None = None,
     ) -> None:
         """The observed columns, and only ever those.
 
@@ -906,6 +1226,13 @@ class PgWorkspaceRuntimeReconciler:
             "updated_at = now()",
             "status_since = CASE WHEN status = :status THEN status_since ELSE now() END",
         ]
+        if secret is not None and secret.resource_version is not None:
+            # Only what was actually read. A Secret that could not be reached
+            # tells us nothing about which version the pod is mounting, and
+            # blanking the column would make the next tick roll the pod to
+            # rediscover a fact it already had.
+            sets.append("mtls_resource_version = :mtls_version")
+            params["mtls_version"] = secret.resource_version
         if observed is not None and observed.error is None:
             sets += [
                 "contract_version = :contract",
@@ -968,6 +1295,13 @@ def build_workspace_runtime_reconciler(
         provisioner=provisioner,
         probe=GrpcRuntimeProbe(credentials=credentials),
         egress=build_egress_gateway_reconciler(engine, settings=settings),
+        # T5.4. Tied to the chart being configured, like the provisioner: a
+        # control plane that installs nothing owns no Secret to inspect, and
+        # reporting a shortfall it cannot fix would take a working self-host
+        # runtime away for a Secret somebody else manages.
+        secrets=KubectlSecretInspector(kubectl_bin=settings.app_runtime_kubectl_bin)
+        if chart
+        else None,
     )
 
 

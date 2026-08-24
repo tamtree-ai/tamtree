@@ -24,6 +24,7 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | `TAMTREE_APP_RUNTIME_HELM_BIN` | `str` | `helm` |  |
 | `TAMTREE_APP_RUNTIME_IMAGE_DIGEST` | `str` | — |  |
 | `TAMTREE_APP_RUNTIME_KEY_FILE` | `str` | — |  |
+| `TAMTREE_APP_RUNTIME_KUBECTL_BIN` | `str` | `kubectl` | T5.4: how the reconciler reads a runtime's mTLS Secret — key names, never values. Shelled for the same reason `helm` is: one kubeconfig, one RBAC, no second authentication path to keep in step with the first. |
 | `TAMTREE_APP_RUNTIME_NAMESPACE` | `str` | `tamtree-runtimes` | How the reconciler actuates the cluster. Empty `chart` means it does not: it still probes and records observed state, which is the self-host and dev shape where something else (Compose, a human, an operator) owns the pod's lifecycle. Hosted sets all of these. |
 | `TAMTREE_APP_RUNTIME_PROVISION_TIMEOUT_S` | `int` | `600` | How long a runtime may sit in `provisioning` before the reconciler calls it `failed` and stops retrying. Long enough for an image pull on a cold node, short enough that a workspace is not told "starting…" for an hour. |
 | `TAMTREE_APP_RUNTIME_WAKE_TIMEOUT_S` | `int` | `90` | D-RT1: how long a dispatch waits for a scaled-to-zero runtime to come back before failing the step. Generous, because a cold node has an image to pull, and bounded, because holding a worker slot until the step's own timeout tells the user nothing. |

@@ -379,6 +379,12 @@ class Settings(BaseSettings):
     app_runtime_helm_bin: str = Field(
         default="helm", validation_alias="TAMTREE_APP_RUNTIME_HELM_BIN"
     )
+    # T5.4: how the reconciler reads a runtime's mTLS Secret — key names,
+    # never values. Shelled for the same reason `helm` is: one kubeconfig, one
+    # RBAC, no second authentication path to keep in step with the first.
+    app_runtime_kubectl_bin: str = Field(
+        default="kubectl", validation_alias="TAMTREE_APP_RUNTIME_KUBECTL_BIN"
+    )
     # **A security parameter, not a polling preference** (see the 1787519060
     # migration): the isolation floor is read from the pod's last health report,
     # so a runtime that stops meeting it keeps admitting work for at most this

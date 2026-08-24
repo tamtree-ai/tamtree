@@ -13,8 +13,10 @@ reconciler is not entitled to make fails here rather than in production.
 """
 
 import json
+import shlex
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -23,14 +25,18 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_server.app_runtime import evaluate_lift, load_runtime
 from tamtree_server.app_runtime_egress import build_egress_gateway_reconciler
 from tamtree_server.app_runtime_reconciler import (
+    MTLS_SECRET_KEYS,
     HelmRuntimeProvisioner,
+    KubectlSecretInspector,
     PgWorkspaceRuntimeReconciler,
     RuntimeObservation,
     RuntimePlan,
     RuntimeWaker,
+    SecretObservation,
     build_workspace_runtime_reconciler,
     build_workspace_runtime_waker,
     runtime_endpoint,
+    secret_shortfall,
 )
 from tamtree_server.settings import Settings
 
@@ -168,6 +174,7 @@ def _reconciler(
     *,
     provisioner: FakeProvisioner | None = None,
     probe: FakeProbe | None = None,
+    secrets: Any | None = None,
     **setting_overrides: Any,
 ) -> PgWorkspaceRuntimeReconciler:
     return PgWorkspaceRuntimeReconciler(
@@ -175,6 +182,7 @@ def _reconciler(
         settings=settings(**setting_overrides),
         provisioner=provisioner,
         probe=probe or FakeProbe(healthy()),
+        secrets=secrets,
     )
 
 
@@ -1158,3 +1166,329 @@ def test_a_half_configured_gateway_is_no_gateway_at_all() -> None:
     )
 
     assert HelmRuntimeProvisioner._egress_values(plan) == {}
+
+
+# --- the Secret the pod mounts (T5.4) -----------------------------------------
+
+
+class FakeSecrets:
+    """A cluster that answers about one Secret, however the test needs it to."""
+
+    def __init__(self, *answers: SecretObservation) -> None:
+        self._answers = list(answers) or [_secret()]
+        self.inspected: list[str] = []
+
+    async def inspect(self, name: str, *, namespace: str) -> SecretObservation:
+        self.inspected.append(name)
+        return self._answers.pop(0) if len(self._answers) > 1 else self._answers[0]
+
+
+def _secret(**overrides: Any) -> SecretObservation:
+    fields: dict[str, Any] = {
+        "found": True,
+        "resource_version": "4021",
+        "keys": frozenset(MTLS_SECRET_KEYS),
+        **overrides,
+    }
+    return SecretObservation(**fields)
+
+
+def test_the_floor_accepts_exactly_a_pods_own_identity() -> None:
+    assert (
+        secret_shortfall(_secret(), workspace_id="ws-1", secret_name="tamtree-rt-ws-1-tls") is None
+    )
+
+
+def test_a_secret_that_grew_a_key_is_named_not_shrugged_at() -> None:
+    """Overview risk 3 arriving. The one Secret this pod mounts is where
+    credentials would land if anything ever put them somewhere convenient, and
+    the pod cannot check its own Secret — so the control plane does, and says
+    which key appeared. The key's *name*, never its value."""
+    shortfall = secret_shortfall(
+        _secret(keys=frozenset(MTLS_SECRET_KEYS | {"stripe-api-key"})),
+        workspace_id="ws-1",
+        secret_name="tamtree-rt-ws-1-tls",
+    )
+
+    assert shortfall is not None
+    assert "stripe-api-key" in shortfall
+
+
+def test_a_secret_issued_for_another_workspace_is_refused() -> None:
+    """The single failure mTLS exists to prevent: a pod serving another tenant's
+    identity. A name cannot catch it — two releases can be made to name one
+    Secret — so the chart stamps the workspace on the Secret and this reads it."""
+    shortfall = secret_shortfall(
+        _secret(workspace_id="ws-2"), workspace_id="ws-1", secret_name="tamtree-rt-ws-1-tls"
+    )
+
+    assert shortfall == "its mTLS Secret was issued for a different workspace"
+
+
+def test_an_unlabelled_secret_is_accepted_rather_than_treated_as_a_mismatch() -> None:
+    """A platform running its own PKI may label nothing, and that is a supported
+    shape the chart documents. Refusing it would make this check a compatibility
+    break rather than a control — and the deployments it would break are exactly
+    the ones that never had the failure it detects."""
+    assert (
+        secret_shortfall(
+            _secret(workspace_id=None), workspace_id="ws-1", secret_name="tamtree-rt-ws-1-tls"
+        )
+        is None
+    )
+
+
+async def test_a_runtime_whose_identity_has_not_been_issued_is_not_dialed(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Waiting on cert-manager used to surface as "the runtime never became
+    ready" with nothing to act on. It now says which step has not happened, and
+    it stays `provisioning` — an issuer taking a minute is the ordinary first
+    minute of a runtime's life, not a failure."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="provisioning")
+    probe = FakeProbe(healthy())
+    reconciler = _reconciler(
+        engine_role_engine,
+        provisioner=FakeProvisioner(),
+        probe=probe,
+        secrets=FakeSecrets(SecretObservation(found=False)),
+    )
+
+    result = await reconciler.reconcile(ws)
+
+    assert result.status == "provisioning"
+    assert "has not been issued yet" in (result.reason or "")
+    # Never asked whether it is healthy: a healthy answer from a pod whose
+    # identity is wrong is the more convincing of the two facts and the wrong
+    # one to act on.
+    assert probe.dialed == []
+
+
+async def test_a_secret_carrying_more_than_an_identity_takes_the_runtime_down(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="ready", isolation=FLOOR, contract_version=1)
+    reconciler = _reconciler(
+        engine_role_engine,
+        provisioner=FakeProvisioner(),
+        probe=FakeProbe(healthy()),
+        secrets=FakeSecrets(_secret(keys=frozenset(MTLS_SECRET_KEYS | {"oauth-refresh-token"}))),
+    )
+
+    result = await reconciler.reconcile(ws)
+
+    assert result.status == "unhealthy"
+    assert "oauth-refresh-token" in (result.reason or "")
+
+
+async def test_a_rotated_certificate_rolls_the_pod(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """A mounted Secret updates in place, but Envoy read those files at boot.
+    Without this the rotation is invisible until the chain expires, and edge ⑦
+    goes down for that tenant at a moment unrelated to any deploy."""
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="ready",
+        isolation=FLOOR,
+        contract_version=1,
+        image_digest="sha256:" + "a" * 64,
+    )
+    provisioner = FakeProvisioner()
+    reconciler = _reconciler(
+        engine_role_engine,
+        provisioner=provisioner,
+        probe=FakeProbe(healthy()),
+        secrets=FakeSecrets(_secret(resource_version="4021")),
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST="sha256:" + "a" * 64,
+    )
+
+    # First tick: the version is new to the row, so the pod is rolled with it.
+    await reconciler.reconcile(ws)
+    assert provisioner.applied[-1].mtls_version == "4021"
+    assert (await _row(admin_engine, ws)).mtls_resource_version == "4021"
+
+    # Second tick: nothing rotated, so nothing is re-applied. A steady fleet must
+    # not roll every tenant's runtime once a minute.
+    applied = len(provisioner.applied)
+    await reconciler.reconcile(ws)
+    assert len(provisioner.applied) == applied
+
+
+async def test_a_deployment_that_inspects_nothing_still_reconciles(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """No inspector is the self-host and dev shape, and it is a weaker claim
+    than a checked one — so it is expressed as the absence of the component
+    rather than as a flag that would make an unchecked Secret look checked."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="provisioning")
+    reconciler = _reconciler(engine_role_engine, provisioner=FakeProvisioner())
+
+    result = await reconciler.reconcile(ws)
+
+    assert result.status == "ready"
+    assert (await _row(admin_engine, ws)).mtls_resource_version is None
+
+
+# --- the flip, written down (T5.5) --------------------------------------------
+
+
+async def _audit(engine: AsyncEngine, workspace_id: str) -> list[Any]:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        return list(
+            (
+                await conn.execute(
+                    text(
+                        "SELECT action, metadata FROM audit_log WHERE workspace_id = :ws"
+                        " AND action LIKE 'app_runtime.code%' ORDER BY created_at"
+                    ),
+                    {"ws": workspace_id},
+                )
+            ).all()
+        )
+
+
+async def test_a_runtime_becoming_ready_is_recorded_as_the_entitlement_arriving(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The lift is never cached, which makes it a query — and a query leaves no
+    trace. The transition is the event, and this reconciler is the only thing
+    that sees a transition rather than a state."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="provisioning")
+    reconciler = _reconciler(engine_role_engine, provisioner=FakeProvisioner())
+
+    await reconciler.reconcile(ws)
+
+    rows = await _audit(admin_engine, ws)
+    assert [row.action for row in rows] == ["app_runtime.code_admitted"]
+    assert rows[0].metadata["to_status"] == "ready"
+
+
+async def test_a_runtime_going_unhealthy_says_when_and_why_code_stopped_being_admitted(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Without this a workspace stops being allowed to run code at 14:03 and
+    nothing anywhere says so — the next publish just fails, and whoever reads
+    the 403 has no way to learn when the ground moved."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="ready", isolation=FLOOR, contract_version=1)
+    reconciler = _reconciler(
+        engine_role_engine,
+        provisioner=FakeProvisioner(),
+        probe=FakeProbe(healthy(isolation={"runtime_class": ""})),
+    )
+
+    await reconciler.reconcile(ws)
+
+    rows = await _audit(admin_engine, ws)
+    assert [row.action for row in rows] == ["app_runtime.code_refused"]
+    assert "kernel-isolating" in rows[0].metadata["reason"]
+    assert rows[0].metadata["from_status"] == "ready"
+
+
+async def test_scaling_to_zero_is_not_the_entitlement_going_away(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """`ready → sleeping` is a cost optimisation, and admission lifts for both —
+    a sleeping runtime exists, met the floor when it last served, and a dispatch
+    brings it back. Auditing it would fill the log with movement that changes
+    nothing about who may run code, and would tell an admin their entitlement
+    flickers with traffic."""
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="ready",
+        isolation=FLOOR,
+        contract_version=1,
+        last_used_at=datetime.now(UTC) - timedelta(hours=2),
+    )
+    reconciler = _reconciler(engine_role_engine, provisioner=FakeProvisioner())
+
+    result = await reconciler.reconcile(ws)
+
+    assert result.status == "sleeping"
+    assert await _audit(admin_engine, ws) == []
+
+
+# --- what actually reaches kubectl --------------------------------------------
+
+
+def _fake_kubectl(tmp_path: Path, *, stdout: str = "", stderr: str = "", code: int = 0) -> str:
+    """A `kubectl` that answers however the test needs. Shelling is the thing
+    under test here — a mock of the inspector would prove nothing about the two
+    parts that can actually be wrong: the flags and the parse."""
+    script = tmp_path / "kubectl"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"printf %s {shlex.quote(stdout)}\n"
+        f"printf %s {shlex.quote(stderr)} >&2\n"
+        f"exit {code}\n"
+    )
+    script.chmod(0o755)
+    return str(script)
+
+
+async def test_the_inspector_reads_key_names_and_never_their_values(tmp_path: Path) -> None:
+    """The values are the pod's private key. They cross the pipe because
+    `-o json` is the only output form that can enumerate `data`'s keys, and they
+    stop in the expression that parses it — nothing here stores, logs or raises
+    them."""
+    payload = json.dumps(
+        {
+            "metadata": {
+                "resourceVersion": "88213",
+                "labels": {"tamtree.io/workspace-id": "ws-1"},
+            },
+            "data": {"tls.crt": "aGVsbG8=", "tls.key": "c2VjcmV0", "ca.crt": "Y2E="},
+        }
+    )
+    inspector = KubectlSecretInspector(kubectl_bin=_fake_kubectl(tmp_path, stdout=payload))
+
+    observation = await inspector.inspect("tamtree-rt-ws-1-tls", namespace="tamtree-runtimes")
+
+    assert observation.found is True
+    assert observation.resource_version == "88213"
+    assert observation.keys == MTLS_SECRET_KEYS
+    assert observation.workspace_id == "ws-1"
+    # The material is nowhere on the object that leaves this call.
+    assert "c2VjcmV0" not in repr(observation)
+
+
+async def test_a_secret_that_is_not_there_is_not_an_error(tmp_path: Path) -> None:
+    """ "Not issued yet" and "the control plane cannot see its own cluster" are
+    different tickets, and only the first is a reason to keep waiting."""
+    inspector = KubectlSecretInspector(
+        kubectl_bin=_fake_kubectl(
+            tmp_path, stderr='Error from server (NotFound): secrets "x" not found', code=1
+        )
+    )
+
+    observation = await inspector.inspect("x", namespace="tamtree-runtimes")
+
+    assert (observation.found, observation.error) == (False, None)
+
+
+async def test_a_cluster_that_cannot_be_reached_refuses_rather_than_reports_empty(
+    tmp_path: Path,
+) -> None:
+    """An unreadable Secret must not look like a Secret with no keys — that
+    would read as a shortfall in the *tenant's* runtime for a fault that was
+    ours, and take their entitlement away for it."""
+    inspector = KubectlSecretInspector(
+        kubectl_bin=_fake_kubectl(tmp_path, stderr="Unable to connect to the server", code=1)
+    )
+
+    observation = await inspector.inspect("x", namespace="tamtree-runtimes")
+
+    assert observation.error is not None
+    assert observation.found is False

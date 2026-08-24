@@ -58,6 +58,7 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         # transaction as the change — which tier a workspace moved off is the
         # part worth keeping, and a generic `create`/`delete` row loses it.
         ("POST", "/api/app-runtime"),
+        ("PATCH", "/api/app-runtime"),
         ("DELETE", "/api/app-runtime"),
         ("DELETE", "/api/keys/{key_id}"),
         ("DELETE", "/api/policies/{policy_id}"),
@@ -104,6 +105,7 @@ ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
     ("DELETE", "/api/workspaces/invites/{invite_id}"): ("invite.revoke", "invite"),
     ("DELETE", "/api/workspaces/members/{user_id}"): ("member.remove", "member"),
     ("PATCH", "/api/workspaces/members/{user_id}"): ("member.role_change", "member"),
+    ("PATCH", "/api/app-runtime"): ("app_runtime.channel_changed", "app_runtime"),
     ("POST", "/api/app-runtime"): ("app_runtime.requested", "app_runtime"),
     ("POST", "/api/change-proposals/{proposal_id}/dismiss"): (
         "change_proposal.dismiss",

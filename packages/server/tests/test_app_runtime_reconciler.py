@@ -129,6 +129,7 @@ async def _seed(engine: AsyncEngine, workspace_id: str, **columns: Any) -> None:
         "last_health_at": None,
         "last_used_at": None,
         "idle_gc_seconds": 300,
+        "release_channel": "stable",
         **columns,
     }
     async with engine.begin() as conn:
@@ -139,10 +140,10 @@ async def _seed(engine: AsyncEngine, workspace_id: str, **columns: Any) -> None:
             text(
                 "INSERT INTO workspace_runtimes (workspace_id, status, status_since, endpoint,"
                 " contract_version, isolation, image_digest, last_health_at, last_used_at,"
-                " idle_gc_seconds)"
+                " idle_gc_seconds, release_channel)"
                 " VALUES (:ws, :status, :status_since, :endpoint, :contract_version,"
                 " CAST(:isolation AS jsonb), :image_digest, :last_health_at, :last_used_at,"
-                " :idle_gc_seconds)"
+                " :idle_gc_seconds, :release_channel)"
             ),
             {
                 "ws": workspace_id,
@@ -337,6 +338,283 @@ async def test_a_new_image_digest_rolls_the_pod(
     ).reconcile(ws)
 
     assert [plan.image_digest for plan in provisioner.applied] == ["sha:new"]
+
+
+# --- canary-by-workspace (Pipeline A stage 8) ---------------------------------
+#
+# A release sets both digests at once and the reconciler decides who moves when.
+# Every test below is one row of that decision table, because the failure mode
+# it guards is a rollout that reaches every tenant at once — which is the whole
+# reason the plan asks for a canary rather than a deploy.
+
+
+def _digest(name: str) -> str:
+    """A digest nobody else in this module is using.
+
+    The soak is a *fleet-wide* read — `_canary_has_soaked` walks every workspace
+    in the database — and these tests share one. Distinct digests per test are
+    what keep one test's broken canary from blocking another's promotion, and
+    they are also what production looks like: two releases are never the same
+    digest.
+    """
+    return f"sha:{name}-{uuid.uuid4().hex[:8]}"
+
+
+async def _no_canaries(admin_engine: AsyncEngine) -> None:
+    """Put the whole fleet back on `stable`.
+
+    For the one case that cannot be built by adding rows: a deployment where
+    nobody is a canary. Every other test in this module leaves canary rows
+    behind, and "no canary programme" is a statement about all of them.
+    """
+    async with admin_engine.begin() as conn:
+        rows = (await conn.execute(text("SELECT id FROM workspaces"))).all()
+        for row in rows:
+            await conn.execute(
+                text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": str(row.id)}
+            )
+            await conn.execute(
+                text(
+                    "UPDATE workspace_runtimes SET release_channel = 'stable'"
+                    " WHERE workspace_id = :ws"
+                ),
+                {"ws": str(row.id)},
+            )
+
+
+async def _ready_on(engine: AsyncEngine, ws: str, digest: str, **columns: Any) -> None:
+    await _seed(
+        engine,
+        ws,
+        status="ready",
+        endpoint="dns:///rt:50051",
+        image_digest=digest,
+        **columns,
+    )
+
+
+async def test_a_canary_workspace_takes_the_new_build_first(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The canary channel is the whole mechanism: this workspace rolls while
+    stable is still pointing at the previous digest."""
+    old, new = _digest("old"), _digest("new")
+    canary_ws = await _workspace(admin_engine)
+    stable_ws = await _workspace(admin_engine)
+    await _ready_on(admin_engine, canary_ws, old, release_channel="canary")
+    await _ready_on(admin_engine, stable_ws, old)
+
+    provisioner = FakeProvisioner()
+    reconciler = _reconciler(
+        engine_role_engine,
+        provisioner=provisioner,
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST=old,
+        TAMTREE_APP_RUNTIME_CANARY_DIGEST=new,
+    )
+    await reconciler.reconcile(canary_ws)
+    await reconciler.reconcile(stable_ws)
+
+    assert [plan.image_digest for plan in provisioner.applied] == [new]
+
+
+async def test_the_fleet_waits_for_the_canary_to_soak(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Promotion in flight: stable now names the digest the canary is running.
+
+    The stable workspace keeps what it has until that digest has been healthy on
+    the canary fleet for the soak window — which is the plan's "the reconciler
+    rolls the rest only after 24 h of clean canary", expressed as a resolution
+    rather than as a job that sleeps for a day.
+    """
+    old, new = _digest("old"), _digest("new")
+    canary_ws = await _workspace(admin_engine)
+    stable_ws = await _workspace(admin_engine)
+    await _ready_on(
+        admin_engine,
+        canary_ws,
+        new,
+        release_channel="canary",
+        status_since=datetime.now(UTC) - timedelta(hours=1),
+    )
+    await _ready_on(admin_engine, stable_ws, old)
+
+    held = FakeProvisioner()
+    await _reconciler(
+        engine_role_engine,
+        provisioner=held,
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_SOAK_HOURS="24",
+    ).reconcile(stable_ws)
+    assert held.applied == [], "the fleet rolled before the canary had soaked"
+
+    # Same fleet, half an hour of soak required instead of twenty-four.
+    rolled = FakeProvisioner()
+    await _reconciler(
+        engine_role_engine,
+        provisioner=rolled,
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_SOAK_HOURS="0.5",
+    ).reconcile(stable_ws)
+    assert [plan.image_digest for plan in rolled.applied] == [new]
+
+
+async def test_a_canary_that_broke_blocks_the_promotion(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """One unhealthy canary outranks any number of soaked ones.
+
+    This is the case the whole mechanism exists for: the build that broke the
+    workspaces which took it first must not reach the ones that did not.
+    """
+    old, new = _digest("old"), _digest("new")
+    soaked = await _workspace(admin_engine)
+    broken = await _workspace(admin_engine)
+    stable_ws = await _workspace(admin_engine)
+    long_ago = datetime.now(UTC) - timedelta(days=2)
+    await _ready_on(admin_engine, soaked, new, release_channel="canary", status_since=long_ago)
+    await _seed(
+        admin_engine,
+        broken,
+        status="unhealthy",
+        endpoint="dns:///rt:50051",
+        image_digest=new,
+        release_channel="canary",
+        status_since=long_ago,
+    )
+    await _ready_on(admin_engine, stable_ws, old)
+
+    provisioner = FakeProvisioner()
+    await _reconciler(
+        engine_role_engine,
+        provisioner=provisioner,
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_SOAK_HOURS="1",
+    ).reconcile(stable_ws)
+
+    assert provisioner.applied == []
+
+
+async def test_a_deployment_with_no_canary_workspaces_rolls_immediately(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """No canary programme means nothing to wait for. Holding every rollout
+    forever, waiting for a fleet nobody labelled, would be a footgun rather than
+    a control — and it is the state every self-host deployment is in."""
+    old, new = _digest("old"), _digest("new")
+    stable_ws = await _workspace(admin_engine)
+    await _ready_on(admin_engine, stable_ws, old)
+    await _no_canaries(admin_engine)
+
+    provisioner = FakeProvisioner()
+    await _reconciler(
+        engine_role_engine,
+        provisioner=provisioner,
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_DIGEST=new,
+    ).reconcile(stable_ws)
+
+    assert [plan.image_digest for plan in provisioner.applied] == [new]
+
+
+async def test_a_rollback_does_not_wait_for_anything(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The hold binds only while stable *is* the digest under canary. Pointing
+    stable somewhere else is what a rollback is, and a rollback that has to soak
+    for a day is not one."""
+    previous, new = _digest("previous"), _digest("new")
+    canary_ws = await _workspace(admin_engine)
+    stable_ws = await _workspace(admin_engine)
+    await _ready_on(admin_engine, canary_ws, new, release_channel="canary")
+    await _ready_on(admin_engine, stable_ws, new)
+
+    provisioner = FakeProvisioner()
+    await _reconciler(
+        engine_role_engine,
+        provisioner=provisioner,
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST=previous,
+        TAMTREE_APP_RUNTIME_CANARY_DIGEST=new,
+    ).reconcile(stable_ws)
+
+    assert [plan.image_digest for plan in provisioner.applied] == [previous]
+
+
+async def test_a_first_install_during_a_promotion_gets_the_current_stable(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The hold protects a *running* pod. A workspace provisioning its first
+    runtime has none, and refusing to install one because someone else's canary
+    is soaking would be the worse outcome."""
+    new = _digest("new")
+    canary_ws = await _workspace(admin_engine)
+    fresh = await _workspace(admin_engine)
+    await _ready_on(admin_engine, canary_ws, new, release_channel="canary")
+    await _seed(admin_engine, fresh, status="requested")
+
+    provisioner = FakeProvisioner()
+    await _reconciler(
+        engine_role_engine,
+        provisioner=provisioner,
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_DIGEST=new,
+    ).reconcile(fresh)
+
+    assert [plan.image_digest for plan in provisioner.applied] == [new]
+
+
+async def test_the_soak_verdict_is_cached_for_one_health_interval(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Stated as a test because it is a real, deliberate staleness.
+
+    Recomputing the fleet's soak for every held workspace on every tick would
+    make a promotion window quadratic in queries. The cost is that a rollout can
+    begin up to one interval late — a minute against a soak measured in hours —
+    and this is where that trade is written down.
+    """
+    old, new = _digest("old"), _digest("new")
+    canary_ws = await _workspace(admin_engine)
+    stable_ws = await _workspace(admin_engine)
+    await _ready_on(admin_engine, canary_ws, new, release_channel="canary")
+    await _ready_on(admin_engine, stable_ws, old)
+
+    provisioner = FakeProvisioner()
+    reconciler = _reconciler(
+        engine_role_engine,
+        provisioner=provisioner,
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_SOAK_HOURS="1",
+    )
+    await reconciler.reconcile(stable_ws)
+    assert provisioner.applied == []
+
+    # The canary now looks soaked, but the verdict this tick was already taken.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": canary_ws}
+        )
+        await conn.execute(
+            text("UPDATE workspace_runtimes SET status_since = :then WHERE workspace_id = :ws"),
+            {"ws": canary_ws, "then": datetime.now(UTC) - timedelta(days=1)},
+        )
+    await reconciler.reconcile(stable_ws)
+    assert provisioner.applied == []
+
+    # A worker that started after the cache expired sees it immediately.
+    fresh_provisioner = FakeProvisioner()
+    await _reconciler(
+        engine_role_engine,
+        provisioner=fresh_provisioner,
+        TAMTREE_APP_RUNTIME_IMAGE_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_DIGEST=new,
+        TAMTREE_APP_RUNTIME_CANARY_SOAK_HOURS="1",
+    ).reconcile(stable_ws)
+    assert [plan.image_digest for plan in fresh_provisioner.applied] == [new]
 
 
 # --- every way a runtime fails to become ready --------------------------------

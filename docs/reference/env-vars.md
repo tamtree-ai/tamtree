@@ -12,6 +12,8 @@ Read by `Settings` (§18.1), the one module that reads the environment. Every on
 | Variable | Type | Default | Notes |
 |---|---|---|---|
 | `TAMTREE_ALLOW_WORKSPACE_CREATE` | `bool` | `True` | WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7). |
+| `TAMTREE_APP_RUNTIME_CANARY_DIGEST` | `str` | — | Canary-by-workspace (Pipeline A stage 8, batch 4). A release sets both digests; workspaces on the `canary` channel roll onto this one straight away, and everyone else waits until it has been healthy there for the soak window below. Empty means no canary is in flight, which is the steady state — the pair is only ever different during a rollout.  Setting the stable digest to something that is *not* the current canary is unconstrained on purpose: that is what a rollback is, and a rollback that has to soak for a day is not one. |
+| `TAMTREE_APP_RUNTIME_CANARY_SOAK_HOURS` | `float` | `24.0` | The plan's 24 hours, settable because "clean canary metrics" is a judgement whose window belongs to whoever is on call, not to this file. `0` promotes immediately, which is the self-host and staging shape where the canary fleet and the whole fleet are the same one workspace. |
 | `TAMTREE_APP_RUNTIME_CA_FILE` | `str` | — | Edge ⑦'s client identity (D16, external-runtime batch 3). All three or none: the platform CA that signs runtime pods, and this process's own certificate and key, which the pod's mTLS sidecar requires. A hosted deployment refuses to boot without them — dialing a tenant's executor in plaintext is not a degraded mode, it is a different security posture. |
 | `TAMTREE_APP_RUNTIME_CERT_FILE` | `str` | — |  |
 | `TAMTREE_APP_RUNTIME_CHART` | `str` | — |  |

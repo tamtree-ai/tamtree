@@ -42,6 +42,7 @@ class AppRuntimeOut:
             max_timeout_s (Union[None, Unset, int]):
             memory_mb (Union[None, Unset, int]):
             reason (Union[None, Unset, str]):
+            release_channel (Union[None, Unset, str]):
             status (Union[None, Unset, str]):
             status_reason (Union[None, Unset, str]):
             updated_at (Union[None, Unset, datetime.datetime]):
@@ -62,6 +63,7 @@ class AppRuntimeOut:
     max_timeout_s: Union[None, Unset, int] = UNSET
     memory_mb: Union[None, Unset, int] = UNSET
     reason: Union[None, Unset, str] = UNSET
+    release_channel: Union[None, Unset, str] = UNSET
     status: Union[None, Unset, str] = UNSET
     status_reason: Union[None, Unset, str] = UNSET
     updated_at: Union[None, Unset, datetime.datetime] = UNSET
@@ -148,6 +150,12 @@ class AppRuntimeOut:
         else:
             reason = self.reason
 
+        release_channel: Union[None, Unset, str]
+        if isinstance(self.release_channel, Unset):
+            release_channel = UNSET
+        else:
+            release_channel = self.release_channel
+
         status: Union[None, Unset, str]
         if isinstance(self.status, Unset):
             status = UNSET
@@ -201,6 +209,8 @@ class AppRuntimeOut:
             field_dict["memory_mb"] = memory_mb
         if reason is not UNSET:
             field_dict["reason"] = reason
+        if release_channel is not UNSET:
+            field_dict["release_channel"] = release_channel
         if status is not UNSET:
             field_dict["status"] = status
         if status_reason is not UNSET:
@@ -343,6 +353,15 @@ class AppRuntimeOut:
 
         reason = _parse_reason(d.pop("reason", UNSET))
 
+        def _parse_release_channel(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        release_channel = _parse_release_channel(d.pop("release_channel", UNSET))
+
         def _parse_status(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -394,6 +413,7 @@ class AppRuntimeOut:
             max_timeout_s=max_timeout_s,
             memory_mb=memory_mb,
             reason=reason,
+            release_channel=release_channel,
             status=status,
             status_reason=status_reason,
             updated_at=updated_at,

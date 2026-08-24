@@ -1203,6 +1203,20 @@
         "title": "AgentVersionSummary",
         "type": "object"
       },
+      "AppRuntimeChannelIn": {
+        "description": "The one thing about a runtime an admin can change today.\n\nLimits (`cpu_millis`, `memory_mb`, `max_timeout_s`, `idle_gc_seconds`) land\nwith D-RT4's product review at batch 6 and deliberately have no surface yet:\nthe columns exist with defaults, and a knob shipped before the decision is a\nknob shipped without a maximum.",
+        "properties": {
+          "release_channel": {
+            "title": "Release Channel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "release_channel"
+        ],
+        "title": "AppRuntimeChannelIn",
+        "type": "object"
+      },
       "AppRuntimeOut": {
         "description": "What this workspace's compute looks like, in the order an admin asks it.\n\n`tier` is the answer to the SEC-D3 question and takes three values, not two:\n`app_runtime` (the pod runs this workspace's code), `subprocess` (the\nself-host sandbox does), and `unavailable` \u2014 a hosted workspace with no\nusable runtime, where the honest answer is that nothing may run code here.\nReporting that third state as `subprocess` would be the exact lie the\nno-fallback rule exists to prevent.",
         "properties": {
@@ -1342,6 +1356,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "release_channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Channel"
           },
           "status": {
             "anyOf": [

@@ -55,6 +55,7 @@ from tamtree_engine.models import RuntimeReconcileResult
 from tamtree_sdk.workspace_runtime import CONTRACT_MAJOR
 
 from tamtree_server.app_runtime import (
+    CHANNEL_CANARY,
     STATUS_DEPROVISIONING,
     STATUS_FAILED,
     STATUS_PROVISIONING,
@@ -385,6 +386,8 @@ class PgWorkspaceRuntimeReconciler:
         self._provisioner = provisioner
         self._probe = probe or GrpcRuntimeProbe()
         self._contract_major = contract_major
+        #: digest -> (monotonic stamp, verdict). See `_canary_has_soaked`.
+        self._soak_cache: dict[str, tuple[float, bool]] = {}
 
     # --- the sweep ---------------------------------------------------------
 
@@ -487,7 +490,7 @@ class PgWorkspaceRuntimeReconciler:
         endpoint = runtime.endpoint or self._endpoint_for(runtime.workspace_id)
         if self._should_sleep(runtime):
             return await self._sleep(runtime, endpoint)
-        if self._needs_apply(runtime):
+        if await self._needs_apply(runtime):
             if runtime.status == STATUS_REQUESTED:
                 # Written before the apply, not after: an apply that takes
                 # thirty seconds and a worker that dies at second twenty must not
@@ -596,7 +599,7 @@ class PgWorkspaceRuntimeReconciler:
             )
         return isolation_shortfall(observation.isolation)
 
-    def _needs_apply(self, runtime: WorkspaceRuntime) -> bool:
+    async def _needs_apply(self, runtime: WorkspaceRuntime) -> bool:
         """Whether the cluster is asked to converge this tick.
 
         A steady-state `ready` runtime is probed and nothing more: re-applying a
@@ -610,8 +613,105 @@ class PgWorkspaceRuntimeReconciler:
             return False
         if runtime.status != STATUS_READY:
             return True
-        desired = (self._settings.app_runtime_image_digest or "").strip()
+        desired = await self._desired_digest(runtime)
         return bool(desired) and runtime.image_digest != desired
+
+    async def _desired_digest(self, runtime: WorkspaceRuntime) -> str:
+        """Which agent build *this* workspace should be running (stage 8).
+
+        Canary-by-workspace, expressed as a resolution rather than as a
+        schedule. A release sets both digests at once and this decides who moves
+        when:
+
+        - a `canary` workspace takes the canary digest as soon as there is one;
+        - everyone else takes the stable digest — **unless** stable has just
+          become the digest still soaking on the canary fleet, in which case
+          this workspace keeps what it is running until the soak is done.
+
+        The hold is deliberately narrow. It applies only to a `ready` runtime
+        that already has a pod: a workspace provisioning its first runtime during
+        a promotion window gets the current stable digest immediately, because
+        there is no running pod to protect and refusing to install one would be
+        the worse outcome. And it applies only while stable *equals* the canary
+        digest, so setting stable to anything else — which is what a rollback is
+        — rolls everywhere at once. A rollback that has to soak for a day is not
+        a rollback.
+        """
+        stable = (self._settings.app_runtime_image_digest or "").strip()
+        canary = (self._settings.app_runtime_canary_digest or "").strip()
+        if runtime.release_channel == CHANNEL_CANARY and canary:
+            return canary
+        current = runtime.image_digest
+        promoting = bool(stable) and stable == canary
+        holdable = (
+            promoting and runtime.status == STATUS_READY and bool(current) and current != stable
+        )
+        if holdable and current is not None and not await self._canary_has_soaked(stable):
+            return current
+        return stable
+
+    async def _canary_has_soaked(self, digest: str) -> bool:
+        """Has this digest been healthy across the canary fleet long enough?
+
+        Three rules, and the third is the one that keeps a rollout from
+        deadlocking:
+
+        1. A canary runtime that is `unhealthy` or `failed` **on this digest**
+           blocks the promotion. That is the whole point of a canary — the fleet
+           does not follow a build that broke the workspaces that took it first.
+        2. Otherwise it has soaked once some canary runtime has been sitting on
+           it, ready or asleep, for `app_runtime_canary_soak_hours`. Asleep
+           counts: a runtime that served and then idled out is evidence the build
+           works, and excluding it would stall promotions in any deployment whose
+           canary tenants are quiet.
+        3. **No canary workspaces at all means nothing to wait for.** A
+           deployment that never labelled one has no canary programme, and
+           holding every rollout forever waiting for a fleet that does not exist
+           would be a footgun rather than a control.
+
+        Cached for one health interval. The verdict paces a rollout; it is not a
+        security decision, and recomputing it for every held workspace on every
+        tick would make a promotion window O(workspaces²) in queries. The cost of
+        the cache is that a rollout can start up to one interval late, which is
+        a minute against a soak measured in hours.
+        """
+        soak_s = max(0.0, float(self._settings.app_runtime_canary_soak_hours)) * 3600.0
+        now = time.monotonic()
+        cached = self._soak_cache.get(digest)
+        if cached is not None and now - cached[0] < self._settings.app_runtime_health_interval_s:
+            return cached[1]
+
+        cutoff = datetime.now(UTC) - timedelta(seconds=soak_s)
+        blocked = False
+        soaked = False
+        canary_rows = 0
+        async with self._engine.begin() as conn:
+            for workspace_id in await self._workspaces(conn):
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+                )
+                row = (
+                    await conn.execute(
+                        text(
+                            "SELECT status, image_digest, status_since FROM workspace_runtimes"
+                            " WHERE workspace_id = :ws AND release_channel = :channel"
+                        ),
+                        {"ws": workspace_id, "channel": CHANNEL_CANARY},
+                    )
+                ).first()
+                if row is None:
+                    continue
+                canary_rows += 1
+                if row.image_digest != digest:
+                    continue
+                if row.status in (STATUS_UNHEALTHY, STATUS_FAILED):
+                    blocked = True
+                elif row.status in (STATUS_READY, STATUS_SLEEPING) and row.status_since <= cutoff:
+                    soaked = True
+
+        verdict = False if blocked else (soaked or canary_rows == 0)
+        self._soak_cache[digest] = (now, verdict)
+        return verdict
 
     async def _apply(self, runtime: WorkspaceRuntime) -> None:
         provisioner = self._provisioner
@@ -621,7 +721,7 @@ class PgWorkspaceRuntimeReconciler:
             RuntimePlan(
                 workspace_id=runtime.workspace_id,
                 namespace=self._settings.app_runtime_namespace,
-                image_digest=self._settings.app_runtime_image_digest,
+                image_digest=await self._desired_digest(runtime),
                 cpu_millis=runtime.cpu_millis,
                 memory_mb=runtime.memory_mb,
                 idle_gc_seconds=runtime.idle_gc_seconds,

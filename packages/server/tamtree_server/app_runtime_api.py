@@ -38,6 +38,8 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.app_runtime import (
     APP_RUNTIME_FEATURE,
+    CHANNEL_CANARY,
+    CHANNEL_STABLE,
     STATUS_DEPROVISIONING,
     STATUS_FAILED,
     STATUS_REQUESTED,
@@ -92,6 +94,8 @@ class AppRuntimeOut(BaseModel):
     memory_mb: int | None = None
     max_timeout_s: int | None = None
     idle_gc_seconds: int | None = None
+    #: `stable` or `canary` — which agent build this workspace rolls onto first.
+    release_channel: str | None = None
     last_health_at: datetime | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -135,6 +139,7 @@ def _out(runtime: WorkspaceRuntime | None, *, tier: str, lift: LiftDecision) -> 
         memory_mb=runtime.memory_mb,
         max_timeout_s=runtime.max_timeout_s,
         idle_gc_seconds=runtime.idle_gc_seconds,
+        release_channel=runtime.release_channel,
         last_health_at=runtime.last_health_at,
         created_at=runtime.created_at,
         updated_at=runtime.updated_at,
@@ -210,6 +215,69 @@ async def request_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut
         )
     # Nothing is provisioned yet, so nothing is lifted yet — say so rather than
     # implying the tier changed the moment the row was written.
+    lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
+    return _out(runtime, tier=_tier(lift.lifted), lift=lift)
+
+
+class AppRuntimeChannelIn(BaseModel):
+    """The one thing about a runtime an admin can change today.
+
+    Limits (`cpu_millis`, `memory_mb`, `max_timeout_s`, `idle_gc_seconds`) land
+    with D-RT4's product review at batch 6 and deliberately have no surface yet:
+    the columns exist with defaults, and a knob shipped before the decision is a
+    knob shipped without a maximum.
+    """
+
+    release_channel: str
+
+
+@app_runtime_router.patch("/app-runtime")
+async def set_app_runtime_channel(
+    body: AppRuntimeChannelIn, ctx: WorkspaceDep, deps: DepsDep
+) -> AppRuntimeOut:
+    """Move this workspace between release channels (Pipeline A stage 8).
+
+    `canary` means this workspace takes a new agent build as soon as a release
+    names one, ahead of everyone else; `stable` means it waits until that build
+    has been healthy on the canary fleet for the soak window. Internal
+    workspaces are the intended canaries — that is the plan's "labeled set" —
+    but it is offered to customers too, because a tenant who wants to see the
+    next agent before their peers is asking for something reasonable and the
+    alternative is them finding out at the same moment as production.
+
+    Desired state, like the row itself: nothing here touches a cluster. The next
+    reconcile picks the digest the channel implies, and the pod rolls then.
+    Moving *out* of canary does not roll anything back — the workspace keeps the
+    build it has until stable catches up, because a downgrade is a bigger event
+    than a channel change and should be an explicit one.
+    """
+    channel = body.release_channel.strip().lower()
+    if channel not in (CHANNEL_STABLE, CHANNEL_CANARY):
+        raise ApiError(
+            422,
+            "invalid_channel",
+            f"release_channel must be '{CHANNEL_STABLE}' or '{CHANNEL_CANARY}'",
+        )
+    async with _tx(deps, ctx.workspace_id) as conn:
+        existing = await load_runtime(conn, ctx.workspace_id)
+        if existing is None:
+            raise ApiError(404, "not_found", "this workspace has no App Runtime")
+        await conn.execute(
+            text(
+                "UPDATE workspace_runtimes SET release_channel = :channel, updated_at = now()"
+                " WHERE workspace_id = :ws"
+            ),
+            {"ws": ctx.workspace_id, "channel": channel},
+        )
+        runtime = await load_runtime(conn, ctx.workspace_id)
+        await record_audit(
+            conn,
+            ctx,
+            action="app_runtime.channel_changed",
+            target_type="app_runtime",
+            target_id=ctx.workspace_id,
+            metadata={"from": existing.release_channel, "to": channel},
+        )
     lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
     return _out(runtime, tier=_tier(lift.lifted), lift=lift)
 

@@ -88,10 +88,17 @@ STATUS_FAILED = "failed"
 #: boundary between hostile tenants, whatever else it may be.
 KERNEL_ISOLATED_CLASSES = frozenset({"gvisor", "runsc"})
 
+#: Release channels (batch 4, migration 1787778260). Desired state: which agent
+#: build this workspace gets. `canary` takes the new digest as soon as a release
+#: names one; `stable` waits until it has soaked there. Anything unrecognised is
+#: read as `stable`, which is the conservative half of the pair.
+CHANNEL_STABLE = "stable"
+CHANNEL_CANARY = "canary"
+
 _COLUMNS = (
     "workspace_id, status, status_reason, endpoint, contract_version, agent_version,"
     " image_digest, isolation, cpu_millis, memory_mb, max_timeout_s, idle_gc_seconds,"
-    " last_health_at, last_used_at, status_since, created_at, updated_at"
+    " release_channel, last_health_at, last_used_at, status_since, created_at, updated_at"
 )
 
 
@@ -113,6 +120,9 @@ class WorkspaceRuntime:
     memory_mb: int
     max_timeout_s: int
     idle_gc_seconds: int
+    #: Desired, unlike everything above it that the reconciler writes: which
+    #: agent build this workspace rolls onto first (`stable` or `canary`).
+    release_channel: str
     last_health_at: datetime | None
     last_used_at: datetime | None
     #: When the current `status` began. Distinct from `updated_at`, which moves
@@ -193,6 +203,7 @@ async def load_runtime(conn: AsyncConnection, workspace_id: str) -> WorkspaceRun
         memory_mb=int(row.memory_mb),
         max_timeout_s=int(row.max_timeout_s),
         idle_gc_seconds=int(row.idle_gc_seconds),
+        release_channel=str(row.release_channel or CHANNEL_STABLE),
         last_health_at=row.last_health_at,
         last_used_at=row.last_used_at,
         status_since=row.status_since,

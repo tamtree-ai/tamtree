@@ -22,6 +22,7 @@ from .agent_used_by_flow import AgentUsedByFlow
 from .agent_version_detail import AgentVersionDetail
 from .agent_version_page import AgentVersionPage
 from .agent_version_summary import AgentVersionSummary
+from .app_runtime_channel_in import AppRuntimeChannelIn
 from .app_runtime_out import AppRuntimeOut
 from .app_runtime_out_isolation import AppRuntimeOutIsolation
 from .apply_proposal import ApplyProposal
@@ -543,6 +544,7 @@ __all__ = (
     "AgentVersionPage",
     "AgentVersionSummary",
     "ApplyProposal",
+    "AppRuntimeChannelIn",
     "AppRuntimeOut",
     "AppRuntimeOutIsolation",
     "AssetOut",

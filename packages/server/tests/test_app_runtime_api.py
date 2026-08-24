@@ -193,10 +193,48 @@ async def test_a_released_runtime_can_be_asked_for_again(api: httpx.AsyncClient)
     assert resp.json()["status"] == "requested"
 
 
-async def test_both_mutations_are_audited(api: httpx.AsyncClient, app_engine: AsyncEngine) -> None:
-    """Moving a tenant onto a different execution substrate is an act an owner
-    should be able to find later (SEC-H1)."""
+# --- release channels (Pipeline A stage 8) --------------------------------------
+
+
+async def test_a_new_runtime_is_on_the_stable_channel(api: httpx.AsyncClient) -> None:
+    """The conservative default, and the one every existing row got by
+    migration: a workspace takes a new agent build when everyone does."""
     assert (await api.post("/api/app-runtime", headers=CSRF)).status_code == 201
+    assert (await _get(api))["release_channel"] == "stable"
+
+
+async def test_a_workspace_can_move_onto_the_canary_channel(api: httpx.AsyncClient) -> None:
+    """Desired state, like the row itself — nothing rolls here. The next
+    reconcile picks the digest the channel implies."""
+    assert (await api.post("/api/app-runtime", headers=CSRF)).status_code == 201
+    resp = await api.patch("/api/app-runtime", json={"release_channel": "canary"}, headers=CSRF)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["release_channel"] == "canary"
+    assert (await _get(api))["release_channel"] == "canary"
+
+
+async def test_an_invented_channel_is_refused(api: httpx.AsyncClient) -> None:
+    """Two values and a CHECK. A typo that reached the column would be read as
+    `stable` by every reader, which is safe and silent — so it is refused at the
+    surface where it can still be reported."""
+    assert (await api.post("/api/app-runtime", headers=CSRF)).status_code == 201
+    resp = await api.patch("/api/app-runtime", json={"release_channel": "beta"}, headers=CSRF)
+    assert resp.status_code == 422, resp.text
+
+
+async def test_setting_a_channel_without_a_runtime_is_a_404(api: httpx.AsyncClient) -> None:
+    resp = await api.patch("/api/app-runtime", json={"release_channel": "canary"}, headers=CSRF)
+    assert resp.status_code == 404, resp.text
+
+
+async def test_every_mutation_is_audited(api: httpx.AsyncClient, app_engine: AsyncEngine) -> None:
+    """Moving a tenant onto a different execution substrate is an act an owner
+    should be able to find later (SEC-H1) — and so is putting them on a build
+    nobody else is running yet."""
+    assert (await api.post("/api/app-runtime", headers=CSRF)).status_code == 201
+    assert (
+        await api.patch("/api/app-runtime", json={"release_channel": "canary"}, headers=CSRF)
+    ).status_code == 200
     assert (await api.delete("/api/app-runtime", headers=CSRF)).status_code == 204
     workspace_id = await _workspace_id(api)
     async with app_engine.begin() as conn:
@@ -215,4 +253,8 @@ async def test_both_mutations_are_audited(api: httpx.AsyncClient, app_engine: As
                 )
             ).all()
         ]
-    assert actions == ["app_runtime.requested", "app_runtime.released"]
+    assert actions == [
+        "app_runtime.requested",
+        "app_runtime.channel_changed",
+        "app_runtime.released",
+    ]

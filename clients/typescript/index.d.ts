@@ -1008,6 +1008,19 @@ export interface components {
             version: number;
         };
         /**
+         * AppRuntimeChannelIn
+         * @description The one thing about a runtime an admin can change today.
+         *
+         *     Limits (`cpu_millis`, `memory_mb`, `max_timeout_s`, `idle_gc_seconds`) land
+         *     with D-RT4's product review at batch 6 and deliberately have no surface yet:
+         *     the columns exist with defaults, and a knob shipped before the decision is a
+         *     knob shipped without a maximum.
+         */
+        AppRuntimeChannelIn: {
+            /** Release Channel */
+            release_channel: string;
+        };
+        /**
          * AppRuntimeOut
          * @description What this workspace's compute looks like, in the order an admin asks it.
          *
@@ -1052,6 +1065,8 @@ export interface components {
             memory_mb?: number | null;
             /** Reason */
             reason?: string | null;
+            /** Release Channel */
+            release_channel?: string | null;
             /** Status */
             status?: string | null;
             /** Status Reason */

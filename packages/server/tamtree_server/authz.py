@@ -259,6 +259,7 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # the other governance acts.
     ("GET", "/api/app-runtime"): _VIEWER,
     ("POST", "/api/app-runtime"): _ADMIN,
+    ("PATCH", "/api/app-runtime"): _ADMIN,
     ("DELETE", "/api/app-runtime"): _ADMIN,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     # export walks prompts/skills across the closure — an editor concern, not

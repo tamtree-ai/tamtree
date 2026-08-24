@@ -142,10 +142,17 @@ _NO_EGRESS_NOTE = (
 )
 
 #: And when there is one: the same list governs both tiers, but only this tier
-#: has a hard ceiling — there is no 'full internet access' behind the gateway.
+#: has two hard ceilings — there is no 'full internet access' behind the gateway,
+#: and the one route out of the pod is an HTTP proxy. The protocol sentence is
+#: here rather than only in the docs because the failure it prevents is silent
+#: from the author's side: a step that opens a raw socket to a website the
+#: allowlist permits gets a connection error naming nothing, on a host the panel
+#: right above it lists as allowed.
 _EGRESS_NOTE = (
     "Code steps running in the App Runtime can reach these websites and no "
-    "others; 'Full internet access' is not available in this tier."
+    "others; 'Full internet access' is not available in this tier. Connections "
+    "go over HTTP or HTTPS — code that opens a raw socket to an allowed website "
+    "will not connect."
 )
 
 

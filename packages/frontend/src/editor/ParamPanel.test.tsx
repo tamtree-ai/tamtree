@@ -39,6 +39,10 @@ interface PanelOptions {
   settings?: Partial<NodeSettings>;
   /** W4: the instance's existing note, if any. */
   note?: string | null;
+  /** D16: what `/api/app-runtime` reports for this workspace. Omitted → the
+   *  catch-all below answers `{items: []}`, which reads as no tier information
+   *  and renders nothing, the same as a server predating the endpoint. */
+  appRuntime?: Record<string, unknown>;
   /** T3.8 contracts (`GET …/steps/{id}/contract`), by node id — served to
    *  whichever upstream step the panel asks the network for once its own
    *  `wantsContracts` gate opens (the insert picker's `onWantData`, T3.8's
@@ -94,6 +98,7 @@ function panel(
         return json({ items: options.credentialTypes ?? [] });
       }
       if (url.endsWith('/api/credentials')) return json({ items: options.credentials ?? [] });
+      if (url.endsWith('/api/app-runtime')) return json(options.appRuntime ?? { items: [] });
       if (url.endsWith('/api/knowledge-bases')) {
         if (options.knowledgeBases === 'error') {
           return Promise.resolve(new Response('nope', { status: 500 }));
@@ -1948,5 +1953,71 @@ describe('the data picker, on every node type that maps upstream data', () => {
     expect(within(sheet).getByText(testCase.target)).toBeInTheDocument();
     fireEvent.click(await within(sheet).findByRole('button', { name: /^email/ }));
     expect(onChange).toHaveBeenCalledWith(testCase.param.name, testCase.expected);
+  });
+});
+
+/** D16: the Code node's network control describes the tier the workspace
+ *  actually runs code in.
+ *
+ *  Every limitation below is silent from the author's side — the step simply
+ *  fails to connect, on a website the panel above it lists as allowed — which
+ *  is why they belong next to the control rather than in a runbook. The
+ *  sentences themselves are the server's, so this suite asserts that the panel
+ *  *shows what the server said*, never a copy of it. */
+describe('Code node network control — App Runtime', () => {
+  const NETWORK: ParamField = {
+    name: 'network',
+    label: 'Internet access',
+    type: 'options',
+    options: [
+      { value: 'off', label: 'Off' },
+      { value: 'allowlist', label: 'Only these websites' },
+      { value: 'full', label: 'Full internet access' },
+    ],
+  };
+  const HOSTS: ParamField = { name: 'network_hosts', label: 'Websites', type: 'collection' };
+  const NOTE = 'Code steps running in the App Runtime can reach these websites and no others.';
+
+  const codePanel = (values: Record<string, unknown>, appRuntime?: Record<string, unknown>) =>
+    panel([NETWORK, HOSTS], values, [], { name: 'tamtree.code', appRuntime });
+
+  it('states the tier limits where the level is chosen', async () => {
+    codePanel(
+      { network: 'allowlist', network_hosts: ['api.example.com'] },
+      { tier: 'app_runtime', egress_allowlist: ['api.example.com'], egress_note: NOTE },
+    );
+
+    expect(await screen.findByText(NOTE)).toBeInTheDocument();
+  });
+
+  it('says full access will be refused, not that it is risky', async () => {
+    // The ordinary warning is about what a step may reach. Here it would be
+    // actively wrong: full access is not a risk this workspace is taking, it is
+    // an option its runtime does not have.
+    codePanel({ network: 'full' }, { tier: 'app_runtime', egress_note: NOTE });
+
+    expect(await screen.findByText(/full internet access isn’t available/i)).toBeInTheDocument();
+    expect(screen.queryByText(/any address this server can/i)).not.toBeInTheDocument();
+  });
+
+  it('leaves a subprocess workspace with the warning it has always had', async () => {
+    codePanel({ network: 'full' }, { tier: 'subprocess', egress_note: NOTE });
+
+    expect(await screen.findByText(/any address this server can/i)).toBeInTheDocument();
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it('says nothing about egress when the step asks for none', async () => {
+    codePanel({ network: 'off' }, { tier: 'app_runtime', egress_note: NOTE });
+
+    expect(screen.queryByText(NOTE)).not.toBeInTheDocument();
+  });
+
+  it('renders nothing extra when the server does not report a tier', async () => {
+    // A server predating `/api/app-runtime`, and the shape of every other test
+    // in this file: the control is exactly what it was.
+    codePanel({ network: 'full' });
+
+    expect(await screen.findByText(/any address this server can/i)).toBeInTheDocument();
   });
 });

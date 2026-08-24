@@ -295,6 +295,10 @@ async def test_the_panel_shows_the_workspace_egress_policy(api: httpx.AsyncClien
 
     assert body["egress_allowlist"] == ["api.example.com"]
     assert "not available in this tier" in body["egress_note"]
+    # And the protocol ceiling, which is the one an author cannot infer from the
+    # list: the pod's single route out is an HTTP proxy, so a raw socket to a
+    # host on this very list does not connect.
+    assert "raw socket" in body["egress_note"]
 
 
 async def test_a_workspace_is_told_its_own_gateway_port(api: httpx.AsyncClient) -> None:

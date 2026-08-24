@@ -27,6 +27,7 @@ import { CodeRunSection, codeRunSummary, useCodeRun, useSchemaInfer } from './Co
 import { isKnowledgeBound } from './knowledge-nodes';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
+import { getAppRuntime } from '../lib/appRuntime';
 import { listCredentialTypes } from '../lib/credentials';
 import type { StepContract, TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
@@ -734,7 +735,16 @@ function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
 /** D-CN8 egress for the Code node: the level, the host rows that only matter at
  *  `allowlist`, and the warning that full access carries. Rendered as one section
  *  because the three only make sense together — a level select on its own leaves
- *  people wondering where to type the websites. */
+ *  people wondering where to type the websites.
+ *
+ *  D16: what this control offers is not the same everywhere. Where the workspace
+ *  runs code in the App Runtime, the pod's one route out is an HTTP proxy holding
+ *  the workspace's allowlist — so 'Full internet access' does not exist, a raw
+ *  socket does not connect, and a workspace whose admin has allowed nothing
+ *  reaches nothing where the sandbox reached everything. All three are silent
+ *  failures from here: the step just cannot connect, on a website this panel
+ *  lists as allowed. The tier's own sentences come from `/api/app-runtime`, so
+ *  the description of the boundary lives with the boundary. */
 function NetworkControl({
   field,
   level,
@@ -748,6 +758,11 @@ function NetworkControl({
 }) {
   const rows = normalizeHostRows(hosts);
   const commit = (next: string[]) => onChange('network_hosts', next);
+  // Every editor session asks once; the answer changes when an admin provisions
+  // a runtime, not while a step is being edited.
+  const runtime = useQuery({ queryKey: ['app-runtime'], queryFn: getAppRuntime });
+  const inAppRuntime = runtime.data?.tier === 'app_runtime';
+  const note = inAppRuntime ? runtime.data?.egress_note : null;
   return (
     <div className="flex flex-col gap-1.5">
       <Label>{field.label}</Label>
@@ -798,12 +813,23 @@ function NetworkControl({
           </p>
         </div>
       )}
-      {level === 'full' && (
+      {level === 'full' && !inAppRuntime && (
         <p className="text-sm text-warn-ink">
           Your code can reach any address this server can, including internal ones. Prefer listing
           just the websites you need.
         </p>
       )}
+      {/* Not a warning about what this step may reach — a statement that this
+          setting has no effect here. The old copy would be actively wrong: full
+          access is not a risk this workspace is taking, it is an option the
+          runtime does not have. */}
+      {level === 'full' && inAppRuntime && (
+        <p className="text-sm text-warn-ink">
+          This workspace runs code in the App Runtime, where full internet access isn’t available —
+          this step will be refused. List the websites it needs instead.
+        </p>
+      )}
+      {note && level !== 'off' && <p className="text-sm text-ink-3">{note}</p>}
       {level !== 'full' && field.description && (
         <p className="text-sm text-ink-3">{field.description}</p>
       )}

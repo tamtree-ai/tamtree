@@ -22,6 +22,8 @@ from .agent_used_by_flow import AgentUsedByFlow
 from .agent_version_detail import AgentVersionDetail
 from .agent_version_page import AgentVersionPage
 from .agent_version_summary import AgentVersionSummary
+from .app_in import AppIn
+from .app_out import AppOut
 from .app_runtime_channel_in import AppRuntimeChannelIn
 from .app_runtime_out import AppRuntimeOut
 from .app_runtime_out_isolation import AppRuntimeOutIsolation
@@ -367,6 +369,9 @@ from .project_out import ProjectOut
 from .promotion_gate_in import PromotionGateIn
 from .promotion_gate_out import PromotionGateOut
 from .promotion_gate_page import PromotionGatePage
+from .publish_in import PublishIn
+from .publish_in_files import PublishInFiles
+from .publish_in_manifest import PublishInManifest
 from .publish_status_out import PublishStatusOut
 from .publish_status_out_status import PublishStatusOutStatus
 from .quality_row import QualityRow
@@ -499,6 +504,7 @@ from .variable_spec import VariableSpec
 from .variable_spec_type import VariableSpecType
 from .vector_store_out import VectorStoreOut
 from .vector_store_page import VectorStorePage
+from .version_out import VersionOut
 from .webhook_capture_out import WebhookCaptureOut
 from .widget_cancel_in import WidgetCancelIn
 from .widget_config_out import WidgetConfigOut
@@ -543,7 +549,9 @@ __all__ = (
     "AgentVersionDetail",
     "AgentVersionPage",
     "AgentVersionSummary",
+    "AppIn",
     "ApplyProposal",
+    "AppOut",
     "AppRuntimeChannelIn",
     "AppRuntimeOut",
     "AppRuntimeOutIsolation",
@@ -888,6 +896,9 @@ __all__ = (
     "PromotionGateIn",
     "PromotionGateOut",
     "PromotionGatePage",
+    "PublishIn",
+    "PublishInFiles",
+    "PublishInManifest",
     "PublishStatusOut",
     "PublishStatusOutStatus",
     "QualityRow",
@@ -1020,6 +1031,7 @@ __all__ = (
     "VariableSpecType",
     "VectorStoreOut",
     "VectorStorePage",
+    "VersionOut",
     "WebhookCaptureOut",
     "WidgetCancelIn",
     "WidgetConfigOut",

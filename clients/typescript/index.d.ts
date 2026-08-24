@@ -1007,6 +1007,58 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** AppIn */
+        AppIn: {
+            /** Description */
+            description?: string | null;
+            /** Git Path */
+            git_path?: string | null;
+            /** Git Ref */
+            git_ref?: string | null;
+            /** Git Repo Url */
+            git_repo_url?: string | null;
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Source Kind
+             * @default editor
+             */
+            source_kind: string;
+        };
+        /** AppOut */
+        AppOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Git Path */
+            git_path?: string | null;
+            /** Git Ref */
+            git_ref?: string | null;
+            /** Git Repo Url */
+            git_repo_url?: string | null;
+            /** Id */
+            id: string;
+            /** Language */
+            language: string;
+            /** Latest Version */
+            latest_version?: number | null;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Source Kind */
+            source_kind: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /**
          * AppRuntimeChannelIn
          * @description The one thing about a runtime an admin can change today.
@@ -5041,6 +5093,29 @@ export interface components {
             items: components["schemas"]["PromotionGateOut"][];
         };
         /**
+         * PublishIn
+         * @description One tree, one manifest.
+         *
+         *     `files` maps a repo-relative path to **base64** content. Base64 rather than
+         *     text because an App may legitimately contain a binary fixture, and a JSON
+         *     string cannot carry arbitrary bytes — encoding at the edge beats discovering
+         *     at build time that a file was mangled in transit.
+         */
+        PublishIn: {
+            /** Files */
+            files: {
+                [key: string]: string;
+            };
+            /** Label */
+            label?: string | null;
+            /** Manifest */
+            manifest: {
+                [key: string]: unknown;
+            };
+            /** Source Ref */
+            source_ref?: string | null;
+        };
+        /**
          * PublishStatusOut
          * @description Detailed gate status of a flow's latest version (P7.5): drives the
          *     editor's publish banner while a gate runs and after it passes/blocks.
@@ -6565,6 +6640,34 @@ export interface components {
         VectorStorePage: {
             /** Items */
             items: components["schemas"]["VectorStoreOut"][];
+        };
+        /** VersionOut */
+        VersionOut: {
+            /** Built At */
+            built_at?: string | null;
+            /** Content Hash */
+            content_hash: string;
+            /**
+             * Created
+             * @default true
+             */
+            created: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Entrypoints */
+            entrypoints: string[];
+            /** Id */
+            id: string;
+            /** Image Digest */
+            image_digest?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Status */
+            status: string;
+            /** Status Reason */
+            status_reason?: string | null;
+            /** Version */
+            version: number;
         };
         /**
          * WebhookCaptureOut

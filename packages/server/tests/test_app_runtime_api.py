@@ -258,3 +258,50 @@ async def test_every_mutation_is_audited(api: httpx.AsyncClient, app_engine: Asy
         "app_runtime.channel_changed",
         "app_runtime.released",
     ]
+
+
+# --- the egress it actually has (batch 5) -------------------------------------
+
+
+async def test_the_panel_says_an_unset_allowlist_means_nothing_not_everything(
+    api: httpx.AsyncClient,
+) -> None:
+    """The one place the two tiers genuinely disagree, and the reason this note
+    exists at all. An unset egress policy reads as *unrestricted* in the
+    subprocess sandbox; behind the gateway it is an empty allowlist, because a
+    gateway is an allowlist. An admin reading `[]` should not have to guess
+    which of the two they are looking at."""
+    assert (await api.post("/api/app-runtime", headers=CSRF)).status_code == 201
+
+    body = await _get(api)
+
+    assert body["egress_allowlist"] == []
+    assert "cannot reach any" in body["egress_note"]
+
+
+async def test_the_panel_shows_the_workspace_egress_policy(api: httpx.AsyncClient) -> None:
+    """One list, set in one place, governing both tiers: the App Runtime's
+    gateway is rendered from the same `code_egress_policies` bound the editor
+    checks a Code step against at save time."""
+    assert (await api.post("/api/app-runtime", headers=CSRF)).status_code == 201
+    put = await api.put(
+        "/api/code-egress-policy",
+        json={"allowed_hosts": ["api.example.com"], "allow_full": True},
+        headers=CSRF,
+    )
+    assert put.status_code == 200, put.text
+
+    body = await _get(api)
+
+    assert body["egress_allowlist"] == ["api.example.com"]
+    assert "not available in this tier" in body["egress_note"]
+
+
+async def test_a_workspace_is_told_its_own_gateway_port(api: httpx.AsyncClient) -> None:
+    """Not a credential — the gateway authenticates nobody, and what makes the
+    port a tenant boundary is the CNI rule on the pod's own side. It is here
+    because it is the first question of any egress support ticket."""
+    resp = await api.post("/api/app-runtime", headers=CSRF)
+
+    assert resp.status_code == 201
+    assert 15001 <= resp.json()["egress_port"] <= 32767

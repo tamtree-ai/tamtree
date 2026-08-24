@@ -63,6 +63,7 @@ with workflow.unsafe.imports_passed_through():
         ComposerTurnResult,
         CrewRunInput,
         CrewSegmentInput,
+        EgressGatewayResult,
         ErrorRunInput,
         EvalCaseOutcome,
         EvalCaseRunInput,
@@ -1866,6 +1867,30 @@ class WorkspaceRuntimeSweepWorkflow:
 
     @workflow.run
     async def run(self, inp: RuntimeSweepInput) -> RuntimeSweepResult:
+        # The gateway first, and the order is the only ordering constraint in
+        # this workflow. A runtime installed later in this tick may start making
+        # requests the moment its pod is up, and a listener that is not there
+        # yet is a tenant's first Code step failing to connect. The reverse — a
+        # listener for a pod that does not exist yet — costs nothing.
+        #
+        # Not gathered with the fan-out, and not allowed to fail the tick: a
+        # gateway that could not be applied leaves every tenant on the last
+        # policy that rendered, which is a stale allowlist rather than an open
+        # one, and no reason to stop reconciling the fleet's health.
+        try:
+            gateway: EgressGatewayResult = await workflow.execute_activity_method(
+                WorkspaceRuntimeActivities.reconcile_egress_gateway,
+                inp,
+                start_to_close_timeout=_RUNTIME_RECONCILE_TIMEOUT,
+                # Two attempts, like a per-workspace reconcile and for the same
+                # reason with more force: this is one `helm upgrade` against the
+                # whole fleet's policy, the next tick is a minute away, and
+                # burning five attempts on a cluster that is refusing applies
+                # only lengthens a tick that is already failing.
+                retry_policy=_RUNTIME_RECONCILE_RETRY,
+            )
+        except ActivityError:
+            gateway = EgressGatewayResult()
         scan: RuntimeSweepScan = await workflow.execute_activity_method(
             WorkspaceRuntimeActivities.scan_runtimes,
             inp,
@@ -1899,6 +1924,8 @@ class WorkspaceRuntimeSweepWorkflow:
             reconciled=len(reconciled),
             changed=sum(1 for outcome in reconciled if outcome.changed),
             failed=len(outcomes) - len(reconciled),
+            gateway_workspaces=gateway.workspaces,
+            gateway_applied=gateway.applied,
         )
 
 

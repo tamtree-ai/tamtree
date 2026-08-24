@@ -298,6 +298,7 @@ def worker_activities(
         kb_ingest.scan_due_kbs,
         kb_ingest.mark_kbs_synced,
         workspace_runtimes.scan_runtimes,
+        workspace_runtimes.reconcile_egress_gateway,
         workspace_runtimes.reconcile_runtime,
         guardrails.run_async_guardrails,
         guardrails.list_drift_targets,

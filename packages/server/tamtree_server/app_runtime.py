@@ -98,7 +98,8 @@ CHANNEL_CANARY = "canary"
 _COLUMNS = (
     "workspace_id, status, status_reason, endpoint, contract_version, agent_version,"
     " image_digest, isolation, cpu_millis, memory_mb, max_timeout_s, idle_gc_seconds,"
-    " release_channel, last_health_at, last_used_at, status_since, created_at, updated_at"
+    " release_channel, egress_port, last_health_at, last_used_at, status_since,"
+    " created_at, updated_at"
 )
 
 
@@ -123,6 +124,11 @@ class WorkspaceRuntime:
     #: Desired, unlike everything above it that the reconciler writes: which
     #: agent build this workspace rolls onto first (`stable` or `canary`).
     release_channel: str
+    #: This workspace's listener port on the egress gateway — its identity there
+    #: (migration 1787864660). Allocated by a sequence at insert, never chosen
+    #: and never reissued; the reconciler reads it to render the gateway's
+    #: values and to install this workspace's chart, and writes it never.
+    egress_port: int
     last_health_at: datetime | None
     last_used_at: datetime | None
     #: When the current `status` began. Distinct from `updated_at`, which moves
@@ -204,6 +210,7 @@ async def load_runtime(conn: AsyncConnection, workspace_id: str) -> WorkspaceRun
         max_timeout_s=int(row.max_timeout_s),
         idle_gc_seconds=int(row.idle_gc_seconds),
         release_channel=str(row.release_channel or CHANNEL_STABLE),
+        egress_port=int(row.egress_port),
         last_health_at=row.last_health_at,
         last_used_at=row.last_used_at,
         status_since=row.status_since,

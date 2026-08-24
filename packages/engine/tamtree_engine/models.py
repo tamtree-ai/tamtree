@@ -1500,6 +1500,19 @@ class RuntimeReconcileResult(BaseModel):
     reason: str | None = None
 
 
+class EgressGatewayResult(BaseModel):
+    """One tick's fleet-wide egress policy render (D16 batch 5).
+
+    `applied` is false far more often than it is true, and that is the healthy
+    state: the gateway is only asked to converge when a workspace's allowlist or
+    the set of workspaces with a runtime actually changed. Every apply rolls a
+    pod that sits on every tenant's egress path, so a tick that reports
+    `applied=False` is the sweep declining to do that for no reason."""
+
+    workspaces: int = 0
+    applied: bool = False
+
+
 class RuntimeSweepResult(BaseModel):
     """How much one tick touched. `failed` counts runtimes whose reconcile
     raised — the sweep continues past them rather than abandoning the fleet for
@@ -1509,6 +1522,10 @@ class RuntimeSweepResult(BaseModel):
     reconciled: int = 0
     changed: int = 0
     failed: int = 0
+    #: The fleet-wide half: how many workspaces the gateway now holds policy
+    #: for, and whether this tick had to tell it anything.
+    gateway_workspaces: int = 0
+    gateway_applied: bool = False
 
 
 # -- P7.6 online quality (tamtree-system) ----------------------------------------

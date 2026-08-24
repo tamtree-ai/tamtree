@@ -37,6 +37,7 @@ if TYPE_CHECKING:
 
     from tamtree_engine.models import (
         CodePackageResolveResult,
+        EgressGatewayResult,
         ErrorReport,
         EvalCaseOutcome,
         EvalPlan,
@@ -934,6 +935,21 @@ class WorkspaceRuntimeReconciler(Protocol):
         back what was observed. Idempotent: a repeated call on an unchanged
         runtime re-probes and reports `changed=False`, which is what makes the
         activity safe under at-least-once execution."""
+        ...
+
+    async def reconcile_egress(self) -> "EgressGatewayResult":
+        """Render every workspace's egress policy into the shared gateway
+        (D16 batch 5), and apply it if it changed.
+
+        The one method here that takes no workspace, because the thing it
+        actuates is deliberately shared: the gateway is one Envoy holding every
+        tenant's allowlist, with a listener per workspace, and the listener's
+        port is what identifies a tenant to it. Reconciling it per workspace
+        would mean each apply rewriting the policy of every other one.
+
+        Called once per tick, before the fan-out. A deployment with no gateway
+        answers `applied=False` over an empty fleet rather than failing, the way
+        every other seam here answers when the component it drives is absent."""
         ...
 
 

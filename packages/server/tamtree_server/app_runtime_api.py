@@ -48,6 +48,7 @@ from tamtree_server.app_runtime import (
     evaluate_lift,
     load_runtime,
 )
+from tamtree_server.app_runtime_egress import load_workspace_allowlist
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.settings import Settings
@@ -96,6 +97,19 @@ class AppRuntimeOut(BaseModel):
     idle_gc_seconds: int | None = None
     #: `stable` or `canary` — which agent build this workspace rolls onto first.
     release_channel: str | None = None
+    #: This workspace's listener port on the shared egress gateway (batch 5).
+    #: Not a secret and not a credential — the gateway authenticates nobody, and
+    #: what makes the port a tenant boundary is the CNI rule on the pod's own
+    #: side. Shown because "which port is my runtime allowed out on" is the
+    #: first question of any egress support ticket.
+    egress_port: int | None = None
+    #: The hosts this workspace's Code steps can reach *in the App Runtime* —
+    #: its `code_egress_policies` bound, which the reconciler renders into the
+    #: gateway. Empty is a real answer and the surface says so below.
+    egress_allowlist: list[str] = []
+    #: Written for an admin looking at an empty allowlist and wondering whether
+    #: that means "everything" or "nothing". In this tier it means nothing.
+    egress_note: str | None = None
     last_health_at: datetime | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
@@ -118,7 +132,30 @@ def _endpoint_host(endpoint: str | None) -> str | None:
     return host or target
 
 
-def _out(runtime: WorkspaceRuntime | None, *, tier: str, lift: LiftDecision) -> AppRuntimeOut:
+#: What an admin needs to know when their workspace has no host bound. The
+#: subprocess tier reads an unset policy as "unrestricted"; the App Runtime
+#: cannot — its egress is a gateway, and a gateway is an allowlist. Rather than
+#: let that be discovered as a step timing out, the panel states it.
+_NO_EGRESS_NOTE = (
+    "No websites are allowed yet, so Code steps running in the App Runtime "
+    "cannot reach any. Set the workspace's allowed websites to change that."
+)
+
+#: And when there is one: the same list governs both tiers, but only this tier
+#: has a hard ceiling — there is no 'full internet access' behind the gateway.
+_EGRESS_NOTE = (
+    "Code steps running in the App Runtime can reach these websites and no "
+    "others; 'Full internet access' is not available in this tier."
+)
+
+
+def _out(
+    runtime: WorkspaceRuntime | None,
+    *,
+    tier: str,
+    lift: LiftDecision,
+    allowlist: tuple[str, ...] = (),
+) -> AppRuntimeOut:
     if runtime is None:
         return AppRuntimeOut(
             tier=tier, entitled=lift.entitled, available=lift.lifted, reason=lift.reason
@@ -140,6 +177,9 @@ def _out(runtime: WorkspaceRuntime | None, *, tier: str, lift: LiftDecision) -> 
         max_timeout_s=runtime.max_timeout_s,
         idle_gc_seconds=runtime.idle_gc_seconds,
         release_channel=runtime.release_channel,
+        egress_port=runtime.egress_port,
+        egress_allowlist=list(allowlist),
+        egress_note=_EGRESS_NOTE if allowlist else _NO_EGRESS_NOTE,
         last_health_at=runtime.last_health_at,
         created_at=runtime.created_at,
         updated_at=runtime.updated_at,
@@ -160,7 +200,8 @@ async def get_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut:
     lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
     async with _tx(deps, ctx.workspace_id) as conn:
         runtime = await load_runtime(conn, ctx.workspace_id)
-    return _out(runtime, tier=_tier(lift.lifted), lift=lift)
+        allowlist = await load_workspace_allowlist(conn)
+    return _out(runtime, tier=_tier(lift.lifted), lift=lift, allowlist=allowlist)
 
 
 @app_runtime_router.post("/app-runtime", status_code=201)
@@ -205,6 +246,7 @@ async def request_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut
             },
         )
         runtime = await load_runtime(conn, ctx.workspace_id)
+        allowlist = await load_workspace_allowlist(conn)
         await record_audit(
             conn,
             ctx,
@@ -216,7 +258,7 @@ async def request_app_runtime(ctx: WorkspaceDep, deps: DepsDep) -> AppRuntimeOut
     # Nothing is provisioned yet, so nothing is lifted yet — say so rather than
     # implying the tier changed the moment the row was written.
     lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
-    return _out(runtime, tier=_tier(lift.lifted), lift=lift)
+    return _out(runtime, tier=_tier(lift.lifted), lift=lift, allowlist=allowlist)
 
 
 class AppRuntimeChannelIn(BaseModel):
@@ -270,6 +312,7 @@ async def set_app_runtime_channel(
             {"ws": ctx.workspace_id, "channel": channel},
         )
         runtime = await load_runtime(conn, ctx.workspace_id)
+        allowlist = await load_workspace_allowlist(conn)
         await record_audit(
             conn,
             ctx,
@@ -279,7 +322,7 @@ async def set_app_runtime_channel(
             metadata={"from": existing.release_channel, "to": channel},
         )
     lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
-    return _out(runtime, tier=_tier(lift.lifted), lift=lift)
+    return _out(runtime, tier=_tier(lift.lifted), lift=lift, allowlist=allowlist)
 
 
 @app_runtime_router.delete("/app-runtime", status_code=204)

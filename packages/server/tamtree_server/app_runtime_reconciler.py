@@ -51,7 +51,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from tamtree_engine.models import RuntimeReconcileResult
+from tamtree_engine.models import EgressGatewayResult, RuntimeReconcileResult
 from tamtree_sdk.workspace_runtime import CONTRACT_MAJOR
 
 from tamtree_server.app_runtime import (
@@ -68,6 +68,11 @@ from tamtree_server.app_runtime import (
     isolation_shortfall,
     load_runtime,
 )
+from tamtree_server.app_runtime_egress import (
+    PgEgressGatewayReconciler,
+    build_egress_gateway_reconciler,
+    gateway_host,
+)
 from tamtree_server.settings import Settings
 
 __all__ = [
@@ -81,6 +86,7 @@ __all__ = [
     "RuntimeWaker",
     "build_workspace_runtime_reconciler",
     "build_workspace_runtime_waker",
+    "run_helm",
     "runtime_endpoint",
     "runtime_release_name",
 ]
@@ -133,6 +139,15 @@ class RuntimePlan:
     memory_mb: int
     idle_gc_seconds: int
     mtls_secret: str
+    #: The one address this pod's NetworkPolicy will permit outbound, and the
+    #: port that identifies it there (batch 5). Empty host means no gateway is
+    #: configured for this deployment, and the chart's default applies: egress
+    #: is DNS and nothing else, which is the safe direction to be wrong in.
+    egress_host: str = ""
+    egress_port: int = 0
+    #: Where the gateway runs, for the pod's egress NetworkPolicy — a namespace
+    #: selector, not an address, because the CNI matches pods and not DNS names.
+    egress_namespace: str = ""
 
 
 @dataclass(frozen=True)
@@ -176,6 +191,37 @@ class RuntimeProbe(Protocol):
     async def probe(self, endpoint: str) -> RuntimeObservation: ...
 
 
+async def run_helm(args: list[str], *, helm_bin: str, timeout_s: float) -> None:
+    """Shell one helm invocation, or raise with the line an operator needs.
+
+    Module-level rather than a method because two different things install
+    charts here — a workspace's runtime and the shared egress gateway — and the
+    part they share is not the release, it is what a failed `helm` looks like
+    from Python: a `RuntimeError` carrying the last line of stderr, with the
+    verbose remainder logged rather than propagated into a `status_reason` a
+    workspace admin reads.
+    """
+    process = await asyncio.create_subprocess_exec(
+        helm_bin,
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        # Past helm's own `--timeout`, because a helm that ignores its timeout
+        # is exactly the case this guard exists for.
+        _out, err = await asyncio.wait_for(process.communicate(), timeout=timeout_s + 15)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise RuntimeError(f"helm {args[0]} timed out after {timeout_s:.0f}s") from None
+    if process.returncode != 0:
+        detail = (err or b"").decode(errors="replace").strip().splitlines()
+        tail = detail[-1] if detail else "no output"
+        logger.warning("helm %s failed: %s", shlex.join(args[:2]), "\n".join(detail[-10:]))
+        raise RuntimeError(f"helm {args[0]} failed: {tail}")
+
+
 class HelmRuntimeProvisioner:
     """`helm upgrade --install` per workspace, one release each.
 
@@ -213,6 +259,7 @@ class HelmRuntimeProvisioner:
             "resources.memoryMb": str(plan.memory_mb),
             "idleGcSeconds": str(plan.idle_gc_seconds),
             "mtls.secretName": plan.mtls_secret,
+            **self._egress_values(plan),
             **self._extra_values,
         }
         args = [
@@ -230,6 +277,23 @@ class HelmRuntimeProvisioner:
         for key, value in values.items():
             args += ["--set", f"{key}={value}"]
         await self._run(args)
+
+    @staticmethod
+    def _egress_values(plan: RuntimePlan) -> dict[str, str]:
+        """The pod's one way out, or nothing at all.
+
+        Set together or not at all: a host with no port would open the
+        NetworkPolicy to the gateway's whole pod, which is every other tenant's
+        listener — the port is not a detail of the address here, it is the half
+        that makes the address a tenant boundary.
+        """
+        if not plan.egress_host or plan.egress_port <= 0:
+            return {}
+        return {
+            "egress.gateway.host": plan.egress_host,
+            "egress.gateway.port": str(plan.egress_port),
+            "egress.gateway.namespace": plan.egress_namespace,
+        }
 
     async def scale(self, workspace_id: str, *, namespace: str, awake: bool) -> None:
         """`helm upgrade --reuse-values --set sleeping=<bool>`.
@@ -272,26 +336,7 @@ class HelmRuntimeProvisioner:
         )
 
     async def _run(self, args: list[str]) -> None:
-        process = await asyncio.create_subprocess_exec(
-            self._helm,
-            *args,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            _out, err = await asyncio.wait_for(process.communicate(), timeout=self._timeout_s + 15)
-        except TimeoutError:
-            process.kill()
-            await process.wait()
-            raise RuntimeError(f"helm {args[0]} timed out after {self._timeout_s:.0f}s") from None
-        if process.returncode != 0:
-            # Helm's stderr is operator-facing and can be long; the tail is where
-            # the actual failure is, and the whole of it does not belong in a
-            # `status_reason` a workspace admin reads.
-            detail = (err or b"").decode(errors="replace").strip().splitlines()
-            tail = detail[-1] if detail else "no output"
-            logger.warning("helm %s failed: %s", shlex.join(args[:2]), "\n".join(detail[-10:]))
-            raise RuntimeError(f"helm {args[0]} failed: {tail}")
+        await run_helm(args, helm_bin=self._helm, timeout_s=self._timeout_s)
 
 
 class GrpcRuntimeProbe:
@@ -379,15 +424,36 @@ class PgWorkspaceRuntimeReconciler:
         settings: Settings | None = None,
         provisioner: RuntimeProvisioner | None = None,
         probe: RuntimeProbe | None = None,
+        egress: PgEgressGatewayReconciler | None = None,
         contract_major: int = CONTRACT_MAJOR,
     ) -> None:
         self._engine = engine
         self._settings = settings or Settings()
         self._provisioner = provisioner
         self._probe = probe or GrpcRuntimeProbe()
+        # Batch 5: the fleet-wide half of the actuator. `None` where this
+        # deployment has no gateway, in which case tenant pods are installed
+        # with no egress at all — see `build_egress_gateway_reconciler`.
+        self._egress = egress
         self._contract_major = contract_major
         #: digest -> (monotonic stamp, verdict). See `_canary_has_soaked`.
         self._soak_cache: dict[str, tuple[float, bool]] = {}
+
+    # --- the fleet's egress -------------------------------------------------
+
+    async def reconcile_egress(self) -> EgressGatewayResult:
+        """Render every workspace's egress policy into the shared gateway.
+
+        The one method on this seam that is not about a single workspace, and it
+        is here rather than on a seam of its own because it is the same actuator:
+        the gateway holds the policy for the pods this class installs, and the
+        two would drift the moment they were reconciled on different cadences.
+        Called once per tick, *before* the per-workspace fan-out, so a runtime
+        coming up this tick finds its listener already there.
+        """
+        if self._egress is None:
+            return EgressGatewayResult(workspaces=0, applied=False)
+        return await self._egress.reconcile_egress()
 
     # --- the sweep ---------------------------------------------------------
 
@@ -726,8 +792,28 @@ class PgWorkspaceRuntimeReconciler:
                 memory_mb=runtime.memory_mb,
                 idle_gc_seconds=runtime.idle_gc_seconds,
                 mtls_secret=f"{runtime_release_name(runtime.workspace_id)}-tls",
+                # The pod is told its own port and nothing about anyone else's.
+                # Its NetworkPolicy is what enforces that, and it is rendered
+                # from exactly this value — which is why the port belongs in the
+                # chart and not only in a proxy env var.
+                egress_host=self._egress_host(),
+                egress_port=runtime.egress_port if self._egress_host() else 0,
+                egress_namespace=self._settings.app_runtime_control_plane_namespace,
             )
         )
+
+    def _egress_host(self) -> str:
+        """The gateway's Service name, or empty where this deployment has none.
+
+        Tied to the presence of the *gateway reconciler*, not to a setting of
+        its own: pointing a tenant pod at a gateway nobody is writing policy
+        into would give it one permitted destination that refuses everything,
+        which is worse than the honest no-egress default because it looks
+        configured.
+        """
+        if self._egress is None:
+            return ""
+        return gateway_host(namespace=self._settings.app_runtime_control_plane_namespace)
 
     async def _provision_failed(
         self, runtime: WorkspaceRuntime, reason: str, endpoint: str | None
@@ -881,6 +967,7 @@ def build_workspace_runtime_reconciler(
         settings=settings,
         provisioner=provisioner,
         probe=GrpcRuntimeProbe(credentials=credentials),
+        egress=build_egress_gateway_reconciler(engine, settings=settings),
     )
 
 

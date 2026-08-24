@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 from tamtree_engine import (
+    EgressGatewayResult,
     EngineSettings,
     RuntimeContext,
     RuntimeReconcileResult,
@@ -36,15 +37,24 @@ class FakeReconciler:
         self,
         workspace_ids: list[str] | None = None,
         outcomes: dict[str, RuntimeReconcileResult | Exception] | None = None,
+        egress: EgressGatewayResult | Exception | None = None,
     ) -> None:
         self._workspace_ids = workspace_ids or []
         self._outcomes = outcomes or {}
+        self._egress = egress or EgressGatewayResult()
         self.scanned: list[int] = []
         self.reconciled: list[str] = []
+        self.egress_ticks = 0
 
     async def scan(self, *, limit: int) -> list[str]:
         self.scanned.append(limit)
         return list(self._workspace_ids)
+
+    async def reconcile_egress(self) -> EgressGatewayResult:
+        self.egress_ticks += 1
+        if isinstance(self._egress, Exception):
+            raise self._egress
+        return self._egress
 
     async def reconcile(self, workspace_id: str) -> RuntimeReconcileResult:
         self.reconciled.append(workspace_id)
@@ -146,3 +156,45 @@ async def test_a_worker_with_no_fleet_reports_an_empty_tick(client: Client) -> N
     result = await _sweep(client, _ctx(None), id="rt-sweep-empty")
 
     assert (result.scanned, result.reconciled, result.failed) == (0, 0, 0)  # type: ignore[attr-defined]
+
+
+# --- the gateway (batch 5) ----------------------------------------------------
+
+
+async def test_the_gateway_is_reconciled_once_a_tick_not_once_a_workspace(
+    client: Client,
+) -> None:
+    """The opposite fan-out to the one above, and deliberately so. The gateway
+    is a single release holding every tenant's allowlist; reconciling it per
+    workspace would have each apply rewrite everyone else's policy and roll a
+    pod that sits on every tenant's egress path, N times a tick."""
+    reconciler = FakeReconciler(
+        ["ws-1", "ws-2", "ws-3"], egress=EgressGatewayResult(workspaces=3, applied=True)
+    )
+
+    result = await _sweep(client, _ctx(reconciler), id="rt-sweep-gateway")
+
+    assert reconciler.egress_ticks == 1
+    assert (result.gateway_workspaces, result.gateway_applied) == (3, True)  # type: ignore[attr-defined]
+
+
+async def test_a_gateway_that_cannot_be_applied_does_not_stop_the_fleet(
+    client: Client,
+) -> None:
+    """A failed gateway apply leaves every tenant on the last policy that
+    rendered — a stale allowlist, never an open one — which is no reason to stop
+    reconciling the fleet's health for the rest of the tick."""
+    reconciler = FakeReconciler(
+        ["ws-1", "ws-2"], egress=RuntimeError("helm upgrade failed: timed out")
+    )
+
+    result = await _sweep(client, _ctx(reconciler), id="rt-sweep-gateway-broken")
+
+    assert sorted(reconciler.reconciled) == ["ws-1", "ws-2"]
+    assert (result.reconciled, result.gateway_applied) == (2, False)  # type: ignore[attr-defined]
+
+
+async def test_a_worker_with_no_fleet_applies_no_gateway_policy(client: Client) -> None:
+    result = await _sweep(client, _ctx(None), id="rt-sweep-gateway-none")
+
+    assert (result.gateway_workspaces, result.gateway_applied) == (0, False)  # type: ignore[attr-defined]

@@ -21,7 +21,9 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_server.app_runtime import evaluate_lift, load_runtime
+from tamtree_server.app_runtime_egress import build_egress_gateway_reconciler
 from tamtree_server.app_runtime_reconciler import (
+    HelmRuntimeProvisioner,
     PgWorkspaceRuntimeReconciler,
     RuntimeObservation,
     RuntimePlan,
@@ -1086,3 +1088,73 @@ def test_no_chart_means_nothing_can_be_woken() -> None:
         )
         is not None
     )
+
+
+# --- the pod's one way out (batch 5) ------------------------------------------
+
+
+async def test_a_pod_is_told_its_own_gateway_port_and_no_one_elses(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The chart renders the pod's egress NetworkPolicy from these two values,
+    which is why the port belongs in the chart and not only in a proxy env var:
+    the CNI is what stops this tenant reaching another tenant's listener, and it
+    can only enforce a number it was given."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="requested")
+    provisioner = FakeProvisioner()
+    reconciler = PgWorkspaceRuntimeReconciler(
+        engine_role_engine,
+        settings=settings(TAMTREE_APP_RUNTIME_EGRESS_CHART="charts/egress-gateway"),
+        provisioner=provisioner,
+        probe=FakeProbe(healthy()),
+        egress=build_egress_gateway_reconciler(
+            engine_role_engine,
+            settings=settings(TAMTREE_APP_RUNTIME_EGRESS_CHART="charts/egress-gateway"),
+        ),
+    )
+
+    await reconciler.reconcile(ws)
+
+    plan = provisioner.applied[-1]
+    assert plan.egress_host == "tamtree-egress.tamtree.svc.cluster.local"
+    assert plan.egress_port == (await _row(admin_engine, ws)).egress_port
+    assert plan.egress_namespace == "tamtree"
+
+
+async def test_a_deployment_with_no_gateway_installs_pods_with_no_egress(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Not a pod pointed at a gateway nobody writes policy into — that would give
+    it one permitted destination that refuses everything, which looks configured
+    and is worse than the honest default. No gateway means the chart's own
+    default applies: egress is DNS and nothing else."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="requested")
+    provisioner = FakeProvisioner()
+    reconciler = _reconciler(engine_role_engine, provisioner=provisioner)
+
+    await reconciler.reconcile(ws)
+
+    plan = provisioner.applied[-1]
+    assert (plan.egress_host, plan.egress_port) == ("", 0)
+
+
+def test_a_half_configured_gateway_is_no_gateway_at_all() -> None:
+    """Host and port together or not at all. A host with no port would open the
+    NetworkPolicy to the gateway pod's *whole* port range, which is every other
+    tenant's listener — the port is not a detail of the address here, it is the
+    half that makes the address a tenant boundary."""
+    plan = RuntimePlan(
+        workspace_id="ws-1",
+        namespace="tamtree-runtimes",
+        image_digest="sha256:abc",
+        cpu_millis=1000,
+        memory_mb=1024,
+        idle_gc_seconds=300,
+        mtls_secret="tls",
+        egress_host="tamtree-egress.tamtree.svc.cluster.local",
+        egress_port=0,
+    )
+
+    assert HelmRuntimeProvisioner._egress_values(plan) == {}

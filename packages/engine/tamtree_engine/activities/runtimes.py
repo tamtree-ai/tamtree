@@ -19,6 +19,7 @@ from temporalio import activity
 
 from tamtree_engine.activities.boundary import run_error_boundary
 from tamtree_engine.models import (
+    EgressGatewayResult,
     RuntimeReconcileInput,
     RuntimeReconcileResult,
     RuntimeSweepInput,
@@ -49,6 +50,24 @@ class WorkspaceRuntimeActivities:
             return RuntimeSweepScan()
         workspace_ids = await self._ctx.workspace_runtimes.scan(limit=inp.max_runtimes)
         return RuntimeSweepScan(workspace_ids=workspace_ids)
+
+    @activity.defn
+    @run_error_boundary
+    async def reconcile_egress_gateway(self, inp: RuntimeSweepInput) -> EgressGatewayResult:
+        """The fleet's egress policy, rendered into the shared gateway.
+
+        One activity per tick rather than one per workspace — the opposite of
+        the choice above, and for the same reason. The gateway is one release
+        holding every tenant's allowlist: reconciling it per workspace would
+        have each apply rewrite everyone else's policy, N times a tick, rolling
+        a pod that sits on every tenant's egress path each time.
+
+        It takes the sweep's own input because it needs nothing of its own and a
+        second single-field model would be a second thing to keep in step.
+        """
+        if self._ctx.workspace_runtimes is None:
+            return EgressGatewayResult()
+        return await self._ctx.workspace_runtimes.reconcile_egress()
 
     @activity.defn
     @run_error_boundary

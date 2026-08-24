@@ -1042,6 +1042,15 @@ export interface components {
             cpu_millis?: number | null;
             /** Created At */
             created_at?: string | null;
+            /**
+             * Egress Allowlist
+             * @default []
+             */
+            egress_allowlist: string[];
+            /** Egress Note */
+            egress_note?: string | null;
+            /** Egress Port */
+            egress_port?: number | null;
             /** Endpoint Host */
             endpoint_host?: string | null;
             /** Entitled */

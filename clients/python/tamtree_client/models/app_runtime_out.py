@@ -34,6 +34,9 @@ class AppRuntimeOut:
             contract_version (Union[None, Unset, int]):
             cpu_millis (Union[None, Unset, int]):
             created_at (Union[None, Unset, datetime.datetime]):
+            egress_allowlist (Union[Unset, list[str]]):
+            egress_note (Union[None, Unset, str]):
+            egress_port (Union[None, Unset, int]):
             endpoint_host (Union[None, Unset, str]):
             idle_gc_seconds (Union[None, Unset, int]):
             image_digest (Union[None, Unset, str]):
@@ -55,6 +58,9 @@ class AppRuntimeOut:
     contract_version: Union[None, Unset, int] = UNSET
     cpu_millis: Union[None, Unset, int] = UNSET
     created_at: Union[None, Unset, datetime.datetime] = UNSET
+    egress_allowlist: Union[Unset, list[str]] = UNSET
+    egress_note: Union[None, Unset, str] = UNSET
+    egress_port: Union[None, Unset, int] = UNSET
     endpoint_host: Union[None, Unset, str] = UNSET
     idle_gc_seconds: Union[None, Unset, int] = UNSET
     image_digest: Union[None, Unset, str] = UNSET
@@ -101,6 +107,22 @@ class AppRuntimeOut:
             created_at = self.created_at.isoformat()
         else:
             created_at = self.created_at
+
+        egress_allowlist: Union[Unset, list[str]] = UNSET
+        if not isinstance(self.egress_allowlist, Unset):
+            egress_allowlist = self.egress_allowlist
+
+        egress_note: Union[None, Unset, str]
+        if isinstance(self.egress_note, Unset):
+            egress_note = UNSET
+        else:
+            egress_note = self.egress_note
+
+        egress_port: Union[None, Unset, int]
+        if isinstance(self.egress_port, Unset):
+            egress_port = UNSET
+        else:
+            egress_port = self.egress_port
 
         endpoint_host: Union[None, Unset, str]
         if isinstance(self.endpoint_host, Unset):
@@ -193,6 +215,12 @@ class AppRuntimeOut:
             field_dict["cpu_millis"] = cpu_millis
         if created_at is not UNSET:
             field_dict["created_at"] = created_at
+        if egress_allowlist is not UNSET:
+            field_dict["egress_allowlist"] = egress_allowlist
+        if egress_note is not UNSET:
+            field_dict["egress_note"] = egress_note
+        if egress_port is not UNSET:
+            field_dict["egress_port"] = egress_port
         if endpoint_host is not UNSET:
             field_dict["endpoint_host"] = endpoint_host
         if idle_gc_seconds is not UNSET:
@@ -274,6 +302,26 @@ class AppRuntimeOut:
             return cast(Union[None, Unset, datetime.datetime], data)
 
         created_at = _parse_created_at(d.pop("created_at", UNSET))
+
+        egress_allowlist = cast(list[str], d.pop("egress_allowlist", UNSET))
+
+        def _parse_egress_note(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        egress_note = _parse_egress_note(d.pop("egress_note", UNSET))
+
+        def _parse_egress_port(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        egress_port = _parse_egress_port(d.pop("egress_port", UNSET))
 
         def _parse_endpoint_host(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -405,6 +453,9 @@ class AppRuntimeOut:
             contract_version=contract_version,
             cpu_millis=cpu_millis,
             created_at=created_at,
+            egress_allowlist=egress_allowlist,
+            egress_note=egress_note,
+            egress_port=egress_port,
             endpoint_host=endpoint_host,
             idle_gc_seconds=idle_gc_seconds,
             image_digest=image_digest,

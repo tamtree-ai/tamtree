@@ -337,6 +337,23 @@ class Settings(BaseSettings):
         default="tamtree-runtimes", validation_alias="TAMTREE_APP_RUNTIME_NAMESPACE"
     )
     app_runtime_chart: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_CHART")
+    # Batch 5: the shared egress gateway's chart. Empty means this deployment
+    # has no gateway, and tenant runtimes are installed without one — their
+    # egress is DNS and nothing else, which is the workspace-runtime chart's own
+    # default and the safe direction to be wrong in. Set, the reconciler renders
+    # every workspace's `code_egress_policies` bound into one Envoy release and
+    # points each pod at its own listener there.
+    app_runtime_egress_chart: str = Field(
+        default="", validation_alias="TAMTREE_APP_RUNTIME_EGRESS_CHART"
+    )
+    # Where the platform's own pods live — the gateway is installed here, and
+    # tenant runtimes' egress NetworkPolicy selects it by this namespace. Not
+    # `app_runtime_namespace`: that one is the *tenants'* namespace, and putting
+    # a component every tenant dials inside it would make "reachable from a
+    # tenant pod" the property of a namespace rather than of one policy.
+    app_runtime_control_plane_namespace: str = Field(
+        default="tamtree", validation_alias="TAMTREE_APP_RUNTIME_CONTROL_PLANE_NAMESPACE"
+    )
     app_runtime_image_digest: str = Field(
         default="", validation_alias="TAMTREE_APP_RUNTIME_IMAGE_DIGEST"
     )

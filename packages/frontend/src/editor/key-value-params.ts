@@ -114,6 +114,13 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     noun: 'input',
     emptyHint: 'No inputs yet — add one to pass a named value into your code as `inputs`.',
   },
+  // The App node's are the same rows for the same reason: the App reads them
+  // as `inputs`, exactly as a Code step's code does.
+  'tamtree.app:input_data': {
+    shape: 'rows',
+    noun: 'input',
+    emptyHint: 'No inputs yet — add one to pass a named value into the App as `inputs`.',
+  },
 };
 
 export function keyValueParam(nodeType: string, paramName: string): KeyValueParamSpec | null {

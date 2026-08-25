@@ -98,6 +98,46 @@ function packageNames(value: unknown): string[] {
  * an If step is a condition and two branches, not "one string param".
  */
 export const CARD_INVENTORY: Record<string, CardSpec[]> = {
+  /* D16/D-RT8. The pin comes first because it is what the step *is* — a Code
+     step is its code, an App step is which App, which version, which
+     entrypoint. `Limits & access` is the Code node's card, with the same
+     summary, because it is the same boundary. */
+  'tamtree.app': [
+    {
+      title: 'App',
+      icon: Package,
+      fields: ['app_id', 'app_version', 'entrypoint'],
+      summary: (values) => {
+        const version = values.app_version;
+        const entrypoint = values.entrypoint;
+        if (!values.app_id) return 'No App chosen yet';
+        if (version == null || version === '') return 'No version pinned yet';
+        const named = typeof entrypoint === 'string' && entrypoint ? ` · ${entrypoint}` : '';
+        return `v${version}${named}`;
+      },
+    },
+    {
+      title: 'Inputs',
+      icon: Braces,
+      description: 'Named values this step works out before the App runs.',
+      fields: ['input_data'],
+    },
+    {
+      title: 'Limits & access',
+      icon: ShieldCheck,
+      description: 'How long it may run, and what it may reach.',
+      fields: ['timeout_s', 'network', 'network_hosts'],
+      collapsible: true,
+      summary: (values) => {
+        const timeout = values.timeout_s;
+        const timeoutPart = timeout == null || timeout === '' ? 'no limit' : `${timeout}s`;
+        const network = typeof values.network === 'string' ? values.network : 'off';
+        const networkPart =
+          network === 'off' ? 'no network' : network === 'full' ? 'full network' : 'allowlist';
+        return `${timeoutPart} · ${networkPart}`;
+      },
+    },
+  ],
   'tamtree.code': [
     /* `input_data` lives on this card, not a sibling Inputs surface. Empty it
        is added from Insert; when it holds a row the panel renders the editor

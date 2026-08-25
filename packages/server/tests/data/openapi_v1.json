@@ -14089,6 +14089,35 @@
         "title": "SyncImportOut",
         "type": "object"
       },
+      "SyncIn": {
+        "description": "What a sync may override, and nothing more.\n\nThe repository, the ref and the path come off the App's own row \u2014 they are\nthe binding, and a request that could point a publish at a different\nrepository would make the binding a suggestion. `credential_id` is here\nrather than on the row because this route is *pull*-triggered: a person or a\nCI job with a workspace credential is asking, and they can name the stored\ncredential to clone with. A push-triggered webhook has no such caller, which\nis why it will need the binding column this deliberately does not add.",
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "title": "SyncIn",
+        "type": "object"
+      },
       "SyncResult": {
         "properties": {
           "created": {
@@ -15420,6 +15449,17 @@
               }
             ],
             "title": "Label"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
           },
           "status": {
             "title": "Status",

@@ -27,6 +27,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.apps import content_hash
@@ -62,13 +63,23 @@ def registry() -> PluginRegistry:
 
 
 @pytest.fixture
-def app(app_engine: AsyncEngine, registry: PluginRegistry) -> FastAPI:
+def object_store() -> InMemoryObjectStore:
+    """Where a published version's build context lands. Real enough for the
+    thing under test: the API writes bytes at a key and records the key."""
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
+def app(
+    app_engine: AsyncEngine, registry: PluginRegistry, object_store: InMemoryObjectStore
+) -> FastAPI:
     return create_app(
         V1Deps(
             db=app_engine,
             registry=registry,
             workspace_id=str(uuid.uuid4()),
             crypto=EnvelopeCrypto(ROOT_KEY),
+            object_store=object_store,
         ),
         auth=AuthDeps(db=app_engine, jwt_secret="apps-test-secret-0123456789abc"),
     )
@@ -338,3 +349,103 @@ async def test_the_engine_role_may_write_only_what_it_built(
                 text("UPDATE app_versions SET entrypoints = ARRAY['other'] WHERE id = :id"),
                 {"id": version_id},
             )
+
+
+# --- the build context, and where it actually is ------------------------------
+
+
+async def test_a_published_version_names_the_bytes_it_was_published_from(
+    api: httpx.AsyncClient, app_engine: AsyncEngine, object_store: InMemoryObjectStore
+) -> None:
+    """The migration said an App's code "lives in the object store behind
+    `content_hash`" from the first day; for a while nothing put it there, so
+    every version named bytes that existed nowhere and Pipeline B would have had
+    nothing to build."""
+    created = await _create_app(api)
+    published = await _publish(api, created["id"])
+    version_id = published.json()["id"]
+    workspace_id = str((await api.get("/api/auth/me", headers=CSRF)).json()["workspace_id"])
+
+    async with app_engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+        )
+        row = (
+            await conn.execute(
+                text("SELECT content_hash, context_uri FROM app_versions WHERE id = :id"),
+                {"id": version_id},
+            )
+        ).first()
+    assert row is not None
+    assert row.context_uri == f"ws/{workspace_id}/apps/{created['id']}/{row.content_hash}.tar.gz"
+    assert await object_store.get_bytes(row.context_uri) is not None
+
+
+async def test_republishing_the_same_bytes_writes_one_object(
+    api: httpx.AsyncClient, object_store: InMemoryObjectStore
+) -> None:
+    """Keyed by content hash, so the second publish overwrites the first with
+    identical bytes rather than accumulating twins beside it."""
+    created = await _create_app(api)
+    first = await _publish(api, created["id"])
+    second = await _publish(api, created["id"])
+    assert second.json()["created"] is False
+    assert second.json()["version"] == first.json()["version"]
+
+
+# --- the git-sync kind --------------------------------------------------------
+
+
+async def test_syncing_an_app_with_no_binding_says_what_to_do(api: httpx.AsyncClient) -> None:
+    created = await _create_app(api)  # source_kind defaults to 'editor'
+    resp = await api.post(f"/api/apps/{created['id']}/sync", json={}, headers=CSRF)
+    assert resp.status_code == 422, resp.text
+    assert "git binding" in resp.json()["error"]["message"]
+
+
+async def test_syncing_an_unknown_app_is_not_found(api: httpx.AsyncClient) -> None:
+    resp = await api.post(f"/api/apps/{uuid.uuid4()}/sync", json={}, headers=CSRF)
+    assert resp.status_code == 404, resp.text
+
+
+async def test_a_git_bound_app_publishes_what_its_repository_holds(
+    api: httpx.AsyncClient, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The third publish route, end to end: clone, read the manifest out of the
+    repository, and land on the same version table the other two do."""
+    import subprocess
+
+    from tamtree_server.apps_git import ALLOW_LOCAL_URLS_ENV
+
+    repo = tmp_path / "pricing"
+    repo.mkdir()
+    (repo / "tamtree.yaml").write_text(
+        "name: pricing\nlanguage: python\nentrypoints:\n  - price_order\n"
+    )
+    (repo / "main.py").write_text("def price_order(items):\n    return items\n")
+    for argv in (
+        ["init", "--quiet", "--initial-branch", "main"],
+        ["config", "user.email", "apps@example.com"],
+        ["config", "user.name", "Apps Test"],
+        ["add", "-A"],
+        ["commit", "--quiet", "-m", "first"],
+    ):
+        subprocess.run(["git", *argv], cwd=repo, check=True, capture_output=True)
+    monkeypatch.setenv(ALLOW_LOCAL_URLS_ENV, "1")
+    monkeypatch.delenv("TAMTREE_ENV", raising=False)
+
+    created = await _create_app(api, source_kind="git", git_repo_url=str(repo), git_ref="main")
+    resp = await api.post(f"/api/apps/{created['id']}/sync", json={}, headers=CSRF)
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["version"] == 1
+    assert body["entrypoints"] == ["price_order"]
+    # The commit, so "which code is v1" survives main moving on.
+    assert len(body["source_ref"] or "") == 40
+
+    # Syncing again with nothing changed is the same version, not a twin — this
+    # is what makes the route safe to call after every merge.
+    again = await api.post(f"/api/apps/{created['id']}/sync", json={}, headers=CSRF)
+    assert again.status_code == 201, again.text
+    assert again.json()["created"] is False
+    assert again.json()["version"] == 1

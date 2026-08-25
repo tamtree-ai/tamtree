@@ -91,8 +91,8 @@ Read directly by the module that needs them rather than through `Settings` — s
 | `TAMTREE_CONTEXT_KEYRING` | `server/tamtree_server/contexts.py` |
 | `TAMTREE_DENO_BIN` | `sdk/tamtree_sdk/code_execution.py` |
 | `TAMTREE_DEPLOYMENT_PROFILE` | `nodes/tamtree_nodes/runtime_base.py` |
-| `TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS` | `nodes/tamtree_nodes/skills.py` |
-| `TAMTREE_ENV` | `nodes/tamtree_nodes/skills.py` |
+| `TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS` | `nodes/tamtree_nodes/skills.py`, `server/tamtree_server/apps_git.py` |
+| `TAMTREE_ENV` | `nodes/tamtree_nodes/skills.py`, `server/tamtree_server/apps_git.py` |
 | `TAMTREE_FFMPEG_BIN` | `nodes/tamtree_nodes/ffmpeg.py` |
 | `TAMTREE_MEDIA_FSIZE` | `nodes/tamtree_nodes/ffmpeg.py` |
 | `TAMTREE_MEDIA_MAX_CONCURRENT` | `nodes/tamtree_nodes/media.py` |

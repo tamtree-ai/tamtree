@@ -272,6 +272,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("POST", "/api/apps"): _ADMIN,
     ("GET", "/api/apps/{app_id}/versions"): _VIEWER,
     ("POST", "/api/apps/{app_id}/versions"): _EDITOR,
+    # Same door, same decision: a sync publishes a version, it just reads the
+    # bytes from the App's own repository instead of the request body.
+    ("POST", "/api/apps/{app_id}/sync"): _EDITOR,
     ("PUT", "/api/flows/{flow_id}/organization"): _EDITOR,
     # export walks prompts/skills across the closure — an editor concern, not
     # read-only browsing (P9.4)

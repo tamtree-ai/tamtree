@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -39,15 +40,19 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_sdk.hooks import WorkspaceContext
 
 from tamtree_server.app_runtime import APP_RUNTIME_FEATURE
 from tamtree_server.apps import (
     LANGUAGES,
     AppManifest,
+    app_context_key,
+    build_context_archive,
     content_hash,
     parse_manifest,
     publish_version,
 )
+from tamtree_server.apps_git import GitSyncError, fetch_app_source
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
@@ -125,6 +130,11 @@ class VersionOut(BaseModel):
     status: str
     status_reason: str | None = None
     image_digest: str | None = None
+    #: Where these bytes came from — the commit for a git-synced version, an
+    #: upload id or None otherwise. Returned because "which commit is v3" is the
+    #: first question anyone asks of a git-bound App, and the answer is already
+    #: on the row.
+    source_ref: str | None = None
     #: True when this publish inserted a version; False when identical bytes
     #: were already published and this is the version that already carried them.
     created: bool = True
@@ -323,6 +333,35 @@ async def list_versions(app_id: str, ctx: WorkspaceDep, deps: DepsDep) -> list[V
         ]
 
 
+async def _store_context(
+    deps: V1Deps,
+    workspace_id: str,
+    app_id: str,
+    files: dict[str, bytes],
+    digest: str,
+) -> str | None:
+    """Put this tree in the object store, and answer where.
+
+    **Before the insert, deliberately.** A version row that names bytes which
+    are not there yet is a build that fails for a reason nobody can see; the
+    reverse — an object with no row, because the transaction below rolled back —
+    is an orphan keyed by content hash that the next attempt at the same tree
+    simply reuses. One of those two failure modes is free and this is the order
+    that picks it.
+
+    `None` where the instance has no object store: a dev box publishing to a
+    database and nothing else is a real configuration, and refusing every
+    publish there would be a strange way to enforce a rule about builds. The
+    refusal lives with Pipeline B, which is the thing that actually needs the
+    bytes.
+    """
+    if deps.object_store is None:
+        return None
+    key = app_context_key(workspace_id, app_id, digest)
+    await deps.object_store.put_bytes(key, build_context_archive(files))
+    return key
+
+
 @apps_router.post("/apps/{app_id}/versions", status_code=201)
 async def publish(app_id: str, body: PublishIn, ctx: WorkspaceDep, deps: DepsDep) -> VersionOut:
     """Publish an immutable version. The one door all three publish routes use.
@@ -335,9 +374,6 @@ async def publish(app_id: str, body: PublishIn, ctx: WorkspaceDep, deps: DepsDep
     """
     await _require_entitlement(deps, ctx.workspace_id)
 
-    files = _decode(body.files)
-    digest = content_hash(files)
-
     async with _tx(deps, ctx.workspace_id) as conn:
         app = (
             await conn.execute(
@@ -348,19 +384,57 @@ async def publish(app_id: str, body: PublishIn, ctx: WorkspaceDep, deps: DepsDep
                 {"app": app_id, "ws": ctx.workspace_id},
             )
         ).first()
-        if app is None:
-            raise ApiError(404, "not_found", "no such app")
+    if app is None:
+        raise ApiError(404, "not_found", "no such app")
 
-        manifest = _manifest_or_422(body.manifest, language=str(app.language))
+    return await _publish_tree(
+        deps,
+        ctx,
+        app_id=str(app.id),
+        slug=str(app.slug),
+        language=str(app.language),
+        raw_manifest=body.manifest,
+        files=_decode(body.files),
+        label=body.label,
+        source_ref=body.source_ref,
+    )
+
+
+async def _publish_tree(
+    deps: V1Deps,
+    ctx: WorkspaceContext,
+    *,
+    app_id: str,
+    slug: str,
+    language: str,
+    raw_manifest: dict[str, Any],
+    files: dict[str, bytes],
+    label: str | None,
+    source_ref: str | None,
+) -> VersionOut:
+    """The one door, once — validate, store the bytes, insert, audit, answer.
+
+    Both publish routes end here on purpose: an entitlement rule, an audit stamp
+    or a storage change written here is written for the upload path, the git
+    binding, and whatever fourth route arrives later, which is the argument the
+    module header makes for `publish_version` and applies just as well one layer
+    up.
+    """
+    digest = content_hash(files)
+    context_uri = await _store_context(deps, ctx.workspace_id, app_id, files, digest)
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        manifest = _manifest_or_422(raw_manifest, language=language)
         published = await publish_version(
             conn,
             workspace_id=ctx.workspace_id,
-            app_id=str(app.id),
+            app_id=app_id,
             manifest=manifest,
             files_hash=digest,
             published_by=_principal_user_id(ctx.principal),
-            label=body.label,
-            source_ref=body.source_ref,
+            label=label,
+            source_ref=source_ref,
+            context_uri=context_uri,
         )
 
         if published.created:
@@ -372,13 +446,13 @@ async def publish(app_id: str, body: PublishIn, ctx: WorkspaceDep, deps: DepsDep
                 ctx,
                 action="app.version_published",
                 target_type="app",
-                target_id=str(app.id),
+                target_id=app_id,
                 metadata={
-                    "slug": str(app.slug),
+                    "slug": slug,
                     "version": published.version,
                     "content_hash": digest,
                     "entrypoints": manifest.entrypoints,
-                    "source_ref": body.source_ref,
+                    "source_ref": source_ref,
                 },
             )
 
@@ -401,3 +475,114 @@ async def publish(app_id: str, body: PublishIn, ctx: WorkspaceDep, deps: DepsDep
                 "created": published.created,
             }
         )
+
+
+class SyncIn(BaseModel):
+    """What a sync may override, and nothing more.
+
+    The repository, the ref and the path come off the App's own row — they are
+    the binding, and a request that could point a publish at a different
+    repository would make the binding a suggestion. `credential_id` is here
+    rather than on the row because this route is *pull*-triggered: a person or a
+    CI job with a workspace credential is asking, and they can name the stored
+    credential to clone with. A push-triggered webhook has no such caller, which
+    is why it will need the binding column this deliberately does not add.
+    """
+
+    credential_id: str | None = None
+    label: str | None = None
+
+
+@apps_router.post("/apps/{app_id}/sync", status_code=201)
+async def sync(app_id: str, body: SyncIn, ctx: WorkspaceDep, deps: DepsDep) -> VersionOut:
+    """Publish the App's bound repository, at its ref, as a version.
+
+    The third publish route, and the only one whose bytes Tamtree fetches rather
+    than receives. It lands on the same `publish_version()` as the other two, so
+    an unchanged tree is the version that already carries it (`created=false`) —
+    which is what makes this safe to call on a schedule or after every merge.
+    """
+    await _require_entitlement(deps, ctx.workspace_id)
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        app = (
+            await conn.execute(
+                text(
+                    "SELECT id, slug, language, source_kind, git_repo_url, git_ref, git_path"
+                    " FROM apps WHERE id = CAST(:app AS uuid) AND workspace_id = :ws"
+                ),
+                {"app": app_id, "ws": ctx.workspace_id},
+            )
+        ).first()
+    if app is None:
+        raise ApiError(404, "not_found", "no such app")
+    if app.source_kind != "git" or not app.git_repo_url or not app.git_ref:
+        raise ApiError(
+            422,
+            "invalid_source",
+            "this App has no git binding — publish it with `tamtree publish`, or bind it "
+            "to a repository first",
+        )
+
+    credential = await _resolve_git_credential(
+        deps, ctx.workspace_id, body.credential_id, repo_url=str(app.git_repo_url)
+    )
+    try:
+        source = await fetch_app_source(
+            repo_url=str(app.git_repo_url),
+            ref=str(app.git_ref),
+            path=str(app.git_path) if app.git_path else None,
+            credential=credential,
+        )
+    except GitSyncError as error:
+        # 422: the binding or the repository is wrong, and the person who bound
+        # it is the one who can fix it. Never 500 — this is not our outage.
+        raise ApiError(422, "sync_failed", str(error)) from error
+
+    return await _publish_tree(
+        deps,
+        ctx,
+        app_id=str(app.id),
+        slug=str(app.slug),
+        language=str(app.language),
+        raw_manifest=source.manifest,
+        files=source.files,
+        label=body.label,
+        source_ref=source.commit,
+    )
+
+
+async def _resolve_git_credential(
+    deps: V1Deps, workspace_id: str, credential_id: str | None, *, repo_url: str
+) -> dict[str, str] | None:
+    """The stored secret behind a private repository, or None for a public one.
+
+    Workspace-scoped by construction — `host.credential` will not return another
+    workspace's row — so a cross-workspace id lands on the same 422 as an unknown
+    one, and a private repository is not a way to probe which credentials another
+    tenant holds. The host allowlist is checked in `apps_git`, next to the clone
+    that would otherwise hand the secret over.
+    """
+    if not credential_id:
+        return None
+    host = deps.registry.host
+    if host is None:
+        raise ApiError(500, "internal", "this instance cannot resolve credentials")
+    try:
+        # Shape-checked here rather than left to the provider, for the reason
+        # `skills_api` gives: the envelope provider's `WHERE id = :id` is a uuid
+        # comparison, so a malformed id arrives as a driver-level DataError — a
+        # 500 about SQL for what is someone typing the wrong thing.
+        uuid.UUID(credential_id)
+    except ValueError as error:
+        raise ApiError(
+            422, "validation_error", f"credential {credential_id!r} is not a credential id"
+        ) from error
+    try:
+        secret = await host.credential(workspace_id, credential_id)
+    except KeyError as error:
+        raise ApiError(
+            422, "validation_error", f"credential {credential_id!r} not found"
+        ) from error
+    _ = repo_url  # the allowlist gate lives with the clone, not with the lookup
+    return dict(secret)

@@ -6133,6 +6133,24 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /**
+         * SyncIn
+         * @description What a sync may override, and nothing more.
+         *
+         *     The repository, the ref and the path come off the App's own row — they are
+         *     the binding, and a request that could point a publish at a different
+         *     repository would make the binding a suggestion. `credential_id` is here
+         *     rather than on the row because this route is *pull*-triggered: a person or a
+         *     CI job with a workspace credential is asking, and they can name the stored
+         *     credential to clone with. A push-triggered webhook has no such caller, which
+         *     is why it will need the binding column this deliberately does not add.
+         */
+        SyncIn: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Label */
+            label?: string | null;
+        };
         /** SyncResult */
         SyncResult: {
             /** Created */
@@ -6662,6 +6680,8 @@ export interface components {
             image_digest?: string | null;
             /** Label */
             label?: string | null;
+            /** Source Ref */
+            source_ref?: string | null;
             /** Status */
             status: string;
             /** Status Reason */

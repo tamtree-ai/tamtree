@@ -29,8 +29,11 @@ what it meant.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
+import io
 import json
+import tarfile
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -52,6 +55,8 @@ __all__ = [
     "STATUS_READY",
     "AppManifest",
     "PublishedVersion",
+    "app_context_key",
+    "build_context_archive",
     "content_hash",
     "parse_manifest",
     "publish_version",
@@ -263,6 +268,50 @@ async def _package_set_id(
     return None if row is None else str(row.id)
 
 
+def app_context_key(workspace_id: str, app_id: str, content_hash: str) -> str:
+    """Where this tree's bytes live — `ws/{workspace}/…`, the prefix every
+    workspace-bound object in this product already uses, so a build context is
+    fenced by the same rule as a run's output rather than by a new one.
+
+    Keyed by `content_hash` rather than by version: identical trees are the same
+    object, which is what makes a republish of unchanged bytes free at the
+    storage layer too, and what lets Pipeline B's cache key `(workspace_id,
+    content_hash)` name a real object.
+    """
+    return f"ws/{workspace_id}/apps/{app_id}/{content_hash}.tar.gz"
+
+
+def build_context_archive(files: Mapping[str, bytes]) -> bytes:
+    """The App's tree as a **deterministic** gzipped tar.
+
+    Deterministic on purpose, and it is not a nicety: the same tree must produce
+    the same object, because the key is the content hash and a second publish of
+    unchanged bytes overwrites the first. If the archive carried a timestamp or
+    a uid, two identical trees would produce two different objects at one key,
+    and the question "are these the bytes v3 was built from" would stop having
+    an answer. So: paths sorted, mtime 0, uid/gid 0, no user or group names, a
+    fixed mode, and gzip's own header timestamp zeroed — which is the field
+    `tarfile`'s convenience wrapper would otherwise fill in for us.
+    """
+    raw = io.BytesIO()
+    # `mtime=0` is the whole reason for the explicit GzipFile: `tarfile.open`
+    # with mode "w:gz" stamps the current time into the gzip header.
+    with (
+        gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz,
+        tarfile.open(fileobj=gz, mode="w") as tar,
+    ):
+        for path in sorted(files):
+            payload = files[path]
+            info = tarfile.TarInfo(name=path)
+            info.size = len(payload)
+            info.mtime = 0
+            info.mode = 0o644
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            tar.addfile(info, io.BytesIO(payload))
+    return raw.getvalue()
+
+
 async def publish_version(
     conn: AsyncConnection,
     *,
@@ -273,6 +322,7 @@ async def publish_version(
     published_by: str | None = None,
     label: str | None = None,
     source_ref: str | None = None,
+    context_uri: str | None = None,
 ) -> PublishedVersion:
     """Insert the next immutable version of an App, or return the one that
     already carries these bytes.
@@ -316,11 +366,12 @@ async def publish_version(
             text(
                 "INSERT INTO app_versions"
                 " (app_id, workspace_id, version, label, content_hash, manifest,"
-                "  entrypoints, package_set_id, source_ref, status, published_by)"
+                "  entrypoints, package_set_id, source_ref, context_uri, status, published_by)"
                 " SELECT :app, :ws,"
                 "        COALESCE(MAX(version), 0) + 1,"
                 "        :label, :hash, CAST(:manifest AS jsonb),"
                 "        CAST(:entrypoints AS text[]), CAST(:package_set AS uuid), :source_ref,"
+                "        :context_uri,"
                 f"       '{STATUS_PENDING}', CAST(:published_by AS uuid)"
                 "   FROM app_versions WHERE app_id = :app"
                 " RETURNING id, version"
@@ -334,6 +385,7 @@ async def publish_version(
                 "entrypoints": manifest.entrypoints,
                 "package_set": package_set_id,
                 "source_ref": source_ref,
+                "context_uri": context_uri,
                 "published_by": published_by,
             },
         )

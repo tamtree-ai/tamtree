@@ -25,6 +25,7 @@ class VersionOut:
         created_at (Union[None, Unset, datetime.datetime]):
         image_digest (Union[None, Unset, str]):
         label (Union[None, Unset, str]):
+        source_ref (Union[None, Unset, str]):
         status_reason (Union[None, Unset, str]):
     """
 
@@ -38,6 +39,7 @@ class VersionOut:
     created_at: Union[None, Unset, datetime.datetime] = UNSET
     image_digest: Union[None, Unset, str] = UNSET
     label: Union[None, Unset, str] = UNSET
+    source_ref: Union[None, Unset, str] = UNSET
     status_reason: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -82,6 +84,12 @@ class VersionOut:
         else:
             label = self.label
 
+        source_ref: Union[None, Unset, str]
+        if isinstance(self.source_ref, Unset):
+            source_ref = UNSET
+        else:
+            source_ref = self.source_ref
+
         status_reason: Union[None, Unset, str]
         if isinstance(self.status_reason, Unset):
             status_reason = UNSET
@@ -109,6 +117,8 @@ class VersionOut:
             field_dict["image_digest"] = image_digest
         if label is not UNSET:
             field_dict["label"] = label
+        if source_ref is not UNSET:
+            field_dict["source_ref"] = source_ref
         if status_reason is not UNSET:
             field_dict["status_reason"] = status_reason
 
@@ -181,6 +191,15 @@ class VersionOut:
 
         label = _parse_label(d.pop("label", UNSET))
 
+        def _parse_source_ref(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        source_ref = _parse_source_ref(d.pop("source_ref", UNSET))
+
         def _parse_status_reason(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -201,6 +220,7 @@ class VersionOut:
             created_at=created_at,
             image_digest=image_digest,
             label=label,
+            source_ref=source_ref,
             status_reason=status_reason,
         )
 

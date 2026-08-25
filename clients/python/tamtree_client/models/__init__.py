@@ -461,6 +461,7 @@ from .sync_import_body import SyncImportBody
 from .sync_import_out import SyncImportOut
 from .sync_import_out_created import SyncImportOutCreated
 from .sync_import_out_updated import SyncImportOutUpdated
+from .sync_in import SyncIn
 from .sync_result import SyncResult
 from .tag_in import TagIn
 from .tag_list import TagList
@@ -988,6 +989,7 @@ __all__ = (
     "SyncImportOut",
     "SyncImportOutCreated",
     "SyncImportOutUpdated",
+    "SyncIn",
     "SyncResult",
     "TagIn",
     "TagList",

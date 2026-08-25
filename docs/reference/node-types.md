@@ -5,7 +5,7 @@
 
 Every node type registered in a stock instance, straight from its `NodeManifest` — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.
 
-**52 node types** in 9 palette categories.
+**53 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
@@ -13,7 +13,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Connectors | 12 |
 | Data | 5 |
 | Files & media | 4 |
-| Flow | 7 |
+| Flow | 8 |
 | Human | 2 |
 | Knowledge | 4 |
 | Logic | 6 |
@@ -364,6 +364,22 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `metadata` | `json` | no | — | Optional key/value details stored with the asset (e.g. tags in a `tags` list). |
 
 ## Flow
+
+### `tamtree.app`
+
+**App** — Runs one entrypoint of an App your workspace has published. The App's code sees `items` (the incoming items), `inputs` (your Inputs values) and `variables` (the flow's variables, read-only) — the same shape a Code step sees.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `app_id` | `options` | yes | — |  |
+| `app_version` | `string` | yes | — | The published version this step runs, like 3. It stays put until you change it, so a new publish can't alter a flow that is already live. |
+| `entrypoint` | `string` | yes | — | The function in the App this step calls. |
+| `input_data` | `collection` | no | `[]` | Tamtree works these out before the App runs, then hands them over. The App just reads the value — {{ }} never goes inside App code. |
+| `timeout_s` | `number` | no | `60` |  |
+| `network` | `options` | no | `off` | Apps can't reach the internet unless you allow it. Listing specific websites is safer than full access. |
+| `network_hosts` | `collection` | no | `[]` | One host per row, like api.example.com. Subdomains are included. Only used with “Only these websites”. |
 
 ### `tamtree.code`
 

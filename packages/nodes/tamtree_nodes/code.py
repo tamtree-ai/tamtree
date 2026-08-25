@@ -24,6 +24,7 @@ from tamtree_sdk import (
     NodeManifest,
     ToolLimits,
     ToolResult,
+    ToolRuntime,
     ToolSpec,
 )
 from tamtree_sdk.code_execution import (
@@ -540,8 +541,29 @@ class CodeNode:
         ],
     )
 
-    def __init__(self, runtime: SubprocessToolRuntime | None = None) -> None:
-        self._runtime = runtime or SubprocessToolRuntime()
+    def __init__(self, runtime: ToolRuntime | None = None) -> None:
+        self._runtime: ToolRuntime = runtime or SubprocessToolRuntime()
+
+    def set_runtime(self, runtime: ToolRuntime) -> None:
+        """Which driver this node's steps execute on (D16, §17.6).
+
+        The node is registered as an *instance*, built at import with the only
+        runtime a plugin can build for itself. That made the driver decision
+        `build_code_runtime()` takes unreachable from here: a worker configured
+        with an App Runtime still ran every pipeline Code step in its own
+        subprocess sandbox, and the step's declared packages were unavailable
+        because the cache is attached to the registry's tool singleton and not
+        to this second, private instance.
+
+        So the boot binds the chosen driver here, exactly as it already binds
+        the package cache with `set_package_provider` — same seam, same reason:
+        one decision point, and a step that cannot behave differently depending
+        on where it was run from. Left unbound (the in-memory dev engine, tests
+        that construct the node directly) the node keeps the subprocess runtime
+        it was built with, which is the behaviour every one of those callers
+        already expects.
+        """
+        self._runtime = runtime
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         # A step with an empty code box does nothing, so it *is* nothing: the

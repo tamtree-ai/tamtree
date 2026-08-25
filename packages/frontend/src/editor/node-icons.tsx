@@ -63,6 +63,7 @@ import {
   type LucideIcon,
   Mail,
   MessageSquare,
+  Package,
   RefreshCw,
   Repeat2,
   Reply,
@@ -149,6 +150,11 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   'tamtree.loop': Repeat2, // same icon FlowCanvas already uses for "Collapse/Expand sub-workflow"
   'tamtree.subworkflow': Workflow,
   'tamtree.code': Code,
+  // The App node's own drawing (D-RT8): a reviewer scanning a canvas can
+  // tell a ten-line snippet from a call into the workspace's deployed App
+  // without opening a panel, which is the entire reason it is a second node
+  // type rather than a checkbox on the first.
+  'tamtree.app': Package,
   'tamtree.http_request': Globe,
   'tamtree.respond_to_webhook': Reply,
 };

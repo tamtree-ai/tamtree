@@ -4,6 +4,7 @@ any third-party plugin would use (D10)."""
 
 from typing import Any
 
+from tamtree_nodes.app_node import AppNode
 from tamtree_nodes.assets import ListAssetsNode, LoadAssetNode, SaveAssetNode
 from tamtree_nodes.code import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.connectors import CONNECTOR_NODES
@@ -123,6 +124,7 @@ UTILITY_NODES: list[Any] = [
     ReturnNode(),
     ScheduleTriggerNode(),
     CodeNode(),
+    AppNode(),
     HttpRequestNode(),
     MediaNode(),
     PollTriggerNode(),
@@ -139,6 +141,7 @@ __all__ = [
     "CONNECTOR_NODES",
     "UTILITY_NODES",
     "AggregateNode",
+    "AppNode",
     "ApprovalNode",
     "CheckNode",
     "CodeNode",

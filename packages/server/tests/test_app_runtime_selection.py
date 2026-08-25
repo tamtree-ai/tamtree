@@ -10,11 +10,11 @@ from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk import PluginRegistry, ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime
 from tamtree_server.app_runtime import PostgresEndpointResolver
 from tamtree_server.settings import Settings
-from tamtree_server.tool_runtime_wiring import build_code_runtime
+from tamtree_server.tool_runtime_wiring import bind_code_runtime, build_code_runtime
 
 
 class FakeSubprocessRuntime:
@@ -187,3 +187,28 @@ def test_the_configured_material_reaches_the_dialing_end(mtls: dict[str, str]) -
     )
     resolver = vars(selected)["_resolver"]
     assert vars(resolver)["_endpoint"].credentials is not None
+
+
+# --- the decision reaching the nodes that execute on it -----------------------
+
+
+def test_the_selected_driver_is_bound_to_the_nodes_that_run_on_it() -> None:
+    """Selecting a driver and *using* it are two different things, and for a
+    while only the first was true: the Code and App nodes are registered as
+    instances built at import, each carrying the only runtime its own package
+    can build, so a worker with an App Runtime configured still ran every
+    pipeline Code step in its subprocess sandbox — and the step's declared
+    packages were unavailable there, because the cache is attached to the
+    registry's tool singleton, which is a different object."""
+    registry = PluginRegistry()
+    registry.discover()
+    selected = FakeSubprocessRuntime()
+    bind_code_runtime(registry, selected)
+    for node_type in ("tamtree.code", "tamtree.app"):
+        assert vars(registry.nodes()[node_type])["_runtime"] is selected
+
+
+def test_binding_tolerates_a_registry_without_the_node_plugin() -> None:
+    """The zero-plugin kernel boot (§20) registers no nodes at all. Binding is
+    a hand-over, not a requirement, so it finds nothing and says nothing."""
+    bind_code_runtime(PluginRegistry(), FakeSubprocessRuntime())

@@ -78,6 +78,13 @@ const READERS: Record<string, Reader> = {
     plain(p.response_format),
   ],
   'tamtree.code': (p) => [plain(p.language), p.network === true ? 'network' : null],
+  // The pin, on the tile: which App and which version, because "it changed
+  // because someone merged to main" is the failure the pin exists to make
+  // impossible and the tile is where a reviewer would notice it.
+  'tamtree.app': (p) => {
+    const version = plain(p.app_version);
+    return [version ? `v${version}` : null, plain(p.entrypoint)];
+  },
   'tamtree.respond_to_webhook': (p) => {
     const code = num(p.status_code);
     return [code ? String(code) : null];

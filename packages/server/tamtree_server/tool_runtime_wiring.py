@@ -39,7 +39,37 @@ from tamtree_server.memory_tools import MemoryReadRuntime, MemoryWriteRuntime
 from tamtree_server.modelresolver import PostgresModelResolver
 from tamtree_server.settings import Settings
 
-__all__ = ["build_code_runtime", "build_tool_runtime"]
+__all__ = ["bind_code_runtime", "build_code_runtime", "build_tool_runtime"]
+
+#: The node types that execute on the code/app driver (D16, §17.6) — the Code
+#: node's inline snippet and the App node's published version. Named by string
+#: rather than imported: `tamtree_nodes` is a plugin (§20 microkernel), and the
+#: server importing one at module load is the thing the kernel-smoke boot exists
+#: to catch. Missing from the registry (a kernel boot with no node plugin) is an
+#: ordinary miss, not an error.
+_DRIVEN_NODE_TYPES = ("tamtree.code", "tamtree.app")
+
+
+def bind_code_runtime(registry: PluginRegistry, runtime: ToolRuntime) -> None:
+    """Hand the selected driver to the nodes that execute on it.
+
+    `build_code_runtime` decides *which* runtime a Code or App step reaches, but
+    the nodes are registered as instances built at import — so without this the
+    decision never arrived: a worker with `TAMTREE_APP_RUNTIME_ENDPOINT` set ran
+    every pipeline Code step in its own subprocess sandbox anyway (the setting
+    silently doing nothing, the same failure the Compose profile had), and a
+    step's declared packages were unavailable there because the cache is
+    attached to the registry's *tool* singleton, which is a different object.
+
+    On hosted multi-tenant the old behaviour was fail-closed rather than unsafe
+    — the subprocess driver refuses outright on that profile (SEC-D3) — so what
+    a lifted workspace got was a step that failed after admission had promised
+    it would run in the pod. Both halves are this one line's job.
+    """
+    for node_type in _DRIVEN_NODE_TYPES:
+        bind = getattr(registry.nodes().get(node_type), "set_runtime", None)
+        if bind is not None:
+            bind(runtime)
 
 
 def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -> AuthResolver:
@@ -167,6 +197,8 @@ def build_tool_runtime(
     attach = getattr(subprocess_runtime, "set_package_provider", None)
     if attach is not None:
         attach(PgCodePackageStore(db_engine))
+    code_runtime = build_code_runtime(Settings(), subprocess_runtime, db_engine=db_engine)
+    bind_code_runtime(registry, code_runtime)
     resolver = models or PostgresModelResolver(db_engine, crypto)
     native_runtimes: dict[str, ToolRuntime] = {
         KNOWLEDGE_SEARCH: KnowledgeSearchRuntime(
@@ -180,7 +212,7 @@ def build_tool_runtime(
     if Settings().env != "prod":
         native_runtimes[DEV_ACTION_ENTRYPOINT] = DevActionRuntime()
     return CompositeToolRuntime(
-        code_runtime=build_code_runtime(Settings(), subprocess_runtime, db_engine=db_engine),
+        code_runtime=code_runtime,
         idempotency_factory=lambda workspace_id: PostgresIdempotencyStore(
             db_engine, workspace_id=workspace_id
         ),

@@ -340,4 +340,3 @@ async def publish_version(
     ).first()
     assert row is not None
     return PublishedVersion(id=str(row.id), version=int(row.version), created=True)
-

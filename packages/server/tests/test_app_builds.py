@@ -33,6 +33,7 @@ from tamtree_server.app_builds import (
     AppBuildPlan,
     PgAppBuildReconciler,
     build_app_build_reconciler,
+    image_repository,
     sbom_key,
 )
 from tamtree_server.settings import Settings
@@ -513,3 +514,228 @@ def test_no_builder_is_built_when_the_deployment_configures_none(
         object_store=InMemoryObjectStore(),
     )
     assert reconciler._builder is None
+
+
+# --- garbage collection (REM-7) -----------------------------------------------
+
+
+def test_the_repository_name_matches_the_one_the_builder_pushes_to() -> None:
+    """Written twice — here and in `app_image.image_reference()` — because
+    neither repository imports the other, and asserted literally in both,
+    because a GC sweeping a prefix the builder does not fill would delete
+    nothing and report success forever."""
+    assert image_repository("ws-1", "app-1") == "ws/ws-1/apps/app-1"
+
+
+class FakeReaper:
+    """A registry that remembers the keep-map it was handed. What is worth
+    testing here is the *decision* — which tags survive — not the HTTP."""
+
+    def __init__(self) -> None:
+        self.keeps: list[dict[str, list[str]]] = []
+
+    async def collect(self, keep: dict[str, list[str]]) -> int:
+        self.keeps.append(keep)
+        return 0
+
+
+async def _flow(
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    *,
+    app_id: str,
+    version: int,
+    published: bool = True,
+) -> None:
+    """A flow with one App step pinned to `app@version` — published, or left as
+    a draft somebody is still editing."""
+    flow_id = str(uuid.uuid4())
+    definition = {
+        "nodes": [
+            {
+                "id": "step-1",
+                "type": "tamtree.app",
+                "params": {
+                    "app_id": app_id,
+                    "app_version": str(version),
+                    "entrypoint": "price_order",
+                },
+            }
+        ]
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, draft_definition)"
+                " VALUES (:id, :ws, :name, CAST(:draft AS jsonb))"
+            ),
+            {
+                "id": flow_id,
+                "ws": workspace_id,
+                "name": f"flow-{flow_id[:8]}",
+                "draft": json.dumps({} if published else definition),
+            },
+        )
+        if published:
+            await conn.execute(
+                text(
+                    "INSERT INTO flow_versions (workspace_id, flow_id, version, definition)"
+                    " VALUES (:ws, :flow, 1, CAST(:definition AS jsonb))"
+                ),
+                {"ws": workspace_id, "flow": flow_id, "definition": json.dumps(definition)},
+            )
+
+
+async def _versions(
+    admin_engine: AsyncEngine, workspace_id: str, app_id: str, count: int, *, status: str = "ready"
+) -> list[str]:
+    """`count` further versions of an existing App. Returns their content
+    hashes, newest last."""
+    hashes: list[str] = []
+    async with admin_engine.begin() as conn:
+        current = (
+            await conn.execute(
+                text("SELECT COALESCE(MAX(version), 0) AS v FROM app_versions WHERE app_id = :a"),
+                {"a": app_id},
+            )
+        ).scalar_one()
+        for offset in range(1, count + 1):
+            digest = uuid.uuid4().hex
+            await conn.execute(
+                text(
+                    "INSERT INTO app_versions (app_id, workspace_id, version, content_hash,"
+                    " manifest, entrypoints, status)"
+                    " VALUES (:app, :ws, :version, :hash, '{}'::jsonb,"
+                    " CAST(:entrypoints AS text[]), :status)"
+                ),
+                {
+                    "app": app_id,
+                    "ws": workspace_id,
+                    "version": int(current) + offset,
+                    "hash": digest,
+                    "entrypoints": ["price_order"],
+                    "status": status,
+                },
+            )
+            hashes.append(digest)
+    return hashes
+
+
+async def test_the_gc_keeps_the_last_three_versions_of_an_app(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    app_id, _ = await _version(admin_engine, ws, status="ready")
+    hashes = await _versions(admin_engine, ws, app_id, 4)
+    reaper = FakeReaper()
+
+    await PgAppBuildReconciler(
+        engine_role_engine,
+        settings=settings(),
+        builder=None,
+        object_store=InMemoryObjectStore(),
+        reaper=reaper,
+    ).collect()
+
+    kept = set(reaper.keeps[0][image_repository(ws, app_id)])
+    # v3, v4, v5 (the last three of five) plus the App's build cache.
+    assert set(hashes[-3:]) <= kept
+    assert "buildcache" in kept
+    assert hashes[0] not in kept
+
+
+async def test_a_version_a_flow_still_pins_is_never_collected(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The App node's promise, defended by the GC. `app@1` has to mean the same
+    bytes in a year — which is worthless if a sweep deletes the image because
+    four newer versions exist."""
+    ws = await _workspace(admin_engine)
+    app_id, _ = await _version(admin_engine, ws, status="ready")
+    async with admin_engine.begin() as conn:
+        old_hash = (
+            await conn.execute(
+                text("SELECT content_hash FROM app_versions WHERE app_id = :a"), {"a": app_id}
+            )
+        ).scalar_one()
+    await _versions(admin_engine, ws, app_id, 5)
+    await _flow(admin_engine, ws, app_id=app_id, version=1)
+    reaper = FakeReaper()
+
+    await PgAppBuildReconciler(
+        engine_role_engine,
+        settings=settings(),
+        builder=None,
+        object_store=InMemoryObjectStore(),
+        reaper=reaper,
+    ).collect()
+
+    assert old_hash in reaper.keeps[0][image_repository(ws, app_id)]
+
+
+async def test_a_draft_pin_counts_too(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """An author who pinned v1 last week and has not published yet would
+    otherwise come back to a step whose image was collected while they were
+    away."""
+    ws = await _workspace(admin_engine)
+    app_id, _ = await _version(admin_engine, ws, status="ready")
+    async with admin_engine.begin() as conn:
+        old_hash = (
+            await conn.execute(
+                text("SELECT content_hash FROM app_versions WHERE app_id = :a"), {"a": app_id}
+            )
+        ).scalar_one()
+    await _versions(admin_engine, ws, app_id, 5)
+    await _flow(admin_engine, ws, app_id=app_id, version=1, published=False)
+    reaper = FakeReaper()
+
+    await PgAppBuildReconciler(
+        engine_role_engine,
+        settings=settings(),
+        builder=None,
+        object_store=InMemoryObjectStore(),
+        reaper=reaper,
+    ).collect()
+
+    assert old_hash in reaper.keeps[0][image_repository(ws, app_id)]
+
+
+async def test_a_version_still_building_keeps_its_tag(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Its image may be mid-push. Collecting a tag the builder is writing is the
+    one race this sweep could lose badly."""
+    ws = await _workspace(admin_engine)
+    app_id, _ = await _version(admin_engine, ws, status="ready")
+    await _versions(admin_engine, ws, app_id, 4)
+    building = (await _versions(admin_engine, ws, app_id, 1, status="building"))[0]
+    reaper = FakeReaper()
+
+    await PgAppBuildReconciler(
+        engine_role_engine,
+        settings=settings(),
+        builder=None,
+        object_store=InMemoryObjectStore(),
+        reaper=reaper,
+    ).collect()
+
+    assert building in reaper.keeps[0][image_repository(ws, app_id)]
+
+
+async def test_a_deployment_with_no_reaper_collects_nothing(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _version(admin_engine, ws)
+
+    deleted = await PgAppBuildReconciler(
+        engine_role_engine,
+        settings=settings(),
+        builder=None,
+        object_store=InMemoryObjectStore(),
+        reaper=None,
+    ).collect()
+
+    assert deleted == 0

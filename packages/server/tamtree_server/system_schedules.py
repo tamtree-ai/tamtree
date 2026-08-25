@@ -15,6 +15,7 @@ from datetime import timedelta
 from tamtree_engine import (
     TQ_DEFAULT,
     AppBuildSweepInput,
+    AppImageGcInput,
     BinaryGcInput,
     GuardrailDriftInput,
     KbSyncSweepInput,
@@ -25,6 +26,7 @@ from tamtree_engine import (
 )
 from tamtree_engine.workflows import (
     AppBuildSweepWorkflow,
+    AppImageGcWorkflow,
     BinaryGcWorkflow,
     GuardrailDriftWorkflow,
     KbSyncSweepWorkflow,
@@ -46,6 +48,7 @@ from temporalio.client import (
 
 __all__ = [
     "APP_BUILD_SCHEDULE_ID",
+    "APP_IMAGE_GC_SCHEDULE_ID",
     "APP_RUNTIME_SCHEDULE_ID",
     "BINARY_GC_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
@@ -54,6 +57,7 @@ __all__ = [
     "PARTITION_MAINTENANCE_SCHEDULE_ID",
     "TRACE_RETENTION_SCHEDULE_ID",
     "ensure_app_build_schedule",
+    "ensure_app_image_gc_schedule",
     "ensure_app_runtime_schedule",
     "ensure_binary_gc_schedule",
     "ensure_guardrail_drift_schedule",
@@ -315,6 +319,36 @@ async def ensure_app_build_schedule(client: Client, *, interval_s: int = 30) -> 
                     AppBuildSweepWorkflow.run,
                     AppBuildSweepInput(),
                     id="app-build-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+APP_IMAGE_GC_SCHEDULE_ID = "tamtree-app-image-gc"
+
+
+async def ensure_app_image_gc_schedule(client: Client, *, interval_s: int = 3600) -> None:
+    """Create the App-image GC Schedule if it does not exist yet (D16 batch 6,
+    REM-7). The interval comes from `TAMTREE_APP_IMAGE_GC_INTERVAL_S`.
+
+    Hourly rather than with the builds: the sweep lists a whole registry catalog
+    to decide what to delete, and a superseded image lingering another fifty
+    minutes costs storage, not correctness. The same reasoning — and the same
+    fail-soft, recompute-every-time shape — as the binary GC two schedules up.
+    """
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            APP_IMAGE_GC_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    AppImageGcWorkflow.run,
+                    AppImageGcInput(),
+                    id="app-image-gc",
                     task_queue=TQ_DEFAULT,
                 ),
                 spec=ScheduleSpec(

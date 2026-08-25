@@ -1588,6 +1588,23 @@ class AppBuildResult(BaseModel):
     reason: str | None = None
 
 
+class AppImageGcInput(BaseModel):
+    """`AppImageGcWorkflow` argument (tamtree-system, D16 batch 6, REM-7).
+
+    Deliberately empty. What survives a collection is decided from the database
+    — what a flow still pins, what is recent, what is still building — and a
+    knob here would be a second place to express a policy that already has
+    one."""
+
+
+class AppImageGcResult(BaseModel):
+    """How many image tags this collection deleted. Zero is the steady state:
+    images are only collected when a version falls out of both the recent window
+    and every flow that pinned it."""
+
+    deleted: int = 0
+
+
 class AppBuildSweepResult(BaseModel):
     """How much one tick built. `failed` counts builds whose activity raised —
     a wedged BuildKit is not a reason to abandon the queue, and the count is

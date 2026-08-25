@@ -57,6 +57,8 @@ with workflow.unsafe.imports_passed_through():
         AppBuildSweepInput,
         AppBuildSweepResult,
         AppBuildTarget,
+        AppImageGcInput,
+        AppImageGcResult,
         AsyncGuardrailInput,
         BinaryGcInput,
         BinaryGcResult,
@@ -148,6 +150,7 @@ with workflow.unsafe.imports_passed_through():
 
 __all__ = [
     "AppBuildSweepWorkflow",
+    "AppImageGcWorkflow",
     "BinaryGcWorkflow",
     "CodePackageResolveWorkflow",
     "CrewWorkflow",
@@ -2010,6 +2013,32 @@ class AppBuildSweepWorkflow:
             built=len(built),
             ready=sum(1 for outcome in built if outcome.status == "ready"),
             failed=len(outcomes) - len(built) + sum(1 for o in built if o.status == "failed"),
+        )
+
+
+@workflow.defn
+class AppImageGcWorkflow:
+    """D16 batch 6 App-image GC (tamtree-system, REM-7): the hourly sweep that
+    deletes App images nothing can run any more.
+
+    Separate from the build sweep, which runs every thirty seconds: this one
+    lists a whole registry catalog, and a superseded image lingering another
+    hour costs storage rather than correctness. Fail-soft and idempotent for the
+    reason `BinaryGcWorkflow` is — what survives is recomputed from the database
+    each time, so a skipped or retried tick converges rather than compounding.
+
+    **What it must never collect is what a flow still pins**, and that rule
+    lives behind the seam with the database that can answer it. The workflow's
+    only contribution is the cadence.
+    """
+
+    @workflow.run
+    async def run(self, inp: AppImageGcInput) -> AppImageGcResult:
+        return await workflow.execute_activity_method(
+            AppBuildActivities.collect_app_images,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
         )
 
 

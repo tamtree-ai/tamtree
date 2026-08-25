@@ -48,6 +48,8 @@ from tamtree_engine.models import (
     AppBuildSweepInput,
     AppBuildSweepResult,
     AppBuildTarget,
+    AppImageGcInput,
+    AppImageGcResult,
     AttachmentRef,
     BinaryGcInput,
     BinaryGcResult,
@@ -172,6 +174,7 @@ from tamtree_engine.stores import (
 )
 from tamtree_engine.workflows import (
     AppBuildSweepWorkflow,
+    AppImageGcWorkflow,
     BinaryGcWorkflow,
     ComposerWorkflow,
     CrewWorkflow,
@@ -211,6 +214,9 @@ __all__ = [
     "AppBuildSweepWorkflow",
     "AppBuildTarget",
     "AppBuilder",
+    "AppImageGcInput",
+    "AppImageGcResult",
+    "AppImageGcWorkflow",
     "AssetRecord",
     "AssetTxFactory",
     "AttachmentRef",

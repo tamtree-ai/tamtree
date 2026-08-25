@@ -977,6 +977,16 @@ class AppBuilder(Protocol):
         Bounded by `limit`; the rest stay actionable for the next tick."""
         ...
 
+    async def collect(self) -> int:
+        """Delete every App image nothing can run any more, fleet-wide, and
+        answer how many went (D16 batch 6, REM-7).
+
+        Swept on its own schedule rather than with the builds: it lists a whole
+        registry catalog, and nothing downstream cares whether a superseded
+        image lingers another hour. A deployment with no reaper answers 0 — the
+        same "absent component" shape every other seam here takes."""
+        ...
+
     async def build(self, workspace_id: str, version_id: str) -> "AppBuildResult":
         """Build one version and write down what was built.
 

@@ -444,6 +444,17 @@ class Settings(BaseSettings):
     # sweep's activity timeout is the outer bound; this one makes a wedged
     # BuildKit fail as a build rather than as a lost worker slot.
     app_build_timeout_s: int = Field(default=900, validation_alias="TAMTREE_APP_BUILD_TIMEOUT_S")
+    # The GC's half of the seam: `deploy/build/registry_gc.py`, same repo, same
+    # subprocess-and-JSON shape. Absent means images are never collected, which
+    # is a real (if untidy) deployment and better than a half-configured sweep
+    # deleting what it could not verify.
+    app_build_reaper_bin: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_REAPER_BIN")
+    # How often App images are collected. Hourly: the sweep lists the registry's
+    # whole catalog, and nothing downstream cares whether a superseded image
+    # lingers for another fifty minutes.
+    app_image_gc_interval_s: int = Field(
+        default=3600, validation_alias="TAMTREE_APP_IMAGE_GC_INTERVAL_S"
+    )
     # How often the build sweep runs. Publish-to-running is what a developer
     # feels here, so it is short — and unlike the runtime reconcile's interval,
     # nothing about it is a security parameter.

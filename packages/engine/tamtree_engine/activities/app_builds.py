@@ -22,6 +22,8 @@ from tamtree_engine.models import (
     AppBuildResult,
     AppBuildScan,
     AppBuildSweepInput,
+    AppImageGcInput,
+    AppImageGcResult,
 )
 from tamtree_engine.runtime import RuntimeContext
 
@@ -64,3 +66,17 @@ class AppBuildActivities:
                 reason="no App builder on this worker",
             )
         return await self._ctx.app_builds.build(inp.workspace_id, inp.version_id)
+
+    @activity.defn
+    @run_error_boundary
+    async def collect_app_images(self, inp: AppImageGcInput) -> AppImageGcResult:
+        """Delete every App image nothing can run any more (REM-7).
+
+        One activity per tick rather than one per workspace, which is the
+        opposite of the build fan-out and for the opposite reason: the sweep
+        reads one registry catalog and hands back one keep-map, so splitting it
+        by workspace would list the same catalog N times a tick.
+        """
+        if self._ctx.app_builds is None:
+            return AppImageGcResult()
+        return AppImageGcResult(deleted=await self._ctx.app_builds.collect())

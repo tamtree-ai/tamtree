@@ -18,12 +18,13 @@ from tamtree_engine import (
     AppBuildResult,
     AppBuildSweepInput,
     AppBuildTarget,
+    AppImageGcInput,
     EngineSettings,
     RuntimeContext,
 )
 from tamtree_engine.runtime import TQ_DEFAULT
 from tamtree_engine.temporal import create_worker
-from tamtree_engine.workflows import AppBuildSweepWorkflow
+from tamtree_engine.workflows import AppBuildSweepWorkflow, AppImageGcWorkflow
 from tamtree_sdk import PluginRegistry
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
@@ -37,11 +38,18 @@ class FakeAppBuilder:
         self,
         targets: list[AppBuildTarget] | None = None,
         outcomes: dict[str, AppBuildResult | Exception] | None = None,
+        collected: int = 0,
     ) -> None:
         self._targets = targets or []
         self._outcomes = outcomes or {}
+        self._collected = collected
         self.scanned: list[int] = []
         self.built: list[str] = []
+        self.collections = 0
+
+    async def collect(self) -> int:
+        self.collections += 1
+        return self._collected
 
     async def scan(self, *, limit: int) -> list[AppBuildTarget]:
         self.scanned.append(limit)
@@ -159,3 +167,34 @@ async def test_a_worker_with_no_builder_reports_an_empty_tick(client: Client) ->
     result = await _sweep(client, _ctx(None), id="app-build-empty")
 
     assert (result.scanned, result.built, result.failed) == (0, 0, 0)  # type: ignore[attr-defined]
+
+
+# --- the image GC (REM-7) -------------------------------------------------------
+
+
+async def _gc(client: Client, ctx: RuntimeContext, *, id: str) -> object:
+    async with _worker(client, ctx):
+        return await client.execute_workflow(
+            AppImageGcWorkflow.run,
+            AppImageGcInput(),
+            id=id,
+            task_queue=TQ_DEFAULT,
+        )
+
+
+async def test_the_gc_runs_once_a_tick_not_once_a_workspace(client: Client) -> None:
+    """The opposite fan-out to the build sweep, and deliberately: the sweep
+    reads one registry catalog and one keep-map, so splitting it by workspace
+    would list the same catalog N times an hour."""
+    builder = FakeAppBuilder(collected=7)
+
+    result = await _gc(client, _ctx(builder), id="app-image-gc-once")
+
+    assert builder.collections == 1
+    assert result.deleted == 7  # type: ignore[attr-defined]
+
+
+async def test_a_worker_with_no_builder_collects_nothing(client: Client) -> None:
+    result = await _gc(client, _ctx(None), id="app-image-gc-none")
+
+    assert result.deleted == 0  # type: ignore[attr-defined]

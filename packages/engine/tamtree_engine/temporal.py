@@ -42,6 +42,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
         AppBuildSweepWorkflow,
+        AppImageGcWorkflow,
         BinaryGcWorkflow,
         CodePackageResolveWorkflow,
         ComposerWorkflow,
@@ -201,6 +202,7 @@ class TestConnectionWorkflow:
 
 WORKFLOWS: list[type] = [
     AppBuildSweepWorkflow,
+    AppImageGcWorkflow,
     BinaryGcWorkflow,
     CodePackageResolveWorkflow,
     ComposerWorkflow,
@@ -306,6 +308,7 @@ def worker_activities(
         workspace_runtimes.reconcile_runtime,
         app_builds.scan_app_builds,
         app_builds.build_app_version,
+        app_builds.collect_app_images,
         guardrails.run_async_guardrails,
         guardrails.list_drift_targets,
         guardrails.detect_guardrail_drift,

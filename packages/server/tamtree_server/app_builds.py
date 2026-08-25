@@ -54,12 +54,17 @@ from tamtree_server.apps import (
 from tamtree_server.settings import Settings
 
 __all__ = [
+    "APP_NODE_TYPE",
+    "KEEP_VERSIONS_PER_APP",
     "AppBuildOutcome",
     "AppBuildPlan",
     "AppImageBuilder",
+    "ImageReaper",
     "PgAppBuildReconciler",
     "SubprocessAppImageBuilder",
+    "SubprocessImageReaper",
     "build_app_build_reconciler",
+    "image_repository",
     "sbom_key",
 ]
 
@@ -70,6 +75,27 @@ logger = logging.getLogger(__name__)
 #: build that is still running would push the same image twice, and the cost of
 #: waiting is one extra tick.
 _STALE_BUILD = timedelta(minutes=45)
+
+#: How many versions of an App keep an image once nothing pins them. Three is
+#: not a storage budget — it is "the last one, the one before it, and the one you
+#: are about to roll back to". Everything a *flow* still pins is kept regardless
+#: of this number; see `_keep_map`.
+KEEP_VERSIONS_PER_APP = 3
+
+#: The node type whose params carry a pin. Named by string rather than imported:
+#: `tamtree_nodes` is a plugin package (§20 microkernel) and the server must not
+#: import one at module load.
+APP_NODE_TYPE = "tamtree.app"
+
+
+def image_repository(workspace_id: str, app_id: str) -> str:
+    """The repository an App's images live in — the same string
+    `app_image.image_reference()` builds in the runtime repo, minus the registry
+    host and the tag. Both halves of Pipeline B have to agree about this or the
+    GC would sweep repositories the builder is filling; it is written twice
+    because neither repo imports the other, and it is asserted in both suites.
+    """
+    return f"ws/{workspace_id}/apps/{app_id}"
 
 
 def sbom_key(workspace_id: str, app_id: str, content_hash: str) -> str:
@@ -227,6 +253,81 @@ class SubprocessAppImageBuilder:
         )
 
 
+@runtime_checkable
+class ImageReaper(Protocol):
+    """The other seam across the repository line: what deletes an image.
+
+    Same shape as `AppImageBuilder` and for the same reason — talking the
+    registry v2 API is deployment knowledge, and it ships with the runtime.
+    What crosses is a keep-map: repository → the tags that still have a reason
+    to exist. Nothing on this side of the line knows how a manifest is deleted;
+    nothing on the other side knows why a version is worth keeping.
+    """
+
+    async def collect(self, keep: dict[str, list[str]]) -> int: ...
+
+
+class SubprocessImageReaper:
+    """`deploy/build/registry_gc.py` from the runtime repository, as a
+    subprocess. The plan goes in on stdin, a result comes back on stdout, and a
+    registry that refused every delete is a number in a log rather than a raise:
+    the next tick finds the same tags."""
+
+    def __init__(
+        self,
+        reaper_bin: str,
+        *,
+        registry: str,
+        insecure_registry: bool = False,
+        timeout_s: float = 300.0,
+        python_bin: str = "python3",
+    ) -> None:
+        self._reaper_bin = reaper_bin
+        self._registry = registry
+        self._insecure_registry = insecure_registry
+        self._timeout_s = timeout_s
+        self._python_bin = python_bin
+
+    async def collect(self, keep: dict[str, list[str]]) -> int:
+        payload = {
+            "registry": self._registry,
+            "insecure": self._insecure_registry,
+            "prefix": "ws/",
+            "keep": keep,
+        }
+        try:
+            process = await asyncio.create_subprocess_exec(
+                self._python_bin,
+                self._reaper_bin,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, stderr = await asyncio.wait_for(
+                process.communicate(json.dumps(payload).encode()), timeout=self._timeout_s
+            )
+        except (TimeoutError, OSError) as error:
+            logger.warning("app image GC could not be started: %s", error)
+            return 0
+        if stderr:
+            logger.info("app image GC output:\n%s", stderr.decode(errors="replace")[-2000:])
+        try:
+            result = json.loads(stdout.decode() or "{}")
+        except ValueError:
+            logger.warning("app image GC produced no readable result")
+            return 0
+        if not result.get("ok"):
+            logger.warning("app image GC refused: %s", result.get("reason"))
+            return 0
+        if result.get("failed"):
+            # Almost always a registry with deletion switched off. Worth saying
+            # once a tick; not worth failing a sweep that deleted the rest.
+            logger.warning(
+                "app image GC could not delete %d tag(s)", len(result.get("failed") or [])
+            )
+        return len(result.get("deleted") or [])
+
+
 class PgAppBuildReconciler:
     """Postgres-backed `AppBuilder`: the queue, the claim, and the write-back.
 
@@ -241,11 +342,13 @@ class PgAppBuildReconciler:
         settings: Settings,
         builder: AppImageBuilder | None,
         object_store: ObjectStore | None,
+        reaper: ImageReaper | None = None,
     ) -> None:
         self._engine = engine
         self._settings = settings
         self._builder = builder
         self._object_store = object_store
+        self._reaper = reaper
 
     # --- the queue ---------------------------------------------------------
 
@@ -386,6 +489,104 @@ class PgAppBuildReconciler:
         return AppBuildResult(
             version_id=version_id, status=STATUS_READY, image_digest=outcome.image_digest
         )
+
+    # --- garbage collection (REM-7) ----------------------------------------
+
+    async def collect(self) -> int:
+        """Delete every App image nothing can run any more, fleet-wide.
+
+        Two rules decide what survives, and the first one is the App node's
+        promise rather than a storage policy:
+
+        1. **Anything a flow still pins is kept.** `app@3` has to mean the same
+           bytes in a year — that is the entire reason the App node stores a
+           version — so an image a saved flow or a draft still names is never
+           collected, however old it is. The pin lives in the flow definition's
+           jsonb, which is why this reads flows rather than a join table.
+        2. Plus the last `KEEP_VERSIONS_PER_APP` versions of each App, so the
+           recent history stays re-pinnable without a rebuild, and plus any
+           version that is not yet built — its image may be mid-push — and the
+           App's build cache.
+
+        Everything else goes: superseded versions, Apps that were deleted, and
+        whole workspaces that were. The last of those is REM-7's registry half —
+        the object store's half is already covered, because workspace deletion
+        sweeps `ws/{workspace}/` and an App's context and SBOM live under it.
+        """
+        if self._reaper is None:
+            return 0
+        keep = await self._keep_map()
+        if not keep:
+            # Nothing to keep and nothing to say: an empty map makes the reaper
+            # delete nothing at all, which is the correct reading of "we could
+            # not find out" and the wrong thing to do about "the fleet has no
+            # Apps" only in the sense that it wastes a tick.
+            return 0
+        return await self._reaper.collect(keep)
+
+    async def _keep_map(self) -> dict[str, list[str]]:
+        keep: dict[str, list[str]] = {}
+        async with self._engine.begin() as conn:
+            for workspace_id in await self._workspaces(conn):
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
+                )
+                pinned = await self._pinned_versions(conn)
+                rows = (
+                    await conn.execute(
+                        text(
+                            "SELECT app_id, version, content_hash, status,"
+                            "       row_number() OVER ("
+                            "         PARTITION BY app_id ORDER BY version DESC"
+                            "       ) AS recency"
+                            "  FROM app_versions"
+                        )
+                    )
+                ).all()
+                for row in rows:
+                    repository = image_repository(workspace_id, str(row.app_id))
+                    recent = int(row.recency) <= KEEP_VERSIONS_PER_APP
+                    unbuilt = str(row.status) in (STATUS_PENDING, STATUS_BUILDING)
+                    is_pinned = (str(row.app_id), int(row.version)) in pinned
+                    tags = keep.setdefault(repository, ["buildcache"])
+                    if recent or unbuilt or is_pinned:
+                        tags.append(str(row.content_hash))
+        return keep
+
+    async def _pinned_versions(self, conn: AsyncConnection) -> set[tuple[str, int]]:
+        """Every `app@version` an App node in this workspace names — in a
+        published flow version or in a draft somebody is still editing.
+
+        Drafts count. An author who pinned v1 last week and has not published
+        yet would otherwise come back to a step whose image was collected while
+        they were away, and "your draft no longer builds" is not a message a GC
+        gets to send.
+        """
+        pinned: set[tuple[str, int]] = set()
+        sources = (
+            "SELECT definition AS d FROM flow_versions",
+            "SELECT draft_definition AS d FROM flows",
+        )
+        for source in sources:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT node->'params'->>'app_id' AS app_id,"
+                        "       node->'params'->>'app_version' AS version"
+                        f"  FROM ({source}) AS defs,"
+                        "       LATERAL jsonb_array_elements("
+                        "         CASE WHEN jsonb_typeof(defs.d->'nodes') = 'array'"
+                        "              THEN defs.d->'nodes' ELSE '[]'::jsonb END"
+                        "       ) AS node"
+                        " WHERE node->>'type' = :node_type"
+                    ),
+                    {"node_type": APP_NODE_TYPE},
+                )
+            ).all()
+            for row in rows:
+                if row.app_id and row.version and str(row.version).isdigit():
+                    pinned.add((str(row.app_id), int(row.version)))
+        return pinned
 
     # --- the decision before the build -------------------------------------
 
@@ -602,6 +803,18 @@ def build_app_build_reconciler(
             insecure_registry=settings.app_build_insecure_registry,
             timeout_s=float(settings.app_build_timeout_s),
         )
+    reaper: ImageReaper | None = None
+    reaper_bin = (settings.app_build_reaper_bin or "").strip()
+    if reaper_bin and registry:
+        reaper = SubprocessImageReaper(
+            reaper_bin,
+            registry=registry,
+            insecure_registry=settings.app_build_insecure_registry,
+        )
     return PgAppBuildReconciler(
-        engine, settings=settings, builder=builder, object_store=object_store
+        engine,
+        settings=settings,
+        builder=builder,
+        object_store=object_store,
+        reaper=reaper,
     )

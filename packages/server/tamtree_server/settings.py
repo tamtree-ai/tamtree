@@ -406,6 +406,49 @@ class Settings(BaseSettings):
         default=90, validation_alias="TAMTREE_APP_RUNTIME_WAKE_TIMEOUT_S"
     )
 
+    # --- Pipeline B: building tenant App images (D16 batch 6) ----------------
+    #
+    # All five together are what makes a deployment able to build Apps at all;
+    # any of them missing leaves published versions queued as `pending` rather
+    # than failing them, because a publisher must not have to republish over our
+    # configuration. See the runtime repo's `docs/app-pipeline.md`.
+    #
+
+    # The builder ships with the runtime, not with the product: a path to
+    # `deploy/build/build_app.py` in a `tamtree-runtime` checkout or in the
+    # worker image, shelled the way `helm` already is.
+    app_build_builder_bin: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_BUILDER_BIN")
+    # Where the BuildKit daemon is. The build runs there, not in this worker —
+    # the worker holds the decision and waits.
+    app_build_buildkit_addr: str = Field(
+        default="", validation_alias="TAMTREE_APP_BUILD_BUILDKIT_ADDR"
+    )
+    # Where App images are pushed. **Never a public index** — an App image is a
+    # tenant's source code in a layer — so this is an in-cluster registry, and
+    # the tenant fence is the `ws/<workspace>/` prefix the builder writes under.
+    app_build_registry: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_REGISTRY")
+    # The agent image App images are built *on*, as `repository@sha256:…`. It
+    # must be the build the fleet's runtimes are actually running: an App image
+    # based on a different agent than the pod that will serve it is a version
+    # skew nothing else would catch. `app_runtime_image_digest` is what the
+    # reconciler installs, and the builder refuses to run when the two disagree
+    # — so a release sets both from the same manifest, once.
+    app_build_base_image: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_BASE_IMAGE")
+    # A laptop cluster's registry speaks plain HTTP. Explicit rather than
+    # inferred: a production push that silently downgraded to HTTP because a
+    # hostname looked local would be exactly the wrong default.
+    app_build_insecure_registry: bool = Field(
+        default=False, validation_alias="TAMTREE_APP_BUILD_INSECURE_REGISTRY"
+    )
+    # A build is a package install and a few layers pushed to a registry. The
+    # sweep's activity timeout is the outer bound; this one makes a wedged
+    # BuildKit fail as a build rather than as a lost worker slot.
+    app_build_timeout_s: int = Field(default=900, validation_alias="TAMTREE_APP_BUILD_TIMEOUT_S")
+    # How often the build sweep runs. Publish-to-running is what a developer
+    # feels here, so it is short — and unlike the runtime reconcile's interval,
+    # nothing about it is a security parameter.
+    app_build_interval_s: int = Field(default=30, validation_alias="TAMTREE_APP_BUILD_INTERVAL_S")
+
     # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
     # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).
     code_run_rate_per_min: int = Field(default=20, validation_alias="TAMTREE_CODE_RUN_RATE_PER_MIN")

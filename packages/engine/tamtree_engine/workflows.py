@@ -37,6 +37,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_sdk.errors import ErrorCategory, RunError
     from tamtree_sdk.items import BinaryRef
 
+    from tamtree_engine.activities.app_builds import AppBuildActivities
     from tamtree_engine.activities.boundary import run_error_of
     from tamtree_engine.activities.codepackages import CodePackageActivities
     from tamtree_engine.activities.composer import ComposerActivities
@@ -50,6 +51,12 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.skillscan import SkillScanActivities
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
+        AppBuildInput,
+        AppBuildResult,
+        AppBuildScan,
+        AppBuildSweepInput,
+        AppBuildSweepResult,
+        AppBuildTarget,
         AsyncGuardrailInput,
         BinaryGcInput,
         BinaryGcResult,
@@ -140,6 +147,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.runtime import TQ_HEAVY
 
 __all__ = [
+    "AppBuildSweepWorkflow",
     "BinaryGcWorkflow",
     "CodePackageResolveWorkflow",
     "CrewWorkflow",
@@ -1838,6 +1846,21 @@ _RUNTIME_RECONCILE_RETRY = RetryPolicy(maximum_attempts=2)
 #: worker's CPU.
 _RUNTIME_FAN_OUT = 8
 
+#: D16 batch 6 Pipeline B. A build is a package install and a few layers pushed
+#: to a registry — minutes, not seconds, and nothing like the reconcile above.
+_APP_BUILD_TIMEOUT = timedelta(minutes=15)
+#: One attempt. A build that failed left a reason on the version row, and the
+#: publisher is the one who has to act on it; retrying it here would spend
+#: fifteen more minutes reproducing a message they can already read. A version
+#: whose *worker* died is picked up again by the next scan, which is a different
+#: case and the one retries would have been for.
+_APP_BUILD_RETRY = RetryPolicy(maximum_attempts=1)
+#: Concurrent builds per tick. Bounded by what one BuildKit can usefully do at
+#: once, not by this worker — the worker is waiting on a daemon, and letting
+#: twenty builds queue inside it would only move the queue somewhere with less
+#: visibility.
+_APP_BUILD_FAN_OUT = 3
+
 
 @workflow.defn
 class WorkspaceRuntimeSweepWorkflow:
@@ -1926,6 +1949,67 @@ class WorkspaceRuntimeSweepWorkflow:
             failed=len(outcomes) - len(reconciled),
             gateway_workspaces=gateway.workspaces,
             gateway_applied=gateway.applied,
+        )
+
+
+@workflow.defn
+class AppBuildSweepWorkflow:
+    """D16 batch 6 Pipeline B (tamtree-system): published App versions become
+    images.
+
+    A publish inserts a version row as `pending` and returns — deliberately, so
+    a developer's `tamtree publish` does not hold a connection open for the two
+    minutes a cold build takes. This tick is what makes `pending` a promise:
+    every version waiting for an image, claimed one at a time, built, scanned,
+    and written back as `ready` or `failed` with a reason the publisher can read.
+
+    **A failed build is not this workflow's failure.** An App whose packages
+    will not install fails every time it is tried, and a tick that raised on it
+    would be retried whole by the schedule, rebuilding everyone else's queue to
+    get back to the one that cannot work. So each build is its own activity, its
+    outcome is counted, and the version row carries the reason.
+
+    **The queue is first-come.** The scan orders by publish time and the tick is
+    capped, so a workspace that publishes twenty Apps in a minute waits behind
+    the versions published before them rather than in front of them.
+    """
+
+    @workflow.run
+    async def run(self, inp: AppBuildSweepInput) -> AppBuildSweepResult:
+        scan: AppBuildScan = await workflow.execute_activity_method(
+            AppBuildActivities.scan_app_builds,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        semaphore = asyncio.Semaphore(_APP_BUILD_FAN_OUT)
+
+        async def _one(target: AppBuildTarget) -> AppBuildResult | None:
+            async with semaphore:
+                try:
+                    return await workflow.execute_activity_method(
+                        AppBuildActivities.build_app_version,
+                        AppBuildInput(
+                            workspace_id=target.workspace_id, version_id=target.version_id
+                        ),
+                        start_to_close_timeout=_APP_BUILD_TIMEOUT,
+                        retry_policy=_APP_BUILD_RETRY,
+                    )
+                except ActivityError:
+                    # Counted, not raised, and deliberately not written to the
+                    # row from here: a workflow that could not reach the builder
+                    # cannot tell a broken App from a broken worker, and marking
+                    # a publisher's version `failed` for a fault that was ours
+                    # would make them republish to find out.
+                    return None
+
+        outcomes = list(await asyncio.gather(*(_one(target) for target in scan.targets)))
+        built = [outcome for outcome in outcomes if outcome is not None]
+        return AppBuildSweepResult(
+            scanned=len(scan.targets),
+            built=len(built),
+            ready=sum(1 for outcome in built if outcome.status == "ready"),
+            failed=len(outcomes) - len(built) + sum(1 for o in built if o.status == "failed"),
         )
 
 

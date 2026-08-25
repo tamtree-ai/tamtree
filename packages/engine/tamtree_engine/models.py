@@ -1528,6 +1528,78 @@ class RuntimeSweepResult(BaseModel):
     gateway_applied: bool = False
 
 
+# -- D16 Pipeline B: App image builds (tamtree-system) -------------------------
+
+
+class AppBuildSweepInput(BaseModel):
+    """`AppBuildSweepWorkflow` argument (tamtree-system, D16 batch 6).
+
+    `max_versions` bounds a tick. A workspace that publishes twenty Apps in a
+    minute does not get to occupy the fleet's builder: what this tick does not
+    reach stays actionable, and the scan orders by publish time, so the queue is
+    first-come rather than whichever ids sort first."""
+
+    max_versions: int = Field(default=20, gt=0)
+
+
+class AppBuildTarget(BaseModel):
+    """One version worth building, as the scan found it.
+
+    Carries the workspace as well as the version because everything downstream
+    is workspace-scoped — the row is read under RLS and the image is pushed
+    under the tenant's own registry prefix. A version id on its own would make
+    the build activity guess at the scope it must be sure of."""
+
+    workspace_id: str
+    version_id: str
+
+
+class AppBuildScan(BaseModel):
+    """The versions Pipeline B should build this tick: everything `pending`,
+    plus `building` rows whose worker went away mid-build.
+
+    Only references travel. The build activity re-reads the row it is about to
+    act on and claims it there, so two workers scanning the same tick still
+    build a version once."""
+
+    targets: list[AppBuildTarget] = Field(default_factory=list)
+
+
+class AppBuildInput(BaseModel):
+    """One App version, built: context fetched, image built, scanned, pushed,
+    and the outcome written back through the engine's column-scoped grant."""
+
+    workspace_id: str
+    version_id: str
+
+
+class AppBuildResult(BaseModel):
+    """What the version row says after this build.
+
+    `status` is the version's, not the tick's — `ready`, `failed`, or the status
+    it still has because the build was not this worker's to make (another worker
+    claimed it, or the packages it depends on are still resolving). `reason` is
+    what the publisher will read on the App's page, so it is a sentence rather
+    than a code."""
+
+    version_id: str
+    status: str
+    image_digest: str | None = None
+    reason: str | None = None
+
+
+class AppBuildSweepResult(BaseModel):
+    """How much one tick built. `failed` counts builds whose activity raised —
+    a wedged BuildKit is not a reason to abandon the queue, and the count is
+    what makes the difference between "nothing to build" and "nothing could be
+    built" visible."""
+
+    scanned: int = 0
+    built: int = 0
+    ready: int = 0
+    failed: int = 0
+
+
 # -- P7.6 online quality (tamtree-system) ----------------------------------------
 
 

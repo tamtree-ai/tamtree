@@ -255,6 +255,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.partitions import PgPartitionMaintainer
 
     partitions = PgPartitionMaintainer(db_engine)
+    from tamtree_server.app_builds import build_app_build_reconciler
     from tamtree_server.app_runtime import build_channel_credentials
     from tamtree_server.app_runtime_reconciler import build_workspace_runtime_reconciler
     from tamtree_server.kb_sync import PgKbSyncScanner
@@ -376,6 +377,13 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             db_engine,
             settings=settings,
             credentials=build_channel_credentials(settings),
+        ),
+        # D16 batch 6: Pipeline B. It takes the same object store the publish
+        # route wrote the build context to — the bytes go control plane → object
+        # store → builder, and the builder is never given a reason to hold the
+        # store's credentials itself.
+        app_builds=build_app_build_reconciler(
+            db_engine, settings=settings, object_store=object_store
         ),
         ingestor=ServerIngestor(
             engine=db_engine,

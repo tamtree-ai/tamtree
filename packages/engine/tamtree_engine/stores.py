@@ -36,6 +36,8 @@ if TYPE_CHECKING:
     from tamtree_sdk.http_client import SafeHttpClient
 
     from tamtree_engine.models import (
+        AppBuildResult,
+        AppBuildTarget,
         CodePackageResolveResult,
         EgressGatewayResult,
         ErrorReport,
@@ -950,6 +952,38 @@ class WorkspaceRuntimeReconciler(Protocol):
         Called once per tick, before the fan-out. A deployment with no gateway
         answers `applied=False` over an empty fleet rather than failing, the way
         every other seam here answers when the component it drives is absent."""
+        ...
+
+
+@runtime_checkable
+class AppBuilder(Protocol):
+    """D16 batch 6: Pipeline B's seam — what turns a published App version into
+    an image the workspace's runtime can run.
+
+    Swept by `AppBuildSweepWorkflow` in `tamtree-system`, so like
+    `WorkspaceRuntimeReconciler` it reads across workspaces and its methods
+    carry the workspace rather than assuming one.
+
+    Nothing about *how* an image is made is visible here, and that is the point:
+    the Dockerfile, the BuildKit address, the registry and the scanner all live
+    in the runtime repository, behind the control-plane implementation of this
+    Protocol. The engine decides when to build and how many at once; it holds no
+    opinion about what an App image contains.
+    """
+
+    async def scan(self, *, limit: int) -> list["AppBuildTarget"]:
+        """Versions Pipeline B should build, oldest publish first: everything
+        `pending`, plus `building` rows whose builder went away mid-build.
+        Bounded by `limit`; the rest stay actionable for the next tick."""
+        ...
+
+    async def build(self, workspace_id: str, version_id: str) -> "AppBuildResult":
+        """Build one version and write down what was built.
+
+        Idempotent under at-least-once execution: the implementation claims the
+        row before building and a second caller finds nothing to claim, so a
+        retried activity reports the version's current status rather than
+        building it twice."""
         ...
 
 

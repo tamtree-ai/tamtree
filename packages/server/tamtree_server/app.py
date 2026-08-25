@@ -337,6 +337,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 temporal_system = None
             if temporal_system is not None:
                 from tamtree_server.system_schedules import (
+                    ensure_app_build_schedule,
                     ensure_app_runtime_schedule,
                     ensure_binary_gc_schedule,
                     ensure_guardrail_drift_schedule,
@@ -382,6 +383,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     )
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("app-runtime schedule bootstrap failed: %s", exc)
+                try:
+                    # D16 batch 6 Pipeline B, registered everywhere for the same
+                    # reason: a deployment with no builder scans, finds nothing
+                    # actionable it can act on, and costs one query.
+                    await ensure_app_build_schedule(
+                        temporal_system, interval_s=settings.app_build_interval_s
+                    )
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("app-build schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,

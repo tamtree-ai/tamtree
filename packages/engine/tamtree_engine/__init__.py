@@ -42,6 +42,12 @@ from tamtree_engine.lifecycle import (
 from tamtree_engine.local import LocalRunResult, run_flow_locally
 from tamtree_engine.models import (
     MAX_NESTING_DEPTH,
+    AppBuildInput,
+    AppBuildResult,
+    AppBuildScan,
+    AppBuildSweepInput,
+    AppBuildSweepResult,
+    AppBuildTarget,
     AttachmentRef,
     BinaryGcInput,
     BinaryGcResult,
@@ -135,6 +141,7 @@ from tamtree_engine.runtime import (
     RuntimeContext,
 )
 from tamtree_engine.stores import (
+    AppBuilder,
     ComposerRunner,
     EvalGateway,
     EventPublisher,
@@ -164,6 +171,7 @@ from tamtree_engine.stores import (
     trigger_input_key,
 )
 from tamtree_engine.workflows import (
+    AppBuildSweepWorkflow,
     BinaryGcWorkflow,
     ComposerWorkflow,
     CrewWorkflow,
@@ -195,6 +203,14 @@ __all__ = [
     "TQ_DEFAULT",
     "TQ_HEAVY",
     "TQ_IO",
+    "AppBuildInput",
+    "AppBuildResult",
+    "AppBuildScan",
+    "AppBuildSweepInput",
+    "AppBuildSweepResult",
+    "AppBuildSweepWorkflow",
+    "AppBuildTarget",
+    "AppBuilder",
     "AssetRecord",
     "AssetTxFactory",
     "AttachmentRef",

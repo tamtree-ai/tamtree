@@ -16,6 +16,7 @@ from tamtree_sdk.tools import ToolRuntime
 from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
     AgentSource,
+    AppBuilder,
     CodePackageGateway,
     ComposerRunner,
     DeclarativeNodeGate,
@@ -123,6 +124,12 @@ class RuntimeContext:
     # runner, the kernel smoke), and the sweep reports an empty tick rather than
     # failing its schedule.
     workspace_runtimes: WorkspaceRuntimeReconciler | None = None
+    # D16 batch 6: Pipeline B, swept in `tamtree-system`. None ⇒ this deployment
+    # builds no App images (self-host without a BuildKit, the CLI local runner,
+    # the kernel smoke), and published versions stay `pending` rather than
+    # failing — nothing dispatches to a version that is not `ready`, so the
+    # honest outcome of "no builder here" is a queue, not a refusal.
+    app_builds: AppBuilder | None = None
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)

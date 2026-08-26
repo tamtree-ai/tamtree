@@ -22,6 +22,7 @@ from tamtree_engine.models import (
     AppBuildResult,
     AppBuildScan,
     AppBuildSweepInput,
+    AppDeploymentReconcileResult,
     AppImageGcInput,
     AppImageGcResult,
 )
@@ -80,3 +81,22 @@ class AppBuildActivities:
         if self._ctx.app_builds is None:
             return AppImageGcResult()
         return AppImageGcResult(deleted=await self._ctx.app_builds.collect())
+
+    @activity.defn
+    @run_error_boundary
+    async def reconcile_app_deployments(
+        self, inp: AppBuildSweepInput
+    ) -> AppDeploymentReconcileResult:
+        """Make the cluster hold a pod for every App version a flow still pins
+        (D-RT10 (a)).
+
+        One activity per tick rather than one per workspace, and for the GC's
+        reason rather than the build's: this reads one desired set and one list
+        of installed releases, so splitting it by workspace would ask helm the
+        same question N times a tick. A workspace whose install fails is counted
+        inside the result, not raised — one App whose chart will not install is
+        not a reason to abandon everyone else's.
+        """
+        if self._ctx.app_deployments is None:
+            return AppDeploymentReconcileResult()
+        return await self._ctx.app_deployments.reconcile()

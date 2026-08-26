@@ -91,6 +91,7 @@ __all__ = [
     "RuntimeWaker",
     "SecretInspector",
     "SecretObservation",
+    "admits_code",
     "build_workspace_runtime_reconciler",
     "build_workspace_runtime_waker",
     "run_helm",
@@ -115,7 +116,7 @@ RUNTIME_PORT = 50051
 _INERT = frozenset({STATUS_FAILED, STATUS_SLEEPING})
 
 
-def _admits_code(status: str) -> bool:
+def admits_code(status: str) -> bool:
     """Whether a row in this status lets admission lift SEC-D3 (T5.5).
 
     The same set `runtime_refusal(wakeable=True)` accepts, and deliberately the
@@ -125,6 +126,10 @@ def _admits_code(status: str) -> bool:
     than inlined because two places now depend on the two agreeing, and a
     boundary that drifts would mean the audit log recording flips that never
     happened while missing the ones that did.
+
+    Public since D-RT10 (a): the App-deployment sweep asks the same question
+    about the same statuses — a sleeping runtime still owns its Apps, so waking
+    it must not have to install them first.
     """
     return status in (STATUS_READY, STATUS_SLEEPING, STATUS_WAKING)
 
@@ -366,15 +371,20 @@ def secret_shortfall(
     return None
 
 
-async def run_helm(args: list[str], *, helm_bin: str, timeout_s: float) -> None:
+async def run_helm(
+    args: list[str], *, helm_bin: str, timeout_s: float, capture: bool = False
+) -> str:
     """Shell one helm invocation, or raise with the line an operator needs.
 
-    Module-level rather than a method because two different things install
-    charts here — a workspace's runtime and the shared egress gateway — and the
-    part they share is not the release, it is what a failed `helm` looks like
-    from Python: a `RuntimeError` carrying the last line of stderr, with the
-    verbose remainder logged rather than propagated into a `status_reason` a
-    workspace admin reads.
+    Module-level rather than a method because three different things install
+    charts here — a workspace's runtime, the shared egress gateway, and a
+    pinned App version — and the part they share is not the release, it is what
+    a failed `helm` looks like from Python: a `RuntimeError` carrying the last
+    line of stderr, with the verbose remainder logged rather than propagated
+    into a `status_reason` a workspace admin reads.
+
+    `capture` returns stdout, for the one caller that asks helm a *question*
+    (`helm list`) rather than telling it to do something.
     """
     process = await asyncio.create_subprocess_exec(
         helm_bin,
@@ -385,7 +395,7 @@ async def run_helm(args: list[str], *, helm_bin: str, timeout_s: float) -> None:
     try:
         # Past helm's own `--timeout`, because a helm that ignores its timeout
         # is exactly the case this guard exists for.
-        _out, err = await asyncio.wait_for(process.communicate(), timeout=timeout_s + 15)
+        out, err = await asyncio.wait_for(process.communicate(), timeout=timeout_s + 15)
     except TimeoutError:
         process.kill()
         await process.wait()
@@ -395,6 +405,7 @@ async def run_helm(args: list[str], *, helm_bin: str, timeout_s: float) -> None:
         tail = detail[-1] if detail else "no output"
         logger.warning("helm %s failed: %s", shlex.join(args[:2]), "\n".join(detail[-10:]))
         raise RuntimeError(f"helm {args[0]} failed: {tail}")
+    return (out or b"").decode(errors="replace") if capture else ""
 
 
 class HelmRuntimeProvisioner:
@@ -1164,8 +1175,8 @@ class PgWorkspaceRuntimeReconciler:
         nothing, and a failure to write it must not turn a correct observation
         into a failed reconcile that gets retried against a cluster that is fine.
         """
-        was = _admits_code(runtime.status)
-        now = _admits_code(status)
+        was = admits_code(runtime.status)
+        now = admits_code(status)
         if was == now:
             return
         try:

@@ -57,6 +57,7 @@ with workflow.unsafe.imports_passed_through():
         AppBuildSweepInput,
         AppBuildSweepResult,
         AppBuildTarget,
+        AppDeploymentReconcileResult,
         AppImageGcInput,
         AppImageGcResult,
         AsyncGuardrailInput,
@@ -2008,11 +2009,30 @@ class AppBuildSweepWorkflow:
 
         outcomes = list(await asyncio.gather(*(_one(target) for target in scan.targets)))
         built = [outcome for outcome in outcomes if outcome is not None]
+        # D-RT10 (a). Built is not runnable: a version needs a pod, and the pod
+        # is what the workspace runtime forwards to. Reconciled here rather than
+        # on a schedule of its own because it is the same promise on the same
+        # cadence — a publish becomes callable — and because it converges, so it
+        # is cheap to run on a tick that had nothing to build.
+        try:
+            deployments: AppDeploymentReconcileResult = await workflow.execute_activity_method(
+                AppBuildActivities.reconcile_app_deployments,
+                inp,
+                start_to_close_timeout=_APP_BUILD_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+        except ActivityError:
+            # Counted as nothing moved, not raised. The builds above already
+            # landed and their rows are written; failing the tick here would
+            # retry the whole queue to reach a helm that is still unreachable.
+            deployments = AppDeploymentReconcileResult()
         return AppBuildSweepResult(
             scanned=len(scan.targets),
             built=len(built),
             ready=sum(1 for outcome in built if outcome.status == "ready"),
             failed=len(outcomes) - len(built) + sum(1 for o in built if o.status == "failed"),
+            deployed=deployments.installed,
+            retired=deployments.removed,
         )
 
 

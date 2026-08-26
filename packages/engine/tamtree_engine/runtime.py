@@ -17,6 +17,7 @@ from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
     AgentSource,
     AppBuilder,
+    AppDeployments,
     CodePackageGateway,
     ComposerRunner,
     DeclarativeNodeGate,
@@ -130,6 +131,11 @@ class RuntimeContext:
     # failing — nothing dispatches to a version that is not `ready`, so the
     # honest outcome of "no builder here" is a queue, not a refusal.
     app_builds: AppBuilder | None = None
+    # D-RT10 (a): what makes a built image run. None ⇒ this deployment installs
+    # no App pods, and an App step fails at the workspace runtime's forwarding
+    # hop with "this App's runtime is not running yet" — which is exactly what
+    # is true of a deployment that never installed one.
+    app_deployments: AppDeployments | None = None
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)

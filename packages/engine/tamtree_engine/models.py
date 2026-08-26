@@ -1615,6 +1615,26 @@ class AppBuildSweepResult(BaseModel):
     built: int = 0
     ready: int = 0
     failed: int = 0
+    # D-RT10 (a). The same tick that builds an image is the tick that gives the
+    # version a pod, because they are two halves of one promise — a publish
+    # becomes *runnable*, not merely built. Defaulted, so a workflow history
+    # written before this existed still deserialises.
+    deployed: int = 0
+    retired: int = 0
+
+
+class AppDeploymentReconcileResult(BaseModel):
+    """What one App-deployment sweep changed (D16 batch 6, D-RT10 (a)).
+
+    Counts rather than a list of releases: the sweep converges on a desired set,
+    so the operational question is whether it is still moving, not which App
+    moved this time. `failed` is what separates "nothing to do" from "nothing
+    could be done" — the distinction a quiet tick would otherwise hide.
+    """
+
+    installed: int = 0
+    removed: int = 0
+    failed: int = 0
 
 
 # -- P7.6 online quality (tamtree-system) ----------------------------------------

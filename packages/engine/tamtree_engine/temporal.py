@@ -309,6 +309,7 @@ def worker_activities(
         app_builds.scan_app_builds,
         app_builds.build_app_version,
         app_builds.collect_app_images,
+        app_builds.reconcile_app_deployments,
         guardrails.run_async_guardrails,
         guardrails.list_drift_targets,
         guardrails.detect_guardrail_drift,

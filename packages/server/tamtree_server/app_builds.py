@@ -65,6 +65,7 @@ __all__ = [
     "SubprocessImageReaper",
     "build_app_build_reconciler",
     "image_repository",
+    "pinned_app_versions",
     "sbom_key",
 ]
 
@@ -562,39 +563,7 @@ class PgAppBuildReconciler:
         return keep
 
     async def _pinned_versions(self, conn: AsyncConnection) -> set[tuple[str, int]]:
-        """Every `app@version` an App node in this workspace names — in a
-        published flow version or in a draft somebody is still editing.
-
-        Drafts count. An author who pinned v1 last week and has not published
-        yet would otherwise come back to a step whose image was collected while
-        they were away, and "your draft no longer builds" is not a message a GC
-        gets to send.
-        """
-        pinned: set[tuple[str, int]] = set()
-        sources = (
-            "SELECT definition AS d FROM flow_versions",
-            "SELECT draft_definition AS d FROM flows",
-        )
-        for source in sources:
-            rows = (
-                await conn.execute(
-                    text(
-                        "SELECT node->'params'->>'app_id' AS app_id,"
-                        "       node->'params'->>'app_version' AS version"
-                        f"  FROM ({source}) AS defs,"
-                        "       LATERAL jsonb_array_elements("
-                        "         CASE WHEN jsonb_typeof(defs.d->'nodes') = 'array'"
-                        "              THEN defs.d->'nodes' ELSE '[]'::jsonb END"
-                        "       ) AS node"
-                        " WHERE node->>'type' = :node_type"
-                    ),
-                    {"node_type": APP_NODE_TYPE},
-                )
-            ).all()
-            for row in rows:
-                if row.app_id and row.version and str(row.version).isdigit():
-                    pinned.add((str(row.app_id), int(row.version)))
-        return pinned
+        return await pinned_app_versions(conn)
 
     # --- the decision before the build -------------------------------------
 
@@ -831,3 +800,44 @@ def build_app_build_reconciler(
         object_store=object_store,
         reaper=reaper,
     )
+
+
+async def pinned_app_versions(conn: AsyncConnection) -> set[tuple[str, int]]:
+    """Every `app@version` an App node in this workspace names — in a published
+    flow version or in a draft somebody is still editing.
+
+    Drafts count. An author who pinned v1 last week and has not published yet
+    would otherwise come back to a step whose image was collected while they
+    were away, and "your draft no longer builds" is not a message a GC gets to
+    send.
+
+    Module-level because two sweeps now ask this and must get the same answer:
+    it decides which images survive (REM-7) *and* which versions get a pod
+    (D-RT10 (a)). Two copies of the query would eventually mean an App with a
+    pod and no image, or an image and nothing that can run it.
+    """
+    pinned: set[tuple[str, int]] = set()
+    sources = (
+        "SELECT definition AS d FROM flow_versions",
+        "SELECT draft_definition AS d FROM flows",
+    )
+    for source in sources:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT node->'params'->>'app_id' AS app_id,"
+                    "       node->'params'->>'app_version' AS version"
+                    f"  FROM ({source}) AS defs,"
+                    "       LATERAL jsonb_array_elements("
+                    "         CASE WHEN jsonb_typeof(defs.d->'nodes') = 'array'"
+                    "              THEN defs.d->'nodes' ELSE '[]'::jsonb END"
+                    "       ) AS node"
+                    " WHERE node->>'type' = :node_type"
+                ),
+                {"node_type": APP_NODE_TYPE},
+            )
+        ).all()
+        for row in rows:
+            if row.app_id and row.version and str(row.version).isdigit():
+                pinned.add((str(row.app_id), int(row.version)))
+    return pinned

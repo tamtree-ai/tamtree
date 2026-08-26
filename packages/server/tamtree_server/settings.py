@@ -346,6 +346,13 @@ class Settings(BaseSettings):
     app_runtime_egress_chart: str = Field(
         default="", validation_alias="TAMTREE_APP_RUNTIME_EGRESS_CHART"
     )
+    # D-RT10 (a): the chart for one pinned App version's pod, installed once per
+    # `(app_id, version)` a flow still pins. Empty means this deployment runs no
+    # App pods, and an App step then fails at the forwarding hop with "this
+    # App's runtime is not running yet" — which is the honest answer for a
+    # deployment that never installed one, and the same shape of absence the
+    # builder and the gateway express.
+    app_runtime_app_chart: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_APP_CHART")
     # Where the platform's own pods live — the gateway is installed here, and
     # tenant runtimes' egress NetworkPolicy selects it by this namespace. Not
     # `app_runtime_namespace`: that one is the *tenants'* namespace, and putting

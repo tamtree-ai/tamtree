@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from tamtree_engine.models import (
         AppBuildResult,
         AppBuildTarget,
+        AppDeploymentReconcileResult,
         CodePackageResolveResult,
         EgressGatewayResult,
         ErrorReport,
@@ -952,6 +953,28 @@ class WorkspaceRuntimeReconciler(Protocol):
         Called once per tick, before the fan-out. A deployment with no gateway
         answers `applied=False` over an empty fleet rather than failing, the way
         every other seam here answers when the component it drives is absent."""
+        ...
+
+
+@runtime_checkable
+class AppDeployments(Protocol):
+    """D-RT10 (a): what makes a built App image actually run.
+
+    Separate from `AppBuilder` because it answers a different question at a
+    different time — the builder turns one published version into an image, and
+    this makes the cluster hold a pod for every version a flow still pins. One
+    call per tick, because the sweep converges on a desired set rather than
+    reacting to events: a missed tick, a duplicated tick and a worker that died
+    halfway all come right on the next one.
+
+    Nothing about *how* a pod is made is visible here. The chart, its isolation
+    floor and its NetworkPolicy live in the runtime repository, behind the
+    control-plane implementation of this Protocol.
+    """
+
+    async def reconcile(self) -> "AppDeploymentReconcileResult":
+        """Install what should be running, remove what should not, and say how
+        much moved. A deployment with no chart configured answers zeroes."""
         ...
 
 

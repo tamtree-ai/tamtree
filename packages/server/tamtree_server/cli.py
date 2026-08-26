@@ -256,6 +256,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
 
     partitions = PgPartitionMaintainer(db_engine)
     from tamtree_server.app_builds import build_app_build_reconciler
+    from tamtree_server.app_deployments import build_app_deployment_reconciler
     from tamtree_server.app_runtime import build_channel_credentials
     from tamtree_server.app_runtime_reconciler import build_workspace_runtime_reconciler
     from tamtree_server.kb_sync import PgKbSyncScanner
@@ -385,6 +386,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         app_builds=build_app_build_reconciler(
             db_engine, settings=settings, object_store=object_store
         ),
+        # D-RT10 (a): the other half of a publish becoming callable. Built is
+        # not runnable — a pinned version needs a pod for the workspace runtime
+        # to forward to — and this is what installs one.
+        app_deployments=build_app_deployment_reconciler(db_engine, settings=settings),
         ingestor=ServerIngestor(
             engine=db_engine,
             registry=registry,

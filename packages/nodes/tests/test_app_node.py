@@ -7,12 +7,18 @@ is the author's error and says so, and that a driver with nowhere to run an App
 refuses by name instead of returning something empty.
 """
 
+import re
 from typing import Any
 
 import pytest
 from tamtree_nodes import AppNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
 from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk.workspace_runtime import (
+    CLIENT_NOT_INSTALLED,
+    NO_APP_RUNTIME_CONFIGURED,
+    NO_WORKSPACE_RUNTIME,
+)
 
 
 class RecordingRuntime:
@@ -122,10 +128,25 @@ async def test_a_failed_run_carries_the_drivers_words() -> None:
         await AppNode(runtime).execute(_ctx())
 
 
-async def test_without_a_runtime_bound_the_subprocess_driver_refuses_by_kind() -> None:
+async def test_without_a_runtime_bound_the_subprocess_driver_refuses_by_name() -> None:
     """A deployment with no App Runtime cannot run an App in a weaker sandbox —
     there is nothing to weaken *to*, because the image Pipeline B built is the
-    App. The refusal names the kind, which is what tells an operator that the
-    step is not misconfigured but unhosted."""
-    with pytest.raises(RuntimeError, match="'app'"):
+    App. So the refusal is right; what it must not do is name the class that
+    happens to be refusing. The reader's problem is an unconfigured deployment,
+    and `NodeConfigurationError` is what carries that sentence to them verbatim
+    instead of a `platform.unexpected` ref and a spent retry budget."""
+    with pytest.raises(NodeConfigurationError, match="no App Runtime configured"):
         await AppNode(SubprocessToolRuntime()).execute(_ctx())
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [CLIENT_NOT_INSTALLED, NO_WORKSPACE_RUNTIME, NO_APP_RUNTIME_CONFIGURED],
+)
+async def test_a_configuration_refusal_is_never_a_retryable_step_failure(refusal: str) -> None:
+    """All three refusals reach the node the same way a real failure does — as a
+    `ToolResult` with `ok=False` — and all three are the operator's, not the
+    author's, and not attempt one of three."""
+    runtime = RecordingRuntime(ToolResult(ok=False, output=None, error=refusal, duration_ms=1))
+    with pytest.raises(NodeConfigurationError, match=re.escape(refusal)):
+        await AppNode(runtime).execute(_ctx())

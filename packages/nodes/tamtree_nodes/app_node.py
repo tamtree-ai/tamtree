@@ -17,9 +17,10 @@ never the second.
 
 **There is no fallback.** An App has nowhere to run but the workspace's App
 Runtime pod: the image Pipeline B built *is* the App. On a deployment with no
-runtime configured the subprocess driver refuses the step by kind, which is the
-honest answer — running an App's entrypoint out of a worker's sandbox would be
-executing something else entirely.
+runtime configured the subprocess driver refuses the step by saying so — no App
+Runtime is configured here — which is the honest answer, because running an
+App's entrypoint out of a worker's sandbox would be executing something else
+entirely.
 """
 
 from typing import Any, ClassVar
@@ -39,6 +40,7 @@ from tamtree_nodes.code import (
     build_hosts,
     build_inputs,
     resolve_network_level,
+    step_failure,
 )
 from tamtree_nodes.utility import _manifest
 
@@ -141,8 +143,9 @@ class AppNode:
         # node registered at import can only build the runtime its own package
         # ships. `set_runtime` is how the boot hands over the driver
         # `build_code_runtime()` actually chose — and where that never happens,
-        # the subprocess runtime refuses `kind="app"` by name, which is the
-        # message an operator needs rather than a mysterious empty result.
+        # the subprocess runtime refuses `kind="app"` by naming the missing App
+        # Runtime, which is the message an operator needs rather than a
+        # mysterious empty result.
         self._runtime: ToolRuntime = runtime or SubprocessToolRuntime()
 
     def set_runtime(self, runtime: ToolRuntime) -> None:
@@ -186,7 +189,10 @@ class AppNode:
             limits=limits,
         )
         if not result.ok:
-            raise RuntimeError(f"App node failed: {result.error}")
+            # A refusal from a deployment with no App Runtime is a
+            # configuration gap, not a failed run — `step_failure` is what keeps
+            # it out of `platform.unexpected` and out of the retry budget.
+            raise step_failure("App node failed", result.error)
         logs = (result.output or {}).get("logs", [])
         if logs:
             ctx.logger.info("App output:\n%s", "\n".join(logs))

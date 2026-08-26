@@ -366,4 +366,14 @@ from typing import Final
 # without the extra fails with a message that names it. The App *node* is batch
 # 6; the kind lands here early because a driver branch no ToolSpec can reach is
 # dead code, and dead code is not testable. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.33.0"
+# 1.34.0 (external-runtime batch 6, D16): additive — `tamtree_sdk.workspace_runtime`
+# names its three configuration refusals (`CLIENT_NOT_INSTALLED`,
+# `NO_WORKSPACE_RUNTIME`, `NO_APP_RUNTIME_CONFIGURED`) and exports
+# `is_runtime_configuration_refusal()` so a node can tell "this deployment cannot
+# run this step" from "this step ran and failed". The first is non-retryable and
+# an operator's to fix, so it is now raised as `NodeConfigurationError` and
+# reaches the caller verbatim rather than as a `platform.unexpected` error ref;
+# the second is unchanged. Constants and one predicate only — no Protocol gained
+# a member, and a driver that ignores all four behaves exactly as before, so
+# `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.34.0"

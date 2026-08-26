@@ -43,6 +43,10 @@ from tamtree_sdk.sandbox import (
     safe_workdir_path,
 )
 from tamtree_sdk.tools import NetworkLevel
+from tamtree_sdk.workspace_runtime import (
+    NO_APP_RUNTIME_CONFIGURED,
+    is_runtime_configuration_refusal,
+)
 
 from tamtree_nodes.packages import (
     PackageProvider,
@@ -67,6 +71,7 @@ __all__ = [
     "build_inputs",
     "explain_error",
     "resolve_network_level",
+    "step_failure",
 ]
 
 
@@ -153,6 +158,21 @@ _HOSTED_REFUSAL = (
 #: (`_is_hosted_profile`) before materialization runs, so no extra gate is needed.
 _MATERIALIZE_FSIZE_ENV = "TAMTREE_CODE_MATERIALIZE_FSIZE"
 _DEFAULT_MATERIALIZE_FSIZE = 512 * 1024 * 1024
+
+
+def step_failure(prefix: str, error: str | None) -> Exception:
+    """The exception a code-family node raises for a failed `ToolResult`.
+
+    Two failures arrive on the same wire and deserve different endings. A step
+    that ran and went wrong is a `RuntimeError` — retryable, and the run's own
+    banner is the right place for it. A driver refusing because this deployment
+    has no App Runtime (or no client for one) is a `NodeConfigurationError`: it
+    surfaces the sentence verbatim instead of a `platform.unexpected` error ref,
+    and it does not spend a retry budget on a gap only an operator can close."""
+    message = f"{prefix}: {error}"
+    if is_runtime_configuration_refusal(error):
+        return NodeConfigurationError(message)
+    return RuntimeError(message)
 
 
 def _materialize_fsize_bytes() -> int:
@@ -337,6 +357,13 @@ class SubprocessToolRuntime:
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
 
+        if tool.kind == "app":
+            # An App reaching *this* driver means the deployment has no App
+            # Runtime — there is no weaker place to fall back to, because the
+            # image Pipeline B built is the App. The refusal is correct; naming
+            # this class in it was not, because the reader's actual problem is a
+            # deployment that was never configured to run Apps.
+            return fail(NO_APP_RUNTIME_CONFIGURED)
         if tool.kind != "code":
             return fail(f"SubprocessToolRuntime only executes code tools, got {tool.kind!r}")
         # TI-4: refusal, not a warning, and before anything language-specific —
@@ -651,7 +678,7 @@ class CodeNode:
             binary_store=_CtxBinaryStore(ctx) if materialize else None,
         )
         if not result.ok:
-            raise RuntimeError(f"Code node failed: {result.error}")
+            raise step_failure("Code node failed", result.error)
         # Captured print/console output rides the node's existing logger — the
         # same diagnostic path errors use, not a new SSE channel (T1.3). The
         # in-editor Run Code endpoint returns these logs directly (T1.5).

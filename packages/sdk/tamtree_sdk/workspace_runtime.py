@@ -27,17 +27,21 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from typing import Any, ClassVar, Final, Protocol, runtime_checkable
 
 from tamtree_sdk.sandbox import MAX_PAYLOAD_BYTES
 from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [
+    "CLIENT_NOT_INSTALLED",
     "CONTRACT_MAJOR",
+    "NO_APP_RUNTIME_CONFIGURED",
+    "NO_WORKSPACE_RUNTIME",
     "EndpointResolver",
     "GrpcWorkspaceRuntime",
     "RuntimeEndpoint",
     "StaticEndpointResolver",
+    "is_runtime_configuration_refusal",
 ]
 
 #: The contract major this client speaks. An agent advertising anything else in
@@ -46,9 +50,39 @@ __all__ = [
 #: to something it does not understand.
 CONTRACT_MAJOR = 1
 
-_INSTALL_HINT = (
+#: The three ways a step can fail because this *deployment* is not set up to run
+#: it, as opposed to the step itself going wrong. They are constants rather than
+#: sentences typed at the point of refusal because a node has to be able to tell
+#: them apart from an execution failure: a configuration gap is non-retryable and
+#: the operator's to fix, so it is surfaced verbatim as a `NodeConfigurationError`
+#: rather than buried under an error ref and a retry budget.
+CLIENT_NOT_INSTALLED: Final = (
     "the App Runtime client is not installed on this worker — install tamtree-sdk[runtime-client]"
 )
+NO_WORKSPACE_RUNTIME: Final = (
+    "no App Runtime is provisioned for this workspace, so this step cannot run here"
+)
+#: Reached when an App step lands on the subprocess driver — which happens only
+#: where no App Runtime was configured at all, because an App has nowhere weaker
+#: to fall back to (the image Pipeline B built *is* the App).
+NO_APP_RUNTIME_CONFIGURED: Final = (
+    "this deployment has no App Runtime configured, so App steps cannot run here — "
+    "configure one, or ask whoever operates this Tamtree to"
+)
+
+_CONFIGURATION_REFUSALS: Final = frozenset(
+    {CLIENT_NOT_INSTALLED, NO_WORKSPACE_RUNTIME, NO_APP_RUNTIME_CONFIGURED}
+)
+
+
+def is_runtime_configuration_refusal(error: str | None) -> bool:
+    """Is this failed `ToolResult` the deployment's fault rather than the step's?
+
+    A node asks this to decide *how* to fail. Everything else a driver returns is
+    a step that ran and went wrong — retryable, and the flow author's to read. A
+    configuration refusal is neither: no attempt two will change it, and the
+    person who can fix it is not the person watching the run."""
+    return error in _CONFIGURATION_REFUSALS
 
 
 @dataclass(frozen=True)
@@ -166,16 +200,14 @@ class GrpcWorkspaceRuntime:
             import grpc
             import tamtree_runtime_proto as rt
         except ImportError:
-            return fail(_INSTALL_HINT)
+            return fail(CLIENT_NOT_INSTALLED)
 
         endpoint = await self._resolver.resolve(workspace_id)
         if endpoint is None:
             # Not an error to retry, and explicitly not a reason to run the code
             # somewhere weaker: SEC-D3's prohibition is lifted by the runtime
             # existing, so its absence is a refusal.
-            return fail(
-                "no App Runtime is provisioned for this workspace, so this step cannot run here"
-            )
+            return fail(NO_WORKSPACE_RUNTIME)
 
         try:
             spec = self._build_spec(rt, input, workspace_id, idempotency_key, limits)

@@ -168,6 +168,7 @@ class SubprocessAppImageBuilder:
         *,
         buildkit_addr: str,
         registry: str,
+        external_registry: str = "",
         base_image: str,
         insecure_registry: bool = False,
         timeout_s: float = 900.0,
@@ -176,6 +177,7 @@ class SubprocessAppImageBuilder:
         self._builder_bin = builder_bin
         self._buildkit_addr = buildkit_addr
         self._registry = registry
+        self._external_registry = external_registry
         self._base_image = base_image
         self._insecure_registry = insecure_registry
         self._timeout_s = timeout_s
@@ -194,6 +196,7 @@ class SubprocessAppImageBuilder:
             "content_hash": plan.content_hash,
             "base_image": self._base_image,
             "registry": self._registry,
+            "external_registry": self._external_registry,
             "entrypoints": list(plan.entrypoints),
             "packages": list(plan.packages),
             "manifest": plan.manifest,
@@ -271,7 +274,12 @@ class SubprocessImageReaper:
     """`deploy/build/registry_gc.py` from the runtime repository, as a
     subprocess. The plan goes in on stdin, a result comes back on stdout, and a
     registry that refused every delete is a number in a log rather than a raise:
-    the next tick finds the same tags."""
+    the next tick finds the same tags.
+
+    It is handed the registry's **external** name where there is one: the GC
+    talks to the registry from this worker, not from inside the cluster, so it
+    shares the scanners' vantage rather than BuildKit's.
+    """
 
     def __init__(
         self,
@@ -794,11 +802,16 @@ def build_app_build_reconciler(
     builder_bin = (settings.app_build_builder_bin or "").strip()
     addr = (settings.app_build_buildkit_addr or "").strip()
     registry = (settings.app_build_registry or "").strip()
+    # One registry, two vantages (see the setting). Empty means the one name
+    # works from both, so the fall back is the in-cluster name rather than a
+    # refusal — a deployment with real DNS never has to say it twice.
+    external_registry = (settings.app_build_external_registry or "").strip()
     if builder_bin and addr and registry:
         builder = SubprocessAppImageBuilder(
             builder_bin,
             buildkit_addr=addr,
             registry=registry,
+            external_registry=external_registry,
             base_image=settings.app_build_base_image,
             insecure_registry=settings.app_build_insecure_registry,
             timeout_s=float(settings.app_build_timeout_s),
@@ -808,7 +821,7 @@ def build_app_build_reconciler(
     if reaper_bin and registry:
         reaper = SubprocessImageReaper(
             reaper_bin,
-            registry=registry,
+            registry=external_registry or registry,
             insecure_registry=settings.app_build_insecure_registry,
         )
     return PgAppBuildReconciler(

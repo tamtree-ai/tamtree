@@ -32,6 +32,8 @@ from tamtree_server.app_builds import (
     AppBuildOutcome,
     AppBuildPlan,
     PgAppBuildReconciler,
+    SubprocessAppImageBuilder,
+    SubprocessImageReaper,
     build_app_build_reconciler,
     image_repository,
     sbom_key,
@@ -514,6 +516,48 @@ def test_no_builder_is_built_when_the_deployment_configures_none(
         object_store=InMemoryObjectStore(),
     )
     assert reconciler._builder is None
+
+
+def test_the_gc_talks_to_the_registry_from_where_it_actually_runs(
+    engine_role_engine: AsyncEngine,
+) -> None:
+    """One registry, two names. BuildKit pushes and a kubelet pulls using the
+    in-cluster name; the GC runs in *this* worker and cannot resolve it, so it
+    is handed the external one. Handing it the Service name is a sweep that
+    reaches nothing and reports success forever."""
+    reconciler = build_app_build_reconciler(
+        engine_role_engine,
+        settings=settings(
+            TAMTREE_APP_BUILD_REAPER_BIN="/opt/tamtree-runtime/deploy/build/registry_gc.py",
+            TAMTREE_APP_BUILD_EXTERNAL_REGISTRY="registry.example.test:15000",
+        ),
+        object_store=InMemoryObjectStore(),
+    )
+    reaper = reconciler._reaper
+    assert isinstance(reaper, SubprocessImageReaper)
+    assert reaper._registry == "registry.example.test:15000"
+    # And the builder still pushes to the name the cluster knows.
+    builder = reconciler._builder
+    assert isinstance(builder, SubprocessAppImageBuilder)
+    assert builder._registry == "registry.tamtree.svc:5000"
+    assert builder._external_registry == "registry.example.test:15000"
+
+
+def test_where_one_name_works_from_both_sides_it_need_not_be_said_twice(
+    engine_role_engine: AsyncEngine,
+) -> None:
+    """Every registry with real DNS is this case, so an unset external name
+    falls back rather than refusing — and the GC still has somewhere to dial."""
+    reconciler = build_app_build_reconciler(
+        engine_role_engine,
+        settings=settings(
+            TAMTREE_APP_BUILD_REAPER_BIN="/opt/tamtree-runtime/deploy/build/registry_gc.py"
+        ),
+        object_store=InMemoryObjectStore(),
+    )
+    reaper = reconciler._reaper
+    assert isinstance(reaper, SubprocessImageReaper)
+    assert reaper._registry == "registry.tamtree.svc:5000"
 
 
 # --- garbage collection (REM-7) -----------------------------------------------

@@ -427,6 +427,14 @@ class Settings(BaseSettings):
     # tenant's source code in a layer — so this is an in-cluster registry, and
     # the tenant fence is the `ws/<workspace>/` prefix the builder writes under.
     app_build_registry: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_REGISTRY")
+    # The same registry, named as it is reachable from outside the cluster. One
+    # registry, two vantages: BuildKit pushes and the kubelet pulls using the
+    # name above, while the supply-chain scanners and the image GC run outside
+    # and cannot resolve an in-cluster Service. Left empty where one name works
+    # from both sides, which is every registry with real DNS and no laptop.
+    app_build_external_registry: str = Field(
+        default="", validation_alias="TAMTREE_APP_BUILD_EXTERNAL_REGISTRY"
+    )
     # The agent image App images are built *on*, as `repository@sha256:…`. It
     # must be the build the fleet's runtimes are actually running: an App image
     # based on a different agent than the pod that will serve it is a version

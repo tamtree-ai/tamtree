@@ -210,6 +210,56 @@ async def test_a_version_a_flow_pins_gets_a_pod(
     assert plan.image == f"registry.tamtree.svc:5000/{image_repository(ws, app_id)}@{DIGEST}"
 
 
+async def test_the_pod_pulls_by_the_name_the_node_can_resolve(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The image is resolved by the **kubelet**, which is not a pod.
+
+    Cluster DNS is not the node's resolver, so the in-cluster Service name
+    BuildKit pushes to is a name the node cannot look up — `crictl pull` on a
+    kind node answers *"server misbehaving"* and every App pod would be
+    `ErrImagePull` forever. The kubelet shares the scanners' and the image GC's
+    vantage, and takes the same fall back when one name serves both.
+    """
+    ws = await _workspace(admin_engine)
+    app_id = await _app(admin_engine, ws)
+    await _pin(admin_engine, ws, app_id=app_id, version=1)
+    deployer = FakeDeployer()
+
+    await _reconciler(
+        engine_role_engine,
+        deployer,
+        TAMTREE_APP_BUILD_EXTERNAL_REGISTRY="registry.example.test:15000",
+    ).reconcile()
+
+    (plan,) = mine(deployer, ws)
+    assert plan.image == f"registry.example.test:15000/{image_repository(ws, app_id)}@{DIGEST}"
+
+
+async def test_another_workspaces_version_is_not_installed_here(admin_engine: AsyncEngine) -> None:
+    """The fence holds even when RLS is not the thing holding it.
+
+    Every sweep here is `for workspace: set_config(...); SELECT`, so a runtime
+    role with `BYPASSRLS` — a superuser, the shape the boot check warns about
+    and dev allows — turns each iteration into a fleet-wide query. Installing
+    what comes back would give another tenant's App this workspace's limits,
+    this workspace's egress port, and a NetworkPolicy naming this workspace.
+    Driven with the admin engine because that *is* the bypassing role.
+    """
+    theirs = await _workspace(admin_engine)
+    their_app = await _app(admin_engine, theirs)
+    await _pin(admin_engine, theirs, app_id=their_app, version=1)
+    mine_ws = await _workspace(admin_engine)
+    my_app = await _app(admin_engine, mine_ws)
+    await _pin(admin_engine, mine_ws, app_id=my_app, version=1)
+    deployer = FakeDeployer()
+
+    await _reconciler(admin_engine, deployer).reconcile()
+
+    assert [plan.app_id for plan in mine(deployer, mine_ws)] == [my_app]
+    assert [plan.app_id for plan in mine(deployer, theirs)] == [their_app]
+
+
 async def test_a_version_nothing_pins_gets_no_pod(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> None:

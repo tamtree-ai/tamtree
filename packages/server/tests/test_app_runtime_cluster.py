@@ -239,8 +239,11 @@ def installed_port(workspace: str) -> int:
 def move_tenant_to(workspace: str, port: int) -> None:
     """Re-install the tenant's runtime on the port the control plane allocated.
 
-    `--reuse-values`, so everything else about the release is the harness's:
-    this changes the one value under test and nothing about the pod. In a hosted
+    `--reset-then-reuse-values`, so everything else about the release is the
+    harness's: this changes the one value under test and nothing about the pod.
+    Not plain `--reuse-values` — that ignores the chart's own defaults, so a
+    chart version that adds a value breaks every existing release's next
+    upgrade, which is the bug the same flag carried on the wake path. In a hosted
     deployment the same value arrives through `HelmRuntimeProvisioner`, from the
     same column — this is the workspace half of the sweep, done by hand because
     the workspace half needs an image digest, a cert-manager issuer and a
@@ -252,7 +255,7 @@ def move_tenant_to(workspace: str, port: int) -> None:
         RUNTIME_CHART,
         "-n",
         NAMESPACE,
-        "--reuse-values",
+        "--reset-then-reuse-values",
         "--set",
         f"egress.gateway.port={port}",
         "--wait",

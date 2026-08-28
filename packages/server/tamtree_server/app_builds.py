@@ -65,6 +65,7 @@ __all__ = [
     "SubprocessImageReaper",
     "build_app_build_reconciler",
     "image_repository",
+    "in_scope",
     "pinned_app_versions",
     "sbom_key",
 ]
@@ -97,6 +98,29 @@ def image_repository(workspace_id: str, app_id: str) -> str:
     because neither repo imports the other, and it is asserted in both suites.
     """
     return f"ws/{workspace_id}/apps/{app_id}"
+
+
+def in_scope(row_workspace_id: object, workspace_id: str) -> bool:
+    """Whether a row a scoped query returned really belongs to the scope.
+
+    Every fleet-wide sweep here is a loop that sets `app.workspace_id` and then
+    queries an RLS'd table, and the answer it gets back is a tenant fence: it
+    becomes `ws/<workspace>/` in the registry, the `workspace.id` a pod is
+    installed with, and the label an operator reads. That fence therefore rests
+    on one database policy being in force — and a runtime role with
+    `BYPASSRLS` (a superuser, the shape the boot check warns about and dev
+    allows) silently turns every iteration into a fleet-wide query. The first
+    workspace in the loop then claims *every* pending version and pushes each
+    one under its own prefix, which is a cross-tenant write that reports
+    success.
+
+    Observed, not theorised: a laptop worker connected as the owner role built
+    one workspace's App into another workspace's repository, and
+    `app_versions.image_digest` recorded the address it was given. The row
+    carries `workspace_id`, so the check costs a column and fails closed — the
+    version is simply skipped here and built by its own iteration.
+    """
+    return str(row_workspace_id) == workspace_id
 
 
 def sbom_key(workspace_id: str, app_id: str, content_hash: str) -> str:
@@ -385,7 +409,7 @@ class PgAppBuildReconciler:
                 rows = (
                     await conn.execute(
                         text(
-                            "SELECT id, created_at FROM app_versions"
+                            "SELECT id, created_at, workspace_id FROM app_versions"
                             " WHERE status = :pending"
                             "    OR (status = :building AND updated_at < :stale)"
                             " ORDER BY created_at"
@@ -400,6 +424,8 @@ class PgAppBuildReconciler:
                     )
                 ).all()
                 for row in rows:
+                    if not in_scope(row.workspace_id, workspace_id):
+                        continue
                     actionable.append(
                         (
                             row.created_at,
@@ -544,7 +570,7 @@ class PgAppBuildReconciler:
                 rows = (
                     await conn.execute(
                         text(
-                            "SELECT app_id, version, content_hash, status,"
+                            "SELECT app_id, version, content_hash, status, workspace_id,"
                             "       row_number() OVER ("
                             "         PARTITION BY app_id ORDER BY version DESC"
                             "       ) AS recency"
@@ -553,6 +579,8 @@ class PgAppBuildReconciler:
                     )
                 ).all()
                 for row in rows:
+                    if not in_scope(row.workspace_id, workspace_id):
+                        continue
                     repository = image_repository(workspace_id, str(row.app_id))
                     recent = int(row.recency) <= KEEP_VERSIONS_PER_APP
                     unbuilt = str(row.status) in (STATUS_PENDING, STATUS_BUILDING)
@@ -621,6 +649,7 @@ class PgAppBuildReconciler:
                     await conn.execute(
                         text(
                             "SELECT v.id, v.app_id, v.version, v.content_hash, v.context_uri,"
+                            "       v.workspace_id,"
                             "       v.manifest, v.entrypoints, v.status,"
                             "       a.slug, a.language,"
                             "       s.resolved"
@@ -635,7 +664,9 @@ class PgAppBuildReconciler:
                 .mappings()
                 .first()
             )
-        if row is None:
+        if row is None or not in_scope(row["workspace_id"], workspace_id):
+            # The same fence as the scan's, restated where the plan that carries
+            # it into the registry is actually built.
             return None
         return AppBuildPlan(
             workspace_id=workspace_id,

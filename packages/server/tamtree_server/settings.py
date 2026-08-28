@@ -435,10 +435,14 @@ class Settings(BaseSettings):
     # the tenant fence is the `ws/<workspace>/` prefix the builder writes under.
     app_build_registry: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_REGISTRY")
     # The same registry, named as it is reachable from outside the cluster. One
-    # registry, two vantages: BuildKit pushes and the kubelet pulls using the
-    # name above, while the supply-chain scanners and the image GC run outside
-    # and cannot resolve an in-cluster Service. Left empty where one name works
-    # from both sides, which is every registry with real DNS and no laptop.
+    # registry, two vantages: BuildKit pushes using the name above, and
+    # *everything else* reads with this one — the supply-chain scanners, the
+    # image GC, and the **kubelet**, which is the one that is easy to get wrong.
+    # A kubelet is not a pod: its resolver is the node's, so an in-cluster
+    # Service name that BuildKit pushes to perfectly well is a name the node
+    # cannot look up, and every App pod would be `ErrImagePull` forever. Left
+    # empty where one name works from both sides, which is every registry with
+    # real DNS and no laptop.
     app_build_external_registry: str = Field(
         default="", validation_alias="TAMTREE_APP_BUILD_EXTERNAL_REGISTRY"
     )

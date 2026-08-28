@@ -40,7 +40,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine.models import AppDeploymentReconcileResult
 
-from tamtree_server.app_builds import image_repository, pinned_app_versions
+from tamtree_server.app_builds import image_repository, in_scope, pinned_app_versions
 from tamtree_server.app_runtime_egress import gateway_host
 from tamtree_server.app_runtime_reconciler import admits_code, run_helm
 from tamtree_server.apps import STATUS_READY
@@ -309,7 +309,16 @@ class PgAppDeploymentReconciler:
         """
         namespace = self._settings.app_runtime_namespace
         desired: dict[str, list[AppDeploymentPlan]] = {namespace: []}
-        registry = (self._settings.app_build_registry or "").strip().rstrip("/")
+        # The *external* name, falling back to the only one. A pod's image is
+        # resolved by the kubelet, which is not a pod: cluster DNS is not its
+        # resolver, so the in-cluster Service name BuildKit pushes to is a name
+        # the node cannot look up. Same vantage as the scanners and the image
+        # GC, and the same fall back they take.
+        registry = (
+            (self._settings.app_build_external_registry or self._settings.app_build_registry or "")
+            .strip()
+            .rstrip("/")
+        )
         if not registry:
             # No registry configured means no images were built, so there is
             # nothing to run. The build reconciler refuses on the same
@@ -336,12 +345,19 @@ class PgAppDeploymentReconciler:
                     await conn.execute(
                         text(
                             "SELECT v.app_id, v.version, v.image_digest, v.status, v.manifest,"
-                            "       a.slug"
+                            "       v.workspace_id, a.slug"
                             "  FROM app_versions v JOIN apps a ON a.id = v.app_id"
                         )
                     )
                 ).all()
                 for row in rows:
+                    if not in_scope(row.workspace_id, workspace_id):
+                        # Another tenant's version, which only reaches this loop
+                        # when RLS is not in force. Installing it here would give
+                        # it this workspace's limits, this workspace's egress
+                        # port and a NetworkPolicy naming this workspace — see
+                        # `in_scope`. Its own iteration installs it.
+                        continue
                     if str(row.status) != STATUS_READY or not row.image_digest:
                         continue
                     if (str(row.app_id), int(row.version)) not in pinned:

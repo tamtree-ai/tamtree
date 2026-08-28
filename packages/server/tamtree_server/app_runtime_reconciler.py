@@ -483,13 +483,22 @@ class HelmRuntimeProvisioner:
         }
 
     async def scale(self, workspace_id: str, *, namespace: str, awake: bool) -> None:
-        """`helm upgrade --reuse-values --set sleeping=<bool>`.
+        """`helm upgrade --reset-then-reuse-values --set sleeping=<bool>`.
 
-        `--reuse-values` is what makes this safe to call from the dispatch path:
-        it changes the one value and leaves the workspace's limits, digest and
-        Secret name exactly as the last full apply left them. Setting them again
-        from here would mean a wake silently re-applying a digest the reconciler
-        had not yet decided to roll to.
+        Reusing the release's values is what makes this safe to call from the
+        dispatch path: it changes the one value and leaves the workspace's
+        limits, digest and Secret name exactly as the last full apply left them.
+        Setting them again from here would mean a wake silently re-applying a
+        digest the reconciler had not yet decided to roll to.
+
+        **Not plain `--reuse-values`**, which additionally ignores the *chart's*
+        defaults: ship a chart version that adds any new value and the next wake
+        of every existing workspace fails to render — `nil pointer evaluating
+        interface {}.podSelector` — because the release predates the key and no
+        default is consulted. Observed on a cluster the day the workspace
+        policy gained its App-pod egress rule. `--reset-then-reuse-values` keeps
+        the release's own explicit values and takes chart defaults for the rest,
+        which is the property this method actually wanted.
         """
         await self._run(
             [
@@ -498,7 +507,7 @@ class HelmRuntimeProvisioner:
                 self._chart,
                 "--namespace",
                 namespace,
-                "--reuse-values",
+                "--reset-then-reuse-values",
                 "--set",
                 f"sleeping={'false' if awake else 'true'}",
                 "--wait",

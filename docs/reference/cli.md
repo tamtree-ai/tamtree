@@ -5,12 +5,13 @@
 
 Every command and flag, generated from the `tamtree` argument parser. For the same surface arranged by the job you are doing — with the gotchas — read [CLI reference](../extend/cli.md) instead; this page is the exhaustive list.
 
-**25 top-level commands.**
+**26 top-level commands.**
 
 | Command | What it does |
 |---|---|
 | [`all`](#all) | supervisor: run api + webhook + runs/system workers as child processes (§18.2) |
 | [`api`](#api) | run the REST + SSE API |
+| [`app`](#app) | deployable Apps: publish code the App node runs (D-RT9) |
 | [`chat`](#chat) | terminal chat harness for a crew flow in a context (DP-C/C5) |
 | [`compile`](#compile) | compile a code project's flows to dist/ (DP-B) |
 | [`context`](#context) | manage CLI contexts (DP-C/C1) |
@@ -46,6 +47,43 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | `--host` | no | `127.0.0.1` |  |
 | `--port` | no | `8000` |  |
 | `--reload` | no | — |  |
+
+### `app`
+
+#### `app ls`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--context` | no | — | CLI context to use (default: current) |
+
+#### `app create`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `slug` | yes | — | url-safe name, unique in the workspace |
+| `--name` | no | — | display name (default: the slug) |
+| `--language` | no | `python` |  |
+| `--description` | no | — |  |
+| `--context` | no | — | CLI context to use (default: current) |
+
+#### `app publish`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `app` | yes | — | app id |
+| `directory` | yes | — | the App's source tree (main.py at its root) |
+| `--entrypoint` | no | — | a top-level function in main.py an App node may call; repeatable. Overrides tamtree.yaml, which is also where packages are declared |
+| `--label` | no | — | a human note on this version |
+| `--wait` | no | — | poll until the build is ready or failed |
+| `--timeout` | no | `300.0` | seconds to wait with --wait (default 300) |
+| `--context` | no | — | CLI context to use (default: current) |
+
+#### `app versions`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `app` | yes | — | app id |
+| `--context` | no | — | CLI context to use (default: current) |
 
 ### `chat`
 

@@ -28,7 +28,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from tamtree_server.agents_api import agents_router
 from tamtree_server.app_runtime_api import app_runtime_router
-from tamtree_server.apps_api import apps_router
+from tamtree_server.apps_api import apps_router, apps_v1_router
 from tamtree_server.assets_api import assets_router
 from tamtree_server.audit_sink import PgAuditSink, record_plugin_inventory
 from tamtree_server.audit_sweep import audit_sweep_middleware
@@ -471,6 +471,10 @@ def create_app(
         app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
     if evals_v1_router is not None:
         app.include_router(evals_v1_router)  # DP-C/C3 headless eval trigger + poll (API key)
+    # The Apps surface for keyed clients (`tamtree app`, `tamtree/publish-action`).
+    # Mounted here and *not* with the studio routers below: those carry the P9.3
+    # session authz matrix, which answers 'Sign in required' to a Bearer key.
+    app.include_router(apps_v1_router)  # D16/D-RT9 — SEC-A5 scopes, not a session
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
     app.include_router(widget_runtime_router)  # public embeddable widget runtime (P8.4, WS6)
 

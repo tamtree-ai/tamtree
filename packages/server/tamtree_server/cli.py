@@ -926,6 +926,322 @@ def _local_snapshot(source: "Path") -> dict[str, bytes]:
     return snapshot
 
 
+# -- `tamtree app` (D-RT9) -----------------------------------------------------
+
+
+#: Files never worth uploading as App source. A publish is a build context, and
+#: a `.venv` or a `.git` in it is megabytes the builder will not read.
+_APP_SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "node_modules",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "dist",
+    "build",
+    ".tamtree",
+}
+
+
+def _app_client(args: "argparse.Namespace") -> "httpx.Client":
+    """An HTTP client bound to the current context, for the `/v1` App surface.
+
+    `/v1` and not `/api`: a CLI holds a `ttk_…` key, never a browser session,
+    which is the whole reason those routes exist.
+    """
+    import httpx
+
+    from tamtree_server import contexts
+
+    ctx = contexts.resolve(getattr(args, "context", None))
+    return httpx.Client(
+        base_url=ctx.url,
+        headers={"Authorization": f"Bearer {ctx.api_key}"},
+        timeout=httpx.Timeout(10.0, read=60.0),
+    )
+
+
+def _app_fail(response: "httpx.Response") -> int:
+    """Print the server's own sentence rather than a status code.
+
+    Every refusal on this surface is written for the publisher — "this
+    workspace's plan does not include the App Runtime", "an app named 'abc'
+    already exists" — and replacing that with `HTTP 402` would throw away the
+    only part a caller can act on.
+    """
+    try:
+        error = response.json()["error"]
+        print(f"{error.get('code', 'error')}: {error.get('message', response.text)}")
+    except Exception:  # a non-envelope body is still worth showing
+        print(f"HTTP {response.status_code}: {response.text[:400]}")
+    return 1
+
+
+def _app_collect(root: "Path") -> dict[str, str]:
+    """The App's tree as `{relative path: base64}`, which is what a publish takes.
+
+    Walked from the folder the author names, so `main.py` at its root is
+    `main.py` in the image — the layout the calling convention assumes. Skips
+    the directories that are never source; refuses an empty tree here rather
+    than letting the server explain it in a 422.
+
+    **Symlinks are skipped, not followed**, the same rule `apps_git._collect`
+    applies to a clone: a link is a path out of the tree the author meant to
+    publish, and following one turns `tamtree app publish .` into a way to read
+    a file off the publisher's laptop into an image.
+    """
+    import base64
+
+    if not root.is_dir():
+        raise SystemExit(f"{root} is not a directory")
+    files: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel = path.relative_to(root)
+        if set(rel.parts) & _APP_SKIP_DIRS or rel.name.startswith("."):
+            continue
+        files[str(rel)] = base64.b64encode(path.read_bytes()).decode()
+    if not files:
+        raise SystemExit(f"no files to publish under {root}")
+    return files
+
+
+#: What the manifest is called at the root of an App's tree, in the order they
+#: are looked for. The same two names `apps_git.MANIFEST_NAMES` accepts on a
+#: clone: an App published from a laptop and the same App published from its
+#: repository must not need two different files to say the same thing.
+_APP_MANIFEST_NAMES = ("tamtree.yaml", "tamtree.yml")
+
+
+def _app_manifest(root: "Path", entrypoints: list[str] | None) -> dict[str, Any]:
+    """The App's `tamtree.yaml`, with `--entrypoint` overriding its entrypoints.
+
+    The manifest is where **packages** are declared, and they are the reason
+    this reads a file rather than building a dict from flags: an App with
+    dependencies cannot be published by flags alone, and the first version of
+    this command could not publish one at all. `cpu_millis`, `memory_mb` and
+    `timeout_s` ride along the same way; the server validates all of it and
+    answers in the author's language, so nothing is checked twice here.
+
+    `--entrypoint` stays because the common App is one file and no manifest, and
+    making that case write YAML to say one word would be a poor trade.
+    """
+    import yaml
+
+    manifest: dict[str, Any] = {}
+    found: str | None = None
+    for name in _APP_MANIFEST_NAMES:
+        path = root / name
+        if not path.is_file():
+            continue
+        try:
+            loaded = yaml.safe_load(path.read_text())
+        except (UnicodeDecodeError, yaml.YAMLError) as error:
+            raise SystemExit(f"{name} is not valid YAML: {error}") from error
+        if not isinstance(loaded, dict):
+            raise SystemExit(f"{name} must be a mapping of manifest keys")
+        manifest, found = dict(loaded), name
+        break
+    if entrypoints:
+        manifest["entrypoints"] = list(entrypoints)
+    if not manifest.get("entrypoints"):
+        raise SystemExit(
+            f"no entrypoints — pass --entrypoint NAME, or declare them in a "
+            f"{_APP_MANIFEST_NAMES[0]} at the root of {root}"
+            + (f" ({found} declares none)" if found else "")
+        )
+    return manifest
+
+
+def _app_ls(args: "argparse.Namespace") -> int:
+    """`tamtree app ls` — the workspace's Apps and their latest version."""
+    with _app_client(args) as client:
+        response = client.get("/v1/apps")
+    if response.status_code != 200:
+        return _app_fail(response)
+    apps = response.json()
+    if not apps:
+        print("no apps — create one with `tamtree app create <slug>`")
+        return 0
+    width = max(len(a["slug"]) for a in apps)
+    for app in apps:
+        latest = app["latest_version"]
+        print(
+            f"{app['slug']:<{width}}  {app['language']:<10}  "
+            f"{'v' + str(latest) if latest else '(no versions)':<14}  {app['id']}"
+        )
+    return 0
+
+
+def _app_create(args: "argparse.Namespace") -> int:
+    """`tamtree app create <slug>` — register a deployable unit (admin scope)."""
+    body = {
+        "slug": args.slug,
+        "name": args.name or args.slug,
+        "language": args.language,
+        "source_kind": "cli",
+    }
+    if args.description:
+        body["description"] = args.description
+    with _app_client(args) as client:
+        response = client.post("/v1/apps", json=body)
+    if response.status_code != 201:
+        return _app_fail(response)
+    app = response.json()
+    print(f"created app {app['slug']!r} ({app['language']}) — {app['id']}")
+    return 0
+
+
+def _app_versions(args: "argparse.Namespace") -> int:
+    """`tamtree app versions <app-id>` — published versions, newest first."""
+    with _app_client(args) as client:
+        response = client.get(f"/v1/apps/{args.app}/versions")
+    if response.status_code != 200:
+        return _app_fail(response)
+    versions = response.json()
+    if not versions:
+        print("no versions published yet")
+        return 0
+    for version in versions:
+        digest = (version.get("image_digest") or "")[:19]
+        reason = version.get("status_reason") or ""
+        print(
+            f"v{version['version']:<4} {version['status']:<9} {digest:<20} "
+            f"{version.get('label') or ''} {reason}".rstrip()
+        )
+    return 0
+
+
+def _app_publish(args: "argparse.Namespace") -> int:
+    """`tamtree app publish <app-id> <dir> [--entrypoint NAME]` (D-RT9)."""
+    from pathlib import Path
+
+    with _app_client(args) as client:
+        return _app_publish_core(
+            client,
+            args.app,
+            Path(args.directory).expanduser(),
+            entrypoints=args.entrypoint,
+            label=args.label,
+            wait=args.wait,
+            timeout_s=args.timeout,
+        )
+
+
+def _app_publish_core(
+    client: "httpx.Client",
+    app_id: str,
+    root: "Path",
+    *,
+    entrypoints: list[str] | None,
+    label: str | None = None,
+    wait: bool = False,
+    timeout_s: float = 300.0,
+    sleep: "Callable[[float], None]" = time.sleep,
+) -> int:
+    """Collect a tree, publish it, and optionally poll the build out.
+
+    Publishing returns as soon as the version is recorded — the build is a
+    sweep, so a version lands `pending` and becomes `ready` when Pipeline B has
+    an image for it. `--wait` polls that out rather than making the caller do
+    it, because "published" and "runnable" are the two states people confuse.
+
+    Factored from `_app_publish` so tests drive it over a MockTransport with an
+    injected `sleep`, the way `_eval_run_core` is driven.
+    """
+    files = _app_collect(root)
+    manifest = _app_manifest(root, entrypoints)
+    # The calling convention has exactly one entry module, and finding out at
+    # build time costs a round trip through a queue. Which one it is follows the
+    # manifest's `language` where it declares one; where it does not, the App
+    # record holds the language and this client does not, so either name passes
+    # and the server has the last word.
+    wanted = {"python": ["main.py"], "javascript": ["main.js"]}.get(
+        str(manifest.get("language") or ""), ["main.py", "main.js"]
+    )
+    if not any(name in files for name in wanted):
+        raise SystemExit(
+            f"{root} has no {' or '.join(wanted)} at its root — "
+            "entrypoints are top-level functions in that file"
+        )
+    body: dict[str, object] = {"manifest": manifest, "files": files}
+    if label:
+        body["label"] = label
+    response = client.post(f"/v1/apps/{app_id}/versions", json=body)
+    if response.status_code != 201:
+        return _app_fail(response)
+    version = response.json()
+    if not version["created"]:
+        # Identical bytes were already published. Said plainly because this is
+        # the normal outcome of wiring publish to every push.
+        print(f"v{version['version']} already carries these bytes ({version['status']})")
+        return 0
+    print(
+        f"published v{version['version']} — {version['status']} "
+        f"({len(files)} file{'s' if len(files) != 1 else ''})"
+    )
+    if not wait:
+        return 0
+    return _app_wait(client, app_id, version["version"], timeout_s=timeout_s, sleep=sleep)
+
+
+def _app_wait(
+    client: "httpx.Client",
+    app_id: str,
+    version: int,
+    *,
+    timeout_s: float,
+    sleep: "Callable[[float], None]" = time.sleep,
+) -> int:
+    """Poll one version until it leaves `pending`/`building`, or time out.
+
+    A timeout is *not* a failure of the publish: the row is real and the sweep
+    will get to it. Exit 0 with a sentence saying so, rather than a non-zero
+    that would fail a CI step for a queue being busy.
+    """
+    deadline = time.monotonic() + timeout_s
+    last = ""
+    while time.monotonic() < deadline:
+        response = client.get(f"/v1/apps/{app_id}/versions")
+        if response.status_code != 200:
+            return _app_fail(response)
+        rows = [v for v in response.json() if v["version"] == version]
+        if not rows:
+            print(f"v{version} is no longer listed")
+            return 1
+        row = rows[0]
+        status = row["status"]
+        if status != last:
+            print(f"  {status}")
+            last = status
+        if status == "ready":
+            print(f"v{version} ready — {row['image_digest']}")
+            return 0
+        if status == "failed":
+            print(f"v{version} failed — {row.get('status_reason') or 'no reason recorded'}")
+            return 1
+        sleep(2.0)
+    print(
+        f"v{version} still {last or 'pending'} after {timeout_s:.0f}s — "
+        f"check with `tamtree app versions {app_id}`"
+    )
+    return 0
+
+
+def _app(args: "argparse.Namespace") -> int:
+    """`tamtree app <ls|create|publish|versions>` dispatch."""
+    return {
+        "ls": _app_ls,
+        "create": _app_create,
+        "publish": _app_publish,
+        "versions": _app_versions,
+    }[args.app_command](args)
+
+
 def _login(args: "argparse.Namespace") -> int:
     """`tamtree login <url> [--context NAME]` (DP-C/C1) — store an instance URL +
     API key as a named context (default: `default`) and switch to it. The key goes
@@ -2499,6 +2815,45 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
+    app_p = subparsers.add_parser(
+        "app", help="deployable Apps: publish code the App node runs (D-RT9)"
+    )
+    app_sub = app_p.add_subparsers(dest="app_command", required=True)
+
+    app_ls = app_sub.add_parser("ls", help="list this workspace's Apps")
+    app_ls.add_argument("--context", help="CLI context to use (default: current)")
+
+    app_create = app_sub.add_parser("create", help="register a deployable unit (admin)")
+    app_create.add_argument("slug", help="url-safe name, unique in the workspace")
+    app_create.add_argument("--name", help="display name (default: the slug)")
+    app_create.add_argument("--language", default="python", choices=("python", "javascript"))
+    app_create.add_argument("--description")
+    app_create.add_argument("--context", help="CLI context to use (default: current)")
+
+    app_publish = app_sub.add_parser("publish", help="publish a directory as an immutable version")
+    app_publish.add_argument("app", help="app id")
+    app_publish.add_argument("directory", help="the App's source tree (main.py at its root)")
+    app_publish.add_argument(
+        "--entrypoint",
+        action="append",
+        help=(
+            "a top-level function in main.py an App node may call; repeatable. "
+            "Overrides tamtree.yaml, which is also where packages are declared"
+        ),
+    )
+    app_publish.add_argument("--label", help="a human note on this version")
+    app_publish.add_argument(
+        "--wait", action="store_true", help="poll until the build is ready or failed"
+    )
+    app_publish.add_argument(
+        "--timeout", type=float, default=300.0, help="seconds to wait with --wait (default 300)"
+    )
+    app_publish.add_argument("--context", help="CLI context to use (default: current)")
+
+    app_versions = app_sub.add_parser("versions", help="list an App's published versions")
+    app_versions.add_argument("app", help="app id")
+    app_versions.add_argument("--context", help="CLI context to use (default: current)")
+
     login = subparsers.add_parser("login", help="store an instance URL + API key as a context")
     login.add_argument("url", help="base URL of the Tamtree instance, e.g. https://tamtree.example")
     login.add_argument("--key", default=None, help="API key (else $TAMTREE_API_KEY or prompt)")
@@ -2717,6 +3072,8 @@ def main(argv: list[str] | None = None) -> int:
         return _errors(args)
     elif args.command == "template":
         return _template(args)
+    elif args.command == "app":
+        return _app(args)
     elif args.command == "login":
         return _login(args)
     elif args.command == "use":

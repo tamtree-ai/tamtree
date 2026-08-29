@@ -200,8 +200,17 @@ def _base_deps(request: Request) -> V1Deps:
     return deps
 
 
-# The SEC-A5 scope catalog (§11): `admin` is a superset of the other three.
-V1_SCOPES = ("run:flow", "read:runs", "write:flows", "admin")
+# The SEC-A5 scope catalog (§11): `admin` is a superset of every other scope.
+#
+# `read:apps` / `publish:app` are the App Runtime's pair (D16). They are separate
+# scopes rather than a reuse of `write:flows` because the principal is different:
+# a CI key exists to publish one App's code on every merge, and `write:flows`
+# would let it rewrite the workflows that pin that App. `publish:app` deliberately
+# does *not* cover creating an App — registering a new deployable unit is the
+# governance moment (the `/api` matrix gates it at admin for the same reason), so
+# the `/v1` create route asks for `admin` and a publish key cannot widen its own
+# blast radius by inventing a second App to publish into.
+V1_SCOPES = ("run:flow", "read:runs", "write:flows", "read:apps", "publish:app", "admin")
 
 
 async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:

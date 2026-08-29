@@ -449,3 +449,104 @@ async def test_a_git_bound_app_publishes_what_its_repository_holds(
     assert again.status_code == 201, again.text
     assert again.json()["created"] is False
     assert again.json()["version"] == 1
+
+
+# --- the `/v1` door (D-RT9) ----------------------------------------------------
+#
+# The two publishers this module was written for cannot hold a session: `tamtree
+# app publish` carries a `ttk_…` key and `tamtree/publish-action` runs in CI. So
+# the same handlers are mounted under `/v1` behind SEC-A5 scopes, and what these
+# tests are for is that it stayed *the same* handlers — one door with two locks,
+# not two doors that agree today.
+
+
+async def _mint(api: httpx.AsyncClient, scopes: list[str]) -> dict[str, str]:
+    response = await api.post("/api/keys", json={"name": "ci", "scopes": scopes}, headers=CSRF)
+    assert response.status_code == 201, response.text
+    return {"Authorization": f"Bearer {response.json()['key']}"}
+
+
+async def test_a_publish_key_publishes_and_the_session_sees_the_same_version(
+    api: httpx.AsyncClient,
+) -> None:
+    """The delegation, proven from both sides: CI publishes with a key, and the
+    version is the one the studio lists."""
+    created = await _create_app(api)
+    key = await _mint(api, ["publish:app"])
+
+    published = await api.post(
+        f"/v1/apps/{created['id']}/versions",
+        json={"manifest": MANIFEST, "files": _files()},
+        headers=key,
+    )
+    assert published.status_code == 201, published.text
+    assert published.json()["version"] == 1
+    assert published.json()["entrypoints"] == ["price_order"]
+
+    listed = await api.get(f"/api/apps/{created['id']}/versions", headers=CSRF)
+    assert [row["version"] for row in listed.json()] == [1]
+
+
+async def test_republishing_over_v1_is_not_a_twin_of_the_api_publish(
+    api: httpx.AsyncClient,
+) -> None:
+    """The content-hash short circuit is the handler's, not the route's — so the
+    CLI republishing what the studio published costs a lookup, not a build."""
+    created = await _create_app(api)
+    first = await _publish(api, created["id"])
+    assert first.status_code == 201, first.text
+
+    key = await _mint(api, ["publish:app"])
+    again = await api.post(
+        f"/v1/apps/{created['id']}/versions",
+        json={"manifest": MANIFEST, "files": _files()},
+        headers=key,
+    )
+    assert again.status_code == 201, again.text
+    assert again.json()["created"] is False
+    assert again.json()["version"] == 1
+
+
+async def test_a_publish_key_may_not_register_a_second_app(api: httpx.AsyncClient) -> None:
+    """`publish:app` is issued to ship one App's code on every merge. Creating a
+    deployable unit is the governance moment, so it asks for `admin` — a
+    publisher that could invent an App to publish into has widened its own blast
+    radius without anyone deciding to."""
+    key = await _mint(api, ["publish:app", "read:apps"])
+    response = await api.post(
+        "/v1/apps", json={"slug": "invented", "name": "Invented", "language": "python"}, headers=key
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["error"]["code"] == "forbidden"
+
+
+async def test_reading_apps_is_its_own_scope(api: httpx.AsyncClient) -> None:
+    await _create_app(api)
+    running = await _mint(api, ["run:flow", "read:runs"])
+    assert (await api.get("/v1/apps", headers=running)).status_code == 403
+
+    reading = await _mint(api, ["read:apps"])
+    listed = await api.get("/v1/apps", headers=reading)
+    assert listed.status_code == 200, listed.text
+    assert len(listed.json()) == 1
+
+
+async def test_a_key_sees_only_its_own_workspaces_apps(api: httpx.AsyncClient) -> None:
+    """The key resolves the workspace (SEC-A5), so the `/v1` door inherits the
+    tenant fence rather than restating it."""
+    await _create_app(api)
+    register = await api.post(
+        "/api/auth/register",
+        json={
+            "name": "Other Tenant",
+            "email": f"apps-{uuid.uuid4().hex[:10]}@example.com",
+            "password": "correct horse ok",
+        },
+        headers=CSRF,
+    )
+    assert register.status_code == 201, register.text
+    other = await _mint(api, ["read:apps"])
+
+    listed = await api.get("/v1/apps", headers=other)
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == []

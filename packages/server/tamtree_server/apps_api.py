@@ -55,11 +55,22 @@ from tamtree_server.apps import (
 from tamtree_server.apps_git import GitSyncError, fetch_app_source
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.v1 import ApiError, DepsDep, V1AuthDep, V1Deps, _audit_ctx, scope
 
-__all__ = ["apps_router"]
+__all__ = ["apps_router", "apps_v1_router"]
 
 apps_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
+
+#: The same surface for a principal that is not a browser (D-RT9). `tamtree app
+#: publish` carries a `ttk_…` key and `tamtree/publish-action` runs in CI, so
+#: neither can hold the session cookie `/api` authenticates with — the routes
+#: below exist because two of the three publishers this module was written for
+#: could not reach it. They add no logic: each one resolves the key context and
+#: calls the very function the `/api` route calls, so the entitlement rule, the
+#: audit stamp and the upload limits stay written once. What differs is only who
+#: is allowed to ask, and that is declared as a SEC-A5 scope rather than the
+#: session authz matrix.
+apps_v1_router = APIRouter(prefix="/v1", tags=["apps"])
 
 #: The publish payload's ceiling. An App is source, not assets: a tree this
 #: large is a build context that wants a git binding rather than a POST body,
@@ -586,3 +597,48 @@ async def _resolve_git_credential(
         ) from error
     _ = repo_url  # the allowlist gate lives with the clone, not with the lookup
     return dict(secret)
+
+
+# -- `/v1` (SEC-A5 key auth) ---------------------------------------------------
+#
+# Each route delegates to the `/api` handler above rather than repeating its
+# body. The handlers take a `WorkspaceContext` and a `V1Deps`; on the `/api`
+# side FastAPI resolves those from the session gate, and here they come from the
+# key context — so "one door" (this module's founding argument) stays literally
+# true instead of becoming two doors that agree today.
+
+
+@apps_v1_router.get("/apps", dependencies=[scope("read:apps")])
+async def list_apps_v1(deps: DepsDep, context: V1AuthDep) -> list[AppOut]:
+    """Every App in this workspace, newest first. See `list_apps`."""
+    return await list_apps(_audit_ctx(deps, context), deps)
+
+
+@apps_v1_router.post("/apps", status_code=201, dependencies=[scope("admin")])
+async def create_app_v1(body: AppIn, deps: DepsDep, context: V1AuthDep) -> AppOut:
+    """Register a deployable unit. See `create_app`.
+
+    `admin`, not `publish:app`: a key that may publish into an App it was issued
+    for should not be able to create a second one, because the workspace's
+    decision to run a new deployable unit is exactly what the App record is.
+    """
+    return await create_app(body, _audit_ctx(deps, context), deps)
+
+
+@apps_v1_router.get("/apps/{app_id}/versions", dependencies=[scope("read:apps")])
+async def list_versions_v1(app_id: str, deps: DepsDep, context: V1AuthDep) -> list[VersionOut]:
+    """This App's published versions, newest first. See `list_versions`."""
+    return await list_versions(app_id, _audit_ctx(deps, context), deps)
+
+
+@apps_v1_router.post(
+    "/apps/{app_id}/versions", status_code=201, dependencies=[scope("publish:app")]
+)
+async def publish_v1(app_id: str, body: PublishIn, deps: DepsDep, context: V1AuthDep) -> VersionOut:
+    """Publish an immutable version. See `publish`.
+
+    This is the route `tamtree app publish` and `tamtree/publish-action` call,
+    and the reason republishing an unchanged tree answers `created=false`
+    instead of rebuilding: wiring this to every push has to be cheap.
+    """
+    return await publish(app_id, body, _audit_ctx(deps, context), deps)

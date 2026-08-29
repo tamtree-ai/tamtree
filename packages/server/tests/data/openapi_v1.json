@@ -16077,6 +16077,170 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/apps": {
+      "get": {
+        "description": "Every App in this workspace, newest first. See `list_apps`.",
+        "operationId": "list_apps_v1_v1_apps_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AppOut"
+                  },
+                  "title": "Response List Apps V1 V1 Apps Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Apps V1",
+        "tags": [
+          "apps"
+        ]
+      },
+      "post": {
+        "description": "Register a deployable unit. See `create_app`.\n\n`admin`, not `publish:app`: a key that may publish into an App it was issued\nfor should not be able to create a second one, because the workspace's\ndecision to run a new deployable unit is exactly what the App record is.",
+        "operationId": "create_app_v1_v1_apps_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create App V1",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/apps/{app_id}/versions": {
+      "get": {
+        "description": "This App's published versions, newest first. See `list_versions`.",
+        "operationId": "list_versions_v1_v1_apps__app_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/VersionOut"
+                  },
+                  "title": "Response List Versions V1 V1 Apps  App Id  Versions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Versions V1",
+        "tags": [
+          "apps"
+        ]
+      },
+      "post": {
+        "description": "Publish an immutable version. See `publish`.\n\nThis is the route `tamtree app publish` and `tamtree/publish-action` call,\nand the reason republishing an unchanged tree answers `created=false`\ninstead of rebuilding: wiring this to every push has to be cheap.",
+        "operationId": "publish_v1_v1_apps__app_id__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish V1",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/v1/conversations": {
       "post": {
         "description": "One durable chat thread on a crew flow (\u00a76.12: the conversation\noutlives every workflow it routes to).",

@@ -62,11 +62,16 @@ def greet(items):
     #        ^^^^^^^^^^^^^^^^^^^^ bare dict out
 ```
 
-!!! note "`print()` goes to the step's log, not to the pod's"
-    Stdout is captured by the sandbox and travels back with the result, exactly
-    as a Code step's does — so it appears in the **step's log** in the run view,
-    and **not** in `kubectl logs` for the App's pod. It is diagnostic output,
-    never a result: what the step passes downstream is what you `return`.
+!!! warning "`print()` is captured, but you cannot read it back yet"
+    Stdout **is** captured by the sandbox and does travel back with the result,
+    exactly as a Code step's does — it is not lost, and it is not in
+    `kubectl logs` for the App's pod either. It lands in the platform's own
+    worker log: an operator's view, not yours. It is **not** attached to the
+    step's output and **not** in the run's event stream, so nothing in the run
+    view will show it to you.
+
+    Until that is wired up, **return** what you need to see. It is diagnostic
+    output either way — what the step passes downstream is what you `return`.
 
 ## Walkthrough
 

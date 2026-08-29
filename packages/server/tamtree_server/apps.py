@@ -116,6 +116,11 @@ class PublishedVersion(NamedTuple):
     #: False when identical bytes were already published — the caller reports
     #: "already published as v3" rather than pretending it built something.
     created: bool
+    #: `code_package_sets` rows this publish moved to `resolving` and that
+    #: nobody has been asked to resolve yet. Reported rather than resolved here
+    #: because this function owns a transaction, not a Temporal client: the
+    #: caller dispatches once the insert has committed.
+    package_sets_resolving: tuple[str, ...] = ()
 
 
 def content_hash(files: Mapping[str, bytes]) -> str:
@@ -232,18 +237,27 @@ def parse_manifest(raw: Any, *, language: str) -> AppManifest:
 
 async def _package_set_id(
     conn: AsyncConnection, workspace_id: str, manifest: AppManifest
-) -> str | None:
+) -> tuple[str | None, tuple[str, ...]]:
     """Ensure the App's dependencies are resolving, and return the set's id.
 
     Reuses `code_package_sets` rather than resolving separately: an App and a
     Code node declaring the same dependencies share one row and one resolution,
     which is what the plan means by "reuses the hash pipeline". Resolution
-    happens here, at publish time, for the same reason it happens at flow-save
-    time — a registry fetch inside the sandbox at run time is the implicit
-    network grant D-CN3 exists to refuse.
+    happens at publish time, for the same reason it happens at flow-save time —
+    a registry fetch inside the sandbox at run time is the implicit network
+    grant D-CN3 exists to refuse.
+
+    The second half of the pair is the sets this call newly moved to
+    `resolving`. Inserting a row and asking for it to be resolved are two
+    events, and for a long time this path did only the first: an App declaring
+    any package sat `pending` forever behind "waiting for this App's packages
+    to finish resolving", because the only thing that ever fired
+    `CodePackageResolveWorkflow` was saving a flow. It went unseen because every
+    App published until now had no dependencies — which is most of the reason
+    to publish an App rather than write a Code node.
     """
     if not manifest.packages:
-        return None
+        return None, ()
 
     from tamtree_nodes.packages import set_hash
 
@@ -255,7 +269,7 @@ async def _package_set_id(
         hash=set_hash(manifest.packages, language=manifest.language),
         specs=manifest.packages,
     )
-    await ensure_package_sets(conn, workspace_id, [ref])
+    created = await ensure_package_sets(conn, workspace_id, [ref])
     row = (
         await conn.execute(
             text(
@@ -265,7 +279,7 @@ async def _package_set_id(
             {"ws": workspace_id, "language": ref.language, "hash": ref.hash},
         )
     ).first()
-    return None if row is None else str(row.id)
+    return (None if row is None else str(row.id)), tuple(created)
 
 
 def app_context_key(workspace_id: str, app_id: str, content_hash: str) -> str:
@@ -359,7 +373,7 @@ async def publish_version(
     if existing is not None:
         return PublishedVersion(id=str(existing.id), version=int(existing.version), created=False)
 
-    package_set_id = await _package_set_id(conn, workspace_id, manifest)
+    package_set_id, resolving = await _package_set_id(conn, workspace_id, manifest)
 
     row = (
         await conn.execute(
@@ -391,4 +405,9 @@ async def publish_version(
         )
     ).first()
     assert row is not None
-    return PublishedVersion(id=str(row.id), version=int(row.version), created=True)
+    return PublishedVersion(
+        id=str(row.id),
+        version=int(row.version),
+        created=True,
+        package_sets_resolving=resolving,
+    )

@@ -55,6 +55,7 @@ from tamtree_server.apps import (
 from tamtree_server.apps_git import GitSyncError, fetch_app_source
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.code_packages import dispatch_resolution
 from tamtree_server.v1 import ApiError, DepsDep, V1AuthDep, V1Deps, _audit_ctx, scope
 
 __all__ = ["apps_router", "apps_v1_router"]
@@ -478,7 +479,7 @@ async def _publish_tree(
             .first()
         )
         assert row is not None
-        return VersionOut(
+        out = VersionOut(
             **{
                 **row,
                 "id": str(row["id"]),
@@ -486,6 +487,16 @@ async def _publish_tree(
                 "created": published.created,
             }
         )
+
+    # After the commit, not inside it. A publish that declares packages leaves
+    # their set `resolving`, and something has to ask for it to be resolved —
+    # for a long time nothing did on this path, so an App with a dependency sat
+    # `pending` behind "waiting for this App's packages to finish resolving"
+    # until it was republished as part of a flow. Best-effort by the same rule
+    # as the flow-save path: a deployment with no system client leaves the set
+    # queued rather than failing a publish over it.
+    await dispatch_resolution(deps, ctx.workspace_id, list(published.package_sets_resolving))
+    return out
 
 
 class SyncIn(BaseModel):

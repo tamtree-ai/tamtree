@@ -19,7 +19,7 @@ routes' `STUDIO_AUTHZ_MATRIX` entries.
 import base64
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -34,6 +34,7 @@ from tamtree_server.apps import content_hash
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.v1 import V1Deps
+from temporalio.client import Client as TemporalClient
 
 CSRF = {"X-Tamtree-Client": "studio"}
 ROOT_KEY = b"\x09" * 32
@@ -69,9 +70,30 @@ def object_store() -> InMemoryObjectStore:
     return InMemoryObjectStore()
 
 
+class FakeSystemClient:
+    """Records what the publish path asks `tamtree-system` to run."""
+
+    def __init__(self) -> None:
+        self.started: list[dict[str, Any]] = []
+
+    async def start_workflow(
+        self, workflow: Any, arg: Any, *, id: str, task_queue: str, **_: Any
+    ) -> Any:
+        self.started.append({"workflow": workflow, "id": id, "arg": arg})
+        return object()
+
+
+@pytest.fixture
+def system_client() -> FakeSystemClient:
+    return FakeSystemClient()
+
+
 @pytest.fixture
 def app(
-    app_engine: AsyncEngine, registry: PluginRegistry, object_store: InMemoryObjectStore
+    app_engine: AsyncEngine,
+    registry: PluginRegistry,
+    object_store: InMemoryObjectStore,
+    system_client: FakeSystemClient,
 ) -> FastAPI:
     return create_app(
         V1Deps(
@@ -80,6 +102,7 @@ def app(
             workspace_id=str(uuid.uuid4()),
             crypto=EnvelopeCrypto(ROOT_KEY),
             object_store=object_store,
+            temporal_system=cast(TemporalClient, system_client),
         ),
         auth=AuthDeps(db=app_engine, jwt_secret="apps-test-secret-0123456789abc"),
     )
@@ -277,6 +300,66 @@ async def test_publishing_to_an_app_in_another_workspace_is_a_404(
 ) -> None:
     resp = await _publish(api, str(uuid.uuid4()))
     assert resp.status_code == 404, resp.text
+
+
+# --- the packages a manifest declares -----------------------------------------
+
+
+async def test_a_publish_asks_for_its_packages_to_be_resolved(
+    api: httpx.AsyncClient, system_client: FakeSystemClient
+) -> None:
+    """The defect this test exists for: `ensure_package_sets` inserts the row as
+    `resolving`, and for a long time nothing on this path ever *asked* for it to
+    be resolved — only saving a flow did. So an App declaring any dependency sat
+    `pending` forever behind "waiting for this App's packages to finish
+    resolving", which is the one thing an App does that a Code node cannot.
+
+    It went unseen because every App published until now had none."""
+    created = await _create_app(api)
+    published = await _publish(api, created["id"])
+    assert published.status_code == 201, published.text
+
+    assert len(system_client.started) == 1, "the package set was created and never dispatched"
+    started = system_client.started[0]
+    assert started["workflow"].__qualname__.startswith("CodePackageResolveWorkflow")
+    assert started["arg"].package_set_id
+
+
+async def test_a_publish_with_no_packages_asks_for_nothing(
+    api: httpx.AsyncClient, system_client: FakeSystemClient
+) -> None:
+    """No set, no workflow. The dispatch follows what `ensure_package_sets`
+    actually created, so an App with no dependencies costs nothing."""
+    created = await _create_app(api)
+    resp = await api.post(
+        f"/api/apps/{created['id']}/versions",
+        json={"manifest": {**MANIFEST, "packages": []}, "files": _files()},
+        headers=CSRF,
+    )
+    assert resp.status_code == 201, resp.text
+    assert system_client.started == []
+
+
+async def test_a_second_publish_asks_again_while_the_set_is_still_resolving(
+    api: httpx.AsyncClient, system_client: FakeSystemClient
+) -> None:
+    """The dispatch follows `ensure_package_sets`, which reports a set that is
+    *currently* resolving rather than only one it just inserted — so a second
+    publish asks again. That is the retry the flow-save path relies on when a
+    boot had no system client, and inheriting it is the point of sharing the
+    function rather than writing a second one.
+
+    The row is still one row: idempotent by (workspace, language, set_hash)."""
+    created = await _create_app(api)
+    await _publish(api, created["id"])
+    second = await _create_app(api)
+    await _publish(
+        api, second["id"], files=_files(**{"main.py": "def price_order(i):\n    return i\n"})
+    )
+
+    assert len(system_client.started) == 2
+    asked = {call["arg"].package_set_id for call in system_client.started}
+    assert len(asked) == 1, "two Apps declaring the same packages share one set"
 
 
 # --- the content hash ---------------------------------------------------------

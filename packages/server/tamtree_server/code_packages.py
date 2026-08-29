@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "PackageSetRef",
+    "dispatch_resolution",
     "ensure_package_sets",
     "node_package_sets",
 ]
@@ -148,14 +149,19 @@ async def sync_code_packages(
             ]
         },
     )
-    await _dispatch_resolution(deps, ctx.workspace_id, created)
+    await dispatch_resolution(deps, ctx.workspace_id, created)
     return created
 
 
-async def _dispatch_resolution(deps: Any, workspace_id: str, set_ids: list[str]) -> None:
+async def dispatch_resolution(deps: Any, workspace_id: str, set_ids: list[str]) -> None:
     """Fire `CodePackageResolveWorkflow` on tamtree-system, mirroring the skill
     scan dispatch (P7.8). Best-effort: a boot without the system client is a
-    no-op, and the set simply stays `resolving` until the next save."""
+    no-op, and the set simply stays `resolving` until the next save.
+
+    Public because a flow save is no longer the only thing that creates a set:
+    an App's manifest declares packages too (D16), and `ensure_package_sets`
+    creating a row is not the same event as somebody resolving it. Whoever
+    creates a set is the one that has to ask for it to be resolved."""
     if deps is None or getattr(deps, "temporal_system", None) is None:
         return
     from tamtree_engine import TQ_DEFAULT, CodePackageResolveInput

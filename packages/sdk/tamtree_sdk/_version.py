@@ -435,4 +435,15 @@ from typing import Final
 # returned it with the result, and then dropped it into `ctx.logger` — the
 # platform's log, an operator's view. The author of the code had no way to read
 # their own output back, which `docs/extend/apps.md` said in as many words.
-CONTRACTS_VERSION: Final = "1.38.0"
+# 1.39.0 (external-runtime batch 10, D16/D-RT9): additive — `tamtree_sdk.
+# app_calling`, the App calling convention as code. `render_call` and
+# `app_paths` were the App pod agent's, in the proprietary runtime repo; they
+# are here because `tamtree app run` has to reproduce a hosted App call exactly
+# and lives in this repo, which cannot import that one. Same argument as
+# `tamtree_sdk.sandbox` in 1.32.0: a security- or contract-shaped rule with two
+# implementations is two implementations that agree until the first fix lands
+# in one of them. The agent's `app_exec` is now an adapter over this module,
+# and the generated launcher text is unchanged — a byte of drift there is a
+# behaviour change for every published App. New module, nothing existing
+# altered, so `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.39.0"

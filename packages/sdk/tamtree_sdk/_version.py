@@ -393,4 +393,22 @@ from typing import Final
 # no longer be confused with the code exiting non-zero. Everything else — the
 # rlimits, the netns, the workdir, the caps, the exit codes, `FileNotFoundError`
 # for a command that does not exist — is unchanged. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.35.0"
+# 1.36.0 (external-runtime batch 8, D16): `EndpointResolver.resolve()` takes the
+# tool `kind` being dispatched (`resolve(workspace_id, *, kind="code")`), and
+# `GrpcWorkspaceRuntime` passes it. Widening a Protocol method, so it is not
+# purely additive: an out-of-tree resolver (there is no known one) must accept
+# the keyword — `StaticEndpointResolver` and the control plane's own
+# `PostgresEndpointResolver` are updated here, and `EndpointResolver` is
+# `runtime_checkable` by name only, so an old implementation fails at the call
+# rather than at the isinstance.
+# It exists because the answer to "where does this workspace execute" now
+# depends on what is being executed. SEC-D3's isolation floor gates the
+# `code_node` entitlement; a deployment whose operator has declared its cluster
+# single-tenant (`TAMTREE_APP_RUNTIME_RUNTIME_CLASS=""`) runs its runtime and
+# App pods with no kernel-isolating runtimeClass, and there a published App —
+# admin-deployed, scanned, digest-pinned, in a pod installed from the very same
+# setting as the workspace runtime beside it — may run where a pasted snippet
+# may not. Which kinds the floor gates is the control plane's policy, so the
+# kind travels to the resolver rather than the policy travelling to the driver.
+# `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.36.0"

@@ -353,6 +353,26 @@ class Settings(BaseSettings):
     # deployment that never installed one, and the same shape of absence the
     # builder and the gateway express.
     app_runtime_app_chart: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_APP_CHART")
+    # The kernel boundary both runtime charts are installed with — the workspace
+    # runtime's pod and every App pod, from one value, because two settings for
+    # one boundary is how the two come to disagree about it.
+    #
+    # `gvisor` is the default and the hosted shape: SEC-D3's isolation floor is
+    # met, `code_node` lifts for an entitled workspace, and a cluster without a
+    # `gvisor` RuntimeClass refuses to create the pods at all — loudly, at
+    # admission, which is the right way to find out.
+    #
+    # Empty is an operator's declaration that this cluster is single-tenant.
+    # Both charts then omit `runtimeClassName`, the pods run on the host kernel,
+    # the agents report `runtime_class: ""` and `isolation_shortfall()` refuses
+    # the `code_node` lift on every workspace — so a Code step is refused
+    # exactly as before, while a published App, deployed by an admin into a pod
+    # with the very same posture, runs. On a genuinely multi-tenant deployment
+    # this removes the kernel boundary *between tenants' App pods*, which is why
+    # it is a deliberate setting with a safe default rather than a fallback.
+    app_runtime_runtime_class: str = Field(
+        default="gvisor", validation_alias="TAMTREE_APP_RUNTIME_RUNTIME_CLASS"
+    )
     # Where the platform's own pods live — the gateway is installed here, and
     # tenant runtimes' egress NetworkPolicy selects it by this namespace. Not
     # `app_runtime_namespace`: that one is the *tenants'* namespace, and putting

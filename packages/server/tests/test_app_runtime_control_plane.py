@@ -24,6 +24,7 @@ from tamtree_server.app_runtime import (
     evaluate_lift,
     isolation_shortfall,
     load_runtime,
+    posture_mismatch,
     runtime_refusal,
 )
 
@@ -33,6 +34,11 @@ FLOOR: dict[str, Any] = {
     "seccomp_enforced": True,
     "read_only_root_fs": True,
 }
+
+#: What a pod installed with no `runtimeClass` reports — the single-tenant
+#: cluster shape an operator declares with `TAMTREE_APP_RUNTIME_RUNTIME_CLASS=""`.
+#: Everything else about it is exactly the floor.
+NO_KERNEL_BOUNDARY: dict[str, Any] = {**FLOOR, "runtime_class": ""}
 
 
 class Gate:
@@ -346,3 +352,107 @@ async def test_a_busy_workspace_is_not_stamped_on_every_step(
         await conn.execute(text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": ws})
         second = (await load_runtime(conn, ws)).last_used_at  # type: ignore[union-attr]
     assert first == second
+
+
+# --- the floor is an entitlement condition, not a health condition -------------
+
+
+def test_a_pod_installed_without_a_runtime_class_matches_what_was_asked() -> None:
+    """The distinction the whole option turns on: this pod is *not* broken. It
+    is the pod a single-tenant deployment asked for, and it is below the floor.
+    """
+    assert posture_mismatch(NO_KERNEL_BOUNDARY, expected_runtime_class="") is None
+    assert isolation_shortfall(NO_KERNEL_BOUNDARY) is not None
+
+
+def test_a_pod_that_lost_the_boundary_it_was_installed_with_is_unhealthy() -> None:
+    """The case the health check exists for: the deployment asked for gVisor and
+    the cluster gave it the host kernel. Nobody chose that, so it is a fault."""
+    mismatch = posture_mismatch(NO_KERNEL_BOUNDARY, expected_runtime_class="gvisor")
+    assert mismatch is not None
+    assert "gvisor" in mismatch
+
+
+def test_a_pod_matching_a_gvisor_deployment_is_both_healthy_and_entitled() -> None:
+    assert posture_mismatch(FLOOR, expected_runtime_class="gvisor") is None
+    assert isolation_shortfall(FLOOR) is None
+
+
+@pytest.mark.parametrize(
+    "missing", ["network_policy_enforced", "seccomp_enforced", "read_only_root_fs"]
+)
+def test_the_unoverridable_elements_are_still_health_failures(missing: str) -> None:
+    """Only the runtimeClass is an operator's declaration. A pod reporting no
+    seccomp profile is a fault on any deployment, because no setting asked for
+    one."""
+    report = {**NO_KERNEL_BOUNDARY, missing: False}
+    assert posture_mismatch(report, expected_runtime_class="") is not None
+
+
+def test_no_report_at_all_is_a_mismatch_whatever_was_asked() -> None:
+    assert posture_mismatch(None, expected_runtime_class="") is not None
+    assert posture_mismatch({}, expected_runtime_class="gvisor") is not None
+
+
+# --- what the floor gates, and what it does not -------------------------------
+
+
+async def test_a_below_floor_runtime_refuses_a_code_step(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, isolation=NO_KERNEL_BOUNDARY)
+    assert await PostgresEndpointResolver(app_engine).resolve(ws, kind="code") is None
+
+
+async def test_a_below_floor_runtime_still_takes_an_app_step(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """An App is admin-deployed into a pod installed from the same setting as
+    this runtime, so it cannot have a weaker posture than the pod refusing the
+    Code step beside it — and the same deployment runs Code on the host kernel
+    through `SubprocessToolRuntime` already."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, isolation=NO_KERNEL_BOUNDARY)
+    endpoint = await PostgresEndpointResolver(app_engine).resolve(ws, kind="app")
+    assert endpoint is not None
+    assert endpoint.target == "dns:///runtime.tenants:8443"
+
+
+async def test_the_kind_exemption_is_the_floor_and_nothing_else(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """An App is exempt from the *floor*, never from the row, the status or the
+    contract major — a runtime that cannot take work cannot take an App either.
+    """
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, status="unhealthy", isolation=NO_KERNEL_BOUNDARY)
+    assert await PostgresEndpointResolver(app_engine).resolve(ws, kind="app") is None
+    await _seed_runtime(app_engine, ws, contract_version=99, isolation=NO_KERNEL_BOUNDARY)
+    assert await PostgresEndpointResolver(app_engine).resolve(ws, kind="app") is None
+
+
+async def test_a_below_floor_runtime_never_lifts_code_node(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """The compensating refusal, and the reason emptying the setting is not a
+    quiet weakening: every workspace on the deployment loses `code_node`, with
+    the reason naming why."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, isolation=NO_KERNEL_BOUNDARY)
+    lift = await evaluate_lift(app_engine, Gate(APP_RUNTIME_FEATURE), ws)
+    assert lift.lifted is False
+    assert lift.reason is not None
+    assert "runtimeClass" in lift.reason
+    # …and the runtime is `ready` while it refuses: healthy, not entitled.
+    assert lift.status == "ready"
+
+
+async def test_code_is_the_default_question_asked_of_the_resolver(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """A caller that says nothing gets the strict answer. The exemption has to
+    be asked for by name."""
+    ws = await _workspace(admin_engine)
+    await _seed_runtime(app_engine, ws, isolation=NO_KERNEL_BOUNDARY)
+    assert await PostgresEndpointResolver(app_engine).resolve(ws) is None

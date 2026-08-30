@@ -83,8 +83,13 @@ class FakeAgent:
 class StaticResolver:
     def __init__(self, endpoint: RuntimeEndpoint | None) -> None:
         self._endpoint = endpoint
+        #: Every kind this resolver was asked about, in order — the driver has
+        #: to pass the tool's kind through, because the control plane's answer
+        #: depends on it (SEC-D3's floor gates `code`, not `app`).
+        self.kinds: list[str] = []
 
-    async def resolve(self, workspace_id: str) -> RuntimeEndpoint | None:
+    async def resolve(self, workspace_id: str, *, kind: str = "code") -> RuntimeEndpoint | None:
+        self.kinds.append(kind)
         return self._endpoint
 
 
@@ -207,6 +212,33 @@ async def test_an_app_reference_dispatches_as_an_app(agent: FakeAgent) -> None:
         "3",
         "main:handler",
     )
+
+
+async def test_the_resolver_is_told_what_is_being_dispatched(agent: FakeAgent) -> None:
+    """The control plane's answer to "where does this workspace execute" depends
+    on what is executing: SEC-D3's isolation floor gates `code_node`, and a
+    deployment declared single-tenant may run a published App on a runtime that
+    may not run a pasted snippet. The policy is the resolver's; this driver's
+    only job is to pass the kind through rather than decide on its behalf."""
+    resolver = StaticResolver(RuntimeEndpoint(target=agent.address))
+    runtime = GrpcWorkspaceRuntime(resolver)
+
+    await runtime.execute(
+        _code_tool(),
+        {"language": "python", "code": "pass", "items": []},
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    await runtime.execute(
+        ToolSpec(id="tool_app", kind="app", entrypoint="app"),
+        {"app_id": "app_1", "app_version": "3", "entrypoint": "main:handler", "items": []},
+        workspace_id="ws_a",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+
+    assert resolver.kinds == ["code", "app"]
 
 
 # --- the refusals (the reason this driver exists) ---------------------------

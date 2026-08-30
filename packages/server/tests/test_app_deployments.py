@@ -505,3 +505,50 @@ async def test_with_no_registry_configured_nothing_is_deployed(
 
     assert result.installed == 0
     assert deployer.ensured == []
+
+
+@pytest.mark.parametrize("runtime_class", ["gvisor", ""])
+async def test_an_app_pod_is_installed_with_the_deployments_runtime_class(
+    monkeypatch: pytest.MonkeyPatch, runtime_class: str
+) -> None:
+    """The same value the workspace runtime's provisioner installs with, from
+    the same setting. An App runs the same tenant's code as the runtime pod
+    beside it, so the two postures can never be allowed to drift apart — and a
+    chart default taken by only one of them is how they would."""
+    recorded: list[list[str]] = []
+
+    async def fake_run(args: list[str], *, helm_bin: str, timeout_s: float) -> None:
+        recorded.append(args)
+
+    monkeypatch.setattr("tamtree_server.app_deployments.run_helm", fake_run)
+
+    await HelmAppDeployer("/charts/app-runtime", runtime_class=runtime_class).ensure(
+        AppDeploymentPlan(
+            workspace_id="ws",
+            namespace="tamtree-runtimes",
+            app_id="app",
+            version=1,
+            app_slug="pricing",
+            image=f"registry/x@{DIGEST}",
+            cpu_millis=500,
+            memory_mb=512,
+            idle_gc_seconds=900,
+            egress_host="gw.tamtree",
+            egress_port=15001,
+        )
+    )
+
+    assert [f"isolation.runtimeClass={runtime_class}"] == [
+        value for value in recorded[0] if value.startswith("isolation.runtimeClass=")
+    ]
+
+
+def test_the_deployment_setting_reaches_the_app_deployer_at_boot(
+    engine_role_engine: AsyncEngine,
+) -> None:
+    reconciler = build_app_deployment_reconciler(
+        engine_role_engine, settings=settings(TAMTREE_APP_RUNTIME_RUNTIME_CLASS="")
+    )
+    deployer = reconciler._deployer
+    assert isinstance(deployer, HelmAppDeployer)
+    assert deployer._runtime_class == ""

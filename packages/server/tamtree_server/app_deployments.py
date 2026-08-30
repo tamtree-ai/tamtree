@@ -42,7 +42,7 @@ from tamtree_engine.models import AppDeploymentReconcileResult
 
 from tamtree_server.app_builds import image_repository, in_scope, pinned_app_versions
 from tamtree_server.app_runtime_egress import gateway_host
-from tamtree_server.app_runtime_reconciler import admits_code, run_helm
+from tamtree_server.app_runtime_reconciler import admits_work, run_helm
 from tamtree_server.apps import STATUS_READY
 
 if TYPE_CHECKING:
@@ -132,11 +132,17 @@ class HelmAppDeployer:
         *,
         helm_bin: str = "helm",
         timeout_s: float = 45.0,
+        runtime_class: str = "gvisor",
         extra_values: dict[str, str] | None = None,
     ) -> None:
         self._chart = chart
         self._helm = helm_bin
         self._timeout_s = timeout_s
+        # The same `TAMTREE_APP_RUNTIME_RUNTIME_CLASS` the workspace runtime's
+        # provisioner installs with, and deliberately not a second setting: an
+        # App runs the same tenant's code as the runtime pod beside it, so the
+        # two posture values can never be allowed to drift apart.
+        self._runtime_class = runtime_class
         self._extra_values = dict(extra_values or {})
 
     async def ensure(self, plan: AppDeploymentPlan) -> None:
@@ -149,6 +155,7 @@ class HelmAppDeployer:
             "resources.cpuMillis": str(plan.cpu_millis),
             "resources.memoryMb": str(plan.memory_mb),
             "idleGcSeconds": str(plan.idle_gc_seconds),
+            "isolation.runtimeClass": self._runtime_class,
             **self._egress_values(plan),
             **self._extra_values,
         }
@@ -422,9 +429,16 @@ class PgAppDeploymentReconciler:
     ) -> _HostableRuntime | None:
         """This workspace's runtime, if it can host an App pod at all.
 
-        The same status set that admits code, and deliberately: a sleeping
-        runtime still owns its Apps — waking it must not have to install them
-        first — while a workspace still provisioning has nowhere to put one yet.
+        The same status set that can take work at all, and deliberately: a
+        sleeping runtime still owns its Apps — waking it must not have to
+        install them first — while a workspace still provisioning has nowhere to
+        put one yet.
+
+        Not `admits_code`. SEC-D3's isolation floor gates the `code_node`
+        entitlement, and a deployment that installed its runtimes with no
+        `runtimeClass` still hosts Apps: the App pod comes from the same
+        setting, so it has the same posture as the runtime pod beside it, and
+        the operator has declared the cluster single-tenant by setting it.
         """
         row = (
             await conn.execute(
@@ -435,7 +449,7 @@ class PgAppDeploymentReconciler:
                 {"ws": workspace_id},
             )
         ).first()
-        if row is None or not admits_code(str(row.status)):
+        if row is None or not admits_work(str(row.status)):
             return None
         return _HostableRuntime(
             workspace_id=workspace_id,
@@ -478,5 +492,9 @@ def build_app_deployment_reconciler(
     chart = (settings.app_runtime_app_chart or "").strip()
     deployer: AppDeployer | None = None
     if chart:
-        deployer = HelmAppDeployer(chart, helm_bin=settings.app_runtime_helm_bin)
+        deployer = HelmAppDeployer(
+            chart,
+            helm_bin=settings.app_runtime_helm_bin,
+            runtime_class=settings.app_runtime_runtime_class,
+        )
     return PgAppDeploymentReconciler(engine, settings=settings, deployer=deployer)

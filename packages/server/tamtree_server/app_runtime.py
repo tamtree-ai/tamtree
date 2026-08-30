@@ -59,6 +59,7 @@ __all__ = [
     "evaluate_lift",
     "isolation_shortfall",
     "load_runtime",
+    "posture_mismatch",
 ]
 
 #: Bring a workspace's scaled-to-zero runtime back and wait for it to serve;
@@ -170,12 +171,55 @@ def isolation_shortfall(isolation: dict[str, Any] | None) -> str | None:
     guaranteed at provisioning time rather than asserted at admission, because
     a pod claiming it holds no credentials would be believing a compromised
     process about its own compromise.
+
+    **This is a question about entitlement, not about health.** A runtime below
+    the floor is not broken — on a cluster whose operator has declared it
+    single-tenant it is exactly the runtime they asked for — it is a runtime
+    that may not take `code_node` work. `posture_mismatch()` is the health
+    question, and keeping the two apart is what lets a below-floor runtime be
+    `ready` and still refuse a Code step.
     """
     if not isolation:
         return "its runtime has not reported its isolation posture yet"
     runtime_class = str(isolation.get("runtime_class") or "").strip().lower()
     if runtime_class not in KERNEL_ISOLATED_CLASSES:
         return "its runtime is not running under a kernel-isolating runtimeClass"
+    if not isolation.get("network_policy_enforced"):
+        return "its runtime reports no default-deny network policy"
+    if not isolation.get("seccomp_enforced"):
+        return "its runtime reports no seccomp profile"
+    if not isolation.get("read_only_root_fs"):
+        return "its runtime reports a writable root filesystem"
+    return None
+
+
+def posture_mismatch(
+    isolation: dict[str, Any] | None, *, expected_runtime_class: str
+) -> str | None:
+    """Did the cluster give us the pod we asked for? A *health* question.
+
+    The reconciler asks this rather than `isolation_shortfall()`, and the two
+    differ on exactly one input. A deployment that deliberately installs its
+    runtimes with no `runtimeClass` — a single-tenant cluster with no gVisor,
+    `TAMTREE_APP_RUNTIME_RUNTIME_CLASS=""` — gets pods reporting `""`, and those
+    pods are working exactly as specified. They lose the `code_node`
+    entitlement, through `isolation_shortfall()`, and nothing else.
+
+    What must still be unhealthy is a pod reporting something *other than what
+    this deployment asked for*: a hosted deployment specifying `gvisor` and
+    getting a pod on the host kernel has had its kernel boundary removed by the
+    cluster, which is the failure this tier exists to notice. The other three
+    elements are not overridable at all, so a report missing one of them is a
+    mismatch whatever the deployment asked for.
+    """
+    if not isolation:
+        return "its runtime has not reported its isolation posture yet"
+    wanted = expected_runtime_class.strip().lower()
+    reported = str(isolation.get("runtime_class") or "").strip().lower()
+    if reported != wanted:
+        asked = f"runtimeClass {wanted!r}" if wanted else "no runtimeClass"
+        got = repr(reported) if reported else "none"
+        return f"its runtime was installed with {asked} but reports {got}"
     if not isolation.get("network_policy_enforced"):
         return "its runtime reports no default-deny network policy"
     if not isolation.get("seccomp_enforced"):
@@ -235,7 +279,11 @@ WAKEABLE_STATUSES = frozenset({STATUS_SLEEPING, STATUS_WAKING})
 
 
 def runtime_refusal(
-    runtime: WorkspaceRuntime | None, *, contract_major: int, wakeable: bool = False
+    runtime: WorkspaceRuntime | None,
+    *,
+    contract_major: int,
+    wakeable: bool = False,
+    kernel_isolation_required: bool = True,
 ) -> str | None:
     """SEC-D3 (b) and (c) against one row, or why the runtime cannot take work.
 
@@ -251,6 +299,18 @@ def runtime_refusal(
     on its publish screen for the crime of not having run anything for five
     minutes — the entitlement flickering with traffic, which is not what SEC-D3
     is about.
+
+    `kernel_isolation_required=False` asks the same question *without* SEC-D3's
+    floor, for a dispatch the floor does not gate. SEC-D3 conditions the lift on
+    `code_node` — arbitrary code, typed into an editor by anyone with access —
+    and an App is not that: it is a published, scanned, digest-pinned artifact
+    an admin deployed, into a pod installed from the same isolation setting as
+    the workspace runtime beside it, so the two can never differ in posture. On
+    a cluster whose operator has declared it single-tenant, refusing that while
+    the same deployment runs Code through `SubprocessToolRuntime` on the host
+    kernel would be a boundary drawn in the wrong place. Everything else — the
+    row, the status, the address, the contract major — is asked identically,
+    because those are about whether anything can run at all.
     """
     if runtime is None:
         return "no App Runtime is provisioned for this workspace"
@@ -268,6 +328,8 @@ def runtime_refusal(
             f"its App Runtime speaks contract v{runtime.contract_version}"
             f" and this build speaks v{contract_major}"
         )
+    if not kernel_isolation_required:
+        return None
     return isolation_shortfall(runtime.isolation)
 
 
@@ -322,10 +384,12 @@ class PostgresEndpointResolver:
     the whole deployment is one tenant.
 
     Returns `None` for every workspace whose runtime cannot take work — no row,
-    not ready, wrong contract major, below the isolation floor. The driver turns
-    that into a failed step with an operator-legible message, which is the
-    behaviour SEC-D3 requires and the reason this resolver deliberately has no
-    fallback to hand back.
+    not ready, wrong contract major, and, for a Code step, below the isolation
+    floor. The driver turns that into a failed step with an operator-legible
+    message, which is the behaviour SEC-D3 requires and the reason this resolver
+    deliberately has no fallback to hand back. The floor is asked of Code and
+    not of Apps — `runtime_refusal` carries the argument for that, and it is
+    this resolver's only reason for taking a `kind`.
 
     **It writes demand, never observation.** Two columns, and they are the same
     fact twice: `last_used_at` (throttled) is what lets the reconciler tell an
@@ -359,7 +423,7 @@ class PostgresEndpointResolver:
         # answer for a deployment with no way to bring one back.
         self._waker = waker
 
-    async def resolve(self, workspace_id: str) -> RuntimeEndpoint | None:
+    async def resolve(self, workspace_id: str, *, kind: str = "code") -> RuntimeEndpoint | None:
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("SELECT set_config('app.workspace_id', :ws, true)"), {"ws": workspace_id}
@@ -371,7 +435,16 @@ class PostgresEndpointResolver:
             return None
         wakeable = self._waker is not None
         if (
-            runtime_refusal(runtime, contract_major=self._contract_major, wakeable=wakeable)
+            runtime_refusal(
+                runtime,
+                contract_major=self._contract_major,
+                wakeable=wakeable,
+                # The floor gates the `code_node` entitlement, so it gates the
+                # dispatch of one. An App arriving here was admitted by a
+                # control plane that installed its pod from the same isolation
+                # setting; see `runtime_refusal`.
+                kernel_isolation_required=kind != "app",
+            )
             is not None
         ):
             return None

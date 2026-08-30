@@ -103,9 +103,18 @@ class EndpointResolver(Protocol):
     """Workspace → runtime endpoint. The control plane owns the answer (it owns
     `workspace_runtimes`, the entitlement and the reconciler); this driver only
     asks. `None` means "this workspace has no runtime", which is a refusal, not
-    an error to retry."""
+    an error to retry.
 
-    async def resolve(self, workspace_id: str) -> RuntimeEndpoint | None: ...
+    `kind` is the tool kind being dispatched, and the driver passes it because
+    the answer can differ by kind without the driver knowing why: SEC-D3's
+    isolation floor gates the `code_node` entitlement, and a deployment whose
+    operator has declared its cluster single-tenant may run a published App on
+    a runtime that may not run a pasted snippet. Which kinds that applies to is
+    the control plane's policy, not this driver's — so the kind travels and the
+    resolver decides.
+    """
+
+    async def resolve(self, workspace_id: str, *, kind: str = "code") -> RuntimeEndpoint | None: ...
 
 
 class StaticEndpointResolver:
@@ -122,7 +131,10 @@ class StaticEndpointResolver:
     def __init__(self, target: str, *, credentials: Any | None = None) -> None:
         self._endpoint = RuntimeEndpoint(target=target, credentials=credentials)
 
-    async def resolve(self, workspace_id: str) -> RuntimeEndpoint | None:
+    async def resolve(self, workspace_id: str, *, kind: str = "code") -> RuntimeEndpoint | None:
+        # `kind` is ignored here and that is the whole shape of this resolver:
+        # one deployment, one tenant, one runtime, and no per-workspace row to
+        # hold a different answer in.
         return self._endpoint
 
 
@@ -202,7 +214,7 @@ class GrpcWorkspaceRuntime:
         except ImportError:
             return fail(CLIENT_NOT_INSTALLED)
 
-        endpoint = await self._resolver.resolve(workspace_id)
+        endpoint = await self._resolver.resolve(workspace_id, kind=tool.kind)
         if endpoint is None:
             # Not an error to retry, and explicitly not a reason to run the code
             # somewhere weaker: SEC-D3's prohibition is lifted by the runtime

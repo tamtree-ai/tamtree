@@ -69,6 +69,7 @@ from tamtree_server.app_runtime import (
     WorkspaceRuntime,
     isolation_shortfall,
     load_runtime,
+    posture_mismatch,
 )
 from tamtree_server.app_runtime_egress import (
     PgEgressGatewayReconciler,
@@ -92,6 +93,7 @@ __all__ = [
     "SecretInspector",
     "SecretObservation",
     "admits_code",
+    "admits_work",
     "build_workspace_runtime_reconciler",
     "build_workspace_runtime_waker",
     "run_helm",
@@ -116,22 +118,35 @@ RUNTIME_PORT = 50051
 _INERT = frozenset({STATUS_FAILED, STATUS_SLEEPING})
 
 
-def admits_code(status: str) -> bool:
-    """Whether a row in this status lets admission lift SEC-D3 (T5.5).
+def admits_work(status: str) -> bool:
+    """Whether a row in this status can take work at all.
 
     The same set `runtime_refusal(wakeable=True)` accepts, and deliberately the
-    same set: a sleeping runtime *may* run code — it exists, it met the floor
-    when it last served, and a dispatch brings it back — so scaling to zero must
-    not read as the entitlement going away. Written as its own function rather
-    than inlined because two places now depend on the two agreeing, and a
-    boundary that drifts would mean the audit log recording flips that never
-    happened while missing the ones that did.
+    same set: a sleeping runtime *may* run — it exists and a dispatch brings it
+    back — so scaling to zero must not read as the runtime going away. Written
+    as its own function rather than inlined because several places depend on
+    them agreeing, and a boundary that drifts would mean the audit log recording
+    flips that never happened while missing the ones that did.
 
-    Public since D-RT10 (a): the App-deployment sweep asks the same question
-    about the same statuses — a sleeping runtime still owns its Apps, so waking
-    it must not have to install them first.
+    The App-deployment sweep (D-RT10 (a)) asks exactly this and nothing more: a
+    sleeping runtime still owns its Apps, so waking it must not have to install
+    them first, and an App pod's admissibility is not conditioned on SEC-D3's
+    floor — see `runtime_refusal`.
     """
     return status in (STATUS_READY, STATUS_SLEEPING, STATUS_WAKING)
+
+
+def admits_code(status: str, isolation: dict[str, Any] | None) -> bool:
+    """Whether this row lets admission lift SEC-D3 for `code_node` (T5.5).
+
+    Status *and* the isolation floor, because since the two were separated a
+    runtime can be perfectly healthy and still not admit code: a deployment
+    installed with no `runtimeClass` gets pods that work exactly as specified
+    and report a posture below the floor. Asking only the status here would make
+    the audit log say `code_admitted` for a workspace whose every Code step is
+    about to be refused at dispatch.
+    """
+    return admits_work(status) and isolation_shortfall(isolation) is None
 
 
 def runtime_release_name(workspace_id: str) -> str:
@@ -430,11 +445,18 @@ class HelmRuntimeProvisioner:
         *,
         helm_bin: str = "helm",
         timeout_s: float = 45.0,
+        runtime_class: str = "gvisor",
         extra_values: dict[str, str] | None = None,
     ) -> None:
         self._chart = chart
         self._helm = helm_bin
         self._timeout_s = timeout_s
+        # `TAMTREE_APP_RUNTIME_RUNTIME_CLASS`, and the *same* value the App
+        # deployer installs its pods with. Passed explicitly rather than left to
+        # the chart's default so that one setting describes the whole
+        # deployment's kernel boundary; a chart default that only some pods take
+        # is how the two halves come to differ.
+        self._runtime_class = runtime_class
         self._extra_values = dict(extra_values or {})
 
     async def ensure(self, plan: RuntimePlan) -> None:
@@ -446,6 +468,7 @@ class HelmRuntimeProvisioner:
             "idleGcSeconds": str(plan.idle_gc_seconds),
             "mtls.secretName": plan.mtls_secret,
             "mtls.secretVersion": plan.mtls_version,
+            "isolation.runtimeClass": self._runtime_class,
             **self._egress_values(plan),
             **self._extra_values,
         }
@@ -919,7 +942,17 @@ class PgWorkspaceRuntimeReconciler:
                 f"its App Runtime speaks contract v{observation.contract_version}"
                 f" and this build speaks v{self._contract_major}"
             )
-        return isolation_shortfall(observation.isolation)
+        # `posture_mismatch`, not `isolation_shortfall`: the question here is
+        # whether the cluster gave us the pod this deployment asked for, and a
+        # deployment that asked for no `runtimeClass` got one. A pod that
+        # reports something *other* than what was asked has had its boundary
+        # changed underneath us and is unhealthy, exactly as before. Which
+        # workspaces may then run code is `evaluate_lift`'s question, and it
+        # still asks it of the floor.
+        return posture_mismatch(
+            observation.isolation,
+            expected_runtime_class=self._settings.app_runtime_runtime_class,
+        )
 
     async def _needs_apply(
         self, runtime: WorkspaceRuntime, secret: SecretObservation | None = None
@@ -1133,6 +1166,15 @@ class PgWorkspaceRuntimeReconciler:
         secret: SecretObservation | None = None,
     ) -> RuntimeReconcileResult:
         changed = runtime.status != status
+        isolation = observed.isolation if observed is not None else runtime.isolation
+        # Since the floor stopped being a health condition these two can move
+        # independently: emptying `TAMTREE_APP_RUNTIME_RUNTIME_CLASS` reinstalls
+        # every pod below the floor without any of them leaving `ready`, and the
+        # entitlement goes away across the whole deployment with no status
+        # transition anywhere. Watching only `changed` would let that happen
+        # unrecorded, which is the exact silence `_audit_flip` exists to break.
+        admitted = admits_code(status, isolation)
+        was_admitted = admits_code(runtime.status, runtime.isolation)
         await self._write(
             runtime,
             status=status,
@@ -1149,13 +1191,32 @@ class PgWorkspaceRuntimeReconciler:
                 status,
                 reason or "healthy",
             )
-            await self._audit_flip(runtime, status=status, reason=reason)
+        if changed or admitted != was_admitted:
+            await self._audit_flip(runtime, status=status, reason=reason, isolation=isolation)
+        if (changed or admitted != was_admitted) and admits_work(status) and not admitted:
+            # Healthy and below the floor: the state a deployment asks for when
+            # it declares its cluster single-tenant, and one an operator should
+            # never first learn about from a refused step. On the transition
+            # only — it is the standing condition of such a deployment, so
+            # logging it every tick would be noise per workspace per minute.
+            logger.warning(
+                "app runtime for workspace %s is %s but below the SEC-D3 isolation floor "
+                "(%s); Apps run here, code_node does not",
+                runtime.workspace_id,
+                status,
+                isolation_shortfall(isolation),
+            )
         return RuntimeReconcileResult(
             workspace_id=runtime.workspace_id, status=status, changed=changed, reason=reason
         )
 
     async def _audit_flip(
-        self, runtime: WorkspaceRuntime, *, status: str, reason: str | None
+        self,
+        runtime: WorkspaceRuntime,
+        *,
+        status: str,
+        reason: str | None,
+        isolation: dict[str, Any] | None,
     ) -> None:
         """T5.5: SEC-D3's per-workspace flip, written down when it happens.
 
@@ -1184,10 +1245,15 @@ class PgWorkspaceRuntimeReconciler:
         nothing, and a failure to write it must not turn a correct observation
         into a failed reconcile that gets retried against a cluster that is fine.
         """
-        was = admits_code(runtime.status)
-        now = admits_code(status)
+        was = admits_code(runtime.status, runtime.isolation)
+        now = admits_code(status, isolation)
         if was == now:
             return
+        # A runtime that stops admitting code *while healthy* has no status
+        # reason to offer — the refusal is the floor's, not the pod's. Writing
+        # the row with a null reason would leave the reader exactly where they
+        # were before this audit existed: knowing the entitlement went, not why.
+        detail = reason or (None if now else isolation_shortfall(isolation))
         try:
             async with self._scoped(runtime.workspace_id) as conn:
                 await record_audit(
@@ -1206,7 +1272,7 @@ class PgWorkspaceRuntimeReconciler:
                         "to_status": status,
                         # The operator-legible sentence the admin surface shows,
                         # so the audit row and the panel agree on the why.
-                        "reason": reason,
+                        "reason": detail,
                     },
                 )
         except SQLAlchemyError:
@@ -1308,7 +1374,11 @@ def build_workspace_runtime_reconciler(
     chart = (settings.app_runtime_chart or "").strip()
     provisioner: RuntimeProvisioner | None = None
     if chart:
-        provisioner = HelmRuntimeProvisioner(chart, helm_bin=settings.app_runtime_helm_bin)
+        provisioner = HelmRuntimeProvisioner(
+            chart,
+            helm_bin=settings.app_runtime_helm_bin,
+            runtime_class=settings.app_runtime_runtime_class,
+        )
     return PgWorkspaceRuntimeReconciler(
         engine,
         settings=settings,
@@ -1399,7 +1469,11 @@ def build_workspace_runtime_waker(
     if not chart:
         return None
     return RuntimeWaker(
-        HelmRuntimeProvisioner(chart, helm_bin=settings.app_runtime_helm_bin),
+        HelmRuntimeProvisioner(
+            chart,
+            helm_bin=settings.app_runtime_helm_bin,
+            runtime_class=settings.app_runtime_runtime_class,
+        ),
         GrpcRuntimeProbe(credentials=credentials),
         namespace=settings.app_runtime_namespace,
         timeout_s=float(settings.app_runtime_wake_timeout_s),

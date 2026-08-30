@@ -696,12 +696,17 @@ async def test_a_ready_runtime_that_stops_answering_becomes_unhealthy(
     assert (result.status, result.changed) == ("unhealthy", True)
 
 
-async def test_a_pod_that_lost_the_isolation_floor_is_unhealthy_at_once(
+async def test_a_pod_that_lost_the_boundary_it_was_installed_with_is_unhealthy_at_once(
     admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> None:
     """It answered, and what it said disqualifies it — a *reported* state, not a
     transient one. Waiting it out would leave admission reading a row that says
-    a pod meets a floor the pod has just denied meeting."""
+    a pod meets a floor the pod has just denied meeting.
+
+    The health question is *mismatch*, not shortfall: this deployment installs
+    with `gvisor` (the default) and got a pod on the host kernel, so the cluster
+    took the boundary away underneath it. A deployment that asked for no
+    runtimeClass is the test below."""
     ws = await _workspace(admin_engine)
     await _seed(admin_engine, ws, status="ready", endpoint="dns:///rt:50051", isolation=FLOOR)
     probe = FakeProbe(healthy(isolation={"runtime_class": ""}))
@@ -709,7 +714,44 @@ async def test_a_pod_that_lost_the_isolation_floor_is_unhealthy_at_once(
     result = await _reconciler(engine_role_engine, probe=probe).reconcile(ws)
 
     assert result.status == "unhealthy"
-    assert "kernel-isolating" in (result.reason or "")
+    assert "gvisor" in (result.reason or "")
+
+
+async def test_a_single_tenant_deployment_gets_the_pod_it_asked_for(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """`TAMTREE_APP_RUNTIME_RUNTIME_CLASS=""` — an operator declaring the
+    cluster single-tenant. The pod reports no runtimeClass because none was
+    installed, which is not a fault, so the runtime is `ready`: its Apps run,
+    and `evaluate_lift` refuses its Code steps for the floor it does not meet.
+    """
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="provisioning", endpoint="dns:///rt:50051")
+    probe = FakeProbe(healthy(isolation={"runtime_class": ""}))
+
+    result = await _reconciler(
+        engine_role_engine, probe=probe, TAMTREE_APP_RUNTIME_RUNTIME_CLASS=""
+    ).reconcile(ws)
+
+    assert (result.status, result.reason) == ("ready", None)
+
+
+async def test_a_single_tenant_deployment_still_notices_a_broken_pod(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The runtimeClass is the only element an operator can declare away. A pod
+    reporting no seccomp profile is a fault on any deployment, because no
+    setting asked for one."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="ready", endpoint="dns:///rt:50051", isolation=FLOOR)
+    probe = FakeProbe(healthy(isolation={"runtime_class": "", "seccomp_enforced": False}))
+
+    result = await _reconciler(
+        engine_role_engine, probe=probe, TAMTREE_APP_RUNTIME_RUNTIME_CLASS=""
+    ).reconcile(ws)
+
+    assert result.status == "unhealthy"
+    assert "seccomp" in (result.reason or "")
 
 
 async def test_a_pod_speaking_another_contract_major_is_refused_not_negotiated(
@@ -1391,7 +1433,7 @@ async def test_a_runtime_going_unhealthy_says_when_and_why_code_stopped_being_ad
 
     rows = await _audit(admin_engine, ws)
     assert [row.action for row in rows] == ["app_runtime.code_refused"]
-    assert "kernel-isolating" in rows[0].metadata["reason"]
+    assert "gvisor" in rows[0].metadata["reason"]
     assert rows[0].metadata["from_status"] == "ready"
 
 
@@ -1492,3 +1534,99 @@ async def test_a_cluster_that_cannot_be_reached_refuses_rather_than_reports_empt
 
     assert observation.error is not None
     assert observation.found is False
+
+
+async def test_losing_the_floor_without_losing_ready_is_still_audited(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The flip the split made possible, and the one that would have gone
+    unrecorded: an operator empties `TAMTREE_APP_RUNTIME_RUNTIME_CLASS`, every
+    pod comes back below the floor, no row leaves `ready` — and every workspace
+    on the deployment has just lost `code_node`."""
+    ws = await _workspace(admin_engine)
+    await _seed(admin_engine, ws, status="ready", endpoint="dns:///rt:50051", isolation=FLOOR)
+    reconciler = _reconciler(
+        engine_role_engine,
+        provisioner=FakeProvisioner(),
+        probe=FakeProbe(healthy(isolation={"runtime_class": ""})),
+        TAMTREE_APP_RUNTIME_RUNTIME_CLASS="",
+    )
+
+    result = await reconciler.reconcile(ws)
+
+    assert (result.status, result.changed) == ("ready", False)
+    rows = await _audit(admin_engine, ws)
+    assert [row.action for row in rows] == ["app_runtime.code_refused"]
+    assert "kernel-isolating" in rows[0].metadata["reason"]
+
+
+async def test_a_below_floor_runtime_is_not_re_audited_every_tick(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """It is the standing condition of a single-tenant deployment, not an event
+    in it. One row when it changes, and none after."""
+    ws = await _workspace(admin_engine)
+    await _seed(
+        admin_engine,
+        ws,
+        status="ready",
+        endpoint="dns:///rt:50051",
+        isolation={"runtime_class": "", **{k: v for k, v in FLOOR.items() if k != "runtime_class"}},
+    )
+    reconciler = _reconciler(
+        engine_role_engine,
+        provisioner=FakeProvisioner(),
+        probe=FakeProbe(healthy(isolation={"runtime_class": ""})),
+        TAMTREE_APP_RUNTIME_RUNTIME_CLASS="",
+    )
+
+    await reconciler.reconcile(ws)
+    await reconciler.reconcile(ws)
+
+    assert await _audit(admin_engine, ws) == []
+
+
+@pytest.mark.parametrize("runtime_class", ["gvisor", ""])
+async def test_the_provisioner_installs_the_runtime_class_the_deployment_set(
+    monkeypatch: pytest.MonkeyPatch, runtime_class: str
+) -> None:
+    """One setting, both charts. Two settings for one kernel boundary is how the
+    workspace pod and the App pod beside it come to disagree about it — so the
+    value is passed explicitly rather than left to each chart's own default."""
+    recorded: list[list[str]] = []
+
+    async def fake_run(args: list[str], *, helm_bin: str, timeout_s: float) -> None:
+        recorded.append(args)
+
+    monkeypatch.setattr("tamtree_server.app_runtime_reconciler.run_helm", fake_run)
+
+    await HelmRuntimeProvisioner("/charts/workspace-runtime", runtime_class=runtime_class).ensure(
+        RuntimePlan(
+            workspace_id="ws-1",
+            namespace="tamtree-runtimes",
+            image_digest="sha256:abc",
+            cpu_millis=500,
+            memory_mb=512,
+            idle_gc_seconds=900,
+            mtls_secret="tamtree-runtime-ws-1",
+        )
+    )
+
+    assert [f"isolation.runtimeClass={runtime_class}"] == [
+        value for value in recorded[0] if value.startswith("isolation.runtimeClass=")
+    ]
+
+
+def test_the_deployment_setting_reaches_the_provisioner_at_boot(
+    engine_role_engine: AsyncEngine,
+) -> None:
+    reconciler = build_workspace_runtime_reconciler(
+        engine_role_engine,
+        settings=settings(
+            TAMTREE_APP_RUNTIME_CHART="/charts/workspace-runtime",
+            TAMTREE_APP_RUNTIME_RUNTIME_CLASS="",
+        ),
+    )
+    provisioner = reconciler._provisioner
+    assert isinstance(provisioner, HelmRuntimeProvisioner)
+    assert provisioner._runtime_class == ""

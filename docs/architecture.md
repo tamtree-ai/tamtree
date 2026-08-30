@@ -586,12 +586,18 @@ The Composer (WS5 panel, WS9 journey) is an agent that **edits a flow definition
 
 | Category | Meaning | Codes (v1) | Retry | Tenant sees |
 |---|---|---|---|---|
-| `workflow` | tenant-authored definition is wrong | `invalid_definition`, `missing_agent_root`, `invalid_expression` | never | the worker's own domain sentence |
+| `workflow` | tenant-authored definition is wrong, or their step failed on its own terms | `invalid_definition`, `missing_agent_root`, `invalid_expression`, `step_failed` | never (`step_failed`: see below) | the worker's own domain sentence |
 | `resource` | a referenced entity does not resolve | `agent_unresolvable`, `flow_unpublished`, `missing` | never | the worker's own domain sentence |
 | `platform` | **our** bug | `schema_drift`, `worker_misconfigured`, `unexpected` | never | a fixed apology + an `ERR-` reference |
 | `transient` | infrastructure hiccup | `database`, `llm_provider`, `network` | yes, bounded | a fixed sentence + "re-running may succeed" |
 
 Unclassified exceptions map to `platform.unexpected`, **non-retryable** — an unknown fault is ours by default, and repeating an operation nobody understands is how one bad deploy becomes an outage.
+
+**`workflow.step_failed` is the one code that is classified without being made non-retryable** (added 2026-08-31, D16). It is what a node raises — as `StepExecutionError`, the mirror of `NodeConfigurationError` — when the step *ran* and went wrong on the tenant's own terms: a `KeyError` in a Code step, a raise inside a published App, an App returning something that is not a list of items. Blame and retryability are separate questions, and this is where they come apart. Blame is the tenant's, so the banner carries the node's sentence verbatim instead of the platform apology. Retryability is unchanged from what such a step has always had: the flow author's `retry_on_fail`/`max_retries` budget still applies, because the step boundary decides that from the exception type (`NodeConfigurationError | ExpressionError`) and `StepExecutionError` is deliberately not in that list. The taxonomy's own `retryable` flag stays `false` — only `transient` is ever true — exactly as it was when these failures classified as `platform.unexpected`.
+
+It carries a second consequence, and it is the invariant three bullets below rather than a new rule: **tenant faults complete the workflow; only ours fail it.** These failures were `platform` and therefore re-raised, so every `KeyError` in a tenant's Code step counted toward the failed-workflow metric an operator alerts on. Classified as `workflow`, the workflow completes and says the run failed. The run row, the banner and the retry budget are unchanged; what changes is that the metric goes back to meaning what §6.14 says it means.
+
+It exists because they did classify that way. A code-family node signalled "this ran and failed" with a bare `RuntimeError`, which the boundary cannot tell from a fault of ours, so it sanitized — and the run banner told the author *"An internal error occurred while running this workflow. This is not caused by your workflow configuration"* about a line they had written. The sentence the node wrote for them survived on the step row and nowhere else. A bare `RuntimeError` still means exactly that: a fault with no owner declared, sanitized, with an `ERR-` ref. Declaring the owner is the node's job.
 
 The normative invariants, each with a test that fails if it stops holding:
 

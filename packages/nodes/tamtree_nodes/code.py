@@ -22,6 +22,7 @@ from tamtree_sdk import (
     Item,
     NodeConfigurationError,
     NodeManifest,
+    StepExecutionError,
     ToolLimits,
     ToolResult,
     ToolRuntime,
@@ -164,15 +165,23 @@ def step_failure(prefix: str, error: str | None) -> Exception:
     """The exception a code-family node raises for a failed `ToolResult`.
 
     Two failures arrive on the same wire and deserve different endings. A step
-    that ran and went wrong is a `RuntimeError` — retryable, and the run's own
-    banner is the right place for it. A driver refusing because this deployment
-    has no App Runtime (or no client for one) is a `NodeConfigurationError`: it
-    surfaces the sentence verbatim instead of a `platform.unexpected` error ref,
-    and it does not spend a retry budget on a gap only an operator can close."""
+    that ran and went wrong is a `StepExecutionError` — retryable, and the run's
+    own banner is the right place for it. A driver refusing because this
+    deployment has no App Runtime (or no client for one) is a
+    `NodeConfigurationError`: it surfaces the sentence verbatim instead of a
+    `platform.unexpected` error ref, and it does not spend a retry budget on a
+    gap only an operator can close.
+
+    Both halves now carry their sentence to the banner; they differ in whether
+    another attempt is worth making. `StepExecutionError` rather than a bare
+    `RuntimeError` because `run_code` writes every one of these messages *for
+    the person who wrote the step* — a `KeyError` from their own code, a
+    timeout against their own limit — and the boundary cannot tell that from a
+    fault of ours unless the node says so."""
     message = f"{prefix}: {error}"
     if is_runtime_configuration_refusal(error):
         return NodeConfigurationError(message)
-    return RuntimeError(message)
+    return StepExecutionError(message)
 
 
 def _materialize_fsize_bytes() -> int:
@@ -706,10 +715,10 @@ class CodeNode:
             raise step_failure("Code node failed", result.error)
         raw_items = (result.output or {}).get("items", [])
         if not isinstance(raw_items, list):
-            raise RuntimeError("code must leave `items` as a list of objects")
+            raise StepExecutionError("code must leave `items` as a list of objects")
         outputs: list[Item] = []
         for raw in raw_items:
             if not isinstance(raw, dict):
-                raise RuntimeError("code must leave `items` as a list of objects")
+                raise StepExecutionError("code must leave `items` as a list of objects")
             outputs.append(Item.model_validate(raw if "json" in raw else {"json": raw}))
         return {"main": outputs}

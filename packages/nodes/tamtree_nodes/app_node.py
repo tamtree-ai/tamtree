@@ -30,6 +30,7 @@ from tamtree_sdk import (
     Item,
     NodeConfigurationError,
     NodeManifest,
+    StepExecutionError,
     ToolLimits,
     ToolRuntime,
     ToolSpec,
@@ -212,11 +213,11 @@ class AppNode:
             raise step_failure("App node failed", result.error)
         raw_items = (result.output or {}).get("items", [])
         if not isinstance(raw_items, list):
-            raise RuntimeError("this App must return `items` as a list of objects")
+            raise StepExecutionError("this App must return `items` as a list of objects")
         outputs: list[Item] = []
         for raw in raw_items:
             if not isinstance(raw, dict):
-                raise RuntimeError("this App must return `items` as a list of objects")
+                raise StepExecutionError("this App must return `items` as a list of objects")
             outputs.append(Item.model_validate(raw if "json" in raw else {"json": raw}))
         return {"main": outputs}
 

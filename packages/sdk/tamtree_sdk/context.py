@@ -230,6 +230,36 @@ class NodeConfigurationError(ValueError):
     """
 
 
+class StepExecutionError(RuntimeError):
+    """The step ran, went wrong, and has already written the sentence to say so.
+
+    The mirror of `NodeConfigurationError`, and the distinction between them is
+    *who has to act*, not how bad the failure is. A configuration error is the
+    author's to fix by editing the flow and can never succeed on attempt two. A
+    step execution error is the author's to *read* — their code raised, their
+    request 404'd, their App returned the wrong shape — and another attempt may
+    well succeed, so the retry budget still applies.
+
+    **Contract:** a node raising this gets a **retryable** step failure whose
+    run banner carries `str(error)` verbatim under `workflow.step_failed`.
+
+    It exists because the two halves of that contract were previously split. A
+    node that failed this way raised a bare `RuntimeError`, which kept the retry
+    budget but told the engine nothing — so the run banner fell back to
+    `platform.unexpected` and its fixed sentence, *"An internal error occurred
+    while running this workflow. This is not caused by your workflow
+    configuration"*, over a `KeyError` in code the tenant wrote. The message the
+    node had written for them survived only on the step row.
+
+    Raise it where the sentence is already the author's to read; leave a bare
+    `RuntimeError` for a fault that is genuinely ours, which is what the
+    boundary's sanitized default is for.
+
+    Subclasses `RuntimeError` so existing `except RuntimeError` handlers (and
+    the tests written against them) keep working unchanged.
+    """
+
+
 @runtime_checkable
 class Node(Protocol):
     manifest: ClassVar[NodeManifest]

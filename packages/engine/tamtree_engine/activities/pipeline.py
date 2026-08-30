@@ -26,6 +26,7 @@ from tamtree_sdk import (
     NodeConfigurationError,
     NodeInstance,
     NodeManifest,
+    StepExecutionError,
 )
 from tamtree_sdk.errors import RunError
 from tamtree_sdk.events import (
@@ -506,14 +507,21 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
     existing (unclassified, boundary-owned) path for every other node error
     untouched.
 
-    Two shapes qualify, and for the same reason: both are the flow saying
-    something the platform cannot fix. An `ExpressionError` is a `{{ }}` that
-    does not work out; a `NodeConfigurationError` is a node declaring itself
-    unrunnable as configured — a blank required parameter, a knowledge base
-    left unchosen, an empty Code step. Without a `RunError` here the workflow's
-    `_run_error` finds nothing in the chain and falls back to
-    `platform.unexpected`, whose sentence tells the author "this is not caused
-    by your workflow configuration" about the one thing that is.
+    Three shapes qualify, and for the same reason: all three are the flow
+    saying something the platform cannot fix. An `ExpressionError` is a `{{ }}`
+    that does not work out; a `NodeConfigurationError` is a node declaring
+    itself unrunnable as configured — a blank required parameter, a knowledge
+    base left unchosen, an empty Code step; a `StepExecutionError` is a step
+    that ran on the tenant's behalf and failed on its own terms, which is what
+    a `KeyError` in a Code step or a raise inside a published App is. Without a
+    `RunError` here the workflow's `_run_error` finds nothing in the chain and
+    falls back to `platform.unexpected`, whose sentence tells the author "this
+    is not caused by your workflow configuration" about the one thing that is.
+
+    The third is the only one that stays **retryable** — see the
+    `non_retryable=` computation at the boundary, which is deliberately not
+    widened to it. Blame and retryability are separate questions, and a step
+    that failed on its own terms can still succeed on attempt two.
     """
     if isinstance(error, ExpressionError):
         return (
@@ -529,6 +537,13 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
         # carried verbatim), and `workflow` category is what keeps it from
         # being sanitized away on the way to the banner.
         return (RunError.of("workflow.invalid_definition", str(error), node_id=node_id),)
+    if isinstance(error, StepExecutionError):
+        # Same contract, different fix: the sentence is the author's to read
+        # rather than to act on by editing a parameter. `run_code` writes every
+        # one of these for the person who wrote the step, and a `platform`
+        # banner over their own `KeyError` apologised for an outage that never
+        # happened while hiding the traceback's last line.
+        return (RunError.of("workflow.step_failed", str(error), node_id=node_id),)
     return ()
 
 
@@ -1392,6 +1407,10 @@ class PipelineActivities:
                 # is how a node carries that intent across the layer boundary.
                 # An expression error is deterministic for the same reason: the
                 # inputs a retry re-evaluates are the ones already loaded.
+                # `StepExecutionError` is deliberately **not** in this list even
+                # though it is classified above: it says whose failure this is,
+                # not whether repeating it could help, and a step that ran and
+                # went wrong keeps the retry budget it has always had.
                 non_retryable=isinstance(error, NodeConfigurationError | ExpressionError),
             ) from error
         finally:

@@ -13,7 +13,14 @@ from typing import Any
 import pytest
 from tamtree_nodes import AppNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk import (
+    Item,
+    NodeConfigurationError,
+    StepExecutionError,
+    ToolLimits,
+    ToolResult,
+    ToolSpec,
+)
 from tamtree_sdk.workspace_runtime import (
     CLIENT_NOT_INSTALLED,
     NO_APP_RUNTIME_CONFIGURED,
@@ -193,3 +200,28 @@ async def test_a_configuration_refusal_is_never_a_retryable_step_failure(refusal
     runtime = RecordingRuntime(ToolResult(ok=False, output=None, error=refusal, duration_ms=1))
     with pytest.raises(NodeConfigurationError, match=re.escape(refusal)):
         await AppNode(runtime).execute(_ctx())
+
+
+async def test_an_app_that_raised_is_the_author_s_to_read_not_a_platform_ref() -> None:
+    """The other side of the refusal test above, and the reason both exist.
+
+    A published App raising `ValueError` is the tenant's code failing, not this
+    deployment failing — so the node raises `StepExecutionError`, which the
+    engine banners as `workflow.step_failed` carrying this sentence. A bare
+    `RuntimeError` here bannered as `platform.unexpected`: *"not caused by your
+    workflow configuration"*, over a line the author wrote.
+    """
+    runtime = RecordingRuntime(
+        ToolResult(
+            ok=False,
+            output={"logs": ["about to fail"]},
+            error="ValueError: this App failed on purpose",
+            duration_ms=1,
+        )
+    )
+    with pytest.raises(StepExecutionError, match="this App failed on purpose") as raised:
+        await AppNode(runtime).execute(_ctx())
+    # Still a `RuntimeError` underneath, so every `except RuntimeError` around
+    # a node call — and every test written against one — is unaffected.
+    assert isinstance(raised.value, RuntimeError)
+    assert not isinstance(raised.value, NodeConfigurationError)

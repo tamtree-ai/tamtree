@@ -446,4 +446,17 @@ from typing import Final
 # and the generated launcher text is unchanged — a byte of drift there is a
 # behaviour change for every published App. New module, nothing existing
 # altered, so `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.39.0"
+# 1.40.0 (external-runtime, twelfth session): additive — `StepExecutionError`,
+# the mirror of `NodeConfigurationError` for a step that *ran* and went wrong,
+# plus the `workflow.step_failed` code the engine classifies it as. A node
+# raising it gets a retryable step failure whose banner carries `str(error)`
+# verbatim instead of `platform.unexpected`'s fixed apology.
+# It exists because the run banner told the author "this is not caused by your
+# workflow configuration" about a `KeyError` in code they wrote: a code-family
+# node signalled "the step ran and failed" with a bare `RuntimeError`, which the
+# boundary cannot tell apart from a fault of ours and therefore sanitizes. The
+# message survived on the step row and nowhere else. New exception class and a
+# new code in an append-only table, nothing existing altered, so `^1.x` pins
+# load unchanged — and a node that keeps raising `RuntimeError` keeps exactly
+# the behaviour it has today.
+CONTRACTS_VERSION: Final = "1.40.0"

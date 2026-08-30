@@ -255,12 +255,18 @@ wheels: ## build the publishable wheel(s) into dist/public
 	rm -rf dist/public
 	$(foreach pkg,$(PUBLIC_PACKAGES),uv build --package $(pkg) --out-dir dist/public &&) true
 
-publish-check: ## the gate: right package, installable, right version, not already on PyPI
-	uv run python scripts/check_publish.py --check-index $(if $(INDEX_URL),--index-url $(INDEX_URL),)
+# PUBLISH_URL is the only knob, and it is deliberately the only one: the gate
+# derives the index it *reads* from the URL the upload *writes* to. An earlier
+# version took them separately, so a TestPyPI rehearsal was gated by asking
+# PyPI — the gate passed and TestPyPI rejected the upload as a duplicate.
+PUBLISH_URL ?= https://upload.pypi.org/legacy/
+
+publish-check: ## the gate: right package, installable, right version, not already on the target index
+	uv run python scripts/check_publish.py --check-index --publish-url $(PUBLISH_URL)
 
 # Not run by `make gates`, and not run by CI: uploading is a human act with a
 # credential, and this target is the last thing that happens before it. It
 # refuses to be the thing that surprises anyone — the gate runs first, every
 # time, and `uv publish` reads its token from UV_PUBLISH_TOKEN.
 publish-wheels: wheels publish-check ## build, gate, then upload dist/public (needs UV_PUBLISH_TOKEN)
-	uv publish $(if $(PUBLISH_URL),--publish-url $(PUBLISH_URL),) dist/public/*
+	uv publish --publish-url $(PUBLISH_URL) dist/public/*

@@ -24,13 +24,20 @@ Four conditions, checked at the door:
    workspace sibling, and no `[tool.uv.sources]` redirecting one.
 3. **The version is the contract version.** `tamtree-sdk` publishes under
    `CONTRACTS_VERSION` and nothing else; see the note in its `pyproject.toml`.
-4. **That version is not already on the index.** The one irreversible mistake
-   is re-publishing a number, so ask before uploading rather than after.
+4. **That version is not already on the index we are about to upload to.**
+   The one irreversible mistake is re-publishing a number, so ask before
+   uploading rather than after — and ask *the index being uploaded to*. This
+   check takes the upload URL and derives the read API from it, rather than
+   accepting the two separately: the first version of this gate had a
+   `--index-url` beside `uv publish --publish-url`, which meant a TestPyPI
+   rehearsal was gated by asking PyPI. It passed, and TestPyPI rejected the
+   upload as a duplicate. Two inputs that can disagree about the same thing is
+   the shape of mistake this file exists to prevent, so now there is one.
 
 Usage:
     python scripts/check_publish.py                    # conditions 1-3
     python scripts/check_publish.py --check-index      # and ask PyPI (4)
-    python scripts/check_publish.py --check-index --index-url https://test.pypi.org/pypi
+    python scripts/check_publish.py --check-index --publish-url https://test.pypi.org/legacy/
 
 Exit 0 means the wheels may be uploaded. Anything else names what stopped it.
 """
@@ -41,6 +48,7 @@ import argparse
 import re
 import tomllib
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,7 +63,15 @@ PUBLISHABLE = ("tamtree-sdk",)
 
 _PACKAGE_DIRS = {"tamtree-sdk": Path("packages/sdk")}
 
-_PYPI_JSON = "https://pypi.org/pypi"
+# The upload URL a release actually uses, and the read API that answers for the
+# same index. Deriving one from the other is what keeps the gate pointed at the
+# index being written to; a host that is not in this table is not guessed at.
+_DEFAULT_PUBLISH_URL = "https://upload.pypi.org/legacy/"
+_JSON_API_FOR = {
+    "upload.pypi.org": "https://pypi.org/pypi",
+    "pypi.org": "https://pypi.org/pypi",
+    "test.pypi.org": "https://test.pypi.org/pypi",
+}
 
 
 @dataclass(frozen=True)
@@ -151,7 +167,27 @@ def check_version_is_the_contract_version() -> Check:
     )
 
 
-def check_not_already_published(index_url: str) -> Check:
+def json_api_for(publish_url: str) -> str | None:
+    """The read API of the index `uv publish` would write to, or None.
+
+    None means "I do not know what answers for this host", and the caller fails
+    on it rather than falling back to PyPI — a gate that quietly asks a
+    different index than the one being written to is worse than no gate.
+    """
+    return _JSON_API_FOR.get(urllib.parse.urlparse(publish_url).hostname or "")
+
+
+def check_not_already_published(publish_url: str) -> Check:
+    index_url = json_api_for(publish_url)
+    if index_url is None:
+        return Check(
+            "not yet published",
+            False,
+            f"no JSON API is known for {publish_url}, so this gate cannot tell you whether "
+            "the version is already there — and a name+version is never reusable. Add the "
+            "host to _JSON_API_FOR in this file, or check by hand and take responsibility "
+            "for the answer.",
+        )
     version = _contract_version()
     url = f"{index_url.rstrip('/')}/tamtree-sdk/{version}/json"
     try:
@@ -185,9 +221,12 @@ def main(argv: list[str] | None = None) -> int:
         help="also ask the index whether this version already exists (needs network)",
     )
     parser.add_argument(
-        "--index-url",
-        default=_PYPI_JSON,
-        help=f"the JSON API to ask (default: {_PYPI_JSON})",
+        "--publish-url",
+        default=_DEFAULT_PUBLISH_URL,
+        help=(
+            "the URL `uv publish` will upload to; the index this gate reads is derived "
+            f"from it (default: {_DEFAULT_PUBLISH_URL})"
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -197,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
         check_version_is_the_contract_version(),
     ]
     if args.check_index:
-        checks.append(check_not_already_published(args.index_url))
+        checks.append(check_not_already_published(args.publish_url))
 
     for check in checks:
         print(f"{'PASS' if check.ok else 'FAIL'}  {check.name}: {check.detail}")

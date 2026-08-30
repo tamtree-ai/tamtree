@@ -11,11 +11,12 @@ import importlib.util
 import re
 import sys
 from pathlib import Path
+from types import ModuleType
 
 _ROOT = Path(__file__).resolve().parents[3]
 
 
-def _gate_list() -> tuple[str, ...]:
+def _gate() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
         "_check_publish", _ROOT / "scripts" / "check_publish.py"
     )
@@ -26,9 +27,37 @@ def _gate_list() -> tuple[str, ...]:
     sys.modules[spec.name] = module
     try:
         spec.loader.exec_module(module)
-        publishable = module.PUBLISHABLE
     finally:
         del sys.modules[spec.name]
+    return module
+
+
+def test_the_gate_reads_the_index_it_is_about_to_write_to() -> None:
+    """The bug this asserts against actually happened, on the first rehearsal.
+
+    `publish-check` took `--index-url` while `uv publish` took `--publish-url`,
+    so `make publish-wheels PUBLISH_URL=<testpypi>` gated the upload by asking
+    *PyPI* whether the version was free. It was, so the gate opened; TestPyPI
+    then rejected the upload as a duplicate. Two inputs that can disagree about
+    one thing.
+    """
+    gate = _gate()
+    assert gate.json_api_for("https://test.pypi.org/legacy/") == "https://test.pypi.org/pypi"
+    assert gate.json_api_for("https://upload.pypi.org/legacy/") == "https://pypi.org/pypi"
+    # An index nobody taught it about is refused, not guessed at: silently
+    # falling back to PyPI is how the original bug read.
+    assert gate.json_api_for("https://packages.example.com/simple/") is None
+
+
+def test_a_publish_url_it_cannot_read_closes_the_gate() -> None:
+    gate = _gate()
+    result = gate.check_not_already_published("https://packages.example.com/simple/")
+    assert not result.ok
+    assert "no JSON API is known" in result.detail
+
+
+def _gate_list() -> tuple[str, ...]:
+    publishable = _gate().PUBLISHABLE
     assert isinstance(publishable, tuple)
     return publishable
 

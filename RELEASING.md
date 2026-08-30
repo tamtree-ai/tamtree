@@ -70,16 +70,18 @@ the last upload, which it does whenever the contracts change.
 
 ```sh
 make wheels          # builds ONLY tamtree-sdk, into dist/public
-make publish-check   # the gate; add INDEX_URL=… to ask a different index
+make publish-check   # the gate
 UV_PUBLISH_TOKEN=pypi-… make publish-wheels
 ```
 
-Rehearse on TestPyPI first — the mistake this guards against has no undo:
+Rehearse on TestPyPI first — the mistake this guards against has no undo.
+`PUBLISH_URL` is the only knob, and the gate reads whichever index it names:
 
 ```sh
-make publish-check INDEX_URL=https://test.pypi.org/pypi
 UV_PUBLISH_TOKEN=pypi-… make publish-wheels PUBLISH_URL=https://test.pypi.org/legacy/
 ```
+
+TestPyPI needs its own account and its own token; a PyPI token is rejected there.
 
 ### Why the gate exists
 
@@ -91,7 +93,12 @@ into a directory of its own, and `scripts/check_publish.py` reads that directory
 rather than trusting the intent behind it. It also checks that the wheel is
 installable by someone with no checkout (no workspace siblings, no
 `[tool.uv.sources]`), that the version is the contract version, and — with
-`--check-index` — that the version is not already up there.
+`--check-index` — that the version is not already on **the index the upload is
+about to write to**. That last emphasis was paid for: the first cut of this gate
+took the read index and the upload URL as separate arguments, so the TestPyPI
+rehearsal was gated by asking PyPI. The gate opened and TestPyPI rejected the
+upload as a duplicate. It derives one from the other now, and refuses a host it
+has no read API for rather than falling back to PyPI.
 
 `PUBLIC_PACKAGES` in the Makefile and `PUBLISHABLE` in the gate are the same
 decision written twice; `packages/sdk/tests/test_publishable.py` fails if they

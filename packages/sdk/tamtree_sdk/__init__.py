@@ -206,7 +206,11 @@ from tamtree_sdk.vectorstore import (
     rrf_fuse,
 )
 
-__version__ = "0.1.0.dev0"
+# The distribution version *is* the contract version — see the note in
+# `packages/sdk/pyproject.toml`, which reads the same constant. Anything
+# asking `tamtree_sdk.__version__` at runtime and anything reading the wheel
+# metadata get the same answer, because there is only one answer to give.
+__version__ = CONTRACTS_VERSION
 
 __all__ = [
     "CHUNK_STRATEGIES",

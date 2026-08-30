@@ -51,3 +51,48 @@ Helm chart to GHCR and creates a GitHub Release from `CHANGELOG.md`.
   smokes on every push; `release.yml` is only the publish-and-tag path.
 - `workflow_dispatch` is a **dry run**: it builds and packages but pushes
   nothing and creates no release — safe to run any time to validate the build.
+
+## Publishing the `tamtree-sdk` wheel
+
+Separate from the product release above, and on its own cadence. The App Runtime
+agent (D16) lives in another repo and **installs** this kernel rather than
+reimplementing it — that is what makes "a Code step produces byte-identical
+output through either driver" a property of the code instead of a promise. The
+wheel is how the two-repo split stays a versioned dependency rather than a fork.
+
+**The version is `CONTRACTS_VERSION`**, read out of
+`packages/sdk/tamtree_sdk/_version.py` by `[tool.hatch.version]`. There is no
+second version line to bump: `tamtree-sdk>=1.40,<2` means "speaks contracts
+1.x", which is the only thing a consumer wants from this pin, and it is the same
+number plugins already pin as `[contracts] sdk = "^1.x"`. Publishing therefore
+does not need a version bump — it needs `CONTRACTS_VERSION` to have moved since
+the last upload, which it does whenever the contracts change.
+
+```sh
+make wheels          # builds ONLY tamtree-sdk, into dist/public
+make publish-check   # the gate; add INDEX_URL=… to ask a different index
+UV_PUBLISH_TOKEN=pypi-… make publish-wheels
+```
+
+Rehearse on TestPyPI first — the mistake this guards against has no undo:
+
+```sh
+make publish-check INDEX_URL=https://test.pypi.org/pypi
+UV_PUBLISH_TOKEN=pypi-… make publish-wheels PUBLISH_URL=https://test.pypi.org/legacy/
+```
+
+### Why the gate exists
+
+This is a uv workspace with eleven `tamtree-*` packages, and
+`uv build --all-packages` writes all of them into one `dist/`. A single
+`uv publish dist/*` would claim eleven names on PyPI at once, and **a name+version
+on PyPI can never be reused — not even after a delete.** So `make wheels` builds
+into a directory of its own, and `scripts/check_publish.py` reads that directory
+rather than trusting the intent behind it. It also checks that the wheel is
+installable by someone with no checkout (no workspace siblings, no
+`[tool.uv.sources]`), that the version is the contract version, and — with
+`--check-index` — that the version is not already up there.
+
+`PUBLIC_PACKAGES` in the Makefile and `PUBLISHABLE` in the gate are the same
+decision written twice; `packages/sdk/tests/test_publishable.py` fails if they
+drift apart.

@@ -94,13 +94,16 @@ tamtree app run ./my-app --entrypoint greet --item '{"name": "ada"}'
 #   {
 #     "json": {
 #       "greeting": "hello ada"
-#     }
+#     },
+#     "binary": null
 #   }
 # ]
 ```
 
-What you get back is the **step's output**, envelopes and all — not the bare
-list your function returned — because that is what the next node will receive.
+What you get back is the **step's output document**, envelopes and all — not the
+bare list your function returned — because that is what the next node will
+receive. It goes through the same model the hosted step stores, so a published
+App's step output and this are byte for byte the same thing.
 `print()` goes to stderr and the items go to stdout, so `| jq` works and your
 own output never lands inside the JSON.
 

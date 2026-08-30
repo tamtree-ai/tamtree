@@ -1518,6 +1518,7 @@ def _app_run(args: "argparse.Namespace") -> int:
     import tempfile
     from pathlib import Path
 
+    from tamtree_sdk import Item
     from tamtree_sdk.app_calling import SOURCE_DIR, app_paths, render_call
     from tamtree_sdk.code_execution import run_code
     from tamtree_sdk.tools import ToolLimits
@@ -1604,11 +1605,17 @@ def _app_run(args: "argparse.Namespace") -> int:
         if not isinstance(raw, dict):
             print("this App returned something that is not a list of objects", file=sys.stderr)
             return 1
-        # `code.py`'s rule, applied here so what is printed is the step's
-        # output rather than the function's return value: bare dicts are
-        # wrapped, an envelope the author built themselves is left alone.
-        outputs.append(raw if "json" in raw else {"json": raw})
-    print(json.dumps(outputs, indent=2, default=str))
+        # `code.py`'s line, verbatim and through the same model, so what is
+        # printed is the document the hosted step stores rather than something
+        # that merely agrees with it: bare dicts are wrapped, an envelope the
+        # author built themselves is left alone, and `Item` supplies the rest of
+        # the shape (`binary: null`) that a saved fixture round-trips through.
+        outputs.append(Item.model_validate(raw if "json" in raw else {"json": raw}))
+    # `by_alias` because the model's field is `json_` and the wire name is
+    # `json` — the alias is what a stored step document holds and what an author
+    # would feed back in as a fixture.
+    printable = [item.model_dump(mode="json", by_alias=True) for item in outputs]
+    print(json.dumps(printable, indent=2, default=str))
     return 0
 
 

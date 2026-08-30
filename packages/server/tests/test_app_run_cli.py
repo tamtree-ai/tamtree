@@ -53,7 +53,14 @@ def _run(root: Path, *flags: str) -> Any:
 
 
 def _items(captured: str) -> Any:
+    """The step document the command printed — envelopes, `binary` and all."""
     return json.loads(captured)
+
+
+def _payloads(captured: str) -> Any:
+    """Just the `json` half of each item, for the tests that are about the
+    App's return value rather than the envelope around it."""
+    return [item["json"] for item in _items(captured)]
 
 
 # -- the calling convention -----------------------------------------------------
@@ -73,22 +80,31 @@ def test_items_arrive_as_envelopes_and_bare_dicts_come_back_wrapped(
     rc = _app_run(_run(root, "--item", '{"name": "ada"}'))
 
     assert rc == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"greeting": "hello ada"}}]
+    assert _payloads(capsys.readouterr().out) == [{"greeting": "hello ada"}]
 
 
-def test_an_envelope_the_author_built_themselves_is_left_alone(
+def test_the_printed_document_is_the_one_the_step_stores(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`code.py`'s rule, not a second one: a returned dict that already carries
-    `json` is the item, not the payload."""
+    """`code.py`'s line, through the same `Item` model — which is what makes the
+    printed document the stored one rather than something that merely agrees
+    with it. A dict that already carries `json` is the item and not the payload;
+    an unknown key on it is dropped, exactly as the hosted step drops it; and
+    `binary: null` is part of the shape.
+
+    Verified against a real run on 2026-08-30: this output is byte-identical to
+    what the same App's step wrote on the cluster."""
     root = _app(
         tmp_path / "app",
-        "def greet(items):\n    return [{'json': {'n': 1}, 'pairedItem': 0}]\n",
+        "def greet(items):\n    return [{'json': {'n': 1}, 'unknown': 0}, {'n': 2}]\n",
         manifest="entrypoints: [greet]\n",
     )
 
     assert _app_run(_run(root)) == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"n": 1}, "pairedItem": 0}]
+    assert _items(capsys.readouterr().out) == [
+        {"json": {"n": 1}, "binary": None},
+        {"json": {"n": 2}, "binary": None},
+    ]
 
 
 def test_a_function_is_passed_only_what_it_asks_for(
@@ -103,7 +119,7 @@ def test_a_function_is_passed_only_what_it_asks_for(
     )
 
     assert _app_run(_run(root, "--entrypoint", "one")) == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"got": "items"}}]
+    assert _payloads(capsys.readouterr().out) == [{"got": "items"}]
 
     assert (
         _app_run(
@@ -119,7 +135,7 @@ def test_a_function_is_passed_only_what_it_asks_for(
         )
         == 0
     )
-    assert _items(capsys.readouterr().out) == [{"json": {"i": {"a": 1}, "v": {"b": 2}, "n": 1}}]
+    assert _payloads(capsys.readouterr().out) == [{"i": {"a": 1}, "v": {"b": 2}, "n": 1}]
 
 
 def test_print_lands_beside_the_items_and_never_inside_them(
@@ -135,7 +151,7 @@ def test_print_lands_beside_the_items_and_never_inside_them(
 
     assert _app_run(_run(root)) == 0
     out = capsys.readouterr()
-    assert _items(out.out) == [{"json": {"ok": True}}]
+    assert _payloads(out.out) == [{"ok": True}]
     assert "working" in out.err
 
 
@@ -199,7 +215,7 @@ def test_the_run_sees_the_publish_collectors_tree(
     # launcher runs the interpreter with `-I`, which ignores
     # `PYTHONDONTWRITEBYTECODE`, so a hosted run leaves one too. What is
     # asserted is what the *collector* decided.
-    names = _items(capsys.readouterr().out)[0]["json"]["names"]
+    names = _payloads(capsys.readouterr().out)[0]["names"]
     assert ".secret" not in names and ".venv" not in names
     assert {"helper.py", "main.py", "tamtree.yaml"} <= set(names)
 
@@ -217,7 +233,7 @@ def test_a_subdirectory_module_is_importable(
     (root / "pkg" / "helper.py").write_text("VALUE = 7\n")
 
     assert _app_run(_run(root)) == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"v": 7}}]
+    assert _payloads(capsys.readouterr().out) == [{"v": 7}]
 
 
 # -- the other language ---------------------------------------------------------
@@ -240,7 +256,7 @@ def test_javascript_runs_through_the_same_command(
 
     assert _app_run(_run(root, "--item", '{"name": "ada"}')) == 0
     out = capsys.readouterr()
-    assert _items(out.out) == [{"json": {"greeting": "hello ada"}}]
+    assert _payloads(out.out) == [{"greeting": "hello ada"}]
     assert "working" in out.err
 
 
@@ -317,7 +333,7 @@ def test_site_packages_are_readable_by_the_sandbox(
     )
 
     assert _app_run(_run(root, "--site-packages", str(site))) == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"v": 42}}]
+    assert _payloads(capsys.readouterr().out) == [{"v": 42}]
 
 
 # -- refusals that arrive before the code runs ----------------------------------
@@ -346,7 +362,7 @@ def test_one_declared_entrypoint_needs_no_flag(
     )
 
     assert _app_run(_run(root)) == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"ok": 1}}]
+    assert _payloads(capsys.readouterr().out) == [{"ok": 1}]
 
 
 def test_several_declared_entrypoints_ask_which(tmp_path: Path) -> None:
@@ -369,7 +385,7 @@ def test_a_manifestless_app_runs_on_the_flag_alone(
     root = _app(tmp_path / "app", "def greet(items):\n    return [{'ok': 1}]\n")
 
     assert _app_run(_run(root, "--entrypoint", "greet")) == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"ok": 1}}]
+    assert _payloads(capsys.readouterr().out) == [{"ok": 1}]
 
 
 def test_both_entry_modules_is_ambiguous_rather_than_probably_python(tmp_path: Path) -> None:
@@ -406,7 +422,7 @@ def test_items_takes_envelopes_verbatim(tmp_path: Path, capsys: pytest.CaptureFi
     )
 
     assert _app_run(_run(root, "--items", '[{"json": {"n": 1}}, {"json": {"n": 2}}]')) == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"seen": [1, 2]}}]
+    assert _payloads(capsys.readouterr().out) == [{"seen": [1, 2]}]
 
 
 def test_items_may_come_from_a_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -419,7 +435,7 @@ def test_items_may_come_from_a_file(tmp_path: Path, capsys: pytest.CaptureFixtur
     )
 
     assert _app_run(_run(root, "--items", f"@{fixture}")) == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"n": 9}}]
+    assert _payloads(capsys.readouterr().out) == [{"n": 9}]
 
 
 def test_items_that_are_not_a_list_of_envelopes_are_refused(tmp_path: Path) -> None:
@@ -446,7 +462,7 @@ def test_the_default_is_one_empty_item_not_none(
     )
 
     assert _app_run(_run(root)) == 0
-    assert _items(capsys.readouterr().out) == [{"json": {"n": 1}}]
+    assert _payloads(capsys.readouterr().out) == [{"n": 1}]
 
 
 # -- the parser -----------------------------------------------------------------

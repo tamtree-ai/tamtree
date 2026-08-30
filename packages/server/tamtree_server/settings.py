@@ -333,6 +333,13 @@ class Settings(BaseSettings):
     # it still probes and records observed state, which is the self-host and
     # dev shape where something else (Compose, a human, an operator) owns the
     # pod's lifecycle. Hosted sets all of these.
+    #
+    # A deployment that installs no chart derives no address either, so in that
+    # shape the pod's address is registered by an operator — `tamtree
+    # app-runtime register --workspace <id> --endpoint <target>` — and the
+    # reconciler probes what it is given. Operator-side, not a tenant route:
+    # where a workspace's code executes is the deployment's answer, the same
+    # way `TAMTREE_APP_RUNTIME_ENDPOINT` is for the single-tenant shape.
     app_runtime_namespace: str = Field(
         default="tamtree-runtimes", validation_alias="TAMTREE_APP_RUNTIME_NAMESPACE"
     )

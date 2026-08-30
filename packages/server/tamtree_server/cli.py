@@ -580,6 +580,148 @@ def _rotate_keys(keys_command: str, workspace_id: str | None) -> int:
     return 0
 
 
+def _normalise_runtime_endpoint(raw: str) -> str:
+    """An operator's `--endpoint` as a gRPC target, or `SystemExit`.
+
+    A gRPC target is not a URL, and the mistake this catches is the one every
+    operator makes first: pasting `https://host:8443` because everything else
+    they configure takes a URL. Left alone it dials a name literally spelled
+    `https` and fails minutes later inside a resolver, so it is refused here
+    with the shape it wanted.
+
+    `dns:///` is added when no scheme is given, for the reason
+    `runtime_endpoint()` uses it: gRPC re-resolves a `dns:` target on reconnect,
+    and a pod that is rolled keeps its Service name but not its address.
+    """
+    target = raw.strip()
+    if not target:
+        raise SystemExit("--endpoint is empty")
+    if target.startswith(("http://", "https://")):
+        raise SystemExit(
+            f"--endpoint {raw!r} is a URL; a gRPC target has no scheme "
+            f"(try {target.split('://', 1)[1]!r})"
+        )
+    if "://" in target:
+        # A scheme means the operator has already chosen a resolver — `dns:`,
+        # `ipv4:`, `unix:` — and knows the address shape it wants. Nothing here
+        # improves on that, so it is passed through.
+        return target
+    if ":" not in target.rsplit("]", 1)[-1]:
+        raise SystemExit(f"--endpoint {raw!r} names no port; the agent listens on one")
+    return f"dns:///{target}"
+
+
+def _app_runtime_register(args: "argparse.Namespace") -> int:
+    """`tamtree app-runtime register` — point a workspace's runtime row at a pod
+    this control plane did not install (D16, external-runtime).
+
+    The gap it fills: with `TAMTREE_APP_RUNTIME_CHART` unset the reconciler
+    provisions nothing and derives no address, so it parks the row at
+    `provisioning` saying *"this deployment does not provision App Runtimes and
+    none is registered"* — and until now nothing could register one. That is the
+    documented self-host shape (`docs/reference/env-vars.md`), where Compose, an
+    operator or another controller owns the pod's lifecycle.
+
+    **Operator-side on purpose, not a tenant route.** Where a workspace's code
+    executes is the deployment's answer, not the tenant's: a workspace able to
+    write this field could point its own Code steps at a pod it controls, or at
+    another tenant's. `TAMTREE_APP_RUNTIME_ENDPOINT` is the same fact for the
+    single-tenant shape and is likewise an operator's setting.
+
+    The status is reset to `requested` rather than left alone, because a new
+    address is an unprobed one: admission reads `status`, and dispatching to an
+    endpoint nobody has asked `Health` yet is exactly the trust this subproject
+    exists to withhold. The next reconcile probes it and marks it `ready` or
+    says why not — the ordinary path a requested runtime already takes.
+    """
+    import asyncio
+    import sys
+
+    from sqlalchemy import text
+    from tamtree_sdk.hooks import WorkspaceContext
+
+    from tamtree_server.app_runtime import STATUS_DEPROVISIONING, STATUS_REQUESTED, load_runtime
+    from tamtree_server.audit import record_audit
+    from tamtree_server.db import create_engine
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+    if settings.app_runtime_chart.strip():
+        # Refused rather than allowed to win, because it *would* win:
+        # `_converge` reads `runtime.endpoint or self._endpoint_for(...)`, so a
+        # registered address silently shadows the Service of the pod this
+        # deployment goes on installing and rolling. Two runtimes, one row, and
+        # the chart's is the one nobody is watching.
+        raise SystemExit(
+            "TAMTREE_APP_RUNTIME_CHART is set: this deployment provisions App Runtimes and "
+            "derives their addresses. A registered endpoint would shadow the pod it installs."
+        )
+    endpoint = _normalise_runtime_endpoint(args.endpoint)
+    workspace_id = args.workspace.strip()
+
+    async def _run() -> int:
+        engine = create_engine(settings.database_url)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text("SELECT set_config('app.workspace_id', :ws, true)"),
+                    {"ws": workspace_id},
+                )
+                existing = await load_runtime(conn, workspace_id)
+                if existing is None:
+                    # Not created here: the runtime row is a tenant's ask and
+                    # the entitlement gate is on that route. An operator who
+                    # wants one for a workspace that never asked is describing
+                    # a plan change, not an address.
+                    print(
+                        f"workspace {workspace_id} has no App Runtime row; "
+                        "ask for one first (POST /api/app-runtime)",
+                        file=sys.stderr,
+                    )
+                    return 1
+                if existing.status == STATUS_DEPROVISIONING:
+                    print(
+                        f"workspace {workspace_id} is giving its App Runtime back; "
+                        "registering an address would resurrect it",
+                        file=sys.stderr,
+                    )
+                    return 1
+                await conn.execute(
+                    text(
+                        "UPDATE workspace_runtimes SET endpoint = :endpoint,"
+                        " status = :status, status_reason = NULL,"
+                        # The provisioning patience runs off `status_since`, and
+                        # a row that sat unaddressed for an hour must not be
+                        # declared failed the moment it finally has one.
+                        " status_since = now(), updated_at = now()"
+                        " WHERE workspace_id = :ws"
+                    ),
+                    {"ws": workspace_id, "endpoint": endpoint, "status": STATUS_REQUESTED},
+                )
+                await record_audit(
+                    conn,
+                    WorkspaceContext(
+                        workspace_id=workspace_id,
+                        principal="system:cli",
+                        role=None,
+                        scopes=[],
+                    ),
+                    action="app_runtime.endpoint_registered",
+                    target_type="app_runtime",
+                    target_id=workspace_id,
+                    metadata={"from": existing.endpoint, "to": endpoint},
+                )
+        finally:
+            await engine.dispose()
+        print(
+            f"workspace {workspace_id} now points at {endpoint};"
+            " the next reconcile probes it and records what it finds"
+        )
+        return 0
+
+    return asyncio.run(_run())
+
+
 def _parse_since(value: str) -> "datetime":
     """`--since` as an operator types it: `2h`, `7d`, `90m`, a bare number of
     days, or an ISO timestamp. Relative wins the coin toss on ambiguity because
@@ -2760,6 +2902,22 @@ def build_parser() -> argparse.ArgumentParser:
     rotate_dek = keys_sub.add_parser("rotate-dek", help="rotate one workspace's DEK")
     rotate_dek.add_argument("--workspace", required=True, help="workspace id to rotate")
 
+    app_runtime = subparsers.add_parser(
+        "app-runtime",
+        help="operator control of a workspace's App Runtime (D16)",
+    )
+    app_runtime_sub = app_runtime.add_subparsers(dest="app_runtime_command", required=True)
+    ar_register = app_runtime_sub.add_parser(
+        "register",
+        help="point a workspace's runtime at a pod this control plane did not install",
+    )
+    ar_register.add_argument("--workspace", required=True, help="workspace id")
+    ar_register.add_argument(
+        "--endpoint",
+        required=True,
+        help="the agent's gRPC target, e.g. runtime.internal:8443 (no scheme)",
+    )
+
     errors = subparsers.add_parser(
         "errors", help="operator lookup for captured run failures (D-E7, §6.14)"
     )
@@ -3068,6 +3226,8 @@ def main(argv: list[str] | None = None) -> int:
         return _seed(args.ollama)
     elif args.command == "keys":
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
+    elif args.command == "app-runtime":
+        return _app_runtime_register(args)
     elif args.command == "errors":
         return _errors(args)
     elif args.command == "template":

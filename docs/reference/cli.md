@@ -5,13 +5,14 @@
 
 Every command and flag, generated from the `tamtree` argument parser. For the same surface arranged by the job you are doing — with the gotchas — read [CLI reference](../extend/cli.md) instead; this page is the exhaustive list.
 
-**26 top-level commands.**
+**27 top-level commands.**
 
 | Command | What it does |
 |---|---|
 | [`all`](#all) | supervisor: run api + webhook + runs/system workers as child processes (§18.2) |
 | [`api`](#api) | run the REST + SSE API |
 | [`app`](#app) | deployable Apps: publish code the App node runs (D-RT9) |
+| [`app-runtime`](#app-runtime) | operator control of a workspace's App Runtime (D16) |
 | [`chat`](#chat) | terminal chat harness for a crew flow in a context (DP-C/C5) |
 | [`compile`](#compile) | compile a code project's flows to dist/ (DP-B) |
 | [`context`](#context) | manage CLI contexts (DP-C/C1) |
@@ -84,6 +85,15 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 |---|---|---|---|
 | `app` | yes | — | app id |
 | `--context` | no | — | CLI context to use (default: current) |
+
+### `app-runtime`
+
+#### `app-runtime register`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--workspace` | yes | — | workspace id |
+| `--endpoint` | yes | — | the agent's gRPC target, e.g. runtime.internal:8443 (no scheme) |
 
 ### `chat`
 

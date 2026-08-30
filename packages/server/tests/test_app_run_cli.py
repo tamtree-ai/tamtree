@@ -181,9 +181,13 @@ def test_the_run_sees_the_publish_collectors_tree(
     (root / "helper.py").write_text("Y = 2\n")
 
     assert _app_run(_run(root)) == 0
-    assert _items(capsys.readouterr().out) == [
-        {"json": {"names": ["helper.py", "main.py", "tamtree.yaml"]}}
-    ]
+    # `__pycache__` is CPython's, written beside `main.py` on import — the
+    # launcher runs the interpreter with `-I`, which ignores
+    # `PYTHONDONTWRITEBYTECODE`, so a hosted run leaves one too. What is
+    # asserted is what the *collector* decided.
+    names = _items(capsys.readouterr().out)[0]["json"]["names"]
+    assert ".secret" not in names and ".venv" not in names
+    assert {"helper.py", "main.py", "tamtree.yaml"} <= set(names)
 
 
 def test_a_subdirectory_module_is_importable(

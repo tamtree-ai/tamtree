@@ -36,6 +36,7 @@ function step(node_id: string, overrides: Partial<StepOut> = {}): StepOut {
     items_out: null,
     ports: null,
     variables: null,
+    logs: null,
     ...overrides,
   };
 }
@@ -522,6 +523,26 @@ describe('siblingsOf — §4.7’s walk', () => {
     // A focus held across a refetch that dropped the row. Better no walk than
     // a walk through somebody else’s neighbours.
     expect(siblingsOf(root, { ...at('fetch'), id: 'gone' })).toBeNull();
+  });
+});
+
+describe('D16 (F) — the captured output on a row', () => {
+  it('carries the lines onto the row, and absence as absence', () => {
+    const root = buildRunTree(
+      [
+        step('fetch', { step_index: 0, logs: ['fetched 3 rows'] }),
+        step('enrich', { step_index: 1, logs: [] }),
+        step('batch', { step_index: 2, logs: null }),
+      ],
+      FLOW,
+    );
+    const [fetch, enrich, batch] = root.children as RunNode[];
+    expect(fetch.logs).toEqual(['fetched 3 rows']);
+    // `[]` survives as `[]`: a Code step that ran and printed nothing is a
+    // fact the pane states, not an absence it apologises for.
+    expect(enrich.logs).toEqual([]);
+    // …and `null` survives as absent, which is the Set node's answer.
+    expect(batch.logs).toBeUndefined();
   });
 });
 

@@ -467,6 +467,44 @@ export function inputSourceLabel(
 export const VARIABLE_TRUNCATED = '\u2026truncated';
 
 /**
+ * D16 (F): the marker the engine prepends when it kept only the tail of a
+ * step's output (`LOGS_TRUNCATED_MARKER`, engine `models.py`). It is a whole
+ * line rather than a value sentinel, so — unlike `VARIABLE_TRUNCATED` — code
+ * that happened to print this exact string cannot be mistaken for it: the
+ * marker is only ever the *first* line, and the engine only puts it there when
+ * it dropped something.
+ */
+export const LOGS_TRUNCATED = '\u2026earlier output truncated';
+
+/**
+ * What the **Logs** view is looking at, as one of four facts rather than an
+ * array it has to re-interrogate at each branch.
+ *
+ * `absent` is the one worth being careful with: a Set node, a step still
+ * running, and a run recorded before D16 all reach it, and none of them means
+ * "this step printed nothing". `empty` is that, and it is a different sentence.
+ */
+export interface StepOutputLog {
+  state: 'absent' | 'empty' | 'lines';
+  /** The captured lines, with the truncation marker removed. */
+  lines: string[];
+  /** Whether the engine dropped output before what is here. */
+  truncated: boolean;
+}
+
+export function stepOutputLog(node: RunNode): StepOutputLog {
+  const logs = node.logs;
+  if (logs === undefined) return { state: 'absent', lines: [], truncated: false };
+  const truncated = logs[0] === LOGS_TRUNCATED;
+  const lines = truncated ? logs.slice(1) : logs;
+  /* `lines`, not `empty`, when truncation left nothing behind: the step
+     printed — enough to be trimmed — and saying "printed nothing" there would
+     be the one reading the marker exists to prevent. */
+  if (lines.length === 0 && !truncated) return { state: 'empty', lines: [], truncated: false };
+  return { state: 'lines', lines, truncated };
+}
+
+/**
  * One row of the **Values** view: a variable, what it held, and whether this
  * step is the one that changed it.
  */

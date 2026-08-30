@@ -184,6 +184,46 @@ describe('RunDetail', () => {
     expect(screen.getByText(/--:--:--\s+never ran/)).toBeInTheDocument();
   });
 
+  it('shows what the step printed, above the transcript', () => {
+    // D16 (F). This tab was a derived timeline for as long as the engine sent
+    // no stdout; it sends it now, and the thing a reader opens Logs for goes
+    // first.
+    mount({ node: node({ logs: ['fetched 3 rows', 'done'] }), view: 'logs' });
+    const printed = screen.getByLabelText('what format printed');
+    expect(printed).toHaveTextContent('fetched 3 rows');
+    expect(printed).toHaveTextContent('done');
+    expect(screen.getByText('What happened, and when')).toBeInTheDocument();
+  });
+
+  it('says a step ran and printed nothing, which is not the same as recording nothing', () => {
+    mount({ node: node({ logs: [] }), view: 'logs' });
+    expect(screen.getByText('This step ran and printed nothing.')).toBeInTheDocument();
+  });
+
+  it('explains an absent record rather than calling it empty', () => {
+    // A Set node has no stdout to have had. Telling its reader "printed
+    // nothing" would answer a question they did not ask and imply something
+    // false about the Code node two rows down.
+    mount({ node: node(), view: 'logs' });
+    expect(screen.getByText(/didn’t record any output/)).toBeInTheDocument();
+  });
+
+  it('says so when only the tail was kept', () => {
+    mount({
+      node: node({ logs: ['\u2026earlier output truncated', '498', '499'] }),
+      view: 'logs',
+    });
+    expect(screen.getByText(/Only the end is kept/)).toBeInTheDocument();
+    // And the marker is not inside the log it labels. `textContent`, not
+    // `toHaveTextContent`, which collapses the newlines a log is made of.
+    expect(screen.getByLabelText('what format printed').textContent).toBe('498\n499');
+  });
+
+  it('shows a failed step what it printed before it broke', () => {
+    mount({ node: node({ status: 'failed', logs: ['got here'] }), view: 'logs' });
+    expect(screen.getByLabelText('what format printed')).toHaveTextContent('got here');
+  });
+
   it('tells a nested row where it ran, and offers the way there', () => {
     const onOpenSubflow = vi.fn();
     mount({

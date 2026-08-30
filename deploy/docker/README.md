@@ -51,10 +51,15 @@ docker compose --profile qdrant up -d      # + Qdrant at :6333 (external vector 
   `.env`; otherwise knowledge bases use the built-in pgvector store.
 - **`app-runtime`** — bundles the App Runtime agent (D16), so a Code step runs
   in a container of its own instead of a subprocess inside the worker. Set
-  `TAMTREE_APP_RUNTIME_ENDPOINT=app-runtime:50051` in `.env`. ⚠️ **Not usable
-  end-to-end yet:** the image carries no gRPC client until
-  `tamtree-runtime-proto` publishes, so a Code step refuses with a message
-  naming the missing extra — it never falls back to the worker's sandbox.
+  `TAMTREE_APP_RUNTIME_ENDPOINT=app-runtime:50051` in `.env`. The app image
+  carries the gRPC client (`tamtree-sdk[runtime-client]`, requested by the root
+  project) since 2026-08-31. Should it ever be missing, a Code step refuses with
+  a message naming the extra — it never falls back to the worker's sandbox,
+  which is the one outcome SEC-D3 forbids. ⛔ **While the publish chain is being
+  rehearsed**, `tamtree-runtime-proto` is on TestPyPI rather than PyPI, and the
+  root `pyproject.toml` pins that one package to it through an explicit index.
+  Building this image needs no extra flags — uv reads the pin from the lock —
+  but the dependency is not on PyPI yet.
 
 For **AWS Bedrock**, add the worker's `AWS_*` credentials to the `x-app-env`
 anchor in `docker-compose.yml` and create a `Bedrock (AWS)` model profile — see

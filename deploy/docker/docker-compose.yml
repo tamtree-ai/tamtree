@@ -349,15 +349,18 @@ services:
   # The image is built from the `tamtree-runtime` repo (`make image`) until it is
   # published — see that repo's README. Nothing here reaches a public registry.
   #
-  # ⚠️ **Not end-to-end yet, and it says so out loud.** The app image carries no
-  # gRPC client, because `tamtree-runtime-proto` is not published (D-RT7). With
-  # this profile up and the endpoint set, a Code step fails with a refusal naming
-  # the missing extra — never a silent fall back to the worker's own sandbox,
-  # which is the one outcome SEC-D3 forbids. Proven on this stack 2026-08-24 by
-  # side-loading the locally built wheel: the step then ran in the agent
-  # container (uid 10001, its own tmpfs scratch) rather than in the worker.
-  # When the package publishes, the image installs `tamtree-sdk[runtime-client]`
-  # and this note goes with it.
+  # ⛔ `tamtree-runtime-proto` is on TestPyPI and not yet on PyPI while the
+  # publish chain is rehearsed; the root pyproject pins that one package to an
+  # explicit index, so the build resolves it without opening the rest of the
+  # dependency tree to that index.
+  #
+  # The app image carries the gRPC client: the root project requests
+  # `tamtree-sdk[runtime-client]`, so `uv sync` installs `grpcio` and the
+  # published `tamtree-runtime-proto` stubs into it. Before 2026-08-31 it did
+  # not, and a Code step here failed with a refusal naming the missing extra —
+  # never a silent fall back to the worker's own sandbox, which is the one
+  # outcome SEC-D3 forbids. That refusal is still the behaviour if the extra is
+  # ever absent; it is simply no longer the behaviour by default.
   app-runtime:
     image: ${TAMTREE_APP_RUNTIME_IMAGE:-tamtree-runtime-agent:dev}
     profiles: ["app-runtime"]

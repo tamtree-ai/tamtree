@@ -33,6 +33,7 @@ from tamtree_sdk.sandbox import MAX_PAYLOAD_BYTES
 from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [
+    "APP_WAKE_BUDGET_S",
     "CLIENT_NOT_INSTALLED",
     "CONTRACT_MAJOR",
     "NO_APP_RUNTIME_CONFIGURED",
@@ -49,6 +50,27 @@ __all__ = [
 #: around a version mismatch is a client that will one day dispatch tenant code
 #: to something it does not understand.
 CONTRACT_MAJOR = 1
+
+#: How long an App step's deadline may be spent waiting for that App's own pod
+#: to start serving, on top of the step's own timeout.
+#:
+#: D-RT10 (a) puts a published version in a Deployment of its own, so the first
+#: call after a publish — and, once App idle-GC ships, the first call after a
+#: quiet period — arrives while the pod is still rolling out. Until now that was
+#: a failed run: `retry_on_fail` is off by default, so "this App's runtime is
+#: not running yet" ended the step at the first attempt.
+#:
+#: The wait is granted here and *spent by the agent*, which is the only process
+#: with a route to the App's pod. Granting it means one thing only: the client
+#: deadline for an App step is widened by this much, so the waiting comes out of
+#: slack rather than out of the step's own `timeout_s`. An agent that finds no
+#: slack waits not at all, which is exactly the behaviour before this existed.
+#:
+#: 30 s covers a rollout and an image pull from a warm node. It is deliberately
+#: not the workspace runtime waker's 90 s: that wait happens off the step's
+#: critical path, and this one holds a worker slot while someone watches a
+#: spinner.
+APP_WAKE_BUDGET_S = 30.0
 
 #: The three ways a step can fail because this *deployment* is not set up to run
 #: it, as opposed to the step itself going wrong. They are constants rather than
@@ -151,6 +173,7 @@ class GrpcWorkspaceRuntime:
         contract_major: int = CONTRACT_MAJOR,
         handshake_timeout_s: float = 5.0,
         deadline_grace_s: float = 2.0,
+        wake_budget_s: float = APP_WAKE_BUDGET_S,
     ) -> None:
         self._resolver = resolver
         self._channel_factory = channel_factory
@@ -161,6 +184,11 @@ class GrpcWorkspaceRuntime:
         # and reports the agent's own timeout message rather than racing it into
         # a less informative DEADLINE_EXCEEDED.
         self._deadline_grace_s = deadline_grace_s
+        # Granted on App steps only. A Code step runs in the workspace pod the
+        # resolver just woke and probed, so there is nothing left to wait for;
+        # widening its deadline would only delay the report of a genuinely
+        # unreachable runtime.
+        self._wake_budget_s = wake_budget_s
         # Mirrors `SubprocessToolRuntime`: in-memory, and not the record. The
         # store of record is Postgres `idempotency_keys` through
         # `CompositeToolRuntime`; this only absorbs a replay inside one worker's
@@ -226,6 +254,13 @@ class GrpcWorkspaceRuntime:
         except _PayloadTooLarge as error:
             return fail(str(error))
 
+        # The grant, and the whole of this side of it: the agent reads its own
+        # remaining deadline, subtracts what the execution is owed, and waits
+        # with the difference. Nothing else here knows how long an App pod takes
+        # to start, and nothing here should — the pod that can see it is the one
+        # that decides.
+        wake_budget = self._wake_budget_s if tool.kind == "app" else 0.0
+
         channel = self._open(grpc, endpoint)
         try:
             refusal = await self._verify_contract(rt, channel, endpoint)
@@ -237,7 +272,7 @@ class GrpcWorkspaceRuntime:
                 response_deserializer=rt.ExecuteResponse.FromString,
             )(
                 rt.ExecuteRequest(spec=spec),
-                timeout=limits.timeout_s + self._deadline_grace_s,
+                timeout=limits.timeout_s + self._deadline_grace_s + wake_budget,
             )
         except grpc.aio.AioRpcError as error:
             return fail(self._explain(grpc, error, limits))

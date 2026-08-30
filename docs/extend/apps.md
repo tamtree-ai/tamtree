@@ -222,6 +222,15 @@ every workflow keeps running v6 until someone moves the pin.
 Both versions can run side by side: each pinned version gets its own Deployment,
 its own Service and its own NetworkPolicy.
 
+!!! info "The first run after a repin waits for the pod"
+    Pinning a version is what creates its pod, so the first step to name a
+    freshly pinned version can arrive while that pod is still starting. The
+    step waits up to 30 seconds for it rather than failing, and the wait is on
+    top of the step's own timeout — a 60-second App still gets its 60 seconds.
+    Past that the step fails with *this App's runtime is not running yet*,
+    which is worth retrying: it means the pod had not finished starting, not
+    that anything is wrong with the App.
+
 ## From CI
 
 The same `POST /v1/apps/{id}/versions` route the CLI calls is what

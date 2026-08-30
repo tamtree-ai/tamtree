@@ -41,9 +41,14 @@ class FakeAgent:
         self._contract_version = contract_version
         self._serving = serving
         self.stall_s = 0.0
+        #: What deadline each call arrived with. The agent spends the wake
+        #: budget for an App step, so what the driver grants is only observable
+        #: from this side of the wire.
+        self.deadlines: list[float | None] = []
 
     async def Execute(self, request: Any, context: Any) -> Any:
         self.seen.append(request.spec)
+        self.deadlines.append(context.time_remaining())
         if self.stall_s:
             import asyncio
 
@@ -312,6 +317,46 @@ async def test_a_deadline_is_reported_as_the_step_s_own_timeout(agent: FakeAgent
     )
     assert result.ok is False
     assert result.error is not None and "timeout" in result.error
+
+
+async def test_an_app_step_is_granted_a_wake_budget_and_a_code_step_is_not(
+    agent: FakeAgent,
+) -> None:
+    """D-RT10 (a) puts a published App in a pod of its own, so the first call
+    after a publish arrives while that pod is still rolling out. The wait is
+    spent by the agent — the only process with a route to that pod — and this
+    side's whole part in it is widening the deadline, so the waiting comes out
+    of slack rather than out of the step's own `timeout_s`.
+
+    A Code step gets nothing extra: it runs in the workspace pod the resolver
+    just woke and probed, so there is nothing left to wait for, and a wider
+    deadline would only delay the report of a runtime that is genuinely gone.
+    """
+    runtime = _runtime(agent.address, wake_budget_s=30.0, deadline_grace_s=2.0)
+    for tool, payload in (
+        (_code_tool(), {"code": "pass"}),
+        (
+            ToolSpec(id="tool_app", kind="app", entrypoint="app"),
+            {"app_id": "a", "app_version": "3", "entrypoint": "price_order"},
+        ),
+    ):
+        await runtime.execute(
+            tool,
+            payload,
+            workspace_id="ws_a",
+            idempotency_key=None,
+            limits=ToolLimits(timeout_s=10),
+        )
+
+    code_deadline, app_deadline = agent.deadlines
+    assert code_deadline is not None and app_deadline is not None
+    # 10 + 2, and 10 + 2 + 30. Windows rather than equalities: the deadline is
+    # already ticking by the time the agent reads it, and gRPC's own view of it
+    # can sit a fraction above the nominal value.
+    assert 11.0 < code_deadline < 13.0
+    assert 41.0 < app_deadline < 43.0
+    # The grant itself, independent of either clock.
+    assert 29.0 < app_deadline - code_deadline < 31.0
 
 
 async def test_an_unreachable_runtime_says_so() -> None:

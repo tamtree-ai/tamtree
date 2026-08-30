@@ -411,4 +411,14 @@ from typing import Final
 # may not. Which kinds the floor gates is the control plane's policy, so the
 # kind travels to the resolver rather than the policy travelling to the driver.
 # `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.36.0"
+# 1.37.0 (external-runtime batch 8, D16): additive — `APP_WAKE_BUDGET_S` and
+# `GrpcWorkspaceRuntime(wake_budget_s=…)`. An App step's client deadline is
+# widened by the budget so the *agent* can wait out a pod that is not serving
+# yet; a Code step's is unchanged. D-RT10 (a) gives a pinned App version a
+# Deployment of its own, so the first call after a publish arrives mid-rollout,
+# and `retry_on_fail` is off by default — that was a failed run for a pod that
+# was seconds from ready. The waiting belongs to the agent because it is the
+# only process with a route to that pod; the grant belongs here because the
+# deadline does. Keyword-only with a default, and no Protocol gained a member,
+# so `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.37.0"

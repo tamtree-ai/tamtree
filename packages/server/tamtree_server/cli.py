@@ -1159,7 +1159,9 @@ def _app_collect(root: "Path") -> dict[str, str]:
 _APP_MANIFEST_NAMES = ("tamtree.yaml", "tamtree.yml")
 
 
-def _app_manifest(root: "Path", entrypoints: list[str] | None) -> dict[str, Any]:
+def _app_manifest(
+    root: "Path", entrypoints: list[str] | None, *, require_entrypoints: bool = True
+) -> dict[str, Any]:
     """The App's `tamtree.yaml`, with `--entrypoint` overriding its entrypoints.
 
     The manifest is where **packages** are declared, and they are the reason
@@ -1190,6 +1192,13 @@ def _app_manifest(root: "Path", entrypoints: list[str] | None) -> dict[str, Any]
         break
     if entrypoints:
         manifest["entrypoints"] = list(entrypoints)
+    if not require_entrypoints:
+        # `tamtree app run` selects one of the declared entrypoints rather than
+        # declaring one, so it reads the manifest as written and decides for
+        # itself: an App with no manifest is run by `--entrypoint` alone, and an
+        # App with one refuses a name it does not declare — the pod's own
+        # refusal, arriving before the code runs instead of after.
+        return manifest
     if not manifest.get("entrypoints"):
         raise SystemExit(
             f"no entrypoints — pass --entrypoint NAME, or declare them in a "
@@ -1374,12 +1383,227 @@ def _app_wait(
     return 0
 
 
+def _app_json_arg(raw: str, flag: str) -> "Any":
+    """A JSON argument, inline or `@path` — the shape `--input` already uses."""
+    import json
+    from pathlib import Path
+
+    text = raw
+    if raw.startswith("@"):
+        path = Path(raw[1:]).expanduser()
+        if not path.is_file():
+            raise SystemExit(f"{flag}: no such file {str(path)!r}")
+        text = path.read_text()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as error:
+        source = f"{raw[1:]!r}" if raw.startswith("@") else flag
+        raise SystemExit(f"{flag}: {source} is not valid JSON: {error}") from error
+
+
+def _app_run_items(args: "argparse.Namespace") -> list["Any"]:
+    """The fixture items, as the step would receive them.
+
+    Two flags because there are two things an author means. `--items` is the
+    wire shape — a JSON array of `{"json": …}` envelopes, passed through
+    untouched, which is what a saved fixture from a real run looks like.
+    `--item` is one payload, wrapped, because writing `{"json": {…}}` by hand to
+    try a function twice is the kind of ceremony that stops people trying.
+
+    The default is one empty item rather than none: an App that ignores its
+    items should still run when someone types the shortest possible command,
+    and a step is never handed an empty list by the engine.
+    """
+    if args.items is not None:
+        payload = _app_json_arg(args.items, "--items")
+        if not isinstance(payload, list):
+            raise SystemExit(
+                '--items must be a JSON array of {"json": {...}} envelopes — '
+                "for one bare payload use --item"
+            )
+        return payload
+    if not args.item:
+        return [{"json": {}}]
+    items = []
+    for one in args.item:
+        payload = _app_json_arg(one, "--item")
+        if not isinstance(payload, dict):
+            raise SystemExit(f"--item must be a JSON object, got {type(payload).__name__}")
+        items.append({"json": payload})
+    return items
+
+
+def _app_run_language(files: dict[str, str], manifest: dict[str, "Any"]) -> str:
+    """Which language this tree is, on a laptop where nothing has told us.
+
+    In production the App *record* holds the language — it is fixed at creation
+    and a publish that disagreed with it is refused. A local run has no record,
+    so the manifest has the first word and the tree the second. A tree holding
+    both entry modules is ambiguous rather than "probably Python": it is one
+    line in `tamtree.yaml` to say which, and guessing wrong would run the other
+    file under a sandbox that cannot import it.
+    """
+    declared = str(manifest.get("language") or "")
+    if declared in ("python", "javascript"):
+        return declared
+    if declared:
+        raise SystemExit(f"{declared!r} is not a language an App can be written in")
+    found = [name for name in ("main.py", "main.js") if name in files]
+    if len(found) == 1:
+        return "python" if found[0] == "main.py" else "javascript"
+    if not found:
+        raise SystemExit(
+            "no main.py or main.js at the root of this tree — entrypoints are "
+            "top-level functions in that file"
+        )
+    raise SystemExit(
+        "this tree has both main.py and main.js — say which in tamtree.yaml "
+        "(`language: python`), because the App record that would normally "
+        "answer this does not exist locally"
+    )
+
+
+def _app_run_entrypoint(args: "argparse.Namespace", manifest: dict[str, "Any"]) -> str:
+    """Which function to call — and it has to be one the manifest declares.
+
+    The App pod checks the same thing before it `getattr`s a name off the
+    author's module, and it is checked here for the same reason rather than
+    because a local run is dangerous: a name that runs locally and is refused
+    on publish is the exact surprise this command exists to prevent.
+    """
+    declared = [str(name) for name in manifest.get("entrypoints") or ()]
+    wanted = args.entrypoint or (declared[0] if len(declared) == 1 else "")
+    if not wanted:
+        raise SystemExit(
+            "which entrypoint? this App declares " + ", ".join(declared) + " — pass --entrypoint"
+            if declared
+            else "no entrypoints — pass --entrypoint NAME, or declare them in tamtree.yaml"
+        )
+    if declared and wanted not in declared:
+        raise SystemExit(
+            f"this App does not expose {wanted!r} — declared entrypoints are "
+            + (", ".join(declared) or "none")
+        )
+    return wanted
+
+
+def _app_run(args: "argparse.Namespace") -> int:
+    """`tamtree app run <dir> [--entrypoint NAME]` — this App, on this machine (D-RT9).
+
+    The point of the command is parity, so almost nothing here is its own
+    behaviour: the tree is collected by the collector a publish uses, laid out
+    the way an App image lays it out, called through the shim
+    `tamtree_sdk.app_calling` generates for the App pod, and run by the same
+    `run_code` under the same SEC-D1 confinement. What comes back is wrapped
+    into items by the rule the Code node applies (`code.py`), so what this
+    prints is what the step downstream would receive.
+
+    The three honest differences from a hosted run, none of them silent:
+
+    * **Packages are not installed.** A published App gets the closure the
+      control plane locked, from an image; a laptop has no resolver and no
+      lockfile, so an App that declares packages is refused unless
+      `--site-packages` names a directory that already has them.
+    * **Egress is not the workspace's.** A hosted step leaves through the
+      allowlist its policy renders; here it is this machine's network, or none
+      with `--no-network`.
+    * **The sandbox is this host's.** SEC-D1 downgrades where the platform has
+      no namespaces — a Mac, notably — exactly as the self-hosted subprocess
+      driver does, and for the same reason.
+    """
+    import asyncio
+    import base64
+    import json
+    import sys
+    import tempfile
+    from pathlib import Path
+
+    from tamtree_sdk.app_calling import SOURCE_DIR, app_paths, render_call
+    from tamtree_sdk.code_execution import run_code
+    from tamtree_sdk.tools import ToolLimits
+
+    root = Path(args.directory).expanduser()
+    files = _app_collect(root)
+    manifest = _app_manifest(root, None, require_entrypoints=False)
+    language = _app_run_language(files, manifest)
+    entrypoint = _app_run_entrypoint(args, manifest)
+    module = "main.py" if language == "python" else "main.js"
+    if module not in files:
+        raise SystemExit(
+            f"{root} has no {module} at its root — entrypoints are top-level functions in that file"
+        )
+    packages = manifest.get("packages") or []
+    if packages and not args.site_packages:
+        named = ", ".join(str(p.get("name", p)) for p in packages if isinstance(p, dict) or p)
+        raise SystemExit(
+            f"this App declares packages ({named}) and a local run installs none — "
+            "point --site-packages at a directory that already has them (a virtualenv's "
+            "site-packages will do), or publish the App and let the build lock them"
+        )
+    items = _app_run_items(args)
+    inputs = _app_json_arg(args.inputs, "--inputs") if args.inputs else {}
+    variables = _app_json_arg(args.variables, "--variables") if args.variables else {}
+    for name, value in (("--inputs", inputs), ("--variables", variables)):
+        if not isinstance(value, dict):
+            raise SystemExit(f"{name} must be a JSON object")
+
+    with tempfile.TemporaryDirectory(prefix="tamtree-app-run-") as tmp:
+        # The image's layout, on a laptop: the App's tree under `src/`, which is
+        # where the shim looks. Written from the *collected* files rather than
+        # read in place, so what runs is what a publish would have sent — the
+        # dotfiles, symlinks and skip-directories are already gone.
+        source = Path(tmp) / SOURCE_DIR
+        for relative, encoded in files.items():
+            target = source / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(base64.b64decode(encoded))
+        site_packages = (
+            str(Path(args.site_packages).expanduser().resolve()) if args.site_packages else None
+        )
+        execution = asyncio.run(
+            run_code(
+                code=render_call(root=tmp, language=language, entrypoint=entrypoint),
+                language=language,
+                items=items,
+                inputs=inputs,
+                variables=variables,
+                limits=ToolLimits(
+                    timeout_s=int(args.timeout or manifest.get("timeout_s") or 60),
+                    memory_mb=int(manifest.get("memory_mb") or 512),
+                    network="off" if args.no_network else "full",
+                ),
+                paths=app_paths(root=tmp, language=language, site_packages=site_packages),
+            )
+        )
+
+    # Logs on stderr, items on stdout: `tamtree app run … | jq` is the shape
+    # people will reach for, and a print() in the App must not end up inside
+    # the JSON they piped.
+    for line in execution.logs:
+        print(line, file=sys.stderr)
+    if not execution.ok:
+        print(execution.error or "the step failed", file=sys.stderr)
+        return 1
+    outputs = []
+    for raw in execution.items:
+        if not isinstance(raw, dict):
+            print("this App returned something that is not a list of objects", file=sys.stderr)
+            return 1
+        # `code.py`'s rule, applied here so what is printed is the step's
+        # output rather than the function's return value: bare dicts are
+        # wrapped, an envelope the author built themselves is left alone.
+        outputs.append(raw if "json" in raw else {"json": raw})
+    print(json.dumps(outputs, indent=2, default=str))
+    return 0
+
+
 def _app(args: "argparse.Namespace") -> int:
-    """`tamtree app <ls|create|publish|versions>` dispatch."""
+    """`tamtree app <ls|create|publish|run|versions>` dispatch."""
     return {
         "ls": _app_ls,
         "create": _app_create,
         "publish": _app_publish,
+        "run": _app_run,
         "versions": _app_versions,
     }[args.app_command](args)
 
@@ -3007,6 +3231,49 @@ def build_parser() -> argparse.ArgumentParser:
         "--timeout", type=float, default=300.0, help="seconds to wait with --wait (default 300)"
     )
     app_publish.add_argument("--context", help="CLI context to use (default: current)")
+
+    app_run = app_sub.add_parser(
+        "run", help="run this App on this machine, the way the App pod would"
+    )
+    app_run.add_argument("directory", help="the App's source tree (main.py at its root)")
+    app_run.add_argument(
+        "--entrypoint",
+        help=(
+            "the function to call. Optional when tamtree.yaml declares exactly one; "
+            "a name it does not declare is refused here as it would be on the pod"
+        ),
+    )
+    app_run.add_argument(
+        "--items",
+        help=(
+            'the step\'s items as a JSON array of {"json": ...} envelopes, '
+            "inline or @file (default: one empty item)"
+        ),
+    )
+    app_run.add_argument(
+        "--item",
+        action="append",
+        help="one item's payload as a JSON object, wrapped in an envelope for you; repeatable",
+    )
+    app_run.add_argument("--inputs", help="the step's inputs as a JSON object, inline or @file")
+    app_run.add_argument(
+        "--variables", help="the run's variables as a JSON object, inline or @file"
+    )
+    app_run.add_argument(
+        "--site-packages",
+        help=(
+            "a directory holding this App's dependencies. A local run installs none — "
+            "point this at a virtualenv's site-packages, or publish and let the build lock them"
+        ),
+    )
+    app_run.add_argument(
+        "--no-network",
+        action="store_true",
+        help="run with egress off. A local run is not bounded by the workspace's allowlist",
+    )
+    app_run.add_argument(
+        "--timeout", type=float, help="seconds before the step is killed (default: the manifest's)"
+    )
 
     app_versions = app_sub.add_parser("versions", help="list an App's published versions")
     app_versions.add_argument("app", help="app id")

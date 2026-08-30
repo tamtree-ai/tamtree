@@ -79,6 +79,20 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | `--timeout` | no | `300.0` | seconds to wait with --wait (default 300) |
 | `--context` | no | — | CLI context to use (default: current) |
 
+#### `app run`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `directory` | yes | — | the App's source tree (main.py at its root) |
+| `--entrypoint` | no | — | the function to call. Optional when tamtree.yaml declares exactly one; a name it does not declare is refused here as it would be on the pod |
+| `--items` | no | — | the step's items as a JSON array of {"json": ...} envelopes, inline or @file (default: one empty item) |
+| `--item` | no | — | one item's payload as a JSON object, wrapped in an envelope for you; repeatable |
+| `--inputs` | no | — | the step's inputs as a JSON object, inline or @file |
+| `--variables` | no | — | the run's variables as a JSON object, inline or @file |
+| `--site-packages` | no | — | a directory holding this App's dependencies. A local run installs none — point this at a virtualenv's site-packages, or publish and let the build lock them |
+| `--no-network` | no | — | run with egress off. A local run is not bounded by the workspace's allowlist |
+| `--timeout` | no | — | seconds before the step is killed (default: the manifest's) |
+
 #### `app versions`
 
 | Argument | Required | Default | Help |

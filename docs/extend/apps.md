@@ -79,6 +79,57 @@ def greet(items):
     And logs are diagnostics: what the step passes downstream is what you
     `return`, never what you print.
 
+## Running it locally
+
+You do not have to publish to find out whether your function works. Put that
+`main.py` in a directory and `tamtree app run` executes it on your machine
+through the **same shim, the same sandbox and the same argument rules** the App
+pod uses — the convention above is one piece of code, and this command and the
+pod both call it.
+
+```sh
+tamtree app run ./my-app --entrypoint greet --item '{"name": "ada"}'
+# saw 1 items
+# [
+#   {
+#     "json": {
+#       "greeting": "hello ada"
+#     }
+#   }
+# ]
+```
+
+What you get back is the **step's output**, envelopes and all — not the bare
+list your function returned — because that is what the next node will receive.
+`print()` goes to stderr and the items go to stdout, so `| jq` works and your
+own output never lands inside the JSON.
+
+Fixtures come in two shapes. `--item '{...}'` is one payload, wrapped in an
+envelope for you, and it is repeatable. `--items` is the wire shape — a JSON
+array of `{"json": …}` envelopes, inline or `@fixtures.json` — which is what a
+saved item from a real run looks like. `--inputs` and `--variables` take a JSON
+object the same way. With no fixtures at all your function is called with one
+empty item, because a step is never handed an empty list.
+
+A failing App exits 1, prints what it managed to print, and then the error —
+the same two halves the run view shows you for a hosted failure.
+
+!!! warning "Three ways a local run is not the hosted one"
+    **Packages are not installed.** A published App gets the closure the
+    platform locked, baked into its image; your laptop has no lockfile. An App
+    whose `tamtree.yaml` declares packages is therefore *refused* rather than
+    run to a confusing `ModuleNotFoundError` — point `--site-packages` at a
+    directory that already has them (your virtualenv's `site-packages` will do)
+    or publish and let the build resolve them.
+
+    **Egress is your machine's**, not the workspace's allowlist. `--no-network`
+    runs with egress off, which is the strictest a local run can be.
+
+    **The sandbox is your host's.** SEC-D1 confinement downgrades where the
+    platform has no namespaces — macOS, notably — exactly as a self-hosted
+    worker does. Local parity is about the calling convention and the code, not
+    about isolation.
+
 ## Walkthrough
 
 ### 1. Write the App
@@ -251,6 +302,7 @@ App it publishes.
 | `tamtree app ls` | this workspace's Apps and their latest version |
 | `tamtree app create <slug>` | register a deployable unit (needs `admin`) |
 | `tamtree app publish <id> <dir> --entrypoint NAME` | publish a directory as a version |
+| `tamtree app run <dir> --entrypoint NAME` | run it here, the way the pod would |
 | `tamtree app versions <id>` | published versions, newest first |
 
 `--wait` polls a publish to `ready` or `failed`; a timeout exits 0 with a note,

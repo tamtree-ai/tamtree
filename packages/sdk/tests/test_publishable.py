@@ -9,6 +9,7 @@ each other here, where the suite runs, rather than trusted to stay in step.
 
 import importlib.util
 import re
+import sys
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[3]
@@ -20,8 +21,14 @@ def _gate_list() -> tuple[str, ...]:
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    publishable = module.PUBLISHABLE
+    # `dataclasses` resolves a class's module through `sys.modules`, so a module
+    # exec'd out of a path without being registered there cannot define one.
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+        publishable = module.PUBLISHABLE
+    finally:
+        del sys.modules[spec.name]
     assert isinstance(publishable, tuple)
     return publishable
 

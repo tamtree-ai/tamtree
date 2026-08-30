@@ -904,6 +904,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/apps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/code-first-crews/" class="md-nav__link">
         
   
@@ -998,10 +1026,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_14" >
         
           
-          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_14" id="__nav_3_14_label" tabindex="0">
             
   
   
@@ -1019,8 +1047,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_13">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_14">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2785,6 +2813,168 @@
 <td>WM4 (D-WM2): self-hosted OSS lets any member create workspaces; a SaaS deployment flips this off (and meters/gates via EntitlementGate, §17.7).</td>
 </tr>
 <tr>
+<td><code>TAMTREE_APP_BUILD_BASE_IMAGE</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>The agent image App images are built <em>on</em>, as <code>repository@sha256:…</code>. It must be the build the fleet's runtimes are actually running: an App image based on a different agent than the pod that will serve it is a version skew nothing else would catch. <code>app_runtime_image_digest</code> is what the reconciler installs, and the builder refuses to run when the two disagree — so a release sets both from the same manifest, once.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_BUILD_BUILDER_BIN</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>The builder ships with the runtime, not with the product: a path to <code>deploy/build/build_app.py</code> in a <code>tamtree-runtime</code> checkout or in the worker image, shelled the way <code>helm</code> already is.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_BUILD_BUILDKIT_ADDR</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>Where the BuildKit daemon is. The build runs there, not in this worker — the worker holds the decision and waits.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_BUILD_EXTERNAL_REGISTRY</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>The same registry, named as it is reachable from outside the cluster. One registry, two vantages: BuildKit pushes using the name above, and <em>everything else</em> reads with this one — the supply-chain scanners, the image GC, and the <strong>kubelet</strong>, which is the one that is easy to get wrong. A kubelet is not a pod: its resolver is the node's, so an in-cluster Service name that BuildKit pushes to perfectly well is a name the node cannot look up, and every App pod would be <code>ErrImagePull</code> forever. Left empty where one name works from both sides, which is every registry with real DNS and no laptop.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_BUILD_INSECURE_REGISTRY</code></td>
+<td><code>bool</code></td>
+<td><code>False</code></td>
+<td>A laptop cluster's registry speaks plain HTTP. Explicit rather than inferred: a production push that silently downgraded to HTTP because a hostname looked local would be exactly the wrong default.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_BUILD_INTERVAL_S</code></td>
+<td><code>int</code></td>
+<td><code>30</code></td>
+<td>How often the build sweep runs. Publish-to-running is what a developer feels here, so it is short — and unlike the runtime reconcile's interval, nothing about it is a security parameter.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_BUILD_REAPER_BIN</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>The GC's half of the seam: <code>deploy/build/registry_gc.py</code>, same repo, same subprocess-and-JSON shape. Absent means images are never collected, which is a real (if untidy) deployment and better than a half-configured sweep deleting what it could not verify.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_BUILD_REGISTRY</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>Where App images are pushed. <strong>Never a public index</strong> — an App image is a tenant's source code in a layer — so this is an in-cluster registry, and the tenant fence is the <code>ws/&lt;workspace&gt;/</code> prefix the builder writes under.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_BUILD_TIMEOUT_S</code></td>
+<td><code>int</code></td>
+<td><code>900</code></td>
+<td>A build is a package install and a few layers pushed to a registry. The sweep's activity timeout is the outer bound; this one makes a wedged BuildKit fail as a build rather than as a lost worker slot.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_IMAGE_GC_INTERVAL_S</code></td>
+<td><code>int</code></td>
+<td><code>3600</code></td>
+<td>How often App images are collected. Hourly: the sweep lists the registry's whole catalog, and nothing downstream cares whether a superseded image lingers for another fifty minutes.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_APP_CHART</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>D-RT10 (a): the chart for one pinned App version's pod, installed once per <code>(app_id, version)</code> a flow still pins. Empty means this deployment runs no App pods, and an App step then fails at the forwarding hop with "this App's runtime is not running yet" — which is the honest answer for a deployment that never installed one, and the same shape of absence the builder and the gateway express.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_CANARY_DIGEST</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>Canary-by-workspace (Pipeline A stage 8, batch 4). A release sets both digests; workspaces on the <code>canary</code> channel roll onto this one straight away, and everyone else waits until it has been healthy there for the soak window below. Empty means no canary is in flight, which is the steady state — the pair is only ever different during a rollout.  Setting the stable digest to something that is <em>not</em> the current canary is unconstrained on purpose: that is what a rollback is, and a rollback that has to soak for a day is not one.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_CANARY_SOAK_HOURS</code></td>
+<td><code>float</code></td>
+<td><code>24.0</code></td>
+<td>The plan's 24 hours, settable because "clean canary metrics" is a judgement whose window belongs to whoever is on call, not to this file. <code>0</code> promotes immediately, which is the self-host and staging shape where the canary fleet and the whole fleet are the same one workspace.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_CA_FILE</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>Edge ⑦'s client identity (D16, external-runtime batch 3). All three or none: the platform CA that signs runtime pods, and this process's own certificate and key, which the pod's mTLS sidecar requires. A hosted deployment refuses to boot without them — dialing a tenant's executor in plaintext is not a degraded mode, it is a different security posture.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_CERT_FILE</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_CHART</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_CONTROL_PLANE_NAMESPACE</code></td>
+<td><code>str</code></td>
+<td><code>tamtree</code></td>
+<td>Where the platform's own pods live — the gateway is installed here, and tenant runtimes' egress NetworkPolicy selects it by this namespace. Not <code>app_runtime_namespace</code>: that one is the <em>tenants'</em> namespace, and putting a component every tenant dials inside it would make "reachable from a tenant pod" the property of a namespace rather than of one policy.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_EGRESS_CHART</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>Batch 5: the shared egress gateway's chart. Empty means this deployment has no gateway, and tenant runtimes are installed without one — their egress is DNS and nothing else, which is the workspace-runtime chart's own default and the safe direction to be wrong in. Set, the reconciler renders every workspace's <code>code_egress_policies</code> bound into one Envoy release and points each pod at its own listener there.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_ENDPOINT</code></td>
+<td><code>str \| None</code></td>
+<td>—</td>
+<td>D16, external-runtime batch 2. When set, Code steps dispatch to the App Runtime agent at this address (<code>GrpcWorkspaceRuntime</code>) instead of to the worker's own subprocess sandbox. One address for the whole deployment is the <em>self-host</em> shape — a Compose profile running one agent container beside the app, where every workspace is the same tenant. Hosted multi-tenant reads a per-workspace endpoint from <code>workspace_runtimes</code> instead, so setting this there would put every tenant in one pod — the boot refuses it outright rather than letting it look configured.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_HEALTH_INTERVAL_S</code></td>
+<td><code>int</code></td>
+<td><code>60</code></td>
+<td><strong>A security parameter, not a polling preference</strong> (see the 1787519060 migration): the isolation floor is read from the pod's last health report, so a runtime that stops meeting it keeps admitting work for at most this long. Shortening it costs one gRPC call per runtime per interval.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_HELM_BIN</code></td>
+<td><code>str</code></td>
+<td><code>helm</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_IMAGE_DIGEST</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_KEY_FILE</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_KUBECTL_BIN</code></td>
+<td><code>str</code></td>
+<td><code>kubectl</code></td>
+<td>T5.4: how the reconciler reads a runtime's mTLS Secret — key names, never values. Shelled for the same reason <code>helm</code> is: one kubeconfig, one RBAC, no second authentication path to keep in step with the first.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_NAMESPACE</code></td>
+<td><code>str</code></td>
+<td><code>tamtree-runtimes</code></td>
+<td>How the reconciler actuates the cluster. Empty <code>chart</code> means it does not: it still probes and records observed state, which is the self-host and dev shape where something else (Compose, a human, an operator) owns the pod's lifecycle. Hosted sets all of these.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_PROVISION_TIMEOUT_S</code></td>
+<td><code>int</code></td>
+<td><code>600</code></td>
+<td>How long a runtime may sit in <code>provisioning</code> before the reconciler calls it <code>failed</code> and stops retrying. Long enough for an image pull on a cold node, short enough that a workspace is not told "starting…" for an hour.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_WAKE_TIMEOUT_S</code></td>
+<td><code>int</code></td>
+<td><code>90</code></td>
+<td>D-RT1: how long a dispatch waits for a scaled-to-zero runtime to come back before failing the step. Generous, because a cold node has an image to pull, and bounded, because holding a worker slot until the step's own timeout tells the user nothing.</td>
+</tr>
+<tr>
 <td><code>TAMTREE_ASSET_PRESIGN</code></td>
 <td><code>bool</code></td>
 <td><code>False</code></td>
@@ -3110,7 +3300,7 @@
 </tr>
 <tr>
 <td><code>TAMTREE_DENO_BIN</code></td>
-<td><code>nodes/tamtree_nodes/code.py</code></td>
+<td><code>sdk/tamtree_sdk/code_execution.py</code></td>
 </tr>
 <tr>
 <td><code>TAMTREE_DEPLOYMENT_PROFILE</code></td>
@@ -3118,11 +3308,11 @@
 </tr>
 <tr>
 <td><code>TAMTREE_DEV_SKILL_SOURCE_ALLOW_LOCAL_URLS</code></td>
-<td><code>nodes/tamtree_nodes/skills.py</code></td>
+<td><code>nodes/tamtree_nodes/skills.py</code>, <code>server/tamtree_server/apps_git.py</code></td>
 </tr>
 <tr>
 <td><code>TAMTREE_ENV</code></td>
-<td><code>nodes/tamtree_nodes/skills.py</code></td>
+<td><code>nodes/tamtree_nodes/skills.py</code>, <code>server/tamtree_server/apps_git.py</code></td>
 </tr>
 <tr>
 <td><code>TAMTREE_FFMPEG_BIN</code></td>
@@ -3162,15 +3352,15 @@
 </tr>
 <tr>
 <td><code>TAMTREE_SANDBOX_GID</code></td>
-<td><code>nodes/tamtree_nodes/sandbox.py</code></td>
+<td><code>sdk/tamtree_sdk/sandbox.py</code></td>
 </tr>
 <tr>
 <td><code>TAMTREE_SANDBOX_PASSTHROUGH</code></td>
-<td><code>nodes/tamtree_nodes/sandbox.py</code></td>
+<td><code>sdk/tamtree_sdk/sandbox.py</code></td>
 </tr>
 <tr>
 <td><code>TAMTREE_SANDBOX_UID</code></td>
-<td><code>nodes/tamtree_nodes/sandbox.py</code></td>
+<td><code>sdk/tamtree_sdk/sandbox.py</code></td>
 </tr>
 <tr>
 <td><code>TAMTREE_SKILL_GENERATOR_FLOW_ID</code></td>

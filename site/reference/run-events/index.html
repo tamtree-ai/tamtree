@@ -904,6 +904,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/apps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/code-first-crews/" class="md-nav__link">
         
   
@@ -998,10 +1026,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_14" >
         
           
-          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_14" id="__nav_3_14_label" tabindex="0">
             
   
   
@@ -1019,8 +1047,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_13">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_14">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3104,12 +3132,12 @@
 <tr>
 <td><code>step_start</code></td>
 <td><code>StepStartEvent</code></td>
-<td><code>step_id</code>, <code>node_id</code>, <code>node_type</code>, <code>iteration</code></td>
+<td><code>step_id</code>, <code>node_id</code>, <code>node_type</code>, <code>iteration</code>, <code>step_path</code></td>
 </tr>
 <tr>
 <td><code>step_complete</code></td>
 <td><code>StepCompleteEvent</code></td>
-<td><code>step_id</code>, <code>status</code>, <code>duration_ms</code>, <code>output_ref</code>, <code>tokens_in</code>, <code>tokens_out</code>, <code>cost_usd</code></td>
+<td><code>step_id</code>, <code>status</code>, <code>duration_ms</code>, <code>output_ref</code>, <code>tokens_in</code>, <code>tokens_out</code>, <code>cost_usd</code>, <code>node_id</code>, <code>iteration</code>, <code>step_path</code>, <code>items_in</code>, <code>items_out</code>, <code>ports</code>, <code>variables</code></td>
 </tr>
 <tr>
 <td><code>think</code></td>
@@ -3239,6 +3267,11 @@
 <td><code>int \| None</code></td>
 <td>yes</td>
 </tr>
+<tr>
+<td><code>step_path</code></td>
+<td><code>str \| None</code></td>
+<td>no</td>
+</tr>
 </tbody>
 </table>
 <h3 id="step_complete"><code>step_complete</code><a class="headerlink" href="#step_complete" title="Permanent link">&para;</a></h3>
@@ -3285,6 +3318,41 @@
 <td><code>cost_usd</code></td>
 <td><code>float</code></td>
 <td>yes</td>
+</tr>
+<tr>
+<td><code>node_id</code></td>
+<td><code>str \| None</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>iteration</code></td>
+<td><code>int \| None</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>step_path</code></td>
+<td><code>str \| None</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>items_in</code></td>
+<td><code>int \| None</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>items_out</code></td>
+<td><code>int \| None</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>ports</code></td>
+<td><code>dict[str, int] \| None</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>variables</code></td>
+<td><code>dict[str, Any] \| None</code></td>
+<td>no</td>
 </tr>
 </tbody>
 </table>

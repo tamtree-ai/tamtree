@@ -904,6 +904,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/apps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/code-first-crews/" class="md-nav__link">
         
   
@@ -998,10 +1026,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_14" >
         
           
-          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_14" id="__nav_3_14_label" tabindex="0">
             
   
   
@@ -1019,8 +1047,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_13">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_14">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3077,6 +3105,13 @@ one line to state it twice; it costs an afternoon to find.</p>
   needs. A misconfiguration is not a flaky API.</li>
 </ul>
 <h3 id="the-frontend-half">The frontend half<a class="headerlink" href="#the-frontend-half" title="Permanent link">&para;</a></h3>
+<p>This section is for a node landing <strong>in this repo</strong> — <code>packages/nodes</code> or
+<code>packages/ai</code>. A plugin author shipping a node from their own package does
+<strong>not</strong> touch any of this: set <code>manifest.icon</code> to a bundled SVG path instead
+(<code>docs/package/manifest-and-capabilities.md#icon</code>) and the palette resolves
+it with no core-repo commit and no frontend PR. What follows is the
+first-party path only — it still needs a frontend change because a built-in
+node has no package of its own to bundle an icon into.</p>
 <p>Three files in <code>packages/frontend/src/editor/</code>, and only the first is
 mandatory:</p>
 <ul>
@@ -3128,7 +3163,7 @@ mandatory:</p>
 </tr>
 <tr>
 <td><code>packages/frontend/src/editor/node-icons.tsx</code></td>
-<td><code>TYPE_ICON</code> entry (or <code>BRAND_ICON_TYPE</code> for a real-world brand)</td>
+<td><code>TYPE_ICON</code> entry (or <code>BRAND_ICON_TYPE</code> for a real-world brand) — <strong>first-party only</strong>; a plugin sets <code>manifest.icon</code> instead and touches no frontend file</td>
 </tr>
 <tr>
 <td><code>packages/frontend/src/editor/node-icons.test.tsx</code></td>

@@ -904,6 +904,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/apps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/code-first-crews/" class="md-nav__link">
         
   
@@ -998,10 +1026,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_14" >
         
           
-          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_14" id="__nav_3_14_label" tabindex="0">
             
   
   
@@ -1019,8 +1047,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_13">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_14">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2298,6 +2326,67 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="app">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#app-ls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app ls
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#app-create" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app create
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#app-publish" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app publish
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#app-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app versions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#chat" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3279,6 +3368,67 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="app">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#app-ls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app ls
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#app-create" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app create
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#app-publish" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app publish
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#app-versions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        app versions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#chat" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3810,7 +3960,7 @@
 
 <h1 id="cli">CLI<a class="headerlink" href="#cli" title="Permanent link">&para;</a></h1>
 <p>Every command and flag, generated from the <code>tamtree</code> argument parser. For the same surface arranged by the job you are doing — with the gotchas — read <a href="../../extend/cli/">CLI reference</a> instead; this page is the exhaustive list.</p>
-<p><strong>25 top-level commands.</strong></p>
+<p><strong>26 top-level commands.</strong></p>
 <table>
 <thead>
 <tr>
@@ -3826,6 +3976,10 @@
 <tr>
 <td><a href="#api"><code>api</code></a></td>
 <td>run the REST + SSE API</td>
+</tr>
+<tr>
+<td><a href="#app"><code>app</code></a></td>
+<td>deployable Apps: publish code the App node runs (D-RT9)</td>
 </tr>
 <tr>
 <td><a href="#chat"><code>chat</code></a></td>
@@ -3951,6 +4105,149 @@
 <td>no</td>
 <td>—</td>
 <td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="app"><code>app</code><a class="headerlink" href="#app" title="Permanent link">&para;</a></h3>
+<h4 id="app-ls"><code>app ls</code><a class="headerlink" href="#app-ls" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Required</th>
+<th>Default</th>
+<th>Help</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--context</code></td>
+<td>no</td>
+<td>—</td>
+<td>CLI context to use (default: current)</td>
+</tr>
+</tbody>
+</table>
+<h4 id="app-create"><code>app create</code><a class="headerlink" href="#app-create" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Required</th>
+<th>Default</th>
+<th>Help</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>slug</code></td>
+<td>yes</td>
+<td>—</td>
+<td>url-safe name, unique in the workspace</td>
+</tr>
+<tr>
+<td><code>--name</code></td>
+<td>no</td>
+<td>—</td>
+<td>display name (default: the slug)</td>
+</tr>
+<tr>
+<td><code>--language</code></td>
+<td>no</td>
+<td><code>python</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>--description</code></td>
+<td>no</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><code>--context</code></td>
+<td>no</td>
+<td>—</td>
+<td>CLI context to use (default: current)</td>
+</tr>
+</tbody>
+</table>
+<h4 id="app-publish"><code>app publish</code><a class="headerlink" href="#app-publish" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Required</th>
+<th>Default</th>
+<th>Help</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>app</code></td>
+<td>yes</td>
+<td>—</td>
+<td>app id</td>
+</tr>
+<tr>
+<td><code>directory</code></td>
+<td>yes</td>
+<td>—</td>
+<td>the App's source tree (main.py at its root)</td>
+</tr>
+<tr>
+<td><code>--entrypoint</code></td>
+<td>no</td>
+<td>—</td>
+<td>a top-level function in main.py an App node may call; repeatable. Overrides tamtree.yaml, which is also where packages are declared</td>
+</tr>
+<tr>
+<td><code>--label</code></td>
+<td>no</td>
+<td>—</td>
+<td>a human note on this version</td>
+</tr>
+<tr>
+<td><code>--wait</code></td>
+<td>no</td>
+<td>—</td>
+<td>poll until the build is ready or failed</td>
+</tr>
+<tr>
+<td><code>--timeout</code></td>
+<td>no</td>
+<td><code>300.0</code></td>
+<td>seconds to wait with --wait (default 300)</td>
+</tr>
+<tr>
+<td><code>--context</code></td>
+<td>no</td>
+<td>—</td>
+<td>CLI context to use (default: current)</td>
+</tr>
+</tbody>
+</table>
+<h4 id="app-versions"><code>app versions</code><a class="headerlink" href="#app-versions" title="Permanent link">&para;</a></h4>
+<table>
+<thead>
+<tr>
+<th>Argument</th>
+<th>Required</th>
+<th>Default</th>
+<th>Help</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>app</code></td>
+<td>yes</td>
+<td>—</td>
+<td>app id</td>
+</tr>
+<tr>
+<td><code>--context</code></td>
+<td>no</td>
+<td>—</td>
+<td>CLI context to use (default: current)</td>
 </tr>
 </tbody>
 </table>

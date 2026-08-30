@@ -548,6 +548,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#knowing-what-happened-to-each-item" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Knowing what happened to each item
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Knowing what happened to each item">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#saying-how-a-pass-went" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Saying how a pass went
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#could-tamtree-ever-ship-langgraph-style-graphs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1025,6 +1053,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../extend/apps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../extend/code-first-crews/" class="md-nav__link">
         
   
@@ -1119,10 +1175,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_14" >
         
           
-          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_14" id="__nav_3_14_label" tabindex="0">
             
   
   
@@ -1140,8 +1196,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_13">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_14">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2834,6 +2890,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#knowing-what-happened-to-each-item" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Knowing what happened to each item
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Knowing what happened to each item">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#saying-how-a-pass-went" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Saying how a pass went
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#could-tamtree-ever-ship-langgraph-style-graphs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3030,6 +3114,65 @@ smarter graph" is "you need an agent in the graph."</p>
 page: <a href="../composition/">Composition</a> covers the three seams — a crew as a node, a
 pipeline as an agent's tool, one workflow calling another — and how to pick
 between them.</p>
+<h2 id="knowing-what-happened-to-each-item">Knowing what happened to each item<a class="headerlink" href="#knowing-what-happened-to-each-item" title="Permanent link">&para;</a></h2>
+<p>A Loop has three outputs, and the third exists because the first two cannot
+answer the question a batch run is actually for.</p>
+<table>
+<thead>
+<tr>
+<th>Output</th>
+<th>What it carries</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>main</code></td>
+<td>every pass's output items, concatenated</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td>one item per pass that failed, under <code>on_item_error: skip</code></td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td><strong>one item per pass, always</strong></td>
+</tr>
+</tbody>
+</table>
+<p><code>main</code> is the work, not a report of the work. Two passes producing three items
+each arrive as six items with nothing saying which pass produced which, and a
+pass that legitimately produced nothing — a filter matched no rows, the record
+was already current — does not appear on it at all. <code>failed</code> only ever holds the
+ones that broke. So "48 succeeded, 2 failed, and here is which" cannot be
+assembled from them: <code>Merge</code> appends, it does not zip.</p>
+<p><code>status</code> is the report. Each item names its <code>iteration</code>, its <code>status</code>, the
+<code>input</code> it was handed, the <code>output</code> it produced, <code>items_out</code> and <code>duration_ms</code>.
+Feeding it into <code>Aggregate</code> with <strong>group by <code>status</code></strong> turns a run into a single
+line, with no new node type involved.</p>
+<div class="highlight"><pre><span></span><code>Loop ── status ──▶ Aggregate (group_by: status, count) ──▶ Slack
+</code></pre></div>
+<p>This matters more than it sounds. Under <code>on_item_error: skip</code> a run whose every
+item failed still finishes <strong>succeeded</strong> — that is the setting working as
+designed, and it means <em>a green run is not evidence the work happened</em>. Wire
+<code>status</code> (or at least <code>failed</code>) somewhere, or the only record is the step list.</p>
+<h3 id="saying-how-a-pass-went">Saying how a pass went<a class="headerlink" href="#saying-how-a-pass-went" title="Permanent link">&para;</a></h3>
+<p>By default a pass is <code>succeeded</code> because it did not crash, which is the only
+thing the engine can honestly infer on its own. A body that wants to say more
+ends in a <strong>Return</strong> step:</p>
+<div class="highlight"><pre><span></span><code>Sub-workflow Trigger ▸ … ▸ If ─ already indexed ─▶ Return(status: &quot;skipped&quot;, message: &quot;duplicate&quot;)
+                                └─ new ──────────▶ … ▸ Return(status: &quot;succeeded&quot;)
+</code></pre></div>
+<p>Return does two jobs. It carries the outcome — "skipped, duplicate" reads
+differently from "processed 42 chunks", and only the body knows which happened.
+And it fixes what the caller reads back: without one, a pass's output is
+<em>whichever step sorts last with a non-empty output</em>, so a body ending in a Slack
+post hands the loop the Slack API's reply. <code>Return(status: "failed")</code> fails the
+pass through <code>on_item_error</code> exactly as a crash would, which is what makes "the
+invoice did not balance" as skippable as a timeout.</p>
+<p>One limit worth knowing: a step with no input items does not run, so a Return
+placed <em>after</em> a step that emitted nothing is pruned along with everything else.
+A body that wants to report "skipped" must branch before it goes quiet, not
+after.</p>
 <h2 id="could-tamtree-ever-ship-langgraph-style-graphs">Could Tamtree ever ship LangGraph-style graphs?<a class="headerlink" href="#could-tamtree-ever-ship-langgraph-style-graphs" title="Permanent link">&para;</a></h2>
 <p>The architecture keeps the door open without paying for it today: <code>flow_type</code>
 is a discriminator (<code>pipeline | crew</code>), so a third machine type — cyclic

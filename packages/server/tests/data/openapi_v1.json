@@ -13308,6 +13308,20 @@
             ],
             "title": "Error"
           },
+          "logs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logs"
+          },
           "node_id": {
             "anyOf": [
               {
@@ -13853,6 +13867,20 @@
             ],
             "title": "Iteration"
           },
+          "logs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logs"
+          },
           "model": {
             "anyOf": [
               {
@@ -13965,6 +13993,7 @@
           "duration_ms",
           "error",
           "variables",
+          "logs",
           "tokens_in",
           "tokens_out",
           "cost_usd",

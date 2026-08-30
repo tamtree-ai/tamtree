@@ -5873,6 +5873,8 @@ export interface components {
             error: {
                 [key: string]: unknown;
             } | null;
+            /** Logs */
+            logs?: string[] | null;
             /** Node Id */
             node_id: string | null;
             /** Node Type */
@@ -6101,6 +6103,8 @@ export interface components {
             items_out: number | null;
             /** Iteration */
             iteration: number | null;
+            /** Logs */
+            logs: string[] | null;
             /** Model */
             model: string | null;
             /** Node Id */

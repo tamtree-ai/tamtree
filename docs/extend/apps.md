@@ -62,16 +62,22 @@ def greet(items):
     #        ^^^^^^^^^^^^^^^^^^^^ bare dict out
 ```
 
-!!! warning "`print()` is captured, but you cannot read it back yet"
-    Stdout **is** captured by the sandbox and does travel back with the result,
-    exactly as a Code step's does — it is not lost, and it is not in
-    `kubectl logs` for the App's pod either. It lands in the platform's own
-    worker log: an operator's view, not yours. It is **not** attached to the
-    step's output and **not** in the run's event stream, so nothing in the run
-    view will show it to you.
+!!! tip "`print()` comes back to you, on the step"
+    Stdout is captured by the sandbox, travels back with the result, and is
+    recorded on the step — so the run view shows you what your App printed,
+    exactly as it does for a Code step. It is *not* in `kubectl logs` for the
+    App's pod, and it is not in the run's event stream; it is on the step row,
+    which is where you inspect a step.
 
-    Until that is wired up, **return** what you need to see. It is diagnostic
-    output either way — what the step passes downstream is what you `return`.
+    **A failed step keeps its output too.** What the App printed before it
+    raised is the half of a failure worth reading, so it is recorded alongside
+    the error rather than lost with the run.
+
+    Two limits worth knowing. Only the **tail** is kept — 200 lines or 64 KB,
+    whichever binds first — and when anything was dropped the record starts with
+    a truncation marker, so you can always tell a short log from a trimmed one.
+    And logs are diagnostics: what the step passes downstream is what you
+    `return`, never what you print.
 
 ## Walkthrough
 

@@ -37,6 +37,33 @@ async def test_code_user_prints_do_not_corrupt_the_result() -> None:
     assert [item.json_ for item in outputs["main"]] == [{"ok": True}]
 
 
+async def test_the_node_reports_its_prints_to_the_step() -> None:
+    # D16 (F): `report_logs` is what carries the capture out of the worker's log
+    # and onto the `run_steps` row the run view reads. Before it, `ctx.logger`
+    # was the only destination and it is an operator's view.
+    ctx = _ctx("print('hello')\nitems = []")
+    await CodeNode().execute(ctx)
+    assert ctx.logs == ["hello"]
+
+
+async def test_a_node_that_fails_still_reports_its_prints() -> None:
+    # The ordering that makes this true: the node reports *before* it checks
+    # `ok`. A success-only report cannot answer the question a failure is asked.
+    ctx = _ctx("print('got here')\nraise ValueError('boom')")
+    with pytest.raises(RuntimeError):
+        await CodeNode().execute(ctx)
+    assert ctx.logs == ["got here"]
+
+
+async def test_a_step_that_printed_nothing_reports_an_empty_list() -> None:
+    # `[]`, not "never called". The engine turns the difference into `[]` versus
+    # `NULL` on the step row, which is how a Code step that printed nothing is
+    # told apart from a Set node that could not have.
+    ctx = _ctx("items = []")
+    await CodeNode().execute(ctx)
+    assert ctx.logs == []
+
+
 async def test_code_kills_on_timeout() -> None:
     started = time.monotonic()
     with pytest.raises(RuntimeError, match="timed out after 1s and was killed"):
@@ -154,6 +181,49 @@ async def test_code_logs_keep_only_the_capped_tail() -> None:
     logs = result.output["logs"]
     assert logs[0].startswith("…")  # truncation notice prepended
     assert len(logs) == 201  # notice + last 200 lines
+    assert logs[-1] == "499"
+
+
+async def test_a_failed_step_keeps_what_it_printed_before_it_broke() -> None:
+    """D16 (F): the half of a failure its author actually reads.
+
+    Until this, a raise threw the output away with the run: `fail()` returned no
+    `output` at all, and the only copy of those lines was inside a stderr blob
+    the runtime scanned for its last line and then dropped.
+    """
+    result = await _run_code("print('step one')\nprint('step two')\nraise ValueError('boom')")
+    assert result.ok is False
+    assert result.error is not None and "boom" in result.error
+    assert result.output is not None
+    assert result.output["logs"] == ["step one", "step two"]
+
+
+async def test_a_failed_step_that_printed_nothing_says_so() -> None:
+    # `[]`, not absent: the launcher's envelope arrived and reported an empty
+    # capture. A refusal that never reached a sandbox is the case that has no
+    # `output` at all — see `test_non_code_kind_is_refused_in_v0`.
+    result = await _run_code("raise ValueError('boom')")
+    assert result.ok is False
+    assert result.output == {"logs": []}
+
+
+async def test_a_refusal_that_never_ran_code_reports_no_output_at_all() -> None:
+    # The other side of the same rule: no sandbox ran, so there is nothing to
+    # say about what it printed, and `None` says exactly that.
+    result = await _run_code("items = []", language="brainfuck")
+    assert result.ok is False
+    assert result.output is None
+
+
+async def test_failure_logs_are_capped_like_successful_ones() -> None:
+    # A print inside a loop that then raises is the ordinary way a failed step
+    # produces a lot of output — the same cap applies, through the same
+    # `cap_logs`.
+    result = await _run_code("for i in range(500):\n    print(i)\nraise ValueError('boom')")
+    assert result.output is not None
+    logs = result.output["logs"]
+    assert logs[0].startswith("…")
+    assert len(logs) == 201
     assert logs[-1] == "499"
 
 

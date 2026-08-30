@@ -128,6 +128,49 @@ async def test_a_failed_run_carries_the_drivers_words() -> None:
         await AppNode(runtime).execute(_ctx())
 
 
+async def test_an_apps_prints_reach_the_step() -> None:
+    # D16 (F): `docs/extend/apps.md` used to carry a warning box saying an App
+    # author could not read their own `print()` back. This is the assertion that
+    # replaced it.
+    runtime = RecordingRuntime(
+        ToolResult(
+            ok=True,
+            output={"items": [], "logs": ["priced 3 lines", "done"]},
+            error=None,
+            duration_ms=1,
+        )
+    )
+    ctx = _ctx()
+    await AppNode(runtime).execute(ctx)
+    assert ctx.logs == ["priced 3 lines", "done"]
+
+
+async def test_a_failed_app_still_reports_what_it_printed() -> None:
+    # The agent puts the capture on `output_json` even when `ok` is false, and
+    # the node reports before it checks `ok` — so the two halves have to agree
+    # for this to pass.
+    runtime = RecordingRuntime(
+        ToolResult(ok=False, output={"logs": ["got here"]}, error="boom", duration_ms=1)
+    )
+    ctx = _ctx()
+    with pytest.raises(RuntimeError, match="boom"):
+        await AppNode(runtime).execute(ctx)
+    assert ctx.logs == ["got here"]
+
+
+async def test_a_refusal_with_no_output_reports_no_logs_at_all() -> None:
+    # A deployment with no App Runtime never reached a sandbox. `None` on the
+    # step row says "never captured", which is the truth, rather than an empty
+    # list claiming the App ran and printed nothing.
+    runtime = RecordingRuntime(
+        ToolResult(ok=False, output=None, error="the runtime is asleep", duration_ms=1)
+    )
+    ctx = _ctx()
+    with pytest.raises(RuntimeError):
+        await AppNode(runtime).execute(ctx)
+    assert ctx.logs is None
+
+
 async def test_without_a_runtime_bound_the_subprocess_driver_refuses_by_name() -> None:
     """A deployment with no App Runtime cannot run an App in a weaker sandbox —
     there is nothing to weaken *to*, because the image Pipeline B built is the

@@ -119,6 +119,30 @@ async def test_javascript_error_leads_with_the_codes_own_message() -> None:
 
 
 @needs_deno
+async def test_javascript_failure_keeps_what_it_printed_first() -> None:
+    """D16 (F), the JavaScript half of it.
+
+    The two launchers write different failure text to stderr — Python a
+    traceback, Deno one built sentence — and neither is separable from the
+    user's own output once they share a stream. Both now put the capture on the
+    result channel instead, which is the launcher's alone, so this assertion is
+    the same one the Python suite makes.
+    """
+    code = "console.log('one');\nconsole.error('two');\nthrow new TypeError('bad shape');"
+    result = await SubprocessToolRuntime().execute(
+        ToolSpec(id="code:x", kind="code"),
+        {"language": "javascript", "code": code, "items": [], "inputs": {}},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is False
+    assert result.error is not None and "TypeError: bad shape" in result.error
+    assert result.output is not None
+    assert result.output["logs"] == ["one", "two"]
+
+
+@needs_deno
 async def test_javascript_times_out_and_is_killed() -> None:
     code = "await new Promise((resolve) => setTimeout(resolve, 60000));"
     with pytest.raises(RuntimeError, match="timed out after 1s and was killed"):

@@ -188,14 +188,28 @@ class AppNode:
             idempotency_key=None,
             limits=limits,
         )
+        # D16 (F): report what the App printed **before** the ok check, so a
+        # failed step keeps it too — "what did it print before it broke" is the
+        # question a failure is asked. `report_logs` puts it on the step row,
+        # where the run view shows it to the person who wrote the App;
+        # `ctx.logger` keeps its operator-side copy, which is a different
+        # audience reading a different log.
+        # `.get("logs")`, not `.get("logs", [])`: a refusal that never reached a
+        # sandbox — no App Runtime configured, an unknown language — carries no
+        # output at all, and reporting `[]` for it would put a measured "it ran
+        # and printed nothing" on the step row. Never captured is the truth
+        # there, and `None` on the row is how it is told.
+        reported = (result.output or {}).get("logs")
+        logs = [str(line) for line in reported] if isinstance(reported, list) else []
+        if isinstance(reported, list):
+            ctx.report_logs(logs)
+        if logs:
+            ctx.logger.info("App output:\n%s", "\n".join(logs))
         if not result.ok:
             # A refusal from a deployment with no App Runtime is a
             # configuration gap, not a failed run — `step_failure` is what keeps
             # it out of `platform.unexpected` and out of the retry budget.
             raise step_failure("App node failed", result.error)
-        logs = (result.output or {}).get("logs", [])
-        if logs:
-            ctx.logger.info("App output:\n%s", "\n".join(logs))
         raw_items = (result.output or {}).get("items", [])
         if not isinstance(raw_items, list):
             raise RuntimeError("this App must return `items` as a list of objects")

@@ -410,6 +410,14 @@ class StepOut(BaseModel):
     # a measured "this flow declares no variables"; the two are different facts
     # and this surface does not flatten them.
     variables: dict[str, Any] | None = None
+    # D16 (F): what this step's code printed, in order. Additive and defaulted
+    # like `variables` above, and with the same three-way reading: `None` is
+    # *never captured* — a run recorded before this shipped, a row still in its
+    # opening `running` state, or a node that runs no authored code at all — and
+    # `[]` is a measured "the code ran and printed nothing". Kept as a tail
+    # within the store's cap, so a step that printed more than that begins with
+    # a truncation marker rather than silently missing its start.
+    logs: list[str] | None = None
 
 
 class StepPage(BaseModel):
@@ -959,7 +967,7 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
             await conn.execute(
                 text(
                     "SELECT step_index, node_id, node_type, status, output_ref,"
-                    " duration_ms, error, variables FROM run_steps WHERE run_id = :id"
+                    " duration_ms, error, variables, logs FROM run_steps WHERE run_id = :id"
                     " ORDER BY step_index"
                 ),
                 {"id": run_id},

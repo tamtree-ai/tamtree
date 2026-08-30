@@ -421,4 +421,18 @@ from typing import Final
 # only process with a route to that pod; the grant belongs here because the
 # deadline does. Keyword-only with a default, and no Protocol gained a member,
 # so `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.37.0"
+# 1.38.0 (external-runtime batch 9, D16): `ExecutionContext.report_logs(lines)`
+# — the seam that carries a step's captured stdout out of the worker log and
+# onto its `run_steps` row, where the run view can show it to the tenant who
+# wrote the code. Not purely additive: it is a new member on a
+# `runtime_checkable` Protocol, so an out-of-tree *implementation* of
+# `ExecutionContext` must grow it. Consumers are unaffected — a node that never
+# calls it behaves identically, and `^1.x` pins load unchanged. In-tree there
+# are exactly three implementations (the engine's `_NodeExecutionContext`, the
+# SDK's `FakeExecutionContext`, and this Protocol) and all three are updated
+# here.
+# It exists because a Code step and an App step both captured `print()`,
+# returned it with the result, and then dropped it into `ctx.logger` — the
+# platform's log, an operator's view. The author of the code had no way to read
+# their own output back, which `docs/extend/apps.md` said in as many words.
+CONTRACTS_VERSION: Final = "1.38.0"

@@ -290,6 +290,95 @@ async def test_an_empty_snapshot_is_stored_as_a_measured_nothing(
     assert row.variables == {}
 
 
+async def test_step_logs_survive_the_terminal_write(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """D16 (F): `logs` coalesces like `variables`, and for the same reason — the
+    opening `running` upsert has nothing to report and must not be able to blank
+    what the terminal write stored."""
+    ws_id, run_id = seeded_run
+    opening = StepRecord(
+        run_id=run_id,
+        workspace_id=ws_id,
+        node_id="crunch",
+        node_type="tamtree.code",
+        step_index=0,
+        status="running",
+    )
+    await store.record_step(opening)
+    await store.record_step(
+        opening.model_copy(
+            update={"status": "succeeded", "duration_ms": 4, "logs": ["fetched 3", "done"]}
+        )
+    )
+    await store.record_step(opening.model_copy(update={"duration_ms": 5}))
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT logs FROM run_steps WHERE run_id = :r AND node_id = 'crunch'"),
+                {"r": run_id},
+            )
+        ).one()
+    assert row.logs == ["fetched 3", "done"]
+
+
+async def test_a_node_that_runs_no_code_leaves_logs_null(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """D16 (F): a Set node has no stdout to have had. NULL is "never captured",
+    which is what the run view needs in order not to tell its reader that a step
+    which cannot print printed nothing."""
+    ws_id, run_id = seeded_run
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="set-a-field",
+            node_type="tamtree.set",
+            step_index=0,
+            status="succeeded",
+            duration_ms=3,
+        )
+    )
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT logs FROM run_steps WHERE run_id = :r AND node_id = 'set-a-field'"),
+                {"r": run_id},
+            )
+        ).one()
+    assert row.logs is None
+
+
+async def test_a_code_step_that_printed_nothing_stores_an_empty_list(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """The other side of the same rule, and the whole reason the column is
+    nullable rather than defaulted: `[]` is a Code step whose code ran and
+    printed nothing, which is a fact, not an absence."""
+    ws_id, run_id = seeded_run
+    await store.record_step(
+        StepRecord(
+            run_id=run_id,
+            workspace_id=ws_id,
+            node_id="quiet-code",
+            node_type="tamtree.code",
+            step_index=0,
+            status="succeeded",
+            duration_ms=3,
+            logs=[],
+        )
+    )
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT logs FROM run_steps WHERE run_id = :r AND node_id = 'quiet-code'"),
+                {"r": run_id},
+            )
+        ).one()
+    assert row.logs == []
+
+
 async def test_succeeded_transition_assembles_output_ref_from_last_step(
     store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
 ) -> None:

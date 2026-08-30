@@ -160,6 +160,27 @@ class StaticEndpointResolver:
         return self._endpoint
 
 
+def _failure_output(output_json: bytes) -> dict[str, Any] | None:
+    """D16 (F): the diagnostic body of a *failed* execution, or `None`.
+
+    An agent whose sandbox actually ran sends `{"logs": [...]}` here; one that
+    refused before reaching a sandbox — and every agent built before this
+    shipped — sends nothing, and `None` is the honest reading of that: no output
+    was captured, as against a captured empty one.
+
+    Malformed bytes read as `None` too. This is the failure path; a decode error
+    here would replace the author's error message with a `JSONDecodeError` from
+    inside the driver, which is the worst possible trade for a diagnostic.
+    """
+    if not output_json:
+        return None
+    try:
+        decoded = json.loads(output_json)
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError):
+        return None
+    return decoded if isinstance(decoded, dict) else None
+
+
 class GrpcWorkspaceRuntime:
     """§17.6 `ToolRuntime` over the `tamtree.runtime.v1` contract."""
 
@@ -355,7 +376,19 @@ class GrpcWorkspaceRuntime:
                 binary={},
             )
         message = result.error.message if result.HasField("error") else "the step failed"
-        return ToolResult(ok=False, output=None, error=message, duration_ms=duration)
+        # D16 (F): a failure whose code actually ran carries what it printed,
+        # under the same `"logs"` key a success uses — so the App node reads a
+        # failed step exactly as it reads a failed Code step through the
+        # in-process driver. An agent that refused before reaching a sandbox
+        # sends no `output_json` at all, and `None` is what says so; a *newer*
+        # agent talking to this client and an older agent talking to it both
+        # land on the correct one of those two without a version check.
+        return ToolResult(
+            ok=False,
+            output=_failure_output(result.output_json),
+            error=message,
+            duration_ms=duration,
+        )
 
     # --- transport ---------------------------------------------------------
 

@@ -418,6 +418,12 @@ class StudioStepOut(StepOut):
     # state) and `{}` is a measured "this flow declares no variables". The pane
     # renders those two differently, so the endpoint must not flatten them.
     variables: dict[str, Any] | None
+    # D16 (F): the step's captured stdout, in order — what a Code or App step
+    # printed, which until now reached only the worker's log. Same optionality
+    # rule as everything above: `None` is never captured (a pre-D16 run, the
+    # opening `running` state, or a node with no authored code to print), `[]`
+    # is a measured nothing, and the pane renders those differently.
+    logs: list[str] | None
 
 
 class StudioStepPage(BaseModel):
@@ -2671,7 +2677,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                 text(
                     "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
-                    " s.iteration, s.items_in, s.items_out, s.ports, s.variables,"
+                    " s.iteration, s.items_in, s.items_out, s.ports, s.variables, s.logs,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
                     "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
@@ -2707,6 +2713,7 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         items_out=row.items_out,
         ports=row.ports,
         variables=row.variables,
+        logs=row.logs,
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(
             finished_at - timedelta(milliseconds=duration_ms)

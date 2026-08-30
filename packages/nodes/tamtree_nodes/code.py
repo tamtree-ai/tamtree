@@ -349,10 +349,15 @@ class SubprocessToolRuntime:
     ) -> ToolResult:
         started = time.monotonic()
 
-        def fail(message: str) -> ToolResult:
+        def fail(message: str, logs: list[str] | None = None) -> ToolResult:
             return ToolResult(
                 ok=False,
-                output=None,
+                # D16 (F): a failure that *ran the code* carries what it printed
+                # before it broke — the half of a failed step its author reads.
+                # Every other refusal below never reached a sandbox and so has no
+                # output to report at all, which is why `None` is still the
+                # default rather than `{}`.
+                output={"logs": logs} if logs is not None else None,
                 error=message,
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
@@ -423,7 +428,7 @@ class SubprocessToolRuntime:
             # through `run_code` rather than from it.
             return fail(str(error))
         if not execution.ok:
-            return fail(execution.error or "the step failed")
+            return fail(execution.error or "the step failed", execution.logs)
 
         out_items = execution.items
         if materialize:
@@ -677,14 +682,28 @@ class CodeNode:
             limits=limits,
             binary_store=_CtxBinaryStore(ctx) if materialize else None,
         )
-        if not result.ok:
-            raise step_failure("Code node failed", result.error)
-        # Captured print/console output rides the node's existing logger — the
-        # same diagnostic path errors use, not a new SSE channel (T1.3). The
-        # in-editor Run Code endpoint returns these logs directly (T1.5).
-        logs = (result.output or {}).get("logs", [])
+        # D16 (F): report what the code printed **before** the ok check, so a
+        # failed step keeps it too — "what did it print before it broke" is the
+        # question a failure is asked. `report_logs` puts it on the step row,
+        # where the run view shows it to the person who wrote the code;
+        # `ctx.logger` keeps its operator-side copy, which is a different
+        # audience reading a different log.
+        # `.get("logs")`, not `.get("logs", [])`: a refusal that never reached a
+        # sandbox — no App Runtime configured, an unknown language — carries no
+        # output at all, and reporting `[]` for it would put a measured "it ran
+        # and printed nothing" on the step row. Never captured is the truth
+        # there, and `None` on the row is how it is told.
+        reported = (result.output or {}).get("logs")
+        logs = [str(line) for line in reported] if isinstance(reported, list) else []
+        if isinstance(reported, list):
+            ctx.report_logs(logs)
+        # The operator-side copy, unchanged since T1.3 — the same diagnostic
+        # path errors use, not a new SSE channel. The in-editor Run Code
+        # endpoint returns these logs directly (T1.5).
         if logs:
             ctx.logger.info("Code node output:\n%s", "\n".join(logs))
+        if not result.ok:
+            raise step_failure("Code node failed", result.error)
         raw_items = (result.output or {}).get("items", [])
         if not isinstance(raw_items, list):
             raise RuntimeError("code must leave `items` as a list of objects")

@@ -86,6 +86,25 @@ class ExecutionContext(Protocol):
     # `usage_ledger` row — usage must reach the ledger even when the event
     # stream is disabled, so it never rides `emit_event`.
 
+    def report_logs(self, lines: list[str]) -> None: ...
+
+    # D16 (F): what the step's *code* printed, on its way to the person who
+    # wrote it. A node that runs authored code — Code, App — captures stdout
+    # already; this is the seam that carries it out of the worker log and onto
+    # the step row, where the run view reads it.
+    #
+    # Buffered, exactly as `report_usage` is, and for the same two reasons: the
+    # engine writes it in the same `run_steps` upsert it was going to make
+    # anyway, and diagnostic output must survive a deployment with the event
+    # stream disabled. It is deliberately **not** an event — a step's logs are
+    # read when a step is inspected, and `RunDetailPage` refetches the step rows
+    # on `step_complete` regardless, so a copy on the wire would cost every
+    # consumer's replay and buy no latency.
+    #
+    # Reported on the failure path too. "What did it print before it broke" is
+    # the question a failed step is asked, and a success-only report cannot
+    # answer it. Calls accumulate; the engine caps what it stores.
+
     def variables(self) -> dict[str, Any]: ...
 
     def set_variable(self, name: str, value: Any) -> None: ...

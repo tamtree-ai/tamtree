@@ -198,6 +198,13 @@ except BaseException:
     # stderr so the runtime builds its error message from the last line.
     sys.__stderr__.write(captured.getvalue())
     traceback.print_exc(file=sys.__stderr__)
+    # D16 (F): and the same logs on the result channel, structured, so the
+    # runtime can hand them to the step row without having to tell user output
+    # apart from a traceback in one stderr blob. stdout is ours alone — user
+    # writes were redirected to `captured` above — so nothing the code printed
+    # can forge this envelope. `ok` is what marks it as the failure shape; the
+    # error sentence still comes from stderr's last line (I5), unchanged.
+    json.dump({"ok": False, "logs": captured.getvalue()}, result_channel)
     raise SystemExit(1)
 sys.stdout = result_channel
 # `output_files` (P14 T7) is the optional materialize manifest: when the step
@@ -280,6 +287,11 @@ try {
   // runtime turns into the node error (I5) — not Deno's stack trace, which
   // names our launcher file and means nothing to the person who wrote the code.
   if (logs.length) await write(Deno.stderr, logs.join("\n") + "\n");
+  // D16 (F): the same logs on the result channel, structured, so the runtime
+  // can put them on the step row without separating user output from the error
+  // line in one stderr blob. stdout is the launcher's alone — `console.*` was
+  // rebound to the buffer above — so user code cannot forge this envelope.
+  await write(Deno.stdout, JSON.stringify({ ok: false, logs: logs.join("\n") }));
   const name = error?.name ?? "Error";
   const raw = error?.message ?? String(error);
   let message = `${name}: ${raw}`;
@@ -522,8 +534,29 @@ async def run_code(
     def elapsed() -> int:
         return int((time.monotonic() - started) * 1000)
 
-    def fail(message: str) -> CodeExecution:
-        return CodeExecution(ok=False, error=message, duration_ms=elapsed())
+    def fail(message: str, logs: list[str] | None = None) -> CodeExecution:
+        return CodeExecution(ok=False, error=message, logs=logs or [], duration_ms=elapsed())
+
+    def failure_logs(stdout: bytes) -> list[str]:
+        """D16 (F): what the code printed before it broke.
+
+        The launchers write `{"ok": false, "logs": …}` on the result channel on
+        their way out, precisely so this does not have to separate user output
+        from a traceback inside one stderr blob. Anything else on stdout — an
+        empty channel, a half-written line from a process killed mid-write, or
+        an *older* launcher that predates the envelope — reads as "no logs
+        recovered" rather than as an error: this runs on a path that has already
+        failed, and a second failure here would replace the author's error
+        message with ours.
+        """
+        try:
+            envelope = json.loads(stdout)
+        except (json.JSONDecodeError, ValueError):
+            return []
+        if not isinstance(envelope, dict) or envelope.get("ok") is not False:
+            return []
+        captured = envelope.get("logs")
+        return cap_logs(captured) if isinstance(captured, str) else []
 
     if language not in LANGUAGES:
         return fail(unsupported_language(language))
@@ -573,16 +606,25 @@ async def run_code(
         return fail(f"an output file path escapes the step's folder: {error}")
 
     if run.timed_out:
-        return fail(f"code timed out after {limits.timeout_s}s and was killed")
+        # Killed, so the launcher never reached its `except` and the result
+        # channel is normally empty — `failure_logs` returns `[]` and the step
+        # simply records none. It is asked anyway because a launcher that did
+        # manage to flush should not have its output thrown away for the sake of
+        # a symmetry.
+        return fail(
+            f"code timed out after {limits.timeout_s}s and was killed",
+            failure_logs(run.stdout),
+        )
     if run.returncode != 0:
         # I5: lead with what the code actually said (the traceback's last line),
         # not the exit status — "exited with status 1" is machine noise in front
         # of the only useful sentence.
         detail = run.stderr.decode(errors="replace").strip().splitlines()
         last = detail[-1].strip() if detail else ""
+        logs = failure_logs(run.stdout)
         if not last:
-            return fail(f"code stopped with exit status {run.returncode}")
-        return fail(explain_error(last))
+            return fail(f"code stopped with exit status {run.returncode}", logs)
+        return fail(explain_error(last), logs)
     try:
         output = json.loads(run.stdout)
     except json.JSONDecodeError:

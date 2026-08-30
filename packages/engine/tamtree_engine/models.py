@@ -5,7 +5,7 @@ fields.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -858,6 +858,16 @@ class StepRecord(BaseModel):
     # for *watching* a run; a payload that needs to survive intact has the
     # object store, and the live run is unaffected either way.
     variables: dict[str, Any] | None = None
+    # D16 (F): what the step's code printed, as captured lines. Same
+    # `None`-means-never-captured rule as everything above it: a row from before
+    # this shipped, the opening `running` upsert, and every step whose node runs
+    # no authored code all leave it `None`, and `[]` is a measured "it printed
+    # nothing". The run view says those two differently.
+    #
+    # Capped by `capped_logs` before it gets here, for the reason the variables
+    # cap exists: this is written per step, so an untrimmed dump is that dump on
+    # every step of every run.
+    logs: list[str] | None = None
 
 
 class UsageTotals(BaseModel):
@@ -1787,3 +1797,64 @@ def capped_variables(variables: Mapping[str, Any] | None) -> dict[str, Any] | No
     # large one. Drop values, keep every name — which of them existed is the
     # half a reader can still act on, and it is the half that stays small.
     return dict.fromkeys(capped, TRUNCATION_MARKER)
+
+
+# D16 (F): the storage cap on a step's captured output. `cap_logs` in
+# `tamtree_sdk.code_execution` already trims what a *Code launcher* produces to
+# the same shape — but that is the producer's cap, applied inside one node's
+# runtime, and `report_logs` is open to any node. This is the store's own floor,
+# so the numbers agreeing with the launcher's is a convenience rather than a
+# coupling.
+MAX_LOG_LINES = 200
+MAX_LOG_BYTES = 64 * 1024
+LOGS_TRUNCATED_MARKER = "…earlier output truncated"
+
+
+def capped_logs(lines: Sequence[str] | None) -> list[str] | None:
+    """One step's captured output, trimmed to what is worth persisting (D16 F).
+
+    **The tail is kept, not the head.** The last thing a failing step printed is
+    the line next to the failure; the first is boilerplate. This is the opposite
+    of `capped_variables`, which keeps every name — a snapshot has no ordering
+    to privilege and logs are nothing but ordering.
+
+    Over-cap prepends a plain-language marker rather than silently shortening,
+    so a reader can tell "it printed this much" from "this is where we stopped
+    keeping it". Byte cap first, then lines: a single enormous line has to be
+    bounded before counting lines means anything.
+
+    `None` in, `None` out: never captured stays never captured, and `[]` — a
+    step that ran code and printed nothing — is preserved as the measured fact
+    it is.
+    """
+    if lines is None:
+        return None
+    kept = list(lines)
+    truncated = False
+    if len(kept) > MAX_LOG_LINES:
+        kept = kept[-MAX_LOG_LINES:]
+        truncated = True
+    # Walk backwards accumulating sizes rather than re-joining the whole list
+    # per dropped line: this runs on every step of every run, and the quadratic
+    # spelling is only invisible until someone prints in a loop.
+    budget = MAX_LOG_BYTES
+    first_kept = len(kept)
+    for index in range(len(kept) - 1, -1, -1):
+        cost = len(kept[index].encode("utf-8", "replace")) + 1  # + the newline
+        if cost > budget:
+            break
+        budget -= cost
+        first_kept = index
+    if first_kept == len(kept) and kept:
+        # One line on its own over the whole budget — a printed JSON blob is the
+        # ordinary way this happens. Keep its tail rather than returning the
+        # marker alone: a line cut mid-character is still readable prose, unlike
+        # the JSON object `capped_variables` refuses to shorten, and dropping it
+        # would leave a step that printed something looking like one that did
+        # not.
+        kept = [kept[-1].encode("utf-8", "replace")[-MAX_LOG_BYTES:].decode("utf-8", "replace")]
+        return [LOGS_TRUNCATED_MARKER, *kept]
+    if first_kept > 0:
+        kept = kept[first_kept:]
+        truncated = True
+    return [LOGS_TRUNCATED_MARKER, *kept] if truncated else kept

@@ -109,6 +109,7 @@ from tamtree_engine.models import (
     TraceRetentionResult,
     TriggeredRun,
     WorkflowPlan,
+    capped_logs,
     capped_variables,
 )
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
@@ -1319,6 +1320,11 @@ class PipelineActivities:
                     # D-V4 means a failed node wrote nothing, so this is exactly
                     # what the step was dispatched with.
                     variables=_state_snapshot(inp.variables),
+                    # D16 (F): what it printed before it broke — the half of a
+                    # failed step the author actually reads. Reported by the
+                    # node before it raised, so this is the same buffer the
+                    # success path drains.
+                    logs=capped_logs(exec_ctx.logs),
                     error={
                         **_step_error_bag(error),
                         # T3.2: how many items went down with this step. A step
@@ -1429,6 +1435,7 @@ class PipelineActivities:
                 items_out=items_out,
                 ports=ports,
                 variables=state,
+                logs=capped_logs(exec_ctx.logs),
             )
         )
         await self._publish(
@@ -2626,6 +2633,12 @@ class _NodeExecutionContext:
         self.logger = logging.getLogger(f"tamtree.run.{run.run_id}.{node.id}")
         self.events: list[RunEvent] = []
         self.usage: list[dict[str, Any]] = []  # §17.3 report_usage records (P4.9)
+        # D16 (F): what the node's authored code printed, in order. Drained
+        # onto the step row by `_execute_step`, on the failure path too.
+        # `None` until a node reports, so a Set node's row records "never
+        # captured" rather than a measured "it printed nothing" — the two are
+        # different facts and the run view renders them differently.
+        self.logs: list[str] | None = None
         # §6.7 `$vars` (D-V4): `variable_updates` is the write buffer this step
         # fills through `set_variable`; `_variables` is the read-only snapshot
         # expressions resolve against, fixed at dispatch (D-V5).
@@ -2802,6 +2815,18 @@ class _NodeExecutionContext:
                 "model": model,
             }
         )
+
+    def report_logs(self, lines: list[str]) -> None:
+        """§17.3 (D16 F): buffer what this step's code printed. `_execute_step`
+        writes it onto the `run_steps` row — like `report_usage`, deliberately
+        not the event stream, which a deployment may have off and which the run
+        view refetches the row on anyway.
+
+        Uncapped here; `capped_logs` trims once, at the write. Capping per call
+        would let a node that reports twice keep twice as much. Reporting an
+        empty list is meaningful: it is a node saying its code ran and printed
+        nothing."""
+        self.logs = [*(self.logs or []), *lines]
 
     def variables(self) -> dict[str, Any]:
         """§17.3: this run's workflow variables as of this step's dispatch.

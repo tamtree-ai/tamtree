@@ -1532,14 +1532,29 @@ def _app_run(args: "argparse.Namespace") -> int:
         raise SystemExit(
             f"{root} has no {module} at its root — entrypoints are top-level functions in that file"
         )
+    if args.site_packages and language != "python":
+        # It maps onto `PYTHONPATH` and nothing else. Accepting it here would
+        # satisfy the packages check below while granting the App nothing, and
+        # the App would then fail on its first import with Deno's error rather
+        # than ours.
+        raise SystemExit("--site-packages is Python's; this App is JavaScript")
     packages = manifest.get("packages") or []
-    if packages and not args.site_packages:
-        named = ", ".join(str(p.get("name", p)) for p in packages if isinstance(p, dict) or p)
-        raise SystemExit(
-            f"this App declares packages ({named}) and a local run installs none — "
-            "point --site-packages at a directory that already has them (a virtualenv's "
-            "site-packages will do), or publish the App and let the build lock them"
+    if packages:
+        named = ", ".join(
+            str(entry.get("name", entry)) if isinstance(entry, dict) else str(entry)
+            for entry in packages
         )
+        if language != "python":
+            raise SystemExit(
+                f"this App declares packages ({named}) and a local run has no module cache "
+                "to put them in — publish the App and let the build lock them"
+            )
+        if not args.site_packages:
+            raise SystemExit(
+                f"this App declares packages ({named}) and a local run installs none — "
+                "point --site-packages at a directory that already has them (a virtualenv's "
+                "site-packages will do), or publish the App and let the build lock them"
+            )
     items = _app_run_items(args)
     inputs = _app_json_arg(args.inputs, "--inputs") if args.inputs else {}
     variables = _app_json_arg(args.variables, "--variables") if args.variables else {}

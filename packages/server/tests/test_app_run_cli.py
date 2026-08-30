@@ -19,11 +19,18 @@ execution boundary would pass while running nothing.
 """
 
 import json
+import os
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 from tamtree_server.cli import _app_run, build_parser
+
+needs_deno = pytest.mark.skipif(
+    shutil.which("deno") is None and not os.environ.get("TAMTREE_DENO_BIN"),
+    reason="Deno is not installed on this machine",
+)
 
 
 def _app(root: Path, main: str, *, manifest: str | None = None) -> Path:
@@ -31,6 +38,13 @@ def _app(root: Path, main: str, *, manifest: str | None = None) -> Path:
     (root / "main.py").write_text(main)
     if manifest is not None:
         (root / "tamtree.yaml").write_text(manifest)
+    return root
+
+
+def _js_app(root: Path, main: str, *, manifest: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "main.js").write_text(main)
+    (root / "tamtree.yaml").write_text(manifest)
     return root
 
 
@@ -206,6 +220,49 @@ def test_a_subdirectory_module_is_importable(
     assert _items(capsys.readouterr().out) == [{"json": {"v": 7}}]
 
 
+# -- the other language ---------------------------------------------------------
+
+
+@needs_deno
+def test_javascript_runs_through_the_same_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The JS launcher is handed all three bindings and takes what it wants —
+    that half of the convention, driven end to end."""
+    root = _js_app(
+        tmp_path / "app",
+        "export function greet(items, inputs, variables) {\n"
+        "  console.log('working');\n"
+        "  return items.map((i) => ({ greeting: `hello ${i.json.name}` }));\n"
+        "}\n",
+        manifest="language: javascript\nentrypoints: [greet]\n",
+    )
+
+    assert _app_run(_run(root, "--item", '{"name": "ada"}')) == 0
+    out = capsys.readouterr()
+    assert _items(out.out) == [{"json": {"greeting": "hello ada"}}]
+    assert "working" in out.err
+
+
+@needs_deno
+def test_a_failed_javascript_app_keeps_its_console_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _js_app(
+        tmp_path / "app",
+        "export function greet(items) {\n"
+        "  console.log('about to fail');\n"
+        "  throw new Error('nope');\n"
+        "}\n",
+        manifest="language: javascript\nentrypoints: [greet]\n",
+    )
+
+    assert _app_run(_run(root)) == 1
+    out = capsys.readouterr()
+    assert "about to fail" in out.err
+    assert "nope" in out.err
+
+
 # -- the differences from a hosted run, said out loud ---------------------------
 
 
@@ -221,6 +278,27 @@ def test_declared_packages_are_refused_rather_than_missing_at_import(tmp_path: P
 
     assert "httpx" in str(refusal.value)
     assert "--site-packages" in str(refusal.value)
+
+
+def test_a_javascript_app_with_packages_is_refused_outright(tmp_path: Path) -> None:
+    """`--site-packages` maps onto `PYTHONPATH` and nothing else, so for the
+    other language there is no escape hatch to offer — and offering one that
+    grants nothing would satisfy this check and fail on the first import."""
+    root = _js_app(
+        tmp_path / "app",
+        "export function greet(items) { return [{}]; }\n",
+        manifest="language: javascript\nentrypoints: [greet]\npackages:\n  - name: nanoid\n",
+    )
+
+    with pytest.raises(SystemExit) as refusal:
+        _app_run(_run(root))
+
+    assert "no module cache" in str(refusal.value)
+
+    with pytest.raises(SystemExit) as wrong_flag:
+        _app_run(_run(root, "--site-packages", str(tmp_path)))
+
+    assert "is Python's" in str(wrong_flag.value)
 
 
 def test_site_packages_are_readable_by_the_sandbox(

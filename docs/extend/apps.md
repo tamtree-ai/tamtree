@@ -120,7 +120,8 @@ the same two halves the run view shows you for a hosted failure.
     whose `tamtree.yaml` declares packages is therefore *refused* rather than
     run to a confusing `ModuleNotFoundError` — point `--site-packages` at a
     directory that already has them (your virtualenv's `site-packages` will do)
-    or publish and let the build resolve them.
+    or publish and let the build resolve them. `--site-packages` is Python's;
+    a JavaScript App with dependencies has to be published.
 
     **Egress is your machine's**, not the workspace's allowlist. `--no-network`
     runs with egress off, which is the strictest a local run can be.

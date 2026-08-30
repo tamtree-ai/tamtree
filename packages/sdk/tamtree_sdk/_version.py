@@ -376,4 +376,21 @@ from typing import Final
 # the second is unchanged. Constants and one predicate only — no Protocol gained
 # a member, and a driver that ignores all four behaves exactly as before, so
 # `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.34.0"
+# 1.35.0 (external-runtime batch 7, D16): additive — `tamtree_sdk.sandbox`
+# gains `SandboxSetupError`, raised when a SEC-D1 control could not be applied
+# and the command therefore never ran. It exists because the controls moved out
+# of a `preexec_fn` and into a post-exec shim (`_sandbox_shim`, private), which
+# is a change of mechanism rather than of behaviour: the same controls, in the
+# same order, on the same process the command becomes.
+# The mechanism had to change because `preexec_fn` is what makes CPython
+# `fork()` instead of `vfork()`, and a `fork()` runs every `pthread_atfork`
+# handler the process has registered — gRPC's among them, in a child holding
+# copies of locks nobody will unlock. In the App Runtime agent that aborted the
+# sandbox child at a measured ~4 % of Code steps; the engine worker holds the
+# same channels through `GrpcWorkspaceRuntime`, so it had the same window.
+# Callers see two differences, both narrowing: a failure to drop privileges is
+# now `SandboxSetupError` rather than an opaque `SubprocessError`, and it can
+# no longer be confused with the code exiting non-zero. Everything else — the
+# rlimits, the netns, the workdir, the caps, the exit codes, `FileNotFoundError`
+# for a command that does not exist — is unchanged. `^1.x` pins load unchanged.
+CONTRACTS_VERSION: Final = "1.35.0"

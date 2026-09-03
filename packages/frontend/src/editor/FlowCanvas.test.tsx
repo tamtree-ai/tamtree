@@ -781,30 +781,54 @@ describe('EditorSidePanel', () => {
 
   it('holds crew member edits while a Build turn is in flight (P5.1)', () => {
     stubChatApi();
-    renderPanel({
+    const member = {
+      id: 'member:agent_1:0',
+      type: 'member' as const,
+      position: { x: 0, y: 0 },
+      data: {
+        member: {
+          id: 'member:agent_1:0',
+          agentNodeId: 'agent_1',
+          index: 0,
+          position: { x: 0, y: 0 },
+          name: 'Researcher',
+          description: 'finds sources',
+          toolCount: 0,
+          skillCount: 0,
+          member: { name: 'Researcher', description: 'finds sources' },
+        },
+      },
+    };
+    const { rerender } = renderPanel({
       showCrewChat: true,
       selected: null,
       selectedId: 'member:agent_1:0',
-      selectedMember: {
-        id: 'member:agent_1:0',
-        type: 'member',
-        position: { x: 0, y: 0 },
-        data: {
-          member: {
-            id: 'member:agent_1:0',
-            agentNodeId: 'agent_1',
-            index: 0,
-            position: { x: 0, y: 0 },
-            name: 'Researcher',
-            description: 'finds sources',
-            toolCount: 0,
-            skillCount: 0,
-            member: { name: 'Researcher', description: 'finds sources' },
-          },
-        },
-      },
+      reopenSignal: 0,
+      selectedMember: member,
       composerBusy: true,
     });
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={true}
+              flowId="flow-1"
+              selected={null}
+              selectedId="member:agent_1:0"
+              reopenSignal={1}
+              selectedMember={member}
+              composerBusy={true}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
 
     // The member inspector edits the lead's `params.members`, so it freezes on
     // the same terms as the node inspector.
@@ -823,33 +847,60 @@ describe('EditorSidePanel', () => {
     expect(screen.queryByText(/run from here/i)).not.toBeInTheDocument();
   });
 
-  it('a selected member shows the member inspector (Task 2.2)', () => {
+  it('opens the member inspector only when asked, not on selection alone (Task 2.2)', () => {
     stubChatApi();
     const onMemberInput = vi.fn();
-    renderPanel({
+    const member = {
+      id: 'member:agent_1:0',
+      type: 'member' as const,
+      position: { x: 0, y: 0 },
+      data: {
+        member: {
+          id: 'member:agent_1:0',
+          agentNodeId: 'agent_1',
+          index: 0,
+          position: { x: 0, y: 0 },
+          name: 'Researcher',
+          description: 'finds sources',
+          toolCount: 2,
+          skillCount: 0,
+          member: { name: 'Researcher', description: 'finds sources' },
+        },
+      },
+    };
+    const { rerender } = renderPanel({
       showCrewChat: true,
       selected: null,
       selectedId: 'member:agent_1:0',
-      selectedMember: {
-        id: 'member:agent_1:0',
-        type: 'member',
-        position: { x: 0, y: 0 },
-        data: {
-          member: {
-            id: 'member:agent_1:0',
-            agentNodeId: 'agent_1',
-            index: 0,
-            position: { x: 0, y: 0 },
-            name: 'Researcher',
-            description: 'finds sources',
-            toolCount: 2,
-            skillCount: 0,
-            member: { name: 'Researcher', description: 'finds sources' },
-          },
-        },
-      },
+      selectedMember: member,
       onMemberInput,
     });
+
+    expect(screen.queryByLabelText('Member name')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /configure member/i })).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={true}
+              flowId="flow-1"
+              selected={null}
+              selectedId="member:agent_1:0"
+              selectedMember={member}
+              reopenSignal={1}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+              onMemberInput={onMemberInput}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
 
     // CF3.1: what the panel *is* moved from a heading at the top of the scroll
     // into the identity band, which names the member and cannot scroll away.
@@ -864,6 +915,89 @@ describe('EditorSidePanel', () => {
 
     // The node inspector is pre-empted by the member inspector.
     expect(screen.queryByTestId('inspector-panel')).not.toBeInTheDocument();
+  });
+
+  it('offers a way back into the member inspector once it is closed', () => {
+    stubChatApi();
+    const member = {
+      id: 'member:agent_1:0',
+      type: 'member' as const,
+      position: { x: 0, y: 0 },
+      data: {
+        member: {
+          id: 'member:agent_1:0',
+          agentNodeId: 'agent_1',
+          index: 0,
+          position: { x: 0, y: 0 },
+          name: 'Researcher',
+          description: 'finds sources',
+          toolCount: 0,
+          skillCount: 0,
+          member: { name: 'Researcher', description: 'finds sources' },
+        },
+      },
+    };
+    const { rerender } = renderPanel({
+      showCrewChat: true,
+      selected: null,
+      selectedId: 'member:agent_1:0',
+      selectedMember: member,
+      reopenSignal: 0,
+    });
+
+    // A single click selects only — the pill is the way in, same as a step.
+    expect(screen.queryByLabelText('Member name')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /configure member/i })).toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={true}
+              flowId="flow-1"
+              selected={null}
+              selectedId="member:agent_1:0"
+              selectedMember={member}
+              reopenSignal={1}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByLabelText('Member name')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /configure member/i })).not.toBeInTheDocument();
+
+    rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ToastProvider>
+            <EditorSidePanel
+              showCrewChat={true}
+              flowId="flow-1"
+              selected={null}
+              selectedId="member:agent_1:0"
+              selectedMember={member}
+              reopenSignal={1}
+              closeSignal={1}
+              upstreamNames={[]}
+              upstreamSteps={[]}
+              pinnedData={{}}
+              onParamChange={vi.fn()}
+              onCredentialChange={vi.fn()}
+            />
+          </ToastProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByLabelText('Member name')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /configure member/i }));
+    expect(screen.getByLabelText('Member name')).toBeInTheDocument();
   });
 });
 

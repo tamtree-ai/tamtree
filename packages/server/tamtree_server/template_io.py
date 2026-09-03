@@ -129,6 +129,22 @@ def _slugify(name: str) -> str:
     return slug or "resource"
 
 
+def _unique_display_name(name: str, taken: set[str]) -> str:
+    """A free workspace-visible name. Unlike `_unique_slug` this keeps the
+    author's punctuation and only suffixes when the name is already taken —
+    which is what the unique `(workspace_id, name)` constraint on flows
+    requires of a second package that would otherwise 409."""
+    if name not in taken:
+        taken.add(name)
+        return name
+    n = 2
+    while f"{name} ({n})" in taken:
+        n += 1
+    candidate = f"{name} ({n})"
+    taken.add(candidate)
+    return candidate
+
+
 def _unique_slug(name: str, taken: set[str]) -> str:
     base = _slugify(name)
     slug = base
@@ -1257,6 +1273,16 @@ async def _install_template_package(
     for flow in flow_resources:
         result.flows[flow.metadata.name] = str(uuid7())
 
+    taken_flow_names = {
+        str(row.name)
+        for row in (
+            await conn.execute(
+                text("SELECT name FROM flows WHERE workspace_id = :ws"),
+                {"ws": workspace_id},
+            )
+        )
+    }
+
     manifests = _node_manifests(registry)
     for flow in flow_resources:
         try:
@@ -1351,7 +1377,7 @@ async def _install_template_package(
             {
                 "id": result.flows[flow.metadata.name],
                 "ws": workspace_id,
-                "name": _display_name(flow),
+                "name": _unique_display_name(_display_name(flow), taken_flow_names),
                 "flow_type": flow_type,
                 "task_queue": task_queue,
                 "definition": json.dumps(rewritten.model_dump()),

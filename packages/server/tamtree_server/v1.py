@@ -828,24 +828,31 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
     )
     flow_id = str(uuid7())
     async with _tx(deps) as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
-                " draft_definition)"
-                " VALUES (:id, :workspace_id, :name, :flow_type, :task_queue,"
-                " CAST(:definition AS jsonb))"
-            ),
-            {
-                "id": flow_id,
-                "workspace_id": deps.workspace_id,
-                "name": body.name,
-                "flow_type": body.definition.flow_type,
-                # §6.11: crews default to tq-crew so long-held segments never
-                # queue in front of two-second pipelines.
-                "task_queue": TQ_CREW if body.definition.flow_type == "crew" else "tq-default",
-                "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
-            },
-        )
+        try:
+            await conn.execute(
+                text(
+                    "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                    " draft_definition)"
+                    " VALUES (:id, :workspace_id, :name, :flow_type, :task_queue,"
+                    " CAST(:definition AS jsonb))"
+                ),
+                {
+                    "id": flow_id,
+                    "workspace_id": deps.workspace_id,
+                    "name": body.name,
+                    "flow_type": body.definition.flow_type,
+                    # §6.11: crews default to tq-crew so long-held segments never
+                    # queue in front of two-second pipelines.
+                    "task_queue": TQ_CREW if body.definition.flow_type == "crew" else "tq-default",
+                    "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
+                },
+            )
+        except IntegrityError as error:
+            raise ApiError(
+                409,
+                "conflict",
+                f"a workflow named {body.name!r} already exists in this workspace",
+            ) from error
         # Validates + attach-checks the draft (skill scans, agent refs) too.
         staged = await stage_publish(
             conn,
@@ -931,10 +938,17 @@ async def update_flow(flow_id: str, body: FlowUpdate, deps: DepsDep) -> FlowOut:
         if body.definition is not None:
             await _check_skill_attachments(conn, body.definition, deps.registry)
         if body.name is not None:
-            await conn.execute(
-                text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
-                {"name": body.name, "id": flow_id},
-            )
+            try:
+                await conn.execute(
+                    text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
+                    {"name": body.name, "id": flow_id},
+                )
+            except IntegrityError as error:
+                raise ApiError(
+                    409,
+                    "conflict",
+                    f"a workflow named {body.name!r} already exists in this workspace",
+                ) from error
         if body.definition is not None:
             await conn.execute(
                 text(

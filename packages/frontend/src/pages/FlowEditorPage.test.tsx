@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ToastProvider } from '../components/ui';
+import { AUTOSAVE_DEBOUNCE_MS } from '../editor/SaveStatus';
 import type { FlowDefinition, NodeManifest } from '../editor/types';
 import { DEFAULT_NODE_SETTINGS } from '../editor/types';
 import type { StudioFlow } from '../lib/flows';
@@ -1008,5 +1009,150 @@ describe('FlowEditorPage refused save/publish (T4.3)', () => {
     await waitFor(() =>
       expect(screen.queryByTestId('flow-issues-banner')).not.toBeInTheDocument(),
     );
+  });
+});
+
+// -- item 6: autosave + leave-guard ------------------------------------------
+
+describe('FlowEditorPage autosave & leave-guard (item 6)', () => {
+  const putCalls = () =>
+    (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(
+      ([input, init]) =>
+        String(input).endsWith('/api/flows/flow-1') && (init as RequestInit | undefined)?.method === 'PUT',
+    );
+
+  /** Same gesture `FlowCanvas.test.tsx`'s `addStep` uses — the node library
+   *  rail is gone, so every add goes through `AddStepDialog`. Drives a real
+   *  `onDefinitionChange` emission, which existing FlowEditorPage tests never
+   *  do (they all click Save directly, which falls back to the loaded
+   *  definition when `draft.current` is still null). */
+  function addStep(displayName: string) {
+    fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+    const dialog = screen.getByRole('dialog', { name: 'Add a step' });
+    const card = within(dialog)
+      .getAllByRole('button', { name: new RegExp(`^${displayName}`) })
+      .find((button) => button.closest('nav') === null);
+    fireEvent.click(card!);
+  }
+
+  /** `renderEditor` has no `/flows` route to land on — most tests never
+   *  navigate there. The leave-guard tests need somewhere to actually arrive. */
+  function renderEditorWithFlowsRoute() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    return render(
+      <QueryClientProvider client={client}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/flows/flow-1/edit']}>
+            <Routes>
+              <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
+              <Route path="/flows" element={<div>Workflows list</div>} />
+            </Routes>
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  it('debounce-autosaves an edit, and the receipt says so', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    await screen.findByRole('button', { name: /^Run$/ });
+
+    addStep('Set fields');
+    expect(putCalls()).toHaveLength(0); // not yet — still inside the debounce
+
+    await waitFor(() => expect(putCalls()).toHaveLength(1), {
+      timeout: AUTOSAVE_DEBOUNCE_MS + 2000,
+    });
+    const body = JSON.parse(String((putCalls()[0][1] as RequestInit).body));
+    expect(body.definition.nodes).toHaveLength(2);
+
+    await waitFor(() => expect(screen.getByTestId('save-status')).toHaveTextContent(/Saved/));
+  });
+
+  it('edits inside the debounce window coalesce into one save', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    await screen.findByRole('button', { name: /^Run$/ });
+
+    addStep('Set fields');
+    addStep('Set fields');
+
+    await waitFor(() => expect(putCalls().length).toBeGreaterThan(0), {
+      timeout: AUTOSAVE_DEBOUNCE_MS + 2000,
+    });
+    // If the second edit had started its own timer instead of resetting the
+    // first, a second PUT would land here too — give it the same window.
+    await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_DEBOUNCE_MS + 200));
+    expect(putCalls()).toHaveLength(1);
+    const body = JSON.parse(String((putCalls()[0][1] as RequestInit).body));
+    expect(body.definition.nodes).toHaveLength(3);
+  });
+
+  it('a code-managed flow never autosaves — Save is the only path in', async () => {
+    stubApi(codeManaged('pipeline'));
+    renderEditor();
+    await screen.findByRole('button', { name: /^Run$/ });
+
+    addStep('Set fields');
+    await new Promise((resolve) => setTimeout(resolve, AUTOSAVE_DEBOUNCE_MS + 500));
+
+    expect(putCalls()).toHaveLength(0);
+    expect(
+      screen.queryByRole('dialog', { name: /override code-managed/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('confirms before leaving with an unsaved edit', async () => {
+    stubApi(flow('pipeline'));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderEditorWithFlowsRoute();
+    await screen.findByRole('button', { name: /^Run$/ });
+
+    addStep('Set fields');
+    const backLink = () => screen.getByRole('link', { name: /Workflows/ });
+
+    fireEvent.click(backLink());
+    expect(confirm).toHaveBeenCalled();
+    expect(screen.queryByText('Workflows list')).not.toBeInTheDocument();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(backLink());
+    await waitFor(() => expect(screen.getByText('Workflows list')).toBeTruthy());
+    confirm.mockRestore();
+  });
+
+  it('leaves without a prompt when nothing has changed', async () => {
+    stubApi(flow('pipeline'));
+    const confirm = vi.spyOn(window, 'confirm');
+    renderEditorWithFlowsRoute();
+    await screen.findByRole('button', { name: /^Run$/ });
+
+    fireEvent.click(screen.getByRole('link', { name: /Workflows/ }));
+    await waitFor(() => expect(screen.getByText('Workflows list')).toBeTruthy());
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it('warns on tab close only while there is unsaved work', async () => {
+    stubApi(flow('pipeline'));
+    renderEditor();
+    await screen.findByRole('button', { name: /^Run$/ });
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+
+    addStep('Set fields');
+    await waitFor(() =>
+      expect(addSpy.mock.calls.some(([type]) => type === 'beforeunload')).toBe(true),
+    );
+
+    // The autosave that follows persists the edit, which should tear the
+    // listener back down — a saved canvas has nothing left to warn about.
+    await waitFor(
+      () => expect(removeSpy.mock.calls.some(([type]) => type === 'beforeunload')).toBe(true),
+      { timeout: AUTOSAVE_DEBOUNCE_MS + 2000 },
+    );
+    addSpy.mockRestore();
+    removeSpy.mockRestore();
   });
 });

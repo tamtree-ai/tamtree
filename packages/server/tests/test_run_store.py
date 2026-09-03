@@ -537,7 +537,10 @@ async def _seed_handler_flow(
     published: bool = True,
 ) -> str:
     """A handler flow for `create_error_run` (P9.2): optionally published
-    (flow_versions row + active_version_id, per the 0031 invariants)."""
+    (flow_versions row + active_version_id, per the 0031 invariants). The
+    name carries the flow id's own suffix — flow names are unique per
+    workspace now, and a test seeding several handlers in one workspace
+    (unpublished vs. crew vs. pipeline) needs each to get its own."""
     flow_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
     definition = (
         f'{{"api_version": "tamtree.dev/v1", "flow_type": "{flow_type}", "nodes": [],'
@@ -547,9 +550,9 @@ async def _seed_handler_flow(
         await conn.execute(
             text(
                 "INSERT INTO flows (id, workspace_id, name, flow_type)"
-                " VALUES (:id, :ws, 'handler', :ft)"
+                " VALUES (:id, :ws, :name, :ft)"
             ),
-            {"id": flow_id, "ws": ws_id, "ft": flow_type},
+            {"id": flow_id, "ws": ws_id, "name": f"handler-{flow_id[:8]}", "ft": flow_type},
         )
         if published:
             await conn.execute(

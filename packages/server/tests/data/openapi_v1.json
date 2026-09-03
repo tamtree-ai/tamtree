@@ -13062,6 +13062,28 @@
             "title": "Tags",
             "type": "array"
           },
+          "template_install_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Install Id"
+          },
+          "template_package_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Package Name"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",

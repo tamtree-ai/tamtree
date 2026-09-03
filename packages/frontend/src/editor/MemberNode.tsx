@@ -24,16 +24,18 @@
  * "next" — the lead fans out to all of them at once), and no inline rename (a
  * member's name is a field in its panel, not an id other steps reference).
  *
- * Selection is `TamtreeNode`'s own selected treatment — brand border and ring,
- * **never** a size change — so a selected member and a selected step are one
- * gesture with one result.
+ * Selection, the edit pencil and the delegate-edge highlight all follow the
+ * lead step's contract — `STATE_CLASS`, `onEditNode`, and a `selected` stamp
+ * on the projection edge — so a crew canvas reads as one object, not two.
  */
 
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import { Handle, Position, useStore, type NodeProps } from '@xyflow/react';
+import { Pencil } from 'lucide-react';
 import { memo } from 'react';
 
 import { cn } from '../lib/utils';
 import { useCanvasActions } from './canvas-actions';
+import { canvasTapProps, counterScaleStyle, useCanvasCounterScale } from './canvas-touch';
 import {
   MEMBER_TARGET_HANDLE,
   type MemberCanvasNode,
@@ -46,7 +48,15 @@ import {
   NodeMetaLine,
 } from './node-label';
 import { MemberIcon } from './node-icons';
-import { MEMBER_TILE, TILE_RADIUS, TILE_SIZE, tileStyle } from './tiles';
+import {
+  LABEL_COLLAPSE_ZOOM,
+  MEMBER_TILE,
+  STATE_CLASS,
+  TILE_RADIUS,
+  TILE_SIZE,
+  tileState,
+  tileStyle,
+} from './tiles';
 
 /* CF5: the member's own colour and its own drawing, both shared with the
    inspector band and the crew catalogue's cards. It was `KIND_TILE.ai_sub` — the
@@ -62,7 +72,7 @@ const ICON_SIZE = 24;
  *  first one will. Only the border differs, which is the whole difference
  *  between "someone is here" and "someone could be". */
 const BOX_CLASS =
-  'relative flex h-full w-full items-center justify-center text-lg transition-[box-shadow,border-color] duration-short ease-standard';
+  'relative flex h-full w-full items-center justify-center border-solid text-lg transition-[transform,box-shadow,border-color,border-width] duration-short ease-standard hover:-translate-y-0.5 hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]';
 
 /**
  * The counts, as one suffix on the meta line rather than as chips.
@@ -81,8 +91,17 @@ function capabilityLine(toolCount: number, skillCount: number): string | null {
   return parts.length ? parts.join(' · ') : null;
 }
 
-export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps<MemberCanvasNode>) {
+export const MemberNode = memo(function MemberNode({
+  id,
+  data,
+  selected,
+}: NodeProps<MemberCanvasNode>) {
   const { name, description, toolCount, skillCount } = data.member;
+  const { onEditNode } = useCanvasActions();
+  const zoom = useStore((store) => store.transform[2]);
+  const collapsed = zoom < LABEL_COLLAPSE_ZOOM;
+  const counter = useCanvasCounterScale();
+  const state = tileState('idle', Boolean(selected));
   const counts = capabilityLine(toolCount, skillCount);
   /* One line under the name, chosen by precedence rather than stacked: what
      this member is *for* beats what it is carrying, and a member with both
@@ -105,17 +124,40 @@ export const MemberNode = memo(function MemberNode({ data, selected }: NodeProps
           border: '2px solid var(--line-2)',
         }}
       />
+      {onEditNode && !collapsed && (
+        <button
+          type="button"
+          data-testid="node-edit"
+          aria-label={`Edit ${label}`}
+          title={`Edit ${label}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onEditNode(id);
+          }}
+          {...canvasTapProps(() => onEditNode(id))}
+          style={{
+            left: -10,
+            top: -10,
+            ...counterScaleStyle(counter, 'bottom right'),
+          }}
+          className={cn(
+            'canvas-counter nodrag nopan pointer-events-auto absolute z-[6]',
+            'flex size-[22px] items-center justify-center rounded-full',
+            'border border-line bg-surface text-ink-2 shadow-pop',
+            'hover:bg-hover hover:text-ink',
+            'transition-opacity duration-short ease-standard',
+            'pointer-coarse:size-11',
+            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+          )}
+        >
+          <Pencil className="h-3 w-3" aria-hidden />
+        </button>
+      )}
       <div
         data-selected={selected || undefined}
         title={description || label}
-        className={cn(
-          BOX_CLASS,
-          'border',
-          selected
-            ? 'border-brand shadow-[0_0_0_3px_rgba(var(--brand-rgb),.26),0_8px_18px_-10px_rgba(17,24,39,.22)]'
-            : '[border-color:color-mix(in_srgb,currentColor_30%,transparent)] hover:shadow-[0_8px_18px_-10px_rgba(17,24,39,.26)]',
-        )}
-        style={{ borderRadius: TILE_RADIUS, ...tileStyle(tile) }}
+        className={cn(BOX_CLASS, STATE_CLASS[state])}
+        style={{ borderRadius: TILE_RADIUS, color: tile.ink, ...tileStyle(tile) }}
       >
         <MemberIcon size={ICON_SIZE} />
       </div>

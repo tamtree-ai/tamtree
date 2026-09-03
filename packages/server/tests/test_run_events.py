@@ -99,12 +99,15 @@ async def _workspace_id(api: httpx.AsyncClient, admin_engine: AsyncEngine) -> st
 
 
 async def _seed_run(admin_engine: AsyncEngine, workspace_id: str) -> str:
-    """A flow and a completed run to hang trace events off."""
+    """A flow and a completed run to hang trace events off. The name carries
+    the flow id's own suffix — flow names are unique per workspace now, and a
+    caller seeding two runs in the same workspace (a run and a foreign run to
+    contrast it against) needs two flows that don't collide."""
     flow_id, run_id = str(uuid.uuid4()), str(uuid.uuid4())
     async with admin_engine.begin() as conn:
         await conn.execute(
-            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'traced')"),
-            {"id": flow_id, "ws": workspace_id},
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": flow_id, "ws": workspace_id, "name": f"traced-{flow_id[:8]}"},
         )
         await conn.execute(
             text(

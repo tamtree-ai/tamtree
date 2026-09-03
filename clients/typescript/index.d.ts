@@ -5758,6 +5758,10 @@ export interface components {
              * @default []
              */
             tags: components["schemas"]["FlowTagOut"][];
+            /** Template Install Id */
+            template_install_id?: string | null;
+            /** Template Package Name */
+            template_package_name?: string | null;
             /**
              * Updated At
              * Format: date-time

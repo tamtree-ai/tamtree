@@ -57,12 +57,15 @@ async def _insert_usage(
     cost_usd: str,
 ) -> None:
     """Seed one usage_ledger row for the workspace, straight past RLS as the
-    admin role — mirrors what tamtree_engine writes after a run step."""
+    admin role — mirrors what tamtree_engine writes after a run step. The
+    flow name carries the flow id's own suffix — flow names are unique per
+    workspace now, and a test seeding several usage rows in one workspace
+    needs each to get its own."""
     run_id, flow_id = str(uuid.uuid4()), str(uuid.uuid4())
     async with admin_engine.begin() as conn:
         await conn.execute(
-            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'usage flow')"),
-            {"id": flow_id, "ws": workspace_id},
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": flow_id, "ws": workspace_id, "name": f"usage flow-{flow_id[:8]}"},
         )
         await conn.execute(
             text(

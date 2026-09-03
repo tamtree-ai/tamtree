@@ -199,7 +199,7 @@ describe('ParamPanel field rendering', () => {
 
   it('keeps the trigger Test data strip', () => {
     panel([FIELDS.string], {}, [], { kind: 'trigger', name: 'tamtree.manual_trigger' });
-    expect(screen.getByText('Starts with — nothing yet')).toBeInTheDocument();
+    expect(screen.getByText('No start data pinned yet')).toBeInTheDocument();
     expect(screen.queryByText('Input')).not.toBeInTheDocument();
   });
 

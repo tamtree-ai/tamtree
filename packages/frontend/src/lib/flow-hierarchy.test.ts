@@ -18,6 +18,8 @@ function makeFlow(overrides: Partial<StudioFlow> = {}): StudioFlow {
     description: null,
     tags: [],
     managed_by: null,
+    template_install_id: null,
+    template_package_name: null,
     created_at: '2026-07-01T00:00:00Z',
     updated_at: '2026-07-01T00:00:00Z',
     ...overrides,
@@ -111,5 +113,54 @@ describe('buildFlowHierarchy (T2.3)', () => {
     expect(names(tree.topLevel)).toEqual(['Root']);
     expect(names(tree.childrenOf.get('r')!.map((entry) => entry.flow))).toEqual(['Middle']);
     expect(names(tree.childrenOf.get('m')!.map((entry) => entry.flow))).toEqual(['Leaf']);
+  });
+
+  it('nests sibling flows from the same template install under the first', () => {
+    const a = makeFlow({
+      id: 'a',
+      name: 'Daily triage',
+      template_install_id: 'inst-1',
+      template_package_name: 'support-crew',
+    });
+    const b = makeFlow({
+      id: 'b',
+      name: 'Escalation crew',
+      template_install_id: 'inst-1',
+      template_package_name: 'support-crew',
+    });
+    const other = makeFlow({ id: 'o', name: 'Hand built' });
+
+    const tree = buildFlowHierarchy([a, b, other]);
+
+    expect(names(tree.topLevel)).toEqual(['Daily triage', 'Hand built']);
+    expect(tree.childrenOf.get('a')!.map((entry) => entry.flow.name)).toEqual(['Escalation crew']);
+    expect(tree.childrenOf.get('a')![0].fromTemplate).toBe('support-crew');
+  });
+
+  it('does not group a lone template flow, and still nests a loop body first', () => {
+    const parent = makeFlow({
+      id: 'p',
+      name: 'Daily triage',
+      sub_workflow_ids: ['c'],
+      template_install_id: 'inst-1',
+      template_package_name: 'support-crew',
+    });
+    const child = makeFlow({ id: 'c', name: 'Loop body', has_subworkflow_trigger: true });
+    const sibling = makeFlow({
+      id: 's',
+      name: 'Escalation crew',
+      template_install_id: 'inst-1',
+      template_package_name: 'support-crew',
+    });
+
+    const tree = buildFlowHierarchy([parent, child, sibling]);
+
+    expect(names(tree.topLevel)).toEqual(['Daily triage']);
+    expect(tree.childrenOf.get('p')!.map((entry) => entry.flow.name)).toEqual([
+      'Loop body',
+      'Escalation crew',
+    ]);
+    expect(tree.childrenOf.get('p')![0].fromTemplate).toBeUndefined();
+    expect(tree.childrenOf.get('p')![1].fromTemplate).toBe('support-crew');
   });
 });

@@ -28,6 +28,12 @@ export interface StudioFlow {
    *  one) so `/flows` nests a Loop added minutes ago and not yet published.
    *  May contain the id of a deleted flow; consumers tolerate it. */
   sub_workflow_ids: string[];
+  /** The template install that created this flow, when it came from a package.
+   *  Sibling flows that share this id nest together on `/flows`. Absent on
+   *  hand-built drafts and on installs that predate provenance. */
+  template_install_id?: string | null;
+  /** Display name of that package, for the "from ‹package›" chip. */
+  template_package_name?: string | null;
   /** P9.3 organization: the flow's folder, or `null` when unfiled. */
   folder_id: string | null;
   /** `EntityCard`'s description slot; `null`/empty omits the slot entirely

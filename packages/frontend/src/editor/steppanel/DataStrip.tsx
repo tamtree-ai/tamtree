@@ -51,7 +51,7 @@
  * (inert) stays in the header; the control moved one row down.
  */
 
-import { Check, ChevronDown, Pencil, Radio, Rewind, Trash2, Type, Zap } from 'lucide-react';
+import { Check, ChevronDown, Pencil, Pin, Radio, Rewind, Trash2, Type, Zap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 
 import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/ui';
@@ -76,6 +76,15 @@ import { flattenItem, sampleText } from './InputCard';
 /** The chip's words. A fixture with no recorded source predates the field and
  *  reads as hand entry, which is what every fixture was before there was
  *  anywhere else to get one from. */
+/** The sentence that names this card as the pin later steps read. Kept as one
+ *  string so the empty state, the editor footer, and the collapsed summary
+ *  cannot drift apart. */
+const PIN_HINT = (
+  <>
+    Later steps read this pin with <code className="font-mono">{"{{ $json['field'] }}"}</code>.
+  </>
+);
+
 export function sourceLabel(source: TestDataSource | undefined): string {
   if (!source) return 'Entered by hand';
   const when = source.at ? ` · ${relativeTime(source.at)}` : '';
@@ -240,7 +249,7 @@ export function DataStrip({
 
   if (editor === 'manual' || editor === 'paste') {
     return (
-      <StepCard title="Test data" icon={Zap} accessory={accessory}>
+      <StepCard title="Pinned start data" icon={Pin} accessory={accessory}>
         <TestDataForm
           text={text}
           onChange={setText}
@@ -262,8 +271,7 @@ export function DataStrip({
           </Button>
         </div>
         <p className="text-xs leading-snug text-ink-3">
-          Steps read it with <code className="font-mono">{"{{ $json['field'] }}"}</code>. Leave it
-          empty to run with no data.
+          {PIN_HINT} Leave it empty to run with no data.
         </p>
       </StepCard>
     );
@@ -271,7 +279,7 @@ export function DataStrip({
 
   if (editor === 'previous-run' && flowId && nodeId) {
     return (
-      <StepCard title="Test data" icon={Zap} accessory={accessory}>
+      <StepCard title="Pinned start data" icon={Pin} accessory={accessory}>
         {refused && <p className="text-xs leading-snug text-warn-ink">{refused}</p>}
         <PreviousRunPicker
           flowId={flowId}
@@ -294,7 +302,7 @@ export function DataStrip({
 
   if (editor === 'capture' && flowId && nodeId) {
     return (
-      <StepCard title="Test data" icon={Zap} accessory={accessory}>
+      <StepCard title="Pinned start data" icon={Pin} accessory={accessory}>
         {refused && <p className="text-xs leading-snug text-warn-ink">{refused}</p>}
         <WebhookCaptureSection
           flowId={flowId}
@@ -321,12 +329,12 @@ export function DataStrip({
      be the empty state, said twice. */
   if (!has) {
     return (
-      <StepCard title="Starts with — nothing yet" icon={Zap} accessory={accessory}>
+      <StepCard title="No start data pinned yet" icon={Pin} accessory={accessory}>
         {/* Honest about the consequence, not just the absence — and "run with
             no data" is a real choice, said out loud, so the card never reads as
             an unfinished form. */}
-        <CompactEmpty icon={Zap}>
-          This run starts with no data. Steps that read{' '}
+        <CompactEmpty icon={Pin}>
+          This run starts with no data. {PIN_HINT} Steps that read{' '}
           <code className="font-mono">{"{{ $json['…'] }}"}</code> will find nothing.
         </CompactEmpty>
         {onChange && (
@@ -352,22 +360,25 @@ export function DataStrip({
 
   return (
     <StepCard
-      title={`Starts with ${count === 1 ? '1 field' : `${count} fields`}`}
-      icon={Zap}
+      title={`Pinned start · ${count === 1 ? '1 field' : `${count} fields`}`}
+      icon={Pin}
       accessory={accessory}
       collapsible
       /* Collapsed by role: a trigger's payload is not written *against* by the
          trigger's own fields, so it rests shut. What stays visible is the part
-         an author needs at a glance — the names. */
+         an author needs at a glance — the names, and that this *is* the pin. */
       defaultOpen={false}
       description={
         shownNames.length > 0 ? (
-          <span className="font-mono">
-            {shownNames.join(' · ')}
-            {moreNames > 0 && ` · +${moreNames}`}
+          <span>
+            <span className="font-mono">
+              {shownNames.join(' · ')}
+              {moreNames > 0 && ` · +${moreNames}`}
+            </span>
+            <span className="mt-0.5 block text-ink-3">{PIN_HINT}</span>
           </span>
         ) : (
-          'This payload is an object with no fields on it.'
+          <>This payload is an object with no fields on it. {PIN_HINT}</>
         )
       }
     >

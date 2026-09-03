@@ -93,6 +93,50 @@ describe('MemberNode', () => {
     expect(selected.container.querySelector('[data-selected]')).not.toBeNull();
     expect(selected.container.firstElementChild).toHaveStyle({ width: '60px', height: '60px' });
   });
+
+  it('draws the same selection ring as a step tile', () => {
+    const { container } = renderMember({ name: 'X' }, true);
+    const box = container.querySelector('[data-selected]');
+    expect(box?.className).toContain('[outline:3px_solid_var(--brand)]');
+  });
+
+  it('opens the member panel from the tile pencil, like a step', () => {
+    const onEditNode = vi.fn();
+    render(
+      <ReactFlowProvider>
+        <CanvasActionsProvider value={{ onEditNode }}>
+          <MemberNode
+            id="member:agent_1:0"
+            type={MEMBER_NODE_TYPE}
+            data={{
+              member: {
+                id: 'member:agent_1:0',
+                agentNodeId: 'agent_1',
+                index: 0,
+                position: { x: 0, y: 0 },
+                name: 'Researcher',
+                description: '',
+                toolCount: 0,
+                skillCount: 0,
+                member: { name: 'Researcher' },
+              },
+            }}
+            selected={false}
+            dragging={false}
+            zIndex={0}
+            isConnectable
+            positionAbsoluteX={0}
+            positionAbsoluteY={0}
+            deletable={false}
+            selectable={false}
+            draggable={false}
+          />
+        </CanvasActionsProvider>
+      </ReactFlowProvider>,
+    );
+    fireEvent.click(screen.getByTestId('node-edit'));
+    expect(onEditNode).toHaveBeenCalledWith('member:agent_1:0');
+  });
 });
 
 describe('MemberGhostNode (CF1.4)', () => {

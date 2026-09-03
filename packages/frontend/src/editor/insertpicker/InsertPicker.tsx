@@ -1024,8 +1024,17 @@ export function InsertPicker({
         aria-label="Insert data"
         className="w-[380px] p-0"
         onCloseAutoFocus={(event) => {
-          event.preventDefault();
-          onReturnFocus?.();
+          // No current caller supplies `onReturnFocus` (grep confirms it),
+          // so unconditionally calling `preventDefault` here suppressed
+          // Radix's own focus-restore-to-trigger behavior and replaced it
+          // with a no-op — closing the popover dropped focus to `<body>`
+          // instead of returning it to the trigger button. Only override
+          // Radix's default when a caller actually wants to; otherwise let
+          // it do what it already does correctly.
+          if (onReturnFocus) {
+            event.preventDefault();
+            onReturnFocus();
+          }
         }}
       >
         {body}

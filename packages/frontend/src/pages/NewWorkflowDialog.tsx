@@ -41,12 +41,14 @@ export function NewWorkflowDialog({
   onCreate,
   onClose,
   creating,
+  error,
 }: {
   kind: WorkflowKind;
   onKindChange: (kind: WorkflowKind) => void;
   onCreate: (name: string) => void;
   onClose: () => void;
   creating: boolean;
+  error?: string | null;
 }) {
   const [name, setName] = useState(() => defaultNameFor(kind));
   // Tracks whether the author has typed a name of their own — once they have,
@@ -90,7 +92,7 @@ export function NewWorkflowDialog({
           </button>
         </div>
         <div className="space-y-4 px-5 py-4">
-          <Field htmlFor="new-workflow-name" label="Name">
+          <Field htmlFor="new-workflow-name" label="Name" error={error}>
             {(field) => (
               <Input
                 {...field}

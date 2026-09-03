@@ -1492,6 +1492,13 @@ export function FlowsPage() {
           onCreate={(name) => create.mutate({ kind, name })}
           onClose={() => setDialogOpen(false)}
           creating={create.isPending}
+          error={
+            create.isError
+              ? create.error instanceof Error
+                ? create.error.message
+                : 'Could not create this workflow.'
+              : null
+          }
         />
       )}
     </div>

@@ -289,12 +289,15 @@ export function FlowEditorPage() {
      kept here (ref, not state — no re-render per drag) for save/run. */
   const draft = useRef<FlowDefinition | null>(null);
   /* What the server currently holds, so edits can be told apart from the
-     canvas's own mount-time echo of the definition it was handed (the same
-     `onDefinitionChange` effect fires once on load with nothing changed).
-     A ref write during render, same convention as `activeRunIdRef` below —
-     it only ever needs to be set once, the first render `editorDefinition`
-     exists, and an effect would race the canvas's first emission. */
+     canvas's own mount-time echo of the definition it was handed. That echo
+     is *not* the raw `editorDefinition` — `FlowCanvas` re-serializes through
+     `graphToFlow` on every emission (defaulted fields, an injected
+     `settings.test_data_sources`, …), so seeding this from the server
+     response directly compares apples to the canvas's oranges and reads
+     dirty from the first frame. `seededRef` instead treats the canvas's own
+     *first* emission as the clean baseline, whatever shape it normalizes to. */
   const persistedDefinitionRef = useRef<FlowDefinition | null>(null);
+  const seededRef = useRef(false);
   const [dirty, setDirty] = useState(false);
 
   /* Autosave's three moving parts, all refs so `onDefinitionChange` (a `[]`
@@ -308,6 +311,12 @@ export function FlowEditorPage() {
 
   const onDefinitionChange = useCallback((definition: FlowDefinition) => {
     draft.current = definition;
+    if (!seededRef.current) {
+      seededRef.current = true;
+      persistedDefinitionRef.current = definition;
+      setDirty(false);
+      return;
+    }
     const persisted = persistedDefinitionRef.current;
     const changed = persisted !== null && JSON.stringify(definition) !== JSON.stringify(persisted);
     setDirty(changed);
@@ -722,9 +731,6 @@ export function FlowEditorPage() {
     if (!flow?.definition) return null;
     return { ...flow.definition, flow_type: flow.flow_type };
   }, [flow]);
-  if (persistedDefinitionRef.current === null && editorDefinition) {
-    persistedDefinitionRef.current = editorDefinition;
-  }
 
   // Type conversion (Task 3.2). A still-empty flow switches type by swapping in
   // the opposite starter; the server re-derives flow_type + task_queue from the
@@ -742,13 +748,11 @@ export function FlowEditorPage() {
     },
     onSuccess: (updated) => {
       draft.current = null;
-      // The canvas re-mounts on the new flow_type (keyed below) and re-emits
-      // its own definition as clean, but that emission races this callback —
-      // set the baseline here too, so there is no frame where the fresh
-      // starter reads as dirty against the type it replaced.
-      if (updated.definition) {
-        persistedDefinitionRef.current = { ...updated.definition, flow_type: updated.flow_type };
-      }
+      // The canvas re-mounts on the new flow_type (keyed below), so its next
+      // emission is a fresh mount echo — let `onDefinitionChange` reseed the
+      // baseline from *that* rather than from `updated.definition` directly
+      // (same normalization mismatch `seededRef` exists to avoid).
+      seededRef.current = false;
       setDirty(false);
       setSettingsOpen(false);
       onFlowChanged(updated);

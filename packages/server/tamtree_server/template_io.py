@@ -36,6 +36,7 @@ from tamtree_ai.skillscan import scan_skill_markdown
 from tamtree_sdk import (
     CredentialSlot,
     FlowDefinition,
+    LoadedPlugin,
     ModelSlot,
     PluginRegistry,
     PluginRequirement,
@@ -459,34 +460,50 @@ def _numeric_version(version: str) -> str:
     return ".".join(parts) if parts else version
 
 
+def unsatisfied_plugin_requirement(
+    requirement: PluginRequirement, loaded: dict[str, LoadedPlugin]
+) -> str | None:
+    """The reason `requirement` is not satisfied by `loaded` (`registry.plugins()`),
+    or `None` if it is. Split out of `check_plugin_requirements` so the catalog
+    endpoint's readiness check (A3) can ask this per-template without raising —
+    `registry.plugins()` is in-memory, so callers may call this in a loop."""
+    plugin = loaded.get(requirement.name)
+    if plugin is None:
+        return (
+            f"this template needs the plugin {requirement.name!r}, which is not "
+            "installed on this instance"
+        )
+    for contract, wanted in requirement.contracts.items():
+        have = (
+            plugin.manifest.version
+            if contract == "plugin"
+            else plugin.manifest.contracts.sdk
+            if contract == "sdk"
+            else None
+        )
+        try:
+            ok = have is not None and satisfies(_numeric_version(have), wanted)
+        except ValueError:
+            ok = False
+        if not ok:
+            return (
+                f"plugin {requirement.name!r} does not satisfy the template's "
+                f"{contract} requirement {wanted!r} (installed: {have!r})"
+            )
+    return None
+
+
 def check_plugin_requirements(package: TemplatePackage, registry: PluginRegistry) -> None:
     loaded = registry.plugins()
     for requirement in package.manifest.spec.requires.plugins:
-        plugin = loaded.get(requirement.name)
-        if plugin is None:
-            raise TemplateError(
-                "plugin_missing",
-                f"this template needs the plugin {requirement.name!r}, which is not "
-                "installed on this instance",
+        reason = unsatisfied_plugin_requirement(requirement, loaded)
+        if reason is not None:
+            code = (
+                "plugin_missing"
+                if requirement.name not in loaded
+                else "plugin_contract_unsatisfied"
             )
-        for contract, wanted in requirement.contracts.items():
-            have = (
-                plugin.manifest.version
-                if contract == "plugin"
-                else plugin.manifest.contracts.sdk
-                if contract == "sdk"
-                else None
-            )
-            try:
-                ok = have is not None and satisfies(_numeric_version(have), wanted)
-            except ValueError:
-                ok = False
-            if not ok:
-                raise TemplateError(
-                    "plugin_contract_unsatisfied",
-                    f"plugin {requirement.name!r} does not satisfy the template's "
-                    f"{contract} requirement {wanted!r} (installed: {have!r})",
-                )
+            raise TemplateError(code, reason)
 
 
 # -- export ---------------------------------------------------------------------

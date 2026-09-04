@@ -824,6 +824,46 @@ async def test_gallery_lists_the_examples(importer: httpx.AsyncClient) -> None:
     assert "data-stamper" in names
 
 
+async def test_catalog_lists_examples_with_readiness(importer: httpx.AsyncClient) -> None:
+    resp = await importer.get("/api/templates/catalog")
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    by_name = {item["name"]: item for item in items}
+    assert "support-crew" in by_name
+    entry = by_name["support-crew"]
+    assert entry["readiness"] in ("ready", "needs-setup", "blocked")
+    assert entry["trust"] == "official"
+    assert entry["stats"] is None
+    assert entry["id"] == "official/support-crew"
+    assert entry["title"]  # derived, non-empty even with no catalog block
+    assert entry["shape"] is not None
+    assert entry["shape"]["kind"] == "crew"
+
+
+async def test_catalog_detail_route_returns_readme_and_resources(
+    importer: httpx.AsyncClient,
+) -> None:
+    resp = await importer.get("/api/templates/official/support-crew")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["name"] == "support-crew"
+    assert isinstance(body["readme"], str)
+    assert body["resources"]
+    assert any(r["kind"] == "Flow" for r in body["resources"])
+
+
+async def test_catalog_detail_route_404s_for_unknown_source(
+    importer: httpx.AsyncClient,
+) -> None:
+    resp = await importer.get("/api/templates/community/nope")
+    assert resp.status_code == 404
+
+
+async def test_catalog_detail_route_404s_for_unknown_name(importer: httpx.AsyncClient) -> None:
+    resp = await importer.get("/api/templates/official/does-not-exist")
+    assert resp.status_code == 404
+
+
 async def test_every_packaged_example_imports_cleanly(importer: httpx.AsyncClient) -> None:
     directories = sorted(p.name for p in gallery_dir().iterdir() if p.is_dir())
     assert directories, "examples/templates must not be empty"

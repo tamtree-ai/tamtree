@@ -1670,6 +1670,239 @@
         "title": "BudgetPut",
         "type": "object"
       },
+      "CatalogAuthorOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "CatalogAuthorOut",
+        "type": "object"
+      },
+      "CatalogEntry": {
+        "description": "Catalog spec \u00a76's entry shape, projected from a local (bundled)\nsource \u2014 `trust` is always `official` and `stats` always `None` for\nWave A; the registry (Wave C) fills the same shape from a signed index.",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/CatalogAuthorOut"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "integrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package_url": {
+            "title": "Package Url",
+            "type": "string"
+          },
+          "primitives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primitives",
+            "type": "array"
+          },
+          "readiness": {
+            "title": "Readiness",
+            "type": "string"
+          },
+          "requires": {
+            "$ref": "#/components/schemas/CatalogRequiresOut"
+          },
+          "setup_minutes": {
+            "title": "Setup Minutes",
+            "type": "integer"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShapeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stats": {
+            "title": "Stats",
+            "type": "null"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trust": {
+            "title": "Trust",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "title",
+          "description",
+          "summary",
+          "category",
+          "integrations",
+          "primitives",
+          "tags",
+          "author",
+          "license",
+          "homepage",
+          "trust",
+          "requires",
+          "readiness",
+          "missing",
+          "shape",
+          "setup_minutes",
+          "package_url"
+        ],
+        "title": "CatalogEntry",
+        "type": "object"
+      },
+      "CatalogPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CatalogPage",
+        "type": "object"
+      },
+      "CatalogRequiresOut": {
+        "description": "Mirrors `TemplateRequires` (catalog spec \u00a76 `requires`) \u2014 drives\nreadiness locally; `tools` is informational and never blocks (\u00a78).",
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialSlotOut"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "knowledge": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeSlotOut"
+            },
+            "title": "Knowledge",
+            "type": "array"
+          },
+          "mcp": {
+            "items": {
+              "$ref": "#/components/schemas/McpSlotOut"
+            },
+            "title": "Mcp",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelSlotOut"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "plugins": {
+            "items": {
+              "$ref": "#/components/schemas/PluginRequirementOut"
+            },
+            "title": "Plugins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "credentials",
+          "models",
+          "plugins",
+          "mcp",
+          "knowledge"
+        ],
+        "title": "CatalogRequiresOut",
+        "type": "object"
+      },
       "ChangeProposalCreate": {
         "properties": {
           "member_name": {
@@ -8255,6 +8488,36 @@
         "title": "KeyOut",
         "type": "object"
       },
+      "KnowledgeSlotOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "embedder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedder"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "description",
+          "embedder"
+        ],
+        "title": "KnowledgeSlotOut",
+        "type": "object"
+      },
       "LeftWorkspace": {
         "properties": {
           "workspaces_remaining": {
@@ -8674,6 +8937,32 @@
         "title": "McpServerUsagePage",
         "type": "object"
       },
+      "McpSlotOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slot",
+          "description",
+          "tools"
+        ],
+        "title": "McpSlotOut",
+        "type": "object"
+      },
       "MeCapabilities": {
         "properties": {
           "can_create_workspace": {
@@ -9024,6 +9313,24 @@
           "keys"
         ],
         "title": "MetadataKeysOut",
+        "type": "object"
+      },
+      "MissingOut": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "MissingOut",
         "type": "object"
       },
       "ModelCollectionCreate": {
@@ -12243,6 +12550,80 @@
         "title": "SessionOut",
         "type": "object"
       },
+      "ShapeNodeOut": {
+        "properties": {
+          "g": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "G"
+          },
+          "i": {
+            "title": "I",
+            "type": "integer"
+          },
+          "k": {
+            "title": "K",
+            "type": "string"
+          }
+        },
+        "required": [
+          "i",
+          "k",
+          "g"
+        ],
+        "title": "ShapeNodeOut",
+        "type": "object"
+      },
+      "ShapeOut": {
+        "properties": {
+          "edges": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ShapeNodeOut"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "title": "ShapeOut",
+        "type": "object"
+      },
       "SkillCreate": {
         "properties": {
           "content_md": {
@@ -13717,6 +14098,161 @@
           "created_at"
         ],
         "title": "TagOut",
+        "type": "object"
+      },
+      "TemplateDetailOut": {
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/CatalogAuthorOut"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "integrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package_url": {
+            "title": "Package Url",
+            "type": "string"
+          },
+          "primitives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primitives",
+            "type": "array"
+          },
+          "readiness": {
+            "title": "Readiness",
+            "type": "string"
+          },
+          "readme": {
+            "title": "Readme",
+            "type": "string"
+          },
+          "requires": {
+            "$ref": "#/components/schemas/CatalogRequiresOut"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceSummary"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "setup_minutes": {
+            "title": "Setup Minutes",
+            "type": "integer"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShapeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stats": {
+            "title": "Stats",
+            "type": "null"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trust": {
+            "title": "Trust",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "title",
+          "description",
+          "summary",
+          "category",
+          "integrations",
+          "primitives",
+          "tags",
+          "author",
+          "license",
+          "homepage",
+          "trust",
+          "requires",
+          "readiness",
+          "missing",
+          "shape",
+          "setup_minutes",
+          "package_url",
+          "resources",
+          "readme"
+        ],
+        "title": "TemplateDetailOut",
         "type": "object"
       },
       "TestConnectorResult": {

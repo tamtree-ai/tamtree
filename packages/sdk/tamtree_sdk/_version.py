@@ -335,4 +335,17 @@ from typing import Final
 # longer a candidate for that fallback, so a body whose steps all emitted
 # nothing now returns nothing instead of the pass's own input echoed back as
 # though it were output. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.31.0"
+# 1.32.0 (agent-step autonomy): behaviour change on `ExecutionContext.run_tool`
+# — a `side_effecting` ToolSpec is no longer refused outright. It executes when
+# the spec carries `allow_autonomous` (SEC-F3/§6.8's per-tool, audit-logged
+# opt-out from the approval gate, already on `ToolSpec` and already honored by
+# the crew harness); without the flag it is refused exactly as before, because a
+# pipeline step still has no §6.8 seam to park on. No signature changed and no
+# field was added, so a node written against 1.31.0 compiles and runs unchanged
+# — but it may now be handed a side-effecting tool where the seam previously
+# guaranteed it could not be, which is why this is recorded rather than silent.
+# The engine also now mints the §17.6 idempotency key for such calls
+# (`{run_id}:{node_id}:{ordinal}:{input digest}`) instead of passing None, so an
+# activity retry dedups an identical call rather than acting twice. `^1.x` pins
+# load unchanged.
+CONTRACTS_VERSION: Final = "1.32.0"

@@ -132,9 +132,10 @@ class ExecutionContext(Protocol):
     # runtime's *result*, not the runtime itself — the engine keeps the choke
     # point, so workspace scoping, this run's binary store (§6.2: a tool that
     # returns bytes stores refs) and the idempotency-key policy are decided in
-    # one place rather than per node. Read-only tools only: a `side_effecting`
-    # spec is refused here, because a pipeline step has no §6.8 approval seam
-    # to park on. Raises when the worker was booted without a tool runtime.
+    # one place rather than per node. A `side_effecting` spec runs only when it
+    # carries `allow_autonomous` (SEC-F3/§6.8); without that flag it is refused
+    # here, because a pipeline step has no §6.8 approval seam to park on.
+    # Raises when the worker was booted without a tool runtime.
 
     async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]: ...
 

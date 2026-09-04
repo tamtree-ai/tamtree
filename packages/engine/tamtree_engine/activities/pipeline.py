@@ -7,6 +7,7 @@ deterministic per-(run, node) keys so retries stay idempotent.
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import time
@@ -153,6 +154,7 @@ __all__ = [
 WAIT_NODE_TYPES = frozenset({"tamtree.wait"})
 CREW_NODE_TYPES = frozenset({"tamtree.crew"})
 SUBFLOW_NODE_TYPES = frozenset({"tamtree.subworkflow"})
+
 # §WS2 Loop: the same child-pipeline machinery, run once per pass. Reserved for
 # the same reason — the workflow, not an activity, decides how many times.
 LOOP_NODE_TYPES = frozenset({"tamtree.loop"})
@@ -172,6 +174,22 @@ MAX_LOOP_BATCH_SIZE = 1000
 # The trigger a callable sub-workflow must carry (P9.2): it receives the
 # parent's staged items and declares the `input_schema` contract.
 SUBWORKFLOW_TRIGGER_TYPES = frozenset({"tamtree.subworkflow_trigger"})
+
+
+#: SEC-F3/§6.8 refusal, one wording for both ends. `tamtree_ai`'s `nodes.py`
+#: raises the same sentence from the Agent step's own tool partition, which
+#: fires before any model call; this copy is `ctx.run_tool`'s second line of
+#: defence. Duplicated rather than shared because `packages/engine` does not
+#: depend on `packages/ai` (§20.2) — if you edit one, edit the other.
+def _autonomy_refusal(tool_ids: list[str]) -> str:
+    listed = ", ".join(tool_ids)
+    return (
+        f"tool {listed} changes things outside this run and needs approval,"
+        ' and a pipeline agent step has no way to ask — turn on "Runs without'
+        ' asking" for it on the agent, or use a crew for approval-gated work'
+    )
+
+
 # The envelope a `tamtree.return` step stamps on its items, which is how a body
 # declares what it produced instead of having it guessed at. Spelled out here
 # rather than imported: the engine does not depend on `tamtree_nodes` (rule 7,
@@ -1209,8 +1227,8 @@ class PipelineActivities:
             # runs on, bound below to this run's workspace.
             agents=self._ctx.agents,
             skills=self._ctx.skills,
-            # §17.6 `ctx.run_tool`: the Agent step's read-only tool loop runs on
-            # the same runtime the crew harness does.
+            # §17.6 `ctx.run_tool`: the Agent step's tool loop runs on the same
+            # runtime the crew harness does.
             tool_runtime=self._ctx.tool_runtime,
             publish=self._run_publisher(inp.run),
             credential_provider=self._credential_provider(),
@@ -2696,6 +2714,10 @@ class _NodeExecutionContext:
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._http: SafeHttpClient | None = None
+        # Monotonic across this node's whole batch, so two identical
+        # side-effecting calls the agent genuinely meant to make both run
+        # (see `_tool_idempotency_key`).
+        self._tool_calls = 0
         # WS4: the detectors a `Check` node names. They arrive through
         # `RuntimeContext.registry` only — this module knows no detector names
         # (§6.5). The read side of knowledge is `self._retriever`, bound above.
@@ -3077,17 +3099,17 @@ class _NodeExecutionContext:
         that returns bytes stores refs, never inline payloads) and the
         idempotency-key policy are decided once, here.
 
-        D2: a side-effecting tool is refused outright. A pipeline step has no
-        §6.8 parking seam, so approval could never be sought — and the §17.6
-        contract only requires an idempotency key for side-effecting tools,
-        which is why passing None below is correct rather than a shortcut. The
-        node partitions its agent's tools and refuses first; this is the second
-        line of defence, and the one that holds if a node forgets."""
-        if tool.side_effecting:
+        D2: a side-effecting tool runs here only when its attachment carries
+        `allow_autonomous` (SEC-F3/§6.8) — the explicit, audit-logged per-tool
+        opt-out from the approval gate, the same flag the crew harness honors in
+        `_approval_gate`. Without it the call would have to seek approval, and a
+        pipeline step has no §6.8 seam to park on, so it is refused rather than
+        run unapproved. The node partitions its agent's tools and refuses first;
+        this is the second line of defence, and the one that holds if a node
+        forgets."""
+        if tool.side_effecting and not tool.allow_autonomous:
             raise ApplicationError(
-                f"tool {tool.id} changes things outside this run and needs approval"
-                " — pipeline agent steps run read-only tools; use a crew for"
-                " approval-gated work",
+                _autonomy_refusal([tool.id]),
                 non_retryable=True,
             )
         if self._tool_runtime is None:
@@ -3099,7 +3121,37 @@ class _NodeExecutionContext:
             tool,
             input,
             workspace_id=self.workspace_id,
-            idempotency_key=None,
+            # §17.6 requires a key for a side-effecting tool and forbids nothing
+            # for a read-only one, where a key would only cost a store round-trip.
+            idempotency_key=(
+                self._tool_idempotency_key(tool, input) if tool.side_effecting else None
+            ),
             limits=ToolLimits(),
             **extra,
         )
+
+    def _tool_idempotency_key(self, tool: ToolSpec, input: dict[str, Any]) -> str:
+        """The dedup key for one side-effecting call (§17.6, TD2/A2).
+
+        The window this exists for: the tool executed, the checkpoint write
+        failed, Temporal retries the activity, and the node re-runs its whole
+        tool loop from the top. A retry must not send the email twice.
+
+        Four parts, each earning its place. `run_id`/`node_id` scope the key to
+        this step. The **ordinal** makes two calls the agent genuinely meant to
+        repeat into two sends, matching the crew's `{run_id}:{turn}:{tool_call_id}`
+        — a key of tool+input alone would silently collapse them into one and
+        report `deduplicated`. The **input digest** covers the case the ordinal
+        cannot: a retry re-runs the *model*, which is nondeterministic, so call
+        #2 on the retry may be a different call than call #2 was. Without the
+        digest that divergence would return the first attempt's result for a
+        call that never ran — the agent told "emailed Bob" when it asked to
+        email Carol. With it, a diverging call misses the cache and executes,
+        while an identical replay hits it and dedups.
+
+        `default=str` keeps the digest total over inputs holding dates or
+        Decimals; `sort_keys` keeps it stable across dict ordering."""
+        self._tool_calls += 1
+        payload = json.dumps({"tool": tool.id, "input": input}, sort_keys=True, default=str)
+        digest = hashlib.sha256(payload.encode()).hexdigest()[:16]
+        return f"{self.run_id}:{self.node_id}:{self._tool_calls}:{digest}"

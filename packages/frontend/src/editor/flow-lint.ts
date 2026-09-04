@@ -45,13 +45,19 @@ export const CREW_LINT_COPY = {
   deadStep: 'this step will never run — a crew runs its lead agent, not steps',
 } as const;
 
+/** The two flags that decide whether a tool needs the §6.8 approval gate. */
+export interface ToolApprovalFlags {
+  side_effecting: boolean;
+  allow_autonomous: boolean;
+}
+
 /** Plain-language copy for the pipeline-side rules. */
 export const PIPELINE_LINT_COPY = {
   leadInPipeline: 'a crew lead Agent only runs inside a crew — use Agent step or Crew step here',
   agentUnpublished: 'this step points at an agent that is no longer published',
   agentSideEffectingTools:
     "this agent has tools that need approval — those tools won't run in a pipeline" +
-    ' step; use a Crew for approval-gated work',
+    ' step; switch on "Runs without asking" for them on the agent, or use a Crew',
   crewUnset: 'pick a crew for this step — it has nothing to run without one',
   crewMissing: 'this step points at a crew that no longer exists',
   crewUnpublished: 'publish this crew before running — the step runs the published version',
@@ -188,10 +194,12 @@ export function agentReferenceLint(
 
 /**
  * A pipeline step pointing at an agent that carries a side-effecting tool
- * (Phase 3 task 3.3). Nothing may reach the §6.8 approval gate from a pipeline
- * step, which has no seam to park on, so the node refuses the whole step at run
- * time rather than running the agent with a capability quietly missing. Better
- * to say so on the canvas.
+ * *without* `allow_autonomous` (Phase 3 task 3.3). Such a tool would have to
+ * reach the §6.8 approval gate, and a pipeline step has no seam to park on, so
+ * the node refuses the whole step at run time rather than running the agent
+ * with a capability quietly missing. Better to say so on the canvas. A tool
+ * carrying the opt-out runs, so it is not flagged — the caller filters on both
+ * flags, matching `_step_tools` on the node side.
  *
  * **Warning severity, deliberately** — even though the run is fatal, which is
  * the opposite of how `memberCapabilityLint` weighs its own fatal reference.
@@ -205,6 +213,25 @@ export function agentReferenceLint(
  * agent-carrying step is covered with no list to maintain. `agentIds === null`
  * (catalog not loaded) lints nothing, so a first render never false-flags.
  */
+/**
+ * The other half of `agentToolLint`: which agents actually carry a tool a
+ * pipeline step will refuse. Exported so the rule lives in one file rather than
+ * half here and half in a `useMemo` on the canvas.
+ *
+ * `allow_autonomous` is the per-tool, audit-logged opt-out from the §6.8
+ * approval gate (SEC-F3). The node's `_step_tools` and the engine's
+ * `ctx.run_tool` both honor it, so an agent whose side-effecting tools all
+ * carry it runs fine in a step and must not be warned about.
+ */
+export function agentsNeedingApproval(
+  agents: readonly { id: string; tools: readonly ToolApprovalFlags[] }[] | null | undefined,
+): string[] | null {
+  if (agents === null || agents === undefined) return null;
+  return agents
+    .filter((agent) => agent.tools.some((tool) => tool.side_effecting && !tool.allow_autonomous))
+    .map((agent) => agent.id);
+}
+
 export function agentToolLint(
   flowType: FlowDefinition['flow_type'],
   nodes: LintNode[],

@@ -165,6 +165,7 @@ import {
 import {
   agentReferenceLint,
   agentToolLint,
+  agentsNeedingApproval,
   crewLeadAgentLint,
   crewReferenceLint,
   crewLint,
@@ -2977,10 +2978,12 @@ function FlowCanvasInner({
     [definition.flow_type, lintNodes, agentCatalog.data],
   );
 
-  /* Phase 3 task 3.3: a pipeline step whose agent carries a side-effecting tool.
-     Those tools cannot run here — a pipeline step has no §6.8 approval seam — so
-     the node refuses the whole step at run time. Warning, not error: the
-     `side_effecting` flag lives on the tool catalog, so a tool that starts
+  /* Phase 3 task 3.3: a pipeline step whose agent carries an approval-gated tool.
+     A side-effecting tool cannot run here — a pipeline step has no §6.8 approval
+     seam — *unless* its attachment carries `allow_autonomous`, the per-tool
+     opt-out the node and the crew harness both honor; those are excluded here so
+     the canvas does not warn about a step that will run fine. Warning, not error:
+     the `side_effecting` flag lives on the tool catalog, so a tool that starts
      needing approval tomorrow must not retroactively block Publish on a draft
      that was legal when it was written. Same `['agents']` entry again — the
      resolved tool summaries ride along with the agent list (D-AI4). */
@@ -2989,9 +2992,7 @@ function FlowCanvasInner({
       agentToolLint(
         definition.flow_type,
         lintNodes,
-        agentCatalog.data?.items
-          .filter((agent) => agent.tools.some((tool) => tool.side_effecting))
-          .map((agent) => agent.id) ?? null,
+        agentsNeedingApproval(agentCatalog.data?.items),
       ),
     [definition.flow_type, lintNodes, agentCatalog.data],
   );

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   agentReferenceLint,
   agentToolLint,
+  agentsNeedingApproval,
   blockingLint,
   CREW_LINT_COPY,
   crewLeadAgentLint,
@@ -167,6 +168,40 @@ describe('agentReferenceLint (a pipeline step pointing at an unpublished agent)'
 
   it('a crew gets no pipeline rules — the member lint owns dangling agents there', () => {
     expect(agentReferenceLint('crew', [step('a', 'gone')], [])).toEqual([]);
+  });
+});
+
+describe('agentsNeedingApproval (which agents the rule flags)', () => {
+  const tool = (side_effecting: boolean, allow_autonomous = false) => ({
+    side_effecting,
+    allow_autonomous,
+  });
+
+  it('flags an agent carrying a gated side-effecting tool', () => {
+    expect(agentsNeedingApproval([{ id: 'ag-write', tools: [tool(true)] }])).toEqual(['ag-write']);
+  });
+
+  it('does not flag one whose side-effecting tools all run without asking', () => {
+    // SEC-F3/§6.8: the per-tool opt-out the node and the crew harness both
+    // honor, so this step runs fine and the canvas must stay quiet.
+    expect(agentsNeedingApproval([{ id: 'ag-auto', tools: [tool(true, true)] }])).toEqual([]);
+  });
+
+  it('still flags when only some of the side-effecting tools are opted out', () => {
+    // The partition is per tool: one opted-out tool does not excuse its
+    // gated neighbour, matching `_step_tools` on the node side.
+    expect(
+      agentsNeedingApproval([{ id: 'ag-mixed', tools: [tool(true, true), tool(true)] }]),
+    ).toEqual(['ag-mixed']);
+  });
+
+  it('ignores the opt-out on a read-only tool, which was never gated', () => {
+    expect(agentsNeedingApproval([{ id: 'ag-read', tools: [tool(false, true)] }])).toEqual([]);
+  });
+
+  it('passes the not-loaded signal straight through', () => {
+    expect(agentsNeedingApproval(null)).toBeNull();
+    expect(agentsNeedingApproval(undefined)).toBeNull();
   });
 });
 

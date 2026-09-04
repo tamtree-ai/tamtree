@@ -163,3 +163,105 @@ describe('applyWidgetEvent — §6.8 interrupts', () => {
     expect(state.messages[1].content).toBe('Hello');
   });
 });
+
+describe('applyWidgetEvent — Phase 3 "grounded" transparency (T3.1/T3.2)', () => {
+  it('still ignores think/act/observe/guardrail at the default (minimal) tier', () => {
+    // No third argument — every existing call site (and the 18 tests above)
+    // must keep behaving exactly as before T3.4 added the tier.
+    const start = appendUserMessage(initialChatState(), 'hi');
+    let state = applyWidgetEvent(start, { event: 'think', iteration: 1, summary: 'reasoning' });
+    expect(state).toBe(start);
+    state = applyWidgetEvent(start, { event: 'act', act_type: 'tool', target: 'knowledge_search' });
+    expect(state).toBe(start);
+    state = applyWidgetEvent(start, { event: 'observe', iteration: 1, summary: 'result' });
+    expect(state).toBe(start);
+    state = applyWidgetEvent(start, {
+      event: 'guardrail',
+      rule: 'r1',
+      action: 'retract-and-regenerate',
+      detail: null,
+    });
+    expect(state).toBe(start);
+  });
+
+  it('surfaces a step on act/think at the grounded tier, never the raw reasoning text', () => {
+    let state = applyWidgetEvent(
+      initialChatState(),
+      { event: 'think', iteration: 1, summary: 'I should check the knowledge base first' },
+      'grounded',
+    );
+    expect(state.step).toEqual({ label: 'Thinking…' });
+    expect(JSON.stringify(state.step)).not.toContain('knowledge base');
+
+    state = applyWidgetEvent(
+      state,
+      { event: 'act', act_type: 'tool', target: 'knowledge_search' },
+      'grounded',
+    );
+    expect(state.step).toEqual({ label: 'Using knowledge_search' });
+  });
+
+  it('labels a delegate act like ActBubble\'s own "→ target" framing', () => {
+    const state = applyWidgetEvent(
+      initialChatState(),
+      { event: 'act', act_type: 'delegate', target: 'billing-specialist' },
+      'grounded',
+    );
+    expect(state.step).toEqual({ label: '→ billing-specialist' });
+  });
+
+  it('clears the step on observe, step_complete, and a new token', () => {
+    const stepped = applyWidgetEvent(
+      initialChatState(),
+      { event: 'act', act_type: 'tool', target: 'knowledge_search' },
+      'grounded',
+    );
+    expect(stepped.step).not.toBeNull();
+
+    expect(
+      applyWidgetEvent(stepped, { event: 'observe', iteration: 1, summary: 'x' }, 'grounded').step,
+    ).toBeNull();
+    expect(
+      applyWidgetEvent(stepped, { event: 'step_complete', status: 'succeeded' }, 'grounded').step,
+    ).toBeNull();
+    expect(applyWidgetEvent(stepped, { event: 'token', delta: 'Hi' }, 'grounded').step).toBeNull();
+    expect(
+      applyWidgetEvent(stepped, { event: 'run_complete', status: 'succeeded' }, 'grounded').step,
+    ).toBeNull();
+  });
+
+  it('shows a guardrail notice only for retract-and-regenerate or flag, never for other actions', () => {
+    const base = initialChatState();
+    const retracted = applyWidgetEvent(
+      base,
+      { event: 'guardrail', rule: 'r1', action: 'retract-and-regenerate', detail: null },
+      'grounded',
+    );
+    expect(retracted.notice).toBe('This answer was reviewed and corrected.');
+
+    const flagged = applyWidgetEvent(
+      base,
+      { event: 'guardrail', rule: 'r1', action: 'flag', detail: null },
+      'grounded',
+    );
+    expect(flagged.notice).toBe('This answer was reviewed and corrected.');
+
+    const allowed = applyWidgetEvent(
+      base,
+      { event: 'guardrail', rule: 'r1', action: 'allow', detail: null },
+      'grounded',
+    );
+    expect(allowed.notice).toBeNull();
+    expect(allowed).toBe(base);
+  });
+
+  it('clears the guardrail notice once the visitor sends their next message', () => {
+    const noticed = applyWidgetEvent(
+      initialChatState(),
+      { event: 'guardrail', rule: 'r1', action: 'flag', detail: null },
+      'grounded',
+    );
+    expect(noticed.notice).not.toBeNull();
+    expect(appendUserMessage(noticed, 'thanks').notice).toBeNull();
+  });
+});

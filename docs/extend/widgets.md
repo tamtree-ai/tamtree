@@ -17,7 +17,8 @@ In the studio, open **Widgets** (under *Connect*) and create one:
 1. **Name** it and pick the **crew workflow** it drives (chat widgets run on a
    crew).
 2. Tune the **display** — mode (bubble / window / fullscreen / inline), accent
-   color, header title, greeting, and composer placeholder.
+   color, header title, greeting, composer placeholder, and the
+   [transparency tier](#transparency) (minimal / grounded).
 3. Add the **origins** allowed to embed it (one per line, e.g.
    `https://example.com`), or `*` to allow any.
 4. Save, then copy an **embed snippet**.
@@ -84,6 +85,32 @@ Uploads are handled as an untrusted channel:
   context via an attachment.
 - **Ownership.** A stored upload is namespaced by workspace + widget + visitor, so
   one visitor can never reference another visitor's (or another widget's) file.
+
+## Transparency
+
+The **Transparency** field on the display config (`minimal` by default, or
+`grounded`) governs how much of the crew's working is shown to the visitor
+while a turn is in flight — nothing else.
+
+- **`minimal`** — replies only. A typing indicator covers the gaps while the
+  crew thinks, calls tools, and reads results.
+- **`grounded`** — the typing indicator is replaced by a one-line status
+  ("Using knowledge_search…") that follows the crew's current step, and a
+  reply that a guardrail retracted and regenerated gets a short, non-alarming
+  note ("This answer was reviewed and corrected") instead of silently
+  swapping out from under the visitor. Neither is a trace log: there is no
+  scrollback and no history kept, just what is happening right now.
+
+Reach for `grounded` on a flow where visitors benefit from knowing the crew is
+doing real work (a knowledge-base lookup, a multi-step task) rather than just
+waiting; `minimal` suits a flow that answers quickly enough that narrating the
+steps would only add noise.
+
+**This tier never governs authority.** The human-in-the-loop affordances below
+— choice buttons on an `input` interrupt, the "checking with our team" banner
+and its cancel on an `approval` one — ship identically at both tiers, and
+tool-approval authority reaches the visitor at neither. Turning on `grounded`
+makes the crew's working more visible; it does not open any new door.
 
 ## Human-in-the-loop
 

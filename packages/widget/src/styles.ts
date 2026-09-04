@@ -224,7 +224,33 @@ export const WIDGET_STYLES = `
 .tamtree-widget .tt-typing span:nth-child(3) { animation-delay: 0.3s; }
 @keyframes tt-bounce { 0%, 60%, 100% { transform: translateY(0); } 30% { transform: translateY(-4px); } }
 
+/* T3.1: the 'grounded'-tier step indicator, in place of the typing dots. One
+   pulsing dot from the same tt-bounce family (not a new pattern) plus a
+   label that crossfades on change via tt-msg-in + a remount key, not JS. */
+.tamtree-widget .tt-step { display: flex; align-items: center; gap: 7px; padding: 10px 4px; color: var(--tt-muted); font-size: 13px; }
+.tamtree-widget .tt-step-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--tt-accent);
+  opacity: 0.5;
+  animation: tt-bounce 1.2s infinite ease-in-out;
+}
+
 .tamtree-widget .tt-error { color: #b3261e; margin: 8px 0 0; }
+
+/* T3.2: the guardrail notice, 'grounded' tier only. Same low-emphasis card
+   as tt-notice (the approval banner) — this is information, not an alarm. */
+.tamtree-widget .tt-guardrail-notice {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--tt-hairline);
+  background: var(--tt-agent-bg);
+  color: var(--tt-muted);
+  font-size: 12.5px;
+}
 
 /* Human-in-the-loop (§6.8). Choice buttons answer an \`input\` interrupt; the
    notice explains an \`approval\` wait and offers the visitor's own stop. */
@@ -376,7 +402,9 @@ export const WIDGET_STYLES = `
   .tamtree-widget .tt-msg,
   .tamtree-widget .tt-choices,
   .tamtree-widget .tt-chosen,
-  .tamtree-widget .tt-notice { animation: tt-msg-in 150ms ease-out both; }
+  .tamtree-widget .tt-notice,
+  .tamtree-widget .tt-guardrail-notice,
+  .tamtree-widget .tt-step-label { animation: tt-msg-in 150ms ease-out both; }
   .tamtree-widget .tt-launcher::after {
     content: "";
     position: absolute;

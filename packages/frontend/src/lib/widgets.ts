@@ -16,6 +16,13 @@ export interface WidgetDisplayConfig {
   accent?: string;
   position?: 'bottom-right' | 'bottom-left';
   placeholder?: string;
+  /** T3.4/T4.1: how much of the crew's working is shown to the visitor.
+   *  `minimal` (default) replies only; `grounded` also names the current step
+   *  and flags a guardrail correction. Governs transparency only — the
+   *  human-in-the-loop affordances (choice buttons, the approval wait + its
+   *  cancel) ship the same at both tiers, and tool-approval authority never
+   *  reaches the visitor at either (§6.8, SEC-F3). */
+  transparency?: 'minimal' | 'grounded';
 }
 
 export interface Widget {
@@ -57,6 +64,28 @@ export const WIDGET_MODES: {
   { value: 'window', name: 'Window', description: 'A larger docked panel. The same launcher, more room to read.' },
   { value: 'fullscreen', name: 'Fullscreen', description: 'Fills the screen once opened. For support pages that are the whole task.' },
   { value: 'inline', name: 'Inline', description: 'Sits in the page where you paste it, with no launcher at all.' },
+];
+
+/** The transparency tiers the widget runtime knows, with the sentence that
+ *  says what each one shows a visitor — mirrors `WIDGET_MODES` above, and
+ *  lives here for the same reason (both `/widgets/new` and `/widgets/:id`
+ *  render the same picker from it). */
+export const WIDGET_TRANSPARENCY_TIERS: {
+  value: NonNullable<WidgetDisplayConfig['transparency']>;
+  name: string;
+  description: string;
+}[] = [
+  {
+    value: 'minimal',
+    name: 'Minimal',
+    description: 'Replies only. A typing indicator covers the gaps while the crew works.',
+  },
+  {
+    value: 'grounded',
+    name: 'Grounded',
+    description:
+      'Names the current step while the crew works (e.g. "Using knowledge_search"), and notes when a reply was reviewed and corrected.',
+  },
 ];
 
 /** The accent a widget starts on — the Tamtree green, as data rather than as a

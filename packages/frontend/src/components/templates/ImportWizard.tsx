@@ -15,9 +15,12 @@ import { listCredentials } from '../../lib/credentials';
 import { buildModelChoices } from '../../lib/model-choices';
 import { listModelProfiles } from '../../lib/models';
 import {
+  collisionKey,
   grantsAreEmpty,
   importTemplate,
   inspectTemplate,
+  type TemplateCollision,
+  type TemplateDisposition,
   type TemplateGrants,
   type TemplateImportResult,
   type TemplateInspection,
@@ -106,6 +109,230 @@ function GrantsPanel({ grants }: { grants: TemplateGrants }) {
   );
 }
 
+/* ---------------------------------------------------------------- A13: names
+
+   The collision step (`07 §6`). Skipped entirely when `inspect` reports no
+   collisions, which is the common case and the reason the two-click install
+   is still two clicks — every branch below hangs off a non-empty list. */
+
+/** One collision's answer, in the shape the step edits rather than the shape
+ *  the wire wants; `dispositionsFor` converts. */
+interface NameChoice {
+  action: 'rename' | 'reuse';
+  /** The rename field's live value, seeded from `suggested_name`. */
+  name: string;
+  /** `07 §2.3`: never true unless the installer ticked it. */
+  applyDelta: boolean;
+}
+
+const KIND_LABELS: Record<string, string> = {
+  agent: 'Agent',
+  skill: 'Skill',
+  persona: 'Persona',
+  policy: 'Policy',
+  knowledge_base: 'Knowledge base',
+};
+
+const kindLabel = (kind: string) => KIND_LABELS[kind] ?? kind.replace(/_/g, ' ');
+
+/** Why reuse is the better answer, for the kinds where it is (`07 §2.2`). */
+const RECOMMENDATIONS: Record<string, string> = {
+  knowledge_base: 'recommended — it has your documents',
+  policy: 'recommended — governance is better shared than copied',
+};
+
+const defaultChoice = (collision: TemplateCollision): NameChoice => ({
+  // `07 §2.3`: "Default across all kinds is rename, never reuse."
+  action: 'rename',
+  name: collision.suggested_name,
+  applyDelta: false,
+});
+
+/** Reuse is a real option only for the three policies that offer it; `blocked`
+ *  and `unavailable` mean the step shows the rename field and the reason. */
+const reuseOffered = (collision: TemplateCollision) =>
+  collision.reuse === 'preferred' || collision.reuse === 'offered' || collision.reuse === 'gated';
+
+const count = (n: number, singular: string, plural: string) =>
+  `${n} ${n === 1 ? singular : plural}`;
+
+/** The itemised additive delta (`07 §2.3`) — the sentence above the consent. */
+function deltaSummary(collision: TemplateCollision): { line: string; total: number } | null {
+  const delta = collision.delta;
+  if (collision.reuse !== 'gated' || !delta) return null;
+  const skills = delta.missing_skills ?? [];
+  const policies = delta.missing_policies ?? [];
+  const total = skills.length + policies.length;
+  if (total === 0) return null;
+  const parts: string[] = [];
+  if (skills.length > 0) parts.push(count(skills.length, 'skill', 'skills'));
+  if (policies.length > 0) parts.push(count(policies.length, 'policy', 'policies'));
+  return {
+    line: `Needs ${parts.join(' and ')} yours doesn't have: ${[...skills, ...policies].join(', ')}`,
+    total,
+  };
+}
+
+function dispositionsFor(
+  collisions: TemplateCollision[],
+  choices: Record<string, NameChoice>,
+): Record<string, TemplateDisposition> {
+  const map: Record<string, TemplateDisposition> = {};
+  for (const collision of collisions) {
+    const key = collisionKey(collision);
+    const choice = choices[key] ?? defaultChoice(collision);
+    // The server treats an absent key as rename-by-`_duplicate_name`, so
+    // sending every collision is the same answer written out in full — and it
+    // means the UI is the single source of truth for what was chosen.
+    map[key] =
+      choice.action === 'reuse'
+        ? { action: 'reuse', target_id: collision.existing_id, apply_delta: choice.applyDelta }
+        : { action: 'rename', name: choice.name.trim() };
+  }
+  return map;
+}
+
+function CollisionRow({
+  collision,
+  choice,
+  onChange,
+}: {
+  collision: TemplateCollision;
+  choice: NameChoice;
+  onChange: (next: NameChoice) => void;
+}) {
+  const key = collisionKey(collision);
+  const offered = reuseOffered(collision);
+  const recommend = collision.reuse === 'preferred' ? RECOMMENDATIONS[collision.kind] : undefined;
+  const delta = deltaSummary(collision);
+  const copyLabel =
+    collision.kind === 'knowledge_base' ? 'Install an empty copy, named' : 'Install a copy, named';
+
+  const nameField = (
+    <input
+      className={fieldClass}
+      id={`collision-name-${key}`}
+      aria-label={`New name for ${collision.package_name}`}
+      value={choice.name}
+      onChange={(event) => onChange({ ...choice, action: 'rename', name: event.target.value })}
+      // Typing in the field is itself a choice of rename — asking for the
+      // radio as well would be a click that means nothing.
+      onFocus={() => choice.action !== 'rename' && onChange({ ...choice, action: 'rename' })}
+    />
+  );
+
+  // Rename-only: no radio group, because a group of one is a decision the
+  // reader has to make and cannot.
+  if (!offered) {
+    return (
+      <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
+        <p className="text-sm font-semibold text-ink">
+          {kindLabel(collision.kind)} · {collision.package_name}
+        </p>
+        <p className="mt-0.5 text-sm text-ink-3">
+          You already have “{collision.existing_name}”.
+          {collision.reuse_blocked_reason ? ` Reusing it isn't offered — ${collision.reuse_blocked_reason}.` : ''}
+        </p>
+        <p className="mt-2 text-sm text-ink-2">{copyLabel}</p>
+        <div className="mt-1">{nameField}</div>
+      </div>
+    );
+  }
+
+  const renameOption = (
+    <div key="rename">
+      <label className="flex items-center gap-2 text-sm text-ink">
+        <input
+          type="radio"
+          name={`disposition-${key}`}
+          checked={choice.action === 'rename'}
+          onChange={() => onChange({ ...choice, action: 'rename' })}
+        />
+        <span>{copyLabel}</span>
+      </label>
+      <div className="mt-1 pl-6">{nameField}</div>
+    </div>
+  );
+
+  const reuseOption = (
+    <div key="reuse">
+      <label className="flex items-center gap-2 text-sm text-ink">
+        <input
+          type="radio"
+          name={`disposition-${key}`}
+          checked={choice.action === 'reuse'}
+          onChange={() => onChange({ ...choice, action: 'reuse' })}
+        />
+        <span>
+          Use my existing “{collision.existing_name}”
+          {recommend && <span className="text-ink-3"> ({recommend})</span>}
+        </span>
+      </label>
+      {choice.action === 'reuse' && delta && (
+        <div className="mt-1 pl-6">
+          <p className="text-sm text-ink-2">{delta.line}</p>
+          <Checkbox
+            className="mt-1"
+            label={`Also add ${delta.total === 1 ? 'it' : 'them'} to my agent`}
+            description="Leaving this off keeps your agent as it is — the template may not work without it."
+            checked={choice.applyDelta}
+            onChange={(event) => onChange({ ...choice, applyDelta: event.target.checked })}
+          />
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
+      <p className="text-sm font-semibold text-ink">
+        {kindLabel(collision.kind)} · {collision.package_name}
+      </p>
+      <div
+        role="radiogroup"
+        aria-label={`${kindLabel(collision.kind)} ${collision.package_name}`}
+        className="mt-2 space-y-2"
+      >
+        {/* `preferred` puts reuse first: the recommendation is the order as
+            much as it is the copy. */}
+        {collision.reuse === 'preferred'
+          ? [reuseOption, renameOption]
+          : [renameOption, reuseOption]}
+      </div>
+    </div>
+  );
+}
+
+function NamesStep({
+  collisions,
+  choices,
+  onChange,
+}: {
+  collisions: TemplateCollision[];
+  choices: Record<string, NameChoice>;
+  onChange: (key: string, next: NameChoice) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-ink-2">
+        {count(collisions.length, 'thing', 'things')} in this template{' '}
+        {collisions.length === 1 ? 'shares' : 'share'} a name with something you already have.
+      </p>
+      {collisions.map((collision) => {
+        const key = collisionKey(collision);
+        return (
+          <CollisionRow
+            key={key}
+            collision={collision}
+            choice={choices[key] ?? defaultChoice(collision)}
+            onChange={(next) => onChange(key, next)}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
 export function ImportWizard({
   source,
   onClose,
@@ -124,6 +351,10 @@ export function ImportWizard({
   // H9: an explicit confirm, not a modal someone can dismiss past. Only asked
   // for when there is something to confirm.
   const [acknowledged, setAcknowledged] = useState(false);
+  // A13: the wizard only becomes multi-step when there is a second step to
+  // show — see `hasCollisions`.
+  const [step, setStep] = useState<'mapping' | 'names'>('mapping');
+  const [choices, setChoices] = useState<Record<string, NameChoice>>({});
 
   const inspection = useQuery({
     queryKey: ['template-inspect', source],
@@ -142,22 +373,37 @@ export function ImportWizard({
   });
   const queryClient = useQueryClient();
 
+  const report = inspection.data;
+  const collisions = report?.collisions ?? [];
+  const hasCollisions = collisions.length > 0;
+
   const install = useMutation({
     mutationFn: () =>
-      importTemplate(source, { credentials: credentialMap, models: modelMap }, acknowledged),
+      importTemplate(
+        source,
+        { credentials: credentialMap, models: modelMap },
+        acknowledged,
+        hasCollisions ? dispositionsFor(collisions, choices) : {},
+      ),
     onSuccess: (result) => {
       setInstalled(result);
       void queryClient.invalidateQueries({ queryKey: ['template-installs'] });
     },
   });
 
-  const report = inspection.data;
   const needsAcknowledgement = report !== undefined && !grantsAreEmpty(report.grants);
   const allBound =
     report !== undefined &&
     report.credentials.every((slot) => credentialMap[slot.slot]) &&
     report.models.every((slot) => modelMap[slot.slot]) &&
     (!needsAcknowledgement || acknowledged);
+  // A blank rename is not a name; the server would reject it, so the button
+  // does first.
+  const namesResolved = collisions.every((collision) => {
+    const choice = choices[collisionKey(collision)] ?? defaultChoice(collision);
+    return choice.action === 'reuse' || choice.name.trim().length > 0;
+  });
+  const onNamesStep = step === 'names' && hasCollisions;
 
   if (installed) {
     const flows = Object.entries(installed.flows);
@@ -214,7 +460,11 @@ export function ImportWizard({
       isOpen
       onClose={onClose}
       title="Import template"
-      description="Review what's inside, connect it to your own credentials and models, then install."
+      description={
+        onNamesStep
+          ? 'Some of these names are already taken here. Choose what to do with each.'
+          : "Review what's inside, connect it to your own credentials and models, then install."
+      }
       footer={
         <>
           {install.isError && (
@@ -222,7 +472,7 @@ export function ImportWizard({
               {errorMessage(install.error, 'Could not install the template.')}
             </p>
           )}
-          {needsAcknowledgement && (
+          {needsAcknowledgement && !onNamesStep && (
             <Checkbox
               className="mr-auto"
               label="I understand what this package can do"
@@ -230,154 +480,176 @@ export function ImportWizard({
               onChange={(event) => setAcknowledged(event.target.checked)}
             />
           )}
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
           <Button
+            variant="ghost"
             size="sm"
-            disabled={!report || !allBound || install.isPending}
-            onClick={() => install.mutate()}
+            onClick={onNamesStep ? () => setStep('mapping') : onClose}
           >
-            {install.isPending ? 'Installing…' : 'Install as drafts'}
+            {onNamesStep ? 'Back' : 'Cancel'}
           </Button>
+          {/* A13: the Names step exists only when there is something to name,
+              so with no collisions this is the same single button it was. */}
+          {hasCollisions && !onNamesStep ? (
+            <Button size="sm" disabled={!allBound} onClick={() => setStep('names')}>
+              Continue
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              disabled={!report || !allBound || !namesResolved || install.isPending}
+              onClick={() => install.mutate()}
+            >
+              {install.isPending ? 'Installing…' : 'Install as drafts'}
+            </Button>
+          )}
         </>
       }
     >
       <div className="max-h-[60vh] space-y-4 overflow-y-auto">
-        {inspection.isLoading && <p className="text-sm text-ink-3">Checking the package…</p>}
-        {inspection.isError && (
-          <p className="text-sm text-danger-ink">
-            {errorMessage(inspection.error, 'This package could not be read.')}
-          </p>
-        )}
-        {report && (
+        {onNamesStep ? (
+          <NamesStep
+            collisions={collisions}
+            choices={choices}
+            onChange={(key, next) => setChoices((current) => ({ ...current, [key]: next }))}
+          />
+        ) : (
           <>
-            <div>
-              <p className="text-base font-semibold text-ink">
-                {report.name}{' '}
-                <span className="font-normal text-ink-3">v{report.version}</span>
-              </p>
-              {report.description && (
-                <p className="mt-0.5 text-sm text-ink-3">{report.description}</p>
-              )}
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {report.resources.map((resource) => (
-                  <span
-                    key={`${resource.kind}/${resource.name}`}
-                    className="rounded-full bg-surface-2 px-2 py-0.5 text-sm text-ink-2"
-                  >
-                    {resource.kind}: {resource.display_name}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {needsAcknowledgement && report.grants && <GrantsPanel grants={report.grants} />}
-
-            <SecurityNotes inspection={report} />
-
-            {report.credentials.length > 0 && (
+          {inspection.isLoading && <p className="text-sm text-ink-3">Checking the package…</p>}
+          {inspection.isError && (
+            <p className="text-sm text-danger-ink">
+              {errorMessage(inspection.error, 'This package could not be read.')}
+            </p>
+          )}
+          {report && (
+            <>
               <div>
-                <p className="text-sm font-semibold text-ink">Connect credentials</p>
-                {report.credentials.map((slot) => {
-                  const matching = (credentials.data?.items ?? []).filter(
-                    (credential) => credential.type === slot.type,
-                  );
-                  return (
+                <p className="text-base font-semibold text-ink">
+                  {report.name}{' '}
+                  <span className="font-normal text-ink-3">v{report.version}</span>
+                </p>
+                {report.description && (
+                  <p className="mt-0.5 text-sm text-ink-3">{report.description}</p>
+                )}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {report.resources.map((resource) => (
+                    <span
+                      key={`${resource.kind}/${resource.name}`}
+                      className="rounded-full bg-surface-2 px-2 py-0.5 text-sm text-ink-2"
+                    >
+                      {resource.kind}: {resource.display_name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {needsAcknowledgement && report.grants && <GrantsPanel grants={report.grants} />}
+
+              <SecurityNotes inspection={report} />
+
+              {report.credentials.length > 0 && (
+                <div>
+                  <p className="text-sm font-semibold text-ink">Connect credentials</p>
+                  {report.credentials.map((slot) => {
+                    const matching = (credentials.data?.items ?? []).filter(
+                      (credential) => credential.type === slot.type,
+                    );
+                    return (
+                      <Field
+                        key={slot.slot}
+                        className="mt-2"
+                        htmlFor={`cred-${slot.slot}`}
+                        label={
+                          <>
+                            {slot.slot} <span className="text-ink-3">({slot.type})</span>
+                          </>
+                        }
+                        hint={
+                          matching.length === 0
+                            ? `No ${slot.type} credential yet — add one under Credentials first.`
+                            : undefined
+                        }
+                      >
+                        {/* A native `<select>`, which is what `fieldClass` is
+                            exported for. Radix `Select` is the richer control but
+                            it is not a drop-in for every one of these — see the
+                            class's own docstring. */}
+                        {(field) => (
+                          <select
+                            {...field}
+                            className={fieldClass}
+                            value={credentialMap[slot.slot] ?? ''}
+                            onChange={(event) =>
+                              setCredentialMap((current) => ({
+                                ...current,
+                                [slot.slot]: event.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">Choose a credential…</option>
+                            {matching.map((credential) => (
+                              <option key={credential.id} value={credential.id}>
+                                {credential.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </Field>
+                    );
+                  })}
+                </div>
+              )}
+
+              {report.models.length > 0 && (
+                <div>
+                  <p className="text-sm font-semibold text-ink">Choose models</p>
+                  {report.models.map((slot) => (
                     <Field
                       key={slot.slot}
                       className="mt-2"
-                      htmlFor={`cred-${slot.slot}`}
+                      htmlFor={`model-${slot.slot}`}
                       label={
                         <>
-                          {slot.slot} <span className="text-ink-3">({slot.type})</span>
+                          {slot.slot} <span className="text-ink-3">({slot.capability})</span>
                         </>
                       }
-                      hint={
-                        matching.length === 0
-                          ? `No ${slot.type} credential yet — add one under Credentials first.`
-                          : undefined
-                      }
                     >
-                      {/* A native `<select>`, which is what `fieldClass` is
-                          exported for. Radix `Select` is the richer control but
-                          it is not a drop-in for every one of these — see the
-                          class's own docstring. */}
                       {(field) => (
                         <select
                           {...field}
                           className={fieldClass}
-                          value={credentialMap[slot.slot] ?? ''}
+                          value={modelMap[slot.slot] ?? ''}
                           onChange={(event) =>
-                            setCredentialMap((current) => ({
+                            setModelMap((current) => ({
                               ...current,
                               [slot.slot]: event.target.value,
                             }))
                           }
                         >
-                          <option value="">Choose a credential…</option>
-                          {matching.map((credential) => (
-                            <option key={credential.id} value={credential.id}>
-                              {credential.name}
+                          {/* Chat only. Every slot's capability is `chat` or
+                              `chat+tools` (`template_io._model_slot`), and this
+                              list was every modality — so an import could be
+                              wired to an embedding profile and would fail on its
+                              first run with a provider error nobody could trace
+                              back to this dropdown. Kept a native `<select>` and
+                              keyed by id, which is what `importTemplate` sends;
+                              `buildModelChoices` is here for the filter and the
+                              ordering, not the rendering. */}
+                          <option value="">Choose a model profile…</option>
+                          {modelOptions.map((option) => (
+                            <option key={option.value} value={option.profileId}>
+                              {option.label}
                             </option>
                           ))}
                         </select>
                       )}
                     </Field>
-                  );
-                })}
-              </div>
-            )}
-
-            {report.models.length > 0 && (
-              <div>
-                <p className="text-sm font-semibold text-ink">Choose models</p>
-                {report.models.map((slot) => (
-                  <Field
-                    key={slot.slot}
-                    className="mt-2"
-                    htmlFor={`model-${slot.slot}`}
-                    label={
-                      <>
-                        {slot.slot} <span className="text-ink-3">({slot.capability})</span>
-                      </>
-                    }
-                  >
-                    {(field) => (
-                      <select
-                        {...field}
-                        className={fieldClass}
-                        value={modelMap[slot.slot] ?? ''}
-                        onChange={(event) =>
-                          setModelMap((current) => ({
-                            ...current,
-                            [slot.slot]: event.target.value,
-                          }))
-                        }
-                      >
-                        {/* Chat only. Every slot's capability is `chat` or
-                            `chat+tools` (`template_io._model_slot`), and this
-                            list was every modality — so an import could be
-                            wired to an embedding profile and would fail on its
-                            first run with a provider error nobody could trace
-                            back to this dropdown. Kept a native `<select>` and
-                            keyed by id, which is what `importTemplate` sends;
-                            `buildModelChoices` is here for the filter and the
-                            ordering, not the rendering. */}
-                        <option value="">Choose a model profile…</option>
-                        {modelOptions.map((option) => (
-                          <option key={option.value} value={option.profileId}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </Field>
-                ))}
-              </div>
-            )}
-          </>
-        )}
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+            </>
+          )}
       </div>
     </Modal>
   );

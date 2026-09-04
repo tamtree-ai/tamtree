@@ -8,6 +8,17 @@ metadata:
     safety check, three parallel council agents, and a Judge that synthesizes
     the final version. Agents install as drafts; wire model profiles before
     publishing.
+  catalog:
+    title: Agent council
+    category: operations
+    integrations: []
+    primitives: [pipeline, agent, policy]
+    tags: [council, policy-gated, multi-agent, decision-making]
+    summary: >-
+      Puts a proposal through a policy-gated council: a Gatekeeper checks it
+      against company policy, three council agents weigh in from different
+      angles, and a Judge synthesizes one final, decisive version.
+    setup_minutes: 8
 spec:
   requires:
     plugins:

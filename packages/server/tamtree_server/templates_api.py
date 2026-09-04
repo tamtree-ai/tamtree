@@ -46,6 +46,11 @@ from tamtree_server.template_catalog import (
     derive_catalog,
     extract_shape,
 )
+from tamtree_server.template_collisions import (
+    Collision,
+    detect_collisions,
+    resolve_dispositions,
+)
 from tamtree_server.template_io import (
     MANIFEST_PATH,
     MAX_PACKAGE_BYTES,
@@ -83,6 +88,9 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 
 def _api_error(error: TemplateError) -> ApiError:
     status = {"not_found": 404, "resource_exists": 409}.get(error.code, 422)
+    # `disposition_invalid` is a 422 by the fallback — the body is well-formed
+    # but describes a workspace state that no longer holds, which is exactly
+    # what "unprocessable" means and what tells the wizard to re-inspect.
     return ApiError(status, error.code, error.message, detail=error.detail)
 
 
@@ -101,9 +109,23 @@ class InspectRequest(PackageSource):
     pass
 
 
+class DispositionIn(BaseModel):
+    """A12: what to do about one collision `inspect` reported (`07 §2.4`)."""
+
+    action: str = "rename"  # "rename" | "reuse"
+    name: str | None = None  # rename only; defaults to the suggested name
+    target_id: str | None = None  # reuse only; must be the colliding resource
+    apply_delta: bool = False  # agents only — also attach what it is missing
+
+
 class ImportRequest(PackageSource):
     credentials: dict[str, str] = Field(default_factory=dict)  # slot -> credential id
     models: dict[str, str] = Field(default_factory=dict)  # slot -> model profile id
+    # A12: keyed `"{kind}:{package_name}"`, the keys `inspect` returned. A
+    # collision left unanswered **renames** — where it used to fail the whole
+    # install with `resource_exists`. Strictly more permissive, so no existing
+    # caller breaks (`07 §2.4`, `03 §8`).
+    dispositions: dict[str, DispositionIn] = Field(default_factory=dict)
     # H9/D-H7: required when the derived grants summary is non-empty. Additive and
     # defaulted false, so a package that reaches nothing installs exactly as
     # before — but one that will call a vendor with your credential does not
@@ -179,6 +201,29 @@ class GrantsOut(BaseModel):
     settings: list[str] = Field(default_factory=list)
 
 
+class AgentDeltaOut(BaseModel):
+    """`07 §2.3` — what reusing this agent would not bring with it."""
+
+    missing_skills: list[str] = Field(default_factory=list)
+    missing_policies: list[str] = Field(default_factory=list)
+    persona_conflict: bool = False
+    verdict: str  # empty | additive | conflicting
+
+
+class CollisionOut(BaseModel):
+    """One package resource whose name is already taken here (`07 §2.4`)."""
+
+    kind: str  # snake_case: agent | skill | persona | policy | knowledge_base
+    package_name: str
+    existing_id: str
+    existing_name: str
+    match: str  # exact | normalized
+    reuse: str  # preferred | offered | gated | blocked | unavailable
+    reuse_blocked_reason: str | None = None
+    delta: AgentDeltaOut | None = None  # agents only
+    suggested_name: str
+
+
 class InspectResponse(BaseModel):
     name: str
     version: str
@@ -193,6 +238,14 @@ class InspectResponse(BaseModel):
         description=(
             "H9: what the package will be able to do once installed. Empty for a "
             "pure-content package, which then needs no confirmation step."
+        ),
+    )
+    collisions: list[CollisionOut] = Field(
+        default_factory=list,
+        description=(
+            "A12: package resources whose names are already taken in this workspace. "
+            "Empty for the common case, which is why the wizard's Names step is skipped "
+            "entirely when it is."
         ),
     )
 
@@ -693,8 +746,8 @@ async def _record_install(
             await conn.execute(
                 text(
                     "INSERT INTO template_install_resources"
-                    " (workspace_id, install_id, kind, slug, resource_id)"
-                    " VALUES (:ws, :install_id, :kind, :slug, :resource_id)"
+                    " (workspace_id, install_id, kind, slug, resource_id, disposition)"
+                    " VALUES (:ws, :install_id, :kind, :slug, :resource_id, :disposition)"
                 ),
                 {
                     "ws": ctx.workspace_id,
@@ -702,6 +755,11 @@ async def _record_install(
                     "kind": kind,
                     "slug": slug,
                     "resource_id": resource_id,
+                    # A12/`07 §1`: a reused resource is one the workspace owned
+                    # before this install, so no lifecycle operation may delete
+                    # it. Recorded at write time because it cannot be inferred
+                    # later — the row looks identical either way.
+                    "disposition": ("reused" if (kind, slug) in result.reused else "created"),
                 },
             )
             resource_count += 1
@@ -799,7 +857,9 @@ async def export_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respons
     )
 
 
-def _inspect_response(package: TemplatePackage, deps: V1Deps) -> InspectResponse:
+def _inspect_response(
+    package: TemplatePackage, deps: V1Deps, collisions: list[Collision] | None = None
+) -> InspectResponse:
     check_plugin_requirements(package, deps.registry)
     scan_package_for_secrets(package)
     lint_external_slot_refs(package)
@@ -841,12 +901,36 @@ def _inspect_response(package: TemplatePackage, deps: V1Deps) -> InspectResponse
             PluginRequirementOut(name=p.name, contracts=dict(p.contracts)) for p in requires.plugins
         ],
         grants=_grants_out(derive_package_grants(package)),
+        collisions=[_collision_out(c) for c in collisions or []],
         security=SecuritySummary(
             skills_scanned_async=[r.metadata.name for r in package.by_kind("Skill")],
             code_nodes=code_nodes,
             tools_expected=[t.name for t in requires.tools],
             policies_installed_as_advisory=[r.metadata.name for r in package.by_kind("Policy")],
         ),
+    )
+
+
+def _collision_out(collision: Collision) -> CollisionOut:
+    return CollisionOut(
+        kind=collision.key.split(":", 1)[0],
+        package_name=collision.package_name,
+        existing_id=collision.existing_id,
+        existing_name=collision.existing_name,
+        match=collision.match,
+        reuse=collision.reuse,
+        reuse_blocked_reason=collision.reuse_blocked_reason,
+        delta=(
+            AgentDeltaOut(
+                missing_skills=collision.delta.missing_skills,
+                missing_policies=collision.delta.missing_policies,
+                persona_conflict=collision.delta.persona_conflict,
+                verdict=collision.delta.verdict,
+            )
+            if collision.delta is not None
+            else None
+        ),
+        suggested_name=collision.suggested_name,
     )
 
 
@@ -878,7 +962,11 @@ async def inspect_template(
 ) -> InspectResponse:
     package = await _acquire(body)
     try:
-        return _inspect_response(package, deps)
+        # Read-only, in the caller's workspace scope: what the wizard's Names
+        # step (A13) is built from, and what it skips itself when empty.
+        async with _tx(deps, ctx.workspace_id) as conn:
+            collisions = await detect_collisions(conn, ctx.workspace_id, package)
+        return _inspect_response(package, deps, collisions)
     except TemplateError as error:
         raise _api_error(error) from error
 
@@ -902,6 +990,15 @@ async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep)
         )
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
+            # Re-detected here rather than trusted from the client's `inspect`:
+            # the two are separate requests and the workspace can change
+            # between them. Unanswered collisions rename (`07 §2.4`).
+            plan = await resolve_dispositions(
+                conn,
+                ctx.workspace_id,
+                package,
+                {key: value.model_dump() for key, value in body.dispositions.items()},
+            )
             result = await install_template_package(
                 conn,
                 ctx.workspace_id,
@@ -909,6 +1006,7 @@ async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep)
                 package,
                 credential_map=dict(body.credentials),
                 model_map=dict(body.models),
+                plan=plan,
             )
         except TemplateError as error:
             raise _api_error(error) from error

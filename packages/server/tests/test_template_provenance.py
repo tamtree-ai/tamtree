@@ -216,7 +216,11 @@ def test_resource_kind_fields_cover_every_install_result_map_except_skill_versio
     than raising."""
     all_fields = {f.name for f in dataclasses.fields(InstallResult)}
     covered = {field_name for field_name, _ in _RESOURCE_KIND_FIELDS}
-    assert all_fields - covered == {"skill_versions"}
+    # `skill_versions` is a second map over the same skills; `reused` (A12) is
+    # not a resource map at all but the set of `(kind, slug)` pairs this
+    # install bound to existing resources — it is what `_record_install` reads
+    # to choose each row's `disposition`, not a source of rows.
+    assert all_fields - covered == {"skill_versions", "reused"}
 
 
 def test_known_kind_covers_every_kind_recording_writes() -> None:
@@ -283,18 +287,23 @@ async def test_import_records_one_install_and_a_resource_row_per_created_resourc
 async def test_failed_reinstall_leaves_no_duplicate_or_orphan_install_row(
     importer: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
-    """The per-workspace name-unique collision on a second install of the same
-    package must not leave a second `template_installs` row. This failure
-    happens inside `install_template_package`, before `_record_install` ever
-    runs — `test_a_failure_after_recording_rolls_back_the_provenance_rows`
-    below is the one that actually exercises the `0035` guarantee (a failure
-    *after* the provenance rows are written)."""
+    """A second install of the same package records **exactly one more**
+    install row — one per import call, no duplicate and no orphan.
+
+    Until A12 this test's second install failed on the per-workspace name
+    uniques and the assertion was `count == 1`; the collision now renames and
+    succeeds (`07 §2.4`), so the invariant is restated at the value it always
+    meant: install rows track import *calls*, not outcomes. The `0035`
+    rollback guarantee is exercised by
+    `test_a_failure_after_recording_rolls_back_the_provenance_rows` below,
+    which is where it always actually lived."""
     body = {"gallery": "support-crew"}
     first = await importer.post("/api/templates/import", json=body, headers=CSRF)
     assert first.status_code == 201, first.text
 
     second = await importer.post("/api/templates/import", json=body, headers=CSRF)
-    assert second.status_code == 409, second.text
+    assert second.status_code == 201, second.text
+    assert second.json()["install_id"] != first.json()["install_id"]
 
     async with admin_engine.begin() as conn:
         row = (
@@ -309,7 +318,20 @@ async def test_failed_reinstall_leaves_no_duplicate_or_orphan_install_row(
                 {"ws": row.workspace_id},
             )
         ).scalar_one()
-    assert count == 1
+        # Every resource of the renamed second install is its own creation —
+        # nothing was reused, because nothing was asked to be.
+        dispositions = {
+            r.disposition
+            for r in await conn.execute(
+                text(
+                    "SELECT DISTINCT disposition FROM template_install_resources"
+                    " WHERE install_id = :id"
+                ),
+                {"id": second.json()["install_id"]},
+            )
+        }
+    assert count == 2
+    assert dispositions == {"created"}
 
 
 async def test_a_failure_after_recording_rolls_back_the_provenance_rows(

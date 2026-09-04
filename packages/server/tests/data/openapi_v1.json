@@ -125,6 +125,39 @@
         "title": "AgentCreate",
         "type": "object"
       },
+      "AgentDeltaOut": {
+        "description": "`07 \u00a72.3` \u2014 what reusing this agent would not bring with it.",
+        "properties": {
+          "missing_policies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Policies",
+            "type": "array"
+          },
+          "missing_skills": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Skills",
+            "type": "array"
+          },
+          "persona_conflict": {
+            "default": false,
+            "title": "Persona Conflict",
+            "type": "boolean"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "AgentDeltaOut",
+        "type": "object"
+      },
       "AgentInsights": {
         "properties": {
           "avg_cost_per_run_usd": {
@@ -2322,6 +2355,71 @@
         "title": "CodeTestOut",
         "type": "object"
       },
+      "CollisionOut": {
+        "description": "One package resource whose name is already taken here (`07 \u00a72.4`).",
+        "properties": {
+          "delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentDeltaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "existing_id": {
+            "title": "Existing Id",
+            "type": "string"
+          },
+          "existing_name": {
+            "title": "Existing Name",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "match": {
+            "title": "Match",
+            "type": "string"
+          },
+          "package_name": {
+            "title": "Package Name",
+            "type": "string"
+          },
+          "reuse": {
+            "title": "Reuse",
+            "type": "string"
+          },
+          "reuse_blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reuse Blocked Reason"
+          },
+          "suggested_name": {
+            "title": "Suggested Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "package_name",
+          "existing_id",
+          "existing_name",
+          "match",
+          "reuse",
+          "suggested_name"
+        ],
+        "title": "CollisionOut",
+        "type": "object"
+      },
       "ComponentStateOut": {
         "properties": {
           "booted_at": {
@@ -3387,6 +3485,45 @@
           "avg_duration_ms"
         ],
         "title": "DailyPoint",
+        "type": "object"
+      },
+      "DispositionIn": {
+        "description": "A12: what to do about one collision `inspect` reported (`07 \u00a72.4`).",
+        "properties": {
+          "action": {
+            "default": "rename",
+            "title": "Action",
+            "type": "string"
+          },
+          "apply_delta": {
+            "default": false,
+            "title": "Apply Delta",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          }
+        },
+        "title": "DispositionIn",
         "type": "object"
       },
       "DocumentCreate": {
@@ -6604,6 +6741,13 @@
             ],
             "title": "Data Base64"
           },
+          "dispositions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DispositionIn"
+            },
+            "title": "Dispositions",
+            "type": "object"
+          },
           "gallery": {
             "anyOf": [
               {
@@ -6861,6 +7005,14 @@
       },
       "InspectResponse": {
         "properties": {
+          "collisions": {
+            "description": "A12: package resources whose names are already taken in this workspace. Empty for the common case, which is why the wizard's Names step is skipped entirely when it is.",
+            "items": {
+              "$ref": "#/components/schemas/CollisionOut"
+            },
+            "title": "Collisions",
+            "type": "array"
+          },
           "credentials": {
             "items": {
               "$ref": "#/components/schemas/CredentialSlotOut"

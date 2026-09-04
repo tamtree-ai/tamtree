@@ -23,7 +23,7 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import yaml
@@ -61,6 +61,10 @@ from tamtree_server.declarative_extensions import (
     upsert_declarative_extension,
 )
 from tamtree_server.skill_provenance import upsert_source_ref
+
+if TYPE_CHECKING:  # `template_collisions` imports this module, so the
+    # runtime dependency stays one-way and the plan type is a type only.
+    from tamtree_server.template_collisions import InstallPlan
 
 MANIFEST_PATH = "template.yaml"
 MAX_PACKAGE_BYTES = 5 * 1024 * 1024  # compressed and per decompressed member
@@ -120,6 +124,13 @@ class InstallResult:
     # G5/H6: declarative extensions installed from the package (name -> row id).
     knowledge_sources: dict[str, str] = field(default_factory=dict)
     nodes: dict[str, str] = field(default_factory=dict)
+    # A12: the `(kind, package slug)` pairs this install **bound to** an
+    # existing workspace resource rather than creating. They appear in the maps
+    # above like any other id — references resolve identically — so provenance
+    # needs this set to tell the two apart and record `disposition = 'reused'`.
+    # A reused resource is never deleted by a lifecycle operation (`07 §1`):
+    # the workspace owned it first.
+    reused: set[tuple[str, str]] = field(default_factory=set)
 
 
 # -- slugs / serialization -----------------------------------------------------
@@ -954,6 +965,82 @@ def _display_name(resource: ResourceEnvelope) -> str:
     return resource.metadata.display_name or resource.metadata.name
 
 
+async def _apply_agent_delta(
+    conn: AsyncConnection,
+    workspace_id: str,
+    agent_id: str,
+    *,
+    skill_version_ids: list[str],
+    policy_ids: list[str],
+) -> None:
+    """A12/`07 §2.3`: attach this package's skills and policies to an agent the
+    workspace already owns, as a **new version** of that agent.
+
+    Reached only when the installer ticked `apply_delta` on a reuse — never a
+    default and never implicit, because it mutates a resource the template did
+    not create. Everything else about the agent copies forward untouched
+    (`_SELECT` LEFT-JOINs its active version, so an agent with no version yet
+    reads as the column defaults rather than failing here); attachments are
+    appended in the template's order and de-duplicated, so applying the same
+    delta twice is a no-op rather than a doubled skill list.
+    """
+    from tamtree_server.agents_api import _SELECT, _ids, _insert_version, _tool_flag_map
+    from tamtree_server.agents_api import _VersionFields as _AgentVersionFields
+
+    base = (
+        await conn.execute(
+            text(f"{_SELECT} WHERE a.id = :id AND a.workspace_id = :ws"),
+            {"id": agent_id, "ws": workspace_id},
+        )
+    ).first()
+    if base is None:
+        # Re-validated at `resolve_dispositions`; a disappearance between then
+        # and here is the same race the IntegrityError guard covers.
+        raise TemplateError(
+            "disposition_invalid",
+            f"agent {agent_id} is no longer available to reuse — re-inspect and retry",
+        )
+
+    def merged(current: object, additions: list[str]) -> list[str]:
+        existing = _ids(current)
+        return existing + [item for item in additions if item not in existing]
+
+    tool_ids = _ids(base.tool_ids)
+    tool_flags = _tool_flag_map(base.tool_ids, base.tool_allow_autonomous)
+    fields = _AgentVersionFields(
+        instructions=str(base.instructions or ""),
+        model_profile_id=str(base.model_profile_id) if base.model_profile_id else None,
+        persona_id=str(base.persona_id) if base.persona_id else None,
+        policy_ids=merged(base.policy_ids, policy_ids),
+        allow_general_subagents=bool(base.allow_general_subagents),
+        memory_mode=str(base.memory_mode or "long_term"),
+        model_tier=str(base.model_tier) if base.model_tier else None,
+        skill_version_ids=merged(base.skill_version_ids, skill_version_ids),
+        tool_ids=tool_ids,
+        # Copied forward exactly, never re-derived: an install must not be able
+        # to grant a tool autonomy the user did not already give it.
+        tool_allow_autonomous={tid: True for tid in tool_ids if tool_flags.get(tid)},
+        knowledge_base_ids=_ids(base.knowledge_base_ids),
+    )
+    next_version = (
+        await conn.execute(
+            text("SELECT COALESCE(MAX(version), 0) + 1 FROM agent_versions WHERE agent_id = :id"),
+            {"id": agent_id},
+        )
+    ).scalar_one()
+    version_id = await _insert_version(
+        conn,
+        workspace_id=workspace_id,
+        agent_id=agent_id,
+        version=next_version,
+        fields=fields,
+    )
+    await conn.execute(
+        text("UPDATE agents SET active_version_id = :vid, updated_at = now() WHERE id = :id"),
+        {"vid": version_id, "id": agent_id},
+    )
+
+
 async def install_template_package(
     conn: AsyncConnection,
     workspace_id: str,
@@ -962,11 +1049,18 @@ async def install_template_package(
     *,
     credential_map: dict[str, str],
     model_map: dict[str, str],
+    plan: "InstallPlan | None" = None,
 ) -> InstallResult:
     """Install every resource as a draft inside the caller's workspace-scoped
     transaction. Fail-closed: any invalid resource (or a skill whose inline
     scan quarantines it) aborts the whole install. Returns the created ids —
-    the API layer dispatches the async skill scans post-commit (P7.8)."""
+    the API layer dispatches the async skill scans post-commit (P7.8).
+
+    `plan` (A12) is `resolve_dispositions`' answer for every name that
+    collides with something already in the workspace: rename to a free name,
+    or bind to the existing resource. Absent, nothing collides — or the caller
+    is a pre-A12 one, and the `IntegrityError` guard below still catches it.
+    """
     try:
         return await _install_template_package(
             conn,
@@ -975,15 +1069,19 @@ async def install_template_package(
             package,
             credential_map=credential_map,
             model_map=model_map,
+            plan=plan or {},
         )
     except IntegrityError as error:
-        # re-installing a template collides with the first install's resources
-        # on the per-workspace name uniques — a user action, not a server bug
+        # A12 resolves collisions before the insert, so reaching here now means
+        # a genuine race: something took the name between `resolve_dispositions`
+        # reading it and this transaction committing. Kept — and kept phrased
+        # as a user action — because a race must not surface as a 500, but it
+        # is no longer the ordinary path it was.
         match = re.search(r'unique constraint "(\w+)_workspace_id_name_key"', str(error.orig))
         raise TemplateError(
             "resource_exists",
-            "a resource in this template already exists in this workspace — "
-            "was it installed before? Rename or remove the existing one, then retry",
+            "a resource in this template was created by someone else while this "
+            "install was running — inspect the package again and retry",
             detail=[match.group(1)] if match else None,
         ) from error
 
@@ -996,6 +1094,7 @@ async def _install_template_package(
     *,
     credential_map: dict[str, str],
     model_map: dict[str, str],
+    plan: "InstallPlan",
 ) -> InstallResult:
     check_plugin_requirements(package, registry)
     scan_package_for_secrets(package)  # §17.9: import re-verifies
@@ -1035,11 +1134,41 @@ async def _install_template_package(
 
     result = InstallResult()
 
+    def planned_name(
+        kind: str, resource: ResourceEnvelope, default: str | None = None
+    ) -> str | None:
+        """A12: the name to create this resource under, or `None` when the
+        plan says to bind to an existing one instead. Every colliding kind
+        asks this immediately before its INSERT, so rename and reuse are one
+        decision made in one place rather than five.
+
+        `default` is the name the kind would have used before A12 — every kind
+        but `Skill` takes `display_name or name`, while a skill takes the one
+        parsed out of its markdown. `template_collisions.install_name_of` is
+        the other half of that rule and has to agree with it.
+        """
+        entry = plan.get((kind, resource.metadata.name))
+        if entry is None:
+            return default if default is not None else _display_name(resource)
+        if entry.action == "reuse":
+            # The existing id goes into the same map a created one would, so
+            # every downstream `_resolve_ref` resolves without knowing which
+            # happened. `reused` is what keeps provenance honest about it.
+            result.reused.add((kind, resource.metadata.name))
+            return None
+        return entry.name
+
     for persona in package.by_kind("Persona"):
+        name = planned_name("Persona", persona)
+        if name is None:
+            result.personas[persona.metadata.name] = str(
+                plan[("Persona", persona.metadata.name)].target_id
+            )
+            continue
         persona_id, version_id = str(uuid7()), str(uuid7())
         await conn.execute(
             text("INSERT INTO personas (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-            {"id": persona_id, "ws": workspace_id, "name": _display_name(persona)},
+            {"id": persona_id, "ws": workspace_id, "name": name},
         )
         await conn.execute(
             text(
@@ -1060,6 +1189,12 @@ async def _install_template_package(
         result.personas[persona.metadata.name] = persona_id
 
     for policy in package.by_kind("Policy"):
+        name = planned_name("Policy", policy)
+        if name is None:
+            result.policies[policy.metadata.name] = str(
+                plan[("Policy", policy.metadata.name)].target_id
+            )
+            continue
         policy_id, version_id = str(uuid7()), str(uuid7())
         # always advisory: mandatory enforcement is the importer's own
         # owner/admin decision (P7.2), never imported content's
@@ -1068,7 +1203,7 @@ async def _install_template_package(
                 "INSERT INTO policies (id, workspace_id, name, enforcement)"
                 " VALUES (:id, :ws, :name, 'advisory')"
             ),
-            {"id": policy_id, "ws": workspace_id, "name": _display_name(policy)},
+            {"id": policy_id, "ws": workspace_id, "name": name},
         )
         await conn.execute(
             text(
@@ -1105,10 +1240,13 @@ async def _install_template_package(
                 f"skill {skill.metadata.name!r} failed the security scan",
                 detail=[f"{f.rule} — {f.detail}" for f in scan.findings],
             )
+        # Reuse is never offered for skills (`07 §2.2`) and `resolve_dispositions`
+        # rejects it, so this is always a name — renamed or as authored.
+        skill_name = planned_name("Skill", skill, parsed.name) or parsed.name
         skill_id, version_id = str(uuid7()), str(uuid7())
         await conn.execute(
             text("INSERT INTO skills (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-            {"id": skill_id, "ws": workspace_id, "name": parsed.name},
+            {"id": skill_id, "ws": workspace_id, "name": skill_name},
         )
         await conn.execute(
             text(
@@ -1145,6 +1283,12 @@ async def _install_template_package(
         result.skill_versions[skill.metadata.name] = version_id
 
     for kb in package.by_kind("KnowledgeBase"):
+        kb_name = planned_name("KnowledgeBase", kb)
+        if kb_name is None:
+            result.knowledge_bases[kb.metadata.name] = str(
+                plan[("KnowledgeBase", kb.metadata.name)].target_id
+            )
+            continue
         kb_id = str(uuid7())
         spec = {name: kb.spec.get(name) for name in _KB_FIELDS}
         await conn.execute(
@@ -1159,7 +1303,7 @@ async def _install_template_package(
             {
                 "id": kb_id,
                 "ws": workspace_id,
-                "name": _display_name(kb),
+                "name": kb_name,
                 "description": spec.get("description") or "",
                 "chunk_target_tokens": spec.get("chunk_target_tokens") or 800,
                 "chunk_overlap_pct": spec.get("chunk_overlap_pct") or 15,
@@ -1268,10 +1412,43 @@ async def _install_template_package(
                 "knowledge base",
             ),
         )
+        agent_name = planned_name("Agent", agent)
+        if agent_name is None:
+            entry = plan[("Agent", agent.metadata.name)]
+            existing_agent_id = str(entry.target_id)
+            if entry.apply_delta:
+                # §2.3's second consent, and the only place an install writes
+                # to a resource the workspace already owned. It attaches the
+                # skills and policies *this package brought* — the ones the
+                # existing agent was missing — as a new version, so the change
+                # is visible in the agent's own history and revertible there.
+                # Only what the delta named — not every attachment the
+                # package's agent carries. The consent line itemised the
+                # missing ones ("Also add 2 skills"); re-attaching a skill the
+                # agent already had, as this package's freshly renamed copy of
+                # it, would apply a change the user was never shown.
+                delta = entry.delta
+                await _apply_agent_delta(
+                    conn,
+                    workspace_id,
+                    existing_agent_id,
+                    skill_version_ids=[
+                        result.skill_versions[ref]
+                        for ref in (delta.missing_skill_refs if delta else [])
+                        if ref in result.skill_versions
+                    ],
+                    policy_ids=[
+                        result.policies[ref]
+                        for ref in (delta.missing_policy_refs if delta else [])
+                        if ref in result.policies
+                    ],
+                )
+            result.agents[agent.metadata.name] = existing_agent_id
+            continue
         agent_id = str(uuid7())
         await conn.execute(
             text("INSERT INTO agents (id, workspace_id, name) VALUES (:id, :ws, :name)"),
-            {"id": agent_id, "ws": workspace_id, "name": _display_name(agent)},
+            {"id": agent_id, "ws": workspace_id, "name": agent_name},
         )
         version_id = await _insert_version(
             conn, workspace_id=workspace_id, agent_id=agent_id, version=1, fields=fields

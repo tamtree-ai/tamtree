@@ -8,6 +8,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.import_request_credentials import ImportRequestCredentials
+    from ..models.import_request_dispositions import ImportRequestDispositions
     from ..models.import_request_models import ImportRequestModels
 
 
@@ -21,6 +22,7 @@ class ImportRequest:
         acknowledged_grants (Union[Unset, bool]):  Default: False.
         credentials (Union[Unset, ImportRequestCredentials]):
         data_base64 (Union[None, Unset, str]):
+        dispositions (Union[Unset, ImportRequestDispositions]):
         gallery (Union[None, Unset, str]):
         models (Union[Unset, ImportRequestModels]):
         url (Union[None, Unset, str]):
@@ -29,6 +31,7 @@ class ImportRequest:
     acknowledged_grants: Union[Unset, bool] = False
     credentials: Union[Unset, "ImportRequestCredentials"] = UNSET
     data_base64: Union[None, Unset, str] = UNSET
+    dispositions: Union[Unset, "ImportRequestDispositions"] = UNSET
     gallery: Union[None, Unset, str] = UNSET
     models: Union[Unset, "ImportRequestModels"] = UNSET
     url: Union[None, Unset, str] = UNSET
@@ -46,6 +49,10 @@ class ImportRequest:
             data_base64 = UNSET
         else:
             data_base64 = self.data_base64
+
+        dispositions: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.dispositions, Unset):
+            dispositions = self.dispositions.to_dict()
 
         gallery: Union[None, Unset, str]
         if isinstance(self.gallery, Unset):
@@ -72,6 +79,8 @@ class ImportRequest:
             field_dict["credentials"] = credentials
         if data_base64 is not UNSET:
             field_dict["data_base64"] = data_base64
+        if dispositions is not UNSET:
+            field_dict["dispositions"] = dispositions
         if gallery is not UNSET:
             field_dict["gallery"] = gallery
         if models is not UNSET:
@@ -84,6 +93,7 @@ class ImportRequest:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.import_request_credentials import ImportRequestCredentials
+        from ..models.import_request_dispositions import ImportRequestDispositions
         from ..models.import_request_models import ImportRequestModels
 
         d = dict(src_dict)
@@ -104,6 +114,13 @@ class ImportRequest:
             return cast(Union[None, Unset, str], data)
 
         data_base64 = _parse_data_base64(d.pop("data_base64", UNSET))
+
+        _dispositions = d.pop("dispositions", UNSET)
+        dispositions: Union[Unset, ImportRequestDispositions]
+        if isinstance(_dispositions, Unset):
+            dispositions = UNSET
+        else:
+            dispositions = ImportRequestDispositions.from_dict(_dispositions)
 
         def _parse_gallery(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -134,6 +151,7 @@ class ImportRequest:
             acknowledged_grants=acknowledged_grants,
             credentials=credentials,
             data_base64=data_base64,
+            dispositions=dispositions,
             gallery=gallery,
             models=models,
             url=url,

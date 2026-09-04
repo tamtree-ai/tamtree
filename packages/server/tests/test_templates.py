@@ -911,21 +911,37 @@ async def test_support_escalation_crew_installs_with_members_and_crew_step(
     assert crew_step["params"]["crew_flow_id"] == created["flows"]["escalation-crew"]
 
 
-async def test_reinstall_conflicts_cleanly(importer: httpx.AsyncClient) -> None:
-    """Installing the same template twice hits the per-workspace name uniques —
-    a clean 409 naming the situation, never a raw 500 (found live in P9.4
-    verification), and the failed install never leaves partial resources."""
+async def test_reinstall_renames_instead_of_conflicting(importer: httpx.AsyncClient) -> None:
+    """A12 (`07 §2.4`) replaced this test's original subject. Installing the
+    same template twice used to hit the per-workspace name uniques and return
+    a clean 409 (`resource_exists`) — clean, but a dead end: it told the user
+    to rename a resource the UI gave them no way to reach.
+
+    Now the second install renames every colliding resource and succeeds. The
+    half of the original assertion that still applies — the install is atomic,
+    nothing lands half-written — is kept, restated as "the second install adds
+    a full second set rather than some of one".
+    """
     body = {"gallery": "support-crew"}
     first = await importer.post("/api/templates/import", json=body, headers=CSRF)
     assert first.status_code == 201, first.text
     flows_before = (await importer.get("/api/flows")).json()["items"]
 
     second = await importer.post("/api/templates/import", json=body, headers=CSRF)
-    assert second.status_code == 409, second.text
-    assert second.json()["error"]["code"] == "resource_exists"
+    assert second.status_code == 201, second.text
+    assert second.json()["install_id"] != first.json()["install_id"]
 
     flows_after = (await importer.get("/api/flows")).json()["items"]
-    assert len(flows_after) == len(flows_before)  # atomic: nothing half-installed
+    assert len(flows_after) == len(flows_before) * 2
+    # The renamed copies are visible under names of their own, not silently
+    # merged into the first install's.
+    assert len({flow["name"] for flow in flows_after}) == len(flows_after)
+
+    inspect = await importer.post("/api/templates/inspect", json=body, headers=CSRF)
+    assert inspect.status_code == 200, inspect.text
+    # And a third inspect now reports the overlap, which is what the wizard's
+    # Names step (A13) renders instead of the old dead end.
+    assert inspect.json()["collisions"]
 
 
 # -- H9: the install-time consent gate ------------------------------------------

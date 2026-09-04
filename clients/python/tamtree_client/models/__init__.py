@@ -3,6 +3,7 @@
 from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
 from .agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
+from .agent_delta_out import AgentDeltaOut
 from .agent_insights import AgentInsights
 from .agent_knowledge_summary import AgentKnowledgeSummary
 from .agent_model_usage import AgentModelUsage
@@ -38,6 +39,10 @@ from .body_upload_asset_api_assets_post import BodyUploadAssetApiAssetsPost
 from .budget_envelope import BudgetEnvelope
 from .budget_out import BudgetOut
 from .budget_put import BudgetPut
+from .catalog_author_out import CatalogAuthorOut
+from .catalog_entry import CatalogEntry
+from .catalog_page import CatalogPage
+from .catalog_requires_out import CatalogRequiresOut
 from .change_proposal_create import ChangeProposalCreate
 from .change_proposal_out import ChangeProposalOut
 from .change_proposal_page import ChangeProposalPage
@@ -51,6 +56,7 @@ from .code_test_out import CodeTestOut
 from .code_test_out_inputs import CodeTestOutInputs
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
 from .code_test_out_variables import CodeTestOutVariables
+from .collision_out import CollisionOut
 from .component_state_out import ComponentStateOut
 from .composer_chat_turn import ComposerChatTurn
 from .composer_chat_turn_role import ComposerChatTurnRole
@@ -86,6 +92,7 @@ from .credential_type_spec import CredentialTypeSpec
 from .credential_update import CredentialUpdate
 from .credential_update_data_type_0 import CredentialUpdateDataType0
 from .daily_point import DailyPoint
+from .disposition_in import DispositionIn
 from .document_create import DocumentCreate
 from .document_create_config import DocumentCreateConfig
 from .document_out import DocumentOut
@@ -194,6 +201,7 @@ from .http_validation_error import HTTPValidationError
 from .identity_out import IdentityOut
 from .import_request import ImportRequest
 from .import_request_credentials import ImportRequestCredentials
+from .import_request_dispositions import ImportRequestDispositions
 from .import_request_models import ImportRequestModels
 from .import_response import ImportResponse
 from .import_response_agents import ImportResponseAgents
@@ -240,6 +248,7 @@ from .key_create import KeyCreate
 from .key_created import KeyCreated
 from .key_list import KeyList
 from .key_out import KeyOut
+from .knowledge_slot_out import KnowledgeSlotOut
 from .left_workspace import LeftWorkspace
 from .load_options_spec import LoadOptionsSpec
 from .login_body import LoginBody
@@ -255,6 +264,7 @@ from .mcp_server_rollup_item import McpServerRollupItem
 from .mcp_server_rollup_totals import McpServerRollupTotals
 from .mcp_server_usage_agent import McpServerUsageAgent
 from .mcp_server_usage_page import McpServerUsagePage
+from .mcp_slot_out import McpSlotOut
 from .me_capabilities import MeCapabilities
 from .me_out import MeOut
 from .member_add import MemberAdd
@@ -275,6 +285,7 @@ from .message_in_decision_type_0 import MessageInDecisionType0
 from .message_in_edited_args_type_0 import MessageInEditedArgsType0
 from .metadata_key_out import MetadataKeyOut
 from .metadata_keys_out import MetadataKeysOut
+from .missing_out import MissingOut
 from .model_collection_create import ModelCollectionCreate
 from .model_collection_member_out import ModelCollectionMemberOut
 from .model_collection_members_in import ModelCollectionMembersIn
@@ -407,6 +418,8 @@ from .seed_from_run import SeedFromRun
 from .seeded_case_out import SeededCaseOut
 from .session_in import SessionIn
 from .session_out import SessionOut
+from .shape_node_out import ShapeNodeOut
+from .shape_out import ShapeOut
 from .skill_create import SkillCreate
 from .skill_generate_in import SkillGenerateIn
 from .skill_generate_out import SkillGenerateOut
@@ -457,6 +470,7 @@ from .sync_result import SyncResult
 from .tag_in import TagIn
 from .tag_list import TagList
 from .tag_out import TagOut
+from .template_detail_out import TemplateDetailOut
 from .test_connection_result import TestConnectionResult
 from .test_connector_result import TestConnectorResult
 from .test_data_source import TestDataSource
@@ -521,6 +535,7 @@ __all__ = (
     "AgentCreate",
     "AgentCreateMemoryMode",
     "AgentCreateToolOptionsType0",
+    "AgentDeltaOut",
     "AgentInsights",
     "AgentKnowledgeSummary",
     "AgentModelUsage",
@@ -556,6 +571,10 @@ __all__ = (
     "BudgetEnvelope",
     "BudgetOut",
     "BudgetPut",
+    "CatalogAuthorOut",
+    "CatalogEntry",
+    "CatalogPage",
+    "CatalogRequiresOut",
     "ChangeProposalCreate",
     "ChangeProposalOut",
     "ChangeProposalPage",
@@ -569,6 +588,7 @@ __all__ = (
     "CodeTestOutInputs",
     "CodeTestOutItemsType0Item",
     "CodeTestOutVariables",
+    "CollisionOut",
     "ComponentStateOut",
     "ComposerChatTurn",
     "ComposerChatTurnRole",
@@ -604,6 +624,7 @@ __all__ = (
     "CredentialUpdate",
     "CredentialUpdateDataType0",
     "DailyPoint",
+    "DispositionIn",
     "DocumentCreate",
     "DocumentCreateConfig",
     "DocumentOut",
@@ -712,6 +733,7 @@ __all__ = (
     "IdentityOut",
     "ImportRequest",
     "ImportRequestCredentials",
+    "ImportRequestDispositions",
     "ImportRequestModels",
     "ImportResponse",
     "ImportResponseAgents",
@@ -758,6 +780,7 @@ __all__ = (
     "KeyCreated",
     "KeyList",
     "KeyOut",
+    "KnowledgeSlotOut",
     "LeftWorkspace",
     "LoadOptionsSpec",
     "LoginBody",
@@ -773,6 +796,7 @@ __all__ = (
     "McpServerRollupTotals",
     "McpServerUsageAgent",
     "McpServerUsagePage",
+    "McpSlotOut",
     "MeCapabilities",
     "MemberAdd",
     "MemberAddRole",
@@ -793,6 +817,7 @@ __all__ = (
     "MessageInEditedArgsType0",
     "MetadataKeyOut",
     "MetadataKeysOut",
+    "MissingOut",
     "ModelCollectionCreate",
     "ModelCollectionMemberOut",
     "ModelCollectionMembersIn",
@@ -925,6 +950,8 @@ __all__ = (
     "SeedFromRun",
     "SessionIn",
     "SessionOut",
+    "ShapeNodeOut",
+    "ShapeOut",
     "SkillCreate",
     "SkillGenerateIn",
     "SkillGenerateOut",
@@ -975,6 +1002,7 @@ __all__ = (
     "TagIn",
     "TagList",
     "TagOut",
+    "TemplateDetailOut",
     "TestConnectionResult",
     "TestConnectorResult",
     "TestDataSource",

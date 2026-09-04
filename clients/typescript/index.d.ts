@@ -685,6 +685,23 @@ export interface components {
                 [key: string]: components["schemas"]["ToolAttachOptions"];
             } | null;
         };
+        /**
+         * AgentDeltaOut
+         * @description `07 §2.3` — what reusing this agent would not bring with it.
+         */
+        AgentDeltaOut: {
+            /** Missing Policies */
+            missing_policies?: string[];
+            /** Missing Skills */
+            missing_skills?: string[];
+            /**
+             * Persona Conflict
+             * @default false
+             */
+            persona_conflict: boolean;
+            /** Verdict */
+            verdict: string;
+        };
         /** AgentInsights */
         AgentInsights: {
             /** Avg Cost Per Run Usd */
@@ -1181,6 +1198,82 @@ export interface components {
             /** Monthly Limit Usd */
             monthly_limit_usd: number | string;
         };
+        /** CatalogAuthorOut */
+        CatalogAuthorOut: {
+            /** Name */
+            name: string;
+            /** Url */
+            url: string | null;
+        };
+        /**
+         * CatalogEntry
+         * @description Catalog spec §6's entry shape, projected from a local (bundled)
+         *     source — `trust` is always `official` and `stats` always `None` for
+         *     Wave A; the registry (Wave C) fills the same shape from a signed index.
+         */
+        CatalogEntry: {
+            author: components["schemas"]["CatalogAuthorOut"];
+            /** Category */
+            category: string;
+            /** Description */
+            description: string;
+            /** Homepage */
+            homepage: string | null;
+            /** Id */
+            id: string;
+            /** Integrations */
+            integrations: string[];
+            /** License */
+            license: string | null;
+            /** Missing */
+            missing: components["schemas"]["MissingOut"][];
+            /** Name */
+            name: string;
+            /** Package Url */
+            package_url: string;
+            /** Primitives */
+            primitives: string[];
+            /** Readiness */
+            readiness: string;
+            requires: components["schemas"]["CatalogRequiresOut"];
+            /** Setup Minutes */
+            setup_minutes: number;
+            shape: components["schemas"]["ShapeOut"] | null;
+            /** Stats */
+            stats?: null;
+            /** Summary */
+            summary: string;
+            /** Tags */
+            tags: string[];
+            /** Title */
+            title: string;
+            /** Trust */
+            trust: string;
+            /** Version */
+            version: string;
+        };
+        /** CatalogPage */
+        CatalogPage: {
+            /** Items */
+            items: components["schemas"]["CatalogEntry"][];
+        };
+        /**
+         * CatalogRequiresOut
+         * @description Mirrors `TemplateRequires` (catalog spec §6 `requires`) — drives
+         *     readiness locally; `tools` is informational and never blocks (§8).
+         */
+        CatalogRequiresOut: {
+            /** Credentials */
+            credentials: components["schemas"]["CredentialSlotOut"][];
+            /** Knowledge */
+            knowledge: components["schemas"]["KnowledgeSlotOut"][];
+            /** Mcp */
+            mcp: components["schemas"]["McpSlotOut"][];
+            /** Models */
+            models: components["schemas"]["ModelSlotOut"][];
+            /** Plugins */
+            plugins: components["schemas"]["PluginRequirementOut"][];
+        };
         /** ChangeProposalCreate */
         ChangeProposalCreate: {
             /** Member Name */
@@ -1346,6 +1439,29 @@ export interface components {
             variables: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * CollisionOut
+         * @description One package resource whose name is already taken here (`07 §2.4`).
+         */
+        CollisionOut: {
+            delta?: components["schemas"]["AgentDeltaOut"] | null;
+            /** Existing Id */
+            existing_id: string;
+            /** Existing Name */
+            existing_name: string;
+            /** Kind */
+            kind: string;
+            /** Match */
+            match: string;
+            /** Package Name */
+            package_name: string;
+            /** Reuse */
+            reuse: string;
+            /** Reuse Blocked Reason */
+            reuse_blocked_reason?: string | null;
+            /** Suggested Name */
+            suggested_name: string;
         };
         /** ComponentStateOut */
         ComponentStateOut: {
@@ -1770,6 +1886,26 @@ export interface components {
             failed: number;
             /** Runs */
             runs: number;
+        };
+        /**
+         * DispositionIn
+         * @description A12: what to do about one collision `inspect` reported (`07 §2.4`).
+         */
+        DispositionIn: {
+            /**
+             * Action
+             * @default rename
+             */
+            action: string;
+            /**
+             * Apply Delta
+             * @default false
+             */
+            apply_delta: boolean;
+            /** Name */
+            name?: string | null;
+            /** Target Id */
+            target_id?: string | null;
         };
         /** DocumentCreate */
         DocumentCreate: {
@@ -3108,6 +3244,10 @@ export interface components {
             };
             /** Data Base64 */
             data_base64?: string | null;
+            /** Dispositions */
+            dispositions?: {
+                [key: string]: components["schemas"]["DispositionIn"];
+            };
             /** Gallery */
             gallery?: string | null;
             /** Models */
@@ -3196,6 +3336,11 @@ export interface components {
         };
         /** InspectResponse */
         InspectResponse: {
+            /**
+             * Collisions
+             * @description A12: package resources whose names are already taken in this workspace. Empty for the common case, which is why the wizard's Names step is skipped entirely when it is.
+             */
+            collisions?: components["schemas"]["CollisionOut"][];
             /** Credentials */
             credentials: components["schemas"]["CredentialSlotOut"][];
             /** Description */
@@ -3715,6 +3860,15 @@ export interface components {
             /** Scopes */
             scopes: string[];
         };
+        /** KnowledgeSlotOut */
+        KnowledgeSlotOut: {
+            /** Description */
+            description: string;
+            /** Embedder */
+            embedder: string | null;
+            /** Slot */
+            slot: string;
+        };
         /** LeftWorkspace */
         LeftWorkspace: {
             /** Workspaces Remaining */
@@ -3883,6 +4037,15 @@ export interface components {
             /** Items */
             items: components["schemas"]["McpServerUsageAgent"][];
         };
+        /** McpSlotOut */
+        McpSlotOut: {
+            /** Description */
+            description: string;
+            /** Slot */
+            slot: string;
+            /** Tools */
+            tools: string[];
+        };
         /** MeCapabilities */
         MeCapabilities: {
             /** Can Create Workspace */
@@ -4025,6 +4188,13 @@ export interface components {
         MetadataKeysOut: {
             /** Keys */
             keys: components["schemas"]["MetadataKeyOut"][];
+        };
+        /** MissingOut */
+        MissingOut: {
+            /** Detail */
+            detail: string;
+            /** Kind */
+            kind: string;
         };
         /**
          * ModelCollectionCreate
@@ -5429,6 +5599,29 @@ export interface components {
             /** Visitor Id */
             visitor_id: string;
         };
+        /** ShapeNodeOut */
+        ShapeNodeOut: {
+            /** G */
+            g: string | null;
+            /** I */
+            i: number;
+            /** K */
+            k: string;
+        };
+        /** ShapeOut */
+        ShapeOut: {
+            /** Edges */
+            edges: [
+                number,
+                number
+            ][];
+            /** Kind */
+            kind: string;
+            /** Nodes */
+            nodes: components["schemas"]["ShapeNodeOut"][];
+            /** Truncated */
+            truncated: boolean;
+        };
         /** SkillCreate */
         SkillCreate: {
             /** Content Md */
@@ -6016,6 +6209,52 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+        };
+        /** TemplateDetailOut */
+        TemplateDetailOut: {
+            author: components["schemas"]["CatalogAuthorOut"];
+            /** Category */
+            category: string;
+            /** Description */
+            description: string;
+            /** Homepage */
+            homepage: string | null;
+            /** Id */
+            id: string;
+            /** Integrations */
+            integrations: string[];
+            /** License */
+            license: string | null;
+            /** Missing */
+            missing: components["schemas"]["MissingOut"][];
+            /** Name */
+            name: string;
+            /** Package Url */
+            package_url: string;
+            /** Primitives */
+            primitives: string[];
+            /** Readiness */
+            readiness: string;
+            /** Readme */
+            readme: string;
+            requires: components["schemas"]["CatalogRequiresOut"];
+            /** Resources */
+            resources: components["schemas"]["ResourceSummary"][];
+            /** Setup Minutes */
+            setup_minutes: number;
+            shape: components["schemas"]["ShapeOut"] | null;
+            /** Stats */
+            stats?: null;
+            /** Summary */
+            summary: string;
+            /** Tags */
+            tags: string[];
+            /** Title */
+            title: string;
+            /** Trust */
+            trust: string;
+            /** Version */
+            version: string;
         };
         /**
          * TestConnectorResult

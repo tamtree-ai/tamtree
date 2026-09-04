@@ -14,6 +14,7 @@ skills are quarantined until scanned; triggers arrive disabled; workspace
 mandatory policies auto-attach.
 """
 
+import re
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -172,6 +173,115 @@ class TemplateRequires(BaseModel):
         return self
 
 
+# Closed vocabularies (catalog metadata spec §2.1-§2.3). Additive-only: a new
+# value ships in both the app and the public catalog before any package uses it.
+TemplateCategory = Literal[
+    "customer-support",
+    "sales",
+    "marketing",
+    "finance",
+    "operations",
+    "engineering",
+    "data",
+    "hr",
+    "research",
+    "content",
+    "personal",
+    "uncategorised",
+]
+
+TemplateIntegration = Literal[
+    "slack",
+    "gmail",
+    "smtp",
+    "google-sheets",
+    "github",
+    "postgres",
+    "s3",
+    "telegram",
+    "notion",
+    "http",
+    "webhook",
+    "stripe",
+    "zendesk",
+    "hubspot",
+    "salesforce",
+    "jira",
+    "linear",
+    "discord",
+    "airtable",
+    "openai",
+    "anthropic",
+    "bedrock",
+    "ollama",
+]
+
+TemplatePrimitive = Literal[
+    "pipeline", "crew", "agent", "skill", "knowledge", "widget", "persona", "policy"
+]
+
+_TAG_RE = re.compile(r"^[a-z0-9-]{1,24}$")
+
+
+class TemplateAuthor(BaseModel):
+    """Author attribution as declared in the manifest — display-only (TP-D8);
+    never a trust signal. Trust derives from the signature and publisher record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    url: str | None = None  # https:// only — rendered as text + link, never fetched
+
+    @model_validator(mode="after")
+    def _validate_url(self) -> "TemplateAuthor":
+        if self.url is not None and not self.url.startswith("https://"):
+            raise ValueError(f"author.url {self.url!r} must start with https://")
+        return self
+
+
+class TemplateCatalog(BaseModel):
+    """Catalog display metadata (`metadata.catalog`, catalog spec §1). Entirely
+    optional: a manifest with no `catalog` block must still render a good card
+    from derived values (`derive_catalog`). Every field here is display-only —
+    `metadata.publisher` (R10, one level up) is what TP-D8 governs for trust."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = None  # default: derived from `name`
+    category: TemplateCategory | None = None  # default: "uncategorised"
+    integrations: list[TemplateIntegration] = Field(default_factory=list)
+    primitives: list[TemplatePrimitive] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)  # display-only, never a filter (TP-D7)
+    summary: str | None = None  # 2-3 sentences for the detail-page hero
+    author: TemplateAuthor | None = None
+    license: str | None = None  # SPDX id, checked the same way as TemplateMeta.license
+    homepage: str | None = None  # https:// only
+    setup_minutes: int | None = None  # honest estimate 1..120; default: derived
+    # RESERVED — must be empty in v1 (TP-D2). Field exists so a later revisit of
+    # the "no raster assets" rule has somewhere to land without a new apiVersion.
+    screenshots: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate(self) -> "TemplateCatalog":
+        if self.title is not None and len(self.title) > 60:
+            raise ValueError(f"catalog.title is {len(self.title)} chars, must be <= 60")
+        if self.summary is not None and len(self.summary) > 400:
+            raise ValueError(f"catalog.summary is {len(self.summary)} chars, must be <= 400")
+        if len(self.tags) > 8:
+            raise ValueError(f"catalog.tags has {len(self.tags)} entries, must be <= 8")
+        for tag in self.tags:
+            if not _TAG_RE.match(tag):
+                raise ValueError(f"catalog.tags entry {tag!r} must be <= 24 chars of [a-z0-9-]")
+        if self.homepage is not None and not self.homepage.startswith("https://"):
+            raise ValueError(f"catalog.homepage {self.homepage!r} must start with https://")
+        if self.setup_minutes is not None and not (1 <= self.setup_minutes <= 120):
+            raise ValueError(f"catalog.setup_minutes must be 1..120, got {self.setup_minutes}")
+        if self.screenshots:
+            raise ValueError("catalog.screenshots is reserved and must be empty in v1")
+        warn_if_not_spdx(self.license, source="template catalog block")
+        return self
+
+
 class TemplateMeta(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -184,6 +294,11 @@ class TemplateMeta(BaseModel):
     publisher: str | None = None
     homepage: str | None = None
     repository: str | None = None
+    # Catalog display metadata (catalog spec §1, NEW). Entirely optional and
+    # additive per §20.3. `publisher` above is R10 lifecycle metadata and stays
+    # display-only under TP-D8 — it must never feed the trust tier or the sort;
+    # `catalog` carries only what R10 does not (category/integrations/etc).
+    catalog: TemplateCatalog | None = None
 
     @model_validator(mode="after")
     def _warn_non_spdx_license(self) -> "TemplateMeta":

@@ -1,18 +1,34 @@
 // A pure reducer from §17.4 SSE payloads to the widget's chat transcript
 // (P8.2). Deliberately customer-facing and minimal: it surfaces the visitor's
 // own turns and the crew's streamed replies, but not the builder-facing trace
-// events (`think`/`act`/`observe`) the studio panel shows — a typing indicator
-// covers the gaps while the crew works.
+// events (`think`/`act`/`observe`) the studio panel shows in full — a typing
+// indicator covers the gaps while the crew works, at the `'minimal'`
+// transparency tier (the only tier `applyWidgetEvent`'s callers used before
+// T3.4, so its default keeps every existing widget byte-identical).
 //
-// The one place it is not minimal is `awaiting_human`. The two interrupt kinds
-// (§6.8) are the same wire frame but not the same situation, and this reducer
-// used to collapse both into an undifferentiated wait: a visitor being asked a
-// question saw the same typing dots as a visitor whose request was parked for
-// operator review, and neither knew which. It now branches — see
-// `WidgetInterrupt` for what each kind is allowed to tell them, and why
-// approval authority is not one of those things.
+// T3.1/T3.2 (Phase 3) add one more tier, `'grounded'`, that surfaces a
+// transient *presence* signal off those same events — never a trace log, never
+// the model's own reasoning text, just "what's happening now": see `step` and
+// `notice` on `WidgetChatState`.
+//
+// The one place it is not minimal (at either tier) is `awaiting_human`. The
+// two interrupt kinds (§6.8) are the same wire frame but not the same
+// situation, and this reducer used to collapse both into an undifferentiated
+// wait: a visitor being asked a question saw the same typing dots as a
+// visitor whose request was parked for operator review, and neither knew
+// which. It now branches — see `WidgetInterrupt` for what each kind is
+// allowed to tell them, and why approval authority is not one of those things.
+
+import type { WidgetTransparency } from './types';
 
 export type WidgetChatStatus = 'idle' | 'running' | 'awaiting' | 'done' | 'error';
+
+/** T3.1's transient "what's happening now" signal — the `'grounded'` tier
+ *  only. Not a trace log: one label, replaced by the next `think`/`act` and
+ *  cleared on `observe`/`step_complete`, with no history kept. */
+export interface WidgetStep {
+  label: string;
+}
 
 export interface WidgetChatMessage {
   id: string;
@@ -60,6 +76,12 @@ export interface WidgetChatState {
   messages: WidgetChatMessage[];
   error: string | null;
   interrupt: WidgetInterrupt | null;
+  /** T3.1, `'grounded'` tier only — always `null` at `'minimal'`. */
+  step: WidgetStep | null;
+  /** T3.2, `'grounded'` tier only — always `null` at `'minimal'`. Cleared when
+   *  the visitor sends their next message (`appendUserMessage`), not on a
+   *  timer: it is meant to be read, not to flash past. */
+  notice: string | null;
 }
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'timed_out']);
@@ -84,7 +106,7 @@ function nextSeq(messages: WidgetChatMessage[], wireSeq = 0): number {
 }
 
 export function initialChatState(): WidgetChatState {
-  return { status: 'idle', messages: [], error: null, interrupt: null };
+  return { status: 'idle', messages: [], error: null, interrupt: null, step: null, notice: null };
 }
 
 /** Record the visitor's pick on the live interrupt. Called on tap, not on a
@@ -111,6 +133,9 @@ export function appendUserMessage(
   return {
     ...state,
     status: 'running',
+    // A fresh turn retires the previous turn's guardrail notice — it was
+    // meant to be read, not carried forward indefinitely.
+    notice: null,
     messages: [...state.messages, message],
   };
 }
@@ -194,14 +219,43 @@ function appendPrompt(
  *  issues-manual #5: sorted back into true wire order before returning, since
  *  an SSE reconnect/retry/replay can hand this one event's payload to the
  *  reducer out of the order the worker actually produced it in. */
-export function applyWidgetEvent(state: WidgetChatState, data: unknown): WidgetChatState {
-  const next = applyWidgetEventUnsorted(state, data);
+export function applyWidgetEvent(
+  state: WidgetChatState,
+  data: unknown,
+  transparency: WidgetTransparency = 'minimal',
+): WidgetChatState {
+  const next = applyWidgetEventUnsorted(state, data, transparency);
   return next.messages === state.messages
     ? next
     : { ...next, messages: sortMessages(next.messages) };
 }
 
-function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): WidgetChatState {
+/** T3.1's `act`-event label, built the way Studio's `ActBubble`
+ *  (`packages/frontend/src/editor/chat/ChatBubbles.tsx`) actually presents an
+ *  `act` today: the raw tool/teammate identifier, not a per-tool-name copy
+ *  table — Studio has no such mapping to mirror, so this doesn't invent one
+ *  either (see the widget T3.1 handover note). `delegate` gets the same "→"
+ *  framing ActBubble uses; `tool` gets a present-tense verb around the raw
+ *  target so it reads as a status line rather than a bare identifier. */
+function describeAct(data: WireEvent): WidgetStep {
+  const target = str(data.target);
+  if (str(data.act_type) === 'delegate') {
+    return { label: target ? `→ ${target}` : 'Handing off to a teammate' };
+  }
+  return { label: target ? `Using ${target}` : 'Using a tool' };
+}
+
+/** T3.2: only these two `guardrail` actions are worth surfacing to the
+ *  visitor — `01-revised-analysis.md`'s point that async `policy_compliance`
+ *  otherwise reaches them silently, after the fact. Every other guardrail
+ *  decision (e.g. a simple `allow`) is invisible by design. */
+const NOTICEABLE_GUARDRAIL_ACTIONS = new Set(['retract-and-regenerate', 'flag']);
+
+function applyWidgetEventUnsorted(
+  state: WidgetChatState,
+  data: unknown,
+  transparency: WidgetTransparency,
+): WidgetChatState {
   if (!isWireEvent(data)) return state;
   switch (data.event) {
     case 'token':
@@ -209,10 +263,26 @@ function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): Widget
         ...state,
         status: 'running',
         interrupt: null,
+        step: null,
         messages: appendToken(state.messages, str(data.delta)),
       };
     case 'step_complete':
-      return { ...state, interrupt: null, messages: finalizeStream(state.messages) };
+      return { ...state, interrupt: null, step: null, messages: finalizeStream(state.messages) };
+    case 'think':
+      // T3.1: never surfaces the model's own reasoning text (`summary`) —
+      // that's chain-of-thought, not visitor-facing copy — just that
+      // thinking is happening.
+      return transparency === 'grounded' ? { ...state, step: { label: 'Thinking…' } } : state;
+    case 'act':
+      return transparency === 'grounded' ? { ...state, step: describeAct(data) } : state;
+    case 'observe':
+      return transparency === 'grounded' && state.step !== null
+        ? { ...state, step: null }
+        : state;
+    case 'guardrail':
+      return transparency === 'grounded' && NOTICEABLE_GUARDRAIL_ACTIONS.has(str(data.action))
+        ? { ...state, notice: 'This answer was reviewed and corrected.' }
+        : state;
     case 'awaiting_human': {
       // Branch on the interrupt kind (§6.8): the two are the same wire frame
       // but not the same situation, and collapsing them — as this reducer used
@@ -223,7 +293,13 @@ function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): Widget
       if (str(data.kind) === 'approval') {
         // No prompt text: it describes the parked tool call, which is operator
         // detail, not visitor detail. The banner says a review is happening.
-        return { ...state, status: 'awaiting', messages, interrupt: { kind: 'approval', prompt: '' } };
+        return {
+          ...state,
+          status: 'awaiting',
+          messages,
+          step: null,
+          interrupt: { kind: 'approval', prompt: '' },
+        };
       }
       const prompt = str(data.prompt);
       const choices = readChoices(data);
@@ -233,6 +309,7 @@ function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): Widget
         ...state,
         status: 'awaiting',
         interrupt,
+        step: null,
         messages: prompt ? appendPrompt(messages, prompt, num(data.seq)) : messages,
       };
     }
@@ -261,6 +338,7 @@ function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): Widget
         status: failed ? 'error' : 'done',
         error: failed ? 'The assistant could not complete this request.' : state.error,
         interrupt: null,
+        step: null,
         messages: finalizeStream(state.messages),
       };
     }
@@ -270,10 +348,11 @@ function applyWidgetEventUnsorted(state: WidgetChatState, data: unknown): Widget
         status: 'error',
         error: str(data.message) || 'Something went wrong. Please try again.',
         interrupt: null,
+        step: null,
         messages: finalizeStream(state.messages),
       };
     default:
-      // think / act / observe / guardrail / usage — not shown to the visitor.
+      // usage — not shown to the visitor.
       return state;
   }
 }

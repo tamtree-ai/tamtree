@@ -103,8 +103,14 @@ source PDF's own bookmark outline).
 ```bash
 curl -fsS -X POST -H "Authorization: Bearer $TAMTREE_API_KEY" -H "Content-Type: application/json" \
   "http://localhost:8000/api/widgets" \
-  -d "{\"name\":\"Clinical Desk\",\"flow_id\":\"$FLOW_ID\",\"allowed_origins\":[\"http://127.0.0.1:8767\"]}"
+  -d "{\"name\":\"Clinical Desk\",\"flow_id\":\"$FLOW_ID\",\"allowed_origins\":[\"http://127.0.0.1:8767\"],\"config\":{\"transparency\":\"grounded\"}}"
 ```
+
+`config.transparency: "grounded"` turns on the Phase 3 pairing: a one-line
+"Using knowledge_search…" status while the crew searches, and a short note if
+a reply is ever retracted-and-regenerated or flagged (see README). It's
+display-only — it doesn't change the scope-confirmation buttons or the
+emergency short-circuit below.
 
 Copy the returned id into `demo/medical-desk.html` (`data-widget-id="..."`), then:
 

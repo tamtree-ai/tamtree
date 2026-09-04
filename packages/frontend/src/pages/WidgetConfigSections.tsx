@@ -36,6 +36,7 @@ import {
 import {
   DEFAULT_ACCENT,
   WIDGET_MODES,
+  WIDGET_TRANSPARENCY_TIERS,
   parseOrigins,
   type Widget,
   type WidgetDisplayConfig,
@@ -264,6 +265,16 @@ export function WidgetConfigSections({
               />
             )}
           </Field>
+
+          {/* T4.1: gated on Phase 3, which built the reader — before that,
+              this control would have shipped with no effect. */}
+          <RadioGroup
+            legend="Transparency"
+            hint="How much of the crew's working is shown to the visitor. Choice buttons, the approval wait and its cancel are the same at both tiers — tool-approval authority never reaches a visitor either way."
+            value={form.config.transparency ?? 'minimal'}
+            onChange={(transparency) => setConfig({ transparency })}
+            options={WIDGET_TRANSPARENCY_TIERS}
+          />
         </div>
       </Section>
 

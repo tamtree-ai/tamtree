@@ -224,8 +224,17 @@ processing) rather than something to work around per-package.
 ```bash
 tamtree_url=http://localhost:8000
 curl -fsS -X POST -H "Authorization: Bearer $TAMTREE_API_KEY" -H "Content-Type: application/json" \
-  "$tamtree_url/api/widgets" -d "{\"name\":\"Clinical Desk\",\"flow_id\":\"$FLOW_ID\",\"allowed_origins\":[\"http://127.0.0.1:8767\"]}"
+  "$tamtree_url/api/widgets" -d "{\"name\":\"Clinical Desk\",\"flow_id\":\"$FLOW_ID\",\"allowed_origins\":[\"http://127.0.0.1:8767\"],\"config\":{\"transparency\":\"grounded\"}}"
 ```
+
+`config.transparency: "grounded"` is this package's Phase 3 pairing: while
+the crew searches the manual you'll see a one-line status ("Using
+knowledge_search…") in place of the plain typing dots, and if a reply is ever
+retracted-and-regenerated or flagged by a guardrail (see the async-timing
+finding below) the visitor gets a short, non-alarming note instead of the
+swap happening silently. It changes nothing about authority — the scope
+confirmation buttons and the emergency short-circuit below behave identically
+whether this is `grounded` or the default `minimal`.
 
 Copy the returned widget id into `demo/medical-desk.html`
 (`data-widget-id="..."`), then:
@@ -248,7 +257,13 @@ elsewhere: `knowledge_search` tool-calls are non-deterministically flaky on
 run exhausts its iteration budget without ever producing an answer), and
 mandatory-policy enforcement for a `policy_compliance`-type violation runs
 **async** — logged accurately, but after the violating answer already
-reached the visitor.
+reached the visitor. `transparency: grounded`'s guardrail note (above) does
+not close that gap for *this* case specifically: the live-observed violation
+below graded as `action: block`, and the widget's note only fires for
+`retract-and-regenerate` or `flag` — the two actions where the platform
+actually takes back or marks a reply the visitor already has. `block` still
+reaches the visitor with no visible signal at all, async timing or not; see
+the finding for the exact detail.
 
 ## Scope confirmation: a `request_human_input(choices=...)` worked example
 

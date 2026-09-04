@@ -33,12 +33,13 @@ class MockEventSource {
   }
 }
 
-/** Route the runtime's four fetches by URL suffix. */
-function mockApi(): void {
+/** Route the runtime's four fetches by URL suffix. `config` defaults to the
+ *  module-level `CONFIG` (no `transparency` — i.e. the 'minimal' tier). */
+function mockApi(config: WidgetConfig = CONFIG): void {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      if (url.endsWith('/config')) return json(CONFIG);
+      if (url.endsWith('/config')) return json(config);
       if (url.endsWith('/session')) {
         return json({ token: 'vt_test', visitor_id: 'visitor-1', expires_in: 604800 });
       }
@@ -443,5 +444,87 @@ describe('Widget inline mode', () => {
     expect(target.querySelector('.tt-launcher')).toBeNull();
     expect(target.querySelector('.tt-panel.tt-inline')).not.toBeNull();
     expect(target.querySelector('.tt-composer')).not.toBeNull();
+  });
+});
+
+describe('Widget "grounded" transparency (Phase 3: T3.1/T3.2/T3.4)', () => {
+  const GROUNDED_CONFIG: WidgetConfig = {
+    ...CONFIG,
+    config: { ...CONFIG.config, transparency: 'grounded' },
+  };
+
+  async function turnInFlight(
+    config: WidgetConfig,
+  ): Promise<{ target: HTMLElement; stream: MockEventSource }> {
+    mockApi(config);
+    const target = await mountAndOpen();
+    await typeAndSend(target, 'What should I do about a headache?');
+    await vi.waitFor(() => expect(MockEventSource.instances).toHaveLength(1));
+    return { target, stream: MockEventSource.instances[0] };
+  }
+
+  it('replaces the typing dots with a step line on act, and clears it on observe', async () => {
+    const { target, stream } = await turnInFlight(GROUNDED_CONFIG);
+
+    stream.emit('act', { event: 'act', act_type: 'tool', target: 'knowledge_search' });
+    await vi.waitFor(() => expect(target.querySelector('.tt-step')).not.toBeNull());
+    expect(target.querySelector('.tt-typing')).toBeNull();
+    expect(target.querySelector('.tt-step-label')?.textContent).toBe('Using knowledge_search');
+
+    stream.emit('observe', { event: 'observe', iteration: 1, summary: 'found 3 chunks' });
+    await vi.waitFor(() => expect(target.querySelector('.tt-step')).toBeNull());
+    // Back to the plain typing indicator while the run is still going.
+    expect(target.querySelector('.tt-typing')).not.toBeNull();
+  });
+
+  it('shows a non-alarming note on a guardrail retract-and-regenerate, cleared by the next turn', async () => {
+    const { target, stream } = await turnInFlight(GROUNDED_CONFIG);
+
+    stream.emit('token', { event: 'token', delta: 'Take ibuprofen.' });
+    stream.emit('guardrail', {
+      event: 'guardrail',
+      rule: 'medical-advice',
+      action: 'retract-and-regenerate',
+      detail: 'unsafe dosage claim',
+    });
+    await vi.waitFor(() => expect(target.querySelector('.tt-guardrail-notice')).not.toBeNull());
+    expect(target.querySelector('.tt-guardrail-notice')?.textContent).toBe(
+      'This answer was reviewed and corrected.',
+    );
+    // The operator-facing detail (rule name, unsafe claim) never reaches the visitor.
+    expect(target.textContent).not.toContain('medical-advice');
+    expect(target.textContent).not.toContain('unsafe dosage');
+
+    stream.emit('run_complete', { event: 'run_complete', status: 'succeeded' });
+    await typeAndSend(target, 'thanks');
+    expect(target.querySelector('.tt-guardrail-notice')).toBeNull();
+  });
+
+  it('does not show a notice for an ordinary allow decision', async () => {
+    const { target, stream } = await turnInFlight(GROUNDED_CONFIG);
+    stream.emit('guardrail', {
+      event: 'guardrail',
+      rule: 'pii-check',
+      action: 'allow',
+      detail: null,
+    });
+    await Promise.resolve();
+    expect(target.querySelector('.tt-guardrail-notice')).toBeNull();
+  });
+
+  it('regression: the default (minimal) tier never renders step or guardrail affordances', async () => {
+    const { target, stream } = await turnInFlight(CONFIG); // no transparency set
+    stream.emit('act', { event: 'act', act_type: 'tool', target: 'knowledge_search' });
+    stream.emit('guardrail', {
+      event: 'guardrail',
+      rule: 'r1',
+      action: 'retract-and-regenerate',
+      detail: null,
+    });
+    await Promise.resolve();
+    expect(target.querySelector('.tt-step')).toBeNull();
+    expect(target.querySelector('.tt-guardrail-notice')).toBeNull();
+    // The generic typing dots still cover the gap, exactly as before Phase 3.
+    expect(target.querySelector('.tt-typing')).not.toBeNull();
   });
 });

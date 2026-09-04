@@ -11,6 +11,10 @@
  *    (in the page flow), for a host that gives the widget its own region. */
 export type WidgetMode = 'bubble' | 'window' | 'fullscreen' | 'inline';
 
+/** T3.4: named so `chat.ts`'s reducer and `Widget.tsx` share one type instead
+ *  of each re-deriving the literal union from `WidgetDisplayConfig.transparency`. */
+export type WidgetTransparency = 'minimal' | 'grounded';
+
 export interface WidgetDisplayConfig {
   /** Launcher/panel placement. Defaults to `bubble`. */
   mode?: WidgetMode;
@@ -34,7 +38,7 @@ export interface WidgetDisplayConfig {
    *  the "checking with our team" banner and its cancel on an `approval` one)
    *  ship at both tiers, and tool-approval authority reaches the visitor at
    *  neither — that stays with an operator in the Inbox (§6.8, SEC-F3). */
-  transparency?: 'minimal' | 'grounded';
+  transparency?: WidgetTransparency;
   [key: string]: unknown;
 }
 

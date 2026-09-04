@@ -22,7 +22,18 @@ model bolted on the end.
 
 ## Install
 
-Zip the package and import it (Templates → Import), or install it from disk:
+This package is also checked into the product repo's gallery at
+`examples/templates/tech-news-digest`, which is where the **Templates page**
+reads from (`gallery_dir()`). Copied there, it appears in the catalog on the
+next page refresh — the listing globs the directory per request, so no restart.
+
+A gallery template that fails manifest validation is **skipped silently** —
+`list_gallery` and `_gallery_packages` both swallow the error so one broken
+example can't take the page down. So a template that doesn't appear is usually
+an invalid `template.yaml`, not a missing one.
+
+Otherwise, zip the package and import it (Templates → Import), or install from
+disk:
 
 ```sh
 zip -r ../tech-news-digest-template.zip .          # template.yaml must be at the zip root

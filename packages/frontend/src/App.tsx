@@ -64,6 +64,7 @@ import { SettingsPage } from './pages/SettingsPage';
 import { SkillDetailPage } from './pages/SkillDetailPage';
 import { SkillNewPage } from './pages/SkillNewPage';
 import { SkillsPage } from './pages/SkillsPage';
+import { TemplateDetailPage } from './pages/TemplateDetailPage';
 import { TemplatesPage } from './pages/TemplatesPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { TrustPage } from './pages/TrustPage';
@@ -83,6 +84,7 @@ export function App() {
           <Route path="/flows" element={<FlowsPage />} />
           <Route path="/flows/:id/edit" element={<FlowEditorPage />} />
           <Route path="/templates" element={<TemplatesPage />} />
+          <Route path="/templates/:source/:name" element={<TemplateDetailPage />} />
           <Route path="/runs" element={<RunsPage />} />
           <Route path="/runs/:id" element={<RunDetailPage />} />
           <Route path="/agents" element={<AgentsPage />} />

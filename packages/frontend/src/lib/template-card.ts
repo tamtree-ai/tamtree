@@ -5,7 +5,6 @@
  * that derived card logic lives in `lib/`.
  */
 
-import type { EdgeTone } from '../components/ui/status-edge';
 import type { CatalogEntry, CatalogReadiness } from './templates';
 
 /** §2.1's closed vocabulary, labelled for display. */
@@ -30,7 +29,7 @@ export function categoryLabel(category: string): string {
 
 /** §8's three states, mapped onto `EntityCard`'s status edge. Never the sole
  *  signal (TC-D9) — `readinessLine` below carries the reason in words. */
-export function readinessTone(readiness: CatalogReadiness): EdgeTone {
+export function readinessTone(readiness: CatalogReadiness): 'good' | 'warn' | 'danger' {
   switch (readiness) {
     case 'ready':
       return 'good';
@@ -38,6 +37,19 @@ export function readinessTone(readiness: CatalogReadiness): EdgeTone {
       return 'warn';
     case 'blocked':
       return 'danger';
+  }
+}
+
+/** The short form of the three states — a rail `StatusDot`'s label, where
+ *  `readinessLine` below is the full sentence next to it. */
+export function readinessLabel(readiness: CatalogReadiness): string {
+  switch (readiness) {
+    case 'ready':
+      return 'Ready';
+    case 'needs-setup':
+      return 'Needs setup';
+    case 'blocked':
+      return 'Blocked';
   }
 }
 

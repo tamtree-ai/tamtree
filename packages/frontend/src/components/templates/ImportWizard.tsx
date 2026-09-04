@@ -1,0 +1,384 @@
+/**
+ * The import wizard — inspect (validation + security summary) → mapping
+ * (bind credential/model slots to your own) → install as drafts. Extracted
+ * unchanged out of `TemplatesPage.tsx` (A5, templates-page changes) so the
+ * page-shell rewrite's own diff stays readable.
+ */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Link } from 'react-router';
+
+import { Button, Checkbox, Field, Modal, fieldClass } from '../ui';
+import { ApiError } from '../../lib/api';
+import { listCredentials } from '../../lib/credentials';
+import { buildModelChoices } from '../../lib/model-choices';
+import { listModelProfiles } from '../../lib/models';
+import {
+  grantsAreEmpty,
+  importTemplate,
+  inspectTemplate,
+  type TemplateGrants,
+  type TemplateImportResult,
+  type TemplateInspection,
+  type TemplateSource,
+} from '../../lib/templates';
+
+function errorMessage(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError && cause.status !== 500) {
+    const detail = Array.isArray(cause.detail) ? ` ${cause.detail.join('; ')}` : '';
+    return `${cause.message}.${detail}`;
+  }
+  return fallback;
+}
+
+function SecurityNotes({ inspection }: { inspection: TemplateInspection }) {
+  const { security } = inspection;
+  const notes: string[] = [];
+  if (security.skills_scanned_async.length > 0) {
+    notes.push(
+      `Skills (${security.skills_scanned_async.join(', ')}) are security-scanned after install and quarantined if anything looks off.`,
+    );
+  }
+  if (security.code_nodes.length > 0) {
+    notes.push(
+      `Contains code steps (${security.code_nodes.join(', ')}) — review them before publishing.`,
+    );
+  }
+  if (security.tools_expected.length > 0) {
+    notes.push(
+      `The original used tools (${security.tools_expected.join(', ')}); reconnect equivalents from Tools & MCP.`,
+    );
+  }
+  if (security.policies_installed_as_advisory.length > 0) {
+    notes.push(
+      `Policies (${security.policies_installed_as_advisory.join(', ')}) install as advisory — promoting them is your call.`,
+    );
+  }
+  if (notes.length === 0) return null;
+  return (
+    <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
+      <p className="text-sm font-semibold text-ink">Before you install</p>
+      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-ink-2">
+        {notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * H9/D-H7: what this package will be able to do, derived server-side from its
+ * specs. Endpoints first — where a package sends your data is *the* trust
+ * decision, and the rest is detail beside it.
+ */
+function GrantsPanel({ grants }: { grants: TemplateGrants }) {
+  return (
+    <div className="rounded border border-warn bg-warn-soft px-3.5 py-3">
+      <p className="text-sm font-semibold text-ink">Once installed, this package can</p>
+      <ul className="mt-1.5 space-y-1.5 pl-0 text-sm text-ink-2">
+        {grants.endpoints.map((endpoint) => (
+          <li key={endpoint.host}>
+            <span className="font-medium text-ink">Send data to {endpoint.host}</span>
+            {endpoint.user_supplied && (
+              <span className="text-ink-3"> — an address you supply during setup</span>
+            )}
+            <span className="block text-ink-3">for {endpoint.resources.join(', ')}</span>
+          </li>
+        ))}
+        {grants.credentials.map((credential) => (
+          <li key={credential.type}>
+            <span className="font-medium text-ink">Use your {credential.type} credential</span>
+            <span className="block text-ink-3">for {credential.resources.join(', ')}</span>
+          </li>
+        ))}
+        {grants.adds.map((addition) => (
+          <li key={`${addition.kind}/${addition.name}`}>
+            <span className="font-medium text-ink">
+              Add the {addition.kind} “{addition.name}”
+            </span>
+            <span className="text-ink-3"> (v{addition.version})</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function ImportWizard({
+  source,
+  onClose,
+  onViewPackage,
+}: {
+  source: TemplateSource;
+  onClose: () => void;
+  /** A5: closes the wizard and expands the new entry in the Installed
+   *  packages section below, since there is no separate package-detail
+   *  route to link to. */
+  onViewPackage: (installId: string) => void;
+}) {
+  const [credentialMap, setCredentialMap] = useState<Record<string, string>>({});
+  const [modelMap, setModelMap] = useState<Record<string, string>>({});
+  const [installed, setInstalled] = useState<TemplateImportResult | null>(null);
+  // H9: an explicit confirm, not a modal someone can dismiss past. Only asked
+  // for when there is something to confirm.
+  const [acknowledged, setAcknowledged] = useState(false);
+
+  const inspection = useQuery({
+    queryKey: ['template-inspect', source],
+    queryFn: () => inspectTemplate(source),
+    retry: false,
+  });
+  const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
+  const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
+  const modelOptions = buildModelChoices({
+    profiles: profiles.data?.items,
+    collections: undefined,
+    modality: 'chat',
+    allowCollections: false,
+    allowExpression: false,
+    allowDefault: false,
+  });
+  const queryClient = useQueryClient();
+
+  const install = useMutation({
+    mutationFn: () =>
+      importTemplate(source, { credentials: credentialMap, models: modelMap }, acknowledged),
+    onSuccess: (result) => {
+      setInstalled(result);
+      void queryClient.invalidateQueries({ queryKey: ['template-installs'] });
+    },
+  });
+
+  const report = inspection.data;
+  const needsAcknowledgement = report !== undefined && !grantsAreEmpty(report.grants);
+  const allBound =
+    report !== undefined &&
+    report.credentials.every((slot) => credentialMap[slot.slot]) &&
+    report.models.every((slot) => modelMap[slot.slot]) &&
+    (!needsAcknowledgement || acknowledged);
+
+  if (installed) {
+    const flows = Object.entries(installed.flows);
+    const counts = [
+      [flows.length, 'workflow'],
+      [Object.keys(installed.agents).length, 'agent'],
+      [Object.keys(installed.skills).length, 'skill'],
+      [Object.keys(installed.personas).length, 'persona'],
+      [Object.keys(installed.knowledge_bases).length, 'knowledge base'],
+    ]
+      .filter(([count]) => (count as number) > 0)
+      .map(([count, label]) => `${count} ${label}${(count as number) === 1 ? '' : 's'}`)
+      .join(', ');
+    return (
+      <Modal
+        isOpen
+        onClose={onClose}
+        title="Template installed"
+        // R2-F-011/R3-F-007: a pipeline test-runs as a draft — publish gates
+        // triggers and production chat, not test runs.
+        description="Everything arrived as drafts — you can test them right away. Publish to turn on triggers and production chat."
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => onViewPackage(installed.install_id)}>
+              View package
+            </Button>
+            <Button size="sm" onClick={onClose}>
+              Done
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-ink-2">Installed {counts}.</p>
+          <ul className="space-y-1.5">
+            {flows.map(([slug, id]) => (
+              <li key={id}>
+                <Link
+                  className="text-sm font-medium text-brand-ink underline-offset-2 hover:underline"
+                  to={`/flows/${id}/edit`}
+                >
+                  Open “{slug}” on the canvas
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal
+      isOpen
+      onClose={onClose}
+      title="Import template"
+      description="Review what's inside, connect it to your own credentials and models, then install."
+      footer={
+        <>
+          {install.isError && (
+            <p className="mr-auto self-center text-sm text-danger-ink">
+              {errorMessage(install.error, 'Could not install the template.')}
+            </p>
+          )}
+          {needsAcknowledgement && (
+            <Checkbox
+              className="mr-auto"
+              label="I understand what this package can do"
+              checked={acknowledged}
+              onChange={(event) => setAcknowledged(event.target.checked)}
+            />
+          )}
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={!report || !allBound || install.isPending}
+            onClick={() => install.mutate()}
+          >
+            {install.isPending ? 'Installing…' : 'Install as drafts'}
+          </Button>
+        </>
+      }
+    >
+      <div className="max-h-[60vh] space-y-4 overflow-y-auto">
+        {inspection.isLoading && <p className="text-sm text-ink-3">Checking the package…</p>}
+        {inspection.isError && (
+          <p className="text-sm text-danger-ink">
+            {errorMessage(inspection.error, 'This package could not be read.')}
+          </p>
+        )}
+        {report && (
+          <>
+            <div>
+              <p className="text-base font-semibold text-ink">
+                {report.name}{' '}
+                <span className="font-normal text-ink-3">v{report.version}</span>
+              </p>
+              {report.description && (
+                <p className="mt-0.5 text-sm text-ink-3">{report.description}</p>
+              )}
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {report.resources.map((resource) => (
+                  <span
+                    key={`${resource.kind}/${resource.name}`}
+                    className="rounded-full bg-surface-2 px-2 py-0.5 text-sm text-ink-2"
+                  >
+                    {resource.kind}: {resource.display_name}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {needsAcknowledgement && report.grants && <GrantsPanel grants={report.grants} />}
+
+            <SecurityNotes inspection={report} />
+
+            {report.credentials.length > 0 && (
+              <div>
+                <p className="text-sm font-semibold text-ink">Connect credentials</p>
+                {report.credentials.map((slot) => {
+                  const matching = (credentials.data?.items ?? []).filter(
+                    (credential) => credential.type === slot.type,
+                  );
+                  return (
+                    <Field
+                      key={slot.slot}
+                      className="mt-2"
+                      htmlFor={`cred-${slot.slot}`}
+                      label={
+                        <>
+                          {slot.slot} <span className="text-ink-3">({slot.type})</span>
+                        </>
+                      }
+                      hint={
+                        matching.length === 0
+                          ? `No ${slot.type} credential yet — add one under Credentials first.`
+                          : undefined
+                      }
+                    >
+                      {/* A native `<select>`, which is what `fieldClass` is
+                          exported for. Radix `Select` is the richer control but
+                          it is not a drop-in for every one of these — see the
+                          class's own docstring. */}
+                      {(field) => (
+                        <select
+                          {...field}
+                          className={fieldClass}
+                          value={credentialMap[slot.slot] ?? ''}
+                          onChange={(event) =>
+                            setCredentialMap((current) => ({
+                              ...current,
+                              [slot.slot]: event.target.value,
+                            }))
+                          }
+                        >
+                          <option value="">Choose a credential…</option>
+                          {matching.map((credential) => (
+                            <option key={credential.id} value={credential.id}>
+                              {credential.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </Field>
+                  );
+                })}
+              </div>
+            )}
+
+            {report.models.length > 0 && (
+              <div>
+                <p className="text-sm font-semibold text-ink">Choose models</p>
+                {report.models.map((slot) => (
+                  <Field
+                    key={slot.slot}
+                    className="mt-2"
+                    htmlFor={`model-${slot.slot}`}
+                    label={
+                      <>
+                        {slot.slot} <span className="text-ink-3">({slot.capability})</span>
+                      </>
+                    }
+                  >
+                    {(field) => (
+                      <select
+                        {...field}
+                        className={fieldClass}
+                        value={modelMap[slot.slot] ?? ''}
+                        onChange={(event) =>
+                          setModelMap((current) => ({
+                            ...current,
+                            [slot.slot]: event.target.value,
+                          }))
+                        }
+                      >
+                        {/* Chat only. Every slot's capability is `chat` or
+                            `chat+tools` (`template_io._model_slot`), and this
+                            list was every modality — so an import could be
+                            wired to an embedding profile and would fail on its
+                            first run with a provider error nobody could trace
+                            back to this dropdown. Kept a native `<select>` and
+                            keyed by id, which is what `importTemplate` sends;
+                            `buildModelChoices` is here for the filter and the
+                            ordering, not the rendering. */}
+                        <option value="">Choose a model profile…</option>
+                        {modelOptions.map((option) => (
+                          <option key={option.value} value={option.profileId}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </Field>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

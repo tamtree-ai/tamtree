@@ -22,6 +22,14 @@ import { statusEdge, type EdgeTone } from './status-edge';
 export interface EntityCardProps {
   /** The whole card navigates here (via the title's stretched `<Link>`). */
   to: string;
+  /**
+   * A full-width band above everything else, bleeding to the card's own
+   * edges and corner radius (templates-page R2) — e.g. a generated cover
+   * image. Optional and rare: most records have no visual of their own, so
+   * this is not `leading`'s replacement, just an additional slot above it.
+   * The caller owns the aspect ratio; this only cancels the card's padding.
+   */
+  cover?: ReactNode;
   leading?: ReactNode;
   /** Two lines before it clamps. A record's name is its identity — see the
    *  render for why this is not `truncate`. */
@@ -60,6 +68,7 @@ export interface EntityCardProps {
 
 export function EntityCard({
   to,
+  cover,
   leading,
   title,
   badge,
@@ -87,6 +96,12 @@ export function EntityCard({
         className,
       )}
     >
+      {cover && (
+        // Cancels the card's own padding so the cover bleeds to all three
+        // free edges and nests into the card's top corners; the status edge
+        // (an inset `::before`) still shows through the 3px left strip.
+        <div className="-mr-4 -ml-[19px] -mt-4 overflow-hidden rounded-t-[13px]">{cover}</div>
+      )}
       <div className="flex items-start gap-3">
         {leading}
         <div className="min-w-0 flex-1">

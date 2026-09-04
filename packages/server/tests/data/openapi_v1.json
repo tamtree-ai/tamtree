@@ -11878,15 +11878,22 @@
         "type": "object"
       },
       "RunDecisionIn": {
-        "description": "One answer to a run parked on a \u00a76.8 approval gate. `node_id` names the\ngate being answered \u2014 carried so a client that raced a resume is answering\nsomething it can still identify, and so the audit row says *what* was\napproved rather than only that something was.",
+        "description": "One answer to a run parked for a person. `node_id` names the gate being\nanswered \u2014 carried so a client that raced a resume is answering something\nit can still identify, and so the audit row says *what* was approved rather\nthan only that something was.\n\nBoth fields are optional because a run parks for two different reasons. A\n\u00a76.8 approval gate wants a verdict, and `node_id` identifies which gate. A\ncrew node's `request_human_input` (P4.10b) wants prose \u2014 the agent asked a\nquestion \u2014 and forcing an approve/reject onto it would hand the harness a\ndecision dict where it is waiting for a reply string, which resumes the\nagent with nonsense. Omitting `decision` sends `message` through as a plain\nreply; the park's own event supplies the node id.",
         "properties": {
           "decision": {
-            "enum": [
-              "approve",
-              "reject"
+            "anyOf": [
+              {
+                "enum": [
+                  "approve",
+                  "reject"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Decision",
-            "type": "string"
+            "title": "Decision"
           },
           "message": {
             "default": "",
@@ -11894,14 +11901,11 @@
             "type": "string"
           },
           "node_id": {
+            "default": "",
             "title": "Node Id",
             "type": "string"
           }
         },
-        "required": [
-          "node_id",
-          "decision"
-        ],
         "title": "RunDecisionIn",
         "type": "object"
       },

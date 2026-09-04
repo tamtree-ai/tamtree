@@ -82,11 +82,19 @@ def sync_detailed(
 
     Args:
         run_id (str):
-        body (RunDecisionIn): One answer to a run parked on a §6.8 approval gate. `node_id` names
-            the
-            gate being answered — carried so a client that raced a resume is answering
-            something it can still identify, and so the audit row says *what* was
-            approved rather than only that something was.
+        body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
+            being
+            answered — carried so a client that raced a resume is answering something
+            it can still identify, and so the audit row says *what* was approved rather
+            than only that something was.
+
+            Both fields are optional because a run parks for two different reasons. A
+            §6.8 approval gate wants a verdict, and `node_id` identifies which gate. A
+            crew node's `request_human_input` (P4.10b) wants prose — the agent asked a
+            question — and forcing an approve/reject onto it would hand the harness a
+            decision dict where it is waiting for a reply string, which resumes the
+            agent with nonsense. Omitting `decision` sends `message` through as a plain
+            reply; the park's own event supplies the node id.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -131,11 +139,19 @@ def sync(
 
     Args:
         run_id (str):
-        body (RunDecisionIn): One answer to a run parked on a §6.8 approval gate. `node_id` names
-            the
-            gate being answered — carried so a client that raced a resume is answering
-            something it can still identify, and so the audit row says *what* was
-            approved rather than only that something was.
+        body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
+            being
+            answered — carried so a client that raced a resume is answering something
+            it can still identify, and so the audit row says *what* was approved rather
+            than only that something was.
+
+            Both fields are optional because a run parks for two different reasons. A
+            §6.8 approval gate wants a verdict, and `node_id` identifies which gate. A
+            crew node's `request_human_input` (P4.10b) wants prose — the agent asked a
+            question — and forcing an approve/reject onto it would hand the harness a
+            decision dict where it is waiting for a reply string, which resumes the
+            agent with nonsense. Omitting `decision` sends `message` through as a plain
+            reply; the park's own event supplies the node id.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -175,11 +191,19 @@ async def asyncio_detailed(
 
     Args:
         run_id (str):
-        body (RunDecisionIn): One answer to a run parked on a §6.8 approval gate. `node_id` names
-            the
-            gate being answered — carried so a client that raced a resume is answering
-            something it can still identify, and so the audit row says *what* was
-            approved rather than only that something was.
+        body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
+            being
+            answered — carried so a client that raced a resume is answering something
+            it can still identify, and so the audit row says *what* was approved rather
+            than only that something was.
+
+            Both fields are optional because a run parks for two different reasons. A
+            §6.8 approval gate wants a verdict, and `node_id` identifies which gate. A
+            crew node's `request_human_input` (P4.10b) wants prose — the agent asked a
+            question — and forcing an approve/reject onto it would hand the harness a
+            decision dict where it is waiting for a reply string, which resumes the
+            agent with nonsense. Omitting `decision` sends `message` through as a plain
+            reply; the park's own event supplies the node id.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -222,11 +246,19 @@ async def asyncio(
 
     Args:
         run_id (str):
-        body (RunDecisionIn): One answer to a run parked on a §6.8 approval gate. `node_id` names
-            the
-            gate being answered — carried so a client that raced a resume is answering
-            something it can still identify, and so the audit row says *what* was
-            approved rather than only that something was.
+        body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
+            being
+            answered — carried so a client that raced a resume is answering something
+            it can still identify, and so the audit row says *what* was approved rather
+            than only that something was.
+
+            Both fields are optional because a run parks for two different reasons. A
+            §6.8 approval gate wants a verdict, and `node_id` identifies which gate. A
+            crew node's `request_human_input` (P4.10b) wants prose — the agent asked a
+            question — and forcing an approve/reject onto it would hand the harness a
+            decision dict where it is waiting for a reply string, which resumes the
+            agent with nonsense. Omitting `decision` sends `message` through as a plain
+            reply; the park's own event supplies the node id.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

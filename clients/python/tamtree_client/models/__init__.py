@@ -383,7 +383,7 @@ from .replay_in import ReplayIn
 from .resource_summary import ResourceSummary
 from .rollout_out import RolloutOut
 from .run_decision_in import RunDecisionIn
-from .run_decision_in_decision import RunDecisionInDecision
+from .run_decision_in_decision_type_0 import RunDecisionInDecisionType0
 from .run_definition_out import RunDefinitionOut
 from .run_definition_out_source import RunDefinitionOutSource
 from .run_detail import RunDetail
@@ -915,7 +915,7 @@ __all__ = (
     "ResourceSummary",
     "RolloutOut",
     "RunDecisionIn",
-    "RunDecisionInDecision",
+    "RunDecisionInDecisionType0",
     "RunDefinitionOut",
     "RunDefinitionOutSource",
     "RunDetail",

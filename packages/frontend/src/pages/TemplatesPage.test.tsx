@@ -1,14 +1,52 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { CatalogEntry } from '../lib/templates';
 import { TemplatesPage } from './TemplatesPage';
 
-const GALLERY = {
+function entry(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
+  return {
+    id: 'official/support-crew',
+    name: 'support-crew',
+    version: '0.1.0',
+    title: 'Support crew',
+    description: 'A friendly support crew.',
+    summary: '',
+    category: 'customer-support',
+    integrations: ['slack'],
+    primitives: ['crew'],
+    tags: [],
+    author: { name: 'Tamtree', url: null },
+    license: null,
+    homepage: null,
+    trust: 'official',
+    requires: { credentials: [], models: [], plugins: [], mcp: [], knowledge: [] },
+    readiness: 'ready',
+    missing: [],
+    shape: null,
+    setup_minutes: 5,
+    package_url: 'support-crew',
+    stats: null,
+    ...overrides,
+  };
+}
+
+const CATALOG = {
   items: [
-    { name: 'support-crew', version: '0.1.0', description: 'A friendly support crew.' },
-    { name: 'data-stamper', version: '0.1.0', description: 'Stamps documents.' },
+    entry(),
+    entry({
+      id: 'official/data-stamper',
+      name: 'data-stamper',
+      title: 'Data stamper',
+      description: 'Stamps documents.',
+      category: 'operations',
+      integrations: ['s3'],
+      readiness: 'needs-setup',
+      missing: [{ kind: 'credentials', detail: "needs an 'aws_s3' credential" }],
+      setup_minutes: 8,
+    }),
   ],
 };
 
@@ -116,7 +154,7 @@ const PROFILES = {
 
 function stubTemplatesApi(
   overrides: Partial<
-    Record<'gallery' | 'inspect' | 'import' | 'installs' | 'installDetail', () => Response>
+    Record<'catalog' | 'inspect' | 'import' | 'installs' | 'installDetail', () => Response>
   > = {},
 ) {
   const json = (body: unknown, status = 200) =>
@@ -126,8 +164,8 @@ function stubTemplatesApi(
     });
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split('?')[0];
-    if (path.endsWith('/api/templates/gallery'))
-      return Promise.resolve(overrides.gallery ? overrides.gallery() : json(GALLERY));
+    if (path.endsWith('/api/templates/catalog'))
+      return Promise.resolve(overrides.catalog ? overrides.catalog() : json(CATALOG));
     if (path.endsWith('/api/templates/inspect') && init?.method === 'POST')
       return Promise.resolve(overrides.inspect ? overrides.inspect() : json(INSPECTION));
     if (path.endsWith('/api/templates/import') && init?.method === 'POST')
@@ -159,7 +197,7 @@ function renderPage() {
   );
 }
 
-describe('TemplatesPage gallery', () => {
+describe('TemplatesPage catalog', () => {
   /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
      says this page renders its own `PageHeader` and never calls `usePageHeader`;
      this says what that buys — the shell bar is left showing a breadcrumb, so
@@ -167,32 +205,66 @@ describe('TemplatesPage gallery', () => {
   it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
     stubTemplatesApi();
     renderPage();
-    await screen.findByText('support-crew');
+    await screen.findByText('Support crew');
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 
-
-  it('lists the packaged examples with an Install action each', async () => {
+  it('lists catalog entries by their human title, never the slug, with an Install action each', async () => {
     stubTemplatesApi();
     renderPage();
 
-    expect(await screen.findByText('support-crew')).toBeTruthy();
-    expect(screen.getByText('data-stamper')).toBeTruthy();
+    expect(await screen.findByText('Support crew')).toBeTruthy();
+    expect(screen.getByText('Data stamper')).toBeTruthy();
     expect(screen.getByText('A friendly support crew.')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Install' })).toHaveLength(2);
   });
 
-  it('shows the empty state when the instance ships no examples', async () => {
-    stubTemplatesApi({
-      gallery: () =>
-        new Response(JSON.stringify({ items: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-    });
+  it('shows the readiness line in words, not colour alone', async () => {
+    stubTemplatesApi();
     renderPage();
 
-    expect(await screen.findByText(/No packaged templates on this instance yet/)).toBeTruthy();
+    await screen.findByText('Support crew');
+    // "Ready to install" also names the stat tile — the card's own footer
+    // line is the second occurrence.
+    expect(screen.getAllByText('Ready to install')).toHaveLength(2);
+    expect(screen.getByText(/Needs setup — needs an 'aws_s3' credential/)).toBeTruthy();
+  });
+
+  it('shows the empty-workspace state when the instance ships no templates', async () => {
+    stubTemplatesApi({ catalog: () => new Response(JSON.stringify({ items: [] }), { status: 200 }) });
+    renderPage();
+
+    expect(await screen.findByText('No templates on this instance yet.')).toBeTruthy();
+  });
+
+  it('shows a distinct empty-filter state, with Clear filters, when search matches nothing', async () => {
+    stubTemplatesApi();
+    renderPage();
+    await screen.findByText('Support crew');
+
+    fireEvent.change(screen.getByLabelText('Search templates'), {
+      target: { value: 'nothing matches this' },
+    });
+
+    expect(await screen.findByText('No templates match these filters.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('Support crew')).toBeTruthy();
+  });
+
+  it('narrows the grid by the readiness filter', async () => {
+    stubTemplatesApi();
+    renderPage();
+    await screen.findByText('Support crew');
+
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Readiness' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Needs setup' }));
+
+    await waitFor(() => expect(screen.queryByText('Support crew')).not.toBeInTheDocument());
+    expect(screen.getByText('Data stamper')).toBeTruthy();
   });
 });
 
@@ -383,18 +455,21 @@ describe('TemplatesPage install-time consent (H9)', () => {
     });
     await openWizard();
 
-    await screen.findByText(/Support crew/);
+    // Wait for the wizard's own report content, not the catalog card behind
+    // it — the card's title is "Support crew" too, and would resolve this
+    // `findByText` before the inspect query does.
+    await screen.findByText('Flow: Support crew');
     expect(screen.queryByRole('checkbox', { name: /I understand/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Install as drafts' })).toBeEnabled();
   });
 });
 
-describe('TemplatesPage installed packages (A5)', () => {
+describe('TemplatesPage installed packages', () => {
   it('renders nothing when the workspace has no installs', async () => {
     stubTemplatesApi();
     renderPage();
 
-    await screen.findByText('support-crew'); // wait for the page to settle
+    await screen.findByText('Support crew'); // wait for the page to settle
     expect(screen.queryByText('Installed packages')).not.toBeInTheDocument();
   });
 
@@ -425,12 +500,16 @@ describe('TemplatesPage installed packages (A5)', () => {
     });
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { expanded: false }));
+    const installedSection = (await screen.findByText('Installed packages')).closest('div')!;
+    fireEvent.click(within(installedSection).getByRole('button', { expanded: false }));
 
-    const flowLink = await screen.findByRole('link', { name: 'Support crew' });
+    // Scoped to the installed section — the catalog card behind it links to
+    // the same "Support crew" text (its own title), and would otherwise
+    // resolve this query before the install's own resource list loads.
+    const flowLink = await within(installedSection).findByRole('link', { name: 'Support crew' });
     expect(flowLink.getAttribute('href')).toBe('/flows/flow-9/edit');
 
-    const deleted = screen.getByText('escalation-basics');
+    const deleted = within(installedSection).getByText('escalation-basics');
     expect(deleted.className).toContain('line-through');
     expect(screen.getByText('deleted')).toBeTruthy();
   });
@@ -463,6 +542,7 @@ describe('TemplatesPage installed packages (A5)', () => {
 
     // the wizard is gone and the install's resources are already expanded
     expect(screen.queryByText('Template installed')).not.toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'Support crew' })).toBeTruthy();
+    const installedSection = (await screen.findByText('Installed packages')).closest('div')!;
+    expect(await within(installedSection).findByRole('link', { name: 'Support crew' })).toBeTruthy();
   });
 });

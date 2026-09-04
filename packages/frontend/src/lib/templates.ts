@@ -6,6 +6,7 @@
  */
 
 import { api, ApiError, type ApiErrorBody } from './api';
+import type { StepKind } from '../components/TemplateCover';
 
 export interface TemplateResource {
   kind: string;
@@ -103,6 +104,72 @@ export interface GalleryEntry {
 }
 
 export const listGallery = () => api<{ items: GalleryEntry[] }>('/api/templates/gallery');
+
+/** A3/catalog spec §6: the enriched gallery, with readiness computed against
+ *  this workspace. `source` + `name` together are `id`'s two halves
+ *  (`"official/support-crew"`). */
+export interface CatalogAuthor {
+  name: string;
+  url: string | null;
+}
+
+export interface CatalogMissing {
+  kind: 'credentials' | 'models' | 'plugins' | 'mcp' | 'knowledge';
+  detail: string;
+}
+
+export interface CatalogRequires {
+  credentials: { slot: string; type: string }[];
+  models: { slot: string; capability: string }[];
+  plugins: { name: string; contracts: Record<string, string> }[];
+  mcp: { slot: string; description: string; tools: string[] }[];
+  knowledge: { slot: string; description: string; embedder: string | null }[];
+}
+
+export type CatalogReadiness = 'ready' | 'needs-setup' | 'blocked';
+
+/** §3: unlabelled, on the wire — the compact shape `TemplateCover` draws. */
+export interface CatalogShape {
+  kind: 'pipeline' | 'crew';
+  nodes: { i: number; k: StepKind; g: string | null }[];
+  edges: [number, number][];
+  truncated: boolean;
+}
+
+export interface CatalogEntry {
+  id: string; // "official/<name>" — source-scoped, matches the detail route
+  name: string;
+  version: string;
+  title: string;
+  description: string;
+  summary: string;
+  category: string;
+  integrations: string[];
+  primitives: string[];
+  tags: string[];
+  author: CatalogAuthor;
+  license: string | null;
+  homepage: string | null;
+  trust: string;
+  requires: CatalogRequires;
+  readiness: CatalogReadiness;
+  missing: CatalogMissing[];
+  shape: CatalogShape | null;
+  setup_minutes: number;
+  package_url: string;
+  /** Wave A: local tiers never carry stats (catalog spec §7). */
+  stats: null;
+}
+
+export interface TemplateDetail extends CatalogEntry {
+  resources: TemplateResource[];
+  readme: string;
+}
+
+export const listCatalog = () => api<{ items: CatalogEntry[] }>('/api/templates/catalog');
+
+export const getCatalogEntry = (source: string, name: string) =>
+  api<TemplateDetail>(`/api/templates/${source}/${name}`);
 
 /** A3: "what did package X give me" — every install in this workspace,
  *  newest first. */

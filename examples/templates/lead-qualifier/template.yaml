@@ -1,0 +1,29 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: lead-qualifier
+  version: 1.0.0
+  description: >-
+    Scores an inbound lead against a simple policy and routes it to hot,
+    warm, or cold — deterministic, no model, no credentials. A good first
+    look at branching logic on the canvas.
+  catalog:
+    title: Lead qualifier
+    category: sales
+    integrations: []
+    primitives: [pipeline]
+    tags: [sales, lead-scoring, quickstart]
+    summary: >-
+      Scores an inbound lead against a simple policy — company size and
+      declared budget — and routes it to a hot, warm, or cold queue.
+      Deterministic and needs no model or credentials, so it runs the
+      moment you install it.
+    setup_minutes: 3
+spec:
+  requires:
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - flows/lead-qualifier.yaml

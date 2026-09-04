@@ -1059,7 +1059,9 @@ async def test_runtime_tool_advertises_the_catalog_schema_to_the_provider() -> N
 
     assert tool.description == "Send an email through Resend."
     sent = tool.tool_call_schema.model_json_schema()
-    assert sent["properties"]["input"] == schema
+    # `title` is pydantic's own, added for the envelope field; providers ignore
+    # it and it says nothing about the tool.
+    assert _untitled(sent["properties"]["input"]) == schema
     assert "tool_call_id" not in sent["properties"]
 
 
@@ -1079,7 +1081,14 @@ async def test_runtime_tool_without_a_synced_schema_stays_open() -> None:
 
     assert tool.description == "Execute the do.thing tool."
     sent = tool.tool_call_schema.model_json_schema()
-    assert sent["properties"]["input"] == {"type": "object", "additionalProperties": True}
+    assert _untitled(sent["properties"]["input"]) == {
+        "type": "object",
+        "additionalProperties": True,
+    }
+
+
+def _untitled(schema: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in schema.items() if key != "title"}
 
 
 class _NullRuntime:

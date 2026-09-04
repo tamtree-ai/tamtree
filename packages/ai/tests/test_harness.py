@@ -1030,6 +1030,66 @@ async def test_runtime_tool_shim_uses_the_idempotency_key_contract() -> None:
     assert "echo" in str(reply.content)
 
 
+async def test_runtime_tool_advertises_the_catalog_schema_to_the_provider() -> None:
+    """Contracts 1.33.0. What langchain sends a provider is `tool_call_schema`,
+    not `args_schema` -- it rebuilds the latter to strip injected arguments, and
+    that rebuild copies annotations while discarding field metadata. So the test
+    is on the rebuilt schema: the tool's real field names must survive it, and
+    `tool_call_id` must not appear in what the model is asked to fill in."""
+    from tamtree_ai.harness import _TurnClock, runtime_tool
+    from tamtree_sdk.tools import ToolSpec
+
+    schema = {
+        "type": "object",
+        "properties": {"to": {"type": "string"}, "subject": {"type": "string"}},
+        "required": ["to"],
+    }
+    tool = runtime_tool(
+        ToolSpec(
+            id="send-email",
+            kind="mcp_external",
+            description="Send an email through Resend.",
+            input_schema=schema,
+        ),
+        _NullRuntime(),
+        run_id="run-1",
+        workspace_id="ws-1",
+        clock=_TurnClock(start=0),
+    )
+
+    assert tool.description == "Send an email through Resend."
+    sent = tool.tool_call_schema.model_json_schema()
+    assert sent["properties"]["input"] == schema
+    assert "tool_call_id" not in sent["properties"]
+
+
+async def test_runtime_tool_without_a_synced_schema_stays_open() -> None:
+    """A `native` tool declares no schema anywhere, so the envelope stays an
+    open object -- the pre-1.33 behavior, unchanged."""
+    from tamtree_ai.harness import _TurnClock, runtime_tool
+    from tamtree_sdk.tools import ToolSpec
+
+    tool = runtime_tool(
+        ToolSpec(id="do.thing", kind="native"),
+        _NullRuntime(),
+        run_id="run-1",
+        workspace_id="ws-1",
+        clock=_TurnClock(start=0),
+    )
+
+    assert tool.description == "Execute the do.thing tool."
+    sent = tool.tool_call_schema.model_json_schema()
+    assert sent["properties"]["input"] == {"type": "object", "additionalProperties": True}
+
+
+class _NullRuntime:
+    """A ToolRuntime that is never executed -- these two tests only read the
+    declaration the shim builds."""
+
+    async def execute(self, tool: Any, input: dict[str, Any], **kwargs: Any) -> Any:
+        raise AssertionError("advertisement tests must not execute the tool")
+
+
 async def test_runtime_tool_collects_binary_refs_from_tool(tmp_path: Any) -> None:
     """P14 T6: a tool that writes binary through the passed `binary_store`
     lands its bytes under `ws/{ws}/binary/…` and the resulting ref is

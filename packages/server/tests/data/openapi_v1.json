@@ -14721,6 +14721,11 @@
             "title": "Config",
             "type": "object"
           },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
           "endpoint": {
             "anyOf": [
               {
@@ -14746,6 +14751,11 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
           },
           "kind": {
             "enum": [

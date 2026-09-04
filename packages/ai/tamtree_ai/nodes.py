@@ -388,22 +388,27 @@ def _step_tools(agent: dict[str, Any]) -> list[ToolSpec]:
 def _advertise(spec: ToolSpec) -> dict[str, Any]:
     """One ToolSpec as a LiteLLM function, mirroring how the crew harness
     advertises the same tool to langchain (`harness.runtime_tool`): the tool id
-    as the function name, the same generic description, and one open `input`
-    object.
+    as the function name, and the spec's own description and input schema, so
+    the same tool looks the same to a model under a crew and under a step.
 
-    There is no per-tool parameter schema anywhere in the product — the shim
-    takes a single `input: dict[str, Any]`. Inventing a schema here would
-    describe a tool contract the runtime does not have, and would make the same
-    tool look different under a crew and under a step. Tool ids are UUID-shaped;
-    hex and dashes are legal OpenAI function-name characters."""
+    The `input` envelope stays. The shim takes a single `input: dict[str, Any]`,
+    and describing *that* — rather than flattening the tool's fields up into the
+    function parameters — is what keeps `_tool_arguments` and the crew's
+    `_execute` signature unchanged while the model still sees the real field
+    names. Before contracts 1.33.0 the envelope was advertised as an open object
+    with nothing inside it, which left the model to guess argument names it had
+    no way to know; a required-field tool was effectively uncallable.
+
+    Tool ids are UUID-shaped; hex and dashes are legal OpenAI function-name
+    characters."""
     return {
         "type": "function",
         "function": {
             "name": spec.id,
-            "description": f"Execute the {spec.id} tool.",
+            "description": spec.advertised_description(),
             "parameters": {
                 "type": "object",
-                "properties": {"input": {"type": "object", "additionalProperties": True}},
+                "properties": {"input": spec.advertised_input_schema()},
                 "required": ["input"],
             },
         },

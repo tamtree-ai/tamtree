@@ -6390,12 +6390,21 @@ export interface components {
             config?: {
                 [key: string]: unknown;
             };
+            /**
+             * Description
+             * @default
+             */
+            description: string;
             /** Endpoint */
             endpoint?: string | null;
             /** Entrypoint */
             entrypoint?: string | null;
             /** Id */
             id: string;
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            };
             /**
              * Kind
              * @enum {string}

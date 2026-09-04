@@ -29,6 +29,20 @@ AUTONOMOUS_TOOL = {
     "side_effecting": True,
     "allow_autonomous": True,
 }
+#: An `mcp_external` tool as `mcp_sync` stores it -- the server's own
+#: description and `inputSchema`, which is what the model must be shown.
+EMAIL_SCHEMA = {
+    "type": "object",
+    "properties": {"to": {"type": "string"}, "subject": {"type": "string"}},
+    "required": ["to", "subject"],
+}
+DESCRIBED_TOOL = {
+    "id": "tool-email",
+    "kind": "mcp_external",
+    "side_effecting": False,
+    "description": "Send an email through Resend.",
+    "input_schema": EMAIL_SCHEMA,
+}
 
 
 def _fake_profile(name: str = "fake default") -> dict[str, Any]:
@@ -154,9 +168,12 @@ def _ctx(
 
 
 async def test_advertised_function_mirrors_the_crew_shim() -> None:
-    """There is no per-tool parameter schema anywhere in the product: the crew
-    shim advertises `name=spec.id` and one open `input` dict. Inventing one here
-    would make the same tool look different under a crew and under a step."""
+    """A spec carrying neither description nor schema -- every `native` tool,
+    and any plugin built against contracts < 1.33.0 -- is advertised exactly as
+    it was before the catalog columns existed: `name=spec.id`, the generic
+    description, and one open `input` dict. The crew shim falls back through the
+    same two accessors, so the same tool cannot look different under a crew and
+    under a step."""
     advertised = ai_nodes._advertise(ToolSpec.model_validate(READ_TOOL))
     assert advertised == {
         "type": "function",
@@ -169,6 +186,22 @@ async def test_advertised_function_mirrors_the_crew_shim() -> None:
                 "required": ["input"],
             },
         },
+    }
+
+
+async def test_advertised_function_carries_the_catalog_description_and_schema() -> None:
+    """Contracts 1.33.0, and the reason for it: the catalog has synced every MCP
+    tool's description and JSON Schema since servers shipped, but the step
+    offered `input: object` with no fields named. A tool with a required
+    argument was uncallable -- the model guessed, the server rejected the call
+    on validation. The schema now rides inside the `input` envelope, so the
+    field names reach the model without changing what `_tool_arguments` unpacks."""
+    advertised = ai_nodes._advertise(ToolSpec.model_validate(DESCRIBED_TOOL))
+    assert advertised["function"]["description"] == "Send an email through Resend."
+    assert advertised["function"]["parameters"] == {
+        "type": "object",
+        "properties": {"input": EMAIL_SCHEMA},
+        "required": ["input"],
     }
 
 

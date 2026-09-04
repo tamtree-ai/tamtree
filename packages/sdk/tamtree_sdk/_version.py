@@ -348,4 +348,20 @@ from typing import Final
 # (`{run_id}:{node_id}:{ordinal}:{input digest}`) instead of passing None, so an
 # activity retry dedups an identical call rather than acting twice. `^1.x` pins
 # load unchanged.
-CONTRACTS_VERSION: Final = "1.32.0"
+# 1.33.0 (tool advertisement): additive — `ToolSpec.description` and
+# `ToolSpec.input_schema`, plus `advertised_description()` /
+# `advertised_input_schema()` which derive what the model is shown from them.
+# Both fields default empty and the accessors then return exactly the pre-1.33
+# advertisement (`"Execute the {id} tool."` and an open `input` object), so a
+# plugin that constructs a `ToolSpec` positionally or omits them is unaffected
+# and `^1.x` pins load unchanged.
+#
+# Why it was needed: the catalog has synced every MCP tool's description and
+# JSON Schema since the servers feature shipped, but nothing carried them from
+# the `tools` row to the model. Every agent — crew and pipeline step alike — was
+# offered `input: object` with no fields named, so any tool with required
+# arguments was uncallable in practice: the model guessed, the server rejected
+# the call on validation, and the agent gave up. The resolver now projects both
+# columns on the agent-version *and* the crew-member path, so the same tool is
+# advertised identically wherever it is attached.
+CONTRACTS_VERSION: Final = "1.33.0"

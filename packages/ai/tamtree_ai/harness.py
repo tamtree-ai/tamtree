@@ -69,7 +69,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from langgraph.types import Command, interrupt
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
+from pydantic.json_schema import WithJsonSchema
 from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.errors import unresolvable_agent
 from tamtree_sdk.extensions import MemoryRecord
@@ -794,7 +795,35 @@ def runtime_tool(
     return StructuredTool.from_function(
         coroutine=_execute,
         name=spec.id,
-        description=description or f"Execute the {spec.id} tool.",
+        description=description or spec.advertised_description(),
+        args_schema=_args_schema(spec),
+    )
+
+
+def _args_schema(spec: ToolSpec) -> type[BaseModel]:
+    """The `_execute` signature restated as a model, so the tool's real input
+    schema (contracts 1.33.0) reaches the provider.
+
+    Inferring the schema from the signature — what `from_function` does without
+    this — can only ever produce `input: object`, because that is the shim's
+    static type. The tool's actual fields live on the spec.
+
+    `WithJsonSchema` on the *annotation* rather than `Field(json_schema_extra=)`
+    is load-bearing. langchain does not send `args_schema` to the provider; it
+    sends `tool_call_schema`, which it rebuilds via `_create_subset_model` to
+    drop injected arguments. That rebuild copies annotations and discards field
+    metadata, so a schema attached to the field is silently lost between here
+    and the wire while a schema attached to the type survives.
+
+    `tool_call_id` stays annotated as injected: it is how the idempotency key is
+    built, and langchain both strips it from what the model sees and fills it in
+    at call time — but only when it can find it, which is why the model is
+    declared rather than passed as a plain dict (a dict `args_schema` defeats
+    the injection lookup and `_execute` is then called without it)."""
+    return create_model(
+        f"ToolArgs_{spec.id.replace('-', '_')}",
+        input=(Annotated[dict[str, Any], WithJsonSchema(spec.advertised_input_schema())], ...),
+        tool_call_id=(Annotated[str, InjectedToolCallId], ...),
     )
 
 

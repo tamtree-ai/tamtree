@@ -484,6 +484,7 @@ from .tool_page import ToolPage
 from .tool_patch import ToolPatch
 from .tool_spec import ToolSpec
 from .tool_spec_config import ToolSpecConfig
+from .tool_spec_input_schema import ToolSpecInputSchema
 from .tool_spec_kind import ToolSpecKind
 from .tool_test_request import ToolTestRequest
 from .tool_test_request_input import ToolTestRequestInput
@@ -1016,6 +1017,7 @@ __all__ = (
     "ToolPatch",
     "ToolSpec",
     "ToolSpecConfig",
+    "ToolSpecInputSchema",
     "ToolSpecKind",
     "ToolTestRequest",
     "ToolTestRequestInput",

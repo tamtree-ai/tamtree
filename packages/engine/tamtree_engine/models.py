@@ -462,6 +462,22 @@ class PersistCrewNodeOutputInput(BaseModel):
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
 
 
+class StageCrewInput(BaseModel):
+    """Stage one crew-as-node step's input (P4.10b). The crew node used to
+    hand over control but no data: `CrewRunInput` carries run coordinates
+    only, so the crew opened on an empty conversation and had to guess at
+    (or ask a human for) what the pipeline had already computed upstream.
+
+    This is `StageSubflowInput`'s counterpart for the crew branch — it writes
+    the node's `main` items as the child's trigger doc under the node's step
+    prefix, which `_initial_message` reads to open the conversation. There is
+    no `input_schema` contract to enforce: a crew has no Sub-workflow Trigger
+    to declare one, so the items go over as-is."""
+
+    run: RunInput
+    node_id: str
+
+
 class StageSubflowInput(BaseModel):
     """P9.2: validate + stage one Execute Sub-workflow step. The activity
     assembles the node's input items, checks them against the child trigger's
@@ -620,6 +636,37 @@ class FinalizeLoopOutputInput(BaseModel):
     # gains an optional field still replays against histories written before it
     # existed, whereas removing or renaming one does not.
     passes: list[LoopPassRecord] = Field(default_factory=list)
+
+
+class ParkCrewForHumanInput(BaseModel):
+    """P4.10b: make a crew's `request_human_input` wait legible and
+    answerable when that crew is running as a pipeline node.
+
+    `CrewWorkflow` parked on `wait_condition` and left everything else alone:
+    the run row stayed `running`, no step row was written for the crew node,
+    and the only `awaiting_human` event came from the harness with an empty
+    payload. So the run read as "Running" with the crew node absent from the
+    tree, and `POST /runs/{id}/human` — which requires `awaiting_human` and
+    signals `run-{run_id}` — could neither pass its status check nor reach the
+    child execution.
+
+    `workflow_id` is this crew execution's own id (`run-{run_id}-{prefix}`),
+    which is what a reply must be signalled to; `node_id` is the crew node in
+    the parent pipeline, derived from the step prefix."""
+
+    run: CrewRunInput
+    workflow_id: str
+    kind: HumanKind
+    prompt: str
+    pending_tool: dict[str, Any] | None = None
+
+
+class ResumeCrewFromHumanInput(BaseModel):
+    """P4.10b: the reply (or the timeout default) landed — put the shared run
+    row back to `running` and close the crew node's step row."""
+
+    run: CrewRunInput
+    timed_out: bool = False
 
 
 class ParkForApprovalInput(BaseModel):

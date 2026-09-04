@@ -100,6 +100,7 @@ from tamtree_engine.models import (
     RunInput,
     RunOutput,
     ScheduleFireInput,
+    StageCrewInput,
     StageLoopIterationInput,
     StageSubflowInput,
     StepRecord,
@@ -1837,6 +1838,53 @@ class PipelineActivities:
             items_count=1,
             emitted_ports=["main"],
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
+        )
+
+    @activity.defn
+    @run_error_boundary
+    async def stage_crew_input(self, inp: StageCrewInput) -> None:
+        """P4.10b: stage a crew node's upstream items as the child crew's
+        trigger doc, so the crew opens on the data the pipeline computed for
+        it instead of an empty conversation.
+
+        The crew branch of `_run_crew_child` had no counterpart to
+        `stage_subflow_input`: it started the child from run coordinates
+        alone. An agent told (by its own instructions) to expect an input item
+        got none, so its only moves were to hallucinate a source or call
+        `request_human_input` — which in a pipeline parks the run somewhere
+        nobody can answer it.
+
+        Written under the node's step prefix, the same namespacing every other
+        nested child uses, so at-least-once retries overwrite one doc and
+        sibling crew nodes never collide.
+        """
+        definition = await self._definition(inp.run)
+        manifests = await self._manifests(inp.run.workspace_id)
+        items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
+            "main", []
+        )
+        prefix = f"{inp.run.step_prefix}{inp.node_id}."
+        await self._store().put_json(
+            nested_trigger_input_key(inp.run.workspace_id, inp.run.run_id, prefix),
+            {"main": [item.model_dump(mode="json", by_alias=True) for item in items]},
+        )
+        # Open the node's step row here too. A crew node wrote nothing until it
+        # *finished*, so for its whole (often long) life the run tree simply
+        # stopped at the step before it — the run looked stalled at exactly the
+        # moment the crew was the only thing working. This is also the only
+        # place that knows the node's real `step_index`: the child crew carries
+        # the crew flow's coordinates, not the parent pipeline's ordering.
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="running",
+                items_in=len(items),
+            )
         )
 
     @activity.defn

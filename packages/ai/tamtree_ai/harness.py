@@ -121,6 +121,11 @@ _AI_ROOT_KIND = "ai_root"
 # the contract, not the function).
 _DRAFT_DEFINITION_KEY = "ws/{workspace_id}/runs/{run_id}/definition.json"
 _TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/trigger.json"
+# P4.10 nesting: a nested child shares the parent's run row, so its trigger
+# payload cannot use the parent's `trigger.json`. Mirrors
+# `tamtree_engine.stores.nested_trigger_input_key` — duplicated rather than
+# imported because §20.2 rule 3 keeps this package and the engine apart.
+_NESTED_TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/nested/{step_prefix}trigger.json"
 # P7.4 simulate mode: where the run's recorded tool calls accumulate
 # (mirrors `tamtree_engine.stores.tool_calls_key` — the eval gateway reads it).
 _TOOL_CALLS_KEY = "ws/{workspace_id}/runs/{run_id}/toolcalls.json"
@@ -802,6 +807,10 @@ class _SegmentRun(BaseModel):
     flow_version: int
     workspace_id: str
     conversation_id: str
+    # P4.10b: dot-terminated prefix for a crew running as a pipeline node, so
+    # `_initial_message` reads the trigger doc the crew node staged for it
+    # rather than the parent pipeline's own. Empty for a top-level run.
+    step_prefix: str = ""
     untrusted_channel: bool = False  # SEC-F3 (§6.8)
     end_user_id: str | None = None  # P6.4 per-end-user memory
     simulate: bool = False  # P7.4: mock side-effecting tools, record calls
@@ -1392,18 +1401,37 @@ class CrewSegmentRunner:
         await self._store.put_json(key, calls)
 
     async def _initial_message(self, run: _SegmentRun) -> str:
-        doc = await self._store.get_json(
-            _TRIGGER_INPUT_KEY.format(workspace_id=run.workspace_id, run_id=run.run_id)
+        """The opening user message for a run with no chat turn to open on.
+
+        A crew-as-node reads the doc its own node staged under the step prefix,
+        never the parent pipeline's `trigger.json` — those are different
+        payloads, and the parent's is almost never what the crew was wired to.
+        """
+        trigger_key = (
+            _NESTED_TRIGGER_INPUT_KEY.format(
+                workspace_id=run.workspace_id, run_id=run.run_id, step_prefix=run.step_prefix
+            )
+            if run.step_prefix
+            else _TRIGGER_INPUT_KEY.format(workspace_id=run.workspace_id, run_id=run.run_id)
         )
+        doc = await self._store.get_json(trigger_key)
         if isinstance(doc, dict):
+            payloads: list[dict[str, Any]] = []
             for items in doc.values():
                 for item in items if isinstance(items, list) else []:
                     payload = item.get("json") if isinstance(item, dict) else None
                     if isinstance(payload, dict):
-                        for key in ("message", "text", "prompt"):
-                            if isinstance(payload.get(key), str) and payload[key]:
-                                return str(payload[key])
-                        return json.dumps(payload)
+                        payloads.append(payload)
+            # A crew node is fed a whole port, and dropping every item but the
+            # first would lose data silently. Only the nested path fans out:
+            # the top-level trigger keeps its long-standing first-item rule.
+            if run.step_prefix and len(payloads) > 1:
+                return json.dumps(payloads)
+            for payload in payloads:
+                for field in ("message", "text", "prompt"):
+                    if isinstance(payload.get(field), str) and payload[field]:
+                        return str(payload[field])
+                return json.dumps(payload)
         return "Begin the task."
 
     @staticmethod

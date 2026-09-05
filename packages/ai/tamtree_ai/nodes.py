@@ -16,6 +16,7 @@ it in here would drag langchain into every worker that only runs pipelines.
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any, ClassVar
 
 import jsonschema
@@ -176,10 +177,45 @@ class _Reply:
     tool_calls: list[dict[str, str]]
     tokens_in: int
     tokens_out: int
+    cost_usd: Decimal | None = None
+    """What the provider says it actually charged (T6), when it says so at all.
+
+    OpenRouter returns this on every call and it is 1.8x cheaper than list on
+    this workspace's own traffic — caching, BYOK and routing discounts are
+    already in it. `None` means the provider offered no figure and the ledger
+    falls through to the rest of `resolve_cost`'s ladder."""
 
     @property
     def text(self) -> str:
         return "".join(self.parts)
+
+
+def _billed_cost(value: Any) -> Decimal | None:
+    """A provider's own cost figure as `Decimal`, or `None` if there isn't one.
+
+    Via `str`, never `Decimal(float)`: the float carries binary noise that would
+    land in the ledger as a false twentieth decimal place.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        cost = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    return cost if cost.is_finite() and cost >= 0 else None
+
+
+def _billed_cost_of_response(response: Any) -> Decimal | None:
+    """The billed figure on a **non-streaming** LiteLLM response.
+
+    LiteLLM parks it in a hidden-params header rather than on `usage`, so the
+    two shapes need two readers. Populated with no request changes of ours.
+    """
+    hidden = getattr(response, "_hidden_params", None) or {}
+    headers = hidden.get("additional_headers") or {} if isinstance(hidden, dict) else {}
+    if not isinstance(headers, dict):
+        return None
+    return _billed_cost(headers.get("llm_provider-x-litellm-response-cost"))
 
 
 def _merge_tool_call_deltas(chunk: Any, acc: dict[int, dict[str, str]]) -> None:
@@ -224,6 +260,7 @@ async def _stream_turn(
         parts: list[str] = []
         calls: dict[int, dict[str, str]] = {}
         tokens_in = tokens_out = 0
+        cost_usd: Decimal | None = None
         emitted = False
         try:
             response = await _agent_completion(
@@ -236,6 +273,8 @@ async def _stream_turn(
                     # a provider that repeats usage never double-counts.
                     tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
                     tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
+                    # T6: OpenRouter puts what it charged on the same frame.
+                    cost_usd = _billed_cost(getattr(usage, "cost", None))
                 if not chunk.choices:
                     continue
                 _merge_tool_call_deltas(chunk, calls)
@@ -255,6 +294,7 @@ async def _stream_turn(
             tool_calls=[calls[key] for key in sorted(calls)],
             tokens_in=tokens_in,
             tokens_out=tokens_out,
+            cost_usd=cost_usd,
         )
     assert last_error is not None
     raise last_error
@@ -265,11 +305,13 @@ async def _stream_reply(
     routers: "_RouterCache",
     route: list[ModelProfile],
     messages: list[Any],
-) -> tuple[ModelProfile, list[str], int, int]:
+) -> _Reply:
     """`_stream_turn` for the callers that advertise no tools and so can never
-    get a tool call back."""
-    reply = await _stream_turn(ctx, routers, route, messages)
-    return reply.profile, reply.parts, reply.tokens_in, reply.tokens_out
+    get a tool call back.
+
+    Returns the `_Reply` rather than unpacking it: it grew a fifth field in T6
+    and every widening of a model turn should not be a widening of a tuple."""
+    return await _stream_turn(ctx, routers, route, messages)
 
 
 class AgentNode:
@@ -639,6 +681,7 @@ async def _run_tool_loop(
             tokens_out=reply.tokens_out,
             provider=reply.profile.provider,
             model=reply.profile.model,
+            cost_usd=reply.cost_usd,
         )
         tokens_in += reply.tokens_in
         tokens_out += reply.tokens_out
@@ -787,14 +830,15 @@ class LlmChatNode:
                 messages.append({"role": "system", "content": str(system_prompt)})
             messages.append({"role": "user", "content": _require_text(ctx, "prompt", item)})
 
-            profile, parts, tokens_in, tokens_out = await _stream_reply(
-                ctx, routers, route, messages
-            )
+            reply = await _stream_reply(ctx, routers, route, messages)
+            profile, parts = reply.profile, reply.parts
+            tokens_in, tokens_out = reply.tokens_in, reply.tokens_out
             ctx.report_usage(
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
                 provider=profile.provider,
                 model=profile.model,
+                cost_usd=reply.cost_usd,
             )
             outputs.append(
                 Item.model_validate(
@@ -840,6 +884,7 @@ class EmbedNode:
                         tokens_out=0,
                         provider=profile.provider,
                         model=profile.model,
+                        cost_usd=_billed_cost_of_response(response),
                     )
             outputs.append(
                 Item.model_validate(

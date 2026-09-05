@@ -59,7 +59,7 @@ def test_catalog_reaches_an_openrouter_model_through_its_vendor_prefix() -> None
         model="anthropic/claude-sonnet-4-5",
     )
     assert source == "catalog"
-    assert cost > 0
+    assert cost is not None and cost > 0
 
 
 def test_local_providers_are_free_not_catalogued() -> None:

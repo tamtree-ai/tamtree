@@ -203,8 +203,20 @@ async def test_tool_call_executes_and_its_result_reaches_the_next_turn(
     # Every turn is real spend: both reach the ledger, and the output carries
     # the total rather than the last turn's.
     assert ctx.usage == [
-        {"tokens_in": 9, "tokens_out": 3, "provider": "fake", "model": "fakemodel"},
-        {"tokens_in": 5, "tokens_out": 1, "provider": "fake", "model": "fakemodel"},
+        {
+            "tokens_in": 9,
+            "tokens_out": 3,
+            "provider": "fake",
+            "model": "fakemodel",
+            "cost_usd": None,
+        },
+        {
+            "tokens_in": 5,
+            "tokens_out": 1,
+            "provider": "fake",
+            "model": "fakemodel",
+            "cost_usd": None,
+        },
     ]
     assert item.json_["usage"] == {"tokens_in": 14, "tokens_out": 4}
 

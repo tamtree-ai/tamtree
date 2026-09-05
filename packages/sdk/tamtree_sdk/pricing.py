@@ -171,8 +171,11 @@ def _catalog_keys(provider: str, model: str) -> list[str]:
     tail. `01-findings.md`'s matrix shows this sequence covers every tested
     shape for Anthropic, OpenAI, Bedrock and Ollama, and 3 of 4 for OpenRouter.
     """
-    keys = [f"{provider}/{model}" if provider else model, model]
+    candidates = [f"{provider}/{model}" if provider else model, model]
     if "/" in model:
-        keys.append(model.split("/", 1)[1])
-    seen: set[str] = set()
-    return [k for k in keys if k and not (k in seen or seen.add(k))]
+        candidates.append(model.split("/", 1)[1])
+    keys: list[str] = []
+    for candidate in candidates:
+        if candidate and candidate not in keys:
+            keys.append(candidate)
+    return keys

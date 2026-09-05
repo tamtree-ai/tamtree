@@ -2789,17 +2789,28 @@ class _NodeExecutionContext:
             await self._publish(event)
 
     def report_usage(
-        self, *, tokens_in: int, tokens_out: int, provider: str = "", model: str = ""
+        self,
+        *,
+        tokens_in: int,
+        tokens_out: int,
+        provider: str = "",
+        model: str = "",
+        cost_usd: Decimal | None = None,
     ) -> None:
         """§17.3 (P4.9): buffer the node's token counts; `_execute_step`
         prices them and writes the step's `usage_ledger` row — deliberately
-        not the event stream, which may be disabled."""
+        not the event stream, which may be disabled.
+
+        One record per model call, not per step: `cost_usd` (T6) is what the
+        provider says *that call* cost, and a per-call figure cannot be
+        multiplied out of a step's token total."""
         self.usage.append(
             {
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
                 "provider": provider,
                 "model": model,
+                "cost_usd": cost_usd,
             }
         )
 

@@ -209,6 +209,9 @@ async def test_insights_empty_agent(api: tuple[httpx.AsyncClient, str]) -> None:
         "total_tokens_in": 0,
         "total_tokens_out": 0,
         "total_cost_usd": "0",
+        "cost_exact": "0",
+        "cost_estimated": "0",
+        "unpriced_calls": 0,
         "spend_today_usd": "0",
         "models": [],
     }

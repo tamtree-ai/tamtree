@@ -93,6 +93,17 @@ export function AgentInsightsRail({
                 insights.avg_cost_per_run_usd == null ? '—' : money(insights.avg_cost_per_run_usd)
               }
             />
+            {/* T10: spend that is in none of the figures above, because no
+                price for the model exists. Shown only when there is some —
+                a zero here would be noise on every well-priced workspace. */}
+            {insights.unpriced_calls > 0 && (
+              <RailStat
+                label="Not priced"
+                value={`${nf.format(insights.unpriced_calls)} ${
+                  insights.unpriced_calls === 1 ? 'call' : 'calls'
+                }`}
+              />
+            )}
           </>
         )}
       </RailWidget>

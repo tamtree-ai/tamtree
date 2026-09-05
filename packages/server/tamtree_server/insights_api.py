@@ -21,6 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.cost_bands import cost_band_columns
 from tamtree_server.v1 import DepsDep, V1Deps
 
 __all__ = ["insights_router"]
@@ -48,7 +49,13 @@ class Totals(BaseModel):
     failed: int
     cancelled: int
     active_flows: int
+    #: `cost_exact + cost_estimated`. Kept as the headline number, but it is no
+    #: longer the whole story — see `cost_bands`.
     cost_usd: float
+    #: T10: the band behind `cost_usd`, and the calls it could not include.
+    cost_exact: float
+    cost_estimated: float
+    unpriced_calls: int
     tokens_in: int
     tokens_out: int
 
@@ -107,7 +114,7 @@ _TOTALS_RUNS = (
 )
 
 _TOTALS_USAGE = (
-    "SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,"
+    f"SELECT {cost_band_columns()},"
     " COALESCE(SUM(tokens_in), 0) AS tokens_in,"
     " COALESCE(SUM(tokens_out), 0) AS tokens_out"
     " FROM usage_ledger"
@@ -206,7 +213,10 @@ async def insights_summary(
             failed=int(runs.failed),
             cancelled=int(runs.cancelled),
             active_flows=int(active_flows),
-            cost_usd=float(usage.cost_usd),
+            cost_usd=float(usage.cost_exact) + float(usage.cost_estimated),
+            cost_exact=float(usage.cost_exact),
+            cost_estimated=float(usage.cost_estimated),
+            unpriced_calls=int(usage.unpriced_calls),
             tokens_in=int(usage.tokens_in),
             tokens_out=int(usage.tokens_out),
         ),

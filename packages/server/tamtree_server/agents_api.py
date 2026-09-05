@@ -37,6 +37,7 @@ from tamtree_server.attach_checks import (
 )
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.cost_bands import cost_band_columns
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["agents_router"]
@@ -226,7 +227,14 @@ class AgentInsights(BaseModel):
     avg_tokens_out_per_turn: int | None
     total_tokens_in: int
     total_tokens_out: int
+    #: `cost_exact + cost_estimated`.
     total_cost_usd: Decimal
+    #: T10: the band behind `total_cost_usd` (see `cost_bands`). Note this is
+    #: still whole-run spend for runs referencing the agent, not the agent's own
+    #: — T12 is what narrows it.
+    cost_exact: Decimal
+    cost_estimated: Decimal
+    unpriced_calls: int
     spend_today_usd: Decimal
     models: list[AgentModelUsage]
 
@@ -587,7 +595,7 @@ _INSIGHTS_USAGE_TOTALS = (
     f"WITH {_CANDIDATE_RUNS}"
     " SELECT COALESCE(SUM(u.tokens_in), 0) AS total_tokens_in,"
     " COALESCE(SUM(u.tokens_out), 0) AS total_tokens_out,"
-    " COALESCE(SUM(u.cost_usd), 0) AS total_cost_usd,"
+    f" {cost_band_columns('u')},"
     " AVG(u.tokens_in) AS avg_tokens_in, AVG(u.tokens_out) AS avg_tokens_out"
     " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
     " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
@@ -1060,7 +1068,7 @@ async def get_agent_insights(
         models = (await conn.execute(text(_INSIGHTS_MODELS), params)).all()
 
     runs = int(run_totals.runs)
-    total_cost_usd: Decimal = usage_totals.total_cost_usd
+    total_cost_usd: Decimal = usage_totals.cost_exact + usage_totals.cost_estimated
     return AgentInsights(
         window_days=days,
         used_by=[
@@ -1080,6 +1088,9 @@ async def get_agent_insights(
         total_tokens_in=int(usage_totals.total_tokens_in),
         total_tokens_out=int(usage_totals.total_tokens_out),
         total_cost_usd=total_cost_usd,
+        cost_exact=usage_totals.cost_exact,
+        cost_estimated=usage_totals.cost_estimated,
+        unpriced_calls=int(usage_totals.unpriced_calls),
         spend_today_usd=spend_today,
         models=[
             AgentModelUsage(provider=row.provider, model=row.model, calls=int(row.calls))

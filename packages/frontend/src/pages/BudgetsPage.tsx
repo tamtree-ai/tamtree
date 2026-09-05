@@ -47,6 +47,24 @@ function formatTokens(count: number): string {
   return new Intl.NumberFormat().format(count);
 }
 
+/**
+ * T10: what the month's spend figure is worth. Part of it may be a public rate
+ * card rather than a bill, and some calls may be in the figure at all — a
+ * budget checked against a total that silently omits spend is the pricing bug
+ * relocated somewhere it costs money.
+ *
+ * `null` when everything priced exactly, which is the case worth saying
+ * nothing about.
+ */
+function spendCaveat(summary: UsageSummary): string | null {
+  const estimated = parseUsd(summary.cost_estimated);
+  const unpriced = summary.unpriced_calls;
+  const parts: string[] = [];
+  if (estimated > 0) parts.push(`${formatUsd(estimated)} estimated`);
+  if (unpriced > 0) parts.push(`${unpriced} ${unpriced === 1 ? 'call' : 'calls'} not priced`);
+  return parts.length > 0 ? `Includes ${parts.join(' · ')}` : null;
+}
+
 function usageMeter(summary: UsageSummary) {
   const budget = summary.budget;
   if (!budget?.enabled) return null;
@@ -106,6 +124,7 @@ function UsageCard({ summary }: { summary: UsageSummary }) {
         <div>
           <dt className="text-xs font-semibold tracking-wide text-ink-3 uppercase">Spend</dt>
           <dd className="mt-1 text-lg font-semibold text-ink">{formatUsd(summary.cost_usd)}</dd>
+          {spendCaveat(summary) && <dd className="mt-1 text-xs text-ink-3">{spendCaveat(summary)}</dd>}
         </div>
       </dl>
       {usageMeter(summary)}

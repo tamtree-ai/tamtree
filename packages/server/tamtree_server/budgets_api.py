@@ -19,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.cost_bands import cost_band_columns
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["budgets_router"]
@@ -60,7 +61,15 @@ class UsageSummaryOut(BaseModel):
     month: str
     tokens_in: int
     tokens_out: int
+    #: `cost_exact + cost_estimated` — what the budget meter charges against.
     cost_usd: Decimal
+    #: T10: how much of that figure is the provider's own number, how much is a
+    #: public rate card, and how many calls no rung of the ladder could price at
+    #: all. A budget shown against a total that silently omits unpriced spend is
+    #: the original bug wearing a different hat — see `cost_bands`.
+    cost_exact: Decimal
+    cost_estimated: Decimal
+    unpriced_calls: int
     # P14 T9.3: total bytes the workspace holds in the Asset Library — the
     # storage axis the `assets.storage` EntitlementGate meters against (spend
     # lives in `cost_usd`; this is a distinct dimension). All-time, not
@@ -142,7 +151,7 @@ async def usage_summary(ctx: WorkspaceDep, deps: DepsDep) -> UsageSummaryOut:
                 text(
                     "SELECT COALESCE(SUM(tokens_in), 0) AS tokens_in,"
                     " COALESCE(SUM(tokens_out), 0) AS tokens_out,"
-                    " COALESCE(SUM(cost_usd), 0) AS cost_usd"
+                    f" {cost_band_columns()}"
                     " FROM usage_ledger"
                     " WHERE workspace_id = :ws"
                     " AND created_at >= date_trunc('month', now())"
@@ -166,7 +175,10 @@ async def usage_summary(ctx: WorkspaceDep, deps: DepsDep) -> UsageSummaryOut:
         month=str(month),
         tokens_in=int(totals.tokens_in),
         tokens_out=int(totals.tokens_out),
-        cost_usd=totals.cost_usd,
+        cost_usd=totals.cost_exact + totals.cost_estimated,
+        cost_exact=totals.cost_exact,
+        cost_estimated=totals.cost_estimated,
+        unpriced_calls=int(totals.unpriced_calls),
         storage_bytes=int(storage_bytes),
         budget=budget,
     )

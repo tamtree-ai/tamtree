@@ -11,6 +11,9 @@ const summary = (overrides: Partial<UsageSummary> = {}): UsageSummary => ({
   tokens_in: 1500,
   tokens_out: 900,
   cost_usd: '12.500000',
+  cost_exact: '12.500000',
+  cost_estimated: '0',
+  unpriced_calls: 0,
   budget: {
     monthly_limit_usd: '100.00',
     enabled: true,

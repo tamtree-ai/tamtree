@@ -21,7 +21,17 @@ export interface UsageSummary {
   month: string;
   tokens_in: number;
   tokens_out: number;
+  /** `cost_exact + cost_estimated`; a `Decimal` on the server, so a string. */
   cost_usd: string;
+  /**
+   * T10: the band behind `cost_usd`. `cost_exact` is what the provider (or this
+   * workspace's own price list) says; `cost_estimated` is a public rate card;
+   * `unpriced_calls` is spend that no rung could price and that is therefore in
+   * neither figure. A total presented alone hides that last one.
+   */
+  cost_exact: string;
+  cost_estimated: string;
+  unpriced_calls: number;
   budget: Budget | null;
 }
 

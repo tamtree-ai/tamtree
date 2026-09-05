@@ -62,6 +62,9 @@ const EMPTY_INSIGHTS: AgentInsights = {
   total_tokens_in: 0,
   total_tokens_out: 0,
   total_cost_usd: '0',
+  cost_exact: '0',
+  cost_estimated: '0',
+  unpriced_calls: 0,
   spend_today_usd: '0',
   models: [],
 };
@@ -77,6 +80,9 @@ const ACTIVE_INSIGHTS: AgentInsights = {
   total_tokens_in: 2904312,
   total_tokens_out: 731004,
   total_cost_usd: '51.340000',
+  cost_exact: '51.340000',
+  cost_estimated: '0',
+  unpriced_calls: 0,
   spend_today_usd: '5.200000',
   models: [{ provider: 'anthropic', model: 'claude-sonnet-4-5', calls: 12 }],
 };

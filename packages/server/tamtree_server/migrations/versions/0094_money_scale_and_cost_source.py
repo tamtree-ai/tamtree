@@ -36,6 +36,11 @@ it honestly:
     cost_source = 'unpriced'
       OR (cost_source IS NULL AND (tokens_in > 0 OR tokens_out > 0))
 
+T10 narrowed that by one more clause — `AND COALESCE(cost_usd, 0) = 0`, since a
+legacy row carrying a real figure was priced by the code of its day — and
+`tamtree_server.cost_bands.UNPRICED_PREDICATE` is now the one copy of it. Use
+that rather than re-deriving this expression.
+
 **No retro-pricing.** History keeps its zeros. The token counts on old rows are
 trustworthy but the model identity behind them is not, and a fabricated
 back-fill would poison the exact trust this change exists to build.

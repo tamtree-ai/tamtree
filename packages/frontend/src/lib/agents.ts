@@ -177,6 +177,15 @@ export interface AgentInsights {
   total_tokens_in: number;
   total_tokens_out: number;
   total_cost_usd: string;
+  /**
+   * T10: the band behind `total_cost_usd`. `cost_exact` is what the provider (or this
+   * workspace's own price list) says; `cost_estimated` is a public rate card;
+   * `unpriced_calls` is spend that no rung could price and that is therefore in
+   * neither figure. A total presented alone hides that last one.
+   */
+  cost_exact: string;
+  cost_estimated: string;
+  unpriced_calls: number;
   spend_today_usd: string;
   models: AgentModelUsage[];
 }

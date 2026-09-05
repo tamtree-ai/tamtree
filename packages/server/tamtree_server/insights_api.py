@@ -140,10 +140,21 @@ _DAILY = (
     "  WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days)"
     "  GROUP BY 1"
     ")"
-    " SELECT to_char(r.day, 'YYYY-MM-DD') AS date, r.runs, r.failed,"
+    # T11/C8: FULL OUTER, not LEFT. A day is on this chart if runs *started*
+    # on it **or** money was spent on it, and those are not the same set: a run
+    # started yesterday bills its long tail today, and since T3 authoring spend
+    # (the Composer, skillgen, evals) has no run at all. Under the LEFT join
+    # every one of those days was dropped silently — spend that is in the
+    # headline total and nowhere on the chart under it.
+    #
+    # Not a generated date spine, deliberately: that would emit a zero row for
+    # every quiet day and turn an empty workspace's `daily: []` — which the UI
+    # reads as "no data yet" — into thirty rows of nothing.
+    " SELECT to_char(COALESCE(r.day, c.day), 'YYYY-MM-DD') AS date,"
+    " COALESCE(r.runs, 0) AS runs, COALESCE(r.failed, 0) AS failed,"
     " COALESCE(c.cost, 0) AS cost_usd, r.avg_ms"
-    " FROM run_days r LEFT JOIN cost_days c ON c.day = r.day"
-    " ORDER BY r.day ASC"
+    " FROM run_days r FULL OUTER JOIN cost_days c ON c.day = r.day"
+    " ORDER BY 1 ASC"
 )
 
 _TOP_FLOWS = (

@@ -380,3 +380,47 @@ async def test_history_without_a_source_is_estimated_and_only_counted_when_it_sp
     # Only the third row: the first was priced (by whatever priced it), the
     # second never called a model.
     assert totals["unpriced_calls"] == 1
+
+
+async def test_daily_keeps_a_day_that_spent_money_but_started_no_run(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """T11/C8: the chart joined spend onto the days runs *started*, so spend on
+    any other day was dropped — silently, and while still inside the headline
+    total above the chart. Since T3 that includes every authoring call (the
+    Composer, skillgen, evals), which has no run to hang off at all."""
+    client, workspace_id = api
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Today")
+    await _seed_run(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        status="succeeded",
+        cost_usd="1.0",
+        cost_source="billed",
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO usage_ledger"
+                " (workspace_id, run_id, node_id, provider, model,"
+                " tokens_in, tokens_out, cost_usd, cost_source, created_at)"
+                " VALUES (:ws, NULL, 'composer', 'openai', 'gpt-test',"
+                " 300, 100, 0.4, 'billed', now() - interval '3 days')"
+            ),
+            {"ws": workspace_id},
+        )
+
+    body = (await client.get("/api/insights/summary", headers=CSRF)).json()
+    daily = body["daily"]
+    assert len(daily) == 2, daily
+    older, newer = daily
+    # The authoring day is on the chart, with no runs and real money.
+    assert older["runs"] == 0
+    assert older["failed"] == 0
+    assert older["cost_usd"] == pytest.approx(0.4)
+    assert older["avg_duration_ms"] is None
+    assert newer["runs"] == 1
+    assert newer["cost_usd"] == pytest.approx(1.0)
+    # And the chart now adds up to the total above it, which was the point.
+    assert sum(d["cost_usd"] for d in daily) == pytest.approx(body["totals"]["cost_usd"])

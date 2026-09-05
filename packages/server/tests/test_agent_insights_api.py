@@ -5,6 +5,7 @@ just the flow's current active version; RLS-scoped; `days` clamped 1..90."""
 import json
 import uuid
 from collections.abc import AsyncIterator
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -212,6 +213,8 @@ async def test_insights_empty_agent(api: tuple[httpx.AsyncClient, str]) -> None:
         "cost_exact": "0",
         "cost_estimated": "0",
         "unpriced_calls": 0,
+        "own_cost_usd": "0",
+        "unattributed_runs": 0,
         "spend_today_usd": "0",
         "models": [],
     }
@@ -397,3 +400,170 @@ async def test_insights_rls_isolates_across_workspaces(
         await bob.aclose()
 
     assert alice_ws != bob_ws
+
+
+async def test_own_spend_is_this_agents_rows_not_the_whole_run(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """T12: `total_cost_usd` is whole-run spend for runs referencing this agent
+    — two agents in one crew both report it, so it must never be summed.
+    `own_cost_usd` is the money keyed to this agent: its `crew-usage:{seq}:
+    {member}` rows (T4), and the lead's bare `crew-usage:{seq}` row when it is
+    the crew root. The lead's row and the members' are disjoint by
+    construction, so the narrow figure *is* summable."""
+    client, workspace_id = api
+    lead = await _create_agent(client, "Lead")
+    helper = await _create_agent(client, "Helper")
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Crew")
+    await _seed_flow_version(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        1,
+        json.dumps(
+            {
+                "nodes": [
+                    {
+                        "id": "root",
+                        "type": "ai_root",
+                        "params": {
+                            "agent_id": lead,
+                            "members": [{"name": "helper", "agent_id": helper}],
+                        },
+                    }
+                ]
+            }
+        ),
+    )
+    run_id = await _seed_run(admin_engine, workspace_id, flow_id, flow_version=1)
+    # The lead's own turns, then the member's — the two keys T4 keeps distinct.
+    await _seed_usage(
+        admin_engine,
+        workspace_id,
+        run_id,
+        node_id="crew-usage:0",
+        tokens_in=100,
+        tokens_out=50,
+        cost_usd="0.60",
+    )
+    await _seed_usage(
+        admin_engine,
+        workspace_id,
+        run_id,
+        node_id="crew-usage:0:helper",
+        tokens_in=40,
+        tokens_out=20,
+        cost_usd="0.40",
+    )
+
+    lead_body = (await client.get(f"/api/agents/{lead}/insights")).json()
+    helper_body = (await client.get(f"/api/agents/{helper}/insights")).json()
+
+    # Both see the whole run — which is exactly why it cannot be summed.
+    assert Decimal(lead_body["total_cost_usd"]) == Decimal("1.00")
+    assert Decimal(helper_body["total_cost_usd"]) == Decimal("1.00")
+    # Each sees only its own, and the two add back up to the run.
+    assert Decimal(lead_body["own_cost_usd"]) == Decimal("0.60")
+    assert Decimal(helper_body["own_cost_usd"]) == Decimal("0.40")
+    assert lead_body["unattributed_runs"] == 0
+    assert helper_body["unattributed_runs"] == 0
+
+
+async def test_a_run_with_no_attributable_row_is_counted_not_reported_as_zero(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """T12's honesty valve. A run recorded before per-member metering has a
+    lead row and nothing else, so a member agent's own spend really is
+    unknown — not zero. Nothing in the data tells "never ran" from "predates
+    T4", so the run is counted instead of being silently averaged away."""
+    client, workspace_id = api
+    lead = await _create_agent(client, "Old lead")
+    helper = await _create_agent(client, "Old helper")
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Legacy crew")
+    await _seed_flow_version(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        1,
+        json.dumps(
+            {
+                "nodes": [
+                    {
+                        "id": "root",
+                        "type": "ai_root",
+                        "params": {
+                            "agent_id": lead,
+                            "members": [{"name": "helper", "agent_id": helper}],
+                        },
+                    }
+                ]
+            }
+        ),
+    )
+    run_id = await _seed_run(admin_engine, workspace_id, flow_id, flow_version=1)
+    await _seed_usage(
+        admin_engine,
+        workspace_id,
+        run_id,
+        node_id="crew-usage:0",
+        tokens_in=100,
+        tokens_out=50,
+        cost_usd="1.00",
+    )
+
+    body = (await client.get(f"/api/agents/{helper}/insights")).json()
+    assert Decimal(body["own_cost_usd"]) == Decimal("0")
+    # The zero above is not a measurement, and this is what says so.
+    assert body["unattributed_runs"] == 1
+    assert Decimal(body["total_cost_usd"]) == Decimal("1.00")
+
+
+async def test_own_spend_finds_an_agent_step_row_by_its_graph_node(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """Not every agent is in a crew. A `tamtree.agent_step` node ledgers under
+    its own graph node id, and a nested run prefixes that with the invoking
+    path (`c.ask`), so the match is equality-or-suffix — never LIKE, since a
+    node id is user-authored and may contain `%` or `_`."""
+    client, workspace_id = api
+    agent_id = await _create_agent(client, "Solo")
+    other = await _create_agent(client, "Someone else")
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Pipeline")
+    await _seed_flow_version(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        1,
+        json.dumps(
+            {
+                "nodes": [
+                    {"id": "ask", "type": "tamtree.agent_step", "params": {"agent_id": agent_id}},
+                    {"id": "other", "type": "tamtree.agent_step", "params": {"agent_id": other}},
+                ]
+            }
+        ),
+    )
+    run_id = await _seed_run(admin_engine, workspace_id, flow_id, flow_version=1)
+    await _seed_usage(
+        admin_engine,
+        workspace_id,
+        run_id,
+        node_id="c.ask",
+        tokens_in=10,
+        tokens_out=5,
+        cost_usd="0.30",
+    )
+    await _seed_usage(
+        admin_engine,
+        workspace_id,
+        run_id,
+        node_id="other",
+        tokens_in=10,
+        tokens_out=5,
+        cost_usd="0.70",
+    )
+
+    body = (await client.get(f"/api/agents/{agent_id}/insights")).json()
+    assert Decimal(body["own_cost_usd"]) == Decimal("0.30")
+    assert Decimal(body["total_cost_usd"]) == Decimal("1.00")
+    assert body["unattributed_runs"] == 0

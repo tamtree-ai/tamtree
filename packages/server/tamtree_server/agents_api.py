@@ -229,12 +229,20 @@ class AgentInsights(BaseModel):
     total_tokens_out: int
     #: `cost_exact + cost_estimated`.
     total_cost_usd: Decimal
-    #: T10: the band behind `total_cost_usd` (see `cost_bands`). Note this is
-    #: still whole-run spend for runs referencing the agent, not the agent's own
-    #: — T12 is what narrows it.
+    #: T10: the band behind `total_cost_usd` (see `cost_bands`). It describes
+    #: the whole-run figure, not `own_cost_usd`.
     cost_exact: Decimal
     cost_estimated: Decimal
     unpriced_calls: int
+    #: T12: the spend tied to *this* agent by ledger key — its own crew-member
+    #: rows, its lead rows when it is the crew root, and its `agent_step` rows.
+    #: Unlike `total_cost_usd` this one **is** summable across agents.
+    own_cost_usd: Decimal
+    #: T12: runs in the window that spent money none of which could be tied to
+    #: this agent. Almost always runs recorded before per-member metering
+    #: landed; without this count a low `own_cost_usd` reads as a confident
+    #: zero. Decays on its own as those runs age out of the window.
+    unattributed_runs: int
     spend_today_usd: Decimal
     models: list[AgentModelUsage]
 
@@ -535,22 +543,66 @@ async def _load(conn: AsyncConnection, agent_id: str) -> AgentOut:
 # other members, it also includes their turns, so the figures for two agents
 # in one flow must not be summed.
 #
-# T4 (2026-09-05) made a narrower answer possible for runs from that date on:
-# each member that ran now ledgers its own row keyed
-# `crew-usage:{segment_seq}:{member}`, priced at that member's own profile,
-# disjoint from the lead's. Carving the rollup down to it is T12's job, and
-# needs a story for the runs recorded before T4 that have no member rows at
-# all — until then this query deliberately keeps the whole-run total, and the
-# UI must label it as such.
+# T12 (2026-09-06) carries a second, narrower number beside it rather than
+# replacing it, because neither one alone is honest.
+#
+# `own_cost_usd` is the spend that can be tied to *this* agent by ledger key:
+# a member's own `crew-usage:{seq}:{member}` row (T4), the lead's bare
+# `crew-usage:{seq}` row when this agent is the crew root, and any row keyed by
+# a graph node whose `params.agent_id` is this agent (`tamtree.agent_step`).
+# That figure is summable across agents. It is also **silent about history**:
+# runs recorded before T4 have no member rows at all, and nothing in the data
+# distinguishes "this member never ran" from "this run predates per-member
+# metering". Reporting it alone would read as a confident zero for every
+# historical run — the same shape of lie this subproject exists to kill.
+#
+# So `unattributed_runs` counts the candidate runs that spent money none of
+# which could be tied to this agent. It is what makes a low `own_cost_usd`
+# legible instead of misleading, and it decays to zero on its own as pre-T4
+# runs age out of the window.
 #
 # "Per turn" in `avg_tokens_in_per_turn`/`avg_tokens_out_per_turn` means per
 # usage_ledger row, i.e. per execution segment (up to `segment_max_turns`
 # turns), not per single model call — the harness has no finer-grained
 # record. See `05a-phase5-visual-relayout.md` §5.4 for the full note.
+# The nodes of the executed version, guarded: `jsonb_array_elements` raises on
+# a non-array, and the guard has to sit in the FROM clause because a WHERE is
+# applied to rows the function has already produced.
+_NODES = (
+    "jsonb_array_elements(CASE WHEN jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    " THEN fv.definition -> 'nodes' ELSE '[]'::jsonb END)"
+)
+
+# T12: the graph nodes that *are* this agent — `tamtree.agent_step`, and a
+# crew's root node. A row keyed by one of these is this agent's own spend.
+_OWN_NODE_IDS = (
+    "ARRAY(SELECT node ->> 'id'"
+    f"      FROM {_NODES} AS node"
+    "      WHERE node -> 'params' ->> 'agent_id' = :agent_id"
+    "        AND node ->> 'id' IS NOT NULL)"
+)
+
+# T12: the member *names* this agent runs under in the executed version. The
+# ledger keys a member row by name (`harness.py`, `MemberUsageMiddleware`), not
+# by agent id, so this is the join that turns one into the other.
+_OWN_MEMBER_NAMES = (
+    "ARRAY(SELECT member ->> 'name'"
+    f"      FROM {_NODES} AS node"
+    "      CROSS JOIN LATERAL jsonb_array_elements("
+    "        CASE WHEN jsonb_typeof(node -> 'params' -> 'members') = 'array'"
+    "             THEN node -> 'params' -> 'members' ELSE '[]'::jsonb END) AS member"
+    "      WHERE member ->> 'agent_id' = :agent_id"
+    "        AND member ->> 'name' IS NOT NULL)"
+)
+
 _CANDIDATE_RUNS = (
     "candidate_runs AS ("
-    "  SELECT r.id AS run_id, r.flow_id, r.created_at, r.started_at, r.completed_at"
+    "  SELECT r.id AS run_id, r.flow_id, r.created_at, r.started_at, r.completed_at,"
+    f"    {_OWN_NODE_IDS} AS own_node_ids,"
+    f"    {_OWN_MEMBER_NAMES} AS own_member_names,"
+    "    (f.flow_type = 'crew') AS crew_flow"
     "  FROM runs r"
+    "  JOIN flows f ON f.id = r.flow_id"
     "  JOIN flow_versions fv ON fv.flow_id = r.flow_id AND fv.version = r.flow_version"
     "  WHERE r.workspace_id = :ws"
     "    AND r.created_at >= now() - make_interval(days => :days)"
@@ -598,6 +650,60 @@ _INSIGHTS_USAGE_TOTALS = (
     f" {cost_band_columns('u')},"
     " AVG(u.tokens_in) AS avg_tokens_in, AVG(u.tokens_out) AS avg_tokens_out"
     " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+)
+
+# T12: a ledger row's crew key, taken apart.
+#
+# `node_id` may carry a nesting path prefix (a subflow's rows read
+# `c.crew-usage:0`), so this *finds* the marker rather than anchoring at the
+# start. The member name is everything after the first colon that follows it —
+# not `split_part`, so a member name containing a colon survives intact.
+_CREW_KEY = (
+    " CROSS JOIN LATERAL (SELECT CASE"
+    "   WHEN position('crew-usage:' in u.node_id) > 0"
+    "   THEN substr(u.node_id, position('crew-usage:' in u.node_id) + 11)"
+    "   END) AS crew(tail)"
+    " CROSS JOIN LATERAL (SELECT CASE"
+    "   WHEN position(':' in COALESCE(crew.tail, '')) > 0"
+    "   THEN substr(crew.tail, position(':' in crew.tail) + 1)"
+    "   END) AS crew_member(name)"
+)
+
+# T12: is this ledger row *this agent's* spend, rather than the spend of some
+# other participant in a run this agent happened to be part of?
+#
+# Three ways it can be, and they are mutually exclusive by construction:
+#
+# 1. a bare `crew-usage:{seq}` row — the lead's own turns — in a crew flow
+#    whose root node is this agent;
+# 2. a `crew-usage:{seq}:{member}` row whose member name is one this agent runs
+#    under in the executed version (T4);
+# 3. a row keyed by a graph node whose `params.agent_id` is this agent, i.e. a
+#    `tamtree.agent_step`. Matched by equality or by a nesting suffix, never by
+#    LIKE: a node id is user-authored and may contain `%` or `_`.
+_ROW_IS_THIS_AGENTS = (
+    "("
+    "  (crew.tail IS NOT NULL AND crew_member.name IS NULL"
+    "   AND cr.crew_flow AND cardinality(cr.own_node_ids) > 0)"
+    "  OR crew_member.name = ANY(cr.own_member_names)"
+    "  OR (crew.tail IS NULL AND EXISTS ("
+    "        SELECT 1 FROM unnest(cr.own_node_ids) AS own(node_id)"
+    "        WHERE u.node_id = own.node_id"
+    "           OR right(u.node_id, length(own.node_id) + 1) = '.' || own.node_id))"
+    ")"
+)
+
+# `own_cost_usd` is what this agent itself spent; `spending_runs` and
+# `attributed_runs` are subtracted in Python into `unattributed_runs`, the runs
+# that spent money none of which is this agent's (pre-T4 crews, mostly).
+_INSIGHTS_OWN_SPEND = (
+    f"WITH {_CANDIDATE_RUNS}"
+    f" SELECT COALESCE(SUM(u.cost_usd) FILTER (WHERE {_ROW_IS_THIS_AGENTS}), 0) AS own_cost_usd,"
+    f" COUNT(DISTINCT u.run_id) FILTER (WHERE {_ROW_IS_THIS_AGENTS}) AS attributed_runs,"
+    " COUNT(DISTINCT u.run_id) AS spending_runs"
+    " FROM usage_ledger u JOIN candidate_runs cr ON cr.run_id = u.run_id"
+    f"{_CREW_KEY}"
     " WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
 )
 
@@ -1066,6 +1172,7 @@ async def get_agent_insights(
         usage_totals = (await conn.execute(text(_INSIGHTS_USAGE_TOTALS), params)).one()
         spend_today = (await conn.execute(text(_INSIGHTS_SPEND_TODAY), params)).scalar_one()
         models = (await conn.execute(text(_INSIGHTS_MODELS), params)).all()
+        own = (await conn.execute(text(_INSIGHTS_OWN_SPEND), params)).one()
 
     runs = int(run_totals.runs)
     total_cost_usd: Decimal = usage_totals.cost_exact + usage_totals.cost_estimated
@@ -1091,6 +1198,8 @@ async def get_agent_insights(
         cost_exact=usage_totals.cost_exact,
         cost_estimated=usage_totals.cost_estimated,
         unpriced_calls=int(usage_totals.unpriced_calls),
+        own_cost_usd=own.own_cost_usd,
+        unattributed_runs=int(own.spending_runs) - int(own.attributed_runs),
         spend_today_usd=spend_today,
         models=[
             AgentModelUsage(provider=row.provider, model=row.model, calls=int(row.calls))

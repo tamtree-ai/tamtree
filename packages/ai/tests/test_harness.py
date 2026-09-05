@@ -14,8 +14,11 @@ from typing import Any, ClassVar
 import pytest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages.ai import UsageMetadata
+from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field, PrivateAttr
+from tamtree_ai.events import _usage_from_message
 from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
@@ -569,6 +572,112 @@ async def test_run_pipeline_interrupts_and_resumes_with_result() -> None:
     assert tool_replies and "rows" in str(tool_replies[-1].content)
 
 
+# -- P4.9 usage capture ------------------------------------------------------
+#
+# These are the tests whose absence let the crew path lose 100% of its spend
+# for two months. `_usage_from_message` read LangChain's `UsageMetadata` — a
+# TypedDict — with `getattr`, so it returned `(0, 0)` for every message ever
+# passed to it; the emitter stayed at zero, the `crew.usage` step was never
+# appended, and no crew segment reached `usage_ledger` in any workspace. Every
+# other harness test passed throughout, because not one of them looked at a
+# token count. Do not delete these without replacing them.
+
+
+async def test_crew_segment_records_a_usage_step_with_the_lead_s_tokens() -> None:
+    """The capture chain, end to end: `FakeModel` attaches real `UsageMetadata`,
+    the emitter accumulates it, and the segment returns a `crew.usage` step the
+    engine can turn into a `usage_ledger` row."""
+    model = FakeModel(responses=[AIMessage(content="The answer is 42.")])
+    runner, _ = _runner(model, crew_flow())
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    usage = [step for step in result["steps"] if step["node_type"] == "crew.usage"]
+    assert len(usage) == 1, f"segment must ledger its spend, got {result['steps']}"
+    step = usage[0]
+    assert step["node_id"] == "crew-usage:0"  # deterministic per segment_seq
+    assert step["tokens_in"] > 0
+    assert step["tokens_out"] > 0
+    assert step["provider"] == PROFILE["provider"]
+    assert step["model"] == PROFILE["model"]
+
+
+async def test_crew_usage_survives_a_delegating_segment() -> None:
+    """A segment that delegates still ledgers the lead's own spend — the
+    delegate markers and the usage step are separate rows and neither
+    displaces the other."""
+    model = FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Find it.", "subagent_type": "researcher"},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            AIMessage(content="Research notes."),
+            AIMessage(content="The launch was in May."),
+        ]
+    )
+    flow = crew_flow(
+        members=[{"name": "researcher", "description": "Looks things up.", "instructions": "x"}]
+    )
+    runner, _ = _runner(model, flow)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    kinds = [step["node_type"] for step in result["steps"]]
+    assert "crew.delegate" in kinds
+    assert kinds.count("crew.usage") == 1
+    step = next(s for s in result["steps"] if s["node_type"] == "crew.usage")
+    assert step["tokens_in"] > 0 and step["tokens_out"] > 0
+
+
+async def test_usage_metadata_is_read_as_a_mapping_not_an_attribute() -> None:
+    """The bug itself, pinned at the smallest seam that can hold it.
+
+    `AIMessage.usage_metadata` is a `dict` at runtime whatever the annotation
+    says. A regression here is invisible in every other test in this file."""
+    message = AIMessage(
+        content="x",
+        usage_metadata=UsageMetadata(input_tokens=11, output_tokens=7, total_tokens=18),
+    )
+    assert isinstance(message.usage_metadata, dict)  # not an object — this is the trap
+    assert _usage_from_message(message) == (11, 7)
+    assert _usage_from_message(AIMessage(content="x")) == (0, 0)
+
+
+async def test_a_segment_that_reports_no_tokens_is_recorded_and_warned_about(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Inverted failure mode: a provider that hands back no usage must leave a
+    visible mark, not silently skip the segment. The zero-token step is what
+    makes the gap countable later; the warning is what makes it noticed now."""
+
+    class _NoUsageModel(FakeModel):
+        """A provider that answers but reports nothing — the shape of every
+        crew segment before this was fixed."""
+
+        def _generate(
+            self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any
+        ) -> ChatResult:
+            result = super()._generate(messages, stop, run_manager, **kw)
+            message = result.generations[0].message
+            assert isinstance(message, AIMessage)
+            message.usage_metadata = None
+            return result
+
+    model = _NoUsageModel(responses=[AIMessage(content="No usage from me.")])
+    runner, _ = _runner(model, crew_flow())
+    with caplog.at_level(logging.WARNING, logger="tamtree_ai.harness"):
+        result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    step = next(s for s in result["steps"] if s["node_type"] == "crew.usage")
+    assert (step["tokens_in"], step["tokens_out"]) == (0, 0)
+    assert "reported no tokens" in caplog.text
+
+
 async def test_member_delegation_records_trace() -> None:
     model = FakeModel(
         responses=[
@@ -601,9 +710,10 @@ async def test_member_delegation_records_trace() -> None:
     runner, _ = _runner(model, flow)
     result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
-    steps = result["steps"]
+    # Filtered, not indexed: a segment also returns its `crew.usage` row, and
+    # this test is about the delegation trace, not the step inventory.
+    steps = [step for step in result["steps"] if step["node_type"] == "crew.delegate"]
     assert len(steps) == 1
-    assert steps[0]["node_type"] == "crew.delegate"
     assert steps[0]["node_id"].endswith(":researcher")
     assert steps[0]["status"] == "succeeded"
 
@@ -887,7 +997,9 @@ async def test_member_tool_executes_through_runtime_and_streams() -> None:
     # The member's tool ran through the runtime (not `[]`-hardcoded any more).
     assert runtime.executions == [("lookup", {"q": "launch"})]
     # The delegation is still traced as a run-step.
-    assert [step["node_type"] for step in result["steps"]] == ["crew.delegate"]
+    assert [step["node_type"] for step in result["steps"] if step["node_type"] != "crew.usage"] == [
+        "crew.delegate"
+    ]
     # The member's work reaches the §17.4 stream: the lead's delegation is an
     # `act(delegate)` and the member's returned answer an `observe`. (The
     # member's *internal* tool-call act runs inside the subagent subgraph, so
@@ -1679,7 +1791,9 @@ async def test_member_tool_attached_by_id_executes_in_a_delegation() -> None:
     # DoD-1's second half: the delegation the picker-attached tool ran inside is
     # traced with CW3's `run_steps` attribution, exactly as the inline-spec path
     # is (`test_member_tool_executes_through_runtime_and_streams`).
-    assert [step["node_type"] for step in result["steps"]] == ["crew.delegate"]
+    assert [step["node_type"] for step in result["steps"] if step["node_type"] != "crew.usage"] == [
+        "crew.delegate"
+    ]
 
 
 async def test_id_attached_side_effecting_member_tool_still_parks() -> None:

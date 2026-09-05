@@ -1688,10 +1688,30 @@ class CrewSegmentRunner:
             }
             for index, member in enumerate(delegations)
         ]
-        if emitter.tokens_in or emitter.tokens_out:
+        if emitter.model_calls:
             # P4.9: the segment's spend as one usage step — keyed by the
             # workflow's deterministic `segment_seq` so at-least-once retries
             # upsert (and ledger) exactly once per segment.
+            #
+            # Gated on *calls made*, not tokens counted. The old gate was
+            # `if emitter.tokens_in or emitter.tokens_out`, which made a usage
+            # bug indistinguishable from a segment that did no work: when
+            # `_usage_from_message` was reading a TypedDict with `getattr` and
+            # returning `(0, 0)` for everything, this branch simply never ran
+            # and two months of crew spend left no trace anywhere to notice.
+            # A segment that called a model and counted nothing is now recorded
+            # with zero tokens and shouted about, so the next occurrence shows
+            # up in a day rather than a quarter.
+            if not (emitter.tokens_in or emitter.tokens_out):
+                _log.warning(
+                    "crew segment %s made %d model call(s) but reported no tokens "
+                    "(provider=%s model=%s) — usage capture is broken for this provider; "
+                    "the run's cost will read as zero",
+                    seg.segment_seq,
+                    emitter.model_calls,
+                    lead_profile["provider"] if lead_profile else "?",
+                    lead_profile["model"] if lead_profile else "?",
+                )
             result["steps"].append(
                 {
                     "run_id": run.run_id,

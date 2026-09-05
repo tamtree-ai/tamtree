@@ -11,7 +11,7 @@ stream through `_astream`.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -172,11 +172,21 @@ def _now() -> datetime:
 
 
 def _usage_from_message(message: BaseMessage) -> tuple[int, int]:
+    """The message's token counts, or `(0, 0)` when it carries none.
+
+    Subscript, not `getattr`: LangChain's `UsageMetadata` is a **TypedDict**,
+    so `message.usage_metadata` is a plain `dict` at runtime and
+    `getattr(usage, "input_tokens", 0)` silently returns the default on every
+    call. That is exactly what this function did until 2026-09-05, and it cost
+    the crew path 100% of its spend for two months — `emitter.tokens_*` stayed
+    at zero, so `harness.py` never appended a `crew.usage` step and not one
+    crew segment ever reached `usage_ledger`. The `Mapping` check keeps it
+    honest if the annotation ever becomes a real object again."""
     usage = getattr(message, "usage_metadata", None)
-    if usage is None:
+    if not isinstance(usage, Mapping):
         return 0, 0
-    tokens_in = int(getattr(usage, "input_tokens", 0) or 0)
-    tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
+    tokens_in = int(usage.get("input_tokens", 0) or 0)
+    tokens_out = int(usage.get("output_tokens", 0) or 0)
     return tokens_in, tokens_out
 
 
@@ -213,6 +223,14 @@ class CrewEventEmitter:
         # CW5: `task` tool_call_id -> member name, so the member's returned
         # result (the ToolMessage for that call) is attributed to the member.
         self._member_by_call: dict[str, str] = {}
+
+    @property
+    def model_calls(self) -> int:
+        """How many model replies this segment saw. The signal that separates
+        "this segment spent nothing" from "this segment lost its usage" — a
+        zero-token segment with calls on the clock is a defect, not a free
+        run, and `harness.py` records it as one rather than dropping it."""
+        return self._iteration
 
     @property
     def tokens_in(self) -> int:

@@ -258,7 +258,8 @@ async def test_rollup_root_agent_reference(
     assert entry["referenced_by_flows"] == 1
     assert entry["runs"] == 1
     assert entry["last_run_at"] is not None
-    assert entry["spend_usd"] == "0.500000"
+    # T8: numeric(18,10) on the money columns — same number, ten decimals.
+    assert entry["spend_usd"] == "0.5000000000"
     assert len(entry["runs_by_day"]) == 7
     assert sum(entry["runs_by_day"]) == 1
     assert entry["runs_by_day"][-1] == 1  # seeded "now" -> today's bucket
@@ -450,7 +451,7 @@ async def test_rollup_rls_isolates_across_workspaces(
         assert alice_resp.status_code == 200, alice_resp.text
         alice_entry = {e["agent_id"]: e for e in alice_resp.json()["agents"]}[alice_agent]
         assert alice_entry["runs"] == 1
-        assert alice_entry["spend_usd"] == "9.000000"
+        assert alice_entry["spend_usd"] == "9.0000000000"
     finally:
         await alice.aclose()
         await bob.aclose()

@@ -252,8 +252,11 @@ async def test_insights_root_agent_reference(
     assert body["avg_run_ms"] == 2000.0
     assert body["total_tokens_in"] == 3000
     assert body["total_tokens_out"] == 600
-    assert body["total_cost_usd"] == "0.040000"
-    assert body["avg_cost_per_run_usd"] == "0.020000"
+    # T8 widened the money columns to numeric(18,10), so the wire scale is
+    # ten decimals rather than six. Same number; four more places, which is
+    # what lets a sub-micro-dollar call be reported at all.
+    assert body["total_cost_usd"] == "0.0400000000"
+    assert body["avg_cost_per_run_usd"] == "0.0200000000"
     assert body["avg_tokens_in_per_turn"] == 1500
     assert body["avg_tokens_out_per_turn"] == 300
     assert body["models"] == [{"provider": "anthropic", "model": "claude-test", "calls": 2}]
@@ -337,7 +340,7 @@ async def test_insights_spend_today_and_window_scoping(
 
     resp = await client.get(f"/api/agents/{agent_id}/insights")
     assert resp.status_code == 200, resp.text
-    assert resp.json()["spend_today_usd"] == "1.230000"
+    assert resp.json()["spend_today_usd"] == "1.2300000000"
 
 
 async def test_insights_days_clamped(api: tuple[httpx.AsyncClient, str]) -> None:

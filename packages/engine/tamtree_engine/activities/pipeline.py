@@ -45,7 +45,7 @@ from tamtree_sdk.http_client import (
     credential_auth_headers,
 )
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.pricing import step_cost_usd
+from tamtree_sdk.pricing import CostSource, PriceRow, resolve_cost, weakest_source
 from tamtree_sdk.tools import (
     ToolLimits,
     ToolResult,
@@ -611,14 +611,20 @@ def _step_complete_event(
 
 class _StepUsage:
     """P4.9: one step's usage as `_execute_step` prices it — the summed
-    `report_usage` records with the (single) provider/model that priced them."""
+    `report_usage` records with the (last) provider/model that priced them.
 
-    __slots__ = ("cost_usd", "model", "provider", "tokens_in", "tokens_out")
+    T7: `cost_usd` is the sum over *records*, not one price applied to a token
+    total, and it is `None` when nothing in the step could be priced at all.
+    `cost_source` is the weakest rung any record landed on, so a step that
+    priced four calls exactly and one not at all is never presented as exact."""
+
+    __slots__ = ("cost_source", "cost_usd", "model", "provider", "tokens_in", "tokens_out")
 
     def __init__(self) -> None:
         self.tokens_in = 0
         self.tokens_out = 0
-        self.cost_usd = Decimal(0)
+        self.cost_usd: Decimal | None = None
+        self.cost_source: CostSource | None = None
         self.provider = ""
         self.model = ""
 
@@ -805,25 +811,80 @@ class PipelineActivities:
         )
 
     async def _price_usage(self, records: list[dict[str, Any]]) -> "_StepUsage":
-        """Sum the step's `report_usage` records and price them against the
-        `model_pricing` book (§10.2). An unpriced model still counts tokens —
-        the ledger row lands with cost 0 rather than dropping the usage."""
+        """Price the step's `report_usage` records **one by one** and sum the
+        results (T7), through `resolve_cost`'s ladder (§10.2).
+
+        This used to sum the tokens first and price the total once against a
+        single `(provider, model)` pair. Two things broke that:
+
+        - **A billed cost is per call and cannot be multiplied.** It is what the
+          provider charged for one request, discounts already applied; there is
+          no rate in it to scale.
+        - **A step is not one model.** A failover route can legitimately land on
+          two providers inside one step, and an agent loop takes several turns.
+          Pricing the token total against whichever `(provider, model)` happened
+          to be reported last charged every turn at the last turn's rate.
+
+        The step's `cost_source` is therefore the **weakest** rung any record
+        landed on, and `cost_usd` is `None` only when *nothing* in the step
+        could be priced — a partially-priced step reports what it does know,
+        labelled `unpriced` so nobody reads it as the whole bill.
+        """
         usage = _StepUsage()
+        listed_by_model: dict[tuple[str, str], PriceRow | None] = {}
+        costs: list[Decimal] = []
+        sources: list[CostSource] = []
         for record in records:
-            usage.tokens_in += int(record["tokens_in"])
-            usage.tokens_out += int(record["tokens_out"])
-            usage.provider = record["provider"] or usage.provider
-            usage.model = record["model"] or usage.model
-        if (usage.tokens_in or usage.tokens_out) and self._ctx.models is not None:
-            pricing = await self._ctx.models.resolve_pricing(usage.provider, usage.model)
-            if pricing is not None:
-                usage.cost_usd = step_cost_usd(
-                    usage.tokens_in,
-                    usage.tokens_out,
-                    input_per_1k=pricing["input_per_1k"],
-                    output_per_1k=pricing["output_per_1k"],
-                )
+            tokens_in, tokens_out = int(record["tokens_in"]), int(record["tokens_out"])
+            billed = record.get("cost_usd")
+            usage.tokens_in += tokens_in
+            usage.tokens_out += tokens_out
+            provider = str(record["provider"] or "")
+            model = str(record["model"] or "")
+            usage.provider = provider or usage.provider
+            usage.model = model or usage.model
+            if not (tokens_in or tokens_out or billed is not None):
+                # A record with no spend in it is not a call that went unpriced;
+                # counting it as one would inflate the "N calls could not be
+                # priced" number the label exists to make trustworthy.
+                continue
+            key = (provider, model)
+            if key not in listed_by_model:
+                # One price-book read per distinct model, not per record: an
+                # agent loop reports a record per turn and they are all the
+                # same model.
+                listed_by_model[key] = await self._listed_price(provider, model)
+            cost, source = resolve_cost(
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                provider=provider,
+                model=model,
+                billed_usd=billed if isinstance(billed, Decimal) else None,
+                listed=listed_by_model[key],
+            )
+            sources.append(source)
+            if cost is not None:
+                costs.append(cost)
+        if sources:
+            usage.cost_source = weakest_source(sources)
+            usage.cost_usd = sum(costs, Decimal(0)) if costs else None
         return usage
+
+    async def _listed_price(self, provider: str, model: str) -> "PriceRow | None":
+        """The workspace's `model_pricing` row, or None when there is no models
+        seam at all — the ladder then falls through to `free`/`catalog`, which
+        is a better answer than the zero this used to produce."""
+        if self._ctx.models is None:
+            return None
+        row = await self._ctx.models.resolve_pricing(provider, model)
+        return (
+            None
+            if row is None
+            else {
+                "input_per_1k": row["input_per_1k"],
+                "output_per_1k": row["output_per_1k"],
+            }
+        )
 
     async def _publish(self, event: "RunEvent", *, workspace_id: str) -> None:
         """§6.10 delivery split: token deltas ride the best-effort channel,
@@ -1333,6 +1394,7 @@ class PipelineActivities:
                     tokens_in=usage.tokens_in,
                     tokens_out=usage.tokens_out,
                     cost_usd=usage.cost_usd,
+                    cost_source=usage.cost_source,
                     provider=usage.provider,
                     model=usage.model,
                 )
@@ -1346,7 +1408,7 @@ class PipelineActivities:
                     output_ref=None,
                     tokens_in=usage.tokens_in,
                     tokens_out=usage.tokens_out,
-                    cost_usd=float(usage.cost_usd),
+                    cost_usd=float(usage.cost_usd or 0),
                     step_path=step_path,
                     items_in=items_in,
                     items_out=0,
@@ -1423,6 +1485,7 @@ class PipelineActivities:
                 tokens_in=usage.tokens_in,
                 tokens_out=usage.tokens_out,
                 cost_usd=usage.cost_usd,
+                cost_source=usage.cost_source,
                 provider=usage.provider,
                 model=usage.model,
                 items_in=items_in,
@@ -1440,7 +1503,7 @@ class PipelineActivities:
                 output_ref=ref,
                 tokens_in=usage.tokens_in,
                 tokens_out=usage.tokens_out,
-                cost_usd=float(usage.cost_usd),
+                cost_usd=float(usage.cost_usd or 0),
                 step_path=step_path,
                 items_in=items_in,
                 items_out=items_out,
@@ -1455,7 +1518,7 @@ class PipelineActivities:
             output_ref=ref,
             items_count=sum(len(items) for items in outputs.values()),
             tokens=usage.tokens_in + usage.tokens_out,
-            cost_usd=float(usage.cost_usd),
+            cost_usd=float(usage.cost_usd or 0),
             emitted_ports=sorted(port for port, items in outputs.items() if items),
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
             # §6.7 `$vars`: only a succeeded step reports its writes. Every

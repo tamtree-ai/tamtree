@@ -410,7 +410,15 @@ class StudioStepOut(StepOut):
 
     tokens_in: int
     tokens_out: int
-    cost_usd: float
+    #: T9: `None` is *not priced* — the step spent tokens and no rung of the
+    #: ladder could put a number on them. It is not the same as `0.0`, which
+    #: since T5 means a genuinely free call, and coercing the first to the
+    #: second here is the bug this subproject exists to kill, one layer out.
+    cost_usd: float | None
+    #: Which rung priced it — `billed`, `listed`, `free`, `catalog`,
+    #: `unpriced`, or `None` for a row written before T8. The UI renders a
+    #: catalog price as `~$0.0134` and an unpriced one as `—`.
+    cost_source: str | None
     model: str | None
     provider: str | None
     started_at: datetime | None
@@ -2729,6 +2737,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                 text(
                     "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
+                    " s.cost_source,"
                     " s.iteration, s.items_in, s.items_out, s.ports, s.variables,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
@@ -2754,7 +2763,9 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         error=row.error,
         tokens_in=int(row.tokens_in or 0),
         tokens_out=int(row.tokens_out or 0),
-        cost_usd=float(row.cost_usd or 0),
+        # Not `or 0`: see `StudioStepOut.cost_usd`.
+        cost_usd=None if row.cost_usd is None else float(row.cost_usd),
+        cost_source=row.cost_source,
         model=row.model,
         provider=row.provider,
         iteration=row.iteration,

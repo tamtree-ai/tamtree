@@ -48,8 +48,13 @@ export function formatStepDuration(ms: number): string {
 
 /** `$0.001`-style 3 decimals; below half a tenth-of-a-cent reads `<$0.001`
  *  rather than `$0.000`, which would claim the step was free when it wasn't.
- *  A step that spent nothing gets no cost segment at all — `null`. */
-export function formatCostUsd(costUsd: number): string | null {
+ *  A step that spent nothing gets no cost segment at all — `null`.
+ *
+ *  T9: `null` in, `not priced` out. A step whose model has no price spent real
+ *  money, and dropping its segment the way a free step's is dropped is the
+ *  same "it cost nothing" claim the three-decimal rule above exists to avoid. */
+export function formatCostUsd(costUsd: number | null): string | null {
+  if (costUsd == null) return 'not priced';
   if (!(costUsd > 0)) return null;
   if (costUsd < 0.001) return '<$0.001';
   return `$${costUsd.toFixed(3)}`;

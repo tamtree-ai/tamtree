@@ -172,12 +172,27 @@
             ],
             "title": "Avg Tokens Out Per Turn"
           },
+          "cost_estimated": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Estimated",
+            "type": "string"
+          },
+          "cost_exact": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Exact",
+            "type": "string"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/AgentModelUsage"
             },
             "title": "Models",
             "type": "array"
+          },
+          "own_cost_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Own Cost Usd",
+            "type": "string"
           },
           "runs": {
             "title": "Runs",
@@ -199,6 +214,14 @@
           },
           "total_tokens_out": {
             "title": "Total Tokens Out",
+            "type": "integer"
+          },
+          "unattributed_runs": {
+            "title": "Unattributed Runs",
+            "type": "integer"
+          },
+          "unpriced_calls": {
+            "title": "Unpriced Calls",
             "type": "integer"
           },
           "used_by": {
@@ -224,6 +247,11 @@
           "total_tokens_in",
           "total_tokens_out",
           "total_cost_usd",
+          "cost_exact",
+          "cost_estimated",
+          "unpriced_calls",
+          "own_cost_usd",
+          "unattributed_runs",
           "spend_today_usd",
           "models"
         ],
@@ -13328,9 +13356,27 @@
       "StudioStepOut": {
         "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 `run_steps.model` exists but `record_step` never\n  writes it; `usage_ledger` is the row that actually carries both, keyed by\n  the same `(run_id, node_id)`.\n\nS1/S2 add the four fields the run tree is built from. Each is optional, for\none reason: a run recorded before they shipped has no value to give, and the\ntree must render it degraded rather than refuse to render it or invent a\nzero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a\nmeasured nothing, and the tree draws `\u2014` and `0` differently.\n\nNote what is deliberately **not** here: a child-run id. A sub-flow, a\ncrew-as-node and each loop pass share their parent's `run_id` and namespace\ntheir rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so\n`node_id` on those rows is already the qualified path \u2014 `enrich.format`,\n`batch:3.send`. A whole run tree, nesting and all, therefore arrives in one\nresponse from this one endpoint; there is nothing to link out to and no\nsecond fetch to make.",
         "properties": {
+          "cost_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Source"
+          },
           "cost_usd": {
-            "title": "Cost Usd",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
           },
           "duration_ms": {
             "anyOf": [
@@ -13515,6 +13561,7 @@
           "tokens_in",
           "tokens_out",
           "cost_usd",
+          "cost_source",
           "model",
           "provider",
           "started_at",
@@ -14207,6 +14254,14 @@
             "title": "Cancelled",
             "type": "integer"
           },
+          "cost_estimated": {
+            "title": "Cost Estimated",
+            "type": "number"
+          },
+          "cost_exact": {
+            "title": "Cost Exact",
+            "type": "number"
+          },
           "cost_usd": {
             "title": "Cost Usd",
             "type": "number"
@@ -14230,6 +14285,10 @@
           "tokens_out": {
             "title": "Tokens Out",
             "type": "integer"
+          },
+          "unpriced_calls": {
+            "title": "Unpriced Calls",
+            "type": "integer"
           }
         },
         "required": [
@@ -14239,6 +14298,9 @@
           "cancelled",
           "active_flows",
           "cost_usd",
+          "cost_exact",
+          "cost_estimated",
+          "unpriced_calls",
           "tokens_in",
           "tokens_out"
         ],
@@ -14686,6 +14748,16 @@
               }
             ]
           },
+          "cost_estimated": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Estimated",
+            "type": "string"
+          },
+          "cost_exact": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Exact",
+            "type": "string"
+          },
           "cost_usd": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Cost Usd",
@@ -14706,6 +14778,10 @@
           "tokens_out": {
             "title": "Tokens Out",
             "type": "integer"
+          },
+          "unpriced_calls": {
+            "title": "Unpriced Calls",
+            "type": "integer"
           }
         },
         "required": [
@@ -14713,6 +14789,9 @@
           "tokens_in",
           "tokens_out",
           "cost_usd",
+          "cost_exact",
+          "cost_estimated",
+          "unpriced_calls",
           "storage_bytes",
           "budget"
         ],

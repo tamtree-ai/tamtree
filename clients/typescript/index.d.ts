@@ -695,8 +695,14 @@ export interface components {
             avg_tokens_in_per_turn: number | null;
             /** Avg Tokens Out Per Turn */
             avg_tokens_out_per_turn: number | null;
+            /** Cost Estimated */
+            cost_estimated: string;
+            /** Cost Exact */
+            cost_exact: string;
             /** Models */
             models: components["schemas"]["AgentModelUsage"][];
+            /** Own Cost Usd */
+            own_cost_usd: string;
             /** Runs */
             runs: number;
             /** Spend Today Usd */
@@ -707,6 +713,10 @@ export interface components {
             total_tokens_in: number;
             /** Total Tokens Out */
             total_tokens_out: number;
+            /** Unattributed Runs */
+            unattributed_runs: number;
+            /** Unpriced Calls */
+            unpriced_calls: number;
             /** Used By */
             used_by: components["schemas"]["AgentUsedByFlow"][];
             /** Window Days */
@@ -5880,8 +5890,10 @@ export interface components {
          *     second fetch to make.
          */
         StudioStepOut: {
+            /** Cost Source */
+            cost_source: string | null;
             /** Cost Usd */
-            cost_usd: number;
+            cost_usd: number | null;
             /** Duration Ms */
             duration_ms: number | null;
             /** Error */
@@ -6213,6 +6225,10 @@ export interface components {
             active_flows: number;
             /** Cancelled */
             cancelled: number;
+            /** Cost Estimated */
+            cost_estimated: number;
+            /** Cost Exact */
+            cost_exact: number;
             /** Cost Usd */
             cost_usd: number;
             /** Failed */
@@ -6225,6 +6241,8 @@ export interface components {
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+            /** Unpriced Calls */
+            unpriced_calls: number;
         };
         /**
          * TraceExportStatus
@@ -6399,6 +6417,10 @@ export interface components {
         /** UsageSummaryOut */
         UsageSummaryOut: {
             budget: components["schemas"]["BudgetOut"] | null;
+            /** Cost Estimated */
+            cost_estimated: string;
+            /** Cost Exact */
+            cost_exact: string;
             /** Cost Usd */
             cost_usd: string;
             /** Month */
@@ -6409,6 +6431,8 @@ export interface components {
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+            /** Unpriced Calls */
+            unpriced_calls: number;
         };
         /** UsedConfigOut */
         UsedConfigOut: {

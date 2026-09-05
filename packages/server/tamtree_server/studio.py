@@ -103,6 +103,8 @@ from tamtree_server.step_contract import (
 from tamtree_server.telemetry import run_trace_id_hex
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.trust import TRUST_STATUSES
+from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, record_usage
+from tamtree_server.usage_ledger import node_id as node_id_for
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
     ApiError,
@@ -770,7 +772,9 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
                     "name": body.name,
                     "flow_type": flow_type,
                     "task_queue": task_queue,
-                    "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
+                    "definition": json.dumps(
+                        body.definition.model_dump(mode="json", by_alias=True)
+                    ),
                     "description": body.description,
                 },
             )
@@ -2402,6 +2406,20 @@ async def generate_code(
         "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
         "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
     }
+    # T3: these counts used to go only into the audit-log metadata below —
+    # measured, recorded somewhere useless for cost, and never billed to
+    # anyone. `code.generate` is authoring spend, so it ledgers with a NULL
+    # `run_id` like knowledge ingest; the flow node is what makes the row
+    # dedupe and what makes it explicable to a user reading their bill.
+    await record_usage(
+        deps.db,
+        workspace_id=ctx.workspace_id,
+        node_id=node_id_for(NS_CODEGEN, flow_id, node_id),
+        provider=profile.provider,
+        model=profile.model,
+        tokens_in=usage["tokens_in"],
+        tokens_out=usage["tokens_out"],
+    )
 
     async with _tx(deps, ctx.workspace_id) as conn:
         await record_audit(
@@ -2506,6 +2524,20 @@ async def infer_output_schema(
         "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
         "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
     }
+    # T3: these counts used to go only into the audit-log metadata below —
+    # measured, recorded somewhere useless for cost, and never billed to
+    # anyone. `schema.infer` is authoring spend, so it ledgers with a NULL
+    # `run_id` like knowledge ingest; the flow node is what makes the row
+    # dedupe and what makes it explicable to a user reading their bill.
+    await record_usage(
+        deps.db,
+        workspace_id=ctx.workspace_id,
+        node_id=node_id_for(NS_SCHEMA_INFER, flow_id, node_id),
+        provider=profile.provider,
+        model=profile.model,
+        tokens_in=usage["tokens_in"],
+        tokens_out=usage["tokens_out"],
+    )
 
     async with _tx(deps, ctx.workspace_id) as conn:
         await record_audit(

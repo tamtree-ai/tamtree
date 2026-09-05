@@ -27,6 +27,7 @@ from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
 from tamtree_server import telemetry
 from tamtree_server.guardrail_seeding import seed_guardrail_case
 from tamtree_server.trust import TRUST_STATUS_LADDER, trust_status_for_action
+from tamtree_server.usage_ledger import NS_GUARDRAIL, node_id, record_usage
 
 logger = logging.getLogger("tamtree.guardrails")
 
@@ -183,10 +184,17 @@ class PgGuardrailGateway:
             )
         return list(merged.values())
 
-    async def judge(self, workspace_id: str) -> Callable[[str, str], Awaitable[str]] | None:
+    async def judge(
+        self, workspace_id: str, *, run_id: str | None = None, step_id: str | None = None
+    ) -> Callable[[str, str], Awaitable[str]] | None:
         """One async `(system, user) -> completion_text` bound to the
         workspace's judge profile, or None when the setting is unset or the
-        profile no longer resolves (judge detectors then fail open)."""
+        profile no longer resolves (judge detectors then fail open).
+
+        `run_id`/`step_id` are the ledger's attribution and are optional
+        because two of the four callers are API previews with no run behind
+        them. A judge call costs real money on **every** run that has one
+        configured, and until T3 none of it was recorded anywhere."""
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
             row = (
@@ -205,10 +213,18 @@ class PgGuardrailGateway:
         if raw is None:
             return None
 
+        # Per-closure call counter, so N judge calls in one step ledger as N
+        # rows instead of colliding on one `node_id` and silently dropping all
+        # but the first. It is stable across an at-least-once retry because the
+        # retry re-runs the same detectors in the same order.
+        calls = 0
+
         async def _complete(system: str, user: str) -> str:
             # Lazy: litellm loads only when a judge detector actually runs.
             from tamtree_ai.models import ModelProfile, build_router
 
+            nonlocal calls
+            calls += 1
             profile = ModelProfile.model_validate(raw)
             router = build_router([profile])
             response = await router.acompletion(
@@ -217,6 +233,20 @@ class PgGuardrailGateway:
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
+            )
+            usage = getattr(response, "usage", None)
+            await record_usage(
+                self._engine,
+                workspace_id=workspace_id,
+                run_id=run_id,
+                node_id=node_id(NS_GUARDRAIL, step_id or "preview", str(calls)),
+                provider=profile.provider,
+                model=profile.model,
+                tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
+                tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
+                # Cost stays 0 here: pricing is Phase B's resolution ladder,
+                # which prices every ledger row on the same terms. Recording
+                # the tokens now is what makes that possible at all.
             )
             return str(response.choices[0].message.content or "")
 

@@ -2981,7 +2981,9 @@ class _NodeExecutionContext:
         if self._guardrails is None:
             return None
         if not self._judge_resolved:
-            self._judge_fn = await self._guardrails.judge(self.workspace_id)
+            self._judge_fn = await self._guardrails.judge(
+                self.workspace_id, run_id=self.run_id, step_id=self.node_id
+            )
             self._judge_resolved = True
         return self._judge_fn
 

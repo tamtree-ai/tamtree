@@ -134,7 +134,9 @@ class SpyGateway:
     ) -> list[GuardrailRule]:
         return []
 
-    async def judge(self, workspace_id: str) -> Any | None:
+    async def judge(
+        self, workspace_id: str, *, run_id: str | None = None, step_id: str | None = None
+    ) -> Any | None:
         self.judge_calls += 1
         return self._judge
 

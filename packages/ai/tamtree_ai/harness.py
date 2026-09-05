@@ -303,7 +303,9 @@ class GuardrailSource(Protocol):
         self, workspace_id: str, *, agent_version_id: str | None = None
     ) -> list[GuardrailRule]: ...
 
-    async def judge(self, workspace_id: str) -> Any | None: ...
+    async def judge(
+        self, workspace_id: str, *, run_id: str | None = None, step_id: str | None = None
+    ) -> Any | None: ...
 
     async def record_event(self, record: GuardrailEventRecord) -> None: ...
 
@@ -1202,7 +1204,7 @@ class CrewSegmentRunner:
         if not detectors:
             return None
         rules = await source.rules(run.workspace_id)
-        judge = await source.judge(run.workspace_id)
+        judge = await source.judge(run.workspace_id, run_id=run.run_id)
 
         async def _emit(decision: GuardrailDecision) -> None:
             await source.record_event(

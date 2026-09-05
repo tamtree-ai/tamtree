@@ -147,12 +147,14 @@ class LazyComposerRunner:
         object_store: "ObjectStore",
         events: Any | None = None,
         tool_runtime: "ToolRuntime | None" = None,
+        ledger: Any | None = None,
     ) -> None:
         self._registry = registry
         self._models = models
         self._object_store = object_store
         self._events = events
         self._tool_runtime = tool_runtime
+        self._ledger = ledger
         self._runner: ComposerRunner | None = None
         self._lock = asyncio.Lock()
 
@@ -167,6 +169,7 @@ class LazyComposerRunner:
                     object_store=self._object_store,
                     events=self._events,
                     tool_runtime=self._tool_runtime,
+                    ledger=self._ledger,
                 )
         return self._runner
 
@@ -183,6 +186,7 @@ def build_composer_runner(
     object_store: "ObjectStore",
     events: Any | None = None,
     tool_runtime: "ToolRuntime | None" = None,
+    ledger: Any | None = None,
 ) -> LazyComposerRunner:
     """The composer half of worker boot (phase 2 wires it into
     `RuntimeContext`). No `database_url`: a composer turn keeps no state.
@@ -197,6 +201,7 @@ def build_composer_runner(
         object_store=object_store,
         events=events,
         tool_runtime=tool_runtime,
+        ledger=ledger,
     )
 
 

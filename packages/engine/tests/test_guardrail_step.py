@@ -155,7 +155,9 @@ class FakeGateway:
     ) -> list[GuardrailRule]:
         return list(self._rules)
 
-    async def judge(self, workspace_id: str) -> Any | None:
+    async def judge(
+        self, workspace_id: str, *, run_id: str | None = None, step_id: str | None = None
+    ) -> Any | None:
         return None
 
     async def record_event(self, record: GuardrailEventRecord) -> None:

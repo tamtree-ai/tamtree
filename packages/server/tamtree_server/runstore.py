@@ -296,6 +296,10 @@ class PostgresRunStore:
                 "tokens_in": record.tokens_in,
                 "tokens_out": record.tokens_out,
                 "cost_usd": record.cost_usd,
+                # T8: which rung of the pricing ladder produced that number.
+                # COALESCEd on update for the same reason the counts are — the
+                # opening `running` write knows no cost and must not erase one.
+                "cost_source": record.cost_source,
                 # S2/S1: unset on the opening `running` write and on every
                 # caller that cannot measure them — see the COALESCE below.
                 "items_in": record.items_in,
@@ -313,6 +317,7 @@ class PostgresRunStore:
                     " duration_ms = :duration_ms, error = CAST(:error AS jsonb),"
                     " tokens_in = :tokens_in, tokens_out = :tokens_out,"
                     " cost_usd = :cost_usd,"
+                    " cost_source = COALESCE(:cost_source, cost_source),"
                     # S2: COALESCE, not assignment. A step is upserted twice —
                     # `running` on the way in, terminal on the way out — and the
                     # counts are only knowable at one of those two moments
@@ -335,11 +340,12 @@ class PostgresRunStore:
                     text(
                         "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                         " node_type, status, output_ref, duration_ms, error,"
-                        " tokens_in, tokens_out, cost_usd,"
+                        " tokens_in, tokens_out, cost_usd, cost_source,"
                         " items_in, items_out, ports, variables, iteration)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
                         " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
+                        " :cost_source,"
                         " :items_in, :items_out, CAST(:ports AS jsonb),"
                         " CAST(:variables AS jsonb), :iteration)"
                     ),
@@ -354,9 +360,10 @@ class PostgresRunStore:
                 await conn.execute(
                     text(
                         "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
-                        " provider, model, tokens_in, tokens_out, cost_usd)"
+                        " provider, model, tokens_in, tokens_out, cost_usd,"
+                        " cost_source)"
                         " SELECT :workspace_id, :run_id, :node_id, :provider,"
-                        " :model, :tokens_in, :tokens_out, :cost_usd"
+                        " :model, :tokens_in, :tokens_out, :cost_usd, :cost_source"
                         " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
                         # P3.4: `IS NOT DISTINCT FROM`, not `=`. Ingest spend
                         # carries a NULL run_id (0075), and `NULL = NULL` is
@@ -401,6 +408,11 @@ class PostgresRunStore:
                     text(
                         "SELECT COALESCE(SUM(tokens_in), 0) AS tokens_in,"
                         " COALESCE(SUM(tokens_out), 0) AS tokens_out,"
+                        # T8: SUM skips NULLs, so an unpriced step contributes
+                        # nothing here and the run reads low. That is deliberate
+                        # and is why `cost_source` exists — T10 reports the band
+                        # (`cost_exact` + `cost_estimated` + `unpriced_calls`)
+                        # rather than letting one number imply it is the truth.
                         " COALESCE(SUM(cost_usd), 0) AS total_cost_usd"
                         " FROM run_steps WHERE run_id = :run_id"
                     ),

@@ -18,7 +18,7 @@ from tamtree_sdk.testing import FakeExecutionContext
 
 
 def _ctx(params: dict[str, Any], *, provider: str = "fake") -> FakeExecutionContext:
-    profile = {
+    profile: dict[str, Any] = {
         "id": str(uuid.uuid5(uuid.NAMESPACE_OID, provider)),
         "name": "billed default",
         "provider": provider,
@@ -27,7 +27,7 @@ def _ctx(params: dict[str, Any], *, provider: str = "fake") -> FakeExecutionCont
         "api_key": None,
         "is_default": True,
     }
-    return FakeExecutionContext(params=params, model_profiles={profile["name"]: profile})
+    return FakeExecutionContext(params=params, model_profiles={"billed default": profile})
 
 
 class _BilledRouter:

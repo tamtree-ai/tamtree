@@ -58,7 +58,8 @@ async def record_usage(
     model: str = "",
     tokens_in: int = 0,
     tokens_out: int = 0,
-    cost_usd: Decimal | float = 0,
+    cost_usd: Decimal | float | None = None,
+    cost_source: str | None = None,
     run_id: str | None = None,
 ) -> None:
     """Append one `usage_ledger` row.
@@ -71,7 +72,14 @@ async def record_usage(
     A call with no tokens is a no-op. Callers that *made* a model call and got
     no usage back should say so in their own logs, the way `harness.py` does for
     a crew segment; a zero row here would be indistinguishable from an
-    unpriced one until `cost_source` lands (T8).
+    unpriced one.
+
+    T8: `cost_usd` now defaults to `None`, not `0`. Every caller in this module's
+    original five gateways ledgers tokens without pricing them, and writing a
+    zero for that said "this was free" when what happened was "nobody priced
+    it". `NULL` says the second, and `cost_source` names which rung of
+    `tamtree_sdk.pricing.resolve_cost` a caller that *did* price it used.
+    Pricing these callers through the ladder is still to do.
     """
     if not (tokens_in or tokens_out):
         return
@@ -83,9 +91,10 @@ async def record_usage(
             await conn.execute(
                 text(
                     "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
-                    " provider, model, tokens_in, tokens_out, cost_usd)"
+                    " provider, model, tokens_in, tokens_out, cost_usd,"
+                    " cost_source)"
                     " SELECT :ws, :run_id, :node_id, :provider, :model,"
-                    " :tokens_in, :tokens_out, :cost_usd"
+                    " :tokens_in, :tokens_out, :cost_usd, :cost_source"
                     " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
                     # `IS NOT DISTINCT FROM`, not `=`: these rows carry a NULL
                     # `run_id` whenever the spend happened outside a run, and
@@ -103,6 +112,7 @@ async def record_usage(
                     "tokens_in": tokens_in,
                     "tokens_out": tokens_out,
                     "cost_usd": cost_usd,
+                    "cost_source": cost_source,
                 },
             )
     except Exception as exc:  # never fail a caller over a cost row

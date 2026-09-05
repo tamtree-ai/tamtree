@@ -817,7 +817,7 @@ class StepRecord(BaseModel):
     P4.9: token/cost fields feed the `usage_ledger` — the store writes the
     ledger row in the same transaction as the step upsert, exactly once per
     (run_id, node_id). `cost_usd` is Decimal (activity-side only, never
-    through workflow history) so numeric(12,6) round-trips without drift."""
+    through workflow history) so numeric(18,10) round-trips without drift."""
 
     run_id: str
     workspace_id: str
@@ -830,7 +830,14 @@ class StepRecord(BaseModel):
     error: dict[str, str] | None = None
     tokens_in: int = 0
     tokens_out: int = 0
-    cost_usd: Decimal = Decimal(0)
+    # T8: `None`, not `Decimal(0)`. A step whose model has no price anywhere on
+    # the ladder is *unpriced*, and a zero cannot be told from a free call once
+    # it is inside a SUM — which is the bug this whole subproject is about.
+    cost_usd: Decimal | None = None
+    # Which rung of `tamtree_sdk.pricing.resolve_cost` produced `cost_usd`:
+    # billed | listed | free | catalog | unpriced. `None` means no model spend
+    # was recorded on this write (the opening `running` upsert, a non-AI step).
+    cost_source: str | None = None
     provider: str = ""
     model: str = ""
     # S2: how many items the step received and emitted, and the per-port

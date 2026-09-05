@@ -515,19 +515,25 @@ async def _load(conn: AsyncConnection, agent_id: str) -> AgentOut:
 # Attribution is per RUN, not per node. `usage_ledger.node_id` is not the
 # flow-graph node id for a crew: the harness (`tamtree_ai/harness.py`) writes
 # one aggregated row per *segment* (up to `segment_max_turns`, default 10,
-# turns) keyed `crew-usage:{segment_seq}`, and members are priced at the
-# lead's rate with no per-member split (`events.py: CrewEventEmitter`) — so a
-# multi-member crew's tokens cannot be carved up by which agent produced
-# them. What *is* knowable is which RUNS executed a graph that referenced
-# this agent at all. So: join each run to the exact `flow_versions` row it
+# turns) keyed `crew-usage:{segment_seq}`. What *is* knowable is which RUNS
+# executed a graph that referenced this agent at all. So: join each run to
+# the exact `flow_versions` row it
 # ran (`runs.flow_version`, not `flows.active_version_id` — this also makes
 # the count exact for the executed graph, not just "as it reads now"), scan
 # that version's node params for `agent_id` (crew root) or any
 # `members[].agent_id` (crew member) match, and attribute the run's *whole*
 # usage_ledger total to this agent. For a single-member (root-only) crew —
 # the common case — that total is this agent's own spend. For a crew with
-# other members, it also includes their turns; there is no honest way to
-# narrow it further with the data the harness records today.
+# other members, it also includes their turns, so the figures for two agents
+# in one flow must not be summed.
+#
+# T4 (2026-09-05) made a narrower answer possible for runs from that date on:
+# each member that ran now ledgers its own row keyed
+# `crew-usage:{segment_seq}:{member}`, priced at that member's own profile,
+# disjoint from the lead's. Carving the rollup down to it is T12's job, and
+# needs a story for the runs recorded before T4 that have no member rows at
+# all — until then this query deliberately keeps the whole-run total, and the
+# UI must label it as such.
 #
 # "Per turn" in `avg_tokens_in_per_turn`/`avg_tokens_out_per_turn` means per
 # usage_ledger row, i.e. per execution segment (up to `segment_max_turns`

@@ -18,9 +18,9 @@ from langchain_core.messages.ai import UsageMetadata
 from langchain_core.outputs import ChatResult
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import Field, PrivateAttr
-from tamtree_ai.events import _usage_from_message
+from tamtree_ai.events import usage_from_message
 from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
-from tamtree_ai.testing.fakes import FakeModel
+from tamtree_ai.testing.fakes import FakeModel, fake_token_count
 from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
 from tamtree_sdk.errors import ErrorCategory, TamtreeRunError
 from tamtree_sdk.events import RunEvent, TokenEvent
@@ -575,7 +575,7 @@ async def test_run_pipeline_interrupts_and_resumes_with_result() -> None:
 # -- P4.9 usage capture ------------------------------------------------------
 #
 # These are the tests whose absence let the crew path lose 100% of its spend
-# for two months. `_usage_from_message` read LangChain's `UsageMetadata` — a
+# for two months. `usage_from_message` read LangChain's `UsageMetadata` — a
 # TypedDict — with `getattr`, so it returned `(0, 0)` for every message ever
 # passed to it; the emitter stayed at zero, the `crew.usage` step was never
 # appended, and no crew segment reached `usage_ledger` in any workspace. Every
@@ -603,8 +603,8 @@ async def test_crew_segment_records_a_usage_step_with_the_lead_s_tokens() -> Non
 
 async def test_crew_usage_survives_a_delegating_segment() -> None:
     """A segment that delegates still ledgers the lead's own spend — the
-    delegate markers and the usage step are separate rows and neither
-    displaces the other."""
+    delegate marker, the lead's usage row and (since T4) the member's are
+    three separate rows and none displaces another."""
     model = FakeModel(
         responses=[
             AIMessage(
@@ -629,8 +629,9 @@ async def test_crew_usage_survives_a_delegating_segment() -> None:
 
     kinds = [step["node_type"] for step in result["steps"]]
     assert "crew.delegate" in kinds
-    assert kinds.count("crew.usage") == 1
-    step = next(s for s in result["steps"] if s["node_type"] == "crew.usage")
+    # The lead's row is keyed by segment alone; the member's carries its name
+    # (T4). Both are `crew.usage`, and this test is about the lead's.
+    step = next(s for s in result["steps"] if s["node_id"] == "crew-usage:0")
     assert step["tokens_in"] > 0 and step["tokens_out"] > 0
 
 
@@ -644,8 +645,8 @@ async def test_usage_metadata_is_read_as_a_mapping_not_an_attribute() -> None:
         usage_metadata=UsageMetadata(input_tokens=11, output_tokens=7, total_tokens=18),
     )
     assert isinstance(message.usage_metadata, dict)  # not an object — this is the trap
-    assert _usage_from_message(message) == (11, 7)
-    assert _usage_from_message(AIMessage(content="x")) == (0, 0)
+    assert usage_from_message(message) == (11, 7)
+    assert usage_from_message(AIMessage(content="x")) == (0, 0)
 
 
 async def test_a_segment_that_reports_no_tokens_is_recorded_and_warned_about(
@@ -676,6 +677,184 @@ async def test_a_segment_that_reports_no_tokens_is_recorded_and_warned_about(
     step = next(s for s in result["steps"] if s["node_type"] == "crew.usage")
     assert (step["tokens_in"], step["tokens_out"]) == (0, 0)
     assert "reported no tokens" in caplog.text
+
+
+# -- T4 per-member usage -----------------------------------------------------
+#
+# A member runs inside `SubAgentMiddleware`'s tool call, so its messages never
+# reach the lead's `updates` stream. Before T4 that meant a crew's member spend
+# was not mis-attributed but *lost*: the lead's row was the only row, and it
+# could not see the member's calls at all. These tests pin the seam that can —
+# `MemberUsageMiddleware`, innermost in the member's own stack — and the
+# disjointness the ledger depends on.
+
+
+def _delegating_model(*, member: str = "researcher", member_replies: int = 1) -> FakeModel:
+    """Lead delegates once, the member answers, the lead concludes."""
+    return FakeModel(
+        responses=[
+            AIMessage(
+                content="Delegating.",
+                tool_calls=[
+                    {
+                        "name": "task",
+                        "args": {"description": "Find it.", "subagent_type": member},
+                        "id": "call-task",
+                    }
+                ],
+            ),
+            *[AIMessage(content=f"Member reply {n}.") for n in range(member_replies)],
+            AIMessage(content="The launch was in May."),
+        ]
+    )
+
+
+def _member_flow(name: str = "researcher", **member: Any) -> FlowDefinition:
+    return crew_flow(
+        members=[{"name": name, "description": "Looks things up.", "instructions": "x", **member}]
+    )
+
+
+def _usage_steps(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {step["node_id"]: step for step in result["steps"] if step["node_type"] == "crew.usage"}
+
+
+async def test_a_member_s_spend_gets_its_own_usage_row() -> None:
+    """The T4 headline: a delegating segment returns the lead's row *and* the
+    member's, keyed by the member name, and the member's row has real tokens
+    on it. Without the middleware this row does not exist at any value."""
+    runner, _ = _runner(_delegating_model(), _member_flow())
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    steps = _usage_steps(result)
+    assert set(steps) == {"crew-usage:0", "crew-usage:0:researcher"}
+    member = steps["crew-usage:0:researcher"]
+    assert member["tokens_in"] > 0 and member["tokens_out"] > 0
+    assert member["provider"] == PROFILE["provider"]
+    assert member["model"] == PROFILE["model"]
+    assert member["step_index"] == 0
+    assert member["status"] == "succeeded"
+
+
+async def test_lead_and_member_rows_do_not_double_count() -> None:
+    """The rows are summed by every rollup, so they must be disjoint. The
+    lead's row counts only the calls that reached its own stream; the member's
+    counts only the calls made inside its subagent."""
+    model = _delegating_model()
+    runner, _ = _runner(model, _member_flow())
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    steps = _usage_steps(result)
+    lead = steps["crew-usage:0"]
+    member = steps["crew-usage:0:researcher"]
+    # FakeModel's usage is a pure function of the text, and every scripted
+    # reply went through exactly one of the two rows.
+    scripted = [call for call in model.calls]
+    assert len(scripted) == 3  # lead x2 + member x1
+    assert lead["tokens_out"] + member["tokens_out"] == sum(
+        fake_token_count(str(reply.content)) for reply in model.responses
+    )
+
+
+async def test_a_member_that_never_ran_gets_no_row() -> None:
+    """A crew declares members it may never use. Registering one at graph-build
+    time must not put an empty row in the ledger for a member that cost
+    nothing — the ledger is a record of spend, not of configuration."""
+    model = FakeModel(responses=[AIMessage(content="No delegation needed.")])
+    runner, _ = _runner(model, _member_flow())
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    assert set(_usage_steps(result)) == {"crew-usage:0"}
+
+
+async def test_member_row_is_keyed_per_segment_so_retries_upsert() -> None:
+    """The ledger dedupes on `(run_id, node_id)`. A member's key must be
+    deterministic per segment — that is why usage is aggregated per member and
+    not per delegation, which a replay may issue a different number of times."""
+    runner, _ = _runner(_delegating_model(), _member_flow())
+    first = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+    assert "crew-usage:0:researcher" in _usage_steps(first)
+
+    # Same segment_seq, fresh runner (the retry case): same key.
+    runner, _ = _runner(_delegating_model(), _member_flow())
+    second = await runner.run_segment(_segment(run_id="run-2"), heartbeat=_noop_heartbeat)
+    assert "crew-usage:0:researcher" in _usage_steps(second)
+
+
+async def test_a_member_prices_at_its_own_profile_not_the_lead_s() -> None:
+    """A member on its own model must not be billed at the lead's rate — its
+    row carries its own provider/model, which is also what Phase B's ladder
+    will price it on."""
+
+    class _TwoProfiles(FixedProfiles):
+        MEMBER: ClassVar[dict[str, Any]] = {
+            **PROFILE,
+            "name": "cheap",
+            "provider": "openrouter",
+            "model": "openai/gpt-4o-mini",
+        }
+
+        async def resolve_route(
+            self,
+            workspace_id: str,
+            *,
+            tier: str | None = None,
+            profile_name: str | None = None,
+        ) -> list[dict[str, Any]]:
+            if profile_name == "cheap":
+                return [dict(self.MEMBER)]
+            return [dict(PROFILE)]
+
+    runner, _ = _runner(_delegating_model(), _member_flow(model_profile="cheap"))
+    runner._models = _TwoProfiles()
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    steps = _usage_steps(result)
+    assert steps["crew-usage:0"]["provider"] == "fake"
+    assert steps["crew-usage:0:researcher"]["provider"] == "openrouter"
+    assert steps["crew-usage:0:researcher"]["model"] == "openai/gpt-4o-mini"
+
+
+async def test_a_member_that_reports_no_tokens_is_recorded_and_warned_about(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The lead's inverted gate, applied to members: a member that called a
+    model and counted nothing leaves a zero-token row and a warning naming it,
+    rather than vanishing the way the whole crew path did for two months."""
+
+    class _NoUsageModel(FakeModel):
+        def _generate(
+            self, messages: Any, stop: Any = None, run_manager: Any = None, **kw: Any
+        ) -> ChatResult:
+            result = super()._generate(messages, stop, run_manager, **kw)
+            message = result.generations[0].message
+            assert isinstance(message, AIMessage)
+            message.usage_metadata = None
+            return result
+
+    model = _NoUsageModel(responses=_delegating_model().responses)
+    runner, _ = _runner(model, _member_flow())
+    with caplog.at_level(logging.WARNING, logger="tamtree_ai.harness"):
+        result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    member = _usage_steps(result)["crew-usage:0:researcher"]
+    assert (member["tokens_in"], member["tokens_out"]) == (0, 0)
+    assert "crew member 'researcher'" in caplog.text
+
+
+async def test_member_tokens_reach_the_live_usage_event() -> None:
+    """The `UsageEvent` is the run's live spend readout, so it reports lead +
+    members. A crew that delegates spends most of its tokens inside members;
+    an event that omitted them would under-report exactly where it matters."""
+    events = RecordingEvents()
+    runner, _ = _runner(_delegating_model(), _member_flow(), events=events)
+    result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
+
+    usage_events = [e for e in events.lifecycle if e.event == "usage"]
+    assert usage_events, "a segment with spend must publish usage"
+    steps = _usage_steps(result)
+    total_in = sum(step["tokens_in"] for step in steps.values())
+    assert max(event.tokens_in for event in usage_events) == total_in
 
 
 async def test_member_delegation_records_trace() -> None:

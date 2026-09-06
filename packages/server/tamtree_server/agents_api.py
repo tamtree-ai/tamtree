@@ -253,7 +253,22 @@ class AgentRollupEntry(BaseModel):
     runs: int  # attributed runs in the window
     runs_by_day: list[int]  # `days` buckets, UTC, oldest -> newest, zero-filled
     last_run_at: datetime | None
+
+    #: Whole-run spend for every run referencing this agent — the same money is
+    #: reported for every agent in a multi-agent flow, so this column must not
+    #: be summed across rows. Kept because it is what "what did this agent cost
+    #: me" meant before per-member metering existed.
     spend_usd: Decimal
+
+    #: The part of `spend_usd` the ledger ties to *this* agent (T12's rule).
+    #: Summable across agents. Zero for a run recorded before per-member
+    #: metering landed, which is what `unattributed_runs` is for.
+    own_spend_usd: Decimal
+
+    #: Runs in the window that spent money none of which could be tied to any
+    #: agent. A low `own_spend_usd` beside a non-zero count here means "not
+    #: measured", not "cheap"; it decays to zero as pre-T4 runs age out.
+    unattributed_runs: int
 
 
 class AgentRollupTotals(BaseModel):
@@ -780,10 +795,70 @@ _CANDIDATE_REFS = (
     ")"
 )
 
+# The listing's counterpart to the detail page's `_OWN_NODE_IDS` /
+# `_OWN_MEMBER_NAMES` (T12), computed for every agent at once instead of for a
+# bound `:agent_id`: the listing is one query set for N agents, so the same
+# attribution has to be expressed as a join rather than a correlated ARRAY().
+#
+# `run_nodes` flattens each candidate run's executed graph once; `own_nodes`
+# and `own_members` then group it the two ways the ledger keys spend — by graph
+# node (`tamtree.agent_step`, a crew root) and by member *name* (`harness.py`
+# keys a member row by `member.name`, not by agent id). `agent_run_ctx` hands
+# `_ROW_IS_THIS_AGENTS` exactly the columns it reads off `cr`, so the listing
+# and the detail page cannot drift into two different answers.
+_ROLLUP_AGENT_RUN_CTX = (
+    " run_nodes AS ("
+    "   SELECT r.id AS run_id, (f.flow_type = 'crew') AS crew_flow,"
+    "     node ->> 'id' AS node_id,"
+    "     node -> 'params' ->> 'agent_id' AS node_agent_id,"
+    "     node -> 'params' -> 'members' AS members"
+    "   FROM runs r"
+    "   JOIN flows f ON f.id = r.flow_id"
+    "   JOIN flow_versions fv ON fv.flow_id = r.flow_id AND fv.version = r.flow_version"
+    "   CROSS JOIN LATERAL jsonb_array_elements(fv.definition -> 'nodes') AS node"
+    "   WHERE r.workspace_id = :ws"
+    "     AND r.created_at >= now() - make_interval(days => :days)"
+    "     AND jsonb_typeof(fv.definition -> 'nodes') = 'array'"
+    " ), own_nodes AS ("
+    "   SELECT run_id, node_agent_id AS agent_id, array_agg(node_id) AS own_node_ids"
+    "   FROM run_nodes WHERE node_agent_id IS NOT NULL AND node_id IS NOT NULL"
+    "   GROUP BY run_id, node_agent_id"
+    " ), own_members AS ("
+    "   SELECT rn.run_id, member ->> 'agent_id' AS agent_id,"
+    "     array_agg(member ->> 'name') AS own_member_names"
+    "   FROM run_nodes rn"
+    "   CROSS JOIN LATERAL jsonb_array_elements("
+    "     CASE WHEN jsonb_typeof(rn.members) = 'array'"
+    "          THEN rn.members ELSE '[]'::jsonb END) AS member"
+    "   WHERE member ->> 'agent_id' IS NOT NULL AND member ->> 'name' IS NOT NULL"
+    "   GROUP BY rn.run_id, member ->> 'agent_id'"
+    " ), run_flags AS ("
+    "   SELECT DISTINCT run_id, crew_flow FROM run_nodes"
+    " ), agent_run_ctx AS ("
+    "   SELECT cr.run_id, cr.agent_id, rf.crew_flow,"
+    "     COALESCE(own_n.own_node_ids, ARRAY[]::text[]) AS own_node_ids,"
+    "     COALESCE(own_m.own_member_names, ARRAY[]::text[]) AS own_member_names"
+    "   FROM candidate_refs cr"
+    "   JOIN run_flags rf ON rf.run_id = cr.run_id"
+    "   LEFT JOIN own_nodes own_n"
+    "     ON own_n.run_id = cr.run_id AND own_n.agent_id = cr.agent_id"
+    "   LEFT JOIN own_members own_m"
+    "     ON own_m.run_id = cr.run_id AND own_m.agent_id = cr.agent_id"
+    " )"
+)
+
 # One row per agent (LEFT JOIN from the full `agents` set), zero/`null`
 # by default — an agent with no attributed run still gets a row.
+#
+# `spend_usd` is the whole-run figure — every run referencing this agent, all
+# of it, so two agents in one flow both report the same money and the column
+# must not be summed. `own_spend_usd` is the part of it the ledger ties to
+# *this* agent, which is summable, and `unattributed_runs` is how many runs
+# spent money none of which could be tied to anyone — pre-T4 crews, mostly.
+# Same three numbers, same predicate, as the detail page's `_INSIGHTS_OWN_SPEND`.
 _ROLLUP_RUN_TOTALS = (
     f"WITH {_CANDIDATE_REFS},"
+    f"{_ROLLUP_AGENT_RUN_CTX},"
     " run_totals AS ("
     "   SELECT agent_id, count(*) AS runs, max(created_at) AS last_run_at"
     "   FROM candidate_refs GROUP BY agent_id"
@@ -792,12 +867,24 @@ _ROLLUP_RUN_TOTALS = (
     "   FROM candidate_refs cr JOIN usage_ledger u ON u.run_id = cr.run_id"
     "   WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
     "   GROUP BY cr.agent_id"
+    " ), own_spend AS ("
+    "   SELECT cr.agent_id,"
+    f"     COALESCE(SUM(u.cost_usd) FILTER (WHERE {_ROW_IS_THIS_AGENTS}), 0) AS own_spend_usd,"
+    f"     COUNT(DISTINCT u.run_id) FILTER (WHERE {_ROW_IS_THIS_AGENTS}) AS attributed_runs,"
+    "     COUNT(DISTINCT u.run_id) AS spending_runs"
+    "   FROM usage_ledger u JOIN agent_run_ctx cr ON cr.run_id = u.run_id"
+    f"{_CREW_KEY}"
+    "   WHERE u.workspace_id = :ws AND u.created_at >= now() - make_interval(days => :days)"
+    "   GROUP BY cr.agent_id"
     " )"
     " SELECT a.id AS agent_id, COALESCE(rt.runs, 0) AS runs, rt.last_run_at,"
-    " COALESCE(st.spend_usd, 0) AS spend_usd"
+    " COALESCE(st.spend_usd, 0) AS spend_usd,"
+    " COALESCE(os.own_spend_usd, 0) AS own_spend_usd,"
+    " COALESCE(os.spending_runs - os.attributed_runs, 0) AS unattributed_runs"
     " FROM agents a"
     " LEFT JOIN run_totals rt ON rt.agent_id = a.id::text"
     " LEFT JOIN spend_totals st ON st.agent_id = a.id::text"
+    " LEFT JOIN own_spend os ON os.agent_id = a.id::text"
     " WHERE a.workspace_id = :ws"
     " ORDER BY a.id"
 )
@@ -1144,6 +1231,8 @@ async def get_agents_rollup(
                 runs_by_day=runs_by_day.get(str(row.agent_id), [0] * days),
                 last_run_at=row.last_run_at,
                 spend_usd=row.spend_usd,
+                own_spend_usd=row.own_spend_usd,
+                unattributed_runs=int(row.unattributed_runs),
             )
             for row in run_totals
         ],

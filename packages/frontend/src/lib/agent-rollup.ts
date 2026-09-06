@@ -14,8 +14,20 @@ export interface AgentRollupEntry {
   /** `window_days` buckets, UTC, oldest -> newest, zero-filled. */
   runs_by_day: number[];
   last_run_at: string | null;
-  /** `Decimal` on the server, so a JSON string — never coerce and re-round. */
+  /**
+   * Whole-run spend for every run referencing this agent — the same money
+   * appears against every agent in a multi-agent flow, so this must never be
+   * summed across entries. `Decimal` on the server, so a JSON string — never
+   * coerce and re-round.
+   */
   spend_usd: string;
+  /** The part of `spend_usd` tied to this agent by ledger key (T12). Summable. */
+  own_spend_usd: string;
+  /**
+   * Runs that spent money none of which could be attributed. A low
+   * `own_spend_usd` beside a non-zero count here means "not measured".
+   */
+  unattributed_runs: number;
 }
 
 export interface AgentRollupTotals {

@@ -281,6 +281,7 @@ from .model_collection_members_in import ModelCollectionMembersIn
 from .model_collection_out import ModelCollectionOut
 from .model_collection_page import ModelCollectionPage
 from .model_collection_update import ModelCollectionUpdate
+from .model_pricing_create import ModelPricingCreate
 from .model_pricing_out import ModelPricingOut
 from .model_pricing_page import ModelPricingPage
 from .model_pricing_update import ModelPricingUpdate
@@ -484,6 +485,8 @@ from .trigger_attention_out import TriggerAttentionOut
 from .trigger_attention_page import TriggerAttentionPage
 from .trigger_health_out import TriggerHealthOut
 from .trigger_health_page import TriggerHealthPage
+from .unpriced_model import UnpricedModel
+from .unpriced_model_page import UnpricedModelPage
 from .update_import_out import UpdateImportOut
 from .update_preview_out import UpdatePreviewOut
 from .upstream_check_in import UpstreamCheckIn
@@ -799,6 +802,7 @@ __all__ = (
     "ModelCollectionOut",
     "ModelCollectionPage",
     "ModelCollectionUpdate",
+    "ModelPricingCreate",
     "ModelPricingOut",
     "ModelPricingPage",
     "ModelPricingUpdate",
@@ -1002,6 +1006,8 @@ __all__ = (
     "TriggerAttentionPage",
     "TriggerHealthOut",
     "TriggerHealthPage",
+    "UnpricedModel",
+    "UnpricedModelPage",
     "UpdateImportOut",
     "UpdatePreviewOut",
     "UpstreamCheckIn",

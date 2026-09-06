@@ -533,6 +533,11 @@
             ],
             "title": "Last Run At"
           },
+          "own_spend_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Own Spend Usd",
+            "type": "string"
+          },
           "referenced_by_flows": {
             "title": "Referenced By Flows",
             "type": "integer"
@@ -552,6 +557,10 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Spend Usd",
             "type": "string"
+          },
+          "unattributed_runs": {
+            "title": "Unattributed Runs",
+            "type": "integer"
           }
         },
         "required": [
@@ -560,7 +569,9 @@
           "runs",
           "runs_by_day",
           "last_run_at",
-          "spend_usd"
+          "spend_usd",
+          "own_spend_usd",
+          "unattributed_runs"
         ],
         "title": "AgentRollupEntry",
         "type": "object"
@@ -9256,6 +9267,59 @@
         "title": "ModelCollectionUpdate",
         "type": "object"
       },
+      "ModelPricingCreate": {
+        "description": "T14. `(provider, model)` is the book's key and cannot be edited after the\nfact \u2014 a row that names the wrong model is deleted and re-added, because\nrenaming one silently re-prices every future call for both names.",
+        "properties": {
+          "input_per_1k": {
+            "anyOf": [
+              {
+                "maximum": 999999.999999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Input Per 1K"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "output_per_1k": {
+            "anyOf": [
+              {
+                "maximum": 999999.999999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Output Per 1K"
+          },
+          "provider": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input_per_1k",
+          "output_per_1k",
+          "provider",
+          "model"
+        ],
+        "title": "ModelPricingCreate",
+        "type": "object"
+      },
       "ModelPricingOut": {
         "properties": {
           "id": {
@@ -9280,6 +9344,10 @@
             "title": "Provider",
             "type": "string"
           },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -9292,6 +9360,7 @@
           "model",
           "input_per_1k",
           "output_per_1k",
+          "source",
           "updated_at"
         ],
         "title": "ModelPricingOut",
@@ -14620,6 +14689,67 @@
           }
         },
         "title": "TriggerHealthPage",
+        "type": "object"
+      },
+      "UnpricedModel": {
+        "description": "T15: a `(provider, model)` pair that spent tokens nothing could price.\n\nNot a `model_pricing` row \u2014 the opposite, a hole in the book, read back off\n`usage_ledger`. It is what turns \"add a price row\" from advice into a list.",
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "calls",
+          "tokens_in",
+          "tokens_out",
+          "last_seen_at"
+        ],
+        "title": "UnpricedModel",
+        "type": "object"
+      },
+      "UnpricedModelPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnpricedModel"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "window_days"
+        ],
+        "title": "UnpricedModelPage",
         "type": "object"
       },
       "UpdateImportOut": {

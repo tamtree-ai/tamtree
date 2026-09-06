@@ -1668,15 +1668,25 @@
             "title": "Monthly Limit Usd",
             "type": "string"
           },
+          "unpriced_block_count": {
+            "title": "Unpriced Block Count",
+            "type": "integer"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "warn_threshold_pct": {
+            "title": "Warn Threshold Pct",
+            "type": "integer"
           }
         },
         "required": [
           "monthly_limit_usd",
           "enabled",
+          "warn_threshold_pct",
+          "unpriced_block_count",
           "created_at",
           "updated_at"
         ],
@@ -1701,6 +1711,28 @@
               }
             ],
             "title": "Monthly Limit Usd"
+          },
+          "unpriced_block_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced Block Count"
+          },
+          "warn_threshold_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warn Threshold Pct"
           }
         },
         "required": [

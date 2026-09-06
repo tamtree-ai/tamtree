@@ -1179,11 +1179,15 @@ export interface components {
             enabled: boolean;
             /** Monthly Limit Usd */
             monthly_limit_usd: string;
+            /** Unpriced Block Count */
+            unpriced_block_count: number;
             /**
              * Updated At
              * Format: date-time
              */
             updated_at: string;
+            /** Warn Threshold Pct */
+            warn_threshold_pct: number;
         };
         /** BudgetPut */
         BudgetPut: {
@@ -1194,6 +1198,10 @@ export interface components {
             enabled: boolean;
             /** Monthly Limit Usd */
             monthly_limit_usd: number | string;
+            /** Unpriced Block Count */
+            unpriced_block_count?: number | null;
+            /** Warn Threshold Pct */
+            warn_threshold_pct?: number | null;
         };
         /** ChangeProposalCreate */
         ChangeProposalCreate: {

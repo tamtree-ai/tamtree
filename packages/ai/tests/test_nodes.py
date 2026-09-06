@@ -506,7 +506,13 @@ async def test_agent_step_summarizes_an_upstream_item(monkeypatch: pytest.Monkey
         "usage": {"tokens_in": 7, "tokens_out": 2},
     }
     assert ctx.usage == [
-        {"tokens_in": 7, "tokens_out": 2, "provider": "fake", "model": "fakemodel"}
+        {
+            "tokens_in": 7,
+            "tokens_out": 2,
+            "provider": "fake",
+            "model": "fakemodel",
+            "cost_usd": None,
+        }
     ]
 
 

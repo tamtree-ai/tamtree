@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Literal
@@ -628,6 +628,7 @@ class ComposerRunner:
         events: EventSink | None = None,
         model_factory: Callable[[dict[str, Any]], BaseChatModel] | None = None,
         tool_runtime: ToolRuntime | None = None,
+        ledger: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> None:
         self._registry = registry
         self._models = models
@@ -638,6 +639,13 @@ class ComposerRunner:
         # composes exactly as before, and says so rather than claiming the code
         # was checked.
         self._tool_runtime = tool_runtime
+        # T3: a composer turn spends real money and, until now, recorded none
+        # of it. The runner cannot write the row itself — `packages/ai` may not
+        # import the server (§20.2 rule 1) and a turn deliberately holds no
+        # database handle (§20.3) — so boot hands it this callback the way it
+        # hands it `events`. None (any worker booted without one, and every
+        # test) composes exactly as before and simply ledgers nothing.
+        self._ledger = ledger
         self._model_factory = model_factory or (
             lambda profile: get_chat_model(ModelProfile.model_validate(profile))
         )
@@ -688,6 +696,8 @@ class ComposerRunner:
                 await emitter.on_run_failed(
                     error_code="composer_failed", message="The composer could not finish this turn."
                 )
+                # A turn that broke down still burned tokens getting there.
+                await self._ledger_turn(workspace_id, turn_id, emitter, profile)
                 return _result(status, emitter, notes)
 
         # Safety warnings lead: "this step deletes files" outranks "pick a
@@ -699,7 +709,37 @@ class ComposerRunner:
             open_items=open_items,
         )
         await emitter.on_run_complete(duration_ms=int((_now() - started).total_seconds() * 1000))
+        await self._ledger_turn(workspace_id, turn_id, emitter, profile)
         return _result(status, emitter, open_items)
+
+    async def _ledger_turn(
+        self,
+        workspace_id: str,
+        turn_id: str,
+        emitter: ComposerEventEmitter,
+        profile: dict[str, Any],
+    ) -> None:
+        """Hand the turn's spend to boot's ledger seam (T3), keyed by turn so
+        an at-least-once activity retry cannot double-count it.
+
+        Best-effort, like every other ledger write: the turn's edits are
+        already applied and streamed by the time this runs, so failing here
+        would cost the user their work over a cost row."""
+        if self._ledger is None or not (emitter.tokens_in or emitter.tokens_out):
+            return
+        try:
+            await self._ledger(
+                {
+                    "workspace_id": workspace_id,
+                    "turn_id": turn_id,
+                    "provider": str(profile["provider"]),
+                    "model": str(profile["model"]),
+                    "tokens_in": emitter.tokens_in,
+                    "tokens_out": emitter.tokens_out,
+                }
+            )
+        except Exception:
+            _log.warning("composer turn %s: ledger write failed", turn_id, exc_info=True)
 
     async def _loop(
         self,

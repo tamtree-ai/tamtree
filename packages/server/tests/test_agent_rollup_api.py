@@ -97,6 +97,25 @@ def _member_definition(agent_id: str) -> str:
     )
 
 
+def _crew_definition(root_agent_id: str, member_agent_id: str, member_name: str) -> str:
+    """A lead and one other member — the shape where whole-run spend and this
+    agent's own spend genuinely differ."""
+    return json.dumps(
+        {
+            "nodes": [
+                {
+                    "id": "root",
+                    "type": "ai_root",
+                    "params": {
+                        "agent_id": root_agent_id,
+                        "members": [{"name": member_name, "agent_id": member_agent_id}],
+                    },
+                }
+            ]
+        }
+    )
+
+
 def _empty_definition() -> str:
     return json.dumps({"nodes": []})
 
@@ -186,20 +205,25 @@ async def _seed_usage(
     run_id: str,
     *,
     cost_usd: str,
+    node_id: str = "crew-usage:0",
     tokens_in: int = 10,
     tokens_out: int = 5,
 ) -> None:
+    """`node_id` is the ledger key, and it is what attribution turns on: a bare
+    `crew-usage:{seq}` row is the lead's turns, `crew-usage:{seq}:{member}` is
+    that member's (T4), and anything else is a graph node id."""
     async with admin_engine.begin() as conn:
         await conn.execute(
             text(
                 "INSERT INTO usage_ledger"
                 " (workspace_id, run_id, node_id, provider, model, tokens_in, tokens_out, cost_usd)"
                 " VALUES"
-                " (:ws, :run, 'crew-usage:0', 'anthropic', 'claude-test', :tin, :tout, :cost)"
+                " (:ws, :run, :node, 'anthropic', 'claude-test', :tin, :tout, :cost)"
             ),
             {
                 "ws": workspace_id,
                 "run": run_id,
+                "node": node_id,
                 "tin": tokens_in,
                 "tout": tokens_out,
                 "cost": cost_usd,
@@ -258,7 +282,8 @@ async def test_rollup_root_agent_reference(
     assert entry["referenced_by_flows"] == 1
     assert entry["runs"] == 1
     assert entry["last_run_at"] is not None
-    assert entry["spend_usd"] == "0.500000"
+    # T8: numeric(18,10) on the money columns — same number, ten decimals.
+    assert entry["spend_usd"] == "0.5000000000"
     assert len(entry["runs_by_day"]) == 7
     assert sum(entry["runs_by_day"]) == 1
     assert entry["runs_by_day"][-1] == 1  # seeded "now" -> today's bucket
@@ -450,9 +475,104 @@ async def test_rollup_rls_isolates_across_workspaces(
         assert alice_resp.status_code == 200, alice_resp.text
         alice_entry = {e["agent_id"]: e for e in alice_resp.json()["agents"]}[alice_agent]
         assert alice_entry["runs"] == 1
-        assert alice_entry["spend_usd"] == "9.000000"
+        assert alice_entry["spend_usd"] == "9.0000000000"
     finally:
         await alice.aclose()
         await bob.aclose()
 
     assert alice_ws != bob_ws
+
+
+async def test_rollup_own_spend_splits_lead_from_member(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """The reason the listing needed its own attribution: two agents in one
+    flow both carry the run's whole spend, so `spend_usd` cannot be summed.
+    `own_spend_usd` can — the lead's bare `crew-usage:0` row is the lead's, the
+    `crew-usage:0:helper` row is the member's, and they add up to the run."""
+    client, workspace_id = api
+    lead_id = await _create_agent(client, "Lead")
+    member_id = await _create_agent(client, "Helper")
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Escalation crew")
+    version_id = await _seed_flow_version(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        1,
+        _crew_definition(lead_id, member_id, "helper"),
+    )
+    await _activate_flow_version(admin_engine, flow_id, version_id)
+    run_id = await _seed_run(admin_engine, workspace_id, flow_id, flow_version=1)
+    await _seed_usage(admin_engine, workspace_id, run_id, cost_usd="0.600000")
+    await _seed_usage(
+        admin_engine, workspace_id, run_id, cost_usd="0.400000", node_id="crew-usage:0:helper"
+    )
+
+    resp = await client.get("/api/agents/rollup")
+    assert resp.status_code == 200, resp.text
+    entries = {e["agent_id"]: e for e in resp.json()["agents"]}
+
+    # Both see the whole run; only one of them spent each half.
+    assert entries[lead_id]["spend_usd"] == "1.0000000000"
+    assert entries[member_id]["spend_usd"] == "1.0000000000"
+    assert entries[lead_id]["own_spend_usd"] == "0.6000000000"
+    assert entries[member_id]["own_spend_usd"] == "0.4000000000"
+    assert entries[lead_id]["unattributed_runs"] == 0
+    assert entries[member_id]["unattributed_runs"] == 0
+
+
+async def test_rollup_pre_member_metering_run_is_counted_not_zeroed(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """A run recorded before per-member metering has only a bare
+    `crew-usage:0` row, which belongs to the lead. A member of that crew must
+    not read as a confident zero — it reads as one unattributed run."""
+    client, workspace_id = api
+    member_id = await _create_agent(client, "Refund helper")
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Legacy crew")
+    version_id = await _seed_flow_version(
+        admin_engine, workspace_id, flow_id, 1, _member_definition(member_id)
+    )
+    await _activate_flow_version(admin_engine, flow_id, version_id)
+    run_id = await _seed_run(admin_engine, workspace_id, flow_id, flow_version=1)
+    await _seed_usage(admin_engine, workspace_id, run_id, cost_usd="0.900000")
+
+    resp = await client.get("/api/agents/rollup")
+    assert resp.status_code == 200, resp.text
+    entry = {e["agent_id"]: e for e in resp.json()["agents"]}[member_id]
+    assert entry["spend_usd"] == "0.9000000000"
+    assert entry["own_spend_usd"] == "0"
+    assert entry["unattributed_runs"] == 1
+
+
+async def test_rollup_own_spend_matches_agent_insights(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """The listing and the detail page compute the same figure two different
+    ways (a join versus a correlated ARRAY per agent). They must agree, or the
+    spend column and the agent's own page tell the user different stories."""
+    client, workspace_id = api
+    lead_id = await _create_agent(client, "Lead")
+    member_id = await _create_agent(client, "Helper")
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Escalation crew")
+    version_id = await _seed_flow_version(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        1,
+        _crew_definition(lead_id, member_id, "helper"),
+    )
+    await _activate_flow_version(admin_engine, flow_id, version_id)
+    run_id = await _seed_run(admin_engine, workspace_id, flow_id, flow_version=1)
+    await _seed_usage(admin_engine, workspace_id, run_id, cost_usd="0.600000")
+    await _seed_usage(
+        admin_engine, workspace_id, run_id, cost_usd="0.400000", node_id="crew-usage:0:helper"
+    )
+
+    rollup = await client.get("/api/agents/rollup")
+    entries = {e["agent_id"]: e for e in rollup.json()["agents"]}
+    for agent_id in (lead_id, member_id):
+        insights = await client.get(f"/api/agents/{agent_id}/insights")
+        assert insights.status_code == 200, insights.text
+        assert entries[agent_id]["own_spend_usd"] == insights.json()["own_cost_usd"]
+        assert entries[agent_id]["unattributed_runs"] == insights.json()["unattributed_runs"]

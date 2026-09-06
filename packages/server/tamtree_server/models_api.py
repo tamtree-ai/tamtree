@@ -21,7 +21,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -29,6 +29,7 @@ from tamtree_ai.models import FAKE_PROVIDER, TestConnectionResult
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.cost_bands import UNPRICED_PREDICATE
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
@@ -142,6 +143,12 @@ class ModelPricingOut(BaseModel):
     model: str
     input_per_1k: Decimal
     output_per_1k: Decimal
+
+    #: T16: `operator` (a rate somebody typed or negotiated) or `catalog` (a
+    #: public rate written by `tamtree pricing refresh`, which will overwrite
+    #: it again next time and which prices at the estimated rung, not the exact
+    #: one). The scheduled refresh never touches an `operator` row.
+    source: str
     updated_at: datetime
 
 
@@ -152,6 +159,35 @@ class ModelPricingPage(BaseModel):
 class ModelPricingUpdate(BaseModel):
     input_per_1k: Decimal = Field(ge=0, le=Decimal("999999.999999"))
     output_per_1k: Decimal = Field(ge=0, le=Decimal("999999.999999"))
+
+
+class ModelPricingCreate(ModelPricingUpdate):
+    """T14. `(provider, model)` is the book's key and cannot be edited after the
+    fact — a row that names the wrong model is deleted and re-added, because
+    renaming one silently re-prices every future call for both names."""
+
+    provider: str = Field(min_length=1, max_length=100)
+    model: str = Field(min_length=1, max_length=200)
+
+
+class UnpricedModel(BaseModel):
+    """T15: a `(provider, model)` pair that spent tokens nothing could price.
+
+    Not a `model_pricing` row — the opposite, a hole in the book, read back off
+    `usage_ledger`. It is what turns "add a price row" from advice into a list.
+    """
+
+    provider: str
+    model: str
+    calls: int
+    tokens_in: int
+    tokens_out: int
+    last_seen_at: datetime
+
+
+class UnpricedModelPage(BaseModel):
+    items: list[UnpricedModel]
+    window_days: int
 
 
 _PROFILE_SELECT = (
@@ -507,14 +543,137 @@ async def list_pricing(ctx: WorkspaceDep, deps: DepsDep) -> ModelPricingPage:
         rows = (
             await conn.execute(
                 text(
-                    "SELECT id, provider, model, input_per_1k, output_per_1k, updated_at"
-                    " FROM model_pricing ORDER BY provider, model"
+                    "SELECT id, provider, model, input_per_1k, output_per_1k, source,"
+                    " updated_at FROM model_pricing ORDER BY provider, model"
                 )
             )
         ).all()
     return ModelPricingPage(
         items=[ModelPricingOut(**{**dict(row._mapping), "id": str(row.id)}) for row in rows]
     )
+
+
+# T15: what the price book is *missing*, read off the ledger rather than
+# guessed at. `cost_bands.UNPRICED_PREDICATE` is the same definition the spend
+# rollups count with, so the number on the dashboard ("6 calls could not be
+# priced") and the rows on this screen can never disagree — which was the point
+# of putting that predicate in one place.
+#
+# Grouped by `(provider, model)`, because that pair is exactly the key of the
+# `model_pricing` row the operator has to add. An empty provider or model is
+# excluded: nothing recorded what was called, so there is no row to add and
+# listing it would be an action item nobody can complete.
+_UNPRICED_MODELS = (
+    "SELECT provider, model, COUNT(*) AS calls,"
+    " COALESCE(SUM(tokens_in), 0) AS tokens_in,"
+    " COALESCE(SUM(tokens_out), 0) AS tokens_out,"
+    " MAX(created_at) AS last_seen_at"
+    " FROM usage_ledger"
+    " WHERE workspace_id = :ws"
+    "   AND created_at >= now() - make_interval(days => :days)"
+    "   AND provider <> '' AND model <> ''"
+    f"   AND ({UNPRICED_PREDICATE.format(p='')})"
+    " GROUP BY provider, model"
+    " ORDER BY calls DESC, provider, model"
+    " LIMIT 100"
+)
+
+
+@models_router.get("/pricing/unpriced")
+async def list_unpriced_models(
+    ctx: WorkspaceDep, deps: DepsDep, days: int = Query(30, ge=1, le=365)
+) -> UnpricedModelPage:
+    """The models this workspace ran and could not price.
+
+    Declared before `/pricing/{pricing_id}` for the same reason the pricing
+    routes precede `/{profile_id}`: "unpriced" would otherwise parse as an id
+    and 422 on the uuid check.
+
+    Workspace-scoped, unlike the price book itself — the *book* is global, but
+    "which models do **I** need to price" is a question about this workspace's
+    own traffic.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        rows = (
+            await conn.execute(text(_UNPRICED_MODELS), {"ws": ctx.workspace_id, "days": days})
+        ).all()
+    return UnpricedModelPage(
+        window_days=days,
+        items=[
+            UnpricedModel(
+                provider=row.provider,
+                model=row.model,
+                calls=int(row.calls),
+                tokens_in=int(row.tokens_in),
+                tokens_out=int(row.tokens_out),
+                last_seen_at=row.last_seen_at,
+            )
+            for row in rows
+        ],
+    )
+
+
+@models_router.post("/pricing", status_code=201)
+async def create_pricing(
+    body: ModelPricingCreate, ctx: WorkspaceDep, deps: DepsDep
+) -> ModelPricingOut:
+    """T14: add a rate for a model the book has never heard of.
+
+    Until this existed the `listed` rung was only reachable for models
+    migration 0005 happened to seed, so a workspace running anything else could
+    watch its unpriced count climb and do nothing about it.
+
+    `ON CONFLICT DO NOTHING` and a 409 rather than an upsert: the book is
+    global and shared, so silently overwriting a rate someone else negotiated
+    is the one outcome worth an error. The existing row is edited through PUT.
+    """
+    provider, model = body.provider.strip(), body.model.strip()
+    if not provider or not model:
+        raise ApiError(422, "validation_error", "provider and model cannot be blank")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "INSERT INTO model_pricing (provider, model, input_per_1k, output_per_1k)"
+                    " VALUES (:provider, :model, :input, :output)"
+                    " ON CONFLICT (provider, model) DO NOTHING"
+                    " RETURNING id, provider, model, input_per_1k, output_per_1k, source,"
+                    " updated_at"
+                ),
+                {
+                    "provider": provider,
+                    "model": model,
+                    "input": body.input_per_1k,
+                    "output": body.output_per_1k,
+                },
+            )
+        ).first()
+    if row is None:
+        raise ApiError(409, "conflict", f"{provider}/{model} is already priced")
+    return ModelPricingOut(**{**dict(row._mapping), "id": str(row.id)})
+
+
+@models_router.delete("/pricing/{pricing_id}", status_code=204)
+async def delete_pricing(pricing_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
+    """T14: remove a rate.
+
+    Deleting a row does not un-price the calls it already priced — a
+    `usage_ledger` row keeps the `cost_usd` and `cost_source` it was written
+    with, deliberately (§10.2: a ledger is a record of what was charged, not a
+    view over the current book). It changes what *future* calls resolve to,
+    which drops them a rung to `catalog` or to `unpriced`.
+    """
+    _check_uuid(pricing_id, "pricing id")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = (
+            await conn.execute(
+                text("DELETE FROM model_pricing WHERE id = :id RETURNING id"),
+                {"id": pricing_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"pricing row {pricing_id} not found")
+    return Response(status_code=204)
 
 
 @models_router.put("/pricing/{pricing_id}")
@@ -528,9 +687,13 @@ async def update_pricing(
         row = (
             await conn.execute(
                 text(
+                    # T16: an operator editing a catalog row is claiming it —
+                    # otherwise the next scheduled refresh would silently undo
+                    # the edit and the screen would look like it had failed.
                     "UPDATE model_pricing SET input_per_1k = :input, output_per_1k = :output,"
-                    " updated_at = now() WHERE id = :id"
-                    " RETURNING id, provider, model, input_per_1k, output_per_1k, updated_at"
+                    " source = 'operator', updated_at = now() WHERE id = :id"
+                    " RETURNING id, provider, model, input_per_1k, output_per_1k, source,"
+                    " updated_at"
                 ),
                 {"input": body.input_per_1k, "output": body.output_per_1k, "id": pricing_id},
             )

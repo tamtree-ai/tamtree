@@ -37,12 +37,20 @@ import {
 import { Link } from 'react-router';
 
 import { cn } from '../../lib/utils';
-import { formatTimestamp, formatTokens, formatUsd } from '../../lib/format';
+import {
+  costSourceNote,
+  formatTimestamp,
+  formatTokens,
+  formatUsd,
+  weakestCostSource,
+  type CostSource,
+} from '../../lib/format';
 import { runDurationLabel } from './runtree/run-detail';
 import { startedByLabel } from './RunStatusBadge';
 import { TrustStatusBadge, trustStatusLabel } from '../../trust/TrustStatusBadge';
 import type { StepOut, StudioRun } from '../../lib/flows';
 import type { RunTraceLink } from '../../lib/observability';
+import type { RunUsage } from './run-usage';
 
 /**
  * What each guardrail verdict *did*, in a sentence.
@@ -66,7 +74,7 @@ export interface RunDetailsFoldProps {
   run: StudioRun;
   steps: readonly StepOut[];
   /** The run's rollup, already computed by the page (`runUsage`). */
-  usage: { tokens: number; cost: number };
+  usage: RunUsage;
   traceLinks: readonly RunTraceLink[];
   className?: string;
 }
@@ -134,11 +142,30 @@ export function RunDetailsFold({
             </Note>
           ) : (
             <>
-              <Row k="Total" v={formatUsd(usage.cost)} />
+              <Row k="Total" v={formatUsd(usage.cost, usage.source)} />
               <Row k="Tokens" v={formatTokens(usage.tokens)} />
-              {modelSpend(steps).map(([model, cost]) => (
-                <Row key={model} k={model} mono v={formatUsd(cost)} />
+              {modelSpend(steps).map((entry) => (
+                <Row
+                  key={entry.model}
+                  k={entry.model}
+                  mono
+                  v={
+                    <span title={costSourceNote(entry.source)}>
+                      {formatUsd(entry.cost, entry.source)}
+                    </span>
+                  }
+                />
               ))}
+              {/* T10: money that is in no total on this page, or anywhere. A
+                  step whose model has no price spent tokens the ladder could
+                  not put a number on, and a total that quietly omits it is the
+                  bug this whole subproject is about. */}
+              {usage.unpricedSteps > 0 && (
+                <Row
+                  k="Not priced"
+                  v={`${usage.unpricedSteps} ${usage.unpricedSteps === 1 ? 'step' : 'steps'}`}
+                />
+              )}
             </>
           )}
         </Widget>
@@ -279,15 +306,35 @@ function Timing({ run }: { run: StudioRun }) {
   );
 }
 
+interface ModelSpend {
+  model: string;
+  cost: number;
+  source: CostSource;
+}
+
 /** What each model cost across the run, biggest first — the breakdown a total
- *  cannot give. Steps that called no model contribute nothing. */
-function modelSpend(steps: readonly StepOut[]): [string, number][] {
-  const byModel = new Map<string, number>();
+ *  cannot give. Steps that called no model contribute nothing.
+ *
+ *  A model whose calls could not be priced still gets a line (T9): it is the
+ *  one place the reader can see *which* model is missing a price, and it is
+ *  what makes the "add a price" affordance actionable rather than a scold. */
+function modelSpend(steps: readonly StepOut[]): ModelSpend[] {
+  const byModel = new Map<string, { cost: number; sources: CostSource[] }>();
   for (const step of steps) {
-    if (!step.model || step.cost_usd === 0) continue;
-    byModel.set(step.model, (byModel.get(step.model) ?? 0) + step.cost_usd);
+    if (!step.model) continue;
+    if (step.cost_usd === 0 && step.cost_source !== 'unpriced') continue;
+    const entry = byModel.get(step.model) ?? { cost: 0, sources: [] };
+    entry.cost += step.cost_usd ?? 0;
+    entry.sources.push(step.cost_source);
+    byModel.set(step.model, entry);
   }
-  return [...byModel.entries()].sort((a, b) => b[1] - a[1]);
+  return [...byModel.entries()]
+    .map(([model, { cost, sources }]) => ({
+      model,
+      cost,
+      source: weakestCostSource(sources),
+    }))
+    .sort((a, b) => b.cost - a.cost);
 }
 
 function Widget({

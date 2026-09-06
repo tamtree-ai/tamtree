@@ -87,12 +87,30 @@ export function AgentInsightsRail({
               label="Avg run time"
               value={insights.avg_run_ms == null ? '—' : formatDuration(insights.avg_run_ms)}
             />
+            {/* T12: whole-run spend for runs that referenced this agent, so
+                two agents in one crew both report it — the title says so, and
+                "Own spend" below is the figure that may be summed. */}
             <RailStat
-              label="Avg / run"
+              label={
+                <span title="Average total spend of the runs that used this agent — including any other agent in the same crew. Not this agent's own cost; do not add it up across agents.">
+                  Avg / run (whole run)
+                </span>
+              }
               value={
                 insights.avg_cost_per_run_usd == null ? '—' : money(insights.avg_cost_per_run_usd)
               }
             />
+            {/* T10: spend that is in none of the figures above, because no
+                price for the model exists. Shown only when there is some —
+                a zero here would be noise on every well-priced workspace. */}
+            {insights.unpriced_calls > 0 && (
+              <RailStat
+                label="Not priced"
+                value={`${nf.format(insights.unpriced_calls)} ${
+                  insights.unpriced_calls === 1 ? 'call' : 'calls'
+                }`}
+              />
+            )}
           </>
         )}
       </RailWidget>
@@ -146,6 +164,34 @@ export function AgentInsightsRail({
             />
             <RailStat label="Total input" value={formatTokens(insights.total_tokens_in)} />
             <RailStat label="Spend today" value={money(insights.spend_today_usd)} />
+            {/* T12: the money keyed to this agent — its own crew-member turns,
+                its lead turns where it is the crew root, its agent-step calls.
+                This is the one spend figure on the page that may be summed
+                across agents. */}
+            <RailStat
+              label={
+                <span title="Spend this agent is responsible for — its own turns, not the whole run's. Safe to add up across agents.">
+                  Own spend
+                </span>
+              }
+              value={money(insights.own_cost_usd)}
+            />
+            {/* And the caveat that keeps a low figure from reading as a
+                measured zero: runs whose spend predates per-member metering
+                cannot be split, and nothing in the data tells "never ran" from
+                "not recorded". Decays on its own as they age out. */}
+            {insights.unattributed_runs > 0 && (
+              <RailStat
+                label={
+                  <span title="These runs spent money that could not be tied to any single agent, so it is missing from “Own spend”. Runs recorded before per-member metering, mostly.">
+                    Not attributable
+                  </span>
+                }
+                value={`${nf.format(insights.unattributed_runs)} ${
+                  insights.unattributed_runs === 1 ? 'run' : 'runs'
+                }`}
+              />
+            )}
           </>
         )}
       </RailWidget>

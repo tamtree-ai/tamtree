@@ -18,6 +18,7 @@ class ModelPricingOut:
         model (str):
         output_per_1k (str):
         provider (str):
+        source (str):
         updated_at (datetime.datetime):
     """
 
@@ -26,6 +27,7 @@ class ModelPricingOut:
     model: str
     output_per_1k: str
     provider: str
+    source: str
     updated_at: datetime.datetime
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -40,6 +42,8 @@ class ModelPricingOut:
 
         provider = self.provider
 
+        source = self.source
+
         updated_at = self.updated_at.isoformat()
 
         field_dict: dict[str, Any] = {}
@@ -51,6 +55,7 @@ class ModelPricingOut:
                 "model": model,
                 "output_per_1k": output_per_1k,
                 "provider": provider,
+                "source": source,
                 "updated_at": updated_at,
             }
         )
@@ -70,6 +75,8 @@ class ModelPricingOut:
 
         provider = d.pop("provider")
 
+        source = d.pop("source")
+
         updated_at = isoparse(d.pop("updated_at"))
 
         model_pricing_out = cls(
@@ -78,6 +85,7 @@ class ModelPricingOut:
             model=model,
             output_per_1k=output_per_1k,
             provider=provider,
+            source=source,
             updated_at=updated_at,
         )
 

@@ -539,7 +539,13 @@ export function AgentsPage() {
         case 'used':
           return (rollup7ById.get(b.id)?.runs ?? 0) - (rollup7ById.get(a.id)?.runs ?? 0);
         case 'spend':
-          return Number(rollup7ById.get(b.id)?.spend_usd ?? 0) - Number(rollup7ById.get(a.id)?.spend_usd ?? 0);
+          // `own_spend_usd`, not `spend_usd`: the whole-run figure gives every
+          // agent in a multi-agent flow the same number, so sorting on it
+          // ranks flows rather than agents.
+          return (
+            Number(rollup7ById.get(b.id)?.own_spend_usd ?? 0) -
+            Number(rollup7ById.get(a.id)?.own_spend_usd ?? 0)
+          );
       }
     },
     [sort, rollup7ById],

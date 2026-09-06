@@ -6006,7 +6006,7 @@ function FlowCanvasInner({
               <RunDetailsFold
                 run={pinnedRun.data}
                 steps={runTree.steps}
-                usage={pinnedUsage ?? { tokens: 0, cost: 0 }}
+                usage={pinnedUsage ?? { tokens: 0, cost: 0, source: null, unpricedSteps: 0 }}
                 traceLinks={Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : []}
               />
             ) : undefined

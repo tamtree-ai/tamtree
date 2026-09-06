@@ -12,7 +12,17 @@ export interface InsightsTotals {
   failed: number;
   cancelled: number;
   active_flows: number;
+  /** `cost_exact + cost_estimated`. */
   cost_usd: number;
+  /**
+   * T10: the band behind `cost_usd`. `cost_exact` is what the provider (or this
+   * workspace's own price list) says; `cost_estimated` is a public rate card;
+   * `unpriced_calls` is spend that no rung could price and that is therefore in
+   * neither figure. A total presented alone hides that last one.
+   */
+  cost_exact: number;
+  cost_estimated: number;
+  unpriced_calls: number;
   tokens_in: number;
   tokens_out: number;
 }

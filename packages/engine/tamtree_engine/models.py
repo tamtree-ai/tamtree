@@ -816,21 +816,37 @@ class StepRecord(BaseModel):
 
     P4.9: token/cost fields feed the `usage_ledger` — the store writes the
     ledger row in the same transaction as the step upsert, exactly once per
-    (run_id, node_id). `cost_usd` is Decimal (activity-side only, never
-    through workflow history) so numeric(12,6) round-trips without drift."""
+    (run_id, node_id, attempt). `cost_usd` is Decimal (activity-side only, never
+    through workflow history) so numeric(18,10) round-trips without drift."""
 
     run_id: str
     workspace_id: str
     node_id: str
     node_type: str
     step_index: int
+    # Decision 5: which try this is, from Temporal's own `activity.info()`.
+    # A node retry *is* an activity retry, so the counter is already the thing
+    # being counted. It is what lets the ledger's dedupe guard tell a
+    # redelivered attempt (collapse onto the row it already wrote) from a
+    # genuine second run of the node (new spend, new row) — those were
+    # indistinguishable while the key was `(run_id, node_id)` alone, and every
+    # attempt after the first was dropped. `1` for every caller outside an
+    # activity, which is every non-step ledger writer and every test fake.
+    attempt: int = 1
     status: Literal["running", "succeeded", "failed", "skipped"]
     output_ref: str | None = None
     duration_ms: int | None = None
     error: dict[str, str] | None = None
     tokens_in: int = 0
     tokens_out: int = 0
-    cost_usd: Decimal = Decimal(0)
+    # T8: `None`, not `Decimal(0)`. A step whose model has no price anywhere on
+    # the ladder is *unpriced*, and a zero cannot be told from a free call once
+    # it is inside a SUM — which is the bug this whole subproject is about.
+    cost_usd: Decimal | None = None
+    # Which rung of `tamtree_sdk.pricing.resolve_cost` produced `cost_usd`:
+    # billed | listed | free | catalog | unpriced. `None` means no model spend
+    # was recorded on this write (the opening `running` upsert, a non-AI step).
+    cost_source: str | None = None
     provider: str = ""
     model: str = ""
     # S2: how many items the step received and emitted, and the per-port

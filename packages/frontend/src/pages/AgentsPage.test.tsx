@@ -65,6 +65,8 @@ function rollupEntry(overrides: Partial<AgentRollupEntry>): AgentRollupEntry {
     runs_by_day: [0, 0, 0, 0, 0, 0, 0],
     last_run_at: null,
     spend_usd: '0',
+    own_spend_usd: '0',
+    unattributed_runs: 0,
     ...overrides,
   };
 }

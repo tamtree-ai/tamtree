@@ -39,6 +39,7 @@ from tamtree_sdk.extensions import DetectorVerdict, GuardrailContext
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.concurrency import concurrency_exceeded
+from tamtree_server.usage_ledger import NS_EVAL, node_id, record_usage
 
 __all__ = ["PgEvalGateway"]
 
@@ -310,11 +311,19 @@ class PgEvalGateway:
     # -- evaluation ---------------------------------------------------------
 
     async def _judge_chat(
-        self, workspace_id: str, judge_profile_name: str | None
+        self, workspace_id: str, judge_profile_name: str | None, *, scope: str = "online"
     ) -> Callable[[str, str], Awaitable[str]] | None:
         """The `context["chat"]` callable for `LlmJudge`: the suite's
         profile override, else the workspace's `eval_judge_model_profile`
-        setting; None (judge assertions fail closed) when neither resolves."""
+        setting; None (judge assertions fail closed) when neither resolves.
+
+        `scope` names the thing being judged, and keys the judge's own spend
+        in the ledger (T3). Deliberately **not** the evaluated run: scoring a
+        run costs money, but it is the workspace's spend on evaluation, not
+        the run's own cost, and charging it to the run would make a run look
+        more expensive for having been judged. So these rows carry a NULL
+        `run_id`, like knowledge ingest — counted by the workspace total and
+        the budget, attributed to no step."""
         profile_name = judge_profile_name
         if not profile_name:
             async with self._engine.begin() as conn:
@@ -335,10 +344,17 @@ class PgEvalGateway:
         if raw is None:
             return None
 
+        # One row per judge call; see `PgGuardrailGateway.judge` for why the
+        # counter is what keeps the `(run_id, node_id)` dedupe from collapsing
+        # N calls into one.
+        calls = 0
+
         async def _complete(system: str, user: str) -> str:
             # Lazy: litellm loads only when a judge assertion actually runs.
             from tamtree_ai.models import ModelProfile, build_router
 
+            nonlocal calls
+            calls += 1
             profile = ModelProfile.model_validate(raw)
             router = build_router([profile])
             response = await router.acompletion(
@@ -347,6 +363,16 @@ class PgEvalGateway:
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ],
+            )
+            usage = getattr(response, "usage", None)
+            await record_usage(
+                self._engine,
+                workspace_id=workspace_id,
+                node_id=node_id(NS_EVAL, scope, str(calls)),
+                provider=profile.provider,
+                model=profile.model,
+                tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
+                tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
             )
             return str(response.choices[0].message.content or "")
 
@@ -484,7 +510,7 @@ class PgEvalGateway:
                 detail=f"stored assertions failed to parse: {exc}",
             )
         run_result = await self._run_result(workspace_id, run_id, answer)
-        chat = await self._judge_chat(workspace_id, judge_profile_name)
+        chat = await self._judge_chat(workspace_id, judge_profile_name, scope=f"case:{case_id}")
         ctx = EvalContext(
             judges=self._registry.judges(),
             judge_context={"chat": chat} if chat is not None else {},
@@ -695,7 +721,7 @@ class PgEvalGateway:
                 error = "run has no readable output"
             else:
                 judge = self._registry.judges().get("llm")
-                chat = await self._judge_chat(workspace_id, None)
+                chat = await self._judge_chat(workspace_id, None, scope=f"online:{run_id}")
                 if judge is None or chat is None:
                     error = "no eval judge model configured (eval_judge_model_profile setting)"
                 else:

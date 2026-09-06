@@ -91,13 +91,39 @@ keep the rates that shipped with your install.
 ## Budgets
 
 A workspace budget caps month-to-date spend and pauses new runs when the cap is
-hit. Two things worth stating plainly:
+hit. Three things worth stating plainly:
 
 - It is checked at the **step boundary**, so a single expensive step can
   overshoot. Read the cap as "± one step", not as a hard ceiling.
-- Spend that could not be priced sums to nothing, so it cannot be capped. This
-  is the reason the unpriced count matters operationally and not just
-  cosmetically: a model with no price is, to a budget, free to run.
+- **Spend that could not be priced sums to nothing**, so the cap cannot see it:
+  a model with no price is, to a budget, free to run. This is why the unpriced
+  count matters operationally and not just cosmetically — and it is what the
+  unpriced allowance below exists to bound.
+- A budget **warns before it stops**. `Warn at (% of budget)` on the Budgets
+  page, 80% by default, is where the meter turns amber and the page tells you
+  the cut-off is coming. Nothing is blocked at the warn tier.
+
+### The unpriced allowance
+
+`Unpriced calls allowed` on the Budgets page is the answer to the second bullet.
+Once the month's unpriced calls reach it, new runs are refused with
+`unpriced_spend_blocked` and the message says how many and what to do. It counts
+exactly the calls `/settings/pricing` lists as unpriced, so the refusal and the
+screen that fixes it can never disagree.
+
+**It ships at 0, which means off.** The gate is retroactive: a workspace quietly
+running an unpriced model would otherwise find its runs blocked the morning
+after an upgrade, for something that was fine the day before. Raising it is a
+deliberate act, and there are two ways to clear a block:
+
+- add the missing price rows (the `/settings/pricing` screen lists precisely
+  which models are unpriced, and a `0` rate is a legitimate row — it means
+  "genuinely free", and reports as exact rather than as unknown); or
+- raise the allowance, which is the honest way to say "I know these calls are
+  unmeasured and I accept it".
+
+Raising the *spend* cap does not clear it. That is the point: the cap is not
+what ran out.
 
 ## Why a total can look larger than the runs under it
 

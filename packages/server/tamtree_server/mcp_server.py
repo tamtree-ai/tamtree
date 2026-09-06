@@ -22,6 +22,7 @@ from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit
+from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import CONCURRENCY_LIMIT_MESSAGE, concurrency_exceeded
 
 if TYPE_CHECKING:
@@ -235,16 +236,12 @@ async def _execute_flow(
         # P4.9 budget kill-switch, then the P9.7 concurrent-run quota — both
         # in the INSERT's own transaction, same order as the other admission
         # surfaces. MCP tool calls surface refusals as protocol error payloads
-        # (the same shape as the errors above). `budget_exceeded_conn` is
-        # imported at call time: `v1` imports this module for the `/v1/mcp`
-        # route, so a module-level import would cycle (the `attach_checks`
-        # precedent).
-        from tamtree_server.v1 import budget_exceeded_conn
-
-        if await budget_exceeded_conn(conn, workspace_id):
-            return json.dumps(
-                {"error": "the workspace's monthly budget is spent — new runs are rejected"}
-            )
+        # (the same shape as the errors above), and carry the gate's own
+        # message so decision 1's refusal reads as "N calls could not be
+        # priced" here too rather than as a spent budget it is not.
+        block = await budget_block(conn, workspace_id)
+        if block is not None:
+            return json.dumps({"error": block.message})
         if await concurrency_exceeded(conn, workspace_id):
             return json.dumps({"error": CONCURRENCY_LIMIT_MESSAGE})
         await conn.execute(

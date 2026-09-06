@@ -44,11 +44,27 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 class BudgetPut(BaseModel):
     monthly_limit_usd: Decimal
     enabled: bool = True
+    #: Decision 2, wired here: the share of the cap at which the workspace is
+    #: warned in-app. Omitted on a PUT means "leave it alone" — the field was
+    #: added after the endpoint shipped and a client that predates it must not
+    #: silently reset a threshold it never knew about.
+    warn_threshold_pct: int | None = None
+    #: Decision 1: how many unpriced calls in a month the workspace tolerates
+    #: before admission stops. 0 = never block on unpriced. Same "omit means
+    #: leave alone" rule.
+    unpriced_block_count: int | None = None
 
 
 class BudgetOut(BaseModel):
     monthly_limit_usd: Decimal
     enabled: bool
+    #: Percent of `monthly_limit_usd`; the Budgets page colours the meter and
+    #: says something at this point rather than only at the hard stop.
+    warn_threshold_pct: int
+    #: `usage_summary.unpriced_calls` at or above this refuses new runs with
+    #: 402 `unpriced_spend_blocked`. 0 = off, which is the default: the gate is
+    #: retroactive (migration 0097).
+    unpriced_block_count: int
     created_at: datetime
     updated_at: datetime
 
@@ -79,7 +95,8 @@ class UsageSummaryOut(BaseModel):
 
 
 _BUDGET_SELECT = (
-    "SELECT monthly_limit_usd, enabled, created_at, updated_at"
+    "SELECT monthly_limit_usd, enabled, warn_threshold_pct, unpriced_block_count,"
+    " created_at, updated_at"
     " FROM budgets WHERE workspace_id = :ws"
 )
 
@@ -88,6 +105,8 @@ def _budget_out(row: Any) -> BudgetOut:
     return BudgetOut(
         monthly_limit_usd=row.monthly_limit_usd,
         enabled=row.enabled,
+        warn_threshold_pct=int(row.warn_threshold_pct),
+        unpriced_block_count=int(row.unpriced_block_count),
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -98,9 +117,33 @@ async def _fetch_budget(conn: AsyncConnection, workspace_id: str) -> BudgetOut |
     return None if row is None else _budget_out(row)
 
 
-def _check_limit(monthly_limit_usd: Decimal) -> None:
-    if monthly_limit_usd <= 0:
+#: An operator raising the unpriced allowance is saying "I know these calls are
+#: unmeasured and I accept it"; a number this large is a typo, not a policy.
+_MAX_UNPRICED_ALLOWANCE = 1_000_000
+
+#: The column defaults from migrations 0094 and 0097, restated because a
+#: parameterised INSERT cannot say `DEFAULT`. They are the values a brand-new
+#: budget gets when the client says nothing: warn at 80% of the cap, and do not
+#: block on unpriced spend until an operator asks for it.
+_DEFAULT_WARN_PCT = 80
+_DEFAULT_UNPRICED_ALLOWANCE = 0
+
+
+def _check_body(body: BudgetPut) -> None:
+    """422 rather than a 500 from the CHECK constraints migration 0094/0097
+    put on these columns — the database is the backstop, not the error message."""
+    if body.monthly_limit_usd <= 0:
         raise ApiError(422, "validation_error", "monthly_limit_usd must be greater than 0")
+    if body.warn_threshold_pct is not None and not 1 <= body.warn_threshold_pct <= 100:
+        raise ApiError(422, "validation_error", "warn_threshold_pct must be between 1 and 100")
+    if body.unpriced_block_count is not None and not (
+        0 <= body.unpriced_block_count <= _MAX_UNPRICED_ALLOWANCE
+    ):
+        raise ApiError(
+            422,
+            "validation_error",
+            f"unpriced_block_count must be between 0 and {_MAX_UNPRICED_ALLOWANCE}",
+        )
 
 
 # -- routes ---------------------------------------------------------------
@@ -115,18 +158,42 @@ async def get_budget(ctx: WorkspaceDep, deps: DepsDep) -> BudgetEnvelope:
 
 @budgets_router.put("/budgets")
 async def put_budget(body: BudgetPut, ctx: WorkspaceDep, deps: DepsDep) -> BudgetEnvelope:
-    _check_limit(body.monthly_limit_usd)
+    _check_body(body)
     async with _tx(deps, ctx.workspace_id) as conn:
+        # COALESCE on the omitted fields, both halves: on INSERT a NULL falls
+        # back to the column default, and on UPDATE to the row's current value.
+        # That is what makes a pre-existing client's two-field PUT a no-op for
+        # the two fields it has never heard of.
+        #
+        # The CASTs are load-bearing. Each placeholder appears twice, and the
+        # two COALESCEs would otherwise deduce different types for it — integer
+        # against the literal default, smallint against `warn_threshold_pct` —
+        # which is an "inconsistent types deduced for parameter" error, not a
+        # silent coercion. Pinning the parameter to integer leaves one assignment
+        # cast into the smallint column, which Postgres does implicitly.
         await conn.execute(
             text(
-                "INSERT INTO budgets (workspace_id, monthly_limit_usd, enabled)"
-                " VALUES (:ws, :limit, :enabled)"
+                "INSERT INTO budgets (workspace_id, monthly_limit_usd, enabled,"
+                " warn_threshold_pct, unpriced_block_count)"
+                " VALUES (:ws, :limit, :enabled,"
+                f" COALESCE(CAST(:warn AS integer), {_DEFAULT_WARN_PCT}),"
+                f" COALESCE(CAST(:unpriced AS integer), {_DEFAULT_UNPRICED_ALLOWANCE}))"
                 " ON CONFLICT (workspace_id) DO UPDATE SET"
                 " monthly_limit_usd = EXCLUDED.monthly_limit_usd,"
                 " enabled = EXCLUDED.enabled,"
+                " warn_threshold_pct ="
+                " COALESCE(CAST(:warn AS integer), budgets.warn_threshold_pct),"
+                " unpriced_block_count ="
+                " COALESCE(CAST(:unpriced AS integer), budgets.unpriced_block_count),"
                 " updated_at = now()"
             ),
-            {"ws": ctx.workspace_id, "limit": body.monthly_limit_usd, "enabled": body.enabled},
+            {
+                "ws": ctx.workspace_id,
+                "limit": body.monthly_limit_usd,
+                "enabled": body.enabled,
+                "warn": body.warn_threshold_pct,
+                "unpriced": body.unpriced_block_count,
+            },
         )
         budget = await _fetch_budget(conn, ctx.workspace_id)
     if budget is None:

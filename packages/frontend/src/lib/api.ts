@@ -39,9 +39,19 @@ export class ApiError extends Error {
 /** Plain-language copy when P4.9 rejects a new run at the budget gate. */
 export const BUDGET_EXCEEDED_MESSAGE = 'Monthly budget reached';
 
+/**
+ * The budget's other refusal: too many calls this month could not be priced, so
+ * their spend is uncappable. Distinct copy because the fix is distinct — the
+ * cap is not the problem, the missing price rows are.
+ */
+export const UNPRICED_BLOCKED_MESSAGE = 'Too much unpriced spend to run safely';
+
 export function runTriggerErrorMessage(cause: unknown): string {
   if (cause instanceof ApiError && cause.code === 'budget_exceeded') {
     return BUDGET_EXCEEDED_MESSAGE;
+  }
+  if (cause instanceof ApiError && cause.code === 'unpriced_spend_blocked') {
+    return UNPRICED_BLOCKED_MESSAGE;
   }
   return cause instanceof Error ? cause.message : 'Something went wrong.';
 }

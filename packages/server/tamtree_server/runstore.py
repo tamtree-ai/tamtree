@@ -31,6 +31,7 @@ from tamtree_engine.lifecycle import TERMINAL_STATUSES
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server import telemetry
+from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import concurrency_exceeded
 
 __all__ = ["PostgresPluginGate", "PostgresRunStore", "write_trigger_state"]
@@ -379,25 +380,17 @@ class PostgresRunStore:
         telemetry.record_step_finished(record)
 
     async def budget_exceeded(self, workspace_id: str) -> bool:
-        """P4.9 kill-switch check: month-to-date `usage_ledger` spend against
-        the workspace's enabled budget. One round trip; the ledger sum only
-        runs when an enabled budget row exists."""
+        """P4.9 kill-switch check: the workspace's enabled budget, evaluated at
+        the step boundary. One round trip; the ledger scan only runs when an
+        enabled budget row exists.
+
+        The policy itself lives in `budget_gate` — the engine-side kill switch
+        and the HTTP admission gates were two hand-copied SQL strings until
+        decision 1 gave the budget a second reason to refuse, and a run blocked
+        on one path and admitted on the other is worse than either answer."""
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
-            row = (
-                await conn.execute(
-                    text(
-                        "SELECT b.monthly_limit_usd <= ("
-                        " SELECT COALESCE(SUM(l.cost_usd), 0) FROM usage_ledger l"
-                        " WHERE l.workspace_id = b.workspace_id"
-                        " AND l.created_at >= date_trunc('month', now())"
-                        ") AS exceeded"
-                        " FROM budgets b WHERE b.workspace_id = :ws AND b.enabled"
-                    ),
-                    {"ws": workspace_id},
-                )
-            ).first()
-        return bool(row.exceeded) if row is not None else False
+            return await budget_block(conn, workspace_id) is not None
 
     async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
         """P4.9 §6.5 record_usage read-back: the run's summed step usage."""

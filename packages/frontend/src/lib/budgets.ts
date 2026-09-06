@@ -9,6 +9,18 @@ import { api } from './api';
 export interface Budget {
   monthly_limit_usd: string;
   enabled: boolean;
+  /**
+   * Percent of the cap at which the page warns, 1–100. A cap that only ever
+   * hard-stops is a bad product — this is the tier before the cut-off.
+   */
+  warn_threshold_pct: number;
+  /**
+   * How many unpriced calls in the month the workspace tolerates before new
+   * runs are refused with `unpriced_spend_blocked`. `0` is off, and is the
+   * default: spend that cannot be measured cannot be capped, but blocking on
+   * it retroactively would stop runs for a condition that was fine yesterday.
+   */
+  unpriced_block_count: number;
   created_at: string;
   updated_at: string;
 }
@@ -38,6 +50,10 @@ export interface UsageSummary {
 export interface BudgetPut {
   monthly_limit_usd: string;
   enabled?: boolean;
+  /** Omitted means "leave as it is", not "reset to the default". */
+  warn_threshold_pct?: number;
+  /** Omitted means "leave as it is", not "reset to the default". */
+  unpriced_block_count?: number;
 }
 
 export const getBudget = () => api<BudgetEnvelope>('/api/budgets');

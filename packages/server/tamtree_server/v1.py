@@ -64,6 +64,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.audit import record_audit
+from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import (
     CONCURRENCY_LIMIT_CODE,
     CONCURRENCY_LIMIT_MESSAGE,
@@ -480,37 +481,28 @@ def _pinned_skill_versions(definition: FlowDefinition, registry: PluginRegistry)
 
 async def budget_exceeded_conn(conn: AsyncConnection, workspace_id: str) -> bool:
     """P4.9 kill-switch predicate shared by every admission surface: True once
-    month-to-date `usage_ledger` spend reaches the workspace's enabled budget.
-    Runs in the caller's workspace-scoped transaction (unlike the
+    the workspace's enabled budget refuses the run — month-to-date spend has
+    reached the cap, or decision 1's unpriced allowance is used up. Runs in the
+    caller's workspace-scoped transaction (unlike the
     `PostgresRunStore.budget_exceeded` method, which opens its own) so an
-    admission can gate inside the same transaction as its `runs` INSERT."""
-    row = (
-        await conn.execute(
-            text(
-                "SELECT b.monthly_limit_usd <= ("
-                " SELECT COALESCE(SUM(l.cost_usd), 0) FROM usage_ledger l"
-                " WHERE l.workspace_id = b.workspace_id"
-                " AND l.created_at >= date_trunc('month', now())"
-                ") AS exceeded"
-                " FROM budgets b WHERE b.workspace_id = :ws AND b.enabled"
-            ),
-            {"ws": workspace_id},
-        )
-    ).first()
-    return bool(row.exceeded) if row is not None else False
+    admission can gate inside the same transaction as its `runs` INSERT.
+
+    Callers that report *why* should use `budget_gate.budget_block` directly —
+    the two refusals send the operator to different places."""
+    return await budget_block(conn, workspace_id) is not None
 
 
 async def check_budget(conn: AsyncConnection, workspace_id: str) -> None:
     """P4.9 budget gate (§11.1): once month-to-date `usage_ledger` spend
     reaches the workspace's enabled budget, new runs are rejected with 402
-    `budget_exceeded`. Runs inside the caller's workspace-scoped transaction.
-    In-flight runs are cancelled by the workflow-side kill-switch instead."""
-    if await budget_exceeded_conn(conn, workspace_id):
-        raise ApiError(
-            402,
-            "budget_exceeded",
-            "the workspace's monthly budget is spent — new runs are rejected",
-        )
+    `budget_exceeded` — or with 402 `unpriced_spend_blocked` when the month's
+    unpriced calls have used up the workspace's allowance (decision 1: spend
+    that cannot be measured cannot be capped). Runs inside the caller's
+    workspace-scoped transaction. In-flight runs are cancelled by the
+    workflow-side kill-switch instead."""
+    block = await budget_block(conn, workspace_id)
+    if block is not None:
+        raise ApiError(402, block.code, block.message)
 
 
 async def check_concurrency(conn: AsyncConnection, workspace_id: str) -> None:

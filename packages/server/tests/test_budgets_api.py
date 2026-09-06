@@ -239,3 +239,85 @@ async def test_usage_summary_reports_the_band_behind_the_month(
     assert body["unpriced_calls"] == 1
     # The unpriced row's tokens are real and counted — only its money is absent.
     assert body["tokens_in"] == 1200
+
+
+async def test_new_budget_gets_the_column_defaults(api: tuple[httpx.AsyncClient, str]) -> None:
+    """Decision 2's warn tier and decision 1's unpriced allowance are on the
+    wire, at the values migrations 0094 and 0097 set: warn at 80% of the cap,
+    and do not block on unpriced spend until an operator asks for it."""
+    client, _ = api
+    budget = (
+        await client.put("/api/budgets", json={"monthly_limit_usd": "100"}, headers=CSRF)
+    ).json()["budget"]
+    assert budget["warn_threshold_pct"] == 80
+    assert budget["unpriced_block_count"] == 0
+
+    assert (await client.get("/api/budgets")).json()["budget"]["warn_threshold_pct"] == 80
+
+
+async def test_put_budget_round_trips_the_two_thresholds(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    client, _ = api
+    response = await client.put(
+        "/api/budgets",
+        json={
+            "monthly_limit_usd": "100",
+            "warn_threshold_pct": 55,
+            "unpriced_block_count": 25,
+        },
+        headers=CSRF,
+    )
+    assert response.status_code == 200, response.text
+    budget = response.json()["budget"]
+    assert budget["warn_threshold_pct"] == 55
+    assert budget["unpriced_block_count"] == 25
+
+
+async def test_put_budget_omitting_a_threshold_leaves_it_alone(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """The contract that makes these fields safe to add to a shipped endpoint:
+    absent means "leave as it is", never "reset to the default". A client that
+    predates the fields — or the page's own enable/disable toggle, which PUTs
+    the limit and the flag and nothing else — must not silently wipe a threshold
+    the operator tuned."""
+    client, _ = api
+    await client.put(
+        "/api/budgets",
+        json={
+            "monthly_limit_usd": "100",
+            "warn_threshold_pct": 55,
+            "unpriced_block_count": 25,
+        },
+        headers=CSRF,
+    )
+
+    updated = await client.put(
+        "/api/budgets", json={"monthly_limit_usd": "200", "enabled": False}, headers=CSRF
+    )
+    assert updated.status_code == 200, updated.text
+    budget = updated.json()["budget"]
+    assert float(budget["monthly_limit_usd"]) == 200
+    assert budget["enabled"] is False
+    assert budget["warn_threshold_pct"] == 55
+    assert budget["unpriced_block_count"] == 25
+
+
+async def test_put_budget_rejects_thresholds_out_of_range(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """422 from the endpoint, not a 500 out of the CHECK constraint underneath."""
+    client, _ = api
+    for body in (
+        {"monthly_limit_usd": "100", "warn_threshold_pct": 0},
+        {"monthly_limit_usd": "100", "warn_threshold_pct": 101},
+        {"monthly_limit_usd": "100", "unpriced_block_count": -1},
+        {"monthly_limit_usd": "100", "unpriced_block_count": 1_000_001},
+    ):
+        response = await client.put("/api/budgets", json=body, headers=CSRF)
+        assert response.status_code == 422, (body, response.text)
+        assert response.json()["error"]["code"] == "validation_error"
+
+    # Nothing was written by any of them.
+    assert (await client.get("/api/budgets")).json() == {"budget": None}

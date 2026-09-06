@@ -230,14 +230,21 @@ class PostgresModelResolver:
 
     async def resolve_pricing(self, provider: str, model: str) -> dict[str, Any] | None:
         """P4.9: the global price book (§10.2 — `model_pricing` has no
-        workspace scope). None when the model is unpriced."""
+        workspace scope). None when the model is unpriced.
+
+        T16 adds `source`, already translated out of the column's vocabulary
+        (`operator`/`catalog`) into the ladder's (`listed`/`catalog`) so no
+        caller has to know both. It is an extra key, not a changed one: the
+        emitters that take this dict read only the two rates, and a caller that
+        ignores `source` gets exactly the behaviour it had before.
+        """
         if not provider or not model:
             return None
         async with self._db.begin() as conn:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT input_per_1k, output_per_1k FROM model_pricing"
+                        "SELECT input_per_1k, output_per_1k, source FROM model_pricing"
                         " WHERE provider = :provider AND model = :model LIMIT 1"
                     ),
                     {"provider": provider, "model": model},
@@ -245,4 +252,8 @@ class PostgresModelResolver:
             ).first()
         if row is None:
             return None
-        return {"input_per_1k": row.input_per_1k, "output_per_1k": row.output_per_1k}
+        return {
+            "input_per_1k": row.input_per_1k,
+            "output_per_1k": row.output_per_1k,
+            "source": "catalog" if row.source == "catalog" else "listed",
+        }

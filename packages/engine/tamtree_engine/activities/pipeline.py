@@ -13,7 +13,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 import httpx
 import jsonschema
@@ -609,6 +609,15 @@ def _step_complete_event(
     )
 
 
+class _ListedPrice(NamedTuple):
+    """A `model_pricing` row as the ladder needs it: the rates, and what the row
+    *is* (T16). Carried together because reading the rates without the source is
+    exactly how a refreshed catalog estimate would come to be labelled exact."""
+
+    rates: PriceRow
+    source: CostSource
+
+
 class _StepUsage:
     """P4.9: one step's usage as `_execute_step` prices it — the summed
     `report_usage` records with the (last) provider/model that priced them.
@@ -831,7 +840,7 @@ class PipelineActivities:
         labelled `unpriced` so nobody reads it as the whole bill.
         """
         usage = _StepUsage()
-        listed_by_model: dict[tuple[str, str], PriceRow | None] = {}
+        listed_by_model: dict[tuple[str, str], _ListedPrice | None] = {}
         costs: list[Decimal] = []
         sources: list[CostSource] = []
         for record in records:
@@ -854,13 +863,18 @@ class PipelineActivities:
                 # agent loop reports a record per turn and they are all the
                 # same model.
                 listed_by_model[key] = await self._listed_price(provider, model)
+            row = listed_by_model[key]
             cost, source = resolve_cost(
                 tokens_in=tokens_in,
                 tokens_out=tokens_out,
                 provider=provider,
                 model=model,
                 billed_usd=billed if isinstance(billed, Decimal) else None,
-                listed=listed_by_model[key],
+                listed=None if row is None else row.rates,
+                # T16: a refreshed catalog rate lives in the same table as an
+                # operator's own, and must not be promoted to `listed` by
+                # having been found there.
+                listed_source="listed" if row is None else row.source,
             )
             sources.append(source)
             if cost is not None:
@@ -870,20 +884,25 @@ class PipelineActivities:
             usage.cost_usd = sum(costs, Decimal(0)) if costs else None
         return usage
 
-    async def _listed_price(self, provider: str, model: str) -> "PriceRow | None":
+    async def _listed_price(self, provider: str, model: str) -> "_ListedPrice | None":
         """The workspace's `model_pricing` row, or None when there is no models
         seam at all — the ladder then falls through to `free`/`catalog`, which
-        is a better answer than the zero this used to produce."""
+        is a better answer than the zero this used to produce.
+
+        `source` defaults to `listed` when the seam does not report one: a
+        models seam written before T16 only ever served rates a person typed."""
         if self._ctx.models is None:
             return None
         row = await self._ctx.models.resolve_pricing(provider, model)
-        return (
-            None
-            if row is None
-            else {
+        if row is None:
+            return None
+        source = row.get("source")
+        return _ListedPrice(
+            rates={
                 "input_per_1k": row["input_per_1k"],
                 "output_per_1k": row["output_per_1k"],
-            }
+            },
+            source="catalog" if source == "catalog" else "listed",
         )
 
     async def _publish(self, event: "RunEvent", *, workspace_id: str) -> None:

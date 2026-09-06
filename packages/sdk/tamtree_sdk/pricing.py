@@ -13,18 +13,52 @@ that means "we could not price this" are indistinguishable in a sum, which is
 how 464,710 real tokens came to be billed at $0.000000.
 """
 
+import os
 from collections.abc import Mapping
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 __all__ = [
+    "CATALOG_PIN_ENV",
     "COST_SOURCES",
     "CostSource",
     "PriceRow",
+    "catalog_keys",
+    "pin_catalog",
     "resolve_cost",
     "step_cost_usd",
     "weakest_source",
 ]
+
+#: litellm reads this at **import time**: with it set, the cost map is the one
+#: bundled in the installed wheel; without it, litellm fetches the map from the
+#: network the first time it is imported.
+CATALOG_PIN_ENV = "LITELLM_LOCAL_MODEL_COST_MAP"
+
+
+def pin_catalog() -> None:
+    """T16: pin the catalog rung to the map that shipped with the install.
+
+    A network fetch at import turns *every* worker start into a call to a third
+    party: it is a startup dependency for a number that is an estimate anyway
+    (the `catalog` rung, by definition not the provider's bill), and when the
+    fetch is slow or blocked the worker pays for it before it can run anything.
+
+    The cost is staleness — a pinned map only moves when the wheel does. That
+    is the half of the trade this deployment answers elsewhere: `tamtree
+    pricing refresh` writes today's catalog rates into `model_pricing` as
+    `catalog`-sourced rows, so the effective book is inspectable in the UI and
+    refreshable without a release. See `docs/ops/costs.md`.
+
+    `setdefault`, so an operator who wants the fetch can still ask for it by
+    setting the variable to anything else. Must run **before** litellm is
+    imported anywhere in the process, which is why `tamtree_ai/__init__` calls
+    it and why this module — the one that reaches for the catalog — does too.
+    """
+    os.environ.setdefault(CATALOG_PIN_ENV, "True")
+
+
+pin_catalog()
 
 _PER = Decimal(1000)
 _CENT_MICRO = Decimal("0.000001")  # numeric(12,6) — the legacy column scale
@@ -73,6 +107,7 @@ def resolve_cost(
     model: str,
     billed_usd: Decimal | None = None,
     listed: PriceRow | None = None,
+    listed_source: CostSource = "listed",
     is_local: bool = False,
 ) -> tuple[Decimal | None, CostSource]:
     """Price one model call, returning `(cost, source)`.
@@ -86,6 +121,15 @@ def resolve_cost(
     2. **`listed`** — a `model_pricing` row. This is where an operator's
        negotiated rate lives, so it wins everywhere a billed figure does not
        exist — which is exactly the direct-vendor case where such rates apply.
+
+       `listed_source` is what the row *is*, not where it was found (T16). A
+       scheduled refresh writes public catalog rates into the same table so the
+       effective book is one inspectable place; those rows are still estimates
+       and must price at `catalog`, or `cost_bands` would count them as exact
+       and the estimate would be laundered into a precise-looking figure.
+       Defaults to `listed`, so a caller with no notion of row provenance —
+       every test fake, and every seam written before T16 — keeps the old
+       meaning, which is the right one for a rate a person typed.
     3. **`free`** — the `fake` dev provider, `ollama`, or a profile pointed at a
        local `base_url`. Exactly zero, and labelled so.
     4. **`catalog`** — litellm's public price map.
@@ -107,7 +151,7 @@ def resolve_cost(
     if listed is not None:
         return (
             _from_rates(tokens_in, tokens_out, listed["input_per_1k"], listed["output_per_1k"]),
-            "listed",
+            listed_source,
         )
 
     if is_local or provider in _FREE_PROVIDERS:
@@ -150,7 +194,7 @@ def _catalog_cost(tokens_in: int, tokens_out: int, provider: str, model: str) ->
     except ImportError:  # pragma: no cover - litellm ships with packages/ai
         return None
 
-    for key in _catalog_keys(provider, model):
+    for key in catalog_keys(provider, model):
         try:
             prompt_cost, completion_cost = cost_per_token(
                 model=key, prompt_tokens=tokens_in, completion_tokens=tokens_out
@@ -163,7 +207,7 @@ def _catalog_cost(tokens_in: int, tokens_out: int, provider: str, model: str) ->
     return None
 
 
-def _catalog_keys(provider: str, model: str) -> list[str]:
+def catalog_keys(provider: str, model: str) -> list[str]:
     """`provider/model` → `model` → the part of `model` after its own prefix.
 
     The last shape is what an OpenRouter model needs: it arrives already

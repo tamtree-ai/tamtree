@@ -576,6 +576,36 @@ def _rotate_keys(keys_command: str, workspace_id: str | None) -> int:
     return 0
 
 
+def _pricing_refresh(days: int) -> int:
+    """T16: `tamtree pricing refresh` — pull today's public catalog rates into
+    `model_pricing` for the models this deployment actually uses.
+
+    A command rather than a background loop on purpose. Workers pin litellm's
+    cost map so a start is never a network call (`pin_catalog`), which trades a
+    startup dependency for staleness; this is where an operator buys the
+    freshness back, on a cron they own, at a moment they chose. Rates a person
+    typed are never touched — see `pricing_refresh`.
+    """
+    import asyncio
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.pricing_refresh import refresh_catalog_pricing
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+
+    async def _run() -> int:
+        engine = create_engine(settings.database_url)
+        try:
+            result = await refresh_catalog_pricing(engine, days=days)
+        finally:
+            await engine.dispose()
+        print(result.summary())
+        return 0
+
+    return asyncio.run(_run())
+
+
 def _parse_since(value: str) -> "datetime":
     """`--since` as an operator types it: `2h`, `7d`, `90m`, a bare number of
     days, or an ISO timestamp. Relative wins the coin toss on ambiguity because
@@ -2440,6 +2470,18 @@ def build_parser() -> argparse.ArgumentParser:
     rotate_dek = keys_sub.add_parser("rotate-dek", help="rotate one workspace's DEK")
     rotate_dek.add_argument("--workspace", required=True, help="workspace id to rotate")
 
+    pricing = subparsers.add_parser("pricing", help="the model price book (T16)")
+    pricing_sub = pricing.add_subparsers(dest="pricing_command", required=True)
+    pricing_refresh = pricing_sub.add_parser(
+        "refresh", help="write today's public catalog rates into model_pricing"
+    )
+    pricing_refresh.add_argument(
+        "--days",
+        type=int,
+        default=90,
+        help="how far back to look for models this deployment has called (default 90)",
+    )
+
     errors = subparsers.add_parser(
         "errors", help="operator lookup for captured run failures (D-E7, §6.14)"
     )
@@ -2709,6 +2751,8 @@ def main(argv: list[str] | None = None) -> int:
         return _seed(args.ollama)
     elif args.command == "keys":
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
+    elif args.command == "pricing" and args.pricing_command == "refresh":
+        return _pricing_refresh(args.days)
     elif args.command == "errors":
         return _errors(args)
     elif args.command == "template":

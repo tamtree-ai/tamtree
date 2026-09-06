@@ -195,6 +195,7 @@ def _manifest_yaml(
     name: str = "test-template",
     plugins: list[dict[str, Any]] | None = None,
     credentials: list[dict[str, str]] | None = None,
+    models: list[dict[str, str]] | None = None,
 ) -> str:
     return yaml.safe_dump(
         {
@@ -205,6 +206,7 @@ def _manifest_yaml(
                 "requires": {
                     "plugins": plugins or [],
                     "credentials": credentials or [],
+                    "models": models or [],
                 },
                 "resources": resources,
             },
@@ -811,6 +813,85 @@ async def test_unbound_credential_slot_fails_import(importer: httpx.AsyncClient)
     )
     assert resp.status_code == 422, resp.text
     assert resp.json()["error"]["code"] == "mapping_incomplete"
+
+
+async def test_declared_but_unused_model_slot_installs(importer: httpx.AsyncClient) -> None:
+    """P4: a `requires.models` slot no resource binds to is catalog metadata —
+    "this template wants a tool-capable chat model" — not a binding the install
+    needs. Demanding one made a gallery import (which posts no bindings at all)
+    fail on the declaration alone, and took the corpus gate down with it."""
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(
+                ["flows/tiny.yaml"],
+                models=[{"capability": "chat+tools", "slot": "primary"}],
+            ),
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+
+
+async def test_unbound_but_referenced_model_slot_fails_import(
+    importer: httpx.AsyncClient,
+) -> None:
+    """The other half of P4: a slot an agent actually binds to still has to be
+    bound, or the agent installs pointing at nothing."""
+    agent = yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Agent",
+            "metadata": {"name": "needs-model"},
+            "spec": {"instructions": "hi", "model_slot": "primary"},
+        }
+    )
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(
+                ["agents/needs-model.yaml", "flows/tiny.yaml"],
+                models=[{"capability": "chat", "slot": "primary"}],
+            ),
+            "agents/needs-model.yaml": agent,
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "mapping_incomplete"
+
+
+async def test_unknown_agent_spec_key_is_rejected(importer: httpx.AsyncClient) -> None:
+    """P3/P2: `spec` used to be an open dict, so `instuctions:` installed an
+    agent with empty instructions and `tools:` installed one with no tools —
+    both 201, both silent. The `tools` message names where tools actually go."""
+    agent = yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Agent",
+            "metadata": {"name": "typo"},
+            "spec": {"instuctions": "hi", "tools": ["send-email"]},
+        }
+    )
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["agents/typo.yaml", "flows/tiny.yaml"]),
+            "agents/typo.yaml": agent,
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    body = resp.json()["error"]
+    assert body["code"] == "template_invalid"
+    assert "instuctions" in body["message"]
+    assert "spec.requires.mcp" in body["message"]
 
 
 # -- gallery: the examples corpus is CI-exercised -------------------------------------

@@ -517,6 +517,36 @@ def unsatisfied_plugin_requirement(
     return None
 
 
+def referenced_model_slots(package: TemplatePackage) -> set[str]:
+    """The model slots the package's resources actually bind to.
+
+    A slot can be *declared* in `requires.models` without any resource using it:
+    that is how a package says "this needs a tool-capable chat model" for the
+    catalog to display, while leaving the agent unbound so the importer picks a
+    model before publishing — the convention every package in
+    `examples/templates/` follows. P4: install used to demand a binding for
+    every declared slot regardless, so a gallery import (which posts no
+    bindings at all) failed on the declaration alone, and
+    `test_every_packaged_example_imports_cleanly` went down with it.
+
+    Two places reference a slot: an Agent's `spec.model_slot`, and a flow node's
+    `params.model_profile` — the same two the installer rewrites."""
+    referenced: set[str] = set()
+    for _, resource in package.resources:
+        if resource.kind == "Agent":
+            slot = resource.spec.get("model_slot")
+            if slot:
+                referenced.add(str(slot))
+        elif resource.kind == "Flow":
+            nodes = resource.spec.get("nodes")
+            for node in nodes if isinstance(nodes, list) else []:
+                params = node.get("params") if isinstance(node, dict) else None
+                profile = params.get("model_profile") if isinstance(params, dict) else None
+                if isinstance(profile, str) and profile:
+                    referenced.add(profile)
+    return referenced
+
+
 def check_plugin_requirements(package: TemplatePackage, registry: PluginRegistry) -> None:
     loaded = registry.plugins()
     for requirement in package.manifest.spec.requires.plugins:
@@ -1130,9 +1160,15 @@ async def _install_template_package(
                 f"credential slot {slot.slot!r} needs type {slot.type!r}, got {row.type!r}",
             )
     profile_names: dict[str, str] = {}  # slot -> importer profile name
+    used_model_slots = referenced_model_slots(package)
     for model_slot_req in requires.models:
         profile_id = model_map.get(model_slot_req.slot)
         if profile_id is None:
+            if model_slot_req.slot not in used_model_slots:
+                # P4: declared but unused — catalog metadata, not a binding the
+                # install needs. Leaving it out of `profile_names` means the
+                # flow-node rewrite below simply doesn't fire for it.
+                continue
             raise TemplateError(
                 "mapping_incomplete", f"model slot {model_slot_req.slot!r} is not bound"
             )

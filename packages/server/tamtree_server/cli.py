@@ -771,26 +771,13 @@ def _parse_mappings(pairs: list[str], flag: str) -> dict[str, str]:
     return mappings
 
 
-def _template_validate(args: "argparse.Namespace") -> int:
-    """P5 `tamtree template validate <dir|zip>` — every check the import path
-    runs, offline and before a database is involved.
+def _validate_package(source: "Path", *, verbose: bool = True) -> list[str]:
+    """Run every gate the import path runs over one package, offline.
 
-    Every one of these functions already existed and was already covered by
-    tests; what did not exist was a supported way to compose them. A template
-    author's only options were to install against a live database and see what
-    happened, or hand-assemble the internals into a throwaway script — which is
-    how all five package defects behind this subproject were eventually found,
-    one at a time, after they had shipped.
-
-    The sequence is deliberately the *import* path, not a parallel one: parse
-    (manifest, resources, and now their specs), secret scan, slot lint, plugin
-    requirements, per-flow `validate_flow` against the live node registry, the
-    grants the installer would ask consent for, and the zip round-trip the UI
-    import actually performs. Whatever this passes, install will not reject on
-    structural grounds."""
-    import sys
-    from pathlib import Path
-
+    Returns the problems found, empty when the package is good. Deliberately
+    does *not* stop at the first failure: an author paying one round trip per
+    defect is the behaviour that made this subproject expensive, so every gate
+    runs and the whole list comes back at once."""
     from tamtree_engine.graph import validate_flow
     from tamtree_sdk import FlowDefinition, PluginRegistry
 
@@ -802,38 +789,34 @@ def _template_validate(args: "argparse.Namespace") -> int:
         load_package_dir,
         package_to_zip,
         parse_package_zip,
+        referenced_model_slots,
         scan_package_for_secrets,
     )
 
-    source = Path(args.package)
-    if not source.exists():
-        print(f"error: no such package {source}", file=sys.stderr)
-        return 1
-
     problems: list[str] = []
 
+    def say(line: str) -> None:
+        if verbose:
+            print(line)
+
     def check[T](label: str, fn: "Callable[[], T]") -> T | None:
-        """Run one gate, print its verdict, and keep going. A validator that
-        stops at the first failure makes the author pay a round trip per defect;
-        the point here is to hand back the whole list at once."""
         try:
             value = fn()
         except TemplateError as error:
             problems.append(f"{label}: ({error.code}) {error.message}")
-            print(f"  FAIL  {label}: ({error.code}) {error.message}")
+            say(f"  FAIL  {label}: ({error.code}) {error.message}")
             # `detail` is where the scanner and the slot lint put the per-file
             # findings; the message alone says a package is bad, not where.
             for line in error.detail if isinstance(error.detail, list) else []:
-                print(f"          {line}")
+                say(f"          {line}")
             return None
         except Exception as error:  # a plugin/registry fault is still the author's answer
             problems.append(f"{label}: {type(error).__name__}: {error}")
-            print(f"  FAIL  {label}: {type(error).__name__}: {error}")
+            say(f"  FAIL  {label}: {type(error).__name__}: {error}")
             return None
-        print(f"  ok    {label}")
+        say(f"  ok    {label}")
         return value
 
-    print(f"validating {source}")
     package = check(
         "parse (manifest, resources, specs)",
         lambda: (
@@ -841,12 +824,10 @@ def _template_validate(args: "argparse.Namespace") -> int:
         ),
     )
     if package is None:
-        # Nothing downstream is meaningful without a parsed package.
-        print("\nINVALID — 1 problem", file=sys.stderr)
-        return 1
+        return problems  # nothing downstream is meaningful without a parsed package
 
     meta = package.manifest.metadata
-    print(f"  {meta.name} {meta.version} — {len(package.resources)} resource(s)")
+    say(f"  {meta.name} {meta.version} — {len(package.resources)} resource(s)")
 
     check("secret scan", lambda: scan_package_for_secrets(package))
     check("external slot refs", lambda: lint_external_slot_refs(package))
@@ -876,33 +857,91 @@ def _template_validate(args: "argparse.Namespace") -> int:
     check("zip round-trip", _round_trip)
 
     grants = check("grants", lambda: derive_package_grants(package))
-    if grants is not None and not grants.is_empty():
+    if verbose and grants is not None and not grants.is_empty():
         # Not a failure — the installer is asked to consent to these. Printing
         # them is the only way an author sees what they are asking for.
         print()
         print(_render_grants(grants))
 
-    unbound = [
-        resource.metadata.name
-        for _, resource in package.resources
-        if resource.kind == "Agent" and resource.spec.get("model_slot")
-    ]
-    if unbound:
-        # P4: a gallery import posts no model bindings, so any agent naming a
-        # model slot makes one-click import impossible. Loud here rather than a
-        # 422 the author only meets after publishing.
+    used = sorted(referenced_model_slots(package))
+    if verbose and used:
+        # P4: a gallery import posts no model bindings, so a slot a resource
+        # actually binds to makes one-click import impossible. Loud here rather
+        # than a 422 the author only meets after publishing. A slot merely
+        # *declared* in `requires.models` is fine — that is catalog metadata,
+        # and install no longer demands a binding for it.
         print()
         print(
-            f"  note  agent(s) {unbound} name a model slot — this package needs"
-            " `--model SLOT=PROFILE_ID` to install, and cannot be installed"
-            " one-click from the gallery"
+            f"  note  model slot(s) {used} are bound by a resource — this package"
+            " needs `--model SLOT=PROFILE_ID` to install, and cannot be"
+            " installed one-click from the gallery"
         )
+    return problems
 
+
+def _template_validate(args: "argparse.Namespace") -> int:
+    """P5 `tamtree template validate <dir|zip>` / `--gallery` — every check the
+    import path runs, offline and before a database is involved.
+
+    Every one of these functions already existed and was already covered by
+    tests; what did not exist was a supported way to compose them. A template
+    author's only options were to install against a live database and see what
+    happened, or hand-assemble the internals into a throwaway script — which is
+    how all five package defects behind this subproject were eventually found,
+    one at a time, after they had shipped.
+
+    `--gallery` is P1's operator surface: `list_gallery` and the catalog both
+    skip a template that fails to parse (correctly — one broken example must
+    not take the page down), and now log a warning when they do. This is where
+    an operator gets the list back, rather than inferring it from an absence."""
+    import sys
+    from pathlib import Path
+
+    from tamtree_server.templates_api import gallery_dir
+
+    if getattr(args, "gallery", False):
+        root = gallery_dir()
+        if not root.is_dir():
+            print(f"error: no gallery directory at {root}", file=sys.stderr)
+            return 1
+        directories = sorted(p for p in root.iterdir() if p.is_dir())
+        print(f"validating {len(directories)} bundled template(s) in {root}")
+        failed: list[str] = []
+        for directory in directories:
+            problems = _validate_package(directory, verbose=False)
+            if problems:
+                failed.append(directory.name)
+                print(f"  INVALID  {directory.name}")
+                for problem in problems:
+                    print(f"             {problem}")
+            else:
+                print(f"  ok       {directory.name}")
+        print()
+        if failed:
+            print(
+                f"{len(failed)} of {len(directories)} template(s) could not be loaded:"
+                f" {', '.join(failed)}",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"ALL {len(directories)} BUNDLED TEMPLATES VALID")
+        return 0
+
+    if not args.package:
+        print("error: give a package path, or --gallery", file=sys.stderr)
+        return 1
+    source = Path(args.package)
+    if not source.exists():
+        print(f"error: no such package {source}", file=sys.stderr)
+        return 1
+
+    print(f"validating {source}")
+    problems = _validate_package(source)
     print()
     if problems:
         print(f"INVALID — {len(problems)} problem(s)", file=sys.stderr)
         return 1
-    print(f"VALID — {meta.name} {meta.version}")
+    print("VALID")
     return 0
 
 
@@ -2591,7 +2630,18 @@ def build_parser() -> argparse.ArgumentParser:
         "validate",
         help="check a package offline — every gate import runs, without a database",
     )
-    template_validate.add_argument("package", help="path to a template zip or unpacked directory")
+    template_validate.add_argument(
+        "package",
+        nargs="?",
+        default=None,
+        help="path to a template zip or unpacked directory",
+    )
+    template_validate.add_argument(
+        "--gallery",
+        action="store_true",
+        help="validate every bundled example instead — which templates the"
+        " gallery is silently skipping, and why (P1)",
+    )
     install = template_sub.add_parser("install", help="install a template package as drafts")
     install.add_argument("package", help="path to a template zip or unpacked directory")
     install.add_argument("--workspace", required=True, help="workspace id to install into")

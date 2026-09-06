@@ -19,6 +19,7 @@ authz matrix (editor; gallery viewer).
 import base64
 import binascii
 import io
+import logging
 import zipfile
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -71,6 +72,8 @@ from tamtree_server.template_io import (
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["gallery_dir", "templates_router"]
+
+logger = logging.getLogger(__name__)
 
 templates_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
 
@@ -1049,6 +1052,7 @@ async def list_gallery(ctx: WorkspaceDep, deps: DepsDep) -> GalleryPage:
     """The packaged examples shipped with this instance (WS9 first-run
     gallery); each entry imports via `{"gallery": name}` (the directory name)."""
     items: list[GalleryEntry] = []
+    unloadable: list[str] = []
     root = gallery_dir()
     if root.is_dir():
         for manifest_path in sorted(root.glob(f"*/{MANIFEST_PATH}")):
@@ -1056,8 +1060,20 @@ async def list_gallery(ctx: WorkspaceDep, deps: DepsDep) -> GalleryPage:
                 manifest = TemplateManifest.model_validate(
                     yaml.safe_load(manifest_path.read_text())
                 )
-            except (ValueError, yaml.YAMLError):
-                continue  # a broken example never breaks the gallery
+            except (ValueError, yaml.YAMLError) as error:
+                # P1: the `continue` is right — one broken example must not take
+                # the whole page down — but it used to be the *only* thing that
+                # happened, so a template with one bad enum value was
+                # indistinguishable from a template that was never installed.
+                # An operator can list the failures with
+                # `tamtree template validate --gallery`.
+                logger.warning(
+                    "gallery template %r failed to load, skipping: %s",
+                    manifest_path.parent.name,
+                    error,
+                )
+                unloadable.append(manifest_path.parent.name)
+                continue
             items.append(
                 GalleryEntry(
                     name=manifest_path.parent.name,
@@ -1065,6 +1081,13 @@ async def list_gallery(ctx: WorkspaceDep, deps: DepsDep) -> GalleryPage:
                     description=manifest.metadata.description,
                 )
             )
+    if unloadable:
+        logger.warning(
+            "%d of %d gallery template(s) could not be loaded: %s",
+            len(unloadable),
+            len(items) + len(unloadable),
+            ", ".join(unloadable),
+        )
     return GalleryPage(items=items)
 
 
@@ -1074,15 +1097,26 @@ def _gallery_packages() -> list[tuple[str, TemplatePackage]]:
     `list_gallery` already has for the plain gallery."""
     root = gallery_dir()
     packages: list[tuple[str, TemplatePackage]] = []
+    skipped: list[str] = []
     if not root.is_dir():
         return packages
     for manifest_path in sorted(root.glob(f"*/{MANIFEST_PATH}")):
         slug = manifest_path.parent.name
         try:
             package = parse_package_zip(_load_gallery_package(slug))
-        except (TemplateError, ApiError):
+        except (TemplateError, ApiError) as error:
+            # Same swallow, same reason, and until P1 the same silence.
+            logger.warning("gallery template %r failed to parse, skipping: %s", slug, error)
+            skipped.append(slug)
             continue
         packages.append((slug, package))
+    if skipped:
+        logger.warning(
+            "%d of %d gallery template(s) could not be parsed: %s",
+            len(skipped),
+            len(packages) + len(skipped),
+            ", ".join(skipped),
+        )
     return packages
 
 

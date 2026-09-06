@@ -244,9 +244,10 @@ class PgGuardrailGateway:
                 model=profile.model,
                 tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
                 tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
-                # Cost stays 0 here: pricing is Phase B's resolution ladder,
-                # which prices every ledger row on the same terms. Recording
-                # the tokens now is what makes that possible at all.
+                # No cost argument: `record_usage` walks the same ladder the
+                # engine does and labels the row with the rung it landed on.
+                # Guardrails fire on every run, so this line was the largest
+                # unpriced item in the product until it did.
             )
             return str(response.choices[0].message.content or "")
 

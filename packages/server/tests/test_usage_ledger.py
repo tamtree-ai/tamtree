@@ -15,6 +15,7 @@ spend this writer exists to record.
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -42,7 +43,8 @@ async def _rows(engine: AsyncEngine, workspace_id: str) -> list[Any]:
             (
                 await conn.execute(
                     text(
-                        "SELECT node_id, run_id, provider, tokens_in, tokens_out"
+                        "SELECT node_id, run_id, provider, tokens_in, tokens_out,"
+                        " cost_usd, cost_source"
                         " FROM usage_ledger WHERE workspace_id = :ws ORDER BY node_id"
                     ),
                     {"ws": workspace_id},
@@ -146,3 +148,105 @@ async def test_a_failed_write_never_reaches_the_caller(engine_role_engine: Async
         node_id="guardrail:x:1",
         tokens_in=1,
     )
+
+
+async def _seed_price(
+    engine: AsyncEngine, provider: str, model: str, input_per_1k: str, output_per_1k: str
+) -> None:
+    """An operator's own rate — the `listed` rung, which outranks the catalog."""
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO model_pricing (provider, model, input_per_1k, output_per_1k)"
+                " VALUES (:provider, :model, :inp, :out)"
+            ),
+            {"provider": provider, "model": model, "inp": input_per_1k, "out": output_per_1k},
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_listed_price_prices_the_row(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """The point of the whole change: a gateway hands over tokens and gets a
+    priced, labelled row back, without knowing a models seam exists."""
+    workspace_id = await _seed_workspace(admin_engine, "listed")
+    await _seed_price(admin_engine, "anthropic", "claude-priced-test", "0.003", "0.015")
+    await record_usage(
+        engine_role_engine,
+        workspace_id=workspace_id,
+        node_id=node_id(NS_GUARDRAIL, "step-a", "1"),
+        provider="anthropic",
+        model="claude-priced-test",
+        tokens_in=1000,
+        tokens_out=1000,
+    )
+    rows = await _rows(engine_role_engine, workspace_id)
+    assert len(rows) == 1
+    assert rows[0].cost_source == "listed"
+    assert rows[0].cost_usd == Decimal("0.0180000000")
+
+
+@pytest.mark.asyncio
+async def test_a_free_provider_is_an_exact_zero_not_a_silence(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """`free` and `unpriced` are the two zeros this subproject exists to tell
+    apart, and a gateway row must land on the right one."""
+    workspace_id = await _seed_workspace(admin_engine, "free")
+    await record_usage(
+        engine_role_engine,
+        workspace_id=workspace_id,
+        node_id=node_id(NS_GUARDRAIL, "step-a", "1"),
+        provider="fake",
+        model="fake-model",
+        tokens_in=100,
+        tokens_out=50,
+    )
+    rows = await _rows(engine_role_engine, workspace_id)
+    assert rows[0].cost_source == "free"
+    assert rows[0].cost_usd == Decimal(0)
+
+
+@pytest.mark.asyncio
+async def test_a_model_nothing_can_price_is_null_and_says_so(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """Never a zero: a NULL sums to nothing *and can be counted*, which is what
+    lets a rollup say "N calls could not be priced" instead of understating."""
+    workspace_id = await _seed_workspace(admin_engine, "unpriced")
+    await record_usage(
+        engine_role_engine,
+        workspace_id=workspace_id,
+        node_id=node_id(NS_GUARDRAIL, "step-a", "1"),
+        provider="acme",
+        model="no-such-model-anywhere",
+        tokens_in=100,
+        tokens_out=50,
+    )
+    rows = await _rows(engine_role_engine, workspace_id)
+    assert rows[0].cost_usd is None
+    assert rows[0].cost_source == "unpriced"
+
+
+@pytest.mark.asyncio
+async def test_a_caller_supplied_cost_is_the_billed_figure(
+    admin_engine: AsyncEngine, engine_role_engine: AsyncEngine
+) -> None:
+    """A provider's own number short-circuits the ladder — it already carries
+    caching and routing discounts no rate card can reproduce."""
+    workspace_id = await _seed_workspace(admin_engine, "billed")
+    await _seed_price(admin_engine, "anthropic", "claude-billed-test", "9.999", "9.999")
+    await record_usage(
+        engine_role_engine,
+        workspace_id=workspace_id,
+        node_id=node_id(NS_GUARDRAIL, "step-a", "1"),
+        provider="anthropic",
+        model="claude-billed-test",
+        tokens_in=1000,
+        tokens_out=1000,
+        cost_usd=Decimal("0.0025"),
+    )
+    rows = await _rows(engine_role_engine, workspace_id)
+    assert rows[0].cost_source == "billed"
+    assert rows[0].cost_usd == Decimal("0.0025000000")

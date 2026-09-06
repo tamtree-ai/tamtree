@@ -16,6 +16,12 @@ run, and knowledge ingest already writes `run_id IS NULL` rows for the same
 reason. Forcing a synthetic run id would have made those rows joinable to a run
 that does not exist.
 
+**Rows are priced here, not by the caller.** None of these five gateways has a
+models seam; each has an engine and a token count. Leaving pricing to them left
+every gateway row `NULL` forever — honest, per T8, and useless. `record_usage`
+walks `tamtree_sdk.pricing.resolve_cost` itself, so a guardrail check and an
+agent step land on the same ladder and are labelled with the same vocabulary.
+
 **The node-id namespaces are declared, not improvised.** The dedupe guard is
 `(run_id, node_id)`, so a namespace that collides silently drops the second
 row's spend and a namespace that is accidentally unique per call defeats the
@@ -29,7 +35,8 @@ import logging
 from decimal import Decimal
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_sdk.pricing import CostSource, PriceRow, resolve_cost
 
 logger = logging.getLogger(__name__)
 
@@ -74,15 +81,40 @@ async def record_usage(
     a crew segment; a zero row here would be indistinguishable from an
     unpriced one.
 
-    T8: `cost_usd` now defaults to `None`, not `0`. Every caller in this module's
-    original five gateways ledgers tokens without pricing them, and writing a
-    zero for that said "this was free" when what happened was "nobody priced
-    it". `NULL` says the second, and `cost_source` names which rung of
-    `tamtree_sdk.pricing.resolve_cost` a caller that *did* price it used.
-    Pricing these callers through the ladder is still to do.
+    T8: `cost_usd` defaults to `None`, not `0`. Writing a zero for a call
+    nobody priced said "this was free" when what happened was "nobody priced
+    it"; `NULL` says the second, and `cost_source` names which rung of
+    `tamtree_sdk.pricing.resolve_cost` produced the figure.
+
+    **This writer prices its own rows.** None of the five gateways has a models
+    seam to price through — they are server-side call sites with an engine and
+    nothing else — so leaving it to the caller left every one of them writing
+    `NULL` forever, which is honest and useless. Guardrails fire on *every*
+    run, so that was the largest unpriced line item left in the product.
+    `cost_usd` passed in is therefore the provider's **billed** figure and
+    short-circuits the ladder; omitted, this walks the same ladder the engine's
+    `_price_usage` does — the workspace's `model_pricing` row, then `free`, then
+    litellm's catalog, then `unpriced`.
+
+    One rung is missing here that the engine has: a profile pointed at a local
+    `base_url` prices at the public rate rather than `free`, because a gateway
+    reports a provider and a model and not the URL it called. That is the same
+    open `is_local` hole `resolve_cost` documents, not a new one.
     """
     if not (tokens_in or tokens_out):
         return
+    if cost_usd is None and cost_source is None:
+        cost_usd, cost_source = await _price(
+            engine,
+            workspace_id=workspace_id,
+            provider=provider,
+            model=model,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+        )
+    elif cost_source is None:
+        # A caller that hands over a figure got it from the provider.
+        cost_source = "billed"
     try:
         async with engine.begin() as conn:
             await conn.execute(
@@ -117,3 +149,71 @@ async def record_usage(
             )
     except Exception as exc:  # never fail a caller over a cost row
         logger.warning("usage_ledger write failed for %s: %s", node_id, exc)
+
+
+async def _price(
+    engine: AsyncEngine,
+    *,
+    workspace_id: str,
+    provider: str,
+    model: str,
+    tokens_in: int,
+    tokens_out: int,
+) -> tuple[Decimal | None, CostSource]:
+    """Walk the ladder for one gateway row.
+
+    In its own transaction, ahead of the insert, rather than sharing the
+    writer's: a statement that raises poisons the transaction it ran in, and a
+    price book that is unreadable must cost us the *price*, never the row.
+    """
+    listed: PriceRow | None = None
+    listed_source: CostSource = "listed"
+    try:
+        async with engine.begin() as conn:
+            row = await _listed_price(conn, provider, model)
+        if row is not None:
+            listed, listed_source = row
+    except Exception as exc:
+        logger.warning("model_pricing read failed for %s/%s: %s", provider, model, exc)
+    try:
+        return resolve_cost(
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
+            provider=provider,
+            model=model,
+            listed=listed,
+            listed_source=listed_source,
+        )
+    except Exception as exc:  # a negative token count, or a broken catalog
+        logger.warning("pricing failed for %s/%s: %s", provider, model, exc)
+        return None, "unpriced"
+
+
+async def _listed_price(
+    conn: AsyncConnection, provider: str, model: str
+) -> tuple[PriceRow, CostSource] | None:
+    """This model's price-book row, and what kind of row it is.
+
+    `model_pricing` is global, not workspace-scoped (§10.2), which is why this
+    takes no workspace id — the same read `modelresolver.resolve_pricing` does,
+    reachable from a plain connection so a gateway needs no models seam.
+
+    The source rides along because a refreshed catalog rate (T16) sits in this
+    table beside rates a person typed, and pricing at `listed` because of where
+    the number was found would count an estimate as exact.
+    """
+    if not provider or not model:
+        return None
+    row = (
+        await conn.execute(
+            text(
+                "SELECT input_per_1k, output_per_1k, source FROM model_pricing"
+                " WHERE provider = :provider AND model = :model LIMIT 1"
+            ),
+            {"provider": provider, "model": model},
+        )
+    ).first()
+    if row is None:
+        return None
+    rates: PriceRow = {"input_per_1k": row.input_per_1k, "output_per_1k": row.output_per_1k}
+    return rates, ("catalog" if row.source == "catalog" else "listed")

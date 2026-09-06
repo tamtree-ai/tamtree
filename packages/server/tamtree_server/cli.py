@@ -771,10 +771,149 @@ def _parse_mappings(pairs: list[str], flag: str) -> dict[str, str]:
     return mappings
 
 
+def _template_validate(args: "argparse.Namespace") -> int:
+    """P5 `tamtree template validate <dir|zip>` — every check the import path
+    runs, offline and before a database is involved.
+
+    Every one of these functions already existed and was already covered by
+    tests; what did not exist was a supported way to compose them. A template
+    author's only options were to install against a live database and see what
+    happened, or hand-assemble the internals into a throwaway script — which is
+    how all five package defects behind this subproject were eventually found,
+    one at a time, after they had shipped.
+
+    The sequence is deliberately the *import* path, not a parallel one: parse
+    (manifest, resources, and now their specs), secret scan, slot lint, plugin
+    requirements, per-flow `validate_flow` against the live node registry, the
+    grants the installer would ask consent for, and the zip round-trip the UI
+    import actually performs. Whatever this passes, install will not reject on
+    structural grounds."""
+    import sys
+    from pathlib import Path
+
+    from tamtree_engine.graph import validate_flow
+    from tamtree_sdk import FlowDefinition, PluginRegistry
+
+    from tamtree_server.template_io import (
+        TemplateError,
+        check_plugin_requirements,
+        derive_package_grants,
+        lint_external_slot_refs,
+        load_package_dir,
+        package_to_zip,
+        parse_package_zip,
+        scan_package_for_secrets,
+    )
+
+    source = Path(args.package)
+    if not source.exists():
+        print(f"error: no such package {source}", file=sys.stderr)
+        return 1
+
+    problems: list[str] = []
+
+    def check[T](label: str, fn: "Callable[[], T]") -> T | None:
+        """Run one gate, print its verdict, and keep going. A validator that
+        stops at the first failure makes the author pay a round trip per defect;
+        the point here is to hand back the whole list at once."""
+        try:
+            value = fn()
+        except TemplateError as error:
+            problems.append(f"{label}: ({error.code}) {error.message}")
+            print(f"  FAIL  {label}: ({error.code}) {error.message}")
+            # `detail` is where the scanner and the slot lint put the per-file
+            # findings; the message alone says a package is bad, not where.
+            for line in error.detail if isinstance(error.detail, list) else []:
+                print(f"          {line}")
+            return None
+        except Exception as error:  # a plugin/registry fault is still the author's answer
+            problems.append(f"{label}: {type(error).__name__}: {error}")
+            print(f"  FAIL  {label}: {type(error).__name__}: {error}")
+            return None
+        print(f"  ok    {label}")
+        return value
+
+    print(f"validating {source}")
+    package = check(
+        "parse (manifest, resources, specs)",
+        lambda: (
+            load_package_dir(source) if source.is_dir() else parse_package_zip(source.read_bytes())
+        ),
+    )
+    if package is None:
+        # Nothing downstream is meaningful without a parsed package.
+        print("\nINVALID — 1 problem", file=sys.stderr)
+        return 1
+
+    meta = package.manifest.metadata
+    print(f"  {meta.name} {meta.version} — {len(package.resources)} resource(s)")
+
+    check("secret scan", lambda: scan_package_for_secrets(package))
+    check("external slot refs", lambda: lint_external_slot_refs(package))
+
+    registry = PluginRegistry()
+    registry.discover()
+    check("plugin requirements", lambda: check_plugin_requirements(package, registry))
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+
+    for path, resource in package.resources:
+        if resource.kind != "Flow":
+            continue
+        check(
+            f"flow {resource.metadata.name!r} ({path})",
+            lambda resource=resource: validate_flow(  # type: ignore[misc]
+                FlowDefinition.model_validate(resource.spec), manifests
+            ),
+        )
+
+    # The UI import goes through a zip, so validating a directory that never
+    # survives being zipped and read back is validating the wrong artifact.
+    def _round_trip() -> None:
+        again = parse_package_zip(package_to_zip(package))
+        scan_package_for_secrets(again)
+        lint_external_slot_refs(again)
+
+    check("zip round-trip", _round_trip)
+
+    grants = check("grants", lambda: derive_package_grants(package))
+    if grants is not None and not grants.is_empty():
+        # Not a failure — the installer is asked to consent to these. Printing
+        # them is the only way an author sees what they are asking for.
+        print()
+        print(_render_grants(grants))
+
+    unbound = [
+        resource.metadata.name
+        for _, resource in package.resources
+        if resource.kind == "Agent" and resource.spec.get("model_slot")
+    ]
+    if unbound:
+        # P4: a gallery import posts no model bindings, so any agent naming a
+        # model slot makes one-click import impossible. Loud here rather than a
+        # 422 the author only meets after publishing.
+        print()
+        print(
+            f"  note  agent(s) {unbound} name a model slot — this package needs"
+            " `--model SLOT=PROFILE_ID` to install, and cannot be installed"
+            " one-click from the gallery"
+        )
+
+    print()
+    if problems:
+        print(f"INVALID — {len(problems)} problem(s)", file=sys.stderr)
+        return 1
+    print(f"VALID — {meta.name} {meta.version}")
+    return 0
+
+
 def _template(args: "argparse.Namespace") -> int:
-    """P9.4 `tamtree template package|install` — the CLI ends of the §17.9
-    pipeline, running against the database directly (same access model as
-    `tamtree seed`)."""
+    """P9.4 `tamtree template package|install|validate` — the CLI ends of the
+    §17.9 pipeline. `package` and `install` run against the database directly
+    (same access model as `tamtree seed`); `validate` needs no database and is
+    dispatched before one is opened."""
+    if args.template_command == "validate":
+        return _template_validate(args)
+
     import asyncio
     import sys
     from pathlib import Path
@@ -2448,6 +2587,11 @@ def build_parser() -> argparse.ArgumentParser:
     package.add_argument("flow", help="flow id to export")
     package.add_argument("--workspace", required=True, help="workspace id the flow lives in")
     package.add_argument("-o", "--output", default=None, help="output zip path")
+    template_validate = template_sub.add_parser(
+        "validate",
+        help="check a package offline — every gate import runs, without a database",
+    )
+    template_validate.add_argument("package", help="path to a template zip or unpacked directory")
     install = template_sub.add_parser("install", help="install a template package as drafts")
     install.add_argument("package", help="path to a template zip or unpacked directory")
     install.add_argument("--workspace", required=True, help="workspace id to install into")

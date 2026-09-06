@@ -47,6 +47,7 @@ from tamtree_sdk import (
     TemplateRequires,
     TemplateSpec,
     ToolRequirement,
+    spec_errors,
     uuid7,
 )
 from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec
@@ -247,6 +248,18 @@ def _package_from_files(files: dict[str, bytes]) -> TemplatePackage:
             resource = ResourceEnvelope.model_validate(_parse_yaml(safe, files[safe]))
         except ValueError as error:
             raise TemplateError("template_invalid", f"{path}: invalid resource: {error}") from error
+        problems = spec_errors(resource.kind, resource.spec)
+        if problems:
+            # P3: `extra="forbid"` on the envelope only ever guarded
+            # apiVersion/kind/metadata/spec — never anything *inside* spec — so a
+            # typo'd key was not an error. `instuctions:` installed an agent with
+            # empty instructions and returned 201. Now the parse fails and names
+            # the field, at export, at import, and in `template validate`.
+            raise TemplateError(
+                "template_invalid",
+                f"{path}: invalid {resource.kind} spec: " + "; ".join(problems),
+                detail=problems,
+            )
         key = (resource.kind, resource.metadata.name)
         if key in seen:
             raise TemplateError(

@@ -159,14 +159,20 @@ from tamtree_sdk.registry import (
 from tamtree_sdk.reranker import Reranker
 from tamtree_sdk.resources import (
     RESOURCE_API_VERSION,
+    SPEC_MODELS,
+    AgentSpec,
     CredentialSlot,
+    KnowledgeBaseSpec,
     KnowledgeSlot,
     McpSlot,
     ModelSlot,
+    PersonaSpec,
     PluginRequirement,
+    PolicySpec,
     ResourceEnvelope,
     ResourceKind,
     ResourceMeta,
+    SkillSpec,
     TemplateAuthor,
     TemplateCatalog,
     TemplateCategory,
@@ -177,6 +183,7 @@ from tamtree_sdk.resources import (
     TemplateRequires,
     TemplateSpec,
     ToolRequirement,
+    spec_errors,
 )
 from tamtree_sdk.retrieval import (
     RetrievalPayload,
@@ -393,4 +400,11 @@ __all__ = [
     "uuid7",
     "validate_schema",
     "validate_template",
+    "SPEC_MODELS",
+    "AgentSpec",
+    "KnowledgeBaseSpec",
+    "PersonaSpec",
+    "PolicySpec",
+    "SkillSpec",
+    "spec_errors",
 ]

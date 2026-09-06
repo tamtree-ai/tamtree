@@ -22,9 +22,13 @@ from typing import Any, get_args
 from pydantic import BaseModel
 from tamtree_sdk import (
     RESOURCE_API_VERSION,
+    AgentSpec,
     DeclarativeNodeSpec,
     FlowDefinition,
+    KnowledgeBaseSpec,
     KnowledgeSourceSpec,
+    PersonaSpec,
+    PolicySpec,
     ResourceKind,
     ResourceMeta,
     SkillDocument,
@@ -32,13 +36,26 @@ from tamtree_sdk import (
 
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 
-# Kinds whose `spec` has a canonical pydantic model; the rest get an open object
-# (they serialize ad-hoc config dicts — §17.10 — with no single spec model).
+# Kinds whose `spec` has a canonical pydantic model; the rest get an open object.
+# Agent/Persona/Policy/KnowledgeBase used to be in "the rest" — their published
+# schema was a bare `{"type": "object"}`, which described nothing and caught
+# nothing (P3: it is why schema-validating a package against these files would
+# have been a no-op for exactly the kinds that needed it). They now generate
+# from `tamtree_sdk.resources`' canonical models, the same ones the package
+# parser enforces.
+#
+# `Skill` stays on `SkillDocument` deliberately: that is the Git-sync document
+# shape, and this file is the authored-YAML contract for both consumers. The
+# package parser uses the narrower `SkillSpec`, a subset of it.
 _SPEC_MODELS: dict[str, type[BaseModel]] = {
     "Flow": FlowDefinition,
     "Skill": SkillDocument,
     "KnowledgeSource": KnowledgeSourceSpec,
     "Node": DeclarativeNodeSpec,
+    "Agent": AgentSpec,
+    "Persona": PersonaSpec,
+    "Policy": PolicySpec,
+    "KnowledgeBase": KnowledgeBaseSpec,
 }
 
 

@@ -23,10 +23,15 @@ walks `tamtree_sdk.pricing.resolve_cost` itself, so a guardrail check and an
 agent step land on the same ladder and are labelled with the same vocabulary.
 
 **The node-id namespaces are declared, not improvised.** The dedupe guard is
-`(run_id, node_id)`, so a namespace that collides silently drops the second
-row's spend and a namespace that is accidentally unique per call defeats the
-guard entirely. They are constants here so both properties are inspectable in
-one place.
+`(run_id, node_id, attempt)`, so a namespace that collides silently drops the
+second row's spend and a namespace that is accidentally unique per call defeats
+the guard entirely. They are constants here so both properties are inspectable
+in one place.
+
+`attempt` (decision 5) is a step-retry counter and every writer here leaves it
+at its default of 1: none of these gateways runs under a Temporal retry policy
+that would re-spend under the same node id, so for them the key is the
+`(run_id, node_id)` pair it has always been.
 """
 
 from __future__ import annotations

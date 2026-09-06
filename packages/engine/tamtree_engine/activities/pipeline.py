@@ -236,6 +236,24 @@ async def _heartbeating(interval_s: float) -> AsyncIterator[None]:
             await task
 
 
+def _attempt() -> int:
+    """Decision 5: which try of this step is running, from Temporal itself.
+
+    A node's retry budget is an activity retry policy
+    (`workflows._retry_policy_for`), so `activity.info().attempt` is already
+    exactly the node attempt — 1-based, and incremented for an attempt lost to a
+    worker crash as well as for one that raised, which is right: those tokens
+    were spent either way.
+
+    Stamped in `_record_step` rather than at the ten `StepRecord(...)` call
+    sites: one funnel means no site can be added later that forgets, and the
+    record stays a plain value object the tests can build without a Temporal
+    context. Outside an activity — a direct store call in a test, a store used
+    from the server — there is no attempt to read and 1 is the honest answer.
+    """
+    return activity.info().attempt if activity.in_activity() else 1
+
+
 def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
     if node.type in WAIT_NODE_TYPES:
         return "wait"
@@ -790,7 +808,7 @@ class PipelineActivities:
 
     async def _record_step(self, record: StepRecord) -> None:
         if self._ctx.runs is not None:
-            await self._ctx.runs.record_step(record)
+            await self._ctx.runs.record_step(record.model_copy(update={"attempt": _attempt()}))
 
     async def _budget_exceeded(self, workspace_id: str) -> bool:
         """P4.9 kill-switch check at the step boundary — piggybacks on the

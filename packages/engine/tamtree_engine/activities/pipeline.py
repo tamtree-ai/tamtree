@@ -1066,7 +1066,7 @@ class PipelineActivities:
             if published is None:
                 raise ApplicationError(
                     f"crew node {node.id!r} references crew flow {ref!r}, which has no"
-                    " published version",
+                    " published version — open it and publish it before running this flow",
                     non_retryable=True,
                 )
             crew_flow_id = str(ref)
@@ -1082,7 +1082,9 @@ class PipelineActivities:
             if published is None:
                 raise ApplicationError(
                     f"sub-workflow node {node.id!r} references flow {ref!r}, which has no"
-                    " published version",
+                    " published version — open it and publish it before running this flow."
+                    " A template installs its sub-flows as drafts, so a freshly installed"
+                    " template needs each one published once",
                     non_retryable=True,
                 )
             subflow_flow_id = str(ref)
@@ -1099,7 +1101,7 @@ class PipelineActivities:
             if published is None:
                 raise ApplicationError(
                     f"loop node {node.id!r} references flow {ref!r}, which has no"
-                    " published version",
+                    " published version — open it and publish it before running this flow",
                     non_retryable=True,
                 )
             loop_flow_id = str(ref)

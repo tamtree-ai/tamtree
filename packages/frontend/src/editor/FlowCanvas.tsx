@@ -168,6 +168,7 @@ import {
   agentsNeedingApproval,
   crewLeadAgentLint,
   crewReferenceLint,
+  subflowReferenceLint,
   crewLint,
   ifBranchLint,
   loopLint,
@@ -3015,6 +3016,25 @@ function FlowCanvasInner({
     [definition.flow_type, lintNodes, flowCatalog.data],
   );
 
+  /* P12: a Sub-workflow step or a Loop body pointing at a flow that no longer
+     exists, or at one with no published version — the other two thirds of the
+     refusal `_plan_node` makes, which until now only the Crew case warned about.
+     A template installs its sub-flows as drafts (§17.9), so this is the first
+     thing an author sees instead of a run that dies naming a bare UUID. The
+     whole catalog, not the crew slice: a Sub-workflow step may point at any
+     pipeline. Same `['flows']` cache entry, so no extra fetch. */
+  const subflowRefIssues = useMemo(
+    () =>
+      subflowReferenceLint(
+        lintNodes,
+        flowCatalog.data?.items.map((flow) => ({
+          id: flow.id,
+          published: flow.published_version > 0,
+        })) ?? null,
+      ),
+    [lintNodes, flowCatalog.data],
+  );
+
   /* Phase 7 task 7.5: a Loop step whose while-condition reads nothing from the
      pass (so its length was decided before it started), or whose body is the
      flow being edited (self-recursion dies at the depth guard on level 3).
@@ -3103,6 +3123,7 @@ function FlowCanvasInner({
       ...agentRefIssues,
       ...agentToolIssues,
       ...crewRefIssues,
+      ...subflowRefIssues,
       ...crewLeadIssues,
       ...memberIssues,
       ...variableIssues,
@@ -3116,6 +3137,7 @@ function FlowCanvasInner({
       agentRefIssues,
       agentToolIssues,
       crewRefIssues,
+      subflowRefIssues,
       crewLeadIssues,
       memberIssues,
       variableIssues,

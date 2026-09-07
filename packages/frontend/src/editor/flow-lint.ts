@@ -61,6 +61,12 @@ export const PIPELINE_LINT_COPY = {
   crewUnset: 'pick a crew for this step — it has nothing to run without one',
   crewMissing: 'this step points at a crew that no longer exists',
   crewUnpublished: 'publish this crew before running — the step runs the published version',
+  subflowMissing: 'this step points at a flow that no longer exists',
+  subflowUnpublished:
+    'publish this flow before running — the step runs the published version',
+  loopBodyMissing: 'this loop points at a flow that no longer exists',
+  loopBodyUnpublished:
+    'publish this flow before running — the loop runs the published version',
 } as const;
 
 /** The node types that count as a crew lead. The editor only ever handles the
@@ -309,12 +315,18 @@ export function requiredParamLint(nodes: LintNode[]): FlowLintIssue[] {
   return issues;
 }
 
-/** What the crew lint needs to know about one of the workspace's crew flows. */
-export interface CrewCatalogEntry {
+/** What the reference lints need to know about one of the workspace's flows.
+ *  The crew lint filters the catalog to crews before passing it; the
+ *  sub-workflow lint does not, because a Sub-workflow step or a Loop body may
+ *  legitimately point at any pipeline. */
+export interface FlowCatalogEntry {
   id: string;
   /** `published_version > 0` — what `resolve_published` will find at run time. */
   published: boolean;
 }
+
+/** The crew lint's name for {@link FlowCatalogEntry}, kept for its callers. */
+export type CrewCatalogEntry = FlowCatalogEntry;
 
 /**
  * A pipeline's Crew step and its `crew_flow_id` (Phase 4 task 4.3). `_plan_node`
@@ -353,6 +365,65 @@ export function crewReferenceLint(
     const crew = byId.get(ref.toLowerCase());
     if (crew === undefined) warn(PIPELINE_LINT_COPY.crewMissing);
     else if (!crew.published) warn(PIPELINE_LINT_COPY.crewUnpublished);
+  }
+  return issues;
+}
+
+/** The node types that run another flow by `flow_id` — `tamtree.subworkflow`
+ *  and `tamtree.loop`, matching `pipeline.py`'s `SUBFLOW_NODE_TYPES` and
+ *  `LOOP_NODE_TYPES`. Both resolve the child the same way, so both get the
+ *  same warning. */
+export const FLOW_REFERENCE_TYPES: ReadonlySet<string> = new Set([
+  'tamtree.subworkflow',
+  'tamtree.loop',
+]);
+
+/**
+ * A Sub-workflow step or a Loop body pointing at a flow that no longer exists,
+ * or at one with no published version (P12).
+ *
+ * `_plan_node` refuses a crew, a sub-workflow *and* a loop body with no
+ * published version, in three near-identical non-retryable errors — but only
+ * the crew case had a lint, so the other two reached the author as a run that
+ * died naming a bare UUID. That is what installing a template looked like: the
+ * package's sub-flows install as drafts (§17.9: resources install as drafts
+ * only), the main flow runs, and the first thing the author learns is an id
+ * they have never seen. This is the same answer moved to where they can act on
+ * it, exactly as `crewReferenceLint` above does for crews.
+ *
+ * Warnings, for `crewReferenceLint`'s reasons: the run-time refusal is the
+ * authoritative gate, and publishing the parent before the child is a
+ * reasonable order to work in.
+ *
+ * Unset `flow_id` is deliberately **not** warned here. `requiredParamLint`
+ * already chips an empty required param and `loopLint` already owns the Loop's
+ * own rules — two chips for one mistake help nobody. `flows === null` (catalog
+ * not loaded) lints nothing.
+ */
+export function subflowReferenceLint(
+  nodes: LintNode[],
+  flows: readonly FlowCatalogEntry[] | null | undefined,
+  types: ReadonlySet<string> = FLOW_REFERENCE_TYPES,
+): FlowLintIssue[] {
+  if (flows === null || flows === undefined) return [];
+  const byId = new Map(flows.map((flow) => [flow.id.toLowerCase(), flow]));
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind === undefined) continue; // unknown manifest — server's issue
+    if (!types.has(node.type)) continue;
+    const ref = node.params?.flow_id;
+    if (typeof ref !== 'string' || !ref.trim()) continue; // requiredParamLint's
+    const isLoop = node.type === 'tamtree.loop';
+    const warn = (message: string) =>
+      issues.push({ nodeId: node.id, message, severity: 'warning' });
+    const target = byId.get(ref.toLowerCase());
+    if (target === undefined) {
+      warn(isLoop ? PIPELINE_LINT_COPY.loopBodyMissing : PIPELINE_LINT_COPY.subflowMissing);
+    } else if (!target.published) {
+      warn(
+        isLoop ? PIPELINE_LINT_COPY.loopBodyUnpublished : PIPELINE_LINT_COPY.subflowUnpublished,
+      );
+    }
   }
   return issues;
 }

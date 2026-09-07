@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Checkbox, Field, Modal, fieldClass } from '../ui';
+import { Button, Checkbox, Choice, Field, Input, Modal, fieldClass } from '../ui';
 import { ApiError } from '../../lib/api';
 import { listCredentials } from '../../lib/credentials';
 import { buildModelChoices } from '../../lib/model-choices';
@@ -209,8 +209,7 @@ function CollisionRow({
     collision.kind === 'knowledge_base' ? 'Install an empty copy, named' : 'Install a copy, named';
 
   const nameField = (
-    <input
-      className={fieldClass}
+    <Input
       id={`collision-name-${key}`}
       aria-label={`New name for ${collision.package_name}`}
       value={choice.name}
@@ -241,33 +240,27 @@ function CollisionRow({
 
   const renameOption = (
     <div key="rename">
-      <label className="flex items-center gap-2 text-sm text-ink">
-        <input
-          type="radio"
-          name={`disposition-${key}`}
-          checked={choice.action === 'rename'}
-          onChange={() => onChange({ ...choice, action: 'rename' })}
-        />
-        <span>{copyLabel}</span>
-      </label>
+      <Choice
+        checked={choice.action === 'rename'}
+        onSelect={() => onChange({ ...choice, action: 'rename' })}
+        name={copyLabel}
+      />
       <div className="mt-1 pl-6">{nameField}</div>
     </div>
   );
 
   const reuseOption = (
     <div key="reuse">
-      <label className="flex items-center gap-2 text-sm text-ink">
-        <input
-          type="radio"
-          name={`disposition-${key}`}
-          checked={choice.action === 'reuse'}
-          onChange={() => onChange({ ...choice, action: 'reuse' })}
-        />
-        <span>
-          Use my existing “{collision.existing_name}”
-          {recommend && <span className="text-ink-3"> ({recommend})</span>}
-        </span>
-      </label>
+      <Choice
+        checked={choice.action === 'reuse'}
+        onSelect={() => onChange({ ...choice, action: 'reuse' })}
+        name={
+          <>
+            Use my existing “{collision.existing_name}”
+            {recommend && <span className="text-ink-3"> ({recommend})</span>}
+          </>
+        }
+      />
       {choice.action === 'reuse' && delta && (
         <div className="mt-1 pl-6">
           <p className="text-sm text-ink-2">{delta.line}</p>

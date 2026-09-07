@@ -143,9 +143,10 @@ describe('ImportWizard — Names step', () => {
 
     expect(screen.getByText(/2 things in this template share a name/)).toBeTruthy();
     // Rename is the default everywhere (`07 §2.3`), seeded from suggested_name.
-    expect(
-      (screen.getByRole('radio', { name: /Install a copy, named/ }) as HTMLInputElement).checked,
-    ).toBe(true);
+    expect(screen.getByRole('radio', { name: /Install a copy, named/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
     expect(
       (screen.getByLabelText('New name for researcher') as HTMLInputElement).value,
     ).toBe('researcher (copy)');

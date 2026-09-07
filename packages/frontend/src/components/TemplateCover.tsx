@@ -6,7 +6,7 @@
  * (author-supplied strings) never need manual escaping the way the reference
  * implementation's raw DOM `.textContent` assignments did by hand.
  *
- * Pure, deterministic, token-driven: every colour is `var(--token)`, no hex
+ * Pure, deterministic, token-driven: every colour is a declared token, no hex
  * literal and no `http`/`https` string anywhere in the output — no raster
  * assets, no remote references (§5.1). `--warning-*`/`--hairline-2` in the
  * reference implementation are Meridian-v3-retired; this uses their

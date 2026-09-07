@@ -22,12 +22,26 @@ Its only consumer is the deferred "modified since install" surface, which
 needs a matching recompute-from-the-live-resource routine to compare
 against; that routine is D1/D2's to design. A hash written now that nothing
 can reproduce later is worse than no hash at all.
+
+Renumbered from `0094` to `0099` when `main` merged into
+`feat/templates-catalog` (2026-09-07). The model-cost series had taken `0094`
+through `0098` on `main` while this branch was away, and both sides picked
+`0094` off `0093` — two files with the same `revision` id. Alembic does not
+reject that; it emits `UserWarning: Revision 0094 is present more than once`
+and keeps one. The money chain stayed intact to `0098` and this migration
+became an unreachable orphan, so `upgrade head` would have succeeded and
+simply never created `disposition` — a silent missing column on every fresh
+database, which is worse than a failed merge. Git saw no conflict because
+the filenames differ. `main` keeps `0094` (five comments in `cost_bands.py` and
+`budgets_api.py` cite it by number); this one moves. Re-parenting is safe in
+either order — the money migrations never touch
+`template_install_resources`.
 """
 
 from alembic import op
 
-revision = "0094"
-down_revision = "0093"
+revision = "0099"
+down_revision = "0098"
 branch_labels = None
 depends_on = None
 

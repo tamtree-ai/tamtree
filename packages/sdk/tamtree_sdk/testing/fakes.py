@@ -6,6 +6,7 @@ import json
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import httpx
@@ -495,7 +496,13 @@ class FakeExecutionContext:
         self.events.append(event)
 
     def report_usage(
-        self, *, tokens_in: int, tokens_out: int, provider: str = "", model: str = ""
+        self,
+        *,
+        tokens_in: int,
+        tokens_out: int,
+        provider: str = "",
+        model: str = "",
+        cost_usd: Decimal | None = None,
     ) -> None:
         self.usage.append(
             {
@@ -503,6 +510,7 @@ class FakeExecutionContext:
                 "tokens_out": tokens_out,
                 "provider": provider,
                 "model": model,
+                "cost_usd": cost_usd,
             }
         )
 

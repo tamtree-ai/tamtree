@@ -367,7 +367,13 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/models"): _VIEWER,
     ("POST", "/api/models"): _ADMIN,
     ("GET", "/api/models/pricing"): _VIEWER,
+    # T15: which models this workspace ran that nothing could price. Viewer,
+    # like the spend figures it explains — a reader who can see "6 calls could
+    # not be priced" can see which six.
+    ("GET", "/api/models/pricing/unpriced"): _VIEWER,
+    ("POST", "/api/models/pricing"): _ADMIN,
     ("PUT", "/api/models/pricing/{pricing_id}"): _ADMIN,
+    ("DELETE", "/api/models/pricing/{pricing_id}"): _ADMIN,
     ("DELETE", "/api/models/{profile_id}"): _ADMIN,
     ("PUT", "/api/models/{profile_id}"): _ADMIN,
     ("POST", "/api/models/{profile_id}/test"): _ADMIN,

@@ -14,7 +14,12 @@ import { Link } from 'react-router';
 import { InsightsBarChart } from '../components/dashboard/InsightsBarChart';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatStrip, StatTile, Table, Td, Th, Tr } from '../components/ui';
 import { detectorCopy, listDriftAlerts } from '../lib/guardrails';
-import { getInsightsSummary, type InsightsSummary, type QualityRow } from '../lib/insights';
+import {
+  getInsightsSummary,
+  type InsightsSummary,
+  type InsightsTotals,
+  type QualityRow,
+} from '../lib/insights';
 import { driftSummary } from '../trust/DriftAlerts';
 import { usePageHeader } from '../layouts/AppShell';
 
@@ -26,6 +31,19 @@ const RANGES = [
 
 const nf = new Intl.NumberFormat('en-US');
 const money = (v: number) => `$${v.toFixed(2)}`;
+
+/** The Spend tile's second line: the band behind the headline number, and the
+ *  calls that are in neither half of it. Falls back to the token counts when
+ *  every call priced exactly, which is the quiet case and the common one. */
+function spendDetail(totals: InsightsTotals): string {
+  const parts: string[] = [];
+  if (totals.cost_estimated > 0) parts.push(`${money(totals.cost_estimated)} estimated`);
+  if (totals.unpriced_calls > 0) {
+    parts.push(`${nf.format(totals.unpriced_calls)} ${totals.unpriced_calls === 1 ? 'call' : 'calls'} not priced`);
+  }
+  if (parts.length > 0) return `incl. ${parts.join(' · ')}`;
+  return `${nf.format(totals.tokens_in)} in · ${nf.format(totals.tokens_out)} out tokens`;
+}
 
 /** Weighted answer quality across the returned rollups (0..1), weighted by the
  * sample count so a busy flow-day counts more than a quiet one. */
@@ -216,11 +234,12 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
         <StatTile
           label="Spend"
           value={money(totals.cost_usd)}
-          detail={
-            <>
-              {nf.format(totals.tokens_in)} in · {nf.format(totals.tokens_out)} out tokens
-            </>
-          }
+          /* T10: what an accountant would write. `cost_usd` is exact plus
+             estimated, so the tile says how much of it is a public rate card
+             rather than a bill, and how many calls are in neither figure
+             because nothing could price them. A single number here is what
+             made the pricing bug invisible for two months. */
+          detail={<>{spendDetail(totals)}</>}
         />
         <StatTile
           label="Answer quality"
@@ -260,7 +279,7 @@ function DashboardBody({ data }: { data: InsightsSummary }) {
 
         <ChartCard
           title="Spend per day"
-          subtitle="Model + tool cost, all workflows (USD)"
+          subtitle="Model cost, all workflows (USD)"
           hasData={daily.length > 0}
         >
           <InsightsBarChart

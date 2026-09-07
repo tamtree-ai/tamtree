@@ -21,6 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.cost_bands import cost_band_columns
 from tamtree_server.v1 import DepsDep, V1Deps
 
 __all__ = ["insights_router"]
@@ -48,7 +49,13 @@ class Totals(BaseModel):
     failed: int
     cancelled: int
     active_flows: int
+    #: `cost_exact + cost_estimated`. Kept as the headline number, but it is no
+    #: longer the whole story — see `cost_bands`.
     cost_usd: float
+    #: T10: the band behind `cost_usd`, and the calls it could not include.
+    cost_exact: float
+    cost_estimated: float
+    unpriced_calls: int
     tokens_in: int
     tokens_out: int
 
@@ -107,7 +114,7 @@ _TOTALS_RUNS = (
 )
 
 _TOTALS_USAGE = (
-    "SELECT COALESCE(SUM(cost_usd), 0) AS cost_usd,"
+    f"SELECT {cost_band_columns()},"
     " COALESCE(SUM(tokens_in), 0) AS tokens_in,"
     " COALESCE(SUM(tokens_out), 0) AS tokens_out"
     " FROM usage_ledger"
@@ -133,10 +140,21 @@ _DAILY = (
     "  WHERE workspace_id = :ws AND created_at >= now() - make_interval(days => :days)"
     "  GROUP BY 1"
     ")"
-    " SELECT to_char(r.day, 'YYYY-MM-DD') AS date, r.runs, r.failed,"
+    # T11/C8: FULL OUTER, not LEFT. A day is on this chart if runs *started*
+    # on it **or** money was spent on it, and those are not the same set: a run
+    # started yesterday bills its long tail today, and since T3 authoring spend
+    # (the Composer, skillgen, evals) has no run at all. Under the LEFT join
+    # every one of those days was dropped silently — spend that is in the
+    # headline total and nowhere on the chart under it.
+    #
+    # Not a generated date spine, deliberately: that would emit a zero row for
+    # every quiet day and turn an empty workspace's `daily: []` — which the UI
+    # reads as "no data yet" — into thirty rows of nothing.
+    " SELECT to_char(COALESCE(r.day, c.day), 'YYYY-MM-DD') AS date,"
+    " COALESCE(r.runs, 0) AS runs, COALESCE(r.failed, 0) AS failed,"
     " COALESCE(c.cost, 0) AS cost_usd, r.avg_ms"
-    " FROM run_days r LEFT JOIN cost_days c ON c.day = r.day"
-    " ORDER BY r.day ASC"
+    " FROM run_days r FULL OUTER JOIN cost_days c ON c.day = r.day"
+    " ORDER BY 1 ASC"
 )
 
 _TOP_FLOWS = (
@@ -206,7 +224,10 @@ async def insights_summary(
             failed=int(runs.failed),
             cancelled=int(runs.cancelled),
             active_flows=int(active_flows),
-            cost_usd=float(usage.cost_usd),
+            cost_usd=float(usage.cost_exact) + float(usage.cost_estimated),
+            cost_exact=float(usage.cost_exact),
+            cost_estimated=float(usage.cost_estimated),
+            unpriced_calls=int(usage.unpriced_calls),
             tokens_in=int(usage.tokens_in),
             tokens_out=int(usage.tokens_out),
         ),

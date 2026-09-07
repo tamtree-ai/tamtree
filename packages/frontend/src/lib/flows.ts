@@ -6,6 +6,7 @@
 
 import type { FlowDefinition } from '../editor/types';
 import { api } from './api';
+import type { CostSource } from './format';
 
 export interface StudioFlow {
   id: string;
@@ -117,7 +118,14 @@ export interface StepOut {
   /** OB-T5 usage chips. Zero for a step that spent nothing. */
   tokens_in: number;
   tokens_out: number;
-  cost_usd: number;
+  /**
+   * T9: `null` is *not priced* — the step spent tokens and nothing could put a
+   * number on them. `0` is a genuinely free call. Render with `formatUsd`,
+   * which knows the difference; never `?? 0`.
+   */
+  cost_usd: number | null;
+  /** Which rung of the pricing ladder produced `cost_usd`. */
+  cost_source: CostSource;
   /** From `usage_ledger` — null for steps that never called a model. */
   model: string | null;
   provider: string | null;

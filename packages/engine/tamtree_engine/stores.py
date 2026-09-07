@@ -663,9 +663,16 @@ class GuardrailGateway(Protocol):
         self, workspace_id: str, *, agent_version_id: str | None = None
     ) -> list["GuardrailRule"]: ...
 
-    async def judge(self, workspace_id: str) -> Callable[[str, str], Awaitable[str]] | None:
+    async def judge(
+        self, workspace_id: str, *, run_id: str | None = None, step_id: str | None = None
+    ) -> Callable[[str, str], Awaitable[str]] | None:
         """An async `(system_prompt, user_prompt) -> completion_text` bound
-        to the workspace's guardrail model profile, or None when unset."""
+        to the workspace's guardrail model profile, or None when unset.
+
+        `run_id`/`step_id` attribute the judge's own spend to the step that
+        provoked it. Optional: the API preview endpoints call a judge with no
+        run behind them, and their spend ledgers unattributed rather than not
+        at all."""
         ...
 
     async def record_event(self, record: "GuardrailEventRecord") -> None: ...

@@ -103,6 +103,8 @@ from tamtree_server.step_contract import (
 from tamtree_server.telemetry import run_trace_id_hex
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.trust import TRUST_STATUSES
+from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, record_usage
+from tamtree_server.usage_ledger import node_id as node_id_for
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
     ApiError,
@@ -408,7 +410,15 @@ class StudioStepOut(StepOut):
 
     tokens_in: int
     tokens_out: int
-    cost_usd: float
+    #: T9: `None` is *not priced* — the step spent tokens and no rung of the
+    #: ladder could put a number on them. It is not the same as `0.0`, which
+    #: since T5 means a genuinely free call, and coercing the first to the
+    #: second here is the bug this subproject exists to kill, one layer out.
+    cost_usd: float | None
+    #: Which rung priced it — `billed`, `listed`, `free`, `catalog`,
+    #: `unpriced`, or `None` for a row written before T8. The UI renders a
+    #: catalog price as `~$0.0134` and an unpriced one as `—`.
+    cost_source: str | None
     model: str | None
     provider: str | None
     started_at: datetime | None
@@ -770,7 +780,9 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
                     "name": body.name,
                     "flow_type": flow_type,
                     "task_queue": task_queue,
-                    "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
+                    "definition": json.dumps(
+                        body.definition.model_dump(mode="json", by_alias=True)
+                    ),
                     "description": body.description,
                 },
             )
@@ -2402,6 +2414,20 @@ async def generate_code(
         "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
         "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
     }
+    # T3: these counts used to go only into the audit-log metadata below —
+    # measured, recorded somewhere useless for cost, and never billed to
+    # anyone. `code.generate` is authoring spend, so it ledgers with a NULL
+    # `run_id` like knowledge ingest; the flow node is what makes the row
+    # dedupe and what makes it explicable to a user reading their bill.
+    await record_usage(
+        deps.db,
+        workspace_id=ctx.workspace_id,
+        node_id=node_id_for(NS_CODEGEN, flow_id, node_id),
+        provider=profile.provider,
+        model=profile.model,
+        tokens_in=usage["tokens_in"],
+        tokens_out=usage["tokens_out"],
+    )
 
     async with _tx(deps, ctx.workspace_id) as conn:
         await record_audit(
@@ -2506,6 +2532,20 @@ async def infer_output_schema(
         "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
         "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
     }
+    # T3: these counts used to go only into the audit-log metadata below —
+    # measured, recorded somewhere useless for cost, and never billed to
+    # anyone. `schema.infer` is authoring spend, so it ledgers with a NULL
+    # `run_id` like knowledge ingest; the flow node is what makes the row
+    # dedupe and what makes it explicable to a user reading their bill.
+    await record_usage(
+        deps.db,
+        workspace_id=ctx.workspace_id,
+        node_id=node_id_for(NS_SCHEMA_INFER, flow_id, node_id),
+        provider=profile.provider,
+        model=profile.model,
+        tokens_in=usage["tokens_in"],
+        tokens_out=usage["tokens_out"],
+    )
 
     async with _tx(deps, ctx.workspace_id) as conn:
         await record_audit(
@@ -2697,6 +2737,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                 text(
                     "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
+                    " s.cost_source,"
                     " s.iteration, s.items_in, s.items_out, s.ports, s.variables,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
@@ -2722,7 +2763,9 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         error=row.error,
         tokens_in=int(row.tokens_in or 0),
         tokens_out=int(row.tokens_out or 0),
-        cost_usd=float(row.cost_usd or 0),
+        # Not `or 0`: see `StudioStepOut.cost_usd`.
+        cost_usd=None if row.cost_usd is None else float(row.cost_usd),
+        cost_source=row.cost_source,
         model=row.model,
         provider=row.provider,
         iteration=row.iteration,

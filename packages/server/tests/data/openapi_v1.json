@@ -205,12 +205,27 @@
             ],
             "title": "Avg Tokens Out Per Turn"
           },
+          "cost_estimated": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Estimated",
+            "type": "string"
+          },
+          "cost_exact": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Exact",
+            "type": "string"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/AgentModelUsage"
             },
             "title": "Models",
             "type": "array"
+          },
+          "own_cost_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Own Cost Usd",
+            "type": "string"
           },
           "runs": {
             "title": "Runs",
@@ -232,6 +247,14 @@
           },
           "total_tokens_out": {
             "title": "Total Tokens Out",
+            "type": "integer"
+          },
+          "unattributed_runs": {
+            "title": "Unattributed Runs",
+            "type": "integer"
+          },
+          "unpriced_calls": {
+            "title": "Unpriced Calls",
             "type": "integer"
           },
           "used_by": {
@@ -257,6 +280,11 @@
           "total_tokens_in",
           "total_tokens_out",
           "total_cost_usd",
+          "cost_exact",
+          "cost_estimated",
+          "unpriced_calls",
+          "own_cost_usd",
+          "unattributed_runs",
           "spend_today_usd",
           "models"
         ],
@@ -538,6 +566,11 @@
             ],
             "title": "Last Run At"
           },
+          "own_spend_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Own Spend Usd",
+            "type": "string"
+          },
           "referenced_by_flows": {
             "title": "Referenced By Flows",
             "type": "integer"
@@ -557,6 +590,10 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Spend Usd",
             "type": "string"
+          },
+          "unattributed_runs": {
+            "title": "Unattributed Runs",
+            "type": "integer"
           }
         },
         "required": [
@@ -565,7 +602,9 @@
           "runs",
           "runs_by_day",
           "last_run_at",
-          "spend_usd"
+          "spend_usd",
+          "own_spend_usd",
+          "unattributed_runs"
         ],
         "title": "AgentRollupEntry",
         "type": "object"
@@ -1662,15 +1701,25 @@
             "title": "Monthly Limit Usd",
             "type": "string"
           },
+          "unpriced_block_count": {
+            "title": "Unpriced Block Count",
+            "type": "integer"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "warn_threshold_pct": {
+            "title": "Warn Threshold Pct",
+            "type": "integer"
           }
         },
         "required": [
           "monthly_limit_usd",
           "enabled",
+          "warn_threshold_pct",
+          "unpriced_block_count",
           "created_at",
           "updated_at"
         ],
@@ -1695,6 +1744,28 @@
               }
             ],
             "title": "Monthly Limit Usd"
+          },
+          "unpriced_block_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced Block Count"
+          },
+          "warn_threshold_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warn Threshold Pct"
           }
         },
         "required": [
@@ -9687,6 +9758,59 @@
         "title": "ModelCollectionUpdate",
         "type": "object"
       },
+      "ModelPricingCreate": {
+        "description": "T14. `(provider, model)` is the book's key and cannot be edited after the\nfact \u2014 a row that names the wrong model is deleted and re-added, because\nrenaming one silently re-prices every future call for both names.",
+        "properties": {
+          "input_per_1k": {
+            "anyOf": [
+              {
+                "maximum": 999999.999999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Input Per 1K"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "output_per_1k": {
+            "anyOf": [
+              {
+                "maximum": 999999.999999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Output Per 1K"
+          },
+          "provider": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input_per_1k",
+          "output_per_1k",
+          "provider",
+          "model"
+        ],
+        "title": "ModelPricingCreate",
+        "type": "object"
+      },
       "ModelPricingOut": {
         "properties": {
           "id": {
@@ -9711,6 +9835,10 @@
             "title": "Provider",
             "type": "string"
           },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -9723,6 +9851,7 @@
           "model",
           "input_per_1k",
           "output_per_1k",
+          "source",
           "updated_at"
         ],
         "title": "ModelPricingOut",
@@ -13865,9 +13994,27 @@
       "StudioStepOut": {
         "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 `run_steps.model` exists but `record_step` never\n  writes it; `usage_ledger` is the row that actually carries both, keyed by\n  the same `(run_id, node_id)`.\n\nS1/S2 add the four fields the run tree is built from. Each is optional, for\none reason: a run recorded before they shipped has no value to give, and the\ntree must render it degraded rather than refuse to render it or invent a\nzero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a\nmeasured nothing, and the tree draws `\u2014` and `0` differently.\n\nNote what is deliberately **not** here: a child-run id. A sub-flow, a\ncrew-as-node and each loop pass share their parent's `run_id` and namespace\ntheir rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so\n`node_id` on those rows is already the qualified path \u2014 `enrich.format`,\n`batch:3.send`. A whole run tree, nesting and all, therefore arrives in one\nresponse from this one endpoint; there is nothing to link out to and no\nsecond fetch to make.",
         "properties": {
+          "cost_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Source"
+          },
           "cost_usd": {
-            "title": "Cost Usd",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
           },
           "duration_ms": {
             "anyOf": [
@@ -14052,6 +14199,7 @@
           "tokens_in",
           "tokens_out",
           "cost_usd",
+          "cost_source",
           "model",
           "provider",
           "started_at",
@@ -14909,6 +15057,14 @@
             "title": "Cancelled",
             "type": "integer"
           },
+          "cost_estimated": {
+            "title": "Cost Estimated",
+            "type": "number"
+          },
+          "cost_exact": {
+            "title": "Cost Exact",
+            "type": "number"
+          },
           "cost_usd": {
             "title": "Cost Usd",
             "type": "number"
@@ -14932,6 +15088,10 @@
           "tokens_out": {
             "title": "Tokens Out",
             "type": "integer"
+          },
+          "unpriced_calls": {
+            "title": "Unpriced Calls",
+            "type": "integer"
           }
         },
         "required": [
@@ -14941,6 +15101,9 @@
           "cancelled",
           "active_flows",
           "cost_usd",
+          "cost_exact",
+          "cost_estimated",
+          "unpriced_calls",
           "tokens_in",
           "tokens_out"
         ],
@@ -15262,6 +15425,67 @@
         "title": "TriggerHealthPage",
         "type": "object"
       },
+      "UnpricedModel": {
+        "description": "T15: a `(provider, model)` pair that spent tokens nothing could price.\n\nNot a `model_pricing` row \u2014 the opposite, a hole in the book, read back off\n`usage_ledger`. It is what turns \"add a price row\" from advice into a list.",
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "calls",
+          "tokens_in",
+          "tokens_out",
+          "last_seen_at"
+        ],
+        "title": "UnpricedModel",
+        "type": "object"
+      },
+      "UnpricedModelPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnpricedModel"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "window_days"
+        ],
+        "title": "UnpricedModelPage",
+        "type": "object"
+      },
       "UpdateImportOut": {
         "properties": {
           "skill": {
@@ -15388,6 +15612,16 @@
               }
             ]
           },
+          "cost_estimated": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Estimated",
+            "type": "string"
+          },
+          "cost_exact": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Exact",
+            "type": "string"
+          },
           "cost_usd": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Cost Usd",
@@ -15408,6 +15642,10 @@
           "tokens_out": {
             "title": "Tokens Out",
             "type": "integer"
+          },
+          "unpriced_calls": {
+            "title": "Unpriced Calls",
+            "type": "integer"
           }
         },
         "required": [
@@ -15415,6 +15653,9 @@
           "tokens_in",
           "tokens_out",
           "cost_usd",
+          "cost_exact",
+          "cost_estimated",
+          "unpriced_calls",
           "storage_bytes",
           "budget"
         ],

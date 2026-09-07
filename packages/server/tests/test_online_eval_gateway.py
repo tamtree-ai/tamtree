@@ -37,7 +37,7 @@ class ScriptedJudgeGateway(PgEvalGateway):
         self.judge_calls: list[tuple[str, str]] = []
 
     async def _judge_chat(
-        self, workspace_id: str, judge_profile_name: str | None
+        self, workspace_id: str, judge_profile_name: str | None, *, scope: str = "online"
     ) -> Callable[[str, str], Awaitable[str]] | None:
         if not self.reply:
             return None

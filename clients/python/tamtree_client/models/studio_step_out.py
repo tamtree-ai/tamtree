@@ -49,7 +49,8 @@ class StudioStepOut:
     second fetch to make.
 
         Attributes:
-            cost_usd (float):
+            cost_source (Union[None, str]):
+            cost_usd (Union[None, float]):
             duration_ms (Union[None, int]):
             error (Union['StudioStepOutErrorType0', None]):
             finished_at (Union[None, datetime.datetime]):
@@ -70,7 +71,8 @@ class StudioStepOut:
             variables (Union['StudioStepOutVariablesType0', None]):
     """
 
-    cost_usd: float
+    cost_source: Union[None, str]
+    cost_usd: Union[None, float]
     duration_ms: Union[None, int]
     error: Union["StudioStepOutErrorType0", None]
     finished_at: Union[None, datetime.datetime]
@@ -96,6 +98,10 @@ class StudioStepOut:
         from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
         from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
+        cost_source: Union[None, str]
+        cost_source = self.cost_source
+
+        cost_usd: Union[None, float]
         cost_usd = self.cost_usd
 
         duration_ms: Union[None, int]
@@ -166,6 +172,7 @@ class StudioStepOut:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "cost_source": cost_source,
                 "cost_usd": cost_usd,
                 "duration_ms": duration_ms,
                 "error": error,
@@ -197,7 +204,20 @@ class StudioStepOut:
         from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
         d = dict(src_dict)
-        cost_usd = d.pop("cost_usd")
+
+        def _parse_cost_source(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        cost_source = _parse_cost_source(d.pop("cost_source"))
+
+        def _parse_cost_usd(data: object) -> Union[None, float]:
+            if data is None:
+                return data
+            return cast(Union[None, float], data)
+
+        cost_usd = _parse_cost_usd(d.pop("cost_usd"))
 
         def _parse_duration_ms(data: object) -> Union[None, int]:
             if data is None:
@@ -341,6 +361,7 @@ class StudioStepOut:
         variables = _parse_variables(d.pop("variables"))
 
         studio_step_out = cls(
+            cost_source=cost_source,
             cost_usd=cost_usd,
             duration_ms=duration_ms,
             error=error,

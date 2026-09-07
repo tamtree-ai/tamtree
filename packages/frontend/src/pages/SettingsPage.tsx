@@ -11,6 +11,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { Button, CardGrid, Checkbox, ConfirmDialog, EmptyState, Field, Input, Label, NavCard, Notice, PageHeader, RowActionButton, RowActions, Section, Table, TableFrame, Textarea, Td, Th, Tr, fieldClass } from '../components/ui';
+import { PricingPanel } from '../components/models/PricingPanel';
 import { ApiError } from '../lib/api';
 import {
   clearCodeEgressPolicy,
@@ -33,6 +34,7 @@ import { useSession, useSessionActions } from '../lib/session';
 import {
   Activity,
   Building2,
+  CircleDollarSign,
   KeyRound,
   List,
   Lock,
@@ -77,7 +79,7 @@ interface SettingsSectionDef {
   render: (isOwner: boolean) => ReactNode;
 }
 
-type SectionSlug = 'workspace' | 'members' | 'keys' | 'code' | 'audit';
+type SectionSlug = 'workspace' | 'members' | 'keys' | 'pricing' | 'code' | 'audit';
 
 const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   workspace: {
@@ -97,6 +99,12 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
     lede: 'The Bearer keys that call /v1 for this workspace, each shown once.',
     docs: 'extend/api',
     render: () => <KeysPanel />,
+  },
+  pricing: {
+    title: 'Model pricing',
+    lede: 'What each model costs per 1,000 tokens, and which ones Tamtree cannot price.',
+    docs: 'ops/model-pricing',
+    render: () => <PricingPanel />,
   },
   code: {
     title: 'Code security',
@@ -165,6 +173,13 @@ const HUB_CARDS: HubCard[] = [
     title: 'Observability',
     description: 'What runs record, and the tracing backend it is sent to.',
     icon: Activity,
+  },
+  {
+    to: '/settings/pricing',
+    title: 'Model pricing',
+    description: 'Set what models cost, and see which ones have no price at all.',
+    icon: CircleDollarSign,
+    adminOnly: true,
   },
   {
     to: '/settings/code',

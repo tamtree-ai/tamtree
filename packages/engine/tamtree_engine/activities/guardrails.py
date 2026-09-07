@@ -262,7 +262,7 @@ async def build_step_guard(
     if not detectors:
         return None
     rules = await ctx.guardrails.rules(run.workspace_id)
-    judge = await ctx.guardrails.judge(run.workspace_id)
+    judge = await ctx.guardrails.judge(run.workspace_id, run_id=run.run_id, step_id=step_id)
     return StepGuard(
         runner=GuardrailRunner(detectors, rules),
         gateway=ctx.guardrails,
@@ -297,7 +297,7 @@ class GuardrailActivities:
         if not texts:
             return
         rules = await gateway.rules(inp.run.workspace_id)
-        judge = await gateway.judge(inp.run.workspace_id)
+        judge = await gateway.judge(inp.run.workspace_id, run_id=inp.run.run_id)
         config: dict[str, Any] = {}
         if chunk_ids:
             config["chunks"] = await gateway.chunk_texts(inp.run.workspace_id, chunk_ids)

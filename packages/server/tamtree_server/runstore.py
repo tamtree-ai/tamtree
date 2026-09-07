@@ -31,6 +31,7 @@ from tamtree_engine.lifecycle import TERMINAL_STATUSES
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server import telemetry
+from tamtree_server.budget_gate import budget_block
 from tamtree_server.concurrency import concurrency_exceeded
 
 __all__ = ["PostgresPluginGate", "PostgresRunStore", "write_trigger_state"]
@@ -56,6 +57,48 @@ _AUDIT_INSERT = text(
 # record (that is the run's own trigger input, in the object store). 16 KB keeps
 # a health read cheap no matter how fat a tenant's events are.
 SAMPLE_MAX_BYTES = 16 * 1024
+
+
+def _source_rank(expr: str) -> str:
+    """How little a pricing rung is worth, as SQL. `unpriced` < `catalog` <
+    everything exact — the same ordering `tamtree_sdk.pricing.weakest_source`
+    applies within one attempt (T7), expressed here so it can be applied across
+    them without reading the row into Python first."""
+    return f"CASE {expr} WHEN 'unpriced' THEN 0 WHEN 'catalog' THEN 1 ELSE 2 END"
+
+
+#: Decision 5: the usage columns of a step that just spent, folded into what the
+#: step had already spent on earlier attempts.
+#:
+#: This fragment is used **only** when the ledger insert above actually wrote a
+#: row, which is what makes adding safe: the `NOT EXISTS` guard has already
+#: decided whether this is new spend or a redelivery of an attempt that is on
+#: record, so a redelivered write adds nothing and a genuine retry adds its own.
+#: Every other write — the opening `running` row of any attempt, every non-AI
+#: step — leaves these four columns out of the SET clause entirely, which is
+#: what stops a retry's opening write from zeroing what the first attempt spent.
+#:
+#: Deriving the columns from the ledger with a subquery would have been the
+#: obvious alternative and is the wrong one: `usage_ledger` is partitioned by
+#: `created_at`, a `(run_id, node_id)` lookup carries no partition key, and so
+#: every step write in the product would probe every monthly partition.
+#:
+#: `cost_usd` adds only what it knows. An attempt nothing could price carries
+#: NULL and must leave the running total alone rather than erase it — while the
+#: *label* still drops to `unpriced`, because a total missing one attempt's cost
+#: is not an exact figure no matter how exact the attempts in it were.
+_USAGE_ACCUMULATE = (
+    " tokens_in = run_steps.tokens_in + :tokens_in,"
+    " tokens_out = run_steps.tokens_out + :tokens_out,"
+    " cost_usd = CASE WHEN CAST(:cost_usd AS numeric) IS NULL THEN run_steps.cost_usd"
+    " ELSE COALESCE(run_steps.cost_usd, 0) + CAST(:cost_usd AS numeric) END,"
+    " cost_source = CASE"
+    " WHEN CAST(:cost_source AS text) IS NULL THEN run_steps.cost_source"
+    " WHEN run_steps.cost_source IS NULL THEN CAST(:cost_source AS text)"
+    f" WHEN {_source_rank('CAST(:cost_source AS text)')}"
+    f" < {_source_rank('run_steps.cost_source')} THEN CAST(:cost_source AS text)"
+    " ELSE run_steps.cost_source END,"
+)
 
 
 def _capped_sample(sample: dict[str, Any]) -> dict[str, Any]:
@@ -289,6 +332,10 @@ class PostgresRunStore:
                 "node_id": record.node_id,
                 "node_type": record.node_type,
                 "step_index": record.step_index,
+                # Decision 5: which try this is. Only the ledger insert reads it
+                # — `run_steps` stays one row per step, and gets its usage as the
+                # sum over the attempts below.
+                "attempt": record.attempt,
                 "status": record.status,
                 "output_ref": record.output_ref,
                 "duration_ms": record.duration_ms,
@@ -296,6 +343,10 @@ class PostgresRunStore:
                 "tokens_in": record.tokens_in,
                 "tokens_out": record.tokens_out,
                 "cost_usd": record.cost_usd,
+                # T8: which rung of the pricing ladder produced that number.
+                # COALESCEd on update for the same reason the counts are — the
+                # opening `running` write knows no cost and must not erase one.
+                "cost_source": record.cost_source,
                 # S2/S1: unset on the opening `running` write and on every
                 # caller that cannot measure them — see the COALESCE below.
                 "items_in": record.items_in,
@@ -307,12 +358,56 @@ class PostgresRunStore:
                 # report.
                 "variables": (_as_json(record.variables) if record.variables is not None else None),
             }
+            #: Empty unless the ledger insert below writes a row — see
+            #: `_USAGE_ACCUMULATE`. The two must agree: adding to `run_steps`
+            #: without a ledger row (or the reverse) is how the two numbers
+            #: drifted apart in the first place.
+            usage = ""
+            if record.tokens_in or record.tokens_out or record.cost_usd:
+                # P4.9 append-only ledger row, in the same transaction as the
+                # step write and exactly once per (run_id, node_id, attempt) —
+                # the NOT EXISTS guard absorbs at-least-once redelivery of *this*
+                # attempt, and decision 5 added `attempt` so that a genuine
+                # second run of the node is no longer mistaken for one. Before
+                # it, a step that failed twice and succeeded on the third try
+                # ledgered only the first attempt's spend.
+                #
+                # Written **before** the step upsert, not after: the upsert now
+                # reads its usage columns back out of the ledger, so the row has
+                # to be there first.
+                ledgered = await conn.execute(
+                    text(
+                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
+                        " attempt, provider, model, tokens_in, tokens_out,"
+                        " cost_usd, cost_source)"
+                        " SELECT :workspace_id, :run_id, :node_id, :attempt,"
+                        " :provider, :model, :tokens_in, :tokens_out, :cost_usd,"
+                        " :cost_source"
+                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
+                        # P3.4: `IS NOT DISTINCT FROM`, not `=`. Ingest spend
+                        # carries a NULL run_id (0075), and `NULL = NULL` is
+                        # NULL — so `=` would make this guard always pass and
+                        # silently stop deduplicating for exactly those rows.
+                        " WHERE run_id IS NOT DISTINCT FROM :run_id"
+                        " AND node_id = :node_id AND attempt = :attempt)"
+                    ),
+                    params | {"provider": record.provider, "model": record.model},
+                )
+                # `rowcount == 0` means the guard matched: this exact attempt is
+                # already on the ledger (Temporal redelivered the activity after
+                # it committed), so its spend must not be counted a second time.
+                usage = _USAGE_ACCUMULATE if ledgered.rowcount else ""
             updated = await conn.execute(
                 text(
                     "UPDATE run_steps SET status = :status, output_ref = :output_ref,"
                     " duration_ms = :duration_ms, error = CAST(:error AS jsonb),"
-                    " tokens_in = :tokens_in, tokens_out = :tokens_out,"
-                    " cost_usd = :cost_usd,"
+                    # Decision 5: a step's usage is the sum over its *attempts*,
+                    # so a write that spent adds to the row and every other write
+                    # leaves these columns alone (`usage` is empty). Assignment
+                    # made `run_steps` keep whichever attempt wrote last, and let
+                    # a retry's opening `running` write — which knows no usage at
+                    # all — zero what the previous attempt had spent.
+                    f"{usage}"
                     # S2: COALESCE, not assignment. A step is upserted twice —
                     # `running` on the way in, terminal on the way out — and the
                     # counts are only knowable at one of those two moments
@@ -335,62 +430,33 @@ class PostgresRunStore:
                     text(
                         "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                         " node_type, status, output_ref, duration_ms, error,"
-                        " tokens_in, tokens_out, cost_usd,"
+                        " tokens_in, tokens_out, cost_usd, cost_source,"
                         " items_in, items_out, ports, variables, iteration)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
                         " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
+                        " :cost_source,"
                         " :items_in, :items_out, CAST(:ports AS jsonb),"
                         " CAST(:variables AS jsonb), :iteration)"
                     ),
                     params,
-                )
-            if record.tokens_in or record.tokens_out or record.cost_usd:
-                # P4.9 append-only ledger row, in the same transaction as the
-                # step write and exactly once per (run_id, node_id) — the
-                # NOT EXISTS guard absorbs at-least-once activity retries.
-                # (Retried attempts that fail before recording under-count;
-                # the final recorded attempt is what ledgers.)
-                await conn.execute(
-                    text(
-                        "INSERT INTO usage_ledger (workspace_id, run_id, node_id,"
-                        " provider, model, tokens_in, tokens_out, cost_usd)"
-                        " SELECT :workspace_id, :run_id, :node_id, :provider,"
-                        " :model, :tokens_in, :tokens_out, :cost_usd"
-                        " WHERE NOT EXISTS (SELECT 1 FROM usage_ledger"
-                        # P3.4: `IS NOT DISTINCT FROM`, not `=`. Ingest spend
-                        # carries a NULL run_id (0075), and `NULL = NULL` is
-                        # NULL — so `=` would make this guard always pass and
-                        # silently stop deduplicating for exactly those rows.
-                        " WHERE run_id IS NOT DISTINCT FROM :run_id"
-                        " AND node_id = :node_id)"
-                    ),
-                    params | {"provider": record.provider, "model": record.model},
                 )
         # P9.5 observability: count the terminal step + emit its gen_ai span
         # (per-step token/cost as attributes) after the write commits.
         telemetry.record_step_finished(record)
 
     async def budget_exceeded(self, workspace_id: str) -> bool:
-        """P4.9 kill-switch check: month-to-date `usage_ledger` spend against
-        the workspace's enabled budget. One round trip; the ledger sum only
-        runs when an enabled budget row exists."""
+        """P4.9 kill-switch check: the workspace's enabled budget, evaluated at
+        the step boundary. One round trip; the ledger scan only runs when an
+        enabled budget row exists.
+
+        The policy itself lives in `budget_gate` — the engine-side kill switch
+        and the HTTP admission gates were two hand-copied SQL strings until
+        decision 1 gave the budget a second reason to refuse, and a run blocked
+        on one path and admitted on the other is worse than either answer."""
         async with self._engine.begin() as conn:
             await self._begin(conn, workspace_id)
-            row = (
-                await conn.execute(
-                    text(
-                        "SELECT b.monthly_limit_usd <= ("
-                        " SELECT COALESCE(SUM(l.cost_usd), 0) FROM usage_ledger l"
-                        " WHERE l.workspace_id = b.workspace_id"
-                        " AND l.created_at >= date_trunc('month', now())"
-                        ") AS exceeded"
-                        " FROM budgets b WHERE b.workspace_id = :ws AND b.enabled"
-                    ),
-                    {"ws": workspace_id},
-                )
-            ).first()
-        return bool(row.exceeded) if row is not None else False
+            return await budget_block(conn, workspace_id) is not None
 
     async def usage_totals(self, workspace_id: str, run_id: str) -> UsageTotals:
         """P4.9 §6.5 record_usage read-back: the run's summed step usage."""
@@ -401,6 +467,11 @@ class PostgresRunStore:
                     text(
                         "SELECT COALESCE(SUM(tokens_in), 0) AS tokens_in,"
                         " COALESCE(SUM(tokens_out), 0) AS tokens_out,"
+                        # T8: SUM skips NULLs, so an unpriced step contributes
+                        # nothing here and the run reads low. That is deliberate
+                        # and is why `cost_source` exists — T10 reports the band
+                        # (`cost_exact` + `cost_estimated` + `unpriced_calls`)
+                        # rather than letting one number imply it is the truth.
                         " COALESCE(SUM(cost_usd), 0) AS total_cost_usd"
                         " FROM run_steps WHERE run_id = :run_id"
                     ),

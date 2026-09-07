@@ -62,6 +62,11 @@ const EMPTY_INSIGHTS: AgentInsights = {
   total_tokens_in: 0,
   total_tokens_out: 0,
   total_cost_usd: '0',
+  cost_exact: '0',
+  cost_estimated: '0',
+  unpriced_calls: 0,
+  own_cost_usd: '0',
+  unattributed_runs: 0,
   spend_today_usd: '0',
   models: [],
 };
@@ -77,6 +82,11 @@ const ACTIVE_INSIGHTS: AgentInsights = {
   total_tokens_in: 2904312,
   total_tokens_out: 731004,
   total_cost_usd: '51.340000',
+  cost_exact: '51.340000',
+  cost_estimated: '0',
+  unpriced_calls: 0,
+  own_cost_usd: '38.900000',
+  unattributed_runs: 2,
   spend_today_usd: '5.200000',
   models: [{ provider: 'anthropic', model: 'claude-sonnet-4-5', calls: 12 }],
 };
@@ -535,6 +545,27 @@ describe('AgentDetailPage', () => {
       expect(screen.getByText('$5.20')).toBeTruthy(); // spend today
       expect(screen.getByText('Support triage')).toBeTruthy();
       expect(screen.getByText('claude-sonnet-4-5')).toBeTruthy();
+    });
+
+    it('separates the agent\u2019s own spend from the whole-run figure, and says what it cannot split (T12)', async () => {
+      stubApi(ACTIVE_INSIGHTS);
+      mount();
+      // The two figures are different questions, and only the second may be
+      // added up across agents — the labels have to keep them apart.
+      expect(await screen.findByText('Avg / run (whole run)')).toBeTruthy();
+      expect(screen.getByText('Own spend')).toBeTruthy();
+      expect(screen.getByText('$38.90')).toBeTruthy();
+      // And the runs whose spend predates per-member metering are counted, not
+      // quietly folded into the zero side of "own".
+      expect(screen.getByText('Not attributable')).toBeTruthy();
+      expect(screen.getByText('2 runs')).toBeTruthy();
+    });
+
+    it('says nothing about attribution when every run could be split (T12)', async () => {
+      stubApi({ ...ACTIVE_INSIGHTS, unattributed_runs: 0 });
+      mount();
+      expect(await screen.findByText('Own spend')).toBeTruthy();
+      expect(screen.queryByText('Not attributable')).toBeNull();
     });
   });
 

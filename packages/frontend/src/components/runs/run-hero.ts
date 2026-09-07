@@ -365,8 +365,15 @@ export function runHeroTiles(input: RunHeroInput): RunHeroTile[] {
        one: nothing is spending while a run waits on a person, and "so far"
        promises a number that is going to move. */
     label: over || waiting ? 'Cost' : 'Cost so far',
-    value: formatUsd(usage.cost),
-    detail: usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls',
+    value: formatUsd(usage.cost, usage.source),
+    /* T10: an unpriced step's spend is in no total, so the tile says how many
+       there were. Silence there is what let 464,710 real tokens read as $0. */
+    detail:
+      usage.unpricedSteps > 0
+        ? `${formatTokens(usage.tokens)} tokens · ${usage.unpricedSteps} not priced`
+        : usage.tokens > 0
+          ? `${formatTokens(usage.tokens)} tokens`
+          : 'no model calls',
     /* IA10: a run that called no model has nothing to report here, and `$0.00`
        in full ink reads as a measurement rather than as an absence. */
     tone: usage.tokens === 0 && usage.cost === 0 ? 'muted' : undefined,

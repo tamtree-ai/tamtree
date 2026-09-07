@@ -56,7 +56,15 @@ class RecordingRunStore(PollStoreStubs):
 
     def _spent(self) -> Decimal:
         return sum(
-            (record.cost_usd for record in self.steps if record.status != "running"),
+            (
+                record.cost_usd
+                for record in self.steps
+                # T8: `cost_usd` is nullable. SQL `SUM` skips NULLs and so does
+                # this — an unpriced step contributes nothing to a budget here
+                # exactly as it does in Postgres, so the double keeps telling
+                # the truth about the gate rather than a friendlier version.
+                if record.status != "running" and record.cost_usd is not None
+            ),
             Decimal(0),
         )
 

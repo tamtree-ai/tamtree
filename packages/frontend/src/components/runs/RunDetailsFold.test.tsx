@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import { RunDetailsFold } from './RunDetailsFold';
 import type { StepOut, StudioRun } from '../../lib/flows';
+import type { RunUsage } from './run-usage';
 
 const RUN: StudioRun = {
   id: '01980000-0000-7000-8000-00000000000a',
@@ -36,6 +37,7 @@ const step = (overrides: Partial<StepOut> = {}): StepOut => ({
   tokens_in: 0,
   tokens_out: 0,
   cost_usd: 0,
+  cost_source: null,
   model: null,
   provider: null,
   started_at: null,
@@ -48,7 +50,11 @@ const step = (overrides: Partial<StepOut> = {}): StepOut => ({
   ...overrides,
 });
 
-function mount(run: Partial<StudioRun> = {}, steps: StepOut[] = [], usage = { tokens: 140, cost: 0.42 }) {
+function mount(
+  run: Partial<StudioRun> = {},
+  steps: StepOut[] = [],
+  usage: RunUsage = { tokens: 140, cost: 0.42, source: 'billed', unpricedSteps: 0 },
+) {
   return render(
     <MemoryRouter>
       <RunDetailsFold run={{ ...RUN, ...run }} steps={steps} usage={usage} traceLinks={[]} />
@@ -79,10 +85,10 @@ describe('RunDetailsFold — §4.8', () => {
   });
 
   it('tells a run that cost nothing apart from one that has not finished', () => {
-    mount({ status: 'succeeded' }, [], { tokens: 0, cost: 0 });
+    mount({ status: 'succeeded' }, [], { tokens: 0, cost: 0, source: null, unpricedSteps: 0 });
     expect(screen.getByText('This run called no model, so it cost nothing.')).toBeInTheDocument();
 
-    mount({ status: 'running' }, [], { tokens: 0, cost: 0 });
+    mount({ status: 'running' }, [], { tokens: 0, cost: 0, source: null, unpricedSteps: 0 });
     expect(
       screen.getByText('Nothing totalled yet — the cost is written when the run ends.'),
     ).toBeInTheDocument();

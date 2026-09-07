@@ -11,7 +11,7 @@ stream through `_astream`.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -38,6 +38,7 @@ __all__ = [
     "CapturedLlmCall",
     "CrewEventEmitter",
     "EventSink",
+    "MemberUsage",
     "capture_llm_call",
     "capture_payload",
     "map_stream_chunk",
@@ -45,6 +46,7 @@ __all__ = [
     "reset_token_sink",
     "set_capture_sink",
     "set_token_sink",
+    "usage_from_message",
 ]
 
 _CREW_STEP_ID = CREW_STEP_ID  # re-exported spelling; the SDK owns the value
@@ -171,12 +173,22 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _usage_from_message(message: BaseMessage) -> tuple[int, int]:
+def usage_from_message(message: BaseMessage) -> tuple[int, int]:
+    """The message's token counts, or `(0, 0)` when it carries none.
+
+    Subscript, not `getattr`: LangChain's `UsageMetadata` is a **TypedDict**,
+    so `message.usage_metadata` is a plain `dict` at runtime and
+    `getattr(usage, "input_tokens", 0)` silently returns the default on every
+    call. That is exactly what this function did until 2026-09-05, and it cost
+    the crew path 100% of its spend for two months — `emitter.tokens_*` stayed
+    at zero, so `harness.py` never appended a `crew.usage` step and not one
+    crew segment ever reached `usage_ledger`. The `Mapping` check keeps it
+    honest if the annotation ever becomes a real object again."""
     usage = getattr(message, "usage_metadata", None)
-    if usage is None:
+    if not isinstance(usage, Mapping):
         return 0, 0
-    tokens_in = int(getattr(usage, "input_tokens", 0) or 0)
-    tokens_out = int(getattr(usage, "output_tokens", 0) or 0)
+    tokens_in = int(usage.get("input_tokens", 0) or 0)
+    tokens_out = int(usage.get("output_tokens", 0) or 0)
     return tokens_in, tokens_out
 
 
@@ -187,12 +199,58 @@ def _observe_summary(content: Any) -> str:
     return text[: _OBSERVE_MAX - 1] + "…"
 
 
+@dataclass
+class MemberUsage:
+    """One crew member's spend within a segment (T4).
+
+    A member runs as a `SubAgentMiddleware` subagent, so its model calls
+    execute *inside* the lead's `task` tool call and its `AIMessage`s never
+    reach the lead's `stream_mode="updates"` stream. Nothing on that stream
+    can see this spend; it is reported by `MemberUsageMiddleware`, which sits
+    innermost in the member's own middleware stack, and accumulates here.
+
+    Aggregated per member per segment rather than per delegation: the ledger
+    dedupes on `(run_id, node_id)` under at-least-once activity retries, and
+    only a per-segment key is deterministic across a replay — a replayed
+    segment may delegate a different number of times, so per-call rows would
+    either duplicate or vanish.
+
+    `rates` is the member's own `model_pricing` row (its profile's, or the
+    lead's when it did not set one), so a member on a cheap model is not
+    billed at the lead's rate. None leaves cost at 0."""
+
+    member: str
+    provider: str
+    model: str
+    rates: dict[str, Decimal] | None = None
+    tokens_in: int = 0
+    tokens_out: int = 0
+    model_calls: int = 0
+
+    @property
+    def cost_usd(self) -> Decimal:
+        if self.rates is None or not (self.tokens_in or self.tokens_out):
+            return Decimal(0)
+        return step_cost_usd(
+            self.tokens_in,
+            self.tokens_out,
+            input_per_1k=self.rates["input_per_1k"],
+            output_per_1k=self.rates["output_per_1k"],
+        )
+
+
 class CrewEventEmitter:
     """Stateful per-segment emitter: tracks iteration and cumulative usage.
 
     `rates` is the lead profile's `model_pricing` row as
-    `{"input_per_1k": Decimal, "output_per_1k": Decimal}` (P4.9) — member
-    calls price at the lead's rate in v1. None leaves cost at 0."""
+    `{"input_per_1k": Decimal, "output_per_1k": Decimal}` (P4.9). None leaves
+    cost at 0.
+
+    `tokens_in`/`tokens_out`/`cost_usd` are the **lead's** spend only, because
+    that is what the segment's own `crew.usage` row carries; each member's is
+    kept separately in `member_usage` and ledgered as its own row (T4). The
+    two sets never overlap, so a rollup may sum them. The live `UsageEvent`
+    does exactly that — it reports the run's spend, which includes members."""
 
     def __init__(
         self,
@@ -213,6 +271,18 @@ class CrewEventEmitter:
         # CW5: `task` tool_call_id -> member name, so the member's returned
         # result (the ToolMessage for that call) is attributed to the member.
         self._member_by_call: dict[str, str] = {}
+        # T4: member name -> that member's spend this segment. Registered at
+        # graph-build time (so the provider/model/rates are the member's own,
+        # resolved once) and filled in by `MemberUsageMiddleware`.
+        self._member_usage: dict[str, MemberUsage] = {}
+
+    @property
+    def model_calls(self) -> int:
+        """How many model replies this segment saw. The signal that separates
+        "this segment spent nothing" from "this segment lost its usage" — a
+        zero-token segment with calls on the clock is a defect, not a free
+        run, and `harness.py` records it as one rather than dropping it."""
+        return self._iteration
 
     @property
     def tokens_in(self) -> int:
@@ -224,7 +294,8 @@ class CrewEventEmitter:
 
     @property
     def cost_usd(self) -> Decimal:
-        """Cumulative segment cost at the configured rates (P4.9)."""
+        """The **lead's** cost this segment at the configured rates (P4.9).
+        Members price separately, at their own rates — see `total_cost_usd`."""
         if self._rates is None or not (self._tokens_in or self._tokens_out):
             return Decimal(0)
         return step_cost_usd(
@@ -233,6 +304,75 @@ class CrewEventEmitter:
             input_per_1k=self._rates["input_per_1k"],
             output_per_1k=self._rates["output_per_1k"],
         )
+
+    @property
+    def member_usage(self) -> list[MemberUsage]:
+        """Each registered member's spend, in registration order. Members that
+        were never delegated to have `model_calls == 0`; the harness skips
+        those rather than writing an empty ledger row for every member a crew
+        merely *could* have used."""
+        return list(self._member_usage.values())
+
+    @property
+    def total_tokens_in(self) -> int:
+        return self._tokens_in + sum(u.tokens_in for u in self._member_usage.values())
+
+    @property
+    def total_tokens_out(self) -> int:
+        return self._tokens_out + sum(u.tokens_out for u in self._member_usage.values())
+
+    @property
+    def total_cost_usd(self) -> Decimal:
+        """Lead + members, each priced at its own profile's rate."""
+        return self.cost_usd + sum(
+            (u.cost_usd for u in self._member_usage.values()), start=Decimal(0)
+        )
+
+    def register_member(
+        self,
+        member: str,
+        *,
+        provider: str,
+        model: str,
+        rates: dict[str, Decimal] | None = None,
+    ) -> None:
+        """Declare a member whose spend this segment may need to account for
+        (T4). Called once per member as the graph is built, so the profile
+        resolution happens once rather than on every model call."""
+        self._member_usage.setdefault(
+            member, MemberUsage(member=member, provider=provider, model=model, rates=rates)
+        )
+
+    async def on_member_usage(self, member: str, tokens_in: int, tokens_out: int) -> None:
+        """One member model call, reported by `MemberUsageMiddleware`.
+
+        Recorded even at `(0, 0)`: the call count is what separates "this
+        member did no work" from "this member's usage was lost", exactly as
+        `model_calls` does for the lead — the distinction whose absence hid
+        the crew capture bug for two months.
+
+        An unregistered member (the ad-hoc general-purpose subagent when the
+        harness did not register it, or a name that changed under us) is still
+        recorded, with an empty provider/model, rather than dropped.
+        """
+        usage = self._member_usage.get(member)
+        if usage is None:
+            usage = MemberUsage(member=member, provider="", model="")
+            self._member_usage[member] = usage
+        usage.model_calls += 1
+        usage.tokens_in += tokens_in
+        usage.tokens_out += tokens_out
+        if tokens_in or tokens_out:
+            await self._publish(
+                UsageEvent(
+                    run_id=self._run_id,
+                    seq=0,
+                    ts=_now(),
+                    tokens_in=self.total_tokens_in,
+                    tokens_out=self.total_tokens_out,
+                    cost_usd=float(self.total_cost_usd),
+                )
+            )
 
     async def _publish(self, event: RunEvent) -> None:
         if self._sink is None:
@@ -250,7 +390,7 @@ class CrewEventEmitter:
         if isinstance(content, str) and content and not self._streamed_this_turn:
             await self.on_token_delta(content)
         self._streamed_this_turn = False
-        tokens_in, tokens_out = _usage_from_message(message)
+        tokens_in, tokens_out = usage_from_message(message)
         if tokens_in or tokens_out:
             self._tokens_in += tokens_in
             self._tokens_out += tokens_out
@@ -259,9 +399,12 @@ class CrewEventEmitter:
                     run_id=self._run_id,
                     seq=0,
                     ts=_now(),
-                    tokens_in=self._tokens_in,
-                    tokens_out=self._tokens_out,
-                    cost_usd=float(self.cost_usd),
+                    # Totals, not the lead's own: this event is the run's live
+                    # spend readout, and a crew that delegates spends most of
+                    # it inside its members.
+                    tokens_in=self.total_tokens_in,
+                    tokens_out=self.total_tokens_out,
+                    cost_usd=float(self.total_cost_usd),
                 )
             )
         for call in message.tool_calls or []:

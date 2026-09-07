@@ -20,12 +20,17 @@ class AgentInsights:
         avg_run_ms (Union[None, float]):
         avg_tokens_in_per_turn (Union[None, int]):
         avg_tokens_out_per_turn (Union[None, int]):
+        cost_estimated (str):
+        cost_exact (str):
         models (list['AgentModelUsage']):
+        own_cost_usd (str):
         runs (int):
         spend_today_usd (str):
         total_cost_usd (str):
         total_tokens_in (int):
         total_tokens_out (int):
+        unattributed_runs (int):
+        unpriced_calls (int):
         used_by (list['AgentUsedByFlow']):
         window_days (int):
     """
@@ -34,12 +39,17 @@ class AgentInsights:
     avg_run_ms: Union[None, float]
     avg_tokens_in_per_turn: Union[None, int]
     avg_tokens_out_per_turn: Union[None, int]
+    cost_estimated: str
+    cost_exact: str
     models: list["AgentModelUsage"]
+    own_cost_usd: str
     runs: int
     spend_today_usd: str
     total_cost_usd: str
     total_tokens_in: int
     total_tokens_out: int
+    unattributed_runs: int
+    unpriced_calls: int
     used_by: list["AgentUsedByFlow"]
     window_days: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -57,10 +67,16 @@ class AgentInsights:
         avg_tokens_out_per_turn: Union[None, int]
         avg_tokens_out_per_turn = self.avg_tokens_out_per_turn
 
+        cost_estimated = self.cost_estimated
+
+        cost_exact = self.cost_exact
+
         models = []
         for models_item_data in self.models:
             models_item = models_item_data.to_dict()
             models.append(models_item)
+
+        own_cost_usd = self.own_cost_usd
 
         runs = self.runs
 
@@ -71,6 +87,10 @@ class AgentInsights:
         total_tokens_in = self.total_tokens_in
 
         total_tokens_out = self.total_tokens_out
+
+        unattributed_runs = self.unattributed_runs
+
+        unpriced_calls = self.unpriced_calls
 
         used_by = []
         for used_by_item_data in self.used_by:
@@ -87,12 +107,17 @@ class AgentInsights:
                 "avg_run_ms": avg_run_ms,
                 "avg_tokens_in_per_turn": avg_tokens_in_per_turn,
                 "avg_tokens_out_per_turn": avg_tokens_out_per_turn,
+                "cost_estimated": cost_estimated,
+                "cost_exact": cost_exact,
                 "models": models,
+                "own_cost_usd": own_cost_usd,
                 "runs": runs,
                 "spend_today_usd": spend_today_usd,
                 "total_cost_usd": total_cost_usd,
                 "total_tokens_in": total_tokens_in,
                 "total_tokens_out": total_tokens_out,
+                "unattributed_runs": unattributed_runs,
+                "unpriced_calls": unpriced_calls,
                 "used_by": used_by,
                 "window_days": window_days,
             }
@@ -135,12 +160,18 @@ class AgentInsights:
 
         avg_tokens_out_per_turn = _parse_avg_tokens_out_per_turn(d.pop("avg_tokens_out_per_turn"))
 
+        cost_estimated = d.pop("cost_estimated")
+
+        cost_exact = d.pop("cost_exact")
+
         models = []
         _models = d.pop("models")
         for models_item_data in _models:
             models_item = AgentModelUsage.from_dict(models_item_data)
 
             models.append(models_item)
+
+        own_cost_usd = d.pop("own_cost_usd")
 
         runs = d.pop("runs")
 
@@ -151,6 +182,10 @@ class AgentInsights:
         total_tokens_in = d.pop("total_tokens_in")
 
         total_tokens_out = d.pop("total_tokens_out")
+
+        unattributed_runs = d.pop("unattributed_runs")
+
+        unpriced_calls = d.pop("unpriced_calls")
 
         used_by = []
         _used_by = d.pop("used_by")
@@ -166,12 +201,17 @@ class AgentInsights:
             avg_run_ms=avg_run_ms,
             avg_tokens_in_per_turn=avg_tokens_in_per_turn,
             avg_tokens_out_per_turn=avg_tokens_out_per_turn,
+            cost_estimated=cost_estimated,
+            cost_exact=cost_exact,
             models=models,
+            own_cost_usd=own_cost_usd,
             runs=runs,
             spend_today_usd=spend_today_usd,
             total_cost_usd=total_cost_usd,
             total_tokens_in=total_tokens_in,
             total_tokens_out=total_tokens_out,
+            unattributed_runs=unattributed_runs,
+            unpriced_calls=unpriced_calls,
             used_by=used_by,
             window_days=window_days,
         )

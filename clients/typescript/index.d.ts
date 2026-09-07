@@ -712,8 +712,14 @@ export interface components {
             avg_tokens_in_per_turn: number | null;
             /** Avg Tokens Out Per Turn */
             avg_tokens_out_per_turn: number | null;
+            /** Cost Estimated */
+            cost_estimated: string;
+            /** Cost Exact */
+            cost_exact: string;
             /** Models */
             models: components["schemas"]["AgentModelUsage"][];
+            /** Own Cost Usd */
+            own_cost_usd: string;
             /** Runs */
             runs: number;
             /** Spend Today Usd */
@@ -724,6 +730,10 @@ export interface components {
             total_tokens_in: number;
             /** Total Tokens Out */
             total_tokens_out: number;
+            /** Unattributed Runs */
+            unattributed_runs: number;
+            /** Unpriced Calls */
+            unpriced_calls: number;
             /** Used By */
             used_by: components["schemas"]["AgentUsedByFlow"][];
             /** Window Days */
@@ -815,6 +825,8 @@ export interface components {
             agent_id: string;
             /** Last Run At */
             last_run_at: string | null;
+            /** Own Spend Usd */
+            own_spend_usd: string;
             /** Referenced By Flows */
             referenced_by_flows: number;
             /** Runs */
@@ -823,6 +835,8 @@ export interface components {
             runs_by_day: number[];
             /** Spend Usd */
             spend_usd: string;
+            /** Unattributed Runs */
+            unattributed_runs: number;
         };
         /** AgentRollupTotals */
         AgentRollupTotals: {
@@ -1182,11 +1196,15 @@ export interface components {
             enabled: boolean;
             /** Monthly Limit Usd */
             monthly_limit_usd: string;
+            /** Unpriced Block Count */
+            unpriced_block_count: number;
             /**
              * Updated At
              * Format: date-time
              */
             updated_at: string;
+            /** Warn Threshold Pct */
+            warn_threshold_pct: number;
         };
         /** BudgetPut */
         BudgetPut: {
@@ -1197,6 +1215,10 @@ export interface components {
             enabled: boolean;
             /** Monthly Limit Usd */
             monthly_limit_usd: number | string;
+            /** Unpriced Block Count */
+            unpriced_block_count?: number | null;
+            /** Warn Threshold Pct */
+            warn_threshold_pct?: number | null;
         };
         /** CatalogAuthorOut */
         CatalogAuthorOut: {
@@ -4286,6 +4308,22 @@ export interface components {
             /** Name */
             name?: string | null;
         };
+        /**
+         * ModelPricingCreate
+         * @description T14. `(provider, model)` is the book's key and cannot be edited after the
+         *     fact — a row that names the wrong model is deleted and re-added, because
+         *     renaming one silently re-prices every future call for both names.
+         */
+        ModelPricingCreate: {
+            /** Input Per 1K */
+            input_per_1k: number | string;
+            /** Model */
+            model: string;
+            /** Output Per 1K */
+            output_per_1k: number | string;
+            /** Provider */
+            provider: string;
+        };
         /** ModelPricingOut */
         ModelPricingOut: {
             /** Id */
@@ -4298,6 +4336,8 @@ export interface components {
             output_per_1k: string;
             /** Provider */
             provider: string;
+            /** Source */
+            source: string;
             /**
              * Updated At
              * Format: date-time
@@ -6081,8 +6121,10 @@ export interface components {
          *     second fetch to make.
          */
         StudioStepOut: {
+            /** Cost Source */
+            cost_source: string | null;
             /** Cost Usd */
-            cost_usd: number;
+            cost_usd: number | null;
             /** Duration Ms */
             duration_ms: number | null;
             /** Error */
@@ -6469,6 +6511,10 @@ export interface components {
             active_flows: number;
             /** Cancelled */
             cancelled: number;
+            /** Cost Estimated */
+            cost_estimated: number;
+            /** Cost Exact */
+            cost_exact: number;
             /** Cost Usd */
             cost_usd: number;
             /** Failed */
@@ -6481,6 +6527,8 @@ export interface components {
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+            /** Unpriced Calls */
+            unpriced_calls: number;
         };
         /**
          * TraceExportStatus
@@ -6611,6 +6659,37 @@ export interface components {
              */
             items: components["schemas"]["TriggerHealthOut"][];
         };
+        /**
+         * UnpricedModel
+         * @description T15: a `(provider, model)` pair that spent tokens nothing could price.
+         *
+         *     Not a `model_pricing` row — the opposite, a hole in the book, read back off
+         *     `usage_ledger`. It is what turns "add a price row" from advice into a list.
+         */
+        UnpricedModel: {
+            /** Calls */
+            calls: number;
+            /**
+             * Last Seen At
+             * Format: date-time
+             */
+            last_seen_at: string;
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+            /** Tokens In */
+            tokens_in: number;
+            /** Tokens Out */
+            tokens_out: number;
+        };
+        /** UnpricedModelPage */
+        UnpricedModelPage: {
+            /** Items */
+            items: components["schemas"]["UnpricedModel"][];
+            /** Window Days */
+            window_days: number;
+        };
         /** UpdateImportOut */
         UpdateImportOut: {
             skill: components["schemas"]["SkillOut"];
@@ -6655,6 +6734,10 @@ export interface components {
         /** UsageSummaryOut */
         UsageSummaryOut: {
             budget: components["schemas"]["BudgetOut"] | null;
+            /** Cost Estimated */
+            cost_estimated: string;
+            /** Cost Exact */
+            cost_exact: string;
             /** Cost Usd */
             cost_usd: string;
             /** Month */
@@ -6665,6 +6748,8 @@ export interface components {
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+            /** Unpriced Calls */
+            unpriced_calls: number;
         };
         /** UsedConfigOut */
         UsedConfigOut: {

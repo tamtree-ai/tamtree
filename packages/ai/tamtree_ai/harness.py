@@ -32,14 +32,21 @@ Member attribution + spend (CW5/LL5, v1 boundary): the segment streams with
 `stream_mode="updates"` (interrupt-safe), under which a subagent runs entirely
 inside the `tools` node and its **internal** messages never surface to the
 parent stream. So a member's token/act/think events are not individually
-streamed, and a member's LLM spend is **not separately metered** — the
-`crew.usage` step captures the lead-segment's spend at the lead's resolved
-profile. What IS attributed: the delegation (`act` with `act_type="delegate"`,
-`target=member`) and the member's **returned result** (the `task` ToolMessage
-→ an `observe` stamped with `member`, CW5). Full per-member streaming + spend
-metering would require `subgraphs=True` streaming, which rewrites this
+streamed. What IS attributed on the stream: the delegation (`act` with
+`act_type="delegate"`, `target=member`) and the member's **returned result**
+(the `task` ToolMessage → an `observe` stamped with `member`, CW5). Full
+per-member *streaming* would require `subgraphs=True`, which rewrites this
 interrupt/budget/exactly-once loop — deferred rather than destabilize the
 §6.4.1 path (tracked as a known v1 limitation).
+
+Member **spend**, however, is metered as of T4, and not through the stream:
+`MemberUsageMiddleware` (`usage_middleware.py`) sits innermost in each
+member's own middleware stack, so it wraps the member's model call from inside
+the subagent where the stream cannot reach. Each member that ran returns its
+own `crew.usage` step, keyed `crew-usage:{segment_seq}:{member}` and priced at
+that member's own profile; the lead's `crew-usage:{segment_seq}` row carries
+the lead's spend alone. The two sets are disjoint and may be summed. Before
+T4 a crew's member tokens were not mis-attributed — they were lost.
 
 Nothing outside `packages/ai` imports deepagents/langchain (§20.2 rule 3);
 the engine reaches this through `RuntimeContext.crew`. The LangGraph
@@ -103,6 +110,7 @@ from tamtree_ai.prompt import ContextBudgeter, PromptAssemblyInput, assemble_sys
 from tamtree_ai.providers import CascadingChatModel, get_chat_model
 from tamtree_ai.skillmd import skill_bodies
 from tamtree_ai.tool_runtime import SimulatedToolRuntime
+from tamtree_ai.usage_middleware import MemberUsageMiddleware
 
 __all__ = [
     "CrewConfig",
@@ -309,7 +317,9 @@ class GuardrailSource(Protocol):
         self, workspace_id: str, *, agent_version_id: str | None = None
     ) -> list[GuardrailRule]: ...
 
-    async def judge(self, workspace_id: str) -> Any | None: ...
+    async def judge(
+        self, workspace_id: str, *, run_id: str | None = None, step_id: str | None = None
+    ) -> Any | None: ...
 
     async def record_event(self, record: GuardrailEventRecord) -> None: ...
 
@@ -947,8 +957,23 @@ class CrewSegmentRunner:
     async def _model_for(
         self, workspace_id: str, profile_name: str | None, tier: str | None = None
     ) -> BaseChatModel:
-        """The lead/member chat model (P6.6). Resolves the ordered route
-        candidates (pin `profile_name` → `tier` route → workspace default);
+        """The lead/member chat model — `_routed_model` without its profile."""
+        model, _ = await self._routed_model(workspace_id, profile_name, tier)
+        return model
+
+    async def _routed_model(
+        self, workspace_id: str, profile_name: str | None, tier: str | None = None
+    ) -> tuple[BaseChatModel, dict[str, Any]]:
+        """The lead/member chat model **and the profile it primarily routes
+        to** (P6.6). Both come out of one `resolve_route` call because T4
+        needs the pair: a member's usage row carries its own provider/model,
+        and resolving the route twice to learn them would double the lookup on
+        every segment build. The profile is the primary (first) candidate — a
+        cascade that fails over mid-segment is the same flat approximation the
+        lead's own row already makes.
+
+        Resolves the ordered route candidates (pin `profile_name` → `tier`
+        route → workspace default);
         a single candidate is used directly, an ordered list becomes a
         `CascadingChatModel` that fails over (and, once the P7 judge is wired,
         escalates) across them. The injected `model_factory` builds one model
@@ -967,9 +992,8 @@ class CrewSegmentRunner:
         if not profiles:
             raise ValueError(f"no model profile {profile_name!r} (or workspace default)")
         models = [self._model_factory(profile) for profile in profiles]
-        if len(models) == 1:
-            return models[0]
-        return CascadingChatModel(models=models)
+        model = models[0] if len(models) == 1 else CascadingChatModel(models=models)
+        return model, profiles[0]
 
     # -- P6.4 per-end-user memory ----------------------------------------
 
@@ -1240,7 +1264,7 @@ class CrewSegmentRunner:
         if not detectors:
             return None
         rules = await source.rules(run.workspace_id)
-        judge = await source.judge(run.workspace_id)
+        judge = await source.judge(run.workspace_id, run_id=run.run_id)
 
         async def _emit(decision: GuardrailDecision) -> None:
             await source.record_event(
@@ -1279,7 +1303,7 @@ class CrewSegmentRunner:
         tool_runtime: ToolRuntime | None,
         binary_sink: dict[str, BinaryRef] | None = None,
     ) -> Any:
-        lead_model = await self._model_for(
+        lead_model, lead_profile = await self._routed_model(
             run.workspace_id, config.model_profile, config.model_tier
         )
         guard = await self._guardrail_middleware(run, emitter)
@@ -1295,12 +1319,14 @@ class CrewSegmentRunner:
             [guard] if guard is not None else []
         )
         subagents: list[SubAgent] = []
+        rates_by_profile: dict[tuple[str, str], dict[str, Any] | None] = {}
         for member in config.members:
-            member_model = (
-                await self._model_for(run.workspace_id, member.model_profile, member.model_tier)
-                if (member.model_profile or member.model_tier)
-                else lead_model
-            )
+            if member.model_profile or member.model_tier:
+                member_model, member_profile = await self._routed_model(
+                    run.workspace_id, member.model_profile, member.model_tier
+                )
+            else:
+                member_model, member_profile = lead_model, lead_profile
             # CW3: a member is a full subagent — its own tools (materialized
             # through the same ToolRuntime seam as the lead) and skills (slot ④
             # in its system prompt). The approval gate wraps a member's
@@ -1312,6 +1338,16 @@ class CrewSegmentRunner:
                 member_gate = self._approval_gate(member.tools)
                 if member_gate is not None:
                     member_middleware.append(member_gate)
+            # T4: last = innermost, so it wraps the model call itself and
+            # counts a guardrail `regenerate`'s second call too. This is the
+            # only place a member's spend is visible — its messages never
+            # reach the lead's `updates` stream (see `usage_middleware`).
+            await self._register_member_usage(
+                emitter, member.name, member_profile, rates_by_profile
+            )
+            member_middleware.append(
+                MemberUsageMiddleware(member=member.name, report=emitter.on_member_usage)
+            )
             subagents.append(
                 SubAgent(
                     name=member.name,
@@ -1323,13 +1359,22 @@ class CrewSegmentRunner:
                 )
             )
         if config.allow_general_subagents:  # per-crew opt-in (§5.1)
+            # T4: the ad-hoc subagent spends the lead's model on the lead's
+            # rate but is no more visible on the stream than a named member,
+            # so it is metered under its own name rather than left as the one
+            # remaining hole in the segment's accounting.
+            general = str(GENERAL_PURPOSE_SUBAGENT["name"])
+            await self._register_member_usage(emitter, general, lead_profile, rates_by_profile)
             subagents.append(
                 SubAgent(
                     {
                         **GENERAL_PURPOSE_SUBAGENT,
                         "model": lead_model,
                         "tools": [],
-                        "middleware": base_member_middleware,
+                        "middleware": [
+                            *base_member_middleware,
+                            MemberUsageMiddleware(member=general, report=emitter.on_member_usage),
+                        ],
                     }
                 )
             )
@@ -1376,6 +1421,26 @@ class CrewSegmentRunner:
             middleware=middleware,
             checkpointer=self._threads.saver,
         )
+
+    async def _register_member_usage(
+        self,
+        emitter: CrewEventEmitter,
+        member: str,
+        profile: dict[str, Any],
+        cache: dict[tuple[str, str], dict[str, Any] | None],
+    ) -> None:
+        """T4: declare a member's provider/model/rates on the emitter, so its
+        usage row prices at its own profile rather than the lead's.
+
+        `cache` is per segment build: members commonly share a profile (they
+        all inherit the lead's unless they set one), and pricing is a store
+        lookup per distinct `(provider, model)`, not per member."""
+        provider = str(profile["provider"])
+        model = str(profile["model"])
+        key = (provider, model)
+        if key not in cache:
+            cache[key] = await self._models.resolve_pricing(provider, model)
+        emitter.register_member(member, provider=provider, model=model, rates=cache[key])
 
     def _capture_sink(
         self, run: _SegmentRun, emitter: CrewEventEmitter, segment_seq: int
@@ -1745,10 +1810,30 @@ class CrewSegmentRunner:
             }
             for index, member in enumerate(delegations)
         ]
-        if emitter.tokens_in or emitter.tokens_out:
+        if emitter.model_calls:
             # P4.9: the segment's spend as one usage step — keyed by the
             # workflow's deterministic `segment_seq` so at-least-once retries
             # upsert (and ledger) exactly once per segment.
+            #
+            # Gated on *calls made*, not tokens counted. The old gate was
+            # `if emitter.tokens_in or emitter.tokens_out`, which made a usage
+            # bug indistinguishable from a segment that did no work: when
+            # `usage_from_message` was reading a TypedDict with `getattr` and
+            # returning `(0, 0)` for everything, this branch simply never ran
+            # and two months of crew spend left no trace anywhere to notice.
+            # A segment that called a model and counted nothing is now recorded
+            # with zero tokens and shouted about, so the next occurrence shows
+            # up in a day rather than a quarter.
+            if not (emitter.tokens_in or emitter.tokens_out):
+                _log.warning(
+                    "crew segment %s made %d model call(s) but reported no tokens "
+                    "(provider=%s model=%s) — usage capture is broken for this provider; "
+                    "the run's cost will read as zero",
+                    seg.segment_seq,
+                    emitter.model_calls,
+                    lead_profile["provider"] if lead_profile else "?",
+                    lead_profile["model"] if lead_profile else "?",
+                )
             result["steps"].append(
                 {
                     "run_id": run.run_id,
@@ -1762,6 +1847,46 @@ class CrewSegmentRunner:
                     "cost_usd": str(emitter.cost_usd),
                     "provider": str(lead_profile["provider"]) if lead_profile else "",
                     "model": str(lead_profile["model"]) if lead_profile else "",
+                }
+            )
+        # T4: one more usage row per member that actually ran, keyed
+        # `crew-usage:{segment_seq}:{member}` — deterministic per segment, so
+        # an at-least-once activity retry upserts (and ledgers) each member
+        # exactly once, and distinct from the lead's key, so the two never
+        # collide. The rows do not overlap: `emitter.tokens_*` above is the
+        # lead's own spend, and a member's messages never reach the stream it
+        # is built from, so a rollup may sum lead and members freely.
+        #
+        # Per member, not per delegation, on purpose. A replayed segment may
+        # delegate a different number of times — per-call keys would either
+        # duplicate spend or lose it, and the ledger has no way to tell which.
+        for usage in emitter.member_usage:
+            if not usage.model_calls:
+                continue  # a member the lead never called costs nothing
+            if not (usage.tokens_in or usage.tokens_out):
+                _log.warning(
+                    "crew member %r in segment %s made %d model call(s) but reported no "
+                    "tokens (provider=%s model=%s) — usage capture is broken for this "
+                    "provider; the member's spend will read as zero",
+                    usage.member,
+                    seg.segment_seq,
+                    usage.model_calls,
+                    usage.provider or "?",
+                    usage.model or "?",
+                )
+            result["steps"].append(
+                {
+                    "run_id": run.run_id,
+                    "workspace_id": run.workspace_id,
+                    "node_id": f"crew-usage:{seg.segment_seq}:{usage.member}",
+                    "node_type": "crew.usage",
+                    "step_index": seg.segment_seq,
+                    "status": "succeeded",
+                    "tokens_in": usage.tokens_in,
+                    "tokens_out": usage.tokens_out,
+                    "cost_usd": str(usage.cost_usd),
+                    "provider": usage.provider,
+                    "model": usage.model,
                 }
             )
         return result

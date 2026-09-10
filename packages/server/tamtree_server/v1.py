@@ -1723,13 +1723,21 @@ async def post_conversation_message(
 
 
 class RunDecisionIn(BaseModel):
-    """One answer to a run parked on a §6.8 approval gate. `node_id` names the
-    gate being answered — carried so a client that raced a resume is answering
-    something it can still identify, and so the audit row says *what* was
-    approved rather than only that something was."""
+    """One answer to a run parked for a person. `node_id` names the gate being
+    answered — carried so a client that raced a resume is answering something
+    it can still identify, and so the audit row says *what* was approved rather
+    than only that something was.
 
-    node_id: str
-    decision: Literal["approve", "reject"]
+    Both fields are optional because a run parks for two different reasons. A
+    §6.8 approval gate wants a verdict, and `node_id` identifies which gate. A
+    crew node's `request_human_input` (P4.10b) wants prose — the agent asked a
+    question — and forcing an approve/reject onto it would hand the harness a
+    decision dict where it is waiting for a reply string, which resumes the
+    agent with nonsense. Omitting `decision` sends `message` through as a plain
+    reply; the park's own event supplies the node id."""
+
+    node_id: str = ""
+    decision: Literal["approve", "reject"] | None = None
     message: str = ""
 
 
@@ -1770,8 +1778,36 @@ async def post_run_decision(
             raise ApiError(
                 409, "conflict", f"run {run_id} is not waiting for anyone (status {row.status})"
             )
+        # P4.10b: `run-{run_id}` is the *top-level* execution, which is the
+        # right address for a pipeline's own approval gate but not for a crew
+        # running as a node — that crew is a child at `run-{run_id}-{prefix}`,
+        # and it is the one holding the interrupt. Both parks name their
+        # execution on the `awaiting_human` event, so the latest one says where
+        # to signal; the plain run id stays the fallback for older runs.
+        park = (
+            await conn.execute(
+                text(
+                    "SELECT payload FROM run_events WHERE run_id = :id"
+                    " AND event = 'awaiting_human' ORDER BY seq DESC LIMIT 1"
+                ),
+                {"id": run_id},
+            )
+        ).first()
+        payload = park.payload if park is not None else None
+        target = f"run-{run_id}"
+        parked_node = ""
+        if isinstance(payload, dict):
+            named = payload.get("workflow_id")
+            if isinstance(named, str) and named:
+                target = named
+            at = payload.get("node_id")
+            if isinstance(at, str):
+                parked_node = at
         try:
-            await deps.temporal.get_workflow_handle(f"run-{run_id}").signal(
+            # Both workflow types declare `human_input` with the same
+            # `HumanMessage` payload, and Temporal dispatches signals by name —
+            # so one call answers a pipeline gate or a nested crew alike.
+            await deps.temporal.get_workflow_handle(target).signal(
                 PipelineWorkflow.human_input, message
             )
         except RPCError as error:
@@ -1789,7 +1825,10 @@ async def post_run_decision(
             action="run.approval",
             target_type="run",
             target_id=run_id,
-            metadata={"node_id": body.node_id, "decision": body.decision},
+            # A crew reply names no gate, so fall back to the node the park
+            # itself reported — an audit row that cannot say what was answered
+            # is not much of an audit row.
+            metadata={"node_id": body.node_id or parked_node, "decision": body.decision},
         )
     await _publish_human_message(deps, run_id, message)
     return MessageAccepted(run_id=run_id)

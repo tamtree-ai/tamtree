@@ -51,7 +51,8 @@ _KNOWLEDGE_SQL = text(
 
 _TOOLS_SQL = text(
     "SELECT t.id, t.kind::text AS kind, t.side_effecting, t.endpoint, t.entrypoint,"
-    " t.mcp_tool_name, t.mcp_server_id, at.allow_autonomous"
+    " t.mcp_tool_name, t.mcp_server_id, t.description, t.input_schema,"
+    " at.allow_autonomous"
     " FROM agent_tools at JOIN tools t ON t.id = at.tool_id"
     " WHERE at.agent_version_id = :vid ORDER BY at.attach_order"
 )
@@ -68,7 +69,7 @@ _TOOLS_SQL = text(
 # blocks it; this makes the guarantee local and testable.
 _TOOLS_BY_ID_SQL = text(
     "SELECT t.id, t.kind::text AS kind, t.side_effecting, t.endpoint, t.entrypoint,"
-    " t.mcp_tool_name, t.mcp_server_id"
+    " t.mcp_tool_name, t.mcp_server_id, t.description, t.input_schema"
     " FROM unnest(CAST(:tool_ids AS uuid[])) WITH ORDINALITY AS tid(id, ord)"
     " JOIN tools t ON t.id = tid.id"
     " WHERE t.workspace_id = :ws"
@@ -159,6 +160,14 @@ def _tool_spec(row: Any) -> dict[str, Any]:
         "endpoint": row.endpoint,
         "entrypoint": row.entrypoint or row.mcp_tool_name,
         "mcp_server_id": str(row.mcp_server_id) if row.mcp_server_id else None,
+        # Contracts 1.33.0: the catalog's own description and JSON Schema, which
+        # is what the model is shown. Both projections carry them, so a crew
+        # member and an agent's own attachment advertise the same tool the same
+        # way. `input_schema` is NOT NULL defaulting to `{}`, and a `native`
+        # tool simply has nothing there — `ToolSpec.advertised_input_schema`
+        # falls back for it.
+        "description": row.description or "",
+        "input_schema": row.input_schema if isinstance(row.input_schema, dict) else {},
     }
 
 
@@ -185,7 +194,20 @@ def _knowledge_tool_spec(bases: list[dict[str, str]]) -> dict[str, Any]:
     `config.kb_ids` is the allowlist the runtime enforces; `config.kbs` carries
     the names, which is what makes the refusal message and the instructions
     addendum readable. Neither is per-call `input`, deliberately: the model
-    supplies that, so an allowlist there would be one the model can rewrite."""
+    supplies that, so an allowlist there would be one the model can rewrite.
+
+    Contracts 1.33.0: the spec now also declares what it takes. `kb_id` and
+    `query` are what `KnowledgeSearchRuntime` requires and refuses without, and
+    until this existed the only place a model could learn either name was the
+    instructions addendum — a sentence it had to reverse-engineer an argument
+    shape from. The `kb_id` enum is the same allowlist restated where the model
+    can see it, so it picks a legal base instead of being refused for guessing
+    one; the runtime still enforces it, because a schema is a hint and the gate
+    has to hold against a model that ignores it. `mode`, `threshold` and the
+    other retrieval knobs are deliberately left off: each falls back to the
+    base's own configuration, which is a better default than a model's guess,
+    and naming them would invite it to guess."""
+    kb_ids = [base["id"] for base in bases]
     return {
         "id": KNOWLEDGE_TOOL_ID,
         "kind": "native",
@@ -193,7 +215,30 @@ def _knowledge_tool_spec(bases: list[dict[str, str]]) -> dict[str, Any]:
         "endpoint": None,
         "entrypoint": KNOWLEDGE_ENTRYPOINT,
         "mcp_server_id": None,
-        "config": {"kb_ids": [base["id"] for base in bases], "kbs": bases},
+        "config": {"kb_ids": kb_ids, "kbs": bases},
+        "description": (
+            "Search an attached knowledge base and return the matching passages,"
+            " each with its document id and metadata so you can cite it."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kb_id": {
+                    "type": "string",
+                    "enum": kb_ids,
+                    "description": "Which attached knowledge base to search.",
+                },
+                "query": {
+                    "type": "string",
+                    "description": "What to search for, in natural language.",
+                },
+                "k": {
+                    "type": "integer",
+                    "description": "How many passages to return. Defaults to the base's setting.",
+                },
+            },
+            "required": ["kb_id", "query"],
+        },
     }
 
 
@@ -203,8 +248,11 @@ def _knowledge_addendum(bases: list[dict[str, str]]) -> str:
     A line, not the chunks: the point of retrieval is that the agent fetches
     what it needs when it needs it, and stuffing every attached base into the
     prompt would be the thing RAG exists to avoid. What the model cannot infer
-    on its own is *which* bases it is allowed to ask for — the tool schema is
-    generic — so that is exactly what this says and all it says."""
+    on its own is which base to *pick*: since contracts 1.33.0 the tool's schema
+    enumerates the legal ids, but an id is not a subject, and choosing between
+    two bases needs their names. So that is exactly what this says and all it
+    says — the pairing of id to name, and nothing about the shape of the call,
+    which the schema now carries."""
     listed = ", ".join(f"{base['name']} ({base['id']})" for base in bases)
     return f"You can search these knowledge bases with the {KNOWLEDGE_TOOL_ID} tool: {listed}."
 

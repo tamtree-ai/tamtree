@@ -2,6 +2,7 @@
 
 import dataclasses
 import hashlib
+import json
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
@@ -618,25 +619,36 @@ class FakeExecutionContext:
         }
 
     async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult:
-        """§17.6 through a `tool_runtime` handed in at construction. Refuses a
-        side-effecting spec exactly as the engine does — a node that only ever
-        meets this fake still cannot smuggle one past the D2 rule — and records
-        every accepted call in `tool_calls` so a test can assert what the node
-        asked for, not merely what came back."""
-        if tool.side_effecting:
+        """§17.6 through a `tool_runtime` handed in at construction. Gates a
+        side-effecting spec exactly as the engine does — it runs only with
+        `allow_autonomous` (SEC-F3/§6.8), so a node that only ever meets this
+        fake still cannot smuggle an approval-gated tool past the D2 rule — and
+        records every accepted call in `tool_calls` so a test can assert what the
+        node asked for, not merely what came back.
+
+        The key is minted here too, and by the same rule as the engine's
+        `_tool_idempotency_key`: a node exercised only against this fake would
+        otherwise pass `None` for a side-effecting call and trip the real
+        runtime's "idempotency_key is required" only in production."""
+        if tool.side_effecting and not tool.allow_autonomous:
             raise ValueError(
-                f"tool {tool.id} changes things outside this run and needs approval"
-                " — pipeline agent steps run read-only tools; use a crew for"
-                " approval-gated work"
+                f"tool {tool.id} changes things outside this run and needs approval,"
+                ' and a pipeline agent step has no way to ask — turn on "Runs without'
+                ' asking" for it on the agent, or use a crew for approval-gated work'
             )
         if self._tool_runtime is None:
             raise RuntimeError("tool runtime is not configured on this worker")
+        key: str | None = None
+        if tool.side_effecting:
+            payload = json.dumps({"tool": tool.id, "input": input}, sort_keys=True, default=str)
+            digest = hashlib.sha256(payload.encode()).hexdigest()[:16]
+            key = f"{self.run_id}:{self.node_id}:{len(self.tool_calls) + 1}:{digest}"
         self.tool_calls.append((tool, dict(input)))
         return await self._tool_runtime.execute(
             tool,
             input,
             workspace_id=self.workspace_id,
-            idempotency_key=None,
+            idempotency_key=key,
             limits=ToolLimits(),
             binary_store=self._binary_putter,
         )

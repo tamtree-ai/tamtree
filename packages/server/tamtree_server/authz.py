@@ -467,6 +467,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/templates/gallery"): _VIEWER,
     ("POST", "/api/templates/import"): _EDITOR,
     ("POST", "/api/templates/inspect"): _EDITOR,
+    # -- catalog (templates-page A3) — read-only, so viewer like the gallery --
+    ("GET", "/api/templates/catalog"): _VIEWER,
+    ("GET", "/api/templates/{source}/{name}"): _VIEWER,
     # -- template provenance (A1-A4) — read-only, so viewer like every other GET
     ("GET", "/api/templates/installs"): _VIEWER,
     ("GET", "/api/templates/installs/{install_id}"): _VIEWER,

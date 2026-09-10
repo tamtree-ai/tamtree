@@ -94,6 +94,7 @@ with workflow.unsafe.imports_passed_through():
         OnlineRollupInput,
         OnlineSampleRun,
         OnlineSampleRunsInput,
+        ParkCrewForHumanInput,
         ParkForApprovalInput,
         PartitionMaintenanceInput,
         PartitionMaintenanceResult,
@@ -109,6 +110,7 @@ with workflow.unsafe.imports_passed_through():
         PromotionInput,
         PromotionOutcome,
         RecordPollErrorInput,
+        ResumeCrewFromHumanInput,
         ResumeFromApprovalInput,
         RunInput,
         RunOutput,
@@ -118,6 +120,7 @@ with workflow.unsafe.imports_passed_through():
         SkillScanFail,
         SkillScanInput,
         SkillScanResult,
+        StageCrewInput,
         StageLoopIterationInput,
         StageSubflowInput,
         StepResult,
@@ -947,6 +950,18 @@ class PipelineWorkflow:
                 error=f"max nesting depth {MAX_NESTING_DEPTH} exceeded at crew node {node.id!r}",
             )
         prefix = f"{inp.step_prefix}{node.id}."
+        # Hand over the data, not just control. Without this the crew opens on
+        # an empty conversation and has to invent its own input — see
+        # `stage_crew_input`. Mirrors the `stage_subflow_input` call below.
+        try:
+            await workflow.execute_activity_method(
+                PipelineActivities.stage_crew_input,
+                StageCrewInput(run=inp, node_id=node.id),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+        except ActivityError as error:
+            return RunOutput(run_id=inp.run_id, status="failed", error=_error_message(error))
         try:
             return await workflow.execute_child_workflow(
                 CrewWorkflow.run,
@@ -1641,6 +1656,22 @@ class CrewWorkflow:
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "awaiting_human":
+                # P4.10b: a crew running as a pipeline node has no conversation
+                # to answer on, so the wait has to be made legible on the run
+                # itself — `awaiting_human` status and an event naming *this*
+                # execution. A no-op for a top-level (chat) crew.
+                await workflow.execute_activity_method(
+                    CrewActivities.park_crew_for_human,
+                    ParkCrewForHumanInput(
+                        run=inp,
+                        workflow_id=workflow.info().workflow_id,
+                        kind=seg.human_kind or "input",
+                        prompt=seg.prompt or "",
+                        pending_tool=seg.pending_tool,
+                    ),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
                 try:
                     # Parked: zero compute until the signal or the timeout.
                     await workflow.wait_condition(
@@ -1650,6 +1681,12 @@ class CrewWorkflow:
                     got = True
                 except TimeoutError:
                     got = False
+                await workflow.execute_activity_method(
+                    CrewActivities.resume_crew_from_human,
+                    ResumeCrewFromHumanInput(run=inp, timed_out=not got),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
                 if got:
                     resume = self._inbox.pop(0).resume_payload()
                 elif seg.human_kind == "approval":

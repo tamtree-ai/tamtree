@@ -76,7 +76,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from langgraph.types import Command, interrupt
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
+from pydantic.json_schema import WithJsonSchema
 from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.errors import unresolvable_agent
 from tamtree_sdk.extensions import MemoryRecord
@@ -129,6 +130,11 @@ _AI_ROOT_KIND = "ai_root"
 # the contract, not the function).
 _DRAFT_DEFINITION_KEY = "ws/{workspace_id}/runs/{run_id}/definition.json"
 _TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/trigger.json"
+# P4.10 nesting: a nested child shares the parent's run row, so its trigger
+# payload cannot use the parent's `trigger.json`. Mirrors
+# `tamtree_engine.stores.nested_trigger_input_key` — duplicated rather than
+# imported because §20.2 rule 3 keeps this package and the engine apart.
+_NESTED_TRIGGER_INPUT_KEY = "ws/{workspace_id}/runs/{run_id}/nested/{step_prefix}trigger.json"
 # P7.4 simulate mode: where the run's recorded tool calls accumulate
 # (mirrors `tamtree_engine.stores.tool_calls_key` — the eval gateway reads it).
 _TOOL_CALLS_KEY = "ws/{workspace_id}/runs/{run_id}/toolcalls.json"
@@ -799,7 +805,35 @@ def runtime_tool(
     return StructuredTool.from_function(
         coroutine=_execute,
         name=spec.id,
-        description=description or f"Execute the {spec.id} tool.",
+        description=description or spec.advertised_description(),
+        args_schema=_args_schema(spec),
+    )
+
+
+def _args_schema(spec: ToolSpec) -> type[BaseModel]:
+    """The `_execute` signature restated as a model, so the tool's real input
+    schema (contracts 1.33.0) reaches the provider.
+
+    Inferring the schema from the signature — what `from_function` does without
+    this — can only ever produce `input: object`, because that is the shim's
+    static type. The tool's actual fields live on the spec.
+
+    `WithJsonSchema` on the *annotation* rather than `Field(json_schema_extra=)`
+    is load-bearing. langchain does not send `args_schema` to the provider; it
+    sends `tool_call_schema`, which it rebuilds via `_create_subset_model` to
+    drop injected arguments. That rebuild copies annotations and discards field
+    metadata, so a schema attached to the field is silently lost between here
+    and the wire while a schema attached to the type survives.
+
+    `tool_call_id` stays annotated as injected: it is how the idempotency key is
+    built, and langchain both strips it from what the model sees and fills it in
+    at call time — but only when it can find it, which is why the model is
+    declared rather than passed as a plain dict (a dict `args_schema` defeats
+    the injection lookup and `_execute` is then called without it)."""
+    return create_model(
+        f"ToolArgs_{spec.id.replace('-', '_')}",
+        input=(Annotated[dict[str, Any], WithJsonSchema(spec.advertised_input_schema())], ...),
+        tool_call_id=(Annotated[str, InjectedToolCallId], ...),
     )
 
 
@@ -812,6 +846,10 @@ class _SegmentRun(BaseModel):
     flow_version: int
     workspace_id: str
     conversation_id: str
+    # P4.10b: dot-terminated prefix for a crew running as a pipeline node, so
+    # `_initial_message` reads the trigger doc the crew node staged for it
+    # rather than the parent pipeline's own. Empty for a top-level run.
+    step_prefix: str = ""
     untrusted_channel: bool = False  # SEC-F3 (§6.8)
     end_user_id: str | None = None  # P6.4 per-end-user memory
     simulate: bool = False  # P7.4: mock side-effecting tools, record calls
@@ -1457,18 +1495,37 @@ class CrewSegmentRunner:
         await self._store.put_json(key, calls)
 
     async def _initial_message(self, run: _SegmentRun) -> str:
-        doc = await self._store.get_json(
-            _TRIGGER_INPUT_KEY.format(workspace_id=run.workspace_id, run_id=run.run_id)
+        """The opening user message for a run with no chat turn to open on.
+
+        A crew-as-node reads the doc its own node staged under the step prefix,
+        never the parent pipeline's `trigger.json` — those are different
+        payloads, and the parent's is almost never what the crew was wired to.
+        """
+        trigger_key = (
+            _NESTED_TRIGGER_INPUT_KEY.format(
+                workspace_id=run.workspace_id, run_id=run.run_id, step_prefix=run.step_prefix
+            )
+            if run.step_prefix
+            else _TRIGGER_INPUT_KEY.format(workspace_id=run.workspace_id, run_id=run.run_id)
         )
+        doc = await self._store.get_json(trigger_key)
         if isinstance(doc, dict):
+            payloads: list[dict[str, Any]] = []
             for items in doc.values():
                 for item in items if isinstance(items, list) else []:
                     payload = item.get("json") if isinstance(item, dict) else None
                     if isinstance(payload, dict):
-                        for key in ("message", "text", "prompt"):
-                            if isinstance(payload.get(key), str) and payload[key]:
-                                return str(payload[key])
-                        return json.dumps(payload)
+                        payloads.append(payload)
+            # A crew node is fed a whole port, and dropping every item but the
+            # first would lose data silently. Only the nested path fans out:
+            # the top-level trigger keeps its long-standing first-item rule.
+            if run.step_prefix and len(payloads) > 1:
+                return json.dumps(payloads)
+            for payload in payloads:
+                for field in ("message", "text", "prompt"):
+                    if isinstance(payload.get(field), str) and payload[field]:
+                        return str(payload[field])
+                return json.dumps(payload)
         return "Begin the task."
 
     @staticmethod

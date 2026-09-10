@@ -14,9 +14,10 @@ skills are quarantined until scanned; triggers arrive disabled; workspace
 mandatory policies auto-attach.
 """
 
+import re
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from tamtree_sdk.credential_types import CredentialTypeSpec
 from tamtree_sdk.licensing import warn_if_not_spdx
@@ -67,6 +68,166 @@ class ResourceEnvelope(BaseModel):
     kind: ResourceKind
     metadata: ResourceMeta
     spec: dict[str, Any] = Field(default_factory=dict)
+
+
+# -- canonical `spec` models (§17.10) ------------------------------------------
+#
+# The module docstring has always claimed the envelope `spec` is "the
+# serialization of the canonical model for its kind" — but for the kinds that
+# carry ad-hoc config (Agent, Persona, Policy, Skill, KnowledgeBase) no such
+# model existed, so `spec` was an open dict validated by nobody. A misspelled
+# key was not an error: `instuctions:` installed an agent with empty
+# instructions, 201 OK, no warning, and `tools:` on an Agent installed an agent
+# with no tools at all (the importer reconnects them from `spec.requires.mcp`).
+#
+# These models close that. They are deliberately **strict about keys and loose
+# about types**: `extra="forbid"` is the whole point — it turns a typo into a
+# parse error naming the field — while the value types stay as permissive as
+# the importer's own coercion (`str(...)`, `bool(...)`) so that no package that
+# installs correctly today stops parsing. Append-only within a major (§20.3):
+# adding a field is safe, removing or renaming one is not.
+
+
+class AgentSpec(BaseModel):
+    """An Agent resource's `spec` — the WS3 agent config, in package form.
+
+    Note what is *absent*: `tools`. Tools are environment-bound (MCP endpoints,
+    credentials) so they never travel in a package; a package declares them in
+    `spec.requires.mcp` and the importer reconnects equivalents. Before this
+    model existed a package could name `tools:` here and be silently ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    instructions: str = ""
+    memory_mode: str | None = None  # "long_term" when absent
+    model_tier: str | None = None
+    allow_general_subagents: bool = False
+    model_slot: str | None = None  # bound at install; unbound is an error
+    persona: str | None = None  # resource name of a Persona in the same package
+    skills: list[str] = Field(default_factory=list)
+    knowledge_bases: list[str] = Field(default_factory=list)
+    policies: list[str] = Field(default_factory=list)
+
+
+class PersonaSpec(BaseModel):
+    """A Persona resource's `spec`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    content_md: str = ""
+
+
+class PolicySpec(BaseModel):
+    """A Policy resource's `spec`.
+
+    `enforcement` round-trips through export but the importer ignores it and
+    always installs advisory — mandatory enforcement is the importing owner's
+    own decision (P7.2), never imported content's."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    content_md: str = ""
+    enforcement: str | None = None
+
+
+class SkillSpec(BaseModel):
+    """A Skill resource's `spec` — the frontmatter lives inside `content_md`,
+    which is parsed and security-scanned separately at install.
+
+    A template export writes `content_md` alone; Git sync (P9.6) also carries
+    `SkillDocument`'s provenance fields, so they are accepted here rather than
+    rejected. `schemas/Skill.schema.json` is generated from `SkillDocument` and
+    stays that way — this model is the *package* contract, and a superset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    content_md: str = ""
+    name: str | None = None
+    source_ref: str | None = None
+    source_commit: str | None = None
+
+
+class KnowledgeBaseSpec(BaseModel):
+    """A KnowledgeBase resource's `spec` — config only (§17.9).
+
+    Embedding profiles are environment-specific and documents re-ingest on the
+    importer's side, so neither travels in a package."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    description: str | None = None
+    chunk_target_tokens: int | None = None
+    chunk_overlap_pct: int | None = None
+    retriever_mode: str | None = None
+    retriever_top_k: int | None = None
+    retriever_min_score: float | None = None
+    retriever_filters: dict[str, Any] = Field(default_factory=dict)
+
+
+#: The canonical `spec` model per kind, for the kinds that carry ad-hoc config.
+#: Kinds absent from this map are validated elsewhere or deliberately open:
+#: `Flow` by `FlowDefinition` at install, `KnowledgeSource`/`Node` by their
+#: extension runtimes, and `ModelProfile` by nothing at all — the importer
+#: currently ignores a ModelProfile resource entirely, which is its own gap.
+SPEC_MODELS: Final[dict[str, type[BaseModel]]] = {
+    "Agent": AgentSpec,
+    "Persona": PersonaSpec,
+    "Policy": PolicySpec,
+    "Skill": SkillSpec,
+    "KnowledgeBase": KnowledgeBaseSpec,
+}
+
+#: Keys a package author is most likely to reach for that the importer does not
+#: accept, mapped to where the thing they want actually goes. Turning "unknown
+#: field `tools`" into a sentence naming `spec.requires.mcp` is the difference
+#: between a parse error that teaches and one that stonewalls.
+_SPEC_KEY_HINTS: Final[dict[tuple[str, str], str]] = {
+    ("Agent", "tools"): (
+        "tools are environment-bound and never travel in a package — declare them"
+        " under the manifest's `spec.requires.mcp` and the importer reconnects"
+        " equivalents at install"
+    ),
+    ("Agent", "model_profile"): "bind a model with `model_slot`, not a profile id",
+    ("Agent", "model"): "bind a model with `model_slot`, not a provider model name",
+    ("Agent", "knowledge"): "the field is `knowledge_bases`",
+    ("Agent", "policy"): "the field is `policies` (a list)",
+    ("Agent", "skill"): "the field is `skills` (a list)",
+    ("Persona", "content"): "the field is `content_md`",
+    ("Policy", "content"): "the field is `content_md`",
+    ("Skill", "content"): "the field is `content_md`",
+}
+
+
+def spec_errors(kind: str, spec: dict[str, Any]) -> list[str]:
+    """Validate one resource's `spec` against the canonical model for its kind.
+
+    Returns a list of human-readable problems, empty when the spec is good. The
+    caller decides whether that is fatal — the package parser treats it as fatal
+    (§17.8 is fail-fast), `tamtree template validate` reports and continues.
+
+    Unknown keys are the point: they are how a misspelled `instuctions:` and an
+    Agent's silently-discarded `tools:` both become errors instead of an install
+    that returns 201 and quietly does nothing."""
+    model = SPEC_MODELS.get(kind)
+    if model is None:
+        return []
+    try:
+        model.model_validate(spec)
+    except ValidationError as error:
+        problems = []
+        for item in error.errors():
+            field = ".".join(str(part) for part in item["loc"]) or "(spec)"
+            if item["type"] == "extra_forbidden":
+                hint = _SPEC_KEY_HINTS.get((kind, field))
+                known = ", ".join(sorted(model.model_fields))
+                problems.append(
+                    f"unknown field {field!r}"
+                    + (f" — {hint}" if hint else f"; known fields are: {known}")
+                )
+            else:
+                problems.append(f"{field}: {item['msg']}")
+        return problems
+    return []
 
 
 class CredentialSlot(BaseModel):
@@ -172,6 +333,115 @@ class TemplateRequires(BaseModel):
         return self
 
 
+# Closed vocabularies (catalog metadata spec §2.1-§2.3). Additive-only: a new
+# value ships in both the app and the public catalog before any package uses it.
+TemplateCategory = Literal[
+    "customer-support",
+    "sales",
+    "marketing",
+    "finance",
+    "operations",
+    "engineering",
+    "data",
+    "hr",
+    "research",
+    "content",
+    "personal",
+    "uncategorised",
+]
+
+TemplateIntegration = Literal[
+    "slack",
+    "gmail",
+    "smtp",
+    "google-sheets",
+    "github",
+    "postgres",
+    "s3",
+    "telegram",
+    "notion",
+    "http",
+    "webhook",
+    "stripe",
+    "zendesk",
+    "hubspot",
+    "salesforce",
+    "jira",
+    "linear",
+    "discord",
+    "airtable",
+    "openai",
+    "anthropic",
+    "bedrock",
+    "ollama",
+]
+
+TemplatePrimitive = Literal[
+    "pipeline", "crew", "agent", "skill", "knowledge", "widget", "persona", "policy"
+]
+
+_TAG_RE = re.compile(r"^[a-z0-9-]{1,24}$")
+
+
+class TemplateAuthor(BaseModel):
+    """Author attribution as declared in the manifest — display-only (TP-D8);
+    never a trust signal. Trust derives from the signature and publisher record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    url: str | None = None  # https:// only — rendered as text + link, never fetched
+
+    @model_validator(mode="after")
+    def _validate_url(self) -> "TemplateAuthor":
+        if self.url is not None and not self.url.startswith("https://"):
+            raise ValueError(f"author.url {self.url!r} must start with https://")
+        return self
+
+
+class TemplateCatalog(BaseModel):
+    """Catalog display metadata (`metadata.catalog`, catalog spec §1). Entirely
+    optional: a manifest with no `catalog` block must still render a good card
+    from derived values (`derive_catalog`). Every field here is display-only —
+    `metadata.publisher` (R10, one level up) is what TP-D8 governs for trust."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = None  # default: derived from `name`
+    category: TemplateCategory | None = None  # default: "uncategorised"
+    integrations: list[TemplateIntegration] = Field(default_factory=list)
+    primitives: list[TemplatePrimitive] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)  # display-only, never a filter (TP-D7)
+    summary: str | None = None  # 2-3 sentences for the detail-page hero
+    author: TemplateAuthor | None = None
+    license: str | None = None  # SPDX id, checked the same way as TemplateMeta.license
+    homepage: str | None = None  # https:// only
+    setup_minutes: int | None = None  # honest estimate 1..120; default: derived
+    # RESERVED — must be empty in v1 (TP-D2). Field exists so a later revisit of
+    # the "no raster assets" rule has somewhere to land without a new apiVersion.
+    screenshots: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate(self) -> "TemplateCatalog":
+        if self.title is not None and len(self.title) > 60:
+            raise ValueError(f"catalog.title is {len(self.title)} chars, must be <= 60")
+        if self.summary is not None and len(self.summary) > 400:
+            raise ValueError(f"catalog.summary is {len(self.summary)} chars, must be <= 400")
+        if len(self.tags) > 8:
+            raise ValueError(f"catalog.tags has {len(self.tags)} entries, must be <= 8")
+        for tag in self.tags:
+            if not _TAG_RE.match(tag):
+                raise ValueError(f"catalog.tags entry {tag!r} must be <= 24 chars of [a-z0-9-]")
+        if self.homepage is not None and not self.homepage.startswith("https://"):
+            raise ValueError(f"catalog.homepage {self.homepage!r} must start with https://")
+        if self.setup_minutes is not None and not (1 <= self.setup_minutes <= 120):
+            raise ValueError(f"catalog.setup_minutes must be 1..120, got {self.setup_minutes}")
+        if self.screenshots:
+            raise ValueError("catalog.screenshots is reserved and must be empty in v1")
+        warn_if_not_spdx(self.license, source="template catalog block")
+        return self
+
+
 class TemplateMeta(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -184,6 +454,11 @@ class TemplateMeta(BaseModel):
     publisher: str | None = None
     homepage: str | None = None
     repository: str | None = None
+    # Catalog display metadata (catalog spec §1, NEW). Entirely optional and
+    # additive per §20.3. `publisher` above is R10 lifecycle metadata and stays
+    # display-only under TP-D8 — it must never feed the trust tier or the sort;
+    # `catalog` carries only what R10 does not (category/integrations/etc).
+    catalog: TemplateCatalog | None = None
 
     @model_validator(mode="after")
     def _warn_non_spdx_license(self) -> "TemplateMeta":

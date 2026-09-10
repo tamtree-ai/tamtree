@@ -19,9 +19,11 @@ authz matrix (editor; gallery viewer).
 import base64
 import binascii
 import io
+import logging
 import zipfile
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,12 +34,24 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_sdk import SafeHttpClient, TemplateManifest, WorkspaceContext
+from tamtree_sdk.flowdef import FlowDefinition
 from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 
 from tamtree_server.audit import _actor_user_id, record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.seed import default_examples_dir
 from tamtree_server.skills_api import _dispatch_skill_scan
+from tamtree_server.template_catalog import (
+    DerivedCatalog,
+    Shape,
+    derive_catalog,
+    extract_shape,
+)
+from tamtree_server.template_collisions import (
+    Collision,
+    detect_collisions,
+    resolve_dispositions,
+)
 from tamtree_server.template_io import (
     MANIFEST_PATH,
     MAX_PACKAGE_BYTES,
@@ -53,10 +67,13 @@ from tamtree_server.template_io import (
     package_to_zip,
     parse_package_zip,
     scan_package_for_secrets,
+    unsatisfied_plugin_requirement,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 
 __all__ = ["gallery_dir", "templates_router"]
+
+logger = logging.getLogger(__name__)
 
 templates_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
 
@@ -74,6 +91,9 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 
 def _api_error(error: TemplateError) -> ApiError:
     status = {"not_found": 404, "resource_exists": 409}.get(error.code, 422)
+    # `disposition_invalid` is a 422 by the fallback — the body is well-formed
+    # but describes a workspace state that no longer holds, which is exactly
+    # what "unprocessable" means and what tells the wizard to re-inspect.
     return ApiError(status, error.code, error.message, detail=error.detail)
 
 
@@ -92,9 +112,23 @@ class InspectRequest(PackageSource):
     pass
 
 
+class DispositionIn(BaseModel):
+    """A12: what to do about one collision `inspect` reported (`07 §2.4`)."""
+
+    action: str = "rename"  # "rename" | "reuse"
+    name: str | None = None  # rename only; defaults to the suggested name
+    target_id: str | None = None  # reuse only; must be the colliding resource
+    apply_delta: bool = False  # agents only — also attach what it is missing
+
+
 class ImportRequest(PackageSource):
     credentials: dict[str, str] = Field(default_factory=dict)  # slot -> credential id
     models: dict[str, str] = Field(default_factory=dict)  # slot -> model profile id
+    # A12: keyed `"{kind}:{package_name}"`, the keys `inspect` returned. A
+    # collision left unanswered **renames** — where it used to fail the whole
+    # install with `resource_exists`. Strictly more permissive, so no existing
+    # caller breaks (`07 §2.4`, `03 §8`).
+    dispositions: dict[str, DispositionIn] = Field(default_factory=dict)
     # H9/D-H7: required when the derived grants summary is non-empty. Additive and
     # defaulted false, so a package that reaches nothing installs exactly as
     # before — but one that will call a vendor with your credential does not
@@ -170,6 +204,29 @@ class GrantsOut(BaseModel):
     settings: list[str] = Field(default_factory=list)
 
 
+class AgentDeltaOut(BaseModel):
+    """`07 §2.3` — what reusing this agent would not bring with it."""
+
+    missing_skills: list[str] = Field(default_factory=list)
+    missing_policies: list[str] = Field(default_factory=list)
+    persona_conflict: bool = False
+    verdict: str  # empty | additive | conflicting
+
+
+class CollisionOut(BaseModel):
+    """One package resource whose name is already taken here (`07 §2.4`)."""
+
+    kind: str  # snake_case: agent | skill | persona | policy | knowledge_base
+    package_name: str
+    existing_id: str
+    existing_name: str
+    match: str  # exact | normalized
+    reuse: str  # preferred | offered | gated | blocked | unavailable
+    reuse_blocked_reason: str | None = None
+    delta: AgentDeltaOut | None = None  # agents only
+    suggested_name: str
+
+
 class InspectResponse(BaseModel):
     name: str
     version: str
@@ -184,6 +241,14 @@ class InspectResponse(BaseModel):
         description=(
             "H9: what the package will be able to do once installed. Empty for a "
             "pure-content package, which then needs no confirmation step."
+        ),
+    )
+    collisions: list[CollisionOut] = Field(
+        default_factory=list,
+        description=(
+            "A12: package resources whose names are already taken in this workspace. "
+            "Empty for the common case, which is why the wizard's Names step is skipped "
+            "entirely when it is."
         ),
     )
 
@@ -255,6 +320,92 @@ class GalleryPage(BaseModel):
     items: list[GalleryEntry]
 
 
+# -- A3: the catalog endpoint --------------------------------------------------
+
+
+class McpSlotOut(BaseModel):
+    slot: str
+    description: str
+    tools: list[str]
+
+
+class KnowledgeSlotOut(BaseModel):
+    slot: str
+    description: str
+    embedder: str | None
+
+
+class CatalogRequiresOut(BaseModel):
+    """Mirrors `TemplateRequires` (catalog spec §6 `requires`) — drives
+    readiness locally; `tools` is informational and never blocks (§8)."""
+
+    credentials: list[CredentialSlotOut]
+    models: list[ModelSlotOut]
+    plugins: list[PluginRequirementOut]
+    mcp: list[McpSlotOut]
+    knowledge: list[KnowledgeSlotOut]
+
+
+class MissingOut(BaseModel):
+    kind: str  # "credentials" | "models" | "plugins" | "mcp" | "knowledge"
+    detail: str
+
+
+class ShapeNodeOut(BaseModel):
+    i: int
+    k: str
+    g: str | None
+
+
+class ShapeOut(BaseModel):
+    kind: str  # "pipeline" | "crew"
+    nodes: list[ShapeNodeOut]
+    edges: list[tuple[int, int]]
+    truncated: bool
+
+
+class CatalogAuthorOut(BaseModel):
+    name: str
+    url: str | None
+
+
+class CatalogEntry(BaseModel):
+    """Catalog spec §6's entry shape, projected from a local (bundled)
+    source — `trust` is always `official` and `stats` always `None` for
+    Wave A; the registry (Wave C) fills the same shape from a signed index."""
+
+    id: str  # "official/<name>" — source-scoped, matches the detail route
+    name: str
+    version: str
+    title: str
+    description: str
+    summary: str
+    category: str
+    integrations: list[str]
+    primitives: list[str]
+    tags: list[str]
+    author: CatalogAuthorOut
+    license: str | None
+    homepage: str | None
+    trust: str
+    requires: CatalogRequiresOut
+    readiness: str  # "ready" | "needs-setup" | "blocked"
+    missing: list[MissingOut]
+    shape: ShapeOut | None
+    setup_minutes: int
+    package_url: str  # internal reference (gallery slug), never fetched by the client
+    stats: None = None
+
+
+class CatalogPage(BaseModel):
+    items: list[CatalogEntry]
+
+
+class TemplateDetailOut(CatalogEntry):
+    resources: list[ResourceSummary]
+    readme: str
+
+
 # -- package acquisition ------------------------------------------------------
 
 
@@ -315,6 +466,220 @@ async def _acquire(source: PackageSource) -> TemplatePackage:
         return parse_package_zip(data)
     except TemplateError as error:
         raise _api_error(error) from error
+
+
+# -- A3: readiness (§8) — read the workspace's state once per request, never
+# once per template. ------------------------------------------------------
+
+
+@dataclass
+class _ReadinessInputs:
+    credential_types: set[str]
+    model_modalities: set[str]  # "chat" | "embedding" | "rerank" — no finer capability is stored
+    has_knowledge_base: bool
+    # healthy MCP server id -> its approved tool names
+    mcp_tools_by_server: dict[str, set[str]]
+
+
+async def _readiness_inputs(conn: AsyncConnection, workspace_id: str) -> _ReadinessInputs:
+    credential_rows = await conn.execute(
+        text("SELECT DISTINCT type FROM credentials WHERE workspace_id = :ws"),
+        {"ws": workspace_id},
+    )
+    model_rows = await conn.execute(
+        text("SELECT DISTINCT modality FROM model_profiles WHERE workspace_id = :ws"),
+        {"ws": workspace_id},
+    )
+    kb_row = (
+        await conn.execute(
+            text("SELECT 1 FROM knowledge_bases WHERE workspace_id = :ws LIMIT 1"),
+            {"ws": workspace_id},
+        )
+    ).first()
+    mcp_rows = await conn.execute(
+        text(
+            "SELECT s.id AS server_id, t.mcp_tool_name FROM mcp_servers s"
+            " LEFT JOIN tools t ON t.mcp_server_id = s.id AND t.review_status = 'approved'"
+            " WHERE s.workspace_id = :ws AND s.status = 'healthy'"
+        ),
+        {"ws": workspace_id},
+    )
+    mcp_tools_by_server: dict[str, set[str]] = {}
+    for row in mcp_rows:
+        bucket = mcp_tools_by_server.setdefault(str(row.server_id), set())
+        if row.mcp_tool_name:
+            bucket.add(row.mcp_tool_name)
+    return _ReadinessInputs(
+        credential_types={row.type for row in credential_rows},
+        model_modalities={row.modality for row in model_rows},
+        has_knowledge_base=kb_row is not None,
+        mcp_tools_by_server=mcp_tools_by_server,
+    )
+
+
+def _compute_readiness(
+    requires: Any, loaded_plugins: dict[str, Any], inputs: _ReadinessInputs
+) -> tuple[str, list[MissingOut]]:
+    missing: list[MissingOut] = []
+    blocked = False
+
+    for slot in requires.credentials:
+        if slot.type not in inputs.credential_types:
+            missing.append(
+                MissingOut(kind="credentials", detail=f"needs a {slot.type!r} credential")
+            )
+    for slot in requires.models:
+        # No workspace state distinguishes "chat" from "chat+tools" (§8's gap,
+        # noted in the model-split tracker) — match on the leading modality only.
+        modality = slot.capability.split("+", 1)[0]
+        if modality not in inputs.model_modalities:
+            missing.append(
+                MissingOut(
+                    kind="models", detail=f"needs a model with {slot.capability!r} capability"
+                )
+            )
+    for requirement in requires.plugins:
+        reason = unsatisfied_plugin_requirement(requirement, loaded_plugins)
+        if reason is not None:
+            blocked = True
+            missing.append(MissingOut(kind="plugins", detail=reason))
+    for slot in requires.mcp:
+        wanted = set(slot.tools)
+        # "the server is connected", not "the template runs unattended" (§3's
+        # v2 note) — an MCP tool still gates behind HIL approval separately.
+        satisfied = any(wanted <= tools for tools in inputs.mcp_tools_by_server.values())
+        if not satisfied:
+            missing.append(
+                MissingOut(kind="mcp", detail=f"needs the MCP server providing {slot.slot!r}")
+            )
+    for slot in requires.knowledge:
+        if not inputs.has_knowledge_base:
+            missing.append(
+                MissingOut(kind="knowledge", detail=f"needs a knowledge base for {slot.slot!r}")
+            )
+
+    if blocked:
+        return "blocked", missing
+    if missing:
+        return "needs-setup", missing
+    return "ready", missing
+
+
+def _requires_out(requires: Any) -> CatalogRequiresOut:
+    return CatalogRequiresOut(
+        credentials=[CredentialSlotOut(slot=s.slot, type=s.type) for s in requires.credentials],
+        models=[ModelSlotOut(slot=s.slot, capability=s.capability) for s in requires.models],
+        plugins=[
+            PluginRequirementOut(name=p.name, contracts=dict(p.contracts)) for p in requires.plugins
+        ],
+        mcp=[
+            McpSlotOut(slot=s.slot, description=s.description, tools=list(s.tools))
+            for s in requires.mcp
+        ],
+        knowledge=[
+            KnowledgeSlotOut(slot=s.slot, description=s.description, embedder=s.embedder)
+            for s in requires.knowledge
+        ],
+    )
+
+
+def _shape_out(shape: Shape | None) -> ShapeOut | None:
+    if shape is None:
+        return None
+    return ShapeOut(
+        kind=shape.kind,
+        nodes=[ShapeNodeOut(i=n.i, k=n.k, g=n.g) for n in shape.nodes],
+        edges=list(shape.edges),
+        truncated=shape.truncated,
+    )
+
+
+def _primary_flow_shape(package: TemplatePackage, manifests: dict[str, Any]) -> Shape | None:
+    """§3: the flow marked `metadata.catalog.primary_flow` if present, else
+    the first resource of kind `Flow` — `None` for a package with no flow
+    (a pure knowledge/skill package still renders a card, just no mini-canvas)."""
+    flows = package.by_kind("Flow")
+    if not flows:
+        return None
+    primary_name = None
+    catalog = package.manifest.metadata.catalog
+    if catalog is not None:
+        primary_name = getattr(catalog, "primary_flow", None)
+    chosen = flows[0]
+    if primary_name is not None:
+        for flow in flows:
+            if flow.metadata.name == primary_name:
+                chosen = flow
+                break
+    definition = FlowDefinition.model_validate(chosen.spec)
+    return extract_shape(definition, manifests)
+
+
+def _catalog_entry(
+    package: TemplatePackage,
+    *,
+    source: str,
+    readiness: str,
+    missing: list[MissingOut],
+    shape: Shape | None,
+) -> CatalogEntry:
+    meta = package.manifest.metadata
+    requires = package.manifest.spec.requires
+    derived: DerivedCatalog = derive_catalog(package.manifest, package.resources)
+    catalog = meta.catalog
+
+    def pick(field: str, fallback: Any) -> Any:
+        value = getattr(catalog, field, None) if catalog is not None else None
+        return value if value is not None else fallback
+
+    title = pick("title", derived.title)
+    category = pick("category", derived.category)
+    integrations = (
+        catalog.integrations
+        if catalog is not None and catalog.integrations
+        else derived.integrations
+    )
+    primitives = (
+        catalog.primitives if catalog is not None and catalog.primitives else derived.primitives
+    )
+    tags = list(catalog.tags) if catalog is not None else []
+    summary = pick("summary", derived.summary) or meta.description
+    setup_minutes = pick("setup_minutes", derived.setup_minutes)
+    author_name = derived.author_name
+    author_url = None
+    if catalog is not None and catalog.author is not None:
+        author_name = catalog.author.name
+        author_url = catalog.author.url
+    license_ = (
+        catalog.license if catalog is not None and catalog.license is not None else meta.license
+    )
+    homepage = (
+        catalog.homepage if catalog is not None and catalog.homepage is not None else meta.homepage
+    )
+
+    return CatalogEntry(
+        id=f"{source}/{meta.name}",
+        name=meta.name,
+        version=meta.version,
+        title=title,
+        description=meta.description,
+        summary=summary,
+        category=category,
+        integrations=list(integrations),
+        primitives=list(primitives),
+        tags=tags,
+        author=CatalogAuthorOut(name=author_name, url=author_url),
+        license=license_,
+        homepage=homepage,
+        trust="official",
+        requires=_requires_out(requires),
+        readiness=readiness,
+        missing=missing,
+        shape=_shape_out(shape),
+        setup_minutes=setup_minutes,
+        package_url=meta.name,
+        stats=None,
+    )
 
 
 # A2: the `InstallResult` field name and the `template_install_resources.kind`
@@ -384,8 +749,8 @@ async def _record_install(
             await conn.execute(
                 text(
                     "INSERT INTO template_install_resources"
-                    " (workspace_id, install_id, kind, slug, resource_id)"
-                    " VALUES (:ws, :install_id, :kind, :slug, :resource_id)"
+                    " (workspace_id, install_id, kind, slug, resource_id, disposition)"
+                    " VALUES (:ws, :install_id, :kind, :slug, :resource_id, :disposition)"
                 ),
                 {
                     "ws": ctx.workspace_id,
@@ -393,6 +758,11 @@ async def _record_install(
                     "kind": kind,
                     "slug": slug,
                     "resource_id": resource_id,
+                    # A12/`07 §1`: a reused resource is one the workspace owned
+                    # before this install, so no lifecycle operation may delete
+                    # it. Recorded at write time because it cannot be inferred
+                    # later — the row looks identical either way.
+                    "disposition": ("reused" if (kind, slug) in result.reused else "created"),
                 },
             )
             resource_count += 1
@@ -490,7 +860,9 @@ async def export_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respons
     )
 
 
-def _inspect_response(package: TemplatePackage, deps: V1Deps) -> InspectResponse:
+def _inspect_response(
+    package: TemplatePackage, deps: V1Deps, collisions: list[Collision] | None = None
+) -> InspectResponse:
     check_plugin_requirements(package, deps.registry)
     scan_package_for_secrets(package)
     lint_external_slot_refs(package)
@@ -532,12 +904,36 @@ def _inspect_response(package: TemplatePackage, deps: V1Deps) -> InspectResponse
             PluginRequirementOut(name=p.name, contracts=dict(p.contracts)) for p in requires.plugins
         ],
         grants=_grants_out(derive_package_grants(package)),
+        collisions=[_collision_out(c) for c in collisions or []],
         security=SecuritySummary(
             skills_scanned_async=[r.metadata.name for r in package.by_kind("Skill")],
             code_nodes=code_nodes,
             tools_expected=[t.name for t in requires.tools],
             policies_installed_as_advisory=[r.metadata.name for r in package.by_kind("Policy")],
         ),
+    )
+
+
+def _collision_out(collision: Collision) -> CollisionOut:
+    return CollisionOut(
+        kind=collision.key.split(":", 1)[0],
+        package_name=collision.package_name,
+        existing_id=collision.existing_id,
+        existing_name=collision.existing_name,
+        match=collision.match,
+        reuse=collision.reuse,
+        reuse_blocked_reason=collision.reuse_blocked_reason,
+        delta=(
+            AgentDeltaOut(
+                missing_skills=collision.delta.missing_skills,
+                missing_policies=collision.delta.missing_policies,
+                persona_conflict=collision.delta.persona_conflict,
+                verdict=collision.delta.verdict,
+            )
+            if collision.delta is not None
+            else None
+        ),
+        suggested_name=collision.suggested_name,
     )
 
 
@@ -569,7 +965,11 @@ async def inspect_template(
 ) -> InspectResponse:
     package = await _acquire(body)
     try:
-        return _inspect_response(package, deps)
+        # Read-only, in the caller's workspace scope: what the wizard's Names
+        # step (A13) is built from, and what it skips itself when empty.
+        async with _tx(deps, ctx.workspace_id) as conn:
+            collisions = await detect_collisions(conn, ctx.workspace_id, package)
+        return _inspect_response(package, deps, collisions)
     except TemplateError as error:
         raise _api_error(error) from error
 
@@ -593,6 +993,15 @@ async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep)
         )
     async with _tx(deps, ctx.workspace_id) as conn:
         try:
+            # Re-detected here rather than trusted from the client's `inspect`:
+            # the two are separate requests and the workspace can change
+            # between them. Unanswered collisions rename (`07 §2.4`).
+            plan = await resolve_dispositions(
+                conn,
+                ctx.workspace_id,
+                package,
+                {key: value.model_dump() for key, value in body.dispositions.items()},
+            )
             result = await install_template_package(
                 conn,
                 ctx.workspace_id,
@@ -600,6 +1009,7 @@ async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep)
                 package,
                 credential_map=dict(body.credentials),
                 model_map=dict(body.models),
+                plan=plan,
             )
         except TemplateError as error:
             raise _api_error(error) from error
@@ -642,6 +1052,7 @@ async def list_gallery(ctx: WorkspaceDep, deps: DepsDep) -> GalleryPage:
     """The packaged examples shipped with this instance (WS9 first-run
     gallery); each entry imports via `{"gallery": name}` (the directory name)."""
     items: list[GalleryEntry] = []
+    unloadable: list[str] = []
     root = gallery_dir()
     if root.is_dir():
         for manifest_path in sorted(root.glob(f"*/{MANIFEST_PATH}")):
@@ -649,8 +1060,20 @@ async def list_gallery(ctx: WorkspaceDep, deps: DepsDep) -> GalleryPage:
                 manifest = TemplateManifest.model_validate(
                     yaml.safe_load(manifest_path.read_text())
                 )
-            except (ValueError, yaml.YAMLError):
-                continue  # a broken example never breaks the gallery
+            except (ValueError, yaml.YAMLError) as error:
+                # P1: the `continue` is right — one broken example must not take
+                # the whole page down — but it used to be the *only* thing that
+                # happened, so a template with one bad enum value was
+                # indistinguishable from a template that was never installed.
+                # An operator can list the failures with
+                # `tamtree template validate --gallery`.
+                logger.warning(
+                    "gallery template %r failed to load, skipping: %s",
+                    manifest_path.parent.name,
+                    error,
+                )
+                unloadable.append(manifest_path.parent.name)
+                continue
             items.append(
                 GalleryEntry(
                     name=manifest_path.parent.name,
@@ -658,7 +1081,65 @@ async def list_gallery(ctx: WorkspaceDep, deps: DepsDep) -> GalleryPage:
                     description=manifest.metadata.description,
                 )
             )
+    if unloadable:
+        logger.warning(
+            "%d of %d gallery template(s) could not be loaded: %s",
+            len(unloadable),
+            len(items) + len(unloadable),
+            ", ".join(unloadable),
+        )
     return GalleryPage(items=items)
+
+
+def _gallery_packages() -> list[tuple[str, TemplatePackage]]:
+    """Every bundled example that parses cleanly — `(gallery slug, package)`.
+    A broken example is skipped, never breaks the catalog — the same property
+    `list_gallery` already has for the plain gallery."""
+    root = gallery_dir()
+    packages: list[tuple[str, TemplatePackage]] = []
+    skipped: list[str] = []
+    if not root.is_dir():
+        return packages
+    for manifest_path in sorted(root.glob(f"*/{MANIFEST_PATH}")):
+        slug = manifest_path.parent.name
+        try:
+            package = parse_package_zip(_load_gallery_package(slug))
+        except (TemplateError, ApiError) as error:
+            # Same swallow, same reason, and until P1 the same silence.
+            logger.warning("gallery template %r failed to parse, skipping: %s", slug, error)
+            skipped.append(slug)
+            continue
+        packages.append((slug, package))
+    if skipped:
+        logger.warning(
+            "%d of %d gallery template(s) could not be parsed: %s",
+            len(skipped),
+            len(packages) + len(skipped),
+            ", ".join(skipped),
+        )
+    return packages
+
+
+@templates_router.get("/templates/catalog")
+async def list_catalog(ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
+    """A3: the enriched gallery (§02 §6 entries) with readiness computed
+    against this workspace (§8). Additive — `GET /templates/gallery` above is
+    untouched; the frontend moves to this route in A5."""
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+    loaded_plugins = deps.registry.plugins()
+    async with _tx(deps, ctx.workspace_id) as conn:
+        inputs = await _readiness_inputs(conn, ctx.workspace_id)
+    items: list[CatalogEntry] = []
+    for _slug, package in _gallery_packages():
+        requires = package.manifest.spec.requires
+        readiness, missing = _compute_readiness(requires, loaded_plugins, inputs)
+        shape = _primary_flow_shape(package, manifests)
+        items.append(
+            _catalog_entry(
+                package, source="official", readiness=readiness, missing=missing, shape=shape
+            )
+        )
+    return CatalogPage(items=items)
 
 
 @templates_router.get("/templates/installs")
@@ -777,4 +1258,53 @@ async def get_origin(kind: str, resource_id: str, ctx: WorkspaceDep, deps: DepsD
         package_version=row.package_version,
         slug=row.slug,
         imported_at=row.imported_at,
+    )
+
+
+# Registered last: `{source}/{name}` is a two-segment catch-all, and Starlette
+# matches routes in registration order — every literal `/templates/<word>` and
+# `/templates/installs/{install_id}` route above must be tried first, or this
+# would shadow them (e.g. `installs/xyz` parsed as `source="installs"`).
+@templates_router.get("/templates/{source}/{name}")
+async def get_template_detail(
+    source: str, name: str, ctx: WorkspaceDep, deps: DepsDep
+) -> TemplateDetailOut:
+    """A3: one catalog entry plus the full `inspect` result and the package
+    README (raw markdown text — the frontend sanitises and renders, A7b).
+    Wave A only serves `source == "official"`; Wave C's registry entries and
+    Wave B's workspace entries extend this discriminator without moving it."""
+    if source != "official":
+        raise ApiError(404, "not_found", f"template {source}/{name} not found")
+    if not (gallery_dir() / name / MANIFEST_PATH).is_file():
+        raise ApiError(404, "not_found", f"template {source}/{name} not found")
+    try:
+        package = parse_package_zip(_load_gallery_package(name))
+    except TemplateError as error:
+        raise _api_error(error) from error
+
+    manifests = {n: impl.manifest for n, impl in deps.registry.nodes().items()}
+    loaded_plugins = deps.registry.plugins()
+    async with _tx(deps, ctx.workspace_id) as conn:
+        inputs = await _readiness_inputs(conn, ctx.workspace_id)
+    requires = package.manifest.spec.requires
+    readiness, missing = _compute_readiness(requires, loaded_plugins, inputs)
+    shape = _primary_flow_shape(package, manifests)
+    entry = _catalog_entry(
+        package, source=source, readiness=readiness, missing=missing, shape=shape
+    )
+
+    readme_path = gallery_dir() / name / "README.md"
+    readme = readme_path.read_text() if readme_path.is_file() else ""
+
+    return TemplateDetailOut(
+        **entry.model_dump(),
+        resources=[
+            ResourceSummary(
+                kind=resource.kind,
+                name=resource.metadata.name,
+                display_name=resource.metadata.display_name or resource.metadata.name,
+            )
+            for _, resource in package.resources
+        ],
+        readme=readme,
     )

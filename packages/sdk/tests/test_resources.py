@@ -110,3 +110,75 @@ def test_duplicate_slot_across_families_rejected() -> None:
 def test_knowledge_embedder_must_reference_a_model_slot() -> None:
     with pytest.raises(ValidationError, match="not a declared model slot"):
         TemplateRequires.model_validate({"knowledge": [{"slot": "docs", "embedder": "missing"}]})
+
+
+# -- A1: `metadata.catalog` (catalog spec §1) ------------------------------------
+
+FULL_CATALOG_BLOCK = {
+    "title": "Invoice chaser",
+    "category": "finance",
+    "integrations": ["stripe", "gmail"],
+    "primitives": ["pipeline", "agent"],
+    "tags": ["dunning", "accounts-receivable"],
+    "summary": "Chases overdue invoices without sounding like a robot.",
+    "author": {"name": "Tamtree", "url": "https://tamtree.dev"},
+    "license": "Apache-2.0",
+    "homepage": "https://github.com/example/invoice-chaser",
+    "setup_minutes": 10,
+}
+
+
+def test_full_catalog_block_round_trips() -> None:
+    manifest = _manifest(catalog=FULL_CATALOG_BLOCK)
+    assert manifest.metadata.catalog is not None
+    assert manifest.metadata.catalog.category == "finance"
+    reparsed = TemplateManifest.model_validate(manifest.model_dump(by_alias=True))
+    assert reparsed == manifest
+
+
+def test_manifest_without_catalog_block_still_valid() -> None:
+    """A1 append-only: a manifest with no `catalog` block parses unchanged."""
+    manifest = _manifest()
+    assert manifest.metadata.catalog is None
+
+
+def test_catalog_unknown_key_names_the_key() -> None:
+    with pytest.raises(ValidationError, match="bogus_field"):
+        _manifest(catalog={"bogus_field": "x"})
+
+
+def test_catalog_bad_category_names_the_closed_set() -> None:
+    with pytest.raises(ValidationError, match="finance"):
+        _manifest(catalog={"category": "not-a-real-category"})
+
+
+def test_catalog_bad_integration_names_the_closed_set() -> None:
+    with pytest.raises(ValidationError, match="slack"):
+        _manifest(catalog={"integrations": ["not-a-real-integration"]})
+
+
+def test_catalog_screenshots_must_be_empty() -> None:
+    with pytest.raises(ValidationError, match="reserved"):
+        _manifest(catalog={"screenshots": ["https://example.com/x.png"]})
+
+
+def test_catalog_too_many_tags_rejected() -> None:
+    with pytest.raises(ValidationError, match="<= 8"):
+        _manifest(catalog={"tags": [f"tag-{i}" for i in range(9)]})
+
+
+def test_catalog_setup_minutes_out_of_range_rejected() -> None:
+    with pytest.raises(ValidationError, match=r"1\.\.120"):
+        _manifest(catalog={"setup_minutes": 0})
+
+
+def test_catalog_author_url_must_be_https() -> None:
+    with pytest.raises(ValidationError, match="https://"):
+        _manifest(catalog={"author": {"name": "Acme", "url": "http://acme.example"}})
+
+
+def test_catalog_license_warns_but_does_not_refuse() -> None:
+    with pytest.warns(ManifestWarning, match="not a recognizable SPDX identifier"):
+        manifest = _manifest(catalog={"license": "not spdx!"})
+    assert manifest.metadata.catalog is not None
+    assert manifest.metadata.catalog.license == "not spdx!"

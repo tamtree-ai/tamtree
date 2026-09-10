@@ -1,0 +1,67 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: lead-qualifier
+  display_name: Lead qualifier
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # A lead arrives on the manual trigger, e.g.
+    #   {"company": "Acme", "employees": 220, "budget": 15000}
+    # Nothing in this flow reaches the network or a model, so every run is
+    # deterministic and needs no credentials.
+    - id: lead
+      type: tamtree.manual_trigger
+      position: [0.0, 0.0]
+      params: {}
+
+    # The policy, expressed as data: one band per lead.
+    - id: score
+      type: tamtree.set
+      position: [220.0, 0.0]
+      params:
+        fields:
+          company: "{{ $json['company'] }}"
+          employees: "{{ $json['employees'] }}"
+          budget: "{{ $json['budget'] }}"
+          band: "{{ 'hot' if $json['budget'] >= 10000 else ('warm' if $json['budget'] >= 2000 else 'cold') }}"
+
+    # Fan the bands onto their own ports — port order follows `cases` order.
+    - id: route
+      type: tamtree.switch
+      position: [440.0, 0.0]
+      params:
+        value: "{{ $json['band'] }}"
+        cases: ["hot", "warm", "cold"]
+
+    - id: hot
+      type: tamtree.set
+      position: [660.0, -140.0]
+      params:
+        fields:
+          queue: sales-priority
+          note: Route to an account executive today.
+    - id: warm
+      type: tamtree.set
+      position: [660.0, 0.0]
+      params:
+        fields:
+          queue: sales-nurture
+          note: Add to the nurture sequence.
+    - id: cold
+      type: tamtree.set
+      position: [660.0, 140.0]
+      params:
+        fields:
+          queue: marketing-nurture
+          note: Not sales-ready yet — hand back to marketing.
+
+  connections:
+    - {from_node: lead, to_node: score}
+    - {from_node: score, to_node: route}
+    - {from_node: route, from_port: "0", to_node: hot}
+    - {from_node: route, from_port: "1", to_node: warm}
+    - {from_node: route, from_port: "2", to_node: cold}
+
+  nodes_in_order: [lead, score, route, hot, warm, cold]

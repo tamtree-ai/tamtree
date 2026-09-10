@@ -7,10 +7,12 @@ validation, the per-workspace heavy-activity cap (MS4), heartbeating, and
 the delegation-trace `run_steps` writes.
 """
 
+from datetime import UTC, datetime
 from typing import Any
 
 from tamtree_sdk import FlowDefinition, Item
 from tamtree_sdk.errors import TamtreeRunError
+from tamtree_sdk.events import AwaitingHumanEvent
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
@@ -25,10 +27,12 @@ from tamtree_engine.models import (
     CrewSpec,
     ExtractUserMemoryInput,
     FinalizeConversationInput,
+    ParkCrewForHumanInput,
     PipelineCallPlan,
     PipelineCallResult,
     PreparePipelineCallInput,
     PrivacyEraseInput,
+    ResumeCrewFromHumanInput,
     SegmentResult,
     StepRecord,
 )
@@ -226,6 +230,69 @@ class CrewActivities:
     async def erase_threads(self, inp: PrivacyEraseInput) -> None:
         """P6.8: delete the subject's thread-store checkpoints on the ai-worker."""
         await self._runner().erase_threads(inp.workspace_id, inp.conversation_ids)
+
+    # -- P4.10b crew-as-node human wait -----------------------------------
+
+    @staticmethod
+    def _crew_node_id(run: CrewRunInput) -> str:
+        """The crew node's id in the parent pipeline. The step prefix is
+        dot-terminated and composed across nesting levels (`"a.send."`), so the
+        last non-empty segment is this node."""
+        return run.step_prefix.rstrip(".").rsplit(".", 1)[-1]
+
+    @activity.defn
+    @run_error_boundary
+    async def park_crew_for_human(self, inp: ParkCrewForHumanInput) -> None:
+        """P4.10b: make a crew-as-node's human wait visible and addressable.
+
+        The pipeline's own approval gate has done this since Phase 4
+        (`park_for_approval`); the crew branch only ever emitted the harness's
+        payload-less event, which is why a parked crew node read as a run that
+        was merely still "Running" with nothing in the tree to click.
+
+        Two writes, matching that gate: the shared run row moves to
+        `awaiting_human` so `POST /runs/{id}/human` passes its status check,
+        and the event carries `workflow_id` — *this* crew execution, not the
+        parent — so the reply is signalled to the workflow actually holding the
+        interrupt. The node's step row is already open; `stage_crew_input`
+        wrote it on the way in, where the parent's node ordering is known.
+
+        Top-level crews (chat) are untouched: they have a conversation to reply
+        on, and their run-row lifecycle is the conversation router's.
+        """
+        if not inp.run.nested:
+            return
+        if self._ctx.runs is not None:
+            await self._ctx.runs.transition_run(
+                inp.run.workspace_id, inp.run.run_id, "awaiting_human"
+            )
+        if self._ctx.events is not None:
+            await self._ctx.events.publish(
+                AwaitingHumanEvent(
+                    run_id=inp.run.run_id,
+                    seq=0,
+                    ts=datetime.now(UTC),
+                    kind=inp.kind,
+                    prompt=inp.prompt,
+                    payload={
+                        "node_id": self._crew_node_id(inp.run),
+                        "step_id": inp.run.step_prefix.rstrip("."),
+                        "workflow_id": inp.workflow_id,
+                        "pending_tool": inp.pending_tool,
+                    },
+                ),
+                workspace_id=inp.run.workspace_id,
+            )
+
+    @activity.defn
+    @run_error_boundary
+    async def resume_crew_from_human(self, inp: ResumeCrewFromHumanInput) -> None:
+        """P4.10b: the reply landed (or the wait timed out) — put the shared
+        run row back to `running` so the rest of the pipeline reads as live
+        again. Idempotent: the §6.2 validator no-ops a repeat."""
+        if not inp.run.nested or self._ctx.runs is None:
+            return
+        await self._ctx.runs.transition_run(inp.run.workspace_id, inp.run.run_id, "running")
 
     # -- P4.10c pipeline-as-tool ------------------------------------------
 

@@ -1,0 +1,30 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: content-outline-crew
+  version: 1.0.0
+  description: >-
+    A one-agent crew that turns a topic into a structured article outline
+    — headline options, section headers, and key points per section.
+    Installs as a draft with no bindings needed; wire a model profile and
+    publish.
+  catalog:
+    title: Content outline crew
+    category: content
+    integrations: []
+    primitives: [crew, agent]
+    tags: [content, writing, crew]
+    summary: >-
+      A one-agent crew that turns a topic into a structured article
+      outline: headline options, section headers, and key points per
+      section. Installs as a draft with no bindings needed.
+    setup_minutes: 5
+spec:
+  requires:
+    plugins:
+      - name: tamtree-ai
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - agents/outline-writer.yaml
+    - flows/content-outline-crew.yaml

@@ -49,7 +49,16 @@
       "type": "object"
     },
     "spec": {
-      "description": "Persona spec \u2014 open config (\u00a717.10)",
+      "additionalProperties": false,
+      "description": "A Persona resource's `spec`.",
+      "properties": {
+        "content_md": {
+          "default": "",
+          "title": "Content Md",
+          "type": "string"
+        }
+      },
+      "title": "PersonaSpec",
       "type": "object"
     }
   },

@@ -14,6 +14,18 @@ metadata:
     drafts — wire a model profile and publish in dependency order before
     running; add your help-center documents to the knowledge base after
     installing.
+  catalog:
+    title: Support escalation crew
+    category: customer-support
+    integrations: []
+    primitives: [crew, pipeline, agent, persona, policy, skill, knowledge]
+    tags: [support, escalation, crew, flagship]
+    summary: >-
+      A complete support crew: an escalation lead delegating to a billing
+      analyst and a tech investigator, backed by a support policy, an
+      escalation playbook, and a help-center knowledge base. Ships with a
+      deterministic order-lookup pipeline and a daily-triage pipeline.
+    setup_minutes: 25
 spec:
   requires:
     plugins:

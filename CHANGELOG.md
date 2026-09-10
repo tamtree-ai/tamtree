@@ -40,6 +40,14 @@ keeps it in sync with `pyproject.toml` and the Helm chart. Move items out of
 
 ### Added
 
+- **`metadata.catalog` on the template manifest.** An entirely optional block
+  (`TemplateCatalog` in `tamtree_sdk`) carrying catalog display metadata —
+  title, category, integrations, primitives, tags, summary, author, license,
+  homepage, setup estimate. Additive per the §20.3 append-only policy: a
+  `template.yaml` with no `catalog` block, or written before this change,
+  still imports byte-identically. `metadata.publisher` (existing, R10) stays
+  the trust-relevant field; `catalog` is display-only and must never feed a
+  trust tier or sort.
 - **Bring your own OpenSearch** — a knowledge base's vectors can live in your own
   OpenSearch cluster, self-managed or Amazon OpenSearch Service, configured **per
   workspace** rather than per deployment. It is the first bring-your-own store

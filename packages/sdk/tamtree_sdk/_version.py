@@ -335,4 +335,33 @@ from typing import Final
 # longer a candidate for that fallback, so a body whose steps all emitted
 # nothing now returns nothing instead of the pass's own input echoed back as
 # though it were output. `^1.x` pins load unchanged.
-CONTRACTS_VERSION: Final = "1.31.0"
+# 1.32.0 (agent-step autonomy): behaviour change on `ExecutionContext.run_tool`
+# — a `side_effecting` ToolSpec is no longer refused outright. It executes when
+# the spec carries `allow_autonomous` (SEC-F3/§6.8's per-tool, audit-logged
+# opt-out from the approval gate, already on `ToolSpec` and already honored by
+# the crew harness); without the flag it is refused exactly as before, because a
+# pipeline step still has no §6.8 seam to park on. No signature changed and no
+# field was added, so a node written against 1.31.0 compiles and runs unchanged
+# — but it may now be handed a side-effecting tool where the seam previously
+# guaranteed it could not be, which is why this is recorded rather than silent.
+# The engine also now mints the §17.6 idempotency key for such calls
+# (`{run_id}:{node_id}:{ordinal}:{input digest}`) instead of passing None, so an
+# activity retry dedups an identical call rather than acting twice. `^1.x` pins
+# load unchanged.
+# 1.33.0 (tool advertisement): additive — `ToolSpec.description` and
+# `ToolSpec.input_schema`, plus `advertised_description()` /
+# `advertised_input_schema()` which derive what the model is shown from them.
+# Both fields default empty and the accessors then return exactly the pre-1.33
+# advertisement (`"Execute the {id} tool."` and an open `input` object), so a
+# plugin that constructs a `ToolSpec` positionally or omits them is unaffected
+# and `^1.x` pins load unchanged.
+#
+# Why it was needed: the catalog has synced every MCP tool's description and
+# JSON Schema since the servers feature shipped, but nothing carried them from
+# the `tools` row to the model. Every agent — crew and pipeline step alike — was
+# offered `input: object` with no fields named, so any tool with required
+# arguments was uncallable in practice: the model guessed, the server rejected
+# the call on validation, and the agent gave up. The resolver now projects both
+# columns on the agent-version *and* the crew-member path, so the same tool is
+# advertised identically wherever it is attached.
+CONTRACTS_VERSION: Final = "1.33.0"

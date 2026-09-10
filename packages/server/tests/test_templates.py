@@ -195,6 +195,7 @@ def _manifest_yaml(
     name: str = "test-template",
     plugins: list[dict[str, Any]] | None = None,
     credentials: list[dict[str, str]] | None = None,
+    models: list[dict[str, str]] | None = None,
 ) -> str:
     return yaml.safe_dump(
         {
@@ -205,6 +206,7 @@ def _manifest_yaml(
                 "requires": {
                     "plugins": plugins or [],
                     "credentials": credentials or [],
+                    "models": models or [],
                 },
                 "resources": resources,
             },
@@ -813,6 +815,85 @@ async def test_unbound_credential_slot_fails_import(importer: httpx.AsyncClient)
     assert resp.json()["error"]["code"] == "mapping_incomplete"
 
 
+async def test_declared_but_unused_model_slot_installs(importer: httpx.AsyncClient) -> None:
+    """P4: a `requires.models` slot no resource binds to is catalog metadata —
+    "this template wants a tool-capable chat model" — not a binding the install
+    needs. Demanding one made a gallery import (which posts no bindings at all)
+    fail on the declaration alone, and took the corpus gate down with it."""
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(
+                ["flows/tiny.yaml"],
+                models=[{"capability": "chat+tools", "slot": "primary"}],
+            ),
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+
+
+async def test_unbound_but_referenced_model_slot_fails_import(
+    importer: httpx.AsyncClient,
+) -> None:
+    """The other half of P4: a slot an agent actually binds to still has to be
+    bound, or the agent installs pointing at nothing."""
+    agent = yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Agent",
+            "metadata": {"name": "needs-model"},
+            "spec": {"instructions": "hi", "model_slot": "primary"},
+        }
+    )
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(
+                ["agents/needs-model.yaml", "flows/tiny.yaml"],
+                models=[{"capability": "chat", "slot": "primary"}],
+            ),
+            "agents/needs-model.yaml": agent,
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "mapping_incomplete"
+
+
+async def test_unknown_agent_spec_key_is_rejected(importer: httpx.AsyncClient) -> None:
+    """P3/P2: `spec` used to be an open dict, so `instuctions:` installed an
+    agent with empty instructions and `tools:` installed one with no tools —
+    both 201, both silent. The `tools` message names where tools actually go."""
+    agent = yaml.safe_dump(
+        {
+            "apiVersion": "tamtree.dev/v1",
+            "kind": "Agent",
+            "metadata": {"name": "typo"},
+            "spec": {"instuctions": "hi", "tools": ["send-email"]},
+        }
+    )
+    package = _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["agents/typo.yaml", "flows/tiny.yaml"]),
+            "agents/typo.yaml": agent,
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+    resp = await importer.post(
+        "/api/templates/import", json={"data_base64": _b64(package)}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    body = resp.json()["error"]
+    assert body["code"] == "template_invalid"
+    assert "instuctions" in body["message"]
+    assert "spec.requires.mcp" in body["message"]
+
+
 # -- gallery: the examples corpus is CI-exercised -------------------------------------
 
 
@@ -822,6 +903,46 @@ async def test_gallery_lists_the_examples(importer: httpx.AsyncClient) -> None:
     names = [item["name"] for item in resp.json()["items"]]
     assert "support-crew" in names
     assert "data-stamper" in names
+
+
+async def test_catalog_lists_examples_with_readiness(importer: httpx.AsyncClient) -> None:
+    resp = await importer.get("/api/templates/catalog")
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    by_name = {item["name"]: item for item in items}
+    assert "support-crew" in by_name
+    entry = by_name["support-crew"]
+    assert entry["readiness"] in ("ready", "needs-setup", "blocked")
+    assert entry["trust"] == "official"
+    assert entry["stats"] is None
+    assert entry["id"] == "official/support-crew"
+    assert entry["title"]  # derived, non-empty even with no catalog block
+    assert entry["shape"] is not None
+    assert entry["shape"]["kind"] == "crew"
+
+
+async def test_catalog_detail_route_returns_readme_and_resources(
+    importer: httpx.AsyncClient,
+) -> None:
+    resp = await importer.get("/api/templates/official/support-crew")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["name"] == "support-crew"
+    assert isinstance(body["readme"], str)
+    assert body["resources"]
+    assert any(r["kind"] == "Flow" for r in body["resources"])
+
+
+async def test_catalog_detail_route_404s_for_unknown_source(
+    importer: httpx.AsyncClient,
+) -> None:
+    resp = await importer.get("/api/templates/community/nope")
+    assert resp.status_code == 404
+
+
+async def test_catalog_detail_route_404s_for_unknown_name(importer: httpx.AsyncClient) -> None:
+    resp = await importer.get("/api/templates/official/does-not-exist")
+    assert resp.status_code == 404
 
 
 async def test_every_packaged_example_imports_cleanly(importer: httpx.AsyncClient) -> None:
@@ -871,21 +992,37 @@ async def test_support_escalation_crew_installs_with_members_and_crew_step(
     assert crew_step["params"]["crew_flow_id"] == created["flows"]["escalation-crew"]
 
 
-async def test_reinstall_conflicts_cleanly(importer: httpx.AsyncClient) -> None:
-    """Installing the same template twice hits the per-workspace name uniques —
-    a clean 409 naming the situation, never a raw 500 (found live in P9.4
-    verification), and the failed install never leaves partial resources."""
+async def test_reinstall_renames_instead_of_conflicting(importer: httpx.AsyncClient) -> None:
+    """A12 (`07 §2.4`) replaced this test's original subject. Installing the
+    same template twice used to hit the per-workspace name uniques and return
+    a clean 409 (`resource_exists`) — clean, but a dead end: it told the user
+    to rename a resource the UI gave them no way to reach.
+
+    Now the second install renames every colliding resource and succeeds. The
+    half of the original assertion that still applies — the install is atomic,
+    nothing lands half-written — is kept, restated as "the second install adds
+    a full second set rather than some of one".
+    """
     body = {"gallery": "support-crew"}
     first = await importer.post("/api/templates/import", json=body, headers=CSRF)
     assert first.status_code == 201, first.text
     flows_before = (await importer.get("/api/flows")).json()["items"]
 
     second = await importer.post("/api/templates/import", json=body, headers=CSRF)
-    assert second.status_code == 409, second.text
-    assert second.json()["error"]["code"] == "resource_exists"
+    assert second.status_code == 201, second.text
+    assert second.json()["install_id"] != first.json()["install_id"]
 
     flows_after = (await importer.get("/api/flows")).json()["items"]
-    assert len(flows_after) == len(flows_before)  # atomic: nothing half-installed
+    assert len(flows_after) == len(flows_before) * 2
+    # The renamed copies are visible under names of their own, not silently
+    # merged into the first install's.
+    assert len({flow["name"] for flow in flows_after}) == len(flows_after)
+
+    inspect = await importer.post("/api/templates/inspect", json=body, headers=CSRF)
+    assert inspect.status_code == 200, inspect.text
+    # And a third inspect now reports the overlap, which is what the wizard's
+    # Names step (A13) renders instead of the old dead end.
+    assert inspect.json()["collisions"]
 
 
 # -- H9: the install-time consent gate ------------------------------------------

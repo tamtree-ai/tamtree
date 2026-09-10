@@ -342,8 +342,8 @@ export function AgentConfigSections({
         footnote={
           <span>
             A switch lets this agent use that tool without stopping to ask — on chat and webhook
-            runs only. Read-only tools are never gated, so they have no switch. Changes apply when
-            you save.
+            runs, and in a pipeline Agent step, which cannot stop to ask at all. Read-only tools
+            are never gated, so they have no switch. Changes apply when you save.
           </span>
         }
       />

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   agentReferenceLint,
   agentToolLint,
+  agentsNeedingApproval,
   blockingLint,
   CREW_LINT_COPY,
   crewLeadAgentLint,
@@ -18,6 +19,7 @@ import {
   PIPELINE_LINT_COPY,
   respondLint,
   requiredParamLint,
+  subflowReferenceLint,
   REQUIRED_PARAM_LINT_COPY,
   RESPOND_LINT_COPY,
   variableLint,
@@ -170,6 +172,40 @@ describe('agentReferenceLint (a pipeline step pointing at an unpublished agent)'
   });
 });
 
+describe('agentsNeedingApproval (which agents the rule flags)', () => {
+  const tool = (side_effecting: boolean, allow_autonomous = false) => ({
+    side_effecting,
+    allow_autonomous,
+  });
+
+  it('flags an agent carrying a gated side-effecting tool', () => {
+    expect(agentsNeedingApproval([{ id: 'ag-write', tools: [tool(true)] }])).toEqual(['ag-write']);
+  });
+
+  it('does not flag one whose side-effecting tools all run without asking', () => {
+    // SEC-F3/§6.8: the per-tool opt-out the node and the crew harness both
+    // honor, so this step runs fine and the canvas must stay quiet.
+    expect(agentsNeedingApproval([{ id: 'ag-auto', tools: [tool(true, true)] }])).toEqual([]);
+  });
+
+  it('still flags when only some of the side-effecting tools are opted out', () => {
+    // The partition is per tool: one opted-out tool does not excuse its
+    // gated neighbour, matching `_step_tools` on the node side.
+    expect(
+      agentsNeedingApproval([{ id: 'ag-mixed', tools: [tool(true, true), tool(true)] }]),
+    ).toEqual(['ag-mixed']);
+  });
+
+  it('ignores the opt-out on a read-only tool, which was never gated', () => {
+    expect(agentsNeedingApproval([{ id: 'ag-read', tools: [tool(false, true)] }])).toEqual([]);
+  });
+
+  it('passes the not-loaded signal straight through', () => {
+    expect(agentsNeedingApproval(null)).toBeNull();
+    expect(agentsNeedingApproval(undefined)).toBeNull();
+  });
+});
+
 describe('agentToolLint (a pipeline step whose agent needs approval)', () => {
   const step = (id: string, agentId?: unknown): LintNode => ({
     id,
@@ -220,6 +256,84 @@ describe('agentToolLint (a pipeline step whose agent needs approval)', () => {
 
   it('a crew is out of scope — its tools park on approval rather than refuse', () => {
     expect(agentToolLint('crew', [step('a', 'ag-write')], ['ag-write'])).toEqual([]);
+  });
+});
+
+describe('subflowReferenceLint (a Sub-workflow step or a Loop body, P12)', () => {
+  const step = (id: string, type: string, flowId: unknown = undefined): LintNode => ({
+    id,
+    type,
+    kind: 'action',
+    params: { flow_id: flowId },
+  });
+  const sub = (id: string, flowId?: unknown) => step(id, 'tamtree.subworkflow', flowId);
+  const loop = (id: string, flowId?: unknown) => step(id, 'tamtree.loop', flowId);
+  const FLOWS = [
+    { id: 'flow-live', published: true },
+    { id: 'flow-draft', published: false },
+  ];
+
+  it('is clean when the step points at a published flow', () => {
+    expect(subflowReferenceLint([sub('a', 'flow-live')], FLOWS)).toEqual([]);
+    expect(subflowReferenceLint([loop('a', 'flow-live')], FLOWS)).toEqual([]);
+  });
+
+  it('warns on a sub-workflow whose child has never been published', () => {
+    // The P12 case: a template installs its sub-flows as drafts, so this is
+    // what a freshly installed template looks like before the author runs it.
+    expect(subflowReferenceLint([sub('a', 'flow-draft')], FLOWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.subflowUnpublished, severity: 'warning' },
+    ]);
+  });
+
+  it('warns on a loop body that has never been published, in the loop\'s own words', () => {
+    expect(subflowReferenceLint([loop('a', 'flow-draft')], FLOWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.loopBodyUnpublished, severity: 'warning' },
+    ]);
+  });
+
+  it('warns on a flow the workspace no longer has', () => {
+    expect(subflowReferenceLint([sub('a', 'flow-gone')], FLOWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.subflowMissing, severity: 'warning' },
+    ]);
+    expect(subflowReferenceLint([loop('a', 'flow-gone')], FLOWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.loopBodyMissing, severity: 'warning' },
+    ]);
+  });
+
+  it('leaves an unset flow_id to requiredParamLint — one chip per mistake', () => {
+    for (const unset of [undefined, '', '   ', null]) {
+      expect(subflowReferenceLint([sub('a', unset)], FLOWS)).toEqual([]);
+      expect(subflowReferenceLint([loop('a', unset)], FLOWS)).toEqual([]);
+    }
+  });
+
+  it('lints nothing until the catalog has loaded', () => {
+    expect(subflowReferenceLint([sub('a', 'flow-draft')], null)).toEqual([]);
+    expect(subflowReferenceLint([sub('a', 'flow-draft')], undefined)).toEqual([]);
+  });
+
+  it('ignores nodes whose manifest the editor does not know', () => {
+    expect(
+      subflowReferenceLint([{ id: 'a', type: 'tamtree.subworkflow', kind: undefined }], FLOWS),
+    ).toEqual([]);
+  });
+
+  it('never blocks Publish — the parent may legitimately ship before the child', () => {
+    const issues = subflowReferenceLint(
+      [sub('a', 'flow-draft'), loop('b', 'flow-gone')],
+      FLOWS,
+    );
+    expect(issues).toHaveLength(2);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('compares ids case-insensitively', () => {
+    expect(subflowReferenceLint([sub('a', 'FLOW-LIVE')], FLOWS)).toEqual([]);
+  });
+
+  it('ignores node types that do not run another flow', () => {
+    expect(subflowReferenceLint([step('a', 'tamtree.set', 'flow-draft')], FLOWS)).toEqual([]);
   });
 });
 

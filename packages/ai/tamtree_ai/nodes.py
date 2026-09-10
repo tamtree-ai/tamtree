@@ -43,7 +43,7 @@ __all__ = [
 ]
 
 _MAX_SCHEMA_ATTEMPTS = 2  # first call + one validation retry (WS4 `schema` row)
-#: How many read-only tool calls an Agent step may make before it must answer.
+#: How many tool calls an Agent step may make before it must answer.
 _DEFAULT_MAX_TOOL_CALLS = 8
 #: Tool-result trim for the run-detail timeline; mirrors `events._OBSERVE_MAX`.
 _OBSERVE_MAX = 500
@@ -389,52 +389,68 @@ class AgentNode:
 #: Phase 3 D2 refusal, one wording for both ends. The engine's `ctx.run_tool`
 #: raises the same sentence non-retryably (the second line of defence); this is
 #: the node's own partition, which fires before any model call so the author is
-#: not billed for a turn the step could never honor.
-def _side_effecting_refusal(tool_ids: list[str]) -> str:
+#: not billed for a turn the step could never honor. `pipeline._autonomy_refusal`
+#: is the other copy — `packages/engine` cannot import this one (§20.2), so if
+#: you edit this wording, edit that one too.
+def _autonomy_refusal(tool_ids: list[str]) -> str:
     listed = ", ".join(tool_ids)
     return (
-        f"tool {listed} changes things outside this run and needs approval"
-        " — pipeline agent steps run read-only tools; use a crew for"
-        " approval-gated work"
+        f"tool {listed} changes things outside this run and needs approval,"
+        ' and a pipeline agent step has no way to ask — turn on "Runs without'
+        ' asking" for it on the agent, or use a crew for approval-gated work'
     )
 
 
-def _read_only_tools(agent: dict[str, Any]) -> list[ToolSpec]:
-    """The agent's tools, refusing the side-effecting ones outright (D2).
+def _step_tools(agent: dict[str, Any]) -> list[ToolSpec]:
+    """The agent's tools, refusing the ones a pipeline step cannot honor (D2).
 
-    Not silently dropped: the author attached a capability to this agent, and
-    running it with that capability quietly missing would misrepresent the
-    agent — the same call the crew harness makes on a dangling reference (hard
-    error, no partial behavior)."""
+    A side-effecting tool is offered here only when its attachment carries
+    `allow_autonomous` — SEC-F3/§6.8's explicit, audit-logged, per-tool opt-out
+    from the approval gate, and the same flag the crew harness reads in
+    `_approval_gate`. Honoring it is what makes the switch mean one thing
+    everywhere: an agent whose author has already said "this tool may act
+    unattended" behaves the same under a crew and under a step.
+
+    Without the flag the call would have to seek approval, and a pipeline step
+    has no §6.8 seam to park on — so it is refused rather than run unapproved.
+    Refused, not silently dropped: the author attached a capability to this
+    agent, and running it with that capability quietly missing would
+    misrepresent the agent — the same call the crew harness makes on a dangling
+    reference (hard error, no partial behavior)."""
     specs = [ToolSpec.model_validate(spec) for spec in agent.get("tools") or []]
-    blocked = [spec.id for spec in specs if spec.side_effecting]
+    blocked = [spec.id for spec in specs if spec.side_effecting and not spec.allow_autonomous]
     if blocked:
         # Non-retryable: attaching an approval-gated tool to an agent a pipeline
         # step runs is a config decision, and no attempt count turns it into a
         # different one. `ctx.run_tool` refuses again, also non-retryably.
-        raise NodeConfigurationError(_side_effecting_refusal(blocked))
+        raise NodeConfigurationError(_autonomy_refusal(blocked))
     return specs
 
 
 def _advertise(spec: ToolSpec) -> dict[str, Any]:
     """One ToolSpec as a LiteLLM function, mirroring how the crew harness
     advertises the same tool to langchain (`harness.runtime_tool`): the tool id
-    as the function name, the same generic description, and one open `input`
-    object.
+    as the function name, and the spec's own description and input schema, so
+    the same tool looks the same to a model under a crew and under a step.
 
-    There is no per-tool parameter schema anywhere in the product — the shim
-    takes a single `input: dict[str, Any]`. Inventing a schema here would
-    describe a tool contract the runtime does not have, and would make the same
-    tool look different under a crew and under a step. Tool ids are UUID-shaped;
-    hex and dashes are legal OpenAI function-name characters."""
+    The `input` envelope stays. The shim takes a single `input: dict[str, Any]`,
+    and describing *that* — rather than flattening the tool's fields up into the
+    function parameters — is what keeps `_tool_arguments` and the crew's
+    `_execute` signature unchanged while the model still sees the real field
+    names. Before contracts 1.33.0 the envelope was advertised as an open object
+    with nothing inside it, which left the model to guess argument names it had
+    no way to know; a required-field tool was effectively uncallable.
+
+    Tool ids are UUID-shaped; hex and dashes are legal OpenAI function-name
+    characters."""
     return {
         "type": "function",
         "function": {
             "name": spec.id,
-            "description": f"Execute the {spec.id} tool.",
+            "description": spec.advertised_description(),
             "parameters": {
                 "type": "object",
-                "properties": {"input": {"type": "object", "additionalProperties": True}},
+                "properties": {"input": spec.advertised_input_schema()},
                 "required": ["input"],
             },
         },
@@ -481,13 +497,15 @@ class AgentStepNode:
     The referenced agent's `instructions`, `persona`, `policies` and pinned
     `skills` compose its system prompt through the same P4.7 assembly the crew
     lead uses; its `model_profile`/`model_tier` route the call. Its
-    side-effect-free `tools` are offered through a bounded function-calling loop
-    (D2) executing on `ctx.run_tool` — the same §17.6 runtime a crew runs on, so
-    a tool behaves identically at either end. Deliberately absent, and not
-    oversights to be "fixed" casually:
+    `tools` are offered through a bounded function-calling loop (D2) executing
+    on `ctx.run_tool` — the same §17.6 runtime a crew runs on, so a tool behaves
+    identically at either end. Deliberately absent, and not oversights to be
+    "fixed" casually:
 
-    - side-effecting tools — refused, not dropped. Nothing may run without the
-      §6.8 approval gate, and a pipeline step has no seam to park on;
+    - side-effecting tools *without* `allow_autonomous` — refused, not dropped.
+      Those still need the §6.8 approval gate, and a pipeline step has no seam
+      to park on. One carrying the flag runs: its author has already said, per
+      tool and on the record, that it may act unattended;
     - `memory_mode` and `allow_general_subagents` — both crew-only. A pipeline
       step has no end-user to recall memories for and no subagents to permit;
     - knowledge, conversation history, human-in-the-loop — a step is one call
@@ -542,9 +560,10 @@ class AgentStepNode:
                 "type": "number",
                 "default": _DEFAULT_MAX_TOOL_CALLS,
                 "description": (
-                    "How many read-only tool calls this step may make before it has"
-                    " to answer. The agent's side-effecting tools never run here —"
-                    " use a Crew for approval-gated work."
+                    "How many tool calls this step may make before it has to"
+                    " answer. A tool that changes things outside the run needs"
+                    ' "Runs without asking" switched on for it on the agent;'
+                    " without that, use a Crew for approval-gated work."
                 ),
             },
             _TIER_PARAM,
@@ -594,9 +613,10 @@ class AgentStepNode:
                 continue
 
             # Before any model call: an agent carrying a side-effecting tool
-            # cannot be honored here, and the author should not be billed for a
-            # turn that discovers it.
-            tools = _read_only_tools(agent)
+            # that has not been opted out of the approval gate cannot be honored
+            # here, and the author should not be billed for a turn that
+            # discovers it.
+            tools = _step_tools(agent)
 
             # A tier set on the step overrides the agent's own; the agent's
             # pinned profile still wins over either (`model_route` semantics,
@@ -653,7 +673,7 @@ async def _run_tool_loop(
     tools: list[ToolSpec],
     budget: int,
 ) -> tuple[_Reply, int, int]:
-    """The bounded function-calling loop (D2). Offer the agent's read-only
+    """The bounded function-calling loop (D2). Offer the agent's permitted
     tools, execute whatever the model asks for through `ctx.run_tool`, feed the
     results back, and repeat until it answers in prose.
 

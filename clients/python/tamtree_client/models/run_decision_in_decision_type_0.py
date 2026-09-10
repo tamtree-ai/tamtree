@@ -1,7 +1,7 @@
 from enum import Enum
 
 
-class RunDecisionInDecision(str, Enum):
+class RunDecisionInDecisionType0(str, Enum):
     APPROVE = "approve"
     REJECT = "reject"
 

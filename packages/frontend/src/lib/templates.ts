@@ -6,6 +6,7 @@
  */
 
 import { api, ApiError, type ApiErrorBody } from './api';
+import type { StepKind } from '../components/TemplateCover';
 
 export interface TemplateResource {
   kind: string;
@@ -39,6 +40,52 @@ export const grantsAreEmpty = (grants: TemplateGrants | undefined): boolean =>
     grants.adds.length === 0 &&
     grants.settings.length === 0);
 
+/** A12/`07 §2.3`: what the workspace's own agent is missing relative to the
+ *  package's. Agents only — `null` for every other kind. */
+export interface TemplateAgentDelta {
+  missing_skills?: string[];
+  missing_policies?: string[];
+  persona_conflict: boolean;
+  /** `empty` | `additive` | `conflicting`. */
+  verdict: string;
+}
+
+/** A12/`07 §2.4`: one package resource whose name is already taken here.
+ *  `kind` is the snake_case wire spelling (`agent`, `knowledge_base`), which
+ *  is also the first half of the `dispositions` key. */
+export interface TemplateCollision {
+  kind: string;
+  package_name: string;
+  existing_id: string;
+  existing_name: string;
+  /** `exact` | `normalized`. */
+  match: string;
+  /** `preferred` | `offered` | `gated` | `blocked` | `unavailable` — the last
+   *  two mean reuse must not be offered at all. */
+  reuse: string;
+  reuse_blocked_reason?: string | null;
+  delta?: TemplateAgentDelta | null;
+  suggested_name: string;
+}
+
+/** A13: the wizard's answer for one collision. An *absent* key means
+ *  rename-with-`_duplicate_name`, so sending the full map is equivalent to
+ *  sending only the touched entries. */
+export interface TemplateDisposition {
+  /** `rename` | `reuse`. */
+  action: string;
+  /** For `rename`. */
+  name?: string | null;
+  /** For `reuse` — the existing resource's id. */
+  target_id?: string | null;
+  /** `07 §2.3`: mutates a resource the user owns, so never a default. */
+  apply_delta?: boolean;
+}
+
+/** The `dispositions` map key — `"{kind}:{package_name}"` (`07 §2.4`). */
+export const collisionKey = (collision: TemplateCollision): string =>
+  `${collision.kind}:${collision.package_name}`;
+
 export interface TemplateInspection {
   name: string;
   version: string;
@@ -49,6 +96,9 @@ export interface TemplateInspection {
   plugins: { name: string; contracts: Record<string, string> }[];
   security: TemplateSecurity;
   grants?: TemplateGrants;
+  /** A12: absent or empty in the common case, which is what keeps the
+   *  two-click install two clicks. */
+  collisions?: TemplateCollision[];
 }
 
 /** Exactly one of the three source fields identifies the package. */
@@ -104,6 +154,72 @@ export interface GalleryEntry {
 
 export const listGallery = () => api<{ items: GalleryEntry[] }>('/api/templates/gallery');
 
+/** A3/catalog spec §6: the enriched gallery, with readiness computed against
+ *  this workspace. `source` + `name` together are `id`'s two halves
+ *  (`"official/support-crew"`). */
+export interface CatalogAuthor {
+  name: string;
+  url: string | null;
+}
+
+export interface CatalogMissing {
+  kind: 'credentials' | 'models' | 'plugins' | 'mcp' | 'knowledge';
+  detail: string;
+}
+
+export interface CatalogRequires {
+  credentials: { slot: string; type: string }[];
+  models: { slot: string; capability: string }[];
+  plugins: { name: string; contracts: Record<string, string> }[];
+  mcp: { slot: string; description: string; tools: string[] }[];
+  knowledge: { slot: string; description: string; embedder: string | null }[];
+}
+
+export type CatalogReadiness = 'ready' | 'needs-setup' | 'blocked';
+
+/** §3: unlabelled, on the wire — the compact shape `TemplateCover` draws. */
+export interface CatalogShape {
+  kind: 'pipeline' | 'crew';
+  nodes: { i: number; k: StepKind; g: string | null }[];
+  edges: [number, number][];
+  truncated: boolean;
+}
+
+export interface CatalogEntry {
+  id: string; // "official/<name>" — source-scoped, matches the detail route
+  name: string;
+  version: string;
+  title: string;
+  description: string;
+  summary: string;
+  category: string;
+  integrations: string[];
+  primitives: string[];
+  tags: string[];
+  author: CatalogAuthor;
+  license: string | null;
+  homepage: string | null;
+  trust: string;
+  requires: CatalogRequires;
+  readiness: CatalogReadiness;
+  missing: CatalogMissing[];
+  shape: CatalogShape | null;
+  setup_minutes: number;
+  package_url: string;
+  /** Wave A: local tiers never carry stats (catalog spec §7). */
+  stats: null;
+}
+
+export interface TemplateDetail extends CatalogEntry {
+  resources: TemplateResource[];
+  readme: string;
+}
+
+export const listCatalog = () => api<{ items: CatalogEntry[] }>('/api/templates/catalog');
+
+export const getCatalogEntry = (source: string, name: string) =>
+  api<TemplateDetail>(`/api/templates/${source}/${name}`);
+
 /** A3: "what did package X give me" — every install in this workspace,
  *  newest first. */
 export const listInstalls = () =>
@@ -135,10 +251,19 @@ export const importTemplate = (
    *  The server refuses (422 `grants_not_acknowledged`) without it whenever the
    *  summary is non-empty, so this is a real gate rather than a UI courtesy. */
   acknowledgedGrants = false,
+  /** A13: the Names step's answers, keyed `"{kind}:{package_name}"`. Omitted
+   *  from the body when empty, so the no-collision path sends exactly what it
+   *  sent before. */
+  dispositions: Record<string, TemplateDisposition> = {},
 ) =>
   api<TemplateImportResult>('/api/templates/import', {
     method: 'POST',
-    body: { ...source, ...mappings, acknowledged_grants: acknowledgedGrants },
+    body: {
+      ...source,
+      ...mappings,
+      acknowledged_grants: acknowledgedGrants,
+      ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
+    },
   });
 
 /** The export download URL for a flow (same-origin; cookies ride along). */

@@ -7,6 +7,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.collision_out import CollisionOut
     from ..models.credential_slot_out import CredentialSlotOut
     from ..models.grants_out import GrantsOut
     from ..models.model_slot_out import ModelSlotOut
@@ -30,6 +31,8 @@ class InspectResponse:
         resources (list['ResourceSummary']):
         security (SecuritySummary): What the importer confirms before installing (§17.9 security pass).
         version (str):
+        collisions (Union[Unset, list['CollisionOut']]): A12: package resources whose names are already taken in this
+            workspace. Empty for the common case, which is why the wizard's Names step is skipped entirely when it is.
         grants (Union[Unset, GrantsOut]): What installing this package lets it do (H9/D-H7).
 
             Derived server-side from the package's *validated* specs — the same objects
@@ -45,6 +48,7 @@ class InspectResponse:
     resources: list["ResourceSummary"]
     security: "SecuritySummary"
     version: str
+    collisions: Union[Unset, list["CollisionOut"]] = UNSET
     grants: Union[Unset, "GrantsOut"] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -77,6 +81,13 @@ class InspectResponse:
 
         version = self.version
 
+        collisions: Union[Unset, list[dict[str, Any]]] = UNSET
+        if not isinstance(self.collisions, Unset):
+            collisions = []
+            for collisions_item_data in self.collisions:
+                collisions_item = collisions_item_data.to_dict()
+                collisions.append(collisions_item)
+
         grants: Union[Unset, dict[str, Any]] = UNSET
         if not isinstance(self.grants, Unset):
             grants = self.grants.to_dict()
@@ -95,6 +106,8 @@ class InspectResponse:
                 "version": version,
             }
         )
+        if collisions is not UNSET:
+            field_dict["collisions"] = collisions
         if grants is not UNSET:
             field_dict["grants"] = grants
 
@@ -102,6 +115,7 @@ class InspectResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.collision_out import CollisionOut
         from ..models.credential_slot_out import CredentialSlotOut
         from ..models.grants_out import GrantsOut
         from ..models.model_slot_out import ModelSlotOut
@@ -146,6 +160,13 @@ class InspectResponse:
 
         version = d.pop("version")
 
+        collisions = []
+        _collisions = d.pop("collisions", UNSET)
+        for collisions_item_data in _collisions or []:
+            collisions_item = CollisionOut.from_dict(collisions_item_data)
+
+            collisions.append(collisions_item)
+
         _grants = d.pop("grants", UNSET)
         grants: Union[Unset, GrantsOut]
         if isinstance(_grants, Unset):
@@ -162,6 +183,7 @@ class InspectResponse:
             resources=resources,
             security=security,
             version=version,
+            collisions=collisions,
             grants=grants,
         )
 

@@ -1,0 +1,64 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: onboarding-router
+  display_name: Onboarding router
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # A new hire arrives on the manual trigger, e.g.
+    #   {"name": "Ada Lovelace", "team": "engineering", "start_date": "2026-09-15"}
+    - id: new_hire
+      type: tamtree.manual_trigger
+      position: [0.0, 0.0]
+      params: {}
+
+    - id: capture
+      type: tamtree.set
+      position: [220.0, 0.0]
+      params:
+        fields:
+          name: "{{ $json['name'] }}"
+          team: "{{ $json['team'] }}"
+          start_date: "{{ $json['start_date'] }}"
+
+    # Fan the declared team onto its own port — an unrecognised team is
+    # dropped silently, so `general` covers everything else deliberately.
+    - id: route
+      type: tamtree.switch
+      position: [440.0, 0.0]
+      params:
+        value: "{{ $json['team'] }}"
+        cases: ["engineering", "sales", "general"]
+
+    - id: engineering
+      type: tamtree.set
+      position: [660.0, -140.0]
+      params:
+        fields:
+          queue: eng-onboarding
+          checklist: "Provision laptop, repo access, and pair with a buddy for the first week."
+    - id: sales
+      type: tamtree.set
+      position: [660.0, 0.0]
+      params:
+        fields:
+          queue: sales-onboarding
+          checklist: "Provision CRM access, book product training, and shadow two calls."
+    - id: general
+      type: tamtree.set
+      position: [660.0, 140.0]
+      params:
+        fields:
+          queue: general-onboarding
+          checklist: "Provision email, book HR orientation, and complete the handbook read."
+
+  connections:
+    - {from_node: new_hire, to_node: capture}
+    - {from_node: capture, to_node: route}
+    - {from_node: route, from_port: "0", to_node: engineering}
+    - {from_node: route, from_port: "1", to_node: sales}
+    - {from_node: route, from_port: "2", to_node: general}
+
+  nodes_in_order: [new_hire, capture, route, engineering, sales, general]

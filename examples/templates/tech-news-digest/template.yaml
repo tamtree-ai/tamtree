@@ -1,0 +1,69 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: tech-news-digest
+  version: 1.1.0
+  description: >-
+    Every day, fetches The Verge and TechCrunch and hands both raw feeds to an
+    agent that reads them, picks the most interesting AI / Space / IT-industry
+    stories, writes a short artistic email digest, and sends it itself over a
+    Resend MCP tool. No scripted parsing anywhere — the pipeline only fetches
+    and routes. Installs as drafts with the schedule trigger inactive: bind a
+    model and your Resend MCP server, add recipients, then publish and enable.
+  license: Apache-2.0
+  publisher: tamtree-plugins
+  catalog:
+    title: Daily Tech News Digest
+    category: content
+    integrations: [http]
+    primitives: [pipeline, crew, agent]
+    tags: [news, digest, email, resend, rss, ai, schedule]
+    summary: >-
+      A daily digest: the pipeline fetches The Verge and TechCrunch and hands
+      both feeds over untouched, and a crew agent does the rest — reading the
+      feeds, curating the best AI/Space/IT stories, writing the summaries,
+      composing the email and sending it via a Resend MCP tool.
+    setup_minutes: 10
+spec:
+  # Every external dependency is a slot the importer binds at install. Nothing
+  # here names an endpoint, an address, or a key — that would fail both the
+  # package secret scan and the raw-URL slot lint.
+  requires:
+    models:
+      # chat+tools, not plain chat: the whole point of this template is that
+      # the agent calls a tool to send the mail itself. Declared so the catalog
+      # can tell you what this needs — the agent itself is left unbound so a
+      # one-click install still succeeds; you pick the model before publishing.
+      - capability: chat+tools
+        slot: primary
+    mcp:
+      - slot: resend
+        description: >-
+          Resend MCP server, for sending the digest email. Register it yourself
+          under Settings → MCP servers with your own API key; MCP servers are
+          per-workspace and never travel inside a package.
+        tools:
+          # Checked for real at bind time: the catalog holds this template at
+          # "needs setup" until a healthy MCP server in the workspace exposes a
+          # tool by this exact name. `send-email` is what the official Resend
+          # MCP server registers (src/tools/emails.ts) — hyphenated, not
+          # `send_email`. A different server may spell it differently; this
+          # name has to match the tool name your server actually reports.
+          - send-email
+    tools:
+      # Informational only — surfaced in the install screen's security summary.
+      # Tools are environment-bound, so they never install from a package; you
+      # attach this one to the agent yourself once the MCP server is registered.
+      - name: send-email
+        description: Sends the composed digest email via Resend.
+    plugins:
+      - name: tamtree-nodes
+        contracts:
+          plugin: "^0.1"
+      - name: tamtree-ai
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - agents/digest-composer.yaml
+    - flows/digest-composer-crew.yaml
+    - flows/tech-news-digest.yaml

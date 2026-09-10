@@ -1,0 +1,30 @@
+apiVersion: tamtree.dev/v1
+kind: Template
+metadata:
+  name: campaign-brief-crew
+  version: 1.0.0
+  description: >-
+    A one-agent crew that turns a rough campaign idea into a structured
+    marketing brief — audience, message, channels, and a call to action.
+    Installs as a draft with no bindings needed; wire a model profile and
+    publish.
+  catalog:
+    title: Campaign brief crew
+    category: marketing
+    integrations: []
+    primitives: [crew, agent]
+    tags: [marketing, campaign, crew]
+    summary: >-
+      A one-agent crew that turns a rough campaign idea into a structured
+      marketing brief: target audience, core message, channels, and a call
+      to action. Installs as a draft with no bindings needed.
+    setup_minutes: 5
+spec:
+  requires:
+    plugins:
+      - name: tamtree-ai
+        contracts:
+          plugin: "^0.1"
+  resources:
+    - agents/brief-writer.yaml
+    - flows/campaign-brief-crew.yaml

@@ -125,6 +125,39 @@
         "title": "AgentCreate",
         "type": "object"
       },
+      "AgentDeltaOut": {
+        "description": "`07 \u00a72.3` \u2014 what reusing this agent would not bring with it.",
+        "properties": {
+          "missing_policies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Policies",
+            "type": "array"
+          },
+          "missing_skills": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Skills",
+            "type": "array"
+          },
+          "persona_conflict": {
+            "default": false,
+            "title": "Persona Conflict",
+            "type": "boolean"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "AgentDeltaOut",
+        "type": "object"
+      },
       "AgentInsights": {
         "properties": {
           "avg_cost_per_run_usd": {
@@ -1741,6 +1774,239 @@
         "title": "BudgetPut",
         "type": "object"
       },
+      "CatalogAuthorOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "CatalogAuthorOut",
+        "type": "object"
+      },
+      "CatalogEntry": {
+        "description": "Catalog spec \u00a76's entry shape, projected from a local (bundled)\nsource \u2014 `trust` is always `official` and `stats` always `None` for\nWave A; the registry (Wave C) fills the same shape from a signed index.",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/CatalogAuthorOut"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "integrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package_url": {
+            "title": "Package Url",
+            "type": "string"
+          },
+          "primitives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primitives",
+            "type": "array"
+          },
+          "readiness": {
+            "title": "Readiness",
+            "type": "string"
+          },
+          "requires": {
+            "$ref": "#/components/schemas/CatalogRequiresOut"
+          },
+          "setup_minutes": {
+            "title": "Setup Minutes",
+            "type": "integer"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShapeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stats": {
+            "title": "Stats",
+            "type": "null"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trust": {
+            "title": "Trust",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "title",
+          "description",
+          "summary",
+          "category",
+          "integrations",
+          "primitives",
+          "tags",
+          "author",
+          "license",
+          "homepage",
+          "trust",
+          "requires",
+          "readiness",
+          "missing",
+          "shape",
+          "setup_minutes",
+          "package_url"
+        ],
+        "title": "CatalogEntry",
+        "type": "object"
+      },
+      "CatalogPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CatalogPage",
+        "type": "object"
+      },
+      "CatalogRequiresOut": {
+        "description": "Mirrors `TemplateRequires` (catalog spec \u00a76 `requires`) \u2014 drives\nreadiness locally; `tools` is informational and never blocks (\u00a78).",
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialSlotOut"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "knowledge": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeSlotOut"
+            },
+            "title": "Knowledge",
+            "type": "array"
+          },
+          "mcp": {
+            "items": {
+              "$ref": "#/components/schemas/McpSlotOut"
+            },
+            "title": "Mcp",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelSlotOut"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "plugins": {
+            "items": {
+              "$ref": "#/components/schemas/PluginRequirementOut"
+            },
+            "title": "Plugins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "credentials",
+          "models",
+          "plugins",
+          "mcp",
+          "knowledge"
+        ],
+        "title": "CatalogRequiresOut",
+        "type": "object"
+      },
       "ChangeProposalCreate": {
         "properties": {
           "member_name": {
@@ -2158,6 +2424,71 @@
           "ok"
         ],
         "title": "CodeTestOut",
+        "type": "object"
+      },
+      "CollisionOut": {
+        "description": "One package resource whose name is already taken here (`07 \u00a72.4`).",
+        "properties": {
+          "delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentDeltaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "existing_id": {
+            "title": "Existing Id",
+            "type": "string"
+          },
+          "existing_name": {
+            "title": "Existing Name",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "match": {
+            "title": "Match",
+            "type": "string"
+          },
+          "package_name": {
+            "title": "Package Name",
+            "type": "string"
+          },
+          "reuse": {
+            "title": "Reuse",
+            "type": "string"
+          },
+          "reuse_blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reuse Blocked Reason"
+          },
+          "suggested_name": {
+            "title": "Suggested Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "package_name",
+          "existing_id",
+          "existing_name",
+          "match",
+          "reuse",
+          "suggested_name"
+        ],
+        "title": "CollisionOut",
         "type": "object"
       },
       "ComponentStateOut": {
@@ -3225,6 +3556,45 @@
           "avg_duration_ms"
         ],
         "title": "DailyPoint",
+        "type": "object"
+      },
+      "DispositionIn": {
+        "description": "A12: what to do about one collision `inspect` reported (`07 \u00a72.4`).",
+        "properties": {
+          "action": {
+            "default": "rename",
+            "title": "Action",
+            "type": "string"
+          },
+          "apply_delta": {
+            "default": false,
+            "title": "Apply Delta",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          }
+        },
+        "title": "DispositionIn",
         "type": "object"
       },
       "DocumentCreate": {
@@ -6442,6 +6812,13 @@
             ],
             "title": "Data Base64"
           },
+          "dispositions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DispositionIn"
+            },
+            "title": "Dispositions",
+            "type": "object"
+          },
           "gallery": {
             "anyOf": [
               {
@@ -6699,6 +7076,14 @@
       },
       "InspectResponse": {
         "properties": {
+          "collisions": {
+            "description": "A12: package resources whose names are already taken in this workspace. Empty for the common case, which is why the wizard's Names step is skipped entirely when it is.",
+            "items": {
+              "$ref": "#/components/schemas/CollisionOut"
+            },
+            "title": "Collisions",
+            "type": "array"
+          },
           "credentials": {
             "items": {
               "$ref": "#/components/schemas/CredentialSlotOut"
@@ -8326,6 +8711,36 @@
         "title": "KeyOut",
         "type": "object"
       },
+      "KnowledgeSlotOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "embedder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedder"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "description",
+          "embedder"
+        ],
+        "title": "KnowledgeSlotOut",
+        "type": "object"
+      },
       "LeftWorkspace": {
         "properties": {
           "workspaces_remaining": {
@@ -8745,6 +9160,32 @@
         "title": "McpServerUsagePage",
         "type": "object"
       },
+      "McpSlotOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slot",
+          "description",
+          "tools"
+        ],
+        "title": "McpSlotOut",
+        "type": "object"
+      },
       "MeCapabilities": {
         "properties": {
           "can_create_workspace": {
@@ -9095,6 +9536,24 @@
           "keys"
         ],
         "title": "MetadataKeysOut",
+        "type": "object"
+      },
+      "MissingOut": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "MissingOut",
         "type": "object"
       },
       "ModelCollectionCreate": {
@@ -11548,15 +12007,22 @@
         "type": "object"
       },
       "RunDecisionIn": {
-        "description": "One answer to a run parked on a \u00a76.8 approval gate. `node_id` names the\ngate being answered \u2014 carried so a client that raced a resume is answering\nsomething it can still identify, and so the audit row says *what* was\napproved rather than only that something was.",
+        "description": "One answer to a run parked for a person. `node_id` names the gate being\nanswered \u2014 carried so a client that raced a resume is answering something\nit can still identify, and so the audit row says *what* was approved rather\nthan only that something was.\n\nBoth fields are optional because a run parks for two different reasons. A\n\u00a76.8 approval gate wants a verdict, and `node_id` identifies which gate. A\ncrew node's `request_human_input` (P4.10b) wants prose \u2014 the agent asked a\nquestion \u2014 and forcing an approve/reject onto it would hand the harness a\ndecision dict where it is waiting for a reply string, which resumes the\nagent with nonsense. Omitting `decision` sends `message` through as a plain\nreply; the park's own event supplies the node id.",
         "properties": {
           "decision": {
-            "enum": [
-              "approve",
-              "reject"
+            "anyOf": [
+              {
+                "enum": [
+                  "approve",
+                  "reject"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Decision",
-            "type": "string"
+            "title": "Decision"
           },
           "message": {
             "default": "",
@@ -11564,14 +12030,11 @@
             "type": "string"
           },
           "node_id": {
+            "default": "",
             "title": "Node Id",
             "type": "string"
           }
         },
-        "required": [
-          "node_id",
-          "decision"
-        ],
         "title": "RunDecisionIn",
         "type": "object"
       },
@@ -12370,6 +12833,80 @@
           "expires_in"
         ],
         "title": "SessionOut",
+        "type": "object"
+      },
+      "ShapeNodeOut": {
+        "properties": {
+          "g": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "G"
+          },
+          "i": {
+            "title": "I",
+            "type": "integer"
+          },
+          "k": {
+            "title": "K",
+            "type": "string"
+          }
+        },
+        "required": [
+          "i",
+          "k",
+          "g"
+        ],
+        "title": "ShapeNodeOut",
+        "type": "object"
+      },
+      "ShapeOut": {
+        "properties": {
+          "edges": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ShapeNodeOut"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "title": "ShapeOut",
         "type": "object"
       },
       "SkillCreate": {
@@ -13867,6 +14404,161 @@
         "title": "TagOut",
         "type": "object"
       },
+      "TemplateDetailOut": {
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/CatalogAuthorOut"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "integrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package_url": {
+            "title": "Package Url",
+            "type": "string"
+          },
+          "primitives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primitives",
+            "type": "array"
+          },
+          "readiness": {
+            "title": "Readiness",
+            "type": "string"
+          },
+          "readme": {
+            "title": "Readme",
+            "type": "string"
+          },
+          "requires": {
+            "$ref": "#/components/schemas/CatalogRequiresOut"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceSummary"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "setup_minutes": {
+            "title": "Setup Minutes",
+            "type": "integer"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShapeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stats": {
+            "title": "Stats",
+            "type": "null"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trust": {
+            "title": "Trust",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "title",
+          "description",
+          "summary",
+          "category",
+          "integrations",
+          "primitives",
+          "tags",
+          "author",
+          "license",
+          "homepage",
+          "trust",
+          "requires",
+          "readiness",
+          "missing",
+          "shape",
+          "setup_minutes",
+          "package_url",
+          "resources",
+          "readme"
+        ],
+        "title": "TemplateDetailOut",
+        "type": "object"
+      },
       "TestConnectorResult": {
         "description": "`not_loaded` is not a failure: config reaches each process within a\nrefresh interval, so a connector saved seconds ago has simply not arrived\nhere yet.",
         "properties": {
@@ -14177,6 +14869,11 @@
             "title": "Config",
             "type": "object"
           },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
           "endpoint": {
             "anyOf": [
               {
@@ -14202,6 +14899,11 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
           },
           "kind": {
             "enum": [

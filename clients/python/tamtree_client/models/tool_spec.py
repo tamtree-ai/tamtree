@@ -9,6 +9,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.tool_spec_config import ToolSpecConfig
+    from ..models.tool_spec_input_schema import ToolSpecInputSchema
 
 
 T = TypeVar("T", bound="ToolSpec")
@@ -22,8 +23,10 @@ class ToolSpec:
         kind (ToolSpecKind):
         allow_autonomous (Union[Unset, bool]):  Default: False.
         config (Union[Unset, ToolSpecConfig]):
+        description (Union[Unset, str]):  Default: ''.
         endpoint (Union[None, Unset, str]):
         entrypoint (Union[None, Unset, str]):
+        input_schema (Union[Unset, ToolSpecInputSchema]):
         mcp_server_id (Union[None, Unset, str]):
         side_effecting (Union[Unset, bool]):  Default: False.
     """
@@ -32,8 +35,10 @@ class ToolSpec:
     kind: ToolSpecKind
     allow_autonomous: Union[Unset, bool] = False
     config: Union[Unset, "ToolSpecConfig"] = UNSET
+    description: Union[Unset, str] = ""
     endpoint: Union[None, Unset, str] = UNSET
     entrypoint: Union[None, Unset, str] = UNSET
+    input_schema: Union[Unset, "ToolSpecInputSchema"] = UNSET
     mcp_server_id: Union[None, Unset, str] = UNSET
     side_effecting: Union[Unset, bool] = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -49,6 +54,8 @@ class ToolSpec:
         if not isinstance(self.config, Unset):
             config = self.config.to_dict()
 
+        description = self.description
+
         endpoint: Union[None, Unset, str]
         if isinstance(self.endpoint, Unset):
             endpoint = UNSET
@@ -60,6 +67,10 @@ class ToolSpec:
             entrypoint = UNSET
         else:
             entrypoint = self.entrypoint
+
+        input_schema: Union[Unset, dict[str, Any]] = UNSET
+        if not isinstance(self.input_schema, Unset):
+            input_schema = self.input_schema.to_dict()
 
         mcp_server_id: Union[None, Unset, str]
         if isinstance(self.mcp_server_id, Unset):
@@ -81,10 +92,14 @@ class ToolSpec:
             field_dict["allow_autonomous"] = allow_autonomous
         if config is not UNSET:
             field_dict["config"] = config
+        if description is not UNSET:
+            field_dict["description"] = description
         if endpoint is not UNSET:
             field_dict["endpoint"] = endpoint
         if entrypoint is not UNSET:
             field_dict["entrypoint"] = entrypoint
+        if input_schema is not UNSET:
+            field_dict["input_schema"] = input_schema
         if mcp_server_id is not UNSET:
             field_dict["mcp_server_id"] = mcp_server_id
         if side_effecting is not UNSET:
@@ -95,6 +110,7 @@ class ToolSpec:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.tool_spec_config import ToolSpecConfig
+        from ..models.tool_spec_input_schema import ToolSpecInputSchema
 
         d = dict(src_dict)
         id = d.pop("id")
@@ -109,6 +125,8 @@ class ToolSpec:
             config = UNSET
         else:
             config = ToolSpecConfig.from_dict(_config)
+
+        description = d.pop("description", UNSET)
 
         def _parse_endpoint(data: object) -> Union[None, Unset, str]:
             if data is None:
@@ -128,6 +146,13 @@ class ToolSpec:
 
         entrypoint = _parse_entrypoint(d.pop("entrypoint", UNSET))
 
+        _input_schema = d.pop("input_schema", UNSET)
+        input_schema: Union[Unset, ToolSpecInputSchema]
+        if isinstance(_input_schema, Unset):
+            input_schema = UNSET
+        else:
+            input_schema = ToolSpecInputSchema.from_dict(_input_schema)
+
         def _parse_mcp_server_id(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -144,8 +169,10 @@ class ToolSpec:
             kind=kind,
             allow_autonomous=allow_autonomous,
             config=config,
+            description=description,
             endpoint=endpoint,
             entrypoint=entrypoint,
+            input_schema=input_schema,
             mcp_server_id=mcp_server_id,
             side_effecting=side_effecting,
         )

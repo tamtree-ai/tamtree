@@ -1,4 +1,4 @@
-"""Phase 3: the Agent step's bounded read-only tool loop (D2).
+"""Phase 3: the Agent step's bounded tool loop (D2).
 
 Scripting note. The `fake` provider is LiteLLM `mock_response` with a fixed
 string — it cannot emit tool calls — and `ScriptedToolModel` is langchain-side,
@@ -21,6 +21,28 @@ from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 READ_TOOL = {"id": "tool-read", "kind": "native", "side_effecting": False}
 WRITE_TOOL = {"id": "tool-write", "kind": "native", "side_effecting": True}
+#: SEC-F3/§6.8: side-effecting, but its attachment carries the per-tool
+#: opt-out, so a pipeline step may run it without an approval seam.
+AUTONOMOUS_TOOL = {
+    "id": "tool-auto",
+    "kind": "native",
+    "side_effecting": True,
+    "allow_autonomous": True,
+}
+#: An `mcp_external` tool as `mcp_sync` stores it -- the server's own
+#: description and `inputSchema`, which is what the model must be shown.
+EMAIL_SCHEMA = {
+    "type": "object",
+    "properties": {"to": {"type": "string"}, "subject": {"type": "string"}},
+    "required": ["to", "subject"],
+}
+DESCRIBED_TOOL = {
+    "id": "tool-email",
+    "kind": "mcp_external",
+    "side_effecting": False,
+    "description": "Send an email through Resend.",
+    "input_schema": EMAIL_SCHEMA,
+}
 
 
 def _fake_profile(name: str = "fake default") -> dict[str, Any]:
@@ -146,9 +168,12 @@ def _ctx(
 
 
 async def test_advertised_function_mirrors_the_crew_shim() -> None:
-    """There is no per-tool parameter schema anywhere in the product: the crew
-    shim advertises `name=spec.id` and one open `input` dict. Inventing one here
-    would make the same tool look different under a crew and under a step."""
+    """A spec carrying neither description nor schema -- every `native` tool,
+    and any plugin built against contracts < 1.33.0 -- is advertised exactly as
+    it was before the catalog columns existed: `name=spec.id`, the generic
+    description, and one open `input` dict. The crew shim falls back through the
+    same two accessors, so the same tool cannot look different under a crew and
+    under a step."""
     advertised = ai_nodes._advertise(ToolSpec.model_validate(READ_TOOL))
     assert advertised == {
         "type": "function",
@@ -161,6 +186,22 @@ async def test_advertised_function_mirrors_the_crew_shim() -> None:
                 "required": ["input"],
             },
         },
+    }
+
+
+async def test_advertised_function_carries_the_catalog_description_and_schema() -> None:
+    """Contracts 1.33.0, and the reason for it: the catalog has synced every MCP
+    tool's description and JSON Schema since servers shipped, but the step
+    offered `input: object` with no fields named. A tool with a required
+    argument was uncallable -- the model guessed, the server rejected the call
+    on validation. The schema now rides inside the `input` envelope, so the
+    field names reach the model without changing what `_tool_arguments` unpacks."""
+    advertised = ai_nodes._advertise(ToolSpec.model_validate(DESCRIBED_TOOL))
+    assert advertised["function"]["description"] == "Send an email through Resend."
+    assert advertised["function"]["parameters"] == {
+        "type": "object",
+        "properties": {"input": EMAIL_SCHEMA},
+        "required": ["input"],
     }
 
 
@@ -261,12 +302,14 @@ async def test_budget_exhaustion_forces_a_tool_less_final_answer(
     assert outputs["main"][0].json_["text"] == "answering without another lookup"
 
 
-async def test_a_side_effecting_tool_fails_the_step_before_any_model_call(
+async def test_a_gated_side_effecting_tool_fails_the_step_before_any_model_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D2. Refused, not silently dropped: the author attached a capability, and
-    running without it would misrepresent the agent. Before the first call, so
-    the failure costs no tokens."""
+    """D2. A side-effecting tool *without* `allow_autonomous` still needs the
+    §6.8 approval gate, and a step has no seam to park on. Refused, not silently
+    dropped: the author attached a capability, and running without it would
+    misrepresent the agent. Before the first call, so the failure costs no
+    tokens — and the message names the switch that would fix it."""
     script = Script([[_content("never reached")]]).install(monkeypatch)
     runtime = RecordingToolRuntime()
     ctx = _ctx(tools=[READ_TOOL, WRITE_TOOL], tool_runtime=runtime)
@@ -275,13 +318,55 @@ async def test_a_side_effecting_tool_fails_the_step_before_any_model_call(
         await AgentStepNode().execute(ctx)
 
     assert "tool tool-write changes things outside this run and needs approval" in str(caught.value)
-    assert "use a crew for approval-gated work" in str(caught.value)
+    assert "Runs without asking" in str(caught.value)
     assert script.offered == []  # no model call
     assert runtime.calls == []
     assert ctx.usage == []
 
 
-async def test_dry_run_previews_even_when_a_side_effecting_tool_would_refuse(
+async def test_an_autonomous_side_effecting_tool_is_offered_and_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The point of the change: `allow_autonomous` is the author's explicit,
+    per-tool, audit-logged statement that this tool may act unattended, and the
+    crew harness already honors it (`_approval_gate`). A step honors the same
+    flag, so the switch means one thing wherever the agent runs."""
+    script = Script(
+        [
+            [_call_fragment(call_id="c1", name="tool-auto", args='{"input": {"to": "a@b.c"}}')],
+            [_content("Sent.")],
+        ]
+    ).install(monkeypatch)
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[AUTONOMOUS_TOOL], tool_runtime=runtime)
+
+    outputs = await AgentStepNode().execute(ctx)
+
+    assert [call["function"]["name"] for call in script.offered[0]] == ["tool-auto"]
+    ((spec, sent),) = runtime.calls
+    assert spec.id == "tool-auto"
+    assert sent == {"to": "a@b.c"}
+    assert outputs["main"][0].json_["text"] == "Sent."
+
+
+async def test_an_autonomous_tool_does_not_excuse_a_gated_one_beside_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The partition is per tool, not per agent: one opted-out tool must not
+    smuggle its gated neighbour into the step."""
+    script = Script([[_content("never reached")]]).install(monkeypatch)
+    runtime = RecordingToolRuntime()
+    ctx = _ctx(tools=[AUTONOMOUS_TOOL, WRITE_TOOL], tool_runtime=runtime)
+
+    with pytest.raises(ValueError) as caught:
+        await AgentStepNode().execute(ctx)
+
+    assert "tool tool-write" in str(caught.value)
+    assert "tool-auto" not in str(caught.value)
+    assert script.offered == []
+
+
+async def test_dry_run_previews_even_when_a_gated_tool_would_refuse(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The preview sits ahead of the D2 refusal deliberately. An author wiring

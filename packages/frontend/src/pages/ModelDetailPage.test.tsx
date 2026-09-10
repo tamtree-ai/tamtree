@@ -283,6 +283,13 @@ describe('ModelDetailPage', () => {
       if (String(input).endsWith('/test')) {
         return Promise.resolve(body({ ok: true, message: 'connected', latency_ms: 42, dim: null }));
       }
+      // Same reason `stubApi` splits these out: the catch-all answers with
+      // model *profiles*, and a collection with no `members` is not a shape
+      // the API can return.
+      if (String(input).startsWith('/api/agents')) return Promise.resolve(body({ items: [] }));
+      if (String(input).startsWith('/api/model-collections')) {
+        return Promise.resolve(body({ items: [] }));
+      }
       return Promise.resolve(body({ items: [profile({
         id: 'p1',
         name: 'Router',

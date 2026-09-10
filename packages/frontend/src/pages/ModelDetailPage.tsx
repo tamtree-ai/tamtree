@@ -125,12 +125,6 @@ export function ModelDetailPage() {
     onError: () => toast('Could not change the workspace default.', 'error'),
   });
 
-  const test = useMutation({
-    mutationFn: () => testModelProfile(id),
-    onSuccess: setResult,
-    onError: () => toast('Could not reach this model.', 'error'),
-  });
-
   const remove = useMutation({
     mutationFn: () => deleteModelProfile(id),
     onSuccess: () => {
@@ -164,6 +158,32 @@ export function ModelDetailPage() {
          the moment someone toggled a chip off and back on. */
       [...form.collectionIds].sort().join(' ') !==
         [...profile.collection_ids].sort().join(' '));
+
+  /* Saves before it probes when the form is dirty. The probe runs on a worker
+     against the *stored* credential — `ModelResolver.test_connection` re-reads
+     the row and decrypts whatever `p.credential_id` points at — so a key typed
+     but not saved would silently test the previous one and report its failure
+     as if it were the new key's. Nothing the form shows reaches the provider
+     until it is persisted, so persist first. */
+  const test = useMutation({
+    mutationFn: async () => {
+      if (dirty) {
+        if (!form || !modelProfileFormCanSave(form)) {
+          toast('Fill in the required fields before testing.', 'error');
+          return null;
+        }
+        /* `save` toasts its own failure; swallow it here so a save error is
+           not followed by a misleading "could not reach this model". */
+        const saved = await save.mutateAsync().catch(() => null);
+        if (saved === null) return null;
+      }
+      return testModelProfile(id);
+    },
+    onSuccess: (probed) => {
+      if (probed) setResult(probed);
+    },
+    onError: () => toast('Could not reach this model.', 'error'),
+  });
 
   useEffect(() => {
     if (!dirty) return;
@@ -241,7 +261,13 @@ export function ModelDetailPage() {
                 disabled={test.isPending}
                 onClick={() => test.mutate()}
               >
-                {test.isPending ? 'Testing…' : 'Test connection'}
+                {test.isPending
+                  ? 'Testing…'
+                  : /* Says so when it will save first, so the button never
+                       commits the form behind your back. */
+                    dirty
+                    ? 'Save & test'
+                    : 'Test connection'}
               </Button>
               <Menu>
                 <Tooltip content={`More actions for ${profile.name}`}>

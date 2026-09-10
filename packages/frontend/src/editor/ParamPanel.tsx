@@ -68,6 +68,7 @@ import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
 import { StepPanelNav } from './steppanel/StepPanelNav';
+import { PinnedOutputStrip } from './steppanel/PinnedOutputStrip';
 import { StepRunBanner } from './steppanel/StepRunBanner';
 import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
@@ -1987,6 +1988,21 @@ export function ParamPanel({
             otherRunningStep={otherRunningStep}
             onStopAndRun={onStopAndRun}
           />
+
+          {/* Beside the banner because it is about the same run, and above the
+              fields because a pinned step is not running the prompt you are
+              about to edit. Triggers are excluded: their pin is the run's
+              *input*, and `DataStrip` below already owns it. */}
+          {!isTrigger && (
+            <PinnedOutputStrip
+              nodeId={instance.id}
+              pinnedItems={pinnedData?.[instance.id]}
+              runId={runId}
+              runState={runState}
+              callsModel={hasModelPicker}
+              onPinnedChange={onPinnedChange}
+            />
+          )}
 
           {/* B2 — what the Composer would change here. Above the fields it is
               about, and above the input card: a proposal is a question being

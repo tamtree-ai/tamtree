@@ -1950,3 +1950,35 @@ describe('the data picker, on every node type that maps upstream data', () => {
     expect(onChange).toHaveBeenCalledWith(testCase.param.name, testCase.expected);
   });
 });
+
+/* The pin was reachable only from the run drawer, three interactions from the
+   step it belongs to; `DataStrip` had covered triggers all along. These two
+   say where the strip mounts, not what it says — `PinnedOutputStrip.test.tsx`
+   owns its wording and its states. */
+describe('pinning a step’s own output', () => {
+  const PIN = { json: { text: 'the drafted post' } };
+
+  it('lets an action step say it is standing in for itself, and take it back', () => {
+    const onPinnedChange = vi.fn();
+    panel([FIELDS.string], {}, [], {
+      props: { runId: 'run-1', pinnedData: { demo_1: [PIN] }, onPinnedChange },
+    });
+
+    expect(screen.getByText(/won’t run/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin' }));
+    expect(onPinnedChange).toHaveBeenCalledWith(null);
+  });
+
+  it('leaves a trigger to its Test data card', () => {
+    /* A trigger's pin is the run's *input*, not a faked output — the engine
+       refuses to precomplete it for exactly that reason — so a second control
+       here would offer to "keep the output" of the step that has none. */
+    panel([FIELDS.string], {}, [], {
+      props: { runId: 'run-1', pinnedData: { demo_1: [PIN] }, onPinnedChange: vi.fn() },
+      kind: 'trigger',
+    });
+
+    expect(screen.queryByText(/won’t run/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Unpin' })).toBeNull();
+  });
+});

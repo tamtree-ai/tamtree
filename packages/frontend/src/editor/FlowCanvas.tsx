@@ -175,6 +175,7 @@ import {
   memberCapabilityLint,
   pipelineLint,
   requiredParamLint,
+  portReferenceLint,
   respondLint,
   variableLint,
   CREW_LEAD_TYPES,
@@ -2943,6 +2944,11 @@ function FlowCanvasInner({
               isFieldVisible(field, node.data.instance.params, node.data.manifest?.params ?? []),
           )
           .map((field) => ({ name: field.name, label: field.label })),
+        /* Which outputs this step declares, for `portReferenceLint`. Names
+           only — the rule asks "does this step have a port called that", and
+           nothing about the port's type. Absent when the manifest is not in
+           hand, which is what lets that rule stay silent rather than guess. */
+        outputs: node.data.manifest?.outputs?.map((port) => port.name),
       })),
     [nodes],
   );
@@ -3067,6 +3073,12 @@ function FlowCanvasInner({
      refusing the run. */
   const ifBranchIssues = useMemo(() => ifBranchLint(lintNodes, edges), [lintNodes, edges]);
 
+  /* A reference to an output a step does not have — `$node("if_1", "maybe")`,
+     or a bare `$node("if_1")` on a step that has no `main` at all. Warning:
+     D-V7's read/write asymmetry says a *read* must stay saveable mid-edit, and
+     rewiring passes through states where a branch is briefly gone. */
+  const portRefIssues = useMemo(() => portReferenceLint(lintNodes), [lintNodes]);
+
   /* The lead's own dangling-agent rule, the counterpart to the member one
      below. Error, not warning: the harness resolves the lead's agent with the
      same call and the same raise as a member's, and a crew whose lead cannot
@@ -3130,6 +3142,7 @@ function FlowCanvasInner({
       ...loopIssues,
       ...respondIssues,
       ...ifBranchIssues,
+      ...portRefIssues,
       ...requiredParamIssues,
     ],
     [
@@ -3144,6 +3157,7 @@ function FlowCanvasInner({
       loopIssues,
       respondIssues,
       ifBranchIssues,
+      portRefIssues,
       requiredParamIssues,
     ],
   );

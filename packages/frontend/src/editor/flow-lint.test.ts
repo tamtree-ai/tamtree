@@ -17,6 +17,8 @@ import {
   MEMBER_LINT_COPY,
   pipelineLint,
   PIPELINE_LINT_COPY,
+  portReferenceLint,
+  PORT_LINT_COPY,
   respondLint,
   requiredParamLint,
   subflowReferenceLint,
@@ -813,6 +815,166 @@ describe('ifBranchLint (R3-F-010 / R3-F-002)', () => {
     expect(issues).toEqual([
       { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('true'), severity: 'warning' },
     ]);
+  });
+
+  /* Multi-output step references: a wire stopped being the only way to consume
+     a branch, so "goes nowhere" had to stop being decided on edges alone. */
+  describe('a branch consumed by expression is not unused', () => {
+    const reader = (value: string): LintNode => ({
+      id: 'set',
+      type: 'tamtree.set',
+      kind: 'action',
+      params: { fields: { note: value } },
+    });
+
+    it('says nothing about a branch a reference reads, even with no wire at all', () => {
+      const issues = ifBranchLint(
+        [IF(), reader('{{ $node("if", "false").json["x"] }}')],
+        [edge('if', 'out-true')],
+      );
+      expect(issues).toEqual([]);
+    });
+
+    it('still warns about the branch nothing reaches either way', () => {
+      const issues = ifBranchLint([IF(), reader('{{ $node("if", "true").json["x"] }}')], []);
+      expect(issues).toEqual([
+        { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('false'), severity: 'warning' },
+      ]);
+    });
+
+    it('reads a reference nested inside a param, and a single-quoted one', () => {
+      const issues = ifBranchLint(
+        [
+          IF(),
+          {
+            id: 'code',
+            type: 'tamtree.code',
+            kind: 'action',
+            params: {
+              input_data: [
+                { key: 'a', value: '{{ $node("if", "true").json["x"] }}' },
+                { key: 'b', value: "{{ $node('if', 'false').json['y'] }}" },
+              ],
+            },
+          },
+        ],
+        [],
+      );
+      expect(issues).toEqual([]);
+    });
+
+    it('is not fooled by a reference to another step, or a portless one', () => {
+      const issues = ifBranchLint(
+        [IF(), reader('{{ $node("other", "true").json["x"] }} {{ $node("if").json["y"] }}')],
+        [],
+      );
+      expect(issues).toEqual([
+        { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('true'), severity: 'warning' },
+        { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('false'), severity: 'warning' },
+      ]);
+    });
+  });
+});
+
+describe('portReferenceLint (multi-output step references)', () => {
+  const withPorts = (id: string, outputs: string[] | undefined, params = {}): LintNode => ({
+    id,
+    type: 'tamtree.if',
+    kind: 'action',
+    params,
+    outputs,
+  });
+  const reads = (value: string): LintNode => ({
+    id: 'set',
+    type: 'tamtree.set',
+    kind: 'action',
+    params: { fields: { note: value } },
+    outputs: ['main'],
+  });
+
+  it('says nothing about a flow with no references in it', () => {
+    expect(portReferenceLint([withPorts('if_1', ['true', 'false'])])).toEqual([]);
+  });
+
+  it('says nothing about a reference to a port the step declares', () => {
+    expect(
+      portReferenceLint([
+        withPorts('if_1', ['true', 'false']),
+        reads('{{ $node("if_1", "true").json["x"] }}'),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('warns on a port the step does not have, naming the ones it does', () => {
+    expect(
+      portReferenceLint([
+        withPorts('if_1', ['true', 'false']),
+        reads('{{ $node("if_1", "maybe").json["x"] }}'),
+      ]),
+    ).toEqual([
+      {
+        nodeId: 'set',
+        message: PORT_LINT_COPY.unknownPort('if_1', 'maybe', ['true', 'false']),
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it('warns on a bare reference to a step that has no main output', () => {
+    // The reported failure, said early: `$node("if_1")` used to resolve to
+    // nothing in silence, and the engine now raises on it at run time.
+    expect(
+      portReferenceLint([
+        withPorts('if_1', ['true', 'false']),
+        reads('{{ $node("if_1").json["x"] }}'),
+      ]),
+    ).toEqual([
+      {
+        nodeId: 'set',
+        message: PORT_LINT_COPY.missingMain('if_1', ['true', 'false']),
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it('says nothing about a bare reference to an ordinary step', () => {
+    expect(
+      portReferenceLint([withPorts('http', ['main']), reads('{{ $node("http").json["x"] }}')]),
+    ).toEqual([]);
+  });
+
+  it('stays silent when the target step is not in this flow', () => {
+    // A reference to a step that is not here is the server's unknown-node
+    // issue; a second chip saying something different would be noise.
+    expect(portReferenceLint([reads('{{ $node("ghost", "true").json["x"] }}')])).toEqual([]);
+  });
+
+  it('stays silent when the manifest has not arrived', () => {
+    // "We don't know this step's ports" must not render as "it has no such
+    // port" — the chip would be wrong for as long as the fetch is in flight.
+    expect(
+      portReferenceLint([
+        withPorts('if_1', undefined),
+        reads('{{ $node("if_1", "maybe").json["x"] }}'),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('chips a repeated reference once, not once per mention', () => {
+    const twice = reads(
+      '{{ $node("if_1", "maybe").json["x"] }} and {{ $node("if_1", "maybe").json["y"] }}',
+    );
+    expect(portReferenceLint([withPorts('if_1', ['true', 'false']), twice])).toHaveLength(1);
+  });
+
+  it('is a warning, so it never blocks a save mid-rewire', () => {
+    // D-V7's read/write asymmetry: a write that means nothing is refused, a
+    // read must stay saveable while the flow is half-rewired.
+    const issues = portReferenceLint([
+      withPorts('if_1', ['true', 'false']),
+      reads('{{ $node("if_1", "maybe").json["x"] }}'),
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
   });
 });
 

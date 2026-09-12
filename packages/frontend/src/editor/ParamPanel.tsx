@@ -1500,7 +1500,7 @@ export function ParamPanel({
   // CN3 Run Code: declared before the early return so hook order stays
   // unconditional. Inert for every node but the Code node — it only calls the
   // endpoint when `run` fires.
-  const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {});
+  const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {}, runId);
 
   /* B3 — what this step's code can see, as one answer for three consumers: the
      `@` popup, the editor's data picker, and the workspace's panes. Computed

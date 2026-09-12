@@ -1807,12 +1807,49 @@ async def _check_code_run_rate(request: Request, workspace_id: str) -> None:
         raise ApiError(429, error.code, error.message, detail=detail) from error
 
 
+async def _run_node_outputs(
+    deps: V1Deps, workspace_id: str, run_id: str | None
+) -> dict[str, dict[str, Any]]:
+    """One run's stored step outputs, `node_id -> {port: [raw item, …]}`.
+
+    The same documents `_load_node_items` (`activities/pipeline.py`) reads to
+    build a real run's `$node()` scope, fetched the way every other editor read
+    of a step output does it: the ref out of `run_steps` inside the transaction,
+    the document out of the object store outside it.
+
+    Workspace-scoped in the query itself, so a `run_id` belonging to another
+    workspace selects nothing and resolves like a run that does not exist. No
+    new reachability either way: these are the outputs the editor's own run
+    viewer already renders for this run.
+    """
+    if not run_id or deps.object_store is None:
+        return {}
+    async with _tx(deps, workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT node_id, output_ref FROM run_steps"
+                    " WHERE workspace_id = :ws AND run_id = :run"
+                    " AND output_ref IS NOT NULL"
+                ),
+                {"ws": workspace_id, "run": run_id},
+            )
+        ).fetchall()
+    docs: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        stored = await deps.object_store.get_json(str(row.output_ref))
+        if isinstance(stored, dict):
+            docs[str(row.node_id)] = stored
+    return docs
+
+
 async def _code_run_scope(
     deps: V1Deps,
     workspace_id: str,
     flow_id: str,
     node_id: str,
     override: list[dict[str, Any]] | None,
+    run_id: str | None = None,
 ) -> tuple[dict[str, dict[str, list[Item]]], list[dict[str, Any]], dict[str, Any]]:
     """Assemble the editor's sample scope from the draft's pinned data (P3.4):
     `node_items` (id → port → items, for `{{ }}` upstream refs), the sample fed to
@@ -1820,19 +1857,40 @@ async def _code_run_scope(
     output, else a single empty item — and §6.7's `$vars` as the flow declares
     them (P1), which is what the first step of a real run would see.
 
-    **Every port a pinned step declares, not just `main`.** `pinned_data` is
-    stored per *node*, so a pin cannot say which branch its items came out of.
-    Offering them under `main` alone was fine while `main` was the only output
-    an expression could name; once the picker offers `$node("if_1", "true")`,
-    that same scope answers the reference the picker just wrote with "node
-    'if_1' has no 'true' output" — an editor refusing what a run resolves
-    fine. So a pinned step's items are seeded under each port its manifest
-    declares. That is an approximation, and an honest one: an If *routes*
-    items rather than reshaping them, so every branch carries the same fields;
-    only the split between them is missing, which is exactly what a pin does
-    not record. The alternative — a declared port seeded empty — would put
-    the editor back to resolving a live reference to nothing in silence, the
-    failure the whole feature exists to end."""
+    **Every node the flow declares, not only the pinned ones.** This used to
+    iterate `pinned_data`, so a step with no pin was not in the scope at all and
+    `$node("if_1", "true")` came back as `unknown node 'if_1'` — a typo's error
+    for a reference the picker itself had just written and a run resolves fine.
+    (The port half of that was fixed first, in `2fb7b6b0`; the node half is
+    this, and until it landed the gap had only moved up a level and changed its
+    wording.) Now every node in the definition is seeded with every port its
+    manifest declares, which is what `_load_node_items` does for a run, so the
+    editor and the run agree about what counts as a typo: a declared port that
+    received nothing resolves to `[]`, a step that is not in the flow is still
+    an error. A pin left behind by a deleted step is dropped rather than
+    resolved, for the same reason — the run cannot see it either.
+
+    **Three sources for a node's items, in order.** The open run's stored
+    output for that step, then its pinned data, then nothing:
+
+    * **The run** (`run_id`) is the answer whenever the editor has one loaded.
+      Testing a step against anything but the run on screen is a surprise every
+      time — "I ran the flow, I can see the 3 and the 2, the Code step cannot"
+      was the reported failure, and it was exactly true: the endpoint took no
+      run id at all. These are read per port, as the run wrote them, so a
+      branch here holds what that branch actually routed.
+    * **A pin** stands in for a step the run did not reach. `pinned_data` is
+      stored per *node* and cannot say which branch its items came out of, so
+      its items are seeded under **every** port the manifest declares. An
+      approximation, and an honest one: an If *routes* items rather than
+      reshaping them, so every branch carries the same fields and only the split
+      between them is missing — precisely what a pin does not record.
+    * **Neither** leaves the declared ports empty, which reads as "this step has
+      not produced anything", not as "no such step".
+
+    Seeding a declared port empty is worse than seeding it wrong only when the
+    alternative is silence; it is better than an error that reads like a typo on
+    a reference that is correct."""
     async with _tx(deps, workspace_id) as conn:
         flow = await _fetch_flow(conn, workspace_id, flow_id)
     node_items: dict[str, dict[str, list[Item]]] = {}
@@ -1847,17 +1905,41 @@ async def _code_run_scope(
     manifests = await resolve_node_manifests(
         deps.registry, workspace_id=workspace_id, engine=deps.db
     )
-    node_types = {node.id: node.type for node in (definition.nodes if definition else [])}
-    for nid, items in pinned.items():
-        manifest = manifests.get(node_types.get(nid, ""))
+    run_docs = await _run_node_outputs(deps, workspace_id, run_id)
+    for node in definition.nodes if definition else []:
+        # The step under test has no output of its own yet, in a run or here.
+        if node.id == node_id:
+            continue
+        manifest = manifests.get(node.type)
         # A node whose manifest is not resolvable — an uninstalled plugin, a
-        # pin left behind by a deleted step — falls back to `main`, which is
-        # what `$node("x")` has always meant and what this built before.
+        # step from an extension that failed to load — falls back to `main`,
+        # which is what `$node("x")` has always meant and what this built before.
         ports = [port.name for port in manifest.outputs] if manifest else []
-        node_items[nid] = {port: list(items) for port in (ports or ["main"])}
+        seeded: dict[str, list[Item]] = {port: [] for port in (ports or ["main"])}
+        doc = run_docs.get(node.id)
+        if doc is not None:
+            # Per port, as the run wrote them: a branch holds what it routed.
+            for port_name, raw_items in doc.items():
+                if isinstance(raw_items, list):
+                    seeded[port_name] = [Item.model_validate(raw) for raw in raw_items]
+        elif pinned.get(node.id):
+            seeded = {port: list(pinned[node.id]) for port in seeded}
+        node_items[node.id] = seeded
     if definition is not None:
-        upstream = [c.from_node for c in definition.connections if c.to_node == node_id]
-        for up in upstream:
+        upstream = [
+            (c.from_node, c.from_port) for c in definition.connections if c.to_node == node_id
+        ]
+        for up, from_port in upstream:
+            # Run before pin, the same order the scope above uses, so the items
+            # the code is handed and the items `$node("up")` resolves to cannot
+            # come from two different places. Read from the port that actually
+            # feeds this step: a Code node wired to an If's `true` branch tests
+            # against what went down `true`, not down `false`.
+            doc = run_docs.get(up) or {}
+            routed = doc.get(from_port or "main")
+            if isinstance(routed, list) and routed:
+                upstream_sample = [item for item in routed if isinstance(item, dict)]
+                break
             if pinned.get(up):
                 upstream_sample = [it.model_dump(mode="json", by_alias=True) for it in pinned[up]]
                 break
@@ -2220,7 +2302,7 @@ async def test_code(
     await _check_code_run_rate(request, ctx.workspace_id)  # TI-6: 429 at the cap
 
     node_items, sample_items, variables = await _code_run_scope(
-        deps, ctx.workspace_id, flow_id, node_id, body.sample_items
+        deps, ctx.workspace_id, flow_id, node_id, body.sample_items, body.run_id
     )
     try:
         inputs = resolve_inputs(
@@ -2231,6 +2313,13 @@ async def test_code(
         )
     except ValueError as error:  # bad expression / row — plain-language, no leak
         message = sanitize_error(str(error))
+        # `logs` stays **absent**, and that is the signal, not an oversight: the
+        # sandbox was never created, so there is nothing that could have been
+        # printed. The executed paths below always send a list (empty when the
+        # code printed nothing), which lets the pane tell "ran and printed
+        # nothing" from "never ran" and stop answering the second with "add
+        # print() to your code" — advice an author whose print is on line 1 can
+        # only read as the product not listening.
         return CodeTestOut(ok=False, error=message, detail=message, variables=variables)
 
     runtime = await _studio_tool_runtime(request, deps)

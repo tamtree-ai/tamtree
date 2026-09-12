@@ -16,6 +16,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
@@ -50,8 +51,19 @@ def registry() -> PluginRegistry:
 
 
 @pytest.fixture
+def store() -> InMemoryObjectStore:
+    """Where a seeded run's step outputs live. The scope reads an open run's
+    stored documents, so the tests that exercise that need the same store the
+    app was built with — hence a fixture rather than an inline construction."""
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
 def app(
-    engine_role_engine: AsyncEngine, app_engine: AsyncEngine, registry: PluginRegistry
+    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+    registry: PluginRegistry,
+    store: InMemoryObjectStore,
 ) -> FastAPI:
     return create_app(
         V1Deps(
@@ -59,6 +71,7 @@ def app(
             registry=registry,
             workspace_id=str(uuid.uuid4()),
             crypto=EnvelopeCrypto(ROOT_KEY),
+            object_store=store,
         ),
         auth=AuthDeps(db=app_engine, jwt_secret="code-test-secret-0123456789abcdef"),
     )
@@ -317,6 +330,181 @@ async def test_run_code_still_refuses_a_port_the_step_does_not_declare(
     body = run.json()
     assert body["ok"] is False
     assert "maybe" in body["error"]
+
+
+async def test_run_code_resolves_a_step_that_has_no_pin_at_all(
+    api: httpx.AsyncClient,
+) -> None:
+    """The node half of the same bug the branch seeding fixed the port half of.
+
+    The scope used to be built from `pinned_data` alone, so a step with no pin
+    was not in it and `$node("start")` came back as `unknown node 'start'` — a
+    typo's error for a reference the picker itself offers and a run resolves
+    fine. Every node the flow declares is now seeded with the ports its manifest
+    declares, so an unpinned step reads as "has produced nothing", which is what
+    it is."""
+    resp = await api.post(
+        "/api/flows", json={"name": "branch flow", "definition": BRANCH_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    flow_id = str(resp.json()["id"])
+    run = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = []",
+        # `start` is in the flow and carries no pin.
+        input_data=[{"key": "from_start", "value": "{{ $node('start').json }}"}],
+        sample_items=[{"json": {}}],
+    )
+    assert run.status_code == 200, run.text
+    body = run.json()
+    assert body["ok"] is True, body
+    # A declared port that received nothing is `[]`, and `.json` off an empty
+    # list is `None` — "nothing there", never "no such step".
+    assert body["inputs"] == {"from_start": None}
+
+
+async def test_run_code_still_refuses_a_step_that_is_not_in_the_flow(
+    api: httpx.AsyncClient,
+) -> None:
+    """Seeding every declared node is not the same as accepting any name. A
+    reference to a step the flow does not have is a typo in the editor exactly
+    as it is in a run, and must keep saying so."""
+    resp = await api.post(
+        "/api/flows", json={"name": "branch flow", "definition": BRANCH_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    flow_id = str(resp.json()["id"])
+    run = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = []",
+        input_data=[{"key": "x", "value": "{{ $node('nowhere').json }}"}],
+        sample_items=[{"json": {}}],
+    )
+    assert run.status_code == 200, run.text
+    body = run.json()
+    assert body["ok"] is False
+    assert "nowhere" in body["error"]
+
+
+async def _seed_run(
+    api: httpx.AsyncClient,
+    store: InMemoryObjectStore,
+    engine: AsyncEngine,
+    flow_id: str,
+    outputs: dict[str, dict[str, list[dict[str, Any]]]],
+) -> str:
+    """A finished run for `flow_id` whose steps produced `outputs`
+    (node -> port -> items), stored the way a real run stores them."""
+    from sqlalchemy import text
+
+    run_id = str(uuid.uuid4())
+    me = await api.get("/api/auth/me", headers=CSRF)
+    workspace_id = str(me.json()["workspace_id"])
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type) VALUES (:id, :ws, :flow, 1, 'succeeded', 'api')"
+            ),
+            {"id": run_id, "ws": workspace_id, "flow": flow_id},
+        )
+        for index, (node_id, doc) in enumerate(outputs.items()):
+            ref = f"ws/{workspace_id}/runs/{run_id}/steps/{node_id}/output.json"
+            await store.put_json(ref, doc)
+            await conn.execute(
+                text(
+                    "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
+                    " node_type, status, output_ref)"
+                    " VALUES (:run, :ws, :ix, :node, 'tamtree.if', 'succeeded', :ref)"
+                ),
+                {
+                    "run": run_id,
+                    "ws": workspace_id,
+                    "ix": index,
+                    "node": node_id,
+                    "ref": ref,
+                },
+            )
+    return run_id
+
+
+async def test_run_code_resolves_against_the_run_the_editor_has_open(
+    api: httpx.AsyncClient, store: InMemoryObjectStore, admin_engine: AsyncEngine
+) -> None:
+    """The reported failure, stated as a test: "I ran the flow, the If split
+    3 and 2, I can see them, and the Code step cannot."
+
+    It was exactly true — the endpoint took no run id at all, so a test resolved
+    against pinned data whatever was on screen. With a run, each branch now
+    holds what that branch actually routed, which is the one thing a pin cannot
+    record."""
+    resp = await api.post(
+        "/api/flows", json={"name": "branch flow", "definition": BRANCH_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    flow_id = str(resp.json()["id"])
+    run_id = await _seed_run(
+        api,
+        store,
+        admin_engine,
+        flow_id,
+        {
+            "gate": {
+                "true": [{"json": {"email": "kept@acme.io"}}],
+                "false": [{"json": {"email": "dropped@acme.io"}}],
+            }
+        },
+    )
+    run = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = []",
+        input_data=[
+            {"key": "on_true", "value": "{{ $node('gate', 'true').json['email'] }}"},
+            {"key": "on_false", "value": "{{ $node('gate', 'false').json['email'] }}"},
+        ],
+        sample_items=[{"json": {}}],
+        run_id=run_id,
+    )
+    assert run.status_code == 200, run.text
+    body = run.json()
+    # The split, not the pin's one answer for both branches.
+    assert body["inputs"] == {"on_true": "kept@acme.io", "on_false": "dropped@acme.io"}
+
+
+async def test_run_code_without_a_run_id_still_reads_the_pins(
+    api: httpx.AsyncClient, store: InMemoryObjectStore, admin_engine: AsyncEngine
+) -> None:
+    """`run_id` is additive: omitted, the scope is built from pins exactly as
+    before — which is what an editor tab left open across a deploy sends."""
+    resp = await api.post(
+        "/api/flows", json={"name": "branch flow", "definition": BRANCH_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    flow_id = str(resp.json()["id"])
+    await _seed_run(
+        api,
+        store,
+        admin_engine,
+        flow_id,
+        {"gate": {"true": [{"json": {"email": "kept@acme.io"}}]}},
+    )
+    run = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = []",
+        input_data=[{"key": "on_true", "value": "{{ $node('gate', 'true').json['email'] }}"}],
+        sample_items=[{"json": {}}],
+    )
+    assert run.status_code == 200, run.text
+    # The pin's value, not the run's — no run was named.
+    assert run.json()["inputs"] == {"on_true": "ada@acme.io"}
 
 
 async def test_a_failed_run_still_reports_the_inputs(api: httpx.AsyncClient) -> None:

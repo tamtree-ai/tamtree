@@ -241,6 +241,13 @@ export function CodeWorkspace({
   const result = codeRun.result;
   const active: Pane = picked ?? (result ? (result.ok ? 'output' : 'logs') : 'input');
   const logs = result?.logs ?? [];
+  /* Whether the step ran at all. The server sends a `logs` list on every path
+     that reached the sandbox — empty when the code printed nothing — and none
+     at all when it failed before the sandbox existed (a bad Inputs expression,
+     a duplicate row name). Keyed on the list's absence rather than on
+     `duration_ms === 0`, which a fast failure *inside* the sandbox also
+     satisfies and which would then get the wrong copy. */
+  const neverRan = result != null && !result.ok && result.logs == null;
   const outputItems = toItems(result?.items ?? []);
 
   const body = (
@@ -443,6 +450,11 @@ export function CodeWorkspace({
                   <pre className="whitespace-pre-wrap break-words rounded-btn border border-line-2 bg-surface-2 p-2.5 font-mono text-sm leading-relaxed text-ink">
                     {logs.join('\n')}
                   </pre>
+                ) : neverRan ? (
+                  <p className="text-sm text-ink-3">
+                    This step failed before your code started, so nothing could be logged. Fix the
+                    error above and run again.
+                  </p>
                 ) : (
                   <p className="text-sm text-ink-3">
                     Nothing logged. Add <code className="font-mono text-ink-2">print()</code> to

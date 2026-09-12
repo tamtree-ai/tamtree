@@ -31,7 +31,7 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 
-import { Button, fieldClass } from '../../components/ui';
+import { Button, fieldClass, noticeBox } from '../../components/ui';
 import { cn } from '../../lib/utils';
 import { VARIABLE_LINT_COPY, VARIABLE_TYPES } from '../flow-lint';
 import type { VariableSpec } from '../types';
@@ -77,7 +77,15 @@ export function UndeclaredVariablesNotice({
   return (
     <div
       role="alert"
-      className="space-y-2.5 rounded-btn border border-warn-ink/30 bg-warn-soft px-2.5 py-2 text-xs text-warn-ink"
+      className={cn(
+        // The one answer to "what does a tinted box's edge look like"
+        // (`noticeBox`, W6). Six components each spelled their own before it
+        // existed and no two agreed; this is not a seventh. Padding and radius
+        // stay here, because those are scale decisions and a step panel is not
+        // a page.
+        noticeBox('warn'),
+        'space-y-2.5 rounded-btn border px-2.5 py-2 text-xs text-warn-ink',
+      )}
     >
       {names.map((name) => {
         const type = types[name] ?? 'string';

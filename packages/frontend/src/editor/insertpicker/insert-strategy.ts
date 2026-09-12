@@ -10,11 +10,17 @@ import type { CodeLanguage } from '../CodeEditor';
 import { makePathRef } from '../expression-pills';
 import { segmentFor, stepSource } from '../pill-types';
 import { inputAccessor, itemAccessor, itemLoopSnippet } from '../steppanel/code-accessors';
+import type { InputArg } from '../steppanel/code-data';
+import { resolveInputName } from '../steppanel/code-input-rows';
 import type { CatalogField, CatalogStep } from './catalog';
 
 /** What an indirect pick (D-CN1 option 2) does besides inserting text: an
  *  Input Data row appears, visibly, carrying an expression that reaches the
- *  step the picker cannot read directly. */
+ *  step the picker cannot read directly.
+ *
+ *  Absent when the pick lands on a row that already exists — see
+ *  `codeInsertStrategy` below. "No side effect" is the whole of "reuse": the
+ *  text points at the row that is there and no param is touched. */
 export interface InsertSideEffect {
   kind: 'add-input-row';
   /** The new row's key — also the name the inserted text reads via
@@ -53,11 +59,13 @@ export interface InsertStrategy {
   /** What lands in the target for this field of this step. */
   spell(field: CatalogField, step: CatalogStep): string;
   /** Offered when a step is not directly readable (D-CN1 option 2). Returning
-   *  null means the row is shown disabled with `reason`. */
+   *  null means the row is shown disabled with `reason`; returning a result
+   *  with no `sideEffect` means the read it spells already has an Input Data
+   *  row and nothing needs creating. */
   spellIndirect?(
     field: CatalogField,
     step: CatalogStep,
-  ): { text: string; sideEffect: InsertSideEffect } | null;
+  ): { text: string; sideEffect?: InsertSideEffect } | null;
   /** Header microcopy — "Tap, drag, or press ⏎ to drop a field into your code". */
   verb: string;
 }
@@ -101,7 +109,15 @@ function stepAddress(step: CatalogStep): { nodeId: string; port?: string } {
 // (`itemAccessor`/`inputAccessor` return the same bracket form in Python and
 // JS). `loopSnippet`, just below, is the one thing in this module that *is*
 // language-specific, and it stays its own function for exactly that reason.
-export function codeInsertStrategy(): InsertStrategy {
+// `existing` is the Input Data rows already on the step, and it is what stops
+// the picker writing a flow that cannot run. An indirect pick used to spell
+// both halves from `field.label` with nothing consulting the card, so picking
+// one field twice, or picking `text` on two different steps, produced two rows
+// sharing a name — which `build_inputs` refuses outright, one run later, inside
+// a node that never executed. `resolveInputName` decides the name once and both
+// halves read it off that decision; the caller defaults it to `[]` only in the
+// sense that a step with no rows yet has none.
+export function codeInsertStrategy(existing: readonly InputArg[] = []): InsertStrategy {
   return {
     verb: 'Tap, drag, or press ⏎ to drop a field into your code',
     spell(field) {
@@ -109,13 +125,13 @@ export function codeInsertStrategy(): InsertStrategy {
     },
     spellIndirect(field, step) {
       const { nodeId, port } = stepAddress(step);
+      const expression = nodeFieldExpression(nodeId, field.path, port);
+      const { name, reused } = resolveInputName(existing, field.label, expression);
       return {
-        text: inputAccessor(field.label),
-        sideEffect: {
-          kind: 'add-input-row',
-          name: field.label,
-          expression: nodeFieldExpression(nodeId, field.path, port),
-        },
+        text: inputAccessor(name),
+        // A reused row needs nothing created, so the pick carries no side
+        // effect at all — the one state that must not append.
+        sideEffect: reused ? undefined : { kind: 'add-input-row', name, expression },
       };
     },
   };

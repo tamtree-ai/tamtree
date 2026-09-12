@@ -1567,11 +1567,17 @@ export function ParamPanel({
      under the editor. */
   const handleIndirectInsert = useCallback<NonNullable<InsertPickerProps['onIndirectInsert']>>(
     ({ sideEffect }) => {
-      const rows = instance?.params?.input_data;
-      onChange('input_data', [
-        ...(Array.isArray(rows) ? rows : []),
-        { key: sideEffect.name, value: sideEffect.expression },
-      ]);
+      const rows = Array.isArray(instance?.params?.input_data)
+        ? (instance.params.input_data as { key?: unknown }[])
+        : [];
+      // `resolveInputName` (`code-input-rows.ts`) has already decided this name
+      // against these same rows, so a fresh one cannot collide. The guard is
+      // for the one case that resolution cannot see: two picks committing
+      // inside a single render, before `data.args` has caught up. Appending a
+      // name that is already present is the failure this whole change exists to
+      // end, so it is refused here too rather than trusted upstream.
+      if (rows.some((row) => row?.key === sideEffect.name)) return;
+      onChange('input_data', [...rows, { key: sideEffect.name, value: sideEffect.expression }]);
       // The row is created — D-CN1 still holds — but the section stays shut.
       // Opening it would steal the caret the insert just put in the editor,
       // which is the surface the author is looking at. The closed summary

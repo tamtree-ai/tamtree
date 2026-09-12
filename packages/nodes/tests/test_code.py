@@ -157,6 +157,46 @@ async def test_code_logs_keep_only_the_capped_tail() -> None:
     assert logs[-1] == "499"
 
 
+async def test_a_failing_run_still_reports_what_it_printed() -> None:
+    """The prints *are* the debugging, and a failure is when they matter most.
+
+    Both launchers already flushed the captured output ahead of the traceback;
+    the runtime kept the traceback's last line and dropped everything else — so
+    the Logs pane answered a failed run with "Nothing logged. Add print() to
+    your code" to an author whose prints had run and been discarded."""
+    result = await _run_code("print('got here')\nprint('and here')\nraise ValueError('boom')")
+    assert result.ok is False
+    assert result.output is not None
+    assert result.output["logs"] == ["got here", "and here"]
+    # The error line is still the exception's — logs are carried beside it, not
+    # folded into it.
+    assert result.error == "ValueError: boom"
+
+
+async def test_a_failing_run_that_printed_nothing_carries_no_logs() -> None:
+    # `{"logs": []}` would report "ran, printed nothing" — true here, but the
+    # same shape every pre-sandbox refusal would then have to fake.
+    result = await _run_code("raise ValueError('boom')")
+    assert result.ok is False
+    assert result.output is None
+
+
+async def test_the_traceback_marker_never_reaches_the_author() -> None:
+    result = await _run_code("print('x')\nraise ValueError('boom')")
+    assert result.output is not None
+    assert result.output["logs"] == ["x"]
+    assert "__TAMTREE_TRACEBACK__" not in (result.error or "")
+
+
+async def test_a_failing_run_logs_are_capped_like_a_successful_one() -> None:
+    result = await _run_code("for i in range(500):\n    print(i)\nraise ValueError('boom')")
+    assert result.output is not None
+    logs = result.output["logs"]
+    assert logs[0].startswith("…")
+    assert len(logs) == 201
+    assert logs[-1] == "499"
+
+
 # JavaScript is no longer refused — it landed in T2.2 on the Deno runtime, and
 # its contract lives in `test_code_javascript.py`.
 

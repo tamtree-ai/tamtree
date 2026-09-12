@@ -413,6 +413,12 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/AssetsPage.tsx',
     'src/components/templates/ImportWizard.tsx',
     'src/editor/FlowSettingsDialog.tsx',
+    /* The same control as the line above it: the variable-type picker, over
+       the same `VARIABLE_TYPES`, offered inline on the lint notice instead of
+       in the dialog. A 104px, h-7 native select inside a step panel — the case
+       the note above says `fieldClass` is exported for — and one that has to
+       look like the dialog's, since they declare the same thing. */
+    'src/editor/steppanel/UndeclaredVariablesNotice.tsx',
     'src/editor/VersionHistoryDialog.tsx',
     'src/pages/FlowsPage.tsx',
     'src/pages/RunDetailPage.tsx',

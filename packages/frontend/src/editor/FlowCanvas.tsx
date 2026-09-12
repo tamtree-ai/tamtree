@@ -175,6 +175,7 @@ import {
   memberCapabilityLint,
   pipelineLint,
   requiredParamLint,
+  codeInputLint,
   portReferenceLint,
   respondLint,
   variableLint,
@@ -3090,6 +3091,14 @@ function FlowCanvasInner({
      rewiring passes through states where a branch is briefly gone. */
   const portRefIssues = useMemo(() => portReferenceLint(lintNodes), [lintNodes]);
 
+  /* Two Input Data rows sharing a name. Error, not warning, and deliberately
+     the opposite call from `portRefIssues` directly above: `build_inputs`
+     refuses a duplicate outright, so there is no rewiring that passes through
+     this state and no form in which the flow runs. Chipped here because the
+     insert picker used to create them — the failure otherwise surfaced a run
+     later, on a node whose code never executed. */
+  const codeInputIssues = useMemo(() => codeInputLint(lintNodes), [lintNodes]);
+
   /* The lead's own dangling-agent rule, the counterpart to the member one
      below. Error, not warning: the harness resolves the lead's agent with the
      same call and the same raise as a member's, and a crew whose lead cannot
@@ -3154,6 +3163,7 @@ function FlowCanvasInner({
       ...respondIssues,
       ...ifBranchIssues,
       ...portRefIssues,
+      ...codeInputIssues,
       ...requiredParamIssues,
     ],
     [
@@ -3169,6 +3179,7 @@ function FlowCanvasInner({
       respondIssues,
       ifBranchIssues,
       portRefIssues,
+      codeInputIssues,
       requiredParamIssues,
     ],
   );

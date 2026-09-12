@@ -71,8 +71,55 @@ describe('codeInsertStrategy.spellIndirect — D-CN1 option 2', () => {
     // JSON.stringify — the same escaping code-accessors.ts uses for a name —
     // rather than hand-rolled quoting, so a quote in the step id or field
     // label cannot end the expression early.
-    expect(result?.sideEffect.expression).toBe(
+    expect(result?.sideEffect?.expression).toBe(
       '{{ $node("weird \\"step\\"").json["say \\"hi\\""] }}',
+    );
+  });
+});
+
+/** The rule that stops the picker writing a flow that cannot run. Both halves
+ *  of an indirect pick — the `inputs[...]` text and the row created for it —
+ *  come from one `resolveInputName` call, so what the test pins is that they
+ *  agree, not just that each is individually plausible. */
+describe('codeInsertStrategy.spellIndirect — reuses a row instead of duplicating it', () => {
+  const INDIRECT: CatalogStep = { ...STEP, id: 'if_1', direct: false };
+  const f = field({ path: '["text"]', label: 'text' });
+
+  it('re-picking the same field lands on the existing row and creates nothing', () => {
+    const first = codeInsertStrategy([]).spellIndirect!(f, INDIRECT)!;
+    const existing = [{ name: first.sideEffect!.name, sample: first.sideEffect!.expression }];
+
+    const again = codeInsertStrategy(existing).spellIndirect!(f, INDIRECT)!;
+    expect(again.text).toBe(first.text);
+    // The whole of "reuse": no side effect, so the caller appends nothing.
+    expect(again.sideEffect).toBeUndefined();
+  });
+
+  it('reuses the row whatever it is called, since the expression is what matches', () => {
+    const expression = '{{ $node("if_1").json["text"] }}';
+    const result = codeInsertStrategy([{ name: 'renamed_by_hand', sample: expression }])
+      .spellIndirect!(f, INDIRECT)!;
+    expect(result.text).toBe(inputAccessor('renamed_by_hand'));
+    expect(result.sideEffect).toBeUndefined();
+  });
+
+  it('suffixes a label another step already took, and the text follows the row', () => {
+    // The reported flow: `text` on an If's true branch, then `text` on the step
+    // feeding it. Two rows called `text` is what `build_inputs` refuses.
+    const existing = [{ name: 'text', sample: '{{ $node("code_2").json["text"] }}' }];
+    const result = codeInsertStrategy(existing).spellIndirect!(f, INDIRECT)!;
+    expect(result.sideEffect?.name).toBe('text_2');
+    expect(result.text).toBe(inputAccessor('text_2'));
+    expect(result.sideEffect?.expression).toBe('{{ $node("if_1").json["text"] }}');
+  });
+
+  it('keeps counting past a suffix that is itself taken', () => {
+    const existing = [
+      { name: 'text', sample: '{{ $node("a").json["text"] }}' },
+      { name: 'text_2', sample: '{{ $node("b").json["text"] }}' },
+    ];
+    expect(codeInsertStrategy(existing).spellIndirect!(f, INDIRECT)!.sideEffect?.name).toBe(
+      'text_3',
     );
   });
 });

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CODE_INPUT_LINT_COPY,
+  codeInputLint,
   agentReferenceLint,
   agentToolLint,
   agentsNeedingApproval,
@@ -934,6 +936,101 @@ describe('ifBranchLint (R3-F-010 / R3-F-002)', () => {
         { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('false'), severity: 'warning' },
       ]);
     });
+  });
+});
+
+describe('codeInputLint (duplicate Input Data names)', () => {
+  const code = (id: string, rows: { key: string; value: string }[]): LintNode => ({
+    id,
+    type: 'tamtree.code',
+    kind: 'action',
+    params: { input_data: rows },
+  });
+
+  it('says nothing when every row has its own name', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: 'full_data', value: '{{ $node("if_1", "true").json }}' },
+          { key: 'text', value: '{{ $node("if_1", "true").json["text"] }}' },
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('errors on two rows sharing a name — the reported flow', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: 'text', value: '{{ $node("if_1", "true").json["text"] }}' },
+          { key: 'text', value: '{{ $node("code_2").json["text"] }}' },
+        ]),
+      ]),
+    ).toEqual([{ nodeId: 'code_3', message: CODE_INPUT_LINT_COPY.duplicateName('text') }]);
+  });
+
+  it('is an error, not a warning — the run refuses this outright', () => {
+    const issues = codeInputLint([
+      code('code_3', [
+        { key: 'text', value: 'a' },
+        { key: 'text', value: 'b' },
+      ]),
+    ]);
+    expect(issues[0].severity).toBeUndefined(); // absent means error (see FlowLintIssue)
+    expect(blockingLint(issues)).toHaveLength(1);
+  });
+
+  it('says one thing per duplicated name, not one per extra row', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: 'text', value: 'a' },
+          { key: 'text', value: 'b' },
+          { key: 'text', value: 'c' },
+        ]),
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it('reports each duplicated name separately', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: 'text', value: 'a' },
+          { key: 'rating', value: 'b' },
+          { key: 'text', value: 'c' },
+          { key: 'rating', value: 'd' },
+        ]),
+      ]).map((issue) => issue.message),
+    ).toEqual([
+      CODE_INPUT_LINT_COPY.duplicateName('text'),
+      CODE_INPUT_LINT_COPY.duplicateName('rating'),
+    ]);
+  });
+
+  it('does not collide two half-typed rows with no name yet', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: '', value: 'a' },
+          { key: '  ', value: 'b' },
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('ignores a node that carries no Input Data, and every other node type', () => {
+    expect(codeInputLint([code('code_1', [])])).toEqual([]);
+    expect(
+      codeInputLint([
+        {
+          id: 'set_1',
+          type: 'tamtree.set',
+          kind: 'action',
+          params: { input_data: [{ key: 'x', value: 'a' }, { key: 'x', value: 'b' }] },
+        },
+      ]),
+    ).toEqual([]);
   });
 });
 

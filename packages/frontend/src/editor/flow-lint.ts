@@ -16,6 +16,7 @@ import {
   memberToolIds,
 } from './member-capabilities';
 import type { MemberRecord } from './members-projection';
+import { inputArgs } from './steppanel/code-input-rows';
 import type { FlowDefinition, NodeManifest, VariableSpec } from './types';
 
 export interface FlowLintIssue {
@@ -814,6 +815,65 @@ export function portReferenceLint(nodes: LintNode[]): FlowLintIssue[] {
           severity: 'warning',
         });
       }
+    }
+  }
+  return issues;
+}
+
+/** The node types that carry Input Data rows — the Code node, and whatever
+ *  else adopts CN2's `input_data` collection later. */
+export const CODE_INPUT_TYPES: ReadonlySet<string> = new Set(['tamtree.code']);
+
+/** CN2's collection param, named once (`key-value-params.ts` keys its row copy
+ *  off the same `tamtree.code:input_data`). */
+export const CODE_INPUT_PARAM = 'input_data';
+
+/** Plain-language copy for the duplicate Input Data name lint. */
+export const CODE_INPUT_LINT_COPY = {
+  duplicateName: (name: string) =>
+    `two Input Data rows are both called '${name}' — a run refuses this, so` +
+    ` rename one or delete the row you no longer read`,
+} as const;
+
+/**
+ * Two Input Data rows sharing a name — **error**, not warning.
+ *
+ * `build_inputs` (`tamtree_nodes/code.py`) has refused a duplicate name since
+ * CN2 and the editor never said so, so the failure surfaced one run later as
+ * "Code node failed", attached to a node whose code never executed and whose
+ * `print()` therefore logged nothing. An author reads that as being about their
+ * code. It is about two rows.
+ *
+ * **Why error, where `portReferenceLint` two rules up is a warning.** D-V7's
+ * read/write asymmetry keeps a *read* saveable mid-edit because rewiring passes
+ * through states where a reference is briefly dangling, and an error would make
+ * the draft unsaveable in the middle of the edit that fixes it. A duplicate row
+ * name is not a transient state of a valid edit: there is no rewiring that
+ * passes through it, and the flow cannot run in any form while it holds. The
+ * severity matches the failure it predicts.
+ *
+ * One issue per duplicated name, not per extra row — three rows called `text`
+ * is one thing to fix, not two. Rows with a blank key are dropped by
+ * `inputArgs` and so never collide: the author is mid-edit and has not named
+ * anything yet.
+ */
+export function codeInputLint(nodes: LintNode[]): FlowLintIssue[] {
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (!CODE_INPUT_TYPES.has(node.type)) continue;
+    const seen = new Set<string>();
+    const reported = new Set<string>();
+    for (const row of inputArgs(node.params?.[CODE_INPUT_PARAM])) {
+      if (!seen.has(row.name)) {
+        seen.add(row.name);
+        continue;
+      }
+      if (reported.has(row.name)) continue;
+      reported.add(row.name);
+      issues.push({
+        nodeId: node.id,
+        message: CODE_INPUT_LINT_COPY.duplicateName(row.name),
+      });
     }
   }
   return issues;

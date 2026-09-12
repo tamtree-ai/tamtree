@@ -212,7 +212,11 @@ export function CodeWorkspace({
   const input = useStepInput({ upstreamSteps, runId, pinnedData });
   const editor = useRef<CodeEditorHandle | null>(null);
   const insert = (text: string) => editor.current?.insertAtCursor(text);
-  const strategy = codeInsertStrategy();
+  /* The rows already on this step, so an indirect pick reuses one instead of
+     appending a duplicate — `data.args` is `inputArgs(input_data)`, the same
+     read the argument chips below use, so the picker and the chips cannot
+     disagree about which rows exist. */
+  const strategy = useMemo(() => codeInsertStrategy(data?.args ?? []), [data?.args]);
   const chipContext = useMemo(
     () => chipContextFromCatalog(catalog, data?.args),
     [catalog, data?.args],

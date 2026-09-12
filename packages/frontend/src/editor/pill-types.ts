@@ -19,6 +19,7 @@ import {
   makeJsonRef,
   makePathRef,
   makeVarsRef,
+  normalizePort,
   type Segment,
 } from './expression-pills';
 import type { VariableSpec } from './types';
@@ -46,13 +47,54 @@ import type { VariableSpec } from './types';
  * add it; a new member should be a new case, not a refactor.
  */
 export type RefSource =
-  | { kind: 'step'; nodeId: string }
+  | { kind: 'step'; nodeId: string; port?: string }
   | { kind: 'vars' }
   | { kind: 'trigger-payload' };
 
 /** The one source that carries an id, as a shorthand — this is most of them,
- *  and `{ kind: 'step', nodeId }` written out at forty call sites is noise. */
-export const stepSource = (nodeId: string): RefSource => ({ kind: 'step', nodeId });
+ *  and `{ kind: 'step', nodeId }` written out at forty call sites is noise.
+ *
+ *  **`port` is a narrower address of the same source, not a fourth member.**
+ *  The header above argues a new *kind* of source should arrive as a new case
+ *  rather than a refactor; a step's output port is not a new kind — it is
+ *  which of that step's outputs is being read (`$node("if_1", "true")`). So it
+ *  joins the member it belongs to, and every one of those forty call sites
+ *  keeps compiling unchanged. Absent means `main`, normalized by
+ *  `normalizePort` so one output never has two spellings. */
+export const stepSource = (
+  nodeId: string,
+  port?: string,
+): Extract<RefSource, { kind: 'step' }> => ({
+  kind: 'step',
+  nodeId,
+  port: normalizePort(port),
+});
+
+/**
+ * The one string that names a **(step, port) pair** — the key every map of
+ * per-source data uses: the panel's fetched contracts, the picker's groups,
+ * a favourite, a drag payload.
+ *
+ * `"` is the separator, and it is collision-free by an invariant the product
+ * already enforces rather than by hope: `nodeIdProblem` refuses a quote or a
+ * backslash in a step name precisely so `$node("…")` stays parseable, and a
+ * port name lives inside the same string literal for the same reason. Nothing
+ * either side of the separator can contain it.
+ *
+ * A `main` read keys on the **bare node id**, so every contract entry,
+ * favourite and drag key an ordinary step already has is byte-identical —
+ * this feature adds keys, it does not move any.
+ */
+export function refKey(nodeId: string, port?: string): string {
+  const named = normalizePort(port);
+  return named ? `${nodeId}"${named}` : nodeId;
+}
+
+/** The same, for a source that may not be a step at all — the two non-step
+ *  sources answer from the draft, never from this index, so they need no key. */
+function sourceKey(source: RefSource): string | undefined {
+  return source.kind === 'step' ? refKey(source.nodeId, source.port) : undefined;
+}
 
 /** What one referenced path resolves to. `known: false` means the source has a
  *  contract that does not mention this path — a different thing from having no
@@ -102,17 +144,24 @@ function flatten(contract: StepContract): Map<string, ContractField> {
   return fields;
 }
 
-/** Flatten the contracts into `nodeId → expression → field`, once — plus the
+/** Flatten the contracts into `refKey → expression → field`, once — plus the
  *  two non-contract sources, which are answered from the draft rather than
- *  from a fetched contract. */
+ *  from a fetched contract.
+ *
+ *  Keyed by `refKey`, not by node id, so a step with several outputs has one
+ *  entry per port: an If's `true` and `false` are two different reads of one
+ *  step, and a single entry would answer both with whichever contract arrived
+ *  last. For a step that declares only `main` the key *is* its node id, so
+ *  every caller that has always passed a node-id-keyed record keeps working
+ *  unchanged. */
 export function fieldLookup(
   contracts: Record<string, StepContract | undefined>,
   extras: LookupExtras = {},
 ): RefLookup {
   const index = new Map<string, Map<string, ContractField>>();
-  for (const [nodeId, contract] of Object.entries(contracts)) {
+  for (const [key, contract] of Object.entries(contracts)) {
     if (!contract) continue;
-    index.set(nodeId, flatten(contract));
+    index.set(key, flatten(contract));
   }
   const declared = new Map((extras.variables ?? []).map((spec) => [spec.name, spec]));
   const payload = extras.payload ? flatten(extras.payload) : undefined;
@@ -129,7 +178,9 @@ export function fieldLookup(
         ? { known: true, type: spec.type, path: spec.name }
         : { known: false, path: expression };
     }
-    const fields = source.kind === 'trigger-payload' ? payload : index.get(source.nodeId);
+    const key = sourceKey(source);
+    const fields =
+      source.kind === 'trigger-payload' ? payload : key === undefined ? undefined : index.get(key);
     if (!fields) return undefined; // nothing known about this source — say nothing
     const field = fields.get(expression);
     if (field) return { known: true, type: field.type, path: field.path };
@@ -162,7 +213,7 @@ export function mismatchHint(
 ): string | null {
   if (segments.length !== 1 || segments[0].kind !== 'ref') return null;
   const ref = segments[0];
-  const info = lookup(stepSource(ref.nodeId), ref.expression);
+  const info = lookup(stepSource(ref.nodeId, ref.port), ref.expression);
   if (!info) return null;
   const step = nodeNames[ref.nodeId] ?? ref.nodeId;
   if (!info.known) {
@@ -198,7 +249,7 @@ export function segmentFor(
 ): Exclude<Segment, { kind: 'text' }> {
   switch (source.kind) {
     case 'step':
-      return makePathRef(source.nodeId, expression);
+      return makePathRef(source.nodeId, expression, source.port);
     case 'vars':
       // A variable is named, not pathed — `expression` is its name.
       return makeVarsRef(expression);

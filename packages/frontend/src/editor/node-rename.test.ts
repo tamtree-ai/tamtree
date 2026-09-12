@@ -56,6 +56,39 @@ describe('renameRefsInText', () => {
   it('is a no-op on a string with no reference in it at all', () => {
     expect(renameRefsInText('hello', 'a', 'b')).toBe('hello');
   });
+
+  /* Multi-output step references. Both of these silently lost a branch before
+     the grammar learned about ports: the pill path re-emitted the reference
+     from `nodeId` alone and dropped `"true"`, and the raw-text regex ran to
+     the closing paren, so a reference carrying a port stopped matching and a
+     renamed step orphaned it. Neither says anything at edit time. */
+  it('keeps the port when it rewrites a branch reference', () => {
+    expect(
+      renameRefsInText('{{ $node("if_1", "true").json["email"] }}', 'if_1', 'is paid'),
+    ).toBe('{{ $node("is paid", "true").json["email"] }}');
+  });
+
+  it('keeps the port in a hand-typed expression the pill grammar does not read', () => {
+    expect(
+      renameRefsInText("{{ $node('if_1', 'false').json['n'] * 2 }}", 'if_1', 'gate'),
+    ).toBe("{{ $node('gate', 'false').json['n'] * 2 }}");
+  });
+
+  it('rewrites every branch of a step at once, and nothing of another step', () => {
+    const text =
+      '{{ $node("if_1", "true").json["x"] }} / {{ $node("if_1", "false").json["y"] }} / {{ $node("if_2", "true").json["z"] }}';
+    expect(renameRefsInText(text, 'if_1', 'gate')).toBe(
+      '{{ $node("gate", "true").json["x"] }} / {{ $node("gate", "false").json["y"] }} / {{ $node("if_2", "true").json["z"] }}',
+    );
+  });
+
+  it('leaves a reference whose second argument is itself a call alone', () => {
+    // `[^()]*` refuses to span a nested paren rather than mis-spanning it: the
+    // reference goes unrewritten, exactly as it did before ports existed, and
+    // never half-rewritten into something that no longer parses.
+    const text = '{{ $node("if_1", pick()).json["x"] }}';
+    expect(renameRefsInText(text, 'if_1', 'gate')).toBe(text);
+  });
 });
 
 describe('renameRefsInParams', () => {

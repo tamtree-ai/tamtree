@@ -7,6 +7,7 @@
  */
 
 import type { CodeLanguage } from '../CodeEditor';
+import { makePathRef } from '../expression-pills';
 import { segmentFor, stepSource } from '../pill-types';
 import { inputAccessor, itemAccessor, itemLoopSnippet } from '../steppanel/code-accessors';
 import type { CatalogField, CatalogStep } from './catalog';
@@ -62,14 +63,30 @@ export interface InsertStrategy {
 }
 
 /** `$node("id").json` plus the field's own subscript chain — the flow
- *  expression mini-language, not a code read. There is no shared speller for
- *  this the way `code-accessors.ts` is one for Python/JS, because until
- *  D-CN1 nothing in the product wrote a cross-step `$node()` reference from a
- *  picker; this is the first caller. Bracket form throughout, same reason
- *  `code-accessors.ts` gives for its own bracket form: an author-supplied
- *  step id or field name is never guaranteed to survive dot access. */
-function nodeFieldExpression(stepId: string, chain: string): string {
-  return `{{ $node(${JSON.stringify(stepId)}).json${chain} }}`;
+ *  expression mini-language, not a code read.
+ *
+ *  It used to spell the reference itself, on the argument that nothing in the
+ *  product wrote a cross-step `$node()` from a picker before D-CN1 and so
+ *  there was no shared speller to compose. `makePathRef` is now that speller:
+ *  it is where the *port* rule lives ("written only when it is not `main`"),
+ *  and a second copy of that rule here is how an Input Data row would end up
+ *  bridging to the wrong output of an If. The string is unchanged for an
+ *  ordinary step — `JSON.stringify` and `escapeLiteral` agree on every id. */
+function nodeFieldExpression(stepId: string, chain: string, port?: string): string {
+  return makePathRef(stepId, chain, port).raw;
+}
+
+/** Which step, and which of its outputs, a catalogue group reads from. A
+ *  group with no explicit `source` is the step with its own id on `main` —
+ *  what Code's catalogue has always meant. When there *is* one, it is read
+ *  rather than `step.id`, because a step that declares several outputs
+ *  contributes one group per port and those groups need distinct ids while
+ *  naming the same node. */
+function stepAddress(step: CatalogStep): { nodeId: string; port?: string } {
+  if (step.source?.kind === 'step') {
+    return { nodeId: step.source.nodeId, port: step.source.port };
+  }
+  return { nodeId: step.id };
 }
 
 /**
@@ -91,12 +108,13 @@ export function codeInsertStrategy(): InsertStrategy {
       return itemAccessor(field.path);
     },
     spellIndirect(field, step) {
+      const { nodeId, port } = stepAddress(step);
       return {
         text: inputAccessor(field.label),
         sideEffect: {
           kind: 'add-input-row',
           name: field.label,
-          expression: nodeFieldExpression(step.id, field.path),
+          expression: nodeFieldExpression(nodeId, field.path, port),
         },
       };
     },

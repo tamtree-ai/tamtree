@@ -196,7 +196,7 @@ def _expression_scope() -> str:
         "today": "that instant, truncated to the day",
         "params": "the current node's resolved params",
         "vars": "workflow variables set earlier in the run",
-        "node": 'upstream output, by node name — `$node("Name")`',
+        "node": 'upstream output, by node name and optional port — `$node("Name"[, "port"])`',
         "env": 'allowlisted environment, by key — `$env("KEY")`',
         "workflow": "the flow being run",
         "execution": "this run",

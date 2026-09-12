@@ -20,8 +20,15 @@ export type Segment =
    *  its item. `field` is that path as a person reads it (`a.b[0]`, and just
    *  `a` for the single-key case every ref used to be); `expression` is the
    *  subscript chain verbatim, which is what a contract's `ContractField`
-   *  carries and what `makePathRef` takes back. */
-  | { kind: 'ref'; nodeId: string; field: string; expression: string; raw: string }
+   *  carries and what `makePathRef` takes back.
+   *
+   *  `port` names *which* of the step's outputs is being read — an If's
+   *  `true`, a Switch's `"0"` — and is **absent for `main`**, the output every
+   *  ordinary step declares. One address, one representation: `normalizePort`
+   *  folds an explicitly written `"main"` away at parse time, so nothing
+   *  downstream has to treat `undefined` and `'main'` as two keys for the
+   *  same thing. */
+  | { kind: 'ref'; nodeId: string; port?: string; field: string; expression: string; raw: string }
   /** `{{ $vars['retries'] }}` — §6.7 run state, by name. No path: a variable is
    *  whole, and a subscript into one is an expression like any other, so it
    *  falls to `expr` rather than pretending to be a named thing (P2c). */
@@ -78,8 +85,16 @@ function findClose(text: string, start: number): number {
  *  contract offers `customer.name`, and a pill menu that can only insert
  *  top-level keys would leave the nested half of every payload unmappable.
  *  §6.7 has chained subscripts, so this is only ever about what the *editor*
- *  can show — the engine has always evaluated them. */
-const REF_RE = /^\s*\$node\("((?:[^"\\]|\\.)+)"\)\.json((?:\[(?:"(?:[^"\\]|\\.)+"|\d+)\])+)\s*$/;
+ *  can show — the engine has always evaluated them.
+ *
+ *  The **optional second argument** is the port — `$node("if_1", "true")`,
+ *  the engine's `NodeAccessor.__call__(name, port)`. It is optional in the
+ *  grammar for the same reason it is optional there: every ordinary step
+ *  declares one output called `main`, and omitting it means that one. Double
+ *  quotes only, matching the node id half — a hand-typed single-quoted form
+ *  stays an `expr` pill exactly as `$node('a').json['x']` already does. */
+const REF_RE =
+  /^\s*\$node\("((?:[^"\\]|\\.)+)"(?:\s*,\s*"((?:[^"\\]|\\.)+)")?\s*\)\.json((?:\[(?:"(?:[^"\\]|\\.)+"|\d+)\])+)\s*$/;
 
 /** The subscript-chain half of a reference, shared by `REF_RE` and `JSON_RE`:
  *  one or more `["key"]` / `['key']` / `[0]` steps and nothing else. */
@@ -129,6 +144,20 @@ function unescapeLiteral(text: string): string {
   return text.replace(/\\(.)/g, '$1');
 }
 
+/** The output every ordinary step declares, and the one `$node("x")` means
+ *  when no port is named. `_manifest`'s default in the engine is
+ *  `outputs=[{"name": "main"}]`; this is the editor's half of that fact. */
+export const MAIN_PORT = 'main';
+
+/** One address, one representation: `main` and "no port named" are the same
+ *  read, so the second is the only form that is ever stored on a segment or a
+ *  `RefSource`. Without this a hand-typed `$node("a", "main")` and the
+ *  ordinary `$node("a")` would key a contract cache twice and compare unequal
+ *  everywhere a port is matched. */
+export function normalizePort(port: string | undefined): string | undefined {
+  return port === undefined || port === MAIN_PORT ? undefined : port;
+}
+
 /** Escape a value for embedding inside a `"…"` string literal so `makeRef`
  *  always produces engine-valid, round-trippable syntax even when a field key
  *  (from JSON output) contains a quote or backslash. */
@@ -165,8 +194,9 @@ export function parseSegments(value: string): Segment[] {
       segments.push({
         kind: 'ref',
         nodeId: unescapeLiteral(match[1]),
-        field: readablePath(match[2]),
-        expression: match[2],
+        port: normalizePort(match[2] === undefined ? undefined : unescapeLiteral(match[2])),
+        field: readablePath(match[3]),
+        expression: match[3],
         raw,
       });
     } else if (vars) {
@@ -202,8 +232,12 @@ export function serializeSegments(segments: Segment[]): string {
  *  slice preserves whatever they contain on the round trip. Ids/fields are
  *  `\`-escaped so the emitted syntax is always a valid engine reference even
  *  when a field key carries a quote or backslash. */
-export function makeRef(nodeId: string, field: string): Extract<Segment, { kind: 'ref' }> {
-  return makePathRef(nodeId, `["${escapeLiteral(field)}"]`);
+export function makeRef(
+  nodeId: string,
+  field: string,
+  port?: string,
+): Extract<Segment, { kind: 'ref' }> {
+  return makePathRef(nodeId, `["${escapeLiteral(field)}"]`, port);
 }
 
 /** The same, from a subscript chain a contract already wrote — the path
@@ -216,9 +250,18 @@ export function makeRef(nodeId: string, field: string): Extract<Segment, { kind:
 export function makePathRef(
   nodeId: string,
   expression: string,
+  port?: string,
 ): Extract<Segment, { kind: 'ref' }> {
-  const raw = `{{ $node("${escapeLiteral(nodeId)}").json${expression} }}`;
-  return { kind: 'ref', nodeId, field: readablePath(expression), expression, raw };
+  const named = normalizePort(port);
+  // The port is written **only when it is not `main`**, which is what keeps
+  // this feature invisible to every flow already stored: an ordinary step's
+  // reference is byte-identical before and after, so opening and saving a flow
+  // produces no diff, and nothing has to be migrated.
+  const target = named
+    ? `"${escapeLiteral(nodeId)}", "${escapeLiteral(named)}"`
+    : `"${escapeLiteral(nodeId)}"`;
+  const raw = `{{ $node(${target}).json${expression} }}`;
+  return { kind: 'ref', nodeId, port: named, field: readablePath(expression), expression, raw };
 }
 
 /** The canonical form for a newly inserted `$vars` pill (P2c).

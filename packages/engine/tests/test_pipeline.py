@@ -76,6 +76,27 @@ class TemplateNode:
         return {"main": [Item.model_validate({"json": {"text": ctx.param("text")}})]}
 
 
+class ForkNode:
+    """A step with named outputs and no `main` — an If's shape, without importing
+    one (the kernel knows no concrete node package, §20.2 rule 4).
+
+    It emits on `true` only, so `false` never reaches the stored output doc.
+    That absence is the case `_load_node_items` seeds the declared ports for:
+    from the doc alone, a branch that received nothing and a branch that does
+    not exist are indistinguishable, and they must resolve differently.
+    """
+
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="test.fork",
+        kind="trigger",
+        inputs=[],
+        outputs=[{"name": "true"}, {"name": "false"}],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"true": [Item.model_validate({"json": {"value": "Ada"}})]}
+
+
 class BigNode:
     manifest: ClassVar[NodeManifest] = _manifest(name="test.big", kind="trigger", inputs=[])
 
@@ -244,6 +265,7 @@ def _runtime(definition: FlowDefinition) -> tuple[RuntimeContext, InMemoryObject
     for impl in (
         EmitNode(),
         TemplateNode(),
+        ForkNode(),
         BigNode(),
         FailNode(),
         CaptureNode(),
@@ -326,6 +348,41 @@ async def test_linear_flow_resolves_expressions_and_passes_items_by_ref(client: 
     assert [item.json_ for item in captured] == [{"text": "Hello Ada (Ada)"}]
     doc = await store.get_json(step_output_key("ws-1", "run-linear", "template"))
     assert doc == {"main": [{"json": {"text": "Hello Ada (Ada)"}, "binary": None}]}
+
+
+BRANCH_FLOW = _flow(
+    nodes=[
+        {"id": "fork", "type": "test.fork", "params": {}},
+        {
+            "id": "template",
+            "type": "test.template",
+            "params": {
+                "text": "{{ $node('fork', 'true').json['value'] }}"
+                " took {{ len($node('fork', 'false').items) }}"
+            },
+        },
+    ],
+    connections=[{"from_node": "fork", "from_port": "true", "to_node": "template"}],
+    order=["fork", "template"],
+)
+
+
+async def test_a_branch_is_readable_by_name_and_an_empty_one_is_empty(client: Client) -> None:
+    """`$node("fork", "true")` reaches the branch, and `"false"` — declared,
+    never written — is `[]` rather than an error. The step reading them hangs
+    off `true`, which is deliberate: `$node()` reaches every ancestor's output
+    regardless of wiring, and that is as true per-port as it is per-node."""
+    ctx, store = _runtime(BRANCH_FLOW)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-branch"),
+            id="wf-run-branch",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result == RunOutput(run_id="run-branch", status="succeeded")
+    doc = await store.get_json(step_output_key("ws-1", "run-branch", "template"))
+    assert doc == {"main": [{"json": {"text": "Ada took 0"}, "binary": None}]}
 
 
 async def test_replay_recorded_history_is_deterministic(client: Client) -> None:

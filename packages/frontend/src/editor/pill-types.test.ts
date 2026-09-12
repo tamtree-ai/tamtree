@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseSegments } from './expression-pills';
-import { fieldLookup, mismatchHint, stepSource } from './pill-types';
+import { fieldLookup, mismatchHint, refKey, segmentFor, stepSource } from './pill-types';
 import type { ContractField, StepContract } from '../lib/flows';
 
 function field(
@@ -150,5 +150,60 @@ describe('mismatchHint', () => {
 
   it('says nothing when no contract has arrived', () => {
     expect(hint('{{ $node("n1").json["email"] }}', 'number', {})).toBeNull();
+  });
+});
+
+describe('stepSource — a port is a narrower address, not a new kind', () => {
+  it('carries the port when one is named', () => {
+    expect(stepSource('if_1', 'true')).toEqual({ kind: 'step', nodeId: 'if_1', port: 'true' });
+  });
+
+  it('normalizes main away, so one output never has two spellings', () => {
+    expect(stepSource('a', 'main').port).toBeUndefined();
+    expect(stepSource('a').port).toBeUndefined();
+  });
+
+  it('segmentFor writes the port through to the reference', () => {
+    expect(segmentFor(stepSource('if_1', 'false'), '["email"]').raw).toBe(
+      '{{ $node("if_1", "false").json["email"] }}',
+    );
+    expect(segmentFor(stepSource('a'), '["email"]').raw).toBe('{{ $node("a").json["email"] }}');
+  });
+});
+
+describe('refKey — one string for a (step, port) pair', () => {
+  it('is the bare node id for a main read, so nothing an ordinary step keyed moves', () => {
+    expect(refKey('fetch_user')).toBe('fetch_user');
+    expect(refKey('fetch_user', 'main')).toBe('fetch_user');
+  });
+
+  it('separates on a quote, which neither half can contain', () => {
+    // `nodeIdProblem` refuses a quote in a step name so `$node("…")` stays
+    // parseable; that same refusal is what makes this collision-free.
+    expect(refKey('if_1', 'true')).toBe('if_1"true');
+    expect(refKey('if_1', 'true')).not.toBe(refKey('if_1', 'false'));
+  });
+});
+
+describe('fieldLookup across ports', () => {
+  const lookup = fieldLookup({
+    [refKey('if_1', 'true')]: contract([field('paid', 'string')]),
+    [refKey('if_1', 'false')]: contract([field('unpaid', 'string')]),
+  });
+
+  it('answers each branch from its own contract, not from whichever arrived last', () => {
+    expect(lookup(stepSource('if_1', 'true'), '["paid"]')).toEqual({
+      known: true,
+      type: 'string',
+      path: 'paid',
+    });
+    expect(lookup(stepSource('if_1', 'false'), '["paid"]')).toEqual({
+      known: false,
+      path: '["paid"]',
+    });
+  });
+
+  it('says nothing about a port no contract was fetched for', () => {
+    expect(lookup(stepSource('if_1'), '["paid"]')).toBeUndefined();
   });
 });

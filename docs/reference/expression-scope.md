@@ -14,7 +14,7 @@ What a `{{ }}` expression can see and do, generated from the evaluator's own all
 | `$execution` | this run | `.id` |
 | `$item` | the current item | `.json`, `.binary` |
 | `$json` | the current item's `json` payload | keys via `[...]` |
-| `$node` | upstream output, by node name — `$node("Name")` | callable only |
+| `$node` | upstream output, by node name and optional port — `$node("Name"[, "port"])` | callable only |
 | `$now` | the instant the run reached this node | a datetime |
 | `$params` | the current node's resolved params | keys via `[...]` |
 | `$today` | that instant, truncated to the day | a datetime |

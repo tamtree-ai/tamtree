@@ -163,11 +163,11 @@ def test_st_3_vars_in_scope_adds_no_credential_reachability() -> None:
 def test_build_editor_scope_carries_items_upstream_and_vars_together() -> None:
     scope = build_editor_scope(
         sample_items=[{"json": {"n": 1}}],
-        node_items={"fetch": [Item(json={"id": "a"})]},
+        node_items={"fetch": {"main": [Item(json={"id": "a"})]}},
         variables={"retries": 3},
     )
     assert scope.item.json_ == {"n": 1}
-    assert scope.node_items["fetch"][0].json_ == {"id": "a"}
+    assert scope.node_items["fetch"]["main"][0].json_ == {"id": "a"}
     assert scope.variables == {"retries": 3}
     # Deliberately absent: the editor has no run to name, and the node's own
     # params are the thing being edited.

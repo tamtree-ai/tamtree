@@ -96,6 +96,12 @@ export interface LintNode {
    *  Absent means "nothing to check" — every existing caller and fixture keeps
    *  its behaviour without naming the field. */
   requiredParams?: readonly RequiredParam[];
+  /** The names of the outputs this node's manifest declares — `['main']` for
+   *  an ordinary step, `['true','false']` for an If, `"0".."N"` for a Switch.
+   *  Absent means the manifest is not in hand, and `portReferenceLint` says
+   *  nothing at all rather than guessing: "we don't know this step's ports" and
+   *  "this step has no such port" must not produce the same chip. */
+  outputs?: readonly string[];
 }
 
 /**
@@ -713,6 +719,106 @@ export function variableLint(
   return issues;
 }
 
+/** One `$node(...)` a param mentions: which step, and which of its outputs.
+ *  `port` absent is the bare `$node("id")` — the `main` read. */
+export interface NodeRead {
+  nodeId: string;
+  port?: string;
+}
+
+/** `$node("id")` / `$node("id", "port")`, both quote styles, whitespace
+ *  tolerant. Names cannot contain a quote — `nodeIdProblem` refuses one in a
+ *  step name so the reference stays parseable — so `[^'"]*` is exact here
+ *  rather than approximate. */
+const NODE_READ_SCAN = /\$node\(\s*(['"])([^'"]*)\1\s*(?:,\s*(['"])([^'"]*)\3\s*)?\)/g;
+
+/** Every `$node(...)` a value mentions, at any depth — `variableReads`'s
+ *  sibling, and a scan rather than a parse for the same reason: the editor is
+ *  chipping a hint, and a pattern that misses an exotic spelling under-warns
+ *  instead of lying. */
+export function nodeReads(value: unknown): NodeRead[] {
+  if (typeof value === 'string') {
+    if (!value.includes('$node(')) return [];
+    return [...value.matchAll(NODE_READ_SCAN)].map((match) => ({
+      nodeId: match[2],
+      port: match[4],
+    }));
+  }
+  if (Array.isArray(value)) return value.flatMap(nodeReads);
+  if (value && typeof value === 'object') return Object.values(value).flatMap(nodeReads);
+  return [];
+}
+
+/** Plain-language copy for the multi-output reference rules.
+ *
+ *  Editor-only, like `VARIABLE_LINT_COPY`'s two entries and unlike
+ *  `CREW_LINT_COPY`: there is no server rule to hold these byte-for-byte
+ *  against. The engine's own errors are raised by `NodeAccessor` at *run*
+ *  time, in a sentence written for a log, and saying that sentence early is
+ *  not the same job as saying it well in a chip. */
+export const PORT_LINT_COPY = {
+  unknownPort: (nodeId: string, port: string, declared: readonly string[]) =>
+    `this reads $node('${nodeId}', '${port}'), and that step has no '${port}' output` +
+    ` — it has ${[...declared].join(', ')}`,
+  missingMain: (nodeId: string, declared: readonly string[]) =>
+    `this reads $node('${nodeId}') without naming a branch, and that step has no 'main'` +
+    ` output — name one: ${[...declared].map((name) => `$node('${nodeId}', '${name}')`).join(' or ')}`,
+} as const;
+
+/**
+ * A reference to an output a step does not have — **warning**, not error.
+ *
+ * The read/write asymmetry D-V7 sets is the governing rule: a *write* to a
+ * variable that does not exist is refused at save because it can mean nothing,
+ * while a *read* must stay saveable mid-edit. Rewiring a flow goes through
+ * states where a reference points at a branch that has not been added back
+ * yet, and an error would make the draft unsaveable in the middle of the edit
+ * that fixes it.
+ *
+ * Silent about what it cannot know. A reference to a step that is not in this
+ * flow is the server's unknown-node issue, not a second chip here; a step
+ * whose manifest has not arrived has `outputs` absent and is skipped entirely,
+ * because "we don't know" must not render as "it doesn't have one".
+ */
+export function portReferenceLint(nodes: LintNode[]): FlowLintIssue[] {
+  const declaredBy = new Map<string, readonly string[]>();
+  for (const node of nodes) {
+    if (node.outputs) declaredBy.set(node.id, node.outputs);
+  }
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    const seen = new Set<string>();
+    for (const read of nodeReads(node.params)) {
+      const declared = declaredBy.get(read.nodeId);
+      if (!declared || declared.length === 0) continue;
+      // Same separator `pill-types.ts`'s `refKey` uses, for the same reason:
+      // neither a step name nor a port name can contain a quote.
+      const key = `${read.nodeId}"${read.port ?? ''}`;
+      if (seen.has(key)) continue; // one chip per distinct reference, not per mention
+      seen.add(key);
+      if (read.port === undefined) {
+        // The reported failure, chipped rather than discovered at 3am:
+        // `$node("if_1")` used to resolve to nothing in silence, and now the
+        // engine raises on it. Either way the author should see it here first.
+        if (!declared.includes('main')) {
+          issues.push({
+            nodeId: node.id,
+            message: PORT_LINT_COPY.missingMain(read.nodeId, declared),
+            severity: 'warning',
+          });
+        }
+      } else if (!declared.includes(read.port)) {
+        issues.push({
+          nodeId: node.id,
+          message: PORT_LINT_COPY.unknownPort(read.nodeId, read.port, declared),
+          severity: 'warning',
+        });
+      }
+    }
+  }
+  return issues;
+}
+
 /** The node types that route items across a `true`/`false` fork — the
  *  editor's mirror of `tamtree_nodes.utility.IfNode`'s two named outputs. */
 export const IF_TYPES: ReadonlySet<string> = new Set(['tamtree.if']);
@@ -750,23 +856,41 @@ export interface LintEdge {
  * Anchored to the If node itself, not the downstream step (if any): the
  * missing wire is the If's problem to fix, and an If with nothing on either
  * branch reports once per unwired side rather than once per absent step.
+ *
+ * **A wire is not the only way to consume a branch.** Since `$node("if_1",
+ * "false")` became sayable, a branch with no outgoing edge but a live
+ * reference to it in some step's params is not unused — and a warning saying
+ * it "goes nowhere" would be plainly false, pointing at the one thing the
+ * author had just done deliberately. So params are scanned alongside edges,
+ * and the rule reports a branch nothing reaches **either way**. This coupling
+ * is the easiest thing in the whole feature to miss, which is why it is
+ * stated here rather than left to the reader of `nodeReads`.
  */
 export function ifBranchLint(
   nodes: LintNode[],
   edges: readonly LintEdge[],
   ifTypes: ReadonlySet<string> = IF_TYPES,
 ): FlowLintIssue[] {
-  const wired = new Map<string, Set<string>>();
+  const used = new Map<string, Set<string>>();
+  const use = (source: string, branch: string) => {
+    const branches = used.get(source) ?? new Set<string>();
+    branches.add(branch);
+    used.set(source, branches);
+  };
   for (const edge of edges) {
     const branch = handleBranch(edge.sourceHandle);
     if (branch === null) continue;
-    if (!wired.has(edge.source)) wired.set(edge.source, new Set());
-    wired.get(edge.source)!.add(branch);
+    use(edge.source, branch);
+  }
+  for (const node of nodes) {
+    for (const read of nodeReads(node.params)) {
+      if (read.port !== undefined) use(read.nodeId, read.port);
+    }
   }
   const issues: FlowLintIssue[] = [];
   for (const node of nodes) {
     if (!ifTypes.has(node.type)) continue;
-    const branches = wired.get(node.id);
+    const branches = used.get(node.id);
     for (const branch of ['true', 'false'] as const) {
       if (!branches?.has(branch)) {
         issues.push({

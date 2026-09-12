@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  MAIN_PORT,
   makePathRef,
   makeRef,
+  normalizePort,
   parseSegments,
   readablePath,
   serializeSegments,
@@ -214,6 +216,78 @@ describe('makeRef', () => {
   });
 });
 
+describe('ports — $node("id", "port") (multi-output step references)', () => {
+  it('14. a second string argument is the port, and the pill still names its field', () => {
+    const raw = '{{ $node("if_1", "true").json["email"] }}';
+    expect(parseSegments(raw)).toEqual([
+      { kind: 'ref', nodeId: 'if_1', port: 'true', field: 'email', expression: '["email"]', raw },
+    ]);
+  });
+
+  it('14b. whitespace around the comma is tolerated, raw preserved', () => {
+    const raw = '{{ $node("if_1" ,  "false").json["a"]["b"] }}';
+    const segs = parseSegments(raw);
+    expect(segs).toEqual([
+      { kind: 'ref', nodeId: 'if_1', port: 'false', field: 'a.b', expression: '["a"]["b"]', raw },
+    ]);
+    expect(serializeSegments(segs)).toBe(raw);
+  });
+
+  it('14c. an explicitly written "main" normalizes to no port at all', () => {
+    // One output, one representation. `$node("a", "main")` and `$node("a")`
+    // are the same read, and a segment that carried both spellings would key
+    // a contract cache twice and compare unequal to itself.
+    const segs = parseSegments('{{ $node("a", "main").json["x"] }}');
+    expect((segs[0] as { port?: string }).port).toBeUndefined();
+    // …and the string is still returned byte-for-byte.
+    expect(serializeSegments(segs)).toBe('{{ $node("a", "main").json["x"] }}');
+  });
+
+  it('14d. a single-quoted port is an expr chip, same as a single-quoted id', () => {
+    for (const raw of [
+      "{{ $node('if_1', 'true').json[\"x\"] }}",
+      '{{ $node("if_1", \'true\').json["x"] }}',
+    ]) {
+      expect(parseSegments(raw)).toEqual([{ kind: 'expr', raw }]);
+    }
+  });
+
+  it('14e. a third argument is not a reference this layer can name', () => {
+    const raw = '{{ $node("if_1", "true", "extra").json["x"] }}';
+    expect(parseSegments(raw)).toEqual([{ kind: 'expr', raw }]);
+  });
+
+  it('15. makePathRef writes the port only when it is not main', () => {
+    expect(makePathRef('if_1', '["x"]', 'true').raw).toBe('{{ $node("if_1", "true").json["x"] }}');
+    // The whole compatibility argument in one assertion: an ordinary step's
+    // reference is byte-identical before and after this feature, so no stored
+    // flow is rewritten by opening and saving it.
+    expect(makePathRef('a', '["x"]', 'main').raw).toBe('{{ $node("a").json["x"] }}');
+    expect(makePathRef('a', '["x"]').raw).toBe('{{ $node("a").json["x"] }}');
+    expect(makePathRef('a', '["x"]', 'main').port).toBeUndefined();
+  });
+
+  it('15b. makeRef takes a port too, and what it writes parses back to itself', () => {
+    const seg = makeRef('if_1', 'email', 'false');
+    expect(seg.raw).toBe('{{ $node("if_1", "false").json["email"] }}');
+    expect(parseSegments(seg.raw)).toEqual([seg]);
+  });
+
+  it('15c. a port carrying a quote or backslash is escaped and reads back whole', () => {
+    const seg = makeRef('n', 'f', 'a"b\\c');
+    const round = parseSegments(seg.raw);
+    expect(round).toEqual([seg]);
+    expect((round[0] as { port?: string }).port).toBe('a"b\\c');
+  });
+
+  it('15d. normalizePort is the single rule both halves read', () => {
+    expect(normalizePort(undefined)).toBeUndefined();
+    expect(normalizePort(MAIN_PORT)).toBeUndefined();
+    expect(normalizePort('true')).toBe('true');
+    expect(normalizePort('0')).toBe('0'); // a Switch's ports are digits, not falsy
+  });
+});
+
 describe('round-trip law: serialize(parse(s)) === s', () => {
   const fixtures: string[] = [
     // classification fixtures above
@@ -255,6 +329,14 @@ describe('round-trip law: serialize(parse(s)) === s', () => {
     'braces {{{ triple open',
     '\\{{ escaped-looking but backslash is literal }}',
     '{{ $node("a").json["x"] }}\t{{ $node("b").json["y"] }}',
+    // ports
+    '{{ $node("if_1", "true").json["x"] }}',
+    '{{ $node("if_1" ,  "false").json["a"]["b"] }}',
+    '{{ $node("a", "main").json["x"] }}',
+    '{{ $node("switch_1", "0").json["x"] }}',
+    "{{ $node('if_1', 'true').json['x'] }}",
+    '{{ $node("if_1", "true", "extra").json["x"] }}',
+    '{{ $node("if_1",).json["x"] }}',
   ];
 
   for (const s of fixtures) {

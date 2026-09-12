@@ -1309,7 +1309,7 @@ class PipelineActivities:
                     inputs.setdefault(port, []).extend(
                         Item.model_validate(raw) for raw in raw_items
                     )
-        node_items = await self._load_node_items(inp.run, definition, inp.node_id)
+        node_items = await self._load_node_items(inp.run, definition, manifests, inp.node_id)
         # Phase 0 (assets): the node sees a workspace-bound store handle, so
         # `put_binary` writes under `ws/{ws}/…` and `get_binary` rejects a
         # forged cross-tenant `storage_key` before dereference (§10.3-style
@@ -2687,17 +2687,41 @@ class PipelineActivities:
         return incoming
 
     async def _load_node_items(
-        self, run: RunInput, definition: FlowDefinition, node_id: str
-    ) -> dict[str, list[Item]]:
-        """`$node("Name")` sources (§6.7): every other node's "main" output
-        that exists so far, keyed by node id."""
-        node_items: dict[str, list[Item]] = {}
+        self,
+        run: RunInput,
+        definition: FlowDefinition,
+        manifests: dict[str, NodeManifest],
+        node_id: str,
+    ) -> dict[str, dict[str, list[Item]]]:
+        """`$node("Name")` / `$node("Name", "port")` sources (§6.7): every other
+        node's output that exists so far, keyed by node id and then by port.
+
+        This reads *less* than it used to, not more: the stored doc has always
+        been keyed by port, and the old version read the whole thing and then
+        threw everything but `main` away. Still one `get_json` per node.
+
+        Every port the node's manifest declares is seeded empty before the doc
+        fills it, and that seeding is the whole point. A node that routes items
+        drops its empty ports from the doc it writes, so from the doc alone a
+        branch that received nothing and a branch that does not exist look
+        identical — and they must not: the first resolves to `[]` and the second
+        is a typo worth an error (`NodeAccessor`).
+        """
+        node_items: dict[str, dict[str, list[Item]]] = {}
         for node in definition.nodes:
             if node.id == node_id:
                 continue
-            items = await self._load_output_items(run, node.id, "main")
-            if items is not None:
-                node_items[node.id] = items
+            doc = await self._store().get_json(self._output_key(run, node.id))
+            if doc is None:
+                continue  # skipped, pruned or not yet run: the node is not there
+            manifest = manifests.get(node.type)
+            ports: dict[str, list[Item]] = {
+                port.name: [] for port in (manifest.outputs if manifest else [])
+            }
+            for port_name, raw_items in doc.items():
+                if isinstance(raw_items, list):
+                    ports[port_name] = [Item.model_validate(raw) for raw in raw_items]
+            node_items[node.id] = ports
         return node_items
 
 
@@ -2771,7 +2795,7 @@ class _NodeExecutionContext:
         run: RunInput,
         node: NodeInstance,
         inputs: dict[str, list[Item]],
-        node_items: dict[str, list[Item]],
+        node_items: dict[str, dict[str, list[Item]]],
         store: ObjectStore,
         models: ModelResolver | None = None,
         agents: AgentSource | None = None,

@@ -135,7 +135,7 @@ def test_flow_one_expressions_resolve_against_representative_items() -> None:
         ExpressionScope(
             item=Item.model_validate({"json": VENDOR}),
             item_index=2,
-            node_items={"split_scenes": scenes},
+            node_items={"split_scenes": {"main": scenes}},
         ),
     )
     assert name == "Scene 3"
@@ -166,7 +166,7 @@ def test_flow_two_expressions_resolve_and_need_no_index_recipe() -> None:
         ExpressionScope(
             item=Item.model_validate({"json": VENDOR}),
             item_index=0,
-            node_items={"start": [scene_item]},
+            node_items={"start": {"main": [scene_item]}},
         ),
     )
     assert fields == {"title": "Rain returns to the sea"}

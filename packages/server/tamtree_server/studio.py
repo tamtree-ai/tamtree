@@ -1813,15 +1813,15 @@ async def _code_run_scope(
     flow_id: str,
     node_id: str,
     override: list[dict[str, Any]] | None,
-) -> tuple[dict[str, list[Item]], list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[dict[str, dict[str, list[Item]]], list[dict[str, Any]], dict[str, Any]]:
     """Assemble the editor's sample scope from the draft's pinned data (P3.4):
-    `node_items` (id → items, for `{{ }}` upstream refs), the sample fed to
+    `node_items` (id → port → items, for `{{ }}` upstream refs), the sample fed to
     the code — the caller's `sample_items`, else the node's pinned upstream
     output, else a single empty item — and §6.7's `$vars` as the flow declares
     them (P1), which is what the first step of a real run would see."""
     async with _tx(deps, workspace_id) as conn:
         flow = await _fetch_flow(conn, workspace_id, flow_id)
-    node_items: dict[str, list[Item]] = {}
+    node_items: dict[str, dict[str, list[Item]]] = {}
     upstream_sample: list[dict[str, Any]] = []
     definition: FlowDefinition | None = None
     if flow.draft_definition:
@@ -1829,7 +1829,11 @@ async def _code_run_scope(
             definition = FlowDefinition.model_validate(flow.draft_definition)
     pinned = (definition.pinned_data if definition else None) or {}
     for nid, items in pinned.items():
-        node_items[nid] = list(items)
+        # Under `main`, because that is all a pin knows: `pinned_data` is stored
+        # per node, not per port. A real run seeds every port the manifest
+        # declares (`_load_node_items`); see `build_editor_scope` for what that
+        # difference costs and where it is fixed.
+        node_items[nid] = {"main": list(items)}
     if definition is not None:
         upstream = [c.from_node for c in definition.connections if c.to_node == node_id]
         for up in upstream:

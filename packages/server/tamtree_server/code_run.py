@@ -123,7 +123,7 @@ def variable_defaults(definition: FlowDefinition | None) -> dict[str, Any]:
 def build_editor_scope(
     *,
     sample_items: list[dict[str, Any]],
-    node_items: dict[str, list[Item]],
+    node_items: dict[str, dict[str, list[Item]]],
     variables: dict[str, Any] | None = None,
 ) -> ExpressionScope:
     """**The editor's one approximation of a real run's scope.**
@@ -145,6 +145,15 @@ def build_editor_scope(
     doing exactly that. Every editor-side resolution builds its scope here, so
     the next field added to `ExpressionScope` is forgotten in one place instead
     of once per endpoint (architect analysis §5.3).
+
+    **Where the approximation is now visibly thinner: ports.** `node_items` is
+    keyed node → port → items, and a real run seeds every port a node's manifest
+    declares. The editor builds it from pinned data, which is stored per node
+    and not per port, so a pinned step offers `main` and nothing else — an
+    author testing a Code step against `$node("if_1", "true")` gets "no 'true'
+    output" here and the right items in a run. Stated rather than hidden; the
+    fix is for the caller to seed the declared ports from the manifests, at the
+    point the picker learns to offer them.
 
     What is deliberately still absent, because the editor cannot know it:
     `workflow_id` / `execution_id` (no run) and `params` (the node's own params
@@ -170,7 +179,7 @@ def resolve_inputs(
     input_data: list[dict[str, Any]],
     *,
     sample_items: list[dict[str, Any]],
-    node_items: dict[str, list[Item]],
+    node_items: dict[str, dict[str, list[Item]]],
     variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve Inputs `{{ }}` values against the editor's sample scope and

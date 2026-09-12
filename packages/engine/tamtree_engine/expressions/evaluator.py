@@ -167,7 +167,11 @@ class ExpressionScope:
 
     item: Item = field(default_factory=Item)
     item_index: int = 0
-    node_items: Mapping[str, Sequence[Item]] = field(default_factory=dict)
+    # §6.7 `$node`: node id → port name → that port's items. Keyed by port all
+    # the way down rather than carrying a second `node_port_items` map beside a
+    # main-only one: two maps that have to agree is exactly how the two
+    # implementations of one fact drift apart.
+    node_items: Mapping[str, Mapping[str, Sequence[Item]]] = field(default_factory=dict)
     workflow_id: str = ""
     workflow_name: str = ""
     execution_id: str = ""

@@ -49,7 +49,8 @@ import { ExpressionModeField } from './ExpressionModeField';
 import { shortFieldHint, partitionSettingsFields } from './field-hints';
 import { ModelPickerControl } from './ModelPickerControl';
 import { PanelField } from './PanelField';
-import type { UpstreamRef } from './upstream-ref';
+import { refKey } from './pill-types';
+import { upstreamPorts, type UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
@@ -1404,10 +1405,18 @@ export function ParamPanel({
      than fetched separately so it shares the one `useStepContracts` call and
      the same laziness: nothing is requested until the author reaches for data. */
   const wantsPayload = manifest?.kind === 'trigger';
+  /* Multi-output step references: the ancestry walk answers "which steps",
+     and this answers "which of each step's outputs" — an If contributes its
+     `true` and its `false`, a Switch one row per case, everything else the
+     single `main` it always did. Both the contract fetch below and the
+     picker's groups are per *port*, because `$node("if_1", "true")` and
+     `$node("if_1", "false")` are two reads with two contracts. */
+  const upstreamReads = useMemo(() => upstreamPorts(upstreamSteps), [upstreamSteps]);
   const contractQueries = useStepContracts([
-    ...upstreamSteps.map((step) => ({
+    ...upstreamReads.map((step) => ({
       flowId,
       nodeId: step.id,
+      port: step.port,
       runId,
       enabled: wantsContracts || needsValidation,
     })),
@@ -1418,19 +1427,22 @@ export function ParamPanel({
       enabled: wantsPayload && (wantsContracts || needsValidation),
     },
   ]);
+  /* Keyed by `refKey` (`pill-types.ts`), which is the bare node id for a
+     `main` read — so every consumer that has always looked a contract up by
+     node id, `code-adapter.ts` included, finds exactly what it used to. */
   const contracts = useMemo(() => {
-    const byNode: Record<string, StepContract | undefined> = {};
-    upstreamSteps.forEach((step, index) => {
-      byNode[step.id] = contractQueries[index]?.data;
+    const byRead: Record<string, StepContract | undefined> = {};
+    upstreamReads.forEach((step, index) => {
+      byRead[refKey(step.id, step.port)] = contractQueries[index]?.data;
     });
-    return byNode;
-  }, [upstreamSteps, contractQueries]);
+    return byRead;
+  }, [upstreamReads, contractQueries]);
   /** The trigger's payload contract — the last query, and only when this step
    *  is one. Not "the first step": a non-trigger with nothing upstream is still
    *  not what starts the flow, and reads its input through `$node("upstream")`
    *  like any other step, which the step groups already offer. */
   const payloadContract = wantsPayload
-    ? contractQueries[upstreamSteps.length]?.data
+    ? contractQueries[upstreamReads.length]?.data
     : undefined;
   /* `isFetching && !isError`: a query that has already failed keeps *fetching*
      while it retries, so `some(isFetching)` alone reports "still loading"
@@ -1499,7 +1511,11 @@ export function ParamPanel({
     // The nearest ancestor's contract — the same step `useStepInput` reads
     // items from, so the declared shape and the observed one describe the one
     // thing that actually arrives. Lazy: `undefined` until the picker asks.
-    contract: contracts[upstreamSteps[0]?.id ?? ''],
+    // Its *first* declared port, which matters only when the nearest ancestor
+    // is a routing step: it has no `main` to ask for, and a branch's contract
+    // is the right answer because an If routes items rather than reshaping
+    // them — every branch of one carries the same fields.
+    contract: contracts[refKey(upstreamReads[0]?.id ?? '', upstreamReads[0]?.port)],
     inputData: instance?.params?.input_data,
     variables,
   });
@@ -1850,7 +1866,7 @@ export function ParamPanel({
                     isCodeNode && field.name === 'input_data' ? directRead : undefined
                   }
                   nodeNames={nodeNames}
-                  upstreamSteps={upstreamSteps}
+                  upstreamSteps={upstreamReads}
                   upstreamNames={upstreamNames}
                   contracts={contracts}
                   contractsLoading={contractsLoading}
@@ -1871,7 +1887,7 @@ export function ParamPanel({
                 value={values[field.name] ?? field.default ?? null}
                 upstreamNames={upstreamNames}
                 nodeNames={nodeNames}
-                upstreamSteps={upstreamSteps}
+                upstreamSteps={upstreamReads}
                 runId={runId}
                 flowId={flowId}
                 pinnedData={pinnedData}
@@ -1912,7 +1928,7 @@ export function ParamPanel({
       value={values[field.name] ?? field.default ?? null}
       upstreamNames={upstreamNames}
       nodeNames={nodeNames}
-      upstreamSteps={upstreamSteps}
+      upstreamSteps={upstreamReads}
       onChange={(value) =>
         (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(field.name, value)
       }

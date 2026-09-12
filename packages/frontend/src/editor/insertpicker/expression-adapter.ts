@@ -29,7 +29,7 @@
  */
 
 import type { ContractField, StepContract } from '../../lib/flows';
-import { stepSource } from '../pill-types';
+import { refKey, stepSource } from '../pill-types';
 import type { NodeManifest, VariableSpec } from '../types';
 import type { UpstreamRef } from '../upstream-ref';
 import type { Catalog, CatalogField, CatalogStep } from './catalog';
@@ -93,15 +93,27 @@ function flattenContract(fields: readonly ContractField[]): CatalogField[] {
 }
 
 /** A step group. Every one is `direct` — see `expressionInsertStrategy`'s note
- *  on why D-CN1's split does not apply to expressions. */
+ *  on why D-CN1's split does not apply to expressions.
+ *
+ *  **One group per (step, port).** A step that declares several outputs
+ *  arrives here once per port (`upstreamPorts`, `upstream-ref.ts`), and each
+ *  of those is a group of its own: its own contract, its own rows, its own
+ *  `$node("if_1", "true")`. `id` is therefore `refKey`, not the node id —
+ *  favourites, the drag payload and keyboard focus are all keyed on it, and
+ *  two groups sharing one id would mean a drag from `false` inserting the
+ *  `true` reference. For a single-`main` step the key *is* the node id, so
+ *  nothing an ordinary step has stored moves.
+ *
+ *  The branch is named the way `BranchesCard` names it — the port's own word,
+ *  after the step's — so `true` means one thing across both surfaces. */
 function toStepGroup(
   ref: UpstreamRef,
   contract: StepContract | undefined,
   manifest: Pick<NodeManifest, 'category' | 'kind' | 'display_name'> | undefined,
 ): CatalogStep {
   return {
-    id: ref.id,
-    name: ref.name,
+    id: refKey(ref.id, ref.port),
+    name: ref.port ? `${ref.name} · ${ref.port}` : ref.name,
     kindLabel: manifest?.display_name ?? (ref.isTrigger ? 'Trigger' : 'Step'),
     // A step this session never fetched a manifest for — a dead reference, a
     // plugin uninstalled since — still renders, falling back to `tileFor`'s own
@@ -110,7 +122,7 @@ function toStepGroup(
     direct: true,
     live: contract?.sample_source != null,
     fields: flattenContract(contract?.fields ?? []),
-    source: stepSource(ref.id),
+    source: stepSource(ref.id, ref.port),
   };
 }
 
@@ -169,9 +181,12 @@ export const PAYLOAD_GROUP_ID = '$json';
 
 export interface ExpressionCatalogInput {
   /** The steps feeding this one, nearest first — `FlowCanvas`'s own
-   *  `upstreamSteps`, unchanged. */
+   *  `upstreamSteps`, put through `upstreamPorts` so a step with several
+   *  outputs appears once per output. A single-`main` step is one entry with
+   *  no `port`, exactly as before. */
   upstreamSteps: readonly UpstreamRef[];
-  /** Resolved contracts by node id. A step still loading is simply a group
+  /** Resolved contracts by `refKey` — the node id for a `main` read, and
+   *  node-plus-port for a branch. A step still loading is simply a group
    *  with no rows yet, which the picker already renders as "nothing here yet"
    *  rather than hiding — warn, don't hide. */
   contracts: Record<string, StepContract | undefined>;
@@ -207,7 +222,9 @@ export function buildExpressionCatalog({
   payload,
 }: ExpressionCatalogInput): Catalog {
   const steps: CatalogStep[] = upstreamSteps.map((ref) =>
-    toStepGroup(ref, contracts[ref.id], manifests[ref.id] ?? ref.manifest),
+    // `manifests` stays keyed by node id: the colour and the kind pill are
+    // facts about the *step*, and every branch of one If is the same step.
+    toStepGroup(ref, contracts[refKey(ref.id, ref.port)], manifests[ref.id] ?? ref.manifest),
   );
   if (payload) steps.push(toPayloadGroup(payload));
   if (variables !== undefined) steps.push(toVariablesGroup(variables));

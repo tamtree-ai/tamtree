@@ -5068,7 +5068,9 @@ function FlowCanvasInner({
   // display_name to the signature alongside id/kind when `upstreamSteps`
   // grew a `manifest` field (below) for the insert picker's step tiles —
   // still one string, still stable across a keystroke that touches none of
-  // them.
+  // them. The `outputs` that field also carries now need no entry of their
+  // own: a manifest arrives whole, so a step whose ports could have changed
+  // is a step whose kind/category/display_name changed with them.
   const upstreamNodeSignature = useMemo(
     () =>
       nodes
@@ -5110,6 +5112,9 @@ function FlowCanvasInner({
                   category: manifest.category,
                   kind: manifest.kind,
                   display_name: manifest.display_name,
+                  // The declared ports, so the picker can offer a branch of an
+                  // upstream If rather than only its (nonexistent) `main`.
+                  outputs: manifest.outputs,
                 }
               : undefined,
           },
@@ -5142,6 +5147,9 @@ function FlowCanvasInner({
                 category: node.data.manifest.category,
                 kind: node.data.manifest.kind,
                 display_name: node.data.manifest.display_name,
+                // As in the child branch above: which outputs this step
+                // declares is what lets the picker offer one of them.
+                outputs: node.data.manifest.outputs,
               }
             : undefined,
         },

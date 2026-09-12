@@ -587,12 +587,44 @@ export function crewLintDefinition(
  *  `DEFAULT_VARIABLE_WRITER_TYPES`. */
 export const VARIABLE_WRITER_TYPES: ReadonlySet<string> = new Set(['tamtree.set_variable']);
 
+/** The param a writer stores its name→value map in — graph.py's
+ *  `_VARIABLE_ASSIGNMENTS_PARAM`. */
+export const VARIABLE_ASSIGNMENTS_PARAM = 'assignments';
+
+/** §6.7: a variable name is identifier-shaped, because the expression language
+ *  addresses it by that name. `VariableSpec`'s own pattern, server-side; the
+ *  settings dialog and the step panel's declare action both check it here so
+ *  there is one copy of the rule in the editor rather than three. */
+export const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** The four types a `VariableSpec` may declare, in the order they are offered.
+ *  Here rather than in the settings dialog because the dialog is no longer the
+ *  only surface that asks the question. */
+export const VARIABLE_TYPES: readonly VariableSpec['type'][] = [
+  'string',
+  'number',
+  'boolean',
+  'json',
+];
+
 /** Plain-language copy for the §6.7 workflow-variable rules. */
 export const VARIABLE_LINT_COPY = {
   unknownRead: (name: string) =>
     `this reads $vars['${name}'], which this flow does not declare — it will be empty at run time`,
   neverWritten: (name: string) =>
     `nothing sets '${name}' and it has no starting value — it will be empty for the whole run`,
+  /** The one entry in this table held byte-for-byte to `graph.py`, the way
+   *  `CREW_LINT_COPY` is: unlike its two neighbours this rule *has* a server
+   *  counterpart (`_check_variables`, D-V7), and the author will meet the
+   *  server's wording the moment they save anyway. `{name!r}` on the Python
+   *  side is normally a parity hazard — a repr picks its own quotes and
+   *  escapes — but it cannot diverge here: `VariableSpec` constrains a name to
+   *  `^[A-Za-z_][A-Za-z0-9_]*$`, so the repr is only ever `'name'`. The sort
+   *  and the `none yet` fallback are part of the sentence, not decoration. */
+  undeclaredWrite: (name: string, declared: readonly string[]) =>
+    `variable '${name}' is not declared on this flow ` +
+    `(declared: ${[...declared].sort().join(', ') || 'none yet'}) ` +
+    `— add it in the flow's variables`,
 } as const;
 
 /** Every `$vars['name']` / `$vars["name"]` a value mentions, at any depth.
@@ -610,14 +642,21 @@ export function variableReads(value: unknown): string[] {
 }
 
 /**
- * §6.7 variables, both directions — and both are **warnings**, deliberately.
+ * §6.7 variables — three rules, and the read/write asymmetry is the whole of
+ * why two of them warn and one does not.
  *
- * The engine already refuses an undeclared *write* at save (D-V7), because a
- * write that lands nowhere is unambiguously a mistake. A *read* has a defined
- * runtime meaning (missing resolves to nothing, §6.7) and blocking on it would
- * make a flow unsaveable mid-edit — halfway through renaming a variable, every
- * step that mentions it would be an error. So the read side warns and the run
- * still works, which is the CP-CC1 repair-path principle again.
+ * A *read* has a defined runtime meaning (missing resolves to nothing, §6.7)
+ * and blocking on it would make a flow unsaveable mid-edit — halfway through
+ * renaming a variable, every step that mentions it would be an error. So the
+ * read side warns and the run still works, which is the CP-CC1 repair-path
+ * principle again; a declared variable nothing ever sets warns for the same
+ * reason.
+ *
+ * An undeclared *write* is the case that does not bend: it has no runtime
+ * meaning at all, and the engine already refuses the save over it (D-V7). That
+ * makes error severity cost the author nothing — the draft was being refused
+ * either way — while moving the sentence off a save-time toast and onto the
+ * node that owns it, before the 422. Which is this file's whole job.
  */
 export function variableLint(
   declared: readonly VariableSpec[] | undefined,
@@ -629,10 +668,28 @@ export function variableLint(
     return []; // a flow that never asked for variables hears nothing about them
   }
   const names = new Set(specs.map((spec) => spec.name));
+  const declaredNames = [...names];
   const issues: FlowLintIssue[] = [];
 
   const written = new Set<string>();
   for (const node of nodes) {
+    /* Writes before reads, and deliberately: `lintByNode` keeps the first
+       issue per node, so a Set Variable step that both writes an undeclared
+       name and reads one chips the error rather than the warning. */
+    if (writerTypes.has(node.type)) {
+      const assignments = node.params?.[VARIABLE_ASSIGNMENTS_PARAM];
+      if (assignments && typeof assignments === 'object' && !Array.isArray(assignments)) {
+        for (const name of Object.keys(assignments)) {
+          written.add(name);
+          if (!names.has(name)) {
+            issues.push({
+              nodeId: node.id,
+              message: VARIABLE_LINT_COPY.undeclaredWrite(name, declaredNames),
+            });
+          }
+        }
+      }
+    }
     for (const name of new Set(variableReads(node.params))) {
       if (!names.has(name)) {
         issues.push({
@@ -641,11 +698,6 @@ export function variableLint(
           severity: 'warning',
         });
       }
-    }
-    if (!writerTypes.has(node.type)) continue;
-    const assignments = node.params?.assignments;
-    if (assignments && typeof assignments === 'object' && !Array.isArray(assignments)) {
-      for (const name of Object.keys(assignments)) written.add(name);
     }
   }
 

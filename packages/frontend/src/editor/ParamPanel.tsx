@@ -53,7 +53,9 @@ import type { UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
+import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES } from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
+import { UndeclaredVariablesNotice } from './steppanel/UndeclaredVariablesNotice';
 import { planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane, CodeRunButton } from './steppanel/CodePane';
 import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
@@ -1221,6 +1223,11 @@ export interface ParamPanelProps {
   variables?: readonly VariableSpec[];
   /** P2c: open Flow settings, from the variables group's empty state. */
   onEditVariables?: () => void;
+  /** Declare a variable from the step that writes it, without the round trip
+   *  through Flow settings — a plain draft edit, the same one the settings
+   *  dialog makes (`UndeclaredVariablesNotice`). Absent for a caller with no
+   *  draft to edit, and then the notice offers settings as before. */
+  onDeclareVariable?: (spec: VariableSpec) => void;
   /** Last test run id, if any — the fallback data source for pills. */
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
@@ -1347,6 +1354,7 @@ export function ParamPanel({
   runFinished,
   variables,
   onEditVariables,
+  onDeclareVariable,
   onDuplicate,
   onDelete,
   onRename,
@@ -1863,6 +1871,22 @@ export function ParamPanel({
                   onDockOpenChange={onInsertDockOpenChange}
                 />
                 </CodeInputsFrame>
+                {/* The undeclared-write lint, on the rows that caused it. It
+                    sits under the editor rather than beside a row because the
+                    sentence names the flow's whole declared set, which is a
+                    fact about the flow and not about one row. */}
+                {VARIABLE_WRITER_TYPES.has(manifest.name) &&
+                  field.name === VARIABLE_ASSIGNMENTS_PARAM && (
+                    <div className="mt-2">
+                      <UndeclaredVariablesNotice
+                        params={values}
+                        declared={variables}
+                        onDeclare={onDeclareVariable}
+                        onRename={(next) => onChange(VARIABLE_ASSIGNMENTS_PARAM, next)}
+                        onEditVariables={onEditVariables}
+                      />
+                    </div>
+                  )}
               </div>
             ) : (
               <FieldRow

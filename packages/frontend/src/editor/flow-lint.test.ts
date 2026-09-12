@@ -703,6 +703,67 @@ describe('variableLint (§6.7)', () => {
       ),
     ).toEqual([]);
   });
+
+  it('errors on a write to something undeclared, chipping the writer', () => {
+    const issues = variableLint([], [setVar('w', { test_var: 'YES' })]);
+    expect(issues).toEqual([
+      { nodeId: 'w', message: VARIABLE_LINT_COPY.undeclaredWrite('test_var', []) },
+    ]);
+    // No `severity` means error (the field's own doc), and an error blocks.
+    expect(issues[0].severity).toBeUndefined();
+    expect(blockingLint(issues)).toEqual(issues);
+  });
+
+  it('reaches a flow that declares nothing at all — the reported case', () => {
+    // The early return asks whether the flow ever *asked* for variables, and a
+    // writer counts even with an empty declared list. Without that, the flow
+    // this rule exists for (no variables, one Set Variable step) would be the
+    // one flow it never looked at.
+    expect(variableLint(undefined, [setVar('w', { test_var: 'YES' })])).toHaveLength(1);
+  });
+
+  it('names the declared set in the sentence, sorted, and says so when empty', () => {
+    expect(VARIABLE_LINT_COPY.undeclaredWrite('x', [])).toContain('(declared: none yet)');
+    expect(VARIABLE_LINT_COPY.undeclaredWrite('x', ['beta', 'alpha'])).toContain(
+      '(declared: alpha, beta)',
+    );
+  });
+
+  it('says exactly what graph.py says — parity is by convention, so pin it', () => {
+    /* `_check_variables` (graph.py), with `{name!r}` rendered: `VariableSpec`
+       constrains a name to an identifier, so the Python repr is only ever
+       single-quoted and there is no input on which the two can diverge. */
+    expect(VARIABLE_LINT_COPY.undeclaredWrite('test_var', [])).toBe(
+      "variable 'test_var' is not declared on this flow (declared: none yet)" +
+        " — add it in the flow's variables",
+    );
+    expect(VARIABLE_LINT_COPY.undeclaredWrite('b', ['a'])).toBe(
+      "variable 'b' is not declared on this flow (declared: a) — add it in the flow's variables",
+    );
+  });
+
+  it('chips the write, not the read, when one step does both', () => {
+    // `lintByNode` keeps the first issue per node, and the error is the one
+    // that blocks the save — so it has to come first.
+    const issues = variableLint(
+      [],
+      [
+        {
+          id: 'w',
+          type: 'tamtree.set_variable',
+          kind: 'action',
+          params: { assignments: { out: "{{ $vars['ghost'] }}" } },
+        },
+      ],
+    );
+    expect(issues.map((issue) => issue.severity)).toEqual([undefined, 'warning']);
+  });
+
+  it('says nothing about a declared write', () => {
+    expect(
+      variableLint([{ name: 'test_var', type: 'string', default: 'x' }], [setVar('w', { test_var: 'YES' })]),
+    ).toEqual([]);
+  });
 });
 
 describe('loopLint (§WS2 Loop)', () => {

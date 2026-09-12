@@ -603,6 +603,28 @@ export function FlowEditorPage() {
     [flowQuery.data, save],
   );
 
+  /* Declaring a variable from the step that writes it (§6.7). Deliberately
+     *the same edit* the settings dialog makes rather than a path of its own:
+     appending a `VariableSpec` to the draft and saving is all Flow settings
+     ever did, and a second route that wrote the draft differently is how the
+     two would come to disagree about what a declaration is. Settings keeps the
+     managing — retype, default, remove; it stops being the only door in.
+
+     Re-declaring an existing name is a no-op rather than a duplicate:
+     `validate_flow` refuses a flow that declares one twice, and the notice
+     that calls this only ever names something undeclared, so an arriving
+     duplicate is a double click. */
+  const onDeclareVariable = useCallback(
+    (spec: VariableSpec) => {
+      const base = draft.current ?? flowQuery.data?.definition;
+      if (!base) return;
+      const existing = base.variables ?? [];
+      if (existing.some((row) => row.name === spec.name)) return;
+      onSaveSettings(base.settings ?? {}, [...existing, spec]);
+    },
+    [flowQuery.data, onSaveSettings],
+  );
+
   const publish = useMutation({
     mutationFn: async () => {
       // Publish what's on the canvas: persist the draft first (§WS1). A deliberate
@@ -844,11 +866,16 @@ export function FlowEditorPage() {
      header; error-severity lint blocks Publish until it is fixed (DoD-1).
      Warnings (CW-MC 1.4: a member pointing at a deleted tool) still chip the
      canvas but never gate — the run skips the dead id, so blocking would strand
-     a draft on a change made elsewhere in the workspace. */
+     a draft on a change made elsewhere in the workspace.
+
+     The reason names no rule family. It used to say "crew issues", which was
+     honest only while every error-severity rule was a crew topology one; the
+     §6.7 undeclared-write error is the first that is not, and a pipeline with
+     no crew in it being told to fix its crew is worse than saying less. */
   const flowLevelLint = lintIssues.filter((issue) => issue.nodeId === null);
   const publishBlockedReason =
     blockingLint(lintIssues).length > 0
-      ? 'Fix the crew issues on the canvas before publishing'
+      ? 'Fix the problems on the canvas before publishing'
       : null;
   /* T4.3: what the server said when it refused the last save or publish. The
      issue list is the good case; the message is the floor, so a refusal that
@@ -1240,6 +1267,7 @@ export function FlowEditorPage() {
              which is what carries the new list down. */
           variables={(draft.current ?? editorDefinition)?.variables}
           onEditVariables={() => setSettingsOpen(true)}
+          onDeclareVariable={onDeclareVariable}
           manifests={manifests}
           chatFocusSignal={chatFocusSignal}
           /* CF3.2: the member panel's "Test this member" asks for the same

@@ -587,6 +587,9 @@ export interface EditorSidePanelProps {
    *  and the way to Flow settings from its empty state. */
   variables?: readonly VariableSpec[];
   onEditVariables?: () => void;
+  /** Declare a variable from the step that writes it — passed straight through
+   *  to the step panel's undeclared-write notice. */
+  onDeclareVariable?: (spec: VariableSpec) => void;
   /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
   stepOrderIds?: string[];
   /** C8: select another step from the inspector's nav. */
@@ -1124,6 +1127,7 @@ export function EditorSidePanel({
   runPending,
   variables,
   onEditVariables,
+  onDeclareVariable,
   stepOrderIds,
   onSelectStep,
   otherRunningStep,
@@ -1262,6 +1266,7 @@ export function EditorSidePanel({
       onNoteCommit={onNoteCommit}
       variables={variables}
       onEditVariables={onEditVariables}
+      onDeclareVariable={onDeclareVariable}
       runState={selectedRunState}
       runFinished={selectedRunFinished}
       onDuplicate={onDuplicateNode}
@@ -1484,6 +1489,9 @@ export interface FlowCanvasProps {
    *  and the way to Flow settings from its empty state. */
   variables?: readonly VariableSpec[];
   onEditVariables?: () => void;
+  /** Declare a variable from the step that writes it — passed straight through
+   *  to the step panel's undeclared-write notice. */
+  onDeclareVariable?: (spec: VariableSpec) => void;
   /** Partial execution (P3.4): start a test run from the given step. */
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
@@ -1540,6 +1548,7 @@ function FlowCanvasInner({
   run,
   variables,
   onEditVariables,
+  onDeclareVariable,
   onRunFrom,
   runPending,
   onStopAndRun,
@@ -2956,10 +2965,12 @@ function FlowCanvasInner({
     ];
   }, [definition.flow_type, lintNodes]);
 
-  /* §6.7 variables: a read of something undeclared, and a declared variable
-     nothing ever sets. Both warnings — the engine blocks the undeclared *write*
-     at save, but a read has a defined runtime meaning (nothing) and blocking on
-     it would make a flow unsaveable half way through renaming a variable. */
+  /* §6.7 variables, three rules on the read/write asymmetry: a read of
+     something undeclared and a declared variable nothing ever sets are
+     warnings (a read resolves to nothing, and blocking would make a flow
+     unsaveable half way through renaming a variable); an undeclared *write* is
+     an error, because `validate_flow` refuses that save outright (D-V7) and
+     the canvas is only saying so before the 422. */
   const variableIssues = useMemo(
     () => variableLint(definition.variables, lintNodes),
     [definition.variables, lintNodes],
@@ -6781,6 +6792,12 @@ function FlowCanvasInner({
            variable that does not exist where the step runs. */
         variables={selectedChild ? (selectedChild.definition.variables ?? []) : variables}
         onEditVariables={onEditVariables}
+        /* And withheld for a child's step, for the same reason the list above
+           is swapped: the callback edits *this* canvas's draft, so declaring
+           from inside a sub-workflow would add the variable to the wrong
+           document. The notice then offers Flow settings, which is where it
+           sent everyone before. */
+        onDeclareVariable={selectedChild ? undefined : onDeclareVariable}
         stepOrderIds={stepOrderIds}
         onSelectStep={selectNodeById}
         otherRunningStep={otherRunningStep}

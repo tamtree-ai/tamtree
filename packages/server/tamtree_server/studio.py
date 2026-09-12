@@ -1818,7 +1818,21 @@ async def _code_run_scope(
     `node_items` (id → port → items, for `{{ }}` upstream refs), the sample fed to
     the code — the caller's `sample_items`, else the node's pinned upstream
     output, else a single empty item — and §6.7's `$vars` as the flow declares
-    them (P1), which is what the first step of a real run would see."""
+    them (P1), which is what the first step of a real run would see.
+
+    **Every port a pinned step declares, not just `main`.** `pinned_data` is
+    stored per *node*, so a pin cannot say which branch its items came out of.
+    Offering them under `main` alone was fine while `main` was the only output
+    an expression could name; once the picker offers `$node("if_1", "true")`,
+    that same scope answers the reference the picker just wrote with "node
+    'if_1' has no 'true' output" — an editor refusing what a run resolves
+    fine. So a pinned step's items are seeded under each port its manifest
+    declares. That is an approximation, and an honest one: an If *routes*
+    items rather than reshaping them, so every branch carries the same fields;
+    only the split between them is missing, which is exactly what a pin does
+    not record. The alternative — a declared port seeded empty — would put
+    the editor back to resolving a live reference to nothing in silence, the
+    failure the whole feature exists to end."""
     async with _tx(deps, workspace_id) as conn:
         flow = await _fetch_flow(conn, workspace_id, flow_id)
     node_items: dict[str, dict[str, list[Item]]] = {}
@@ -1828,12 +1842,19 @@ async def _code_run_scope(
         with contextlib.suppress(Exception):
             definition = FlowDefinition.model_validate(flow.draft_definition)
     pinned = (definition.pinned_data if definition else None) or {}
+    from tamtree_server.declarative_extensions import resolve_node_manifests
+
+    manifests = await resolve_node_manifests(
+        deps.registry, workspace_id=workspace_id, engine=deps.db
+    )
+    node_types = {node.id: node.type for node in (definition.nodes if definition else [])}
     for nid, items in pinned.items():
-        # Under `main`, because that is all a pin knows: `pinned_data` is stored
-        # per node, not per port. A real run seeds every port the manifest
-        # declares (`_load_node_items`); see `build_editor_scope` for what that
-        # difference costs and where it is fixed.
-        node_items[nid] = {"main": list(items)}
+        manifest = manifests.get(node_types.get(nid, ""))
+        # A node whose manifest is not resolvable — an uninstalled plugin, a
+        # pin left behind by a deleted step — falls back to `main`, which is
+        # what `$node("x")` has always meant and what this built before.
+        ports = [port.name for port in manifest.outputs] if manifest else []
+        node_items[nid] = {port: list(items) for port in (ports or ["main"])}
     if definition is not None:
         upstream = [c.from_node for c in definition.connections if c.to_node == node_id]
         for up in upstream:

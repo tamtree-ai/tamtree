@@ -198,6 +198,88 @@ async def test_run_code_reports_the_inputs_it_resolved(api: httpx.AsyncClient) -
     assert resp.json()["inputs"] == {"attempts": 3, "who": "ada", "literal": "just text"}
 
 
+BRANCH_FLOW: dict[str, Any] = {
+    "flow_type": "pipeline",
+    "nodes": [
+        {"id": "start", "type": "tamtree.manual_trigger", "position": [0.0, 0.0]},
+        {
+            "id": "gate",
+            "type": "tamtree.if",
+            "position": [1.0, 0.0],
+            "params": {"condition": "true"},
+        },
+        {
+            "id": "run",
+            "type": "tamtree.code",
+            "position": [2.0, 0.0],
+            "params": {"language": "python", "code": "items = items"},
+        },
+    ],
+    "connections": [
+        {"from_node": "start", "to_node": "gate"},
+        {"from_node": "gate", "from_port": "true", "to_node": "run"},
+    ],
+    "nodes_in_order": ["start", "gate", "run"],
+    # A pin is stored per *node* — it cannot say which branch these came out of.
+    "pinned_data": {"gate": [{"json": {"email": "ada@acme.io"}}]},
+}
+
+
+async def test_run_code_resolves_a_reference_to_a_branch_of_a_pinned_step(
+    api: httpx.AsyncClient,
+) -> None:
+    """The editor must resolve what the picker writes. Offering
+    `$node("gate", "true")` in the step panel while the editor's own sample
+    scope knew only `main` would mean a row that runs fine and refuses to be
+    tested — so a pinned step's items are seeded under every port its manifest
+    declares."""
+    resp = await api.post(
+        "/api/flows", json={"name": "branch flow", "definition": BRANCH_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    flow_id = str(resp.json()["id"])
+    run = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = []",
+        input_data=[
+            {"key": "on_true", "value": "{{ $node('gate', 'true').json['email'] }}"},
+            {"key": "on_false", "value": "{{ $node('gate', 'false').json['email'] }}"},
+        ],
+        sample_items=[{"json": {}}],
+    )
+    assert run.status_code == 200, run.text
+    body = run.json()
+    # Both branches answer, because a pin records the items and not the split.
+    assert body["inputs"] == {"on_true": "ada@acme.io", "on_false": "ada@acme.io"}
+
+
+async def test_run_code_still_refuses_a_port_the_step_does_not_declare(
+    api: httpx.AsyncClient,
+) -> None:
+    """Seeding the declared ports is not the same as accepting any name: an
+    undeclared port is a typo, and the error naming the real ports is the whole
+    point of the engine change it comes from."""
+    resp = await api.post(
+        "/api/flows", json={"name": "branch flow", "definition": BRANCH_FLOW}, headers=CSRF
+    )
+    assert resp.status_code == 201, resp.text
+    flow_id = str(resp.json()["id"])
+    run = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="items = []",
+        input_data=[{"key": "x", "value": "{{ $node('gate', 'maybe').json['email'] }}"}],
+        sample_items=[{"json": {}}],
+    )
+    assert run.status_code == 200, run.text
+    body = run.json()
+    assert body["ok"] is False
+    assert "maybe" in body["error"]
+
+
 async def test_a_failed_run_still_reports_the_inputs(api: httpx.AsyncClient) -> None:
     # "What did `inputs['x']` actually hold" is the first question a KeyError or
     # a TypeError asks, so the answer must survive the failure that prompts it.

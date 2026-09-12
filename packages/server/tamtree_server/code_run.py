@@ -146,14 +146,18 @@ def build_editor_scope(
     the next field added to `ExpressionScope` is forgotten in one place instead
     of once per endpoint (architect analysis §5.3).
 
-    **Where the approximation is now visibly thinner: ports.** `node_items` is
-    keyed node → port → items, and a real run seeds every port a node's manifest
-    declares. The editor builds it from pinned data, which is stored per node
-    and not per port, so a pinned step offers `main` and nothing else — an
-    author testing a Code step against `$node("if_1", "true")` gets "no 'true'
-    output" here and the right items in a run. Stated rather than hidden; the
-    fix is for the caller to seed the declared ports from the manifests, at the
-    point the picker learns to offer them.
+    **Where the approximation is thinner: ports.** `node_items` is keyed node →
+    port → items, and a real run seeds every port a node's manifest declares
+    and fills each from what that step actually routed there. The editor builds
+    it from pinned data, which is stored per *node* and cannot say which branch
+    its items came out of, so the caller (`_code_run_scope`, `studio.py`) seeds
+    a pinned step's items under **every** port its manifest declares. A
+    reference to any branch therefore resolves here exactly as it does in a
+    run; what is missing is only the split between branches, which is the one
+    thing a pin does not record. Seeding the branches empty instead would be
+    worse, not more honest: it would resolve a live reference to nothing in
+    silence, which is the failure `VariableSpec`'s docstring and D-V7 both
+    exist to end.
 
     What is deliberately still absent, because the editor cannot know it:
     `workflow_id` / `execution_id` (no run) and `params` (the node's own params

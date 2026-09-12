@@ -2287,10 +2287,18 @@ async def test_code(
 
     if not result.ok:
         message = sanitize_error(result.error or "code failed")
+        failed_logs = (result.output or {}).get("logs", []) or []
         return CodeTestOut(
             ok=False,
             error=message,
             detail=message,
+            # Whatever the code printed before it failed. The runtime recovers
+            # these from the launcher's stderr; this branch used to send none at
+            # all, so the Logs pane offered "Nothing logged. Add print() to your
+            # code" to an author whose prints had run and been discarded — the
+            # one instruction guaranteed not to help. Same MC-8 treatment as the
+            # success path: control-stripped before it reaches the browser.
+            logs=[strip_control(str(line)) for line in failed_logs],
             duration_ms=result.duration_ms,
             variables=variables,
             # §G2: reported on a failure too. "What did `inputs['x']` actually

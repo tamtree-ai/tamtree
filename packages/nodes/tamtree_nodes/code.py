@@ -240,7 +240,15 @@ except BaseException:
     sys.stdout = result_channel
     # Keep any logs emitted before the failure, then the traceback, on the real
     # stderr so the runtime builds its error message from the last line.
+    #
+    # The marker between the two is what lets `_run` tell them apart: everything
+    # above it is the author's own print output and belongs in the Logs pane,
+    # everything below is ours. Without it the whole stream was indistinguishable
+    # from a traceback, so the runtime kept the last line and dropped the rest —
+    # every print written to explain the failure, discarded at the failure.
+    # Kept in step with `_TRACEBACK_MARK`, which is the literal spelled here.
     sys.__stderr__.write(captured.getvalue())
+    sys.__stderr__.write("\n__TAMTREE_TRACEBACK__\n")
     traceback.print_exc(file=sys.__stderr__)
     raise SystemExit(1)
 sys.stdout = result_channel
@@ -324,6 +332,10 @@ try {
   // runtime turns into the node error (I5) — not Deno's stack trace, which
   // names our launcher file and means nothing to the person who wrote the code.
   if (logs.length) await write(Deno.stderr, logs.join("\n") + "\n");
+  // See the Python launcher: above this line is the author's console output,
+  // below it the one line the runtime turns into the node error. Written even
+  // with nothing logged, so `_run` splits the same way every time.
+  await write(Deno.stderr, "__TAMTREE_TRACEBACK__\n");
   const name = error?.name ?? "Error";
   const raw = error?.message ?? String(error);
   let message = `${name}: ${raw}`;
@@ -346,6 +358,11 @@ try {
 
 _LOG_MAX_LINES = 200
 _LOG_MAX_BYTES = 64 * 1024
+
+#: Written to stderr by both launchers between the author's captured output and
+#: the traceback/error line that follows it. Spelled literally in each launcher
+#: (they are source strings, not f-strings) — change one, change all three.
+_TRACEBACK_MARK = "__TAMTREE_TRACEBACK__"
 
 #: I5, as signed off at CP-C1: *prefix* the exception, never replace it. A
 #: mapper that paraphrases an exception it doesn't recognise produces confident
@@ -696,10 +713,14 @@ class SubprocessToolRuntime:
     ) -> ToolResult:
         started = time.monotonic()
 
-        def fail(message: str) -> ToolResult:
+        def fail(message: str, logs: list[str] | None = None) -> ToolResult:
+            # A failure reports `output` only when it has logs to carry: every
+            # other refusal here happens before the sandbox exists, and an empty
+            # dict would tell the caller "ran, printed nothing" about code that
+            # never started.
             return ToolResult(
                 ok=False,
-                output=None,
+                output={"logs": logs} if logs else None,
                 error=message,
                 duration_ms=int((time.monotonic() - started) * 1000),
             )
@@ -796,11 +817,25 @@ class SubprocessToolRuntime:
             # I5: lead with what the code actually said (the traceback's last
             # line), not the exit status — "exited with status 1" is machine
             # noise in front of the only useful sentence.
-            detail = run.stderr.decode(errors="replace").strip().splitlines()
+            #
+            # And keep what the code printed on the way there. Both launchers
+            # flush the author's captured output ahead of `_TRACEBACK_MARK`
+            # precisely so this branch can report it, which it did not: a run
+            # that failed came back with no logs at all, so the Logs pane said
+            # "Nothing logged" under a traceback the print was written to
+            # explain. A failing run is when a print is worth most.
+            stderr_text = run.stderr.decode(errors="replace")
+            captured, marked, traced = stderr_text.partition(_TRACEBACK_MARK)
+            # No marker means the launcher never reached its own handler (a
+            # segfault, an OOM kill, the sandbox itself refusing): nothing on
+            # that stream is the author's, so it stays out of the Logs pane and
+            # the whole text is read for the error line, exactly as before.
+            logs = _cap_logs(captured.strip("\n")) if marked else []
+            detail = (traced if marked else stderr_text).strip().splitlines()
             last = detail[-1].strip() if detail else ""
             if not last:
-                return fail(f"code stopped with exit status {run.returncode}")
-            return fail(explain_error(last))
+                return fail(f"code stopped with exit status {run.returncode}", logs)
+            return fail(explain_error(last), logs)
         try:
             output = json.loads(run.stdout)
         except json.JSONDecodeError:
@@ -1039,14 +1074,18 @@ class CodeNode:
             limits=limits,
             binary_store=_CtxBinaryStore(ctx) if materialize else None,
         )
-        if not result.ok:
-            raise RuntimeError(f"Code node failed: {result.error}")
         # Captured print/console output rides the node's existing logger — the
         # same diagnostic path errors use, not a new SSE channel (T1.3). The
         # in-editor Run Code endpoint returns these logs directly (T1.5).
+        #
+        # Emitted before the failure check, not after it: a step that raised is
+        # the case where the print explaining it matters most, and the runtime
+        # now carries those logs on a failed result rather than dropping them.
         logs = (result.output or {}).get("logs", [])
         if logs:
             ctx.logger.info("Code node output:\n%s", "\n".join(logs))
+        if not result.ok:
+            raise RuntimeError(f"Code node failed: {result.error}")
         raw_items = (result.output or {}).get("items", [])
         if not isinstance(raw_items, list):
             raise RuntimeError("code must leave `items` as a list of objects")

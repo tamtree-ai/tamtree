@@ -110,6 +110,45 @@ async def test_run_code_returns_output_and_captured_logs(api: httpx.AsyncClient)
     assert body["logs"] == ["hi"]
 
 
+async def test_a_failed_run_returns_what_the_code_printed(api: httpx.AsyncClient) -> None:
+    """End to end: the launcher keeps the output, the runtime carries it on a
+    failed result, and this endpoint reports it. Missing any one link, the Logs
+    pane tells an author to add the print they are already looking at."""
+    flow_id = await _code_flow(api)
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="print('reached step 1')\nprint('reached step 2')\nraise ValueError('boom')",
+        sample_items=[{"json": {}}],
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert body["logs"] == ["reached step 1", "reached step 2"]
+    assert body["error"] == "ValueError: boom"
+
+
+async def test_a_failure_before_the_sandbox_reports_no_logs(api: httpx.AsyncClient) -> None:
+    # An unresolvable Inputs row fails ahead of execution: nothing ran, so
+    # "nothing printed" is the honest answer rather than an empty pane implying
+    # the code was silent.
+    flow_id = await _code_flow(api)
+    resp = await _run(
+        api,
+        flow_id,
+        language="python",
+        code="print('never reached')\nitems = []",
+        # A malformed expression: rejected by the resolver, before execution.
+        input_data=[{"key": "x", "value": "{{ $json[ }}"}],
+        sample_items=[{"json": {}}],
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is False
+    assert not body["logs"]
+
+
 # P1 — §6.7 `$vars` reaches the editor's scope, end to end over HTTP.
 #
 # The endpoint reads the *draft*, so this needs no run and no request field:

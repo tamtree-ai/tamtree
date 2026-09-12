@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { parseSegments } from './expression-pills';
-import { fieldLookup, mismatchHint, stepSource } from './pill-types';
+import { fieldLookup, mismatchHint, segmentFor, stepSource } from './pill-types';
 import type { ContractField, StepContract } from '../lib/flows';
 
 function field(
@@ -150,5 +150,23 @@ describe('mismatchHint', () => {
 
   it('says nothing when no contract has arrived', () => {
     expect(hint('{{ $node("n1").json["email"] }}', 'number', {})).toBeNull();
+  });
+});
+
+describe('stepSource — a port is a narrower address, not a new kind', () => {
+  it('carries the port when one is named', () => {
+    expect(stepSource('if_1', 'true')).toEqual({ kind: 'step', nodeId: 'if_1', port: 'true' });
+  });
+
+  it('normalizes main away, so one output never has two spellings', () => {
+    expect(stepSource('a', 'main').port).toBeUndefined();
+    expect(stepSource('a').port).toBeUndefined();
+  });
+
+  it('segmentFor writes the port through to the reference', () => {
+    expect(segmentFor(stepSource('if_1', 'false'), '["email"]').raw).toBe(
+      '{{ $node("if_1", "false").json["email"] }}',
+    );
+    expect(segmentFor(stepSource('a'), '["email"]').raw).toBe('{{ $node("a").json["email"] }}');
   });
 });

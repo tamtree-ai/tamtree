@@ -13,6 +13,12 @@ import type { NodeManifest } from './types';
 export interface UpstreamRef {
   id: string;
   name: string;
+  /** Which of the step's outputs this row offers — an If's `true`, a Switch's
+   *  `"0"`. Absent means `main`, so a step that declares only `main` (every
+   *  ordinary one) yields exactly the single row it always did. A step with
+   *  several outputs contributes one `UpstreamRef` per port, all sharing `id`
+   *  — the pair `(id, port)` is what identifies a row, never `id` alone. */
+  port?: string;
   /** True when this step is a trigger node — only used for the empty-state
    *  wording, which is the one place the difference is worth saying. */
   isTrigger?: boolean;

@@ -117,7 +117,7 @@ function paintRef(
 ): void {
   const name = nodeNames[seg.nodeId];
   const stepKnown = name !== undefined;
-  const info = lookup?.(stepSource(seg.nodeId), seg.expression);
+  const info = lookup?.(stepSource(seg.nodeId, seg.port), seg.expression);
   const fieldMissing = info?.known === false;
   const type = info?.known ? info.type : undefined;
   const title = !stepKnown

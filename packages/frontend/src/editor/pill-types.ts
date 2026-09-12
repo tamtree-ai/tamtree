@@ -19,6 +19,7 @@ import {
   makeJsonRef,
   makePathRef,
   makeVarsRef,
+  normalizePort,
   type Segment,
 } from './expression-pills';
 import type { VariableSpec } from './types';
@@ -46,13 +47,25 @@ import type { VariableSpec } from './types';
  * add it; a new member should be a new case, not a refactor.
  */
 export type RefSource =
-  | { kind: 'step'; nodeId: string }
+  | { kind: 'step'; nodeId: string; port?: string }
   | { kind: 'vars' }
   | { kind: 'trigger-payload' };
 
 /** The one source that carries an id, as a shorthand — this is most of them,
- *  and `{ kind: 'step', nodeId }` written out at forty call sites is noise. */
-export const stepSource = (nodeId: string): RefSource => ({ kind: 'step', nodeId });
+ *  and `{ kind: 'step', nodeId }` written out at forty call sites is noise.
+ *
+ *  **`port` is a narrower address of the same source, not a fourth member.**
+ *  The header above argues a new *kind* of source should arrive as a new case
+ *  rather than a refactor; a step's output port is not a new kind — it is
+ *  which of that step's outputs is being read (`$node("if_1", "true")`). So it
+ *  joins the member it belongs to, and every one of those forty call sites
+ *  keeps compiling unchanged. Absent means `main`, normalized by
+ *  `normalizePort` so one output never has two spellings. */
+export const stepSource = (nodeId: string, port?: string): RefSource => ({
+  kind: 'step',
+  nodeId,
+  port: normalizePort(port),
+});
 
 /** What one referenced path resolves to. `known: false` means the source has a
  *  contract that does not mention this path — a different thing from having no
@@ -162,7 +175,7 @@ export function mismatchHint(
 ): string | null {
   if (segments.length !== 1 || segments[0].kind !== 'ref') return null;
   const ref = segments[0];
-  const info = lookup(stepSource(ref.nodeId), ref.expression);
+  const info = lookup(stepSource(ref.nodeId, ref.port), ref.expression);
   if (!info) return null;
   const step = nodeNames[ref.nodeId] ?? ref.nodeId;
   if (!info.known) {
@@ -198,7 +211,7 @@ export function segmentFor(
 ): Exclude<Segment, { kind: 'text' }> {
   switch (source.kind) {
     case 'step':
-      return makePathRef(source.nodeId, expression);
+      return makePathRef(source.nodeId, expression, source.port);
     case 'vars':
       // A variable is named, not pathed — `expression` is its name.
       return makeVarsRef(expression);

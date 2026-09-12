@@ -61,6 +61,12 @@ class CodeTestIn(BaseModel):
     # When omitted the endpoint falls back to the node's pinned upstream output
     # (P3.4), else a single empty item.
     sample_items: list[dict[str, Any]] | None = None
+    # The run the editor has open, when it has one. Its stored step outputs
+    # become the `$node()` scope, so a test resolves against the run on screen
+    # rather than against pinned data the author may not have refreshed since.
+    # Optional and additive: omitted, the scope is built from pins exactly as
+    # before, which is what an editor tab left open across a deploy still sends.
+    run_id: str | None = None
     # D-CN8 egress. `allow_network` is the pre-T2.4 boolean, still accepted so an
     # editor tab left open across a deploy keeps working; `true` meant "reach
     # anything", which is `full`.

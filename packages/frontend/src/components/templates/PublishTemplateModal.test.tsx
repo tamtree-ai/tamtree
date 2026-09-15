@@ -176,10 +176,11 @@ describe('PublishTemplateModal', () => {
     stubApi();
     renderModal();
 
-    const option = await screen.findByText(/Publish to the public catalog/);
-    expect(option.textContent).toContain('Coming soon');
-    const checkbox = option.closest('label')?.querySelector('input');
-    expect(checkbox?.disabled).toBe(true);
+    const checkbox = (await screen.findByLabelText(
+      /Publish to the public catalog/,
+    )) as HTMLInputElement;
+    expect(checkbox.disabled).toBe(true);
+    expect(screen.getByText('Coming soon')).toBeTruthy();
   });
 
   it("surfaces a refusal in the server's own words", async () => {

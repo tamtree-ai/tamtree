@@ -591,8 +591,11 @@ function stubWorkspaceTier({
   return fetchMock;
 }
 
+/** Radix's `TabsTrigger` switches on `mousedown`, not on `click` — a plain
+ *  `fireEvent.click` leaves the Official tab selected and the assertions
+ *  looking at the wrong grid. */
 async function openWorkspaceTab() {
-  fireEvent.click(await screen.findByRole('tab', { name: /Workspace/ }));
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: /Workspace/ }));
 }
 
 describe('TemplatesPage workspace tier (B3)', () => {

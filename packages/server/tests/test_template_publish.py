@@ -511,12 +511,10 @@ async def test_preview_names_the_credential_slot_and_the_trigger_it_switches_off
     package the exporter built, so neither can claim a strip that did not
     happen: the slot exists in `requires` *because* a credential id was lifted
     out of the node."""
-    credential = await publisher.post(
-        "/api/credentials",
-        json={"name": "Feed key", "type": "api_key", "data": {"api_key": "sk-test-not-a-secret"}},
-        headers=CSRF,
-    )
-    assert credential.status_code == 201, credential.text
+    # Any id: the exporter replaces a node's credential id with a slot named
+    # after its *type* and never reads the row, which is exactly the property
+    # under test. (This app fixture has no envelope provider, so a real
+    # credential could not be created here anyway.)
     flow = await publisher.post(
         "/api/flows",
         json={
@@ -529,7 +527,7 @@ async def test_preview_names_the_credential_slot_and_the_trigger_it_switches_off
                         "type": "tamtree.poll_trigger",
                         "position": [0.0, 0.0],
                         "params": {},
-                        "credentials": {"api_key": credential.json()["id"]},
+                        "credentials": {"api_key": str(uuid.uuid4())},
                     }
                 ],
                 "connections": [],
@@ -631,7 +629,7 @@ async def test_preview_writes_no_audit_row(
     async with _scoped(app_engine, await _ws_id(publisher)) as conn:
         count = (
             await conn.execute(
-                text("SELECT count(*) FROM audit_events WHERE action LIKE 'template.%'")
+                text("SELECT count(*) FROM audit_log WHERE action LIKE 'template.%'")
             )
         ).scalar_one()
     assert count == 0
@@ -704,6 +702,26 @@ async def test_a_ninth_tag_is_refused(publisher: httpx.AsyncClient) -> None:
 # -- B3: the workspace tier is a place you can install from and unpublish ------
 
 
+async def _install_published(api: httpx.AsyncClient, slug: str, profile_id: str) -> httpx.Response:
+    """Install a workspace-tier entry, binding whatever model slots the package
+    turns out to declare. The seeded closure has a model profile, so it has a
+    slot; reading it off `inspect` keeps the test from re-deriving the name the
+    exporter slugified it into."""
+    inspected = await api.post("/api/templates/inspect", json={"workspace": slug}, headers=CSRF)
+    assert inspected.status_code == 200, inspected.text
+    models = {slot["slot"]: profile_id for slot in inspected.json()["models"]}
+    return await api.post(
+        "/api/templates/import",
+        json={
+            "workspace": slug,
+            "credentials": {},
+            "models": models,
+            "acknowledged_grants": True,
+        },
+        headers=CSRF,
+    )
+
+
 async def test_a_published_template_installs_from_the_workspace_tier(
     publisher: httpx.AsyncClient,
 ) -> None:
@@ -721,11 +739,7 @@ async def test_a_published_template_installs_from_the_workspace_tier(
     assert inspected.status_code == 200, inspected.text
     assert inspected.json()["name"] == published.json()["name"]
 
-    installed = await publisher.post(
-        "/api/templates/import",
-        json={"workspace": slug, "credentials": {}, "models": {}, "acknowledged_grants": True},
-        headers=CSRF,
-    )
+    installed = await _install_published(publisher, slug, seeded["profile"]["id"])
     assert installed.status_code == 201, installed.text
     assert installed.json()["flows"], "the install must have created the flow"
 
@@ -791,16 +805,7 @@ async def test_unpublishing_leaves_an_installed_copy_alone(
     copy that carries no link home."""
     seeded = await _seed_closure(publisher)
     published = (await _publish(publisher, seeded["flow_id"])).json()
-    installed = await publisher.post(
-        "/api/templates/import",
-        json={
-            "workspace": published["slug"],
-            "credentials": {},
-            "models": {},
-            "acknowledged_grants": True,
-        },
-        headers=CSRF,
-    )
+    installed = await _install_published(publisher, published["slug"], seeded["profile"]["id"])
     assert installed.status_code == 201, installed.text
     flow_id = next(iter(installed.json()["flows"].values()))
 

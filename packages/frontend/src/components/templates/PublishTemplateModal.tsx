@@ -29,6 +29,7 @@ import { useState } from 'react';
 import { TemplateCover } from '../TemplateCover';
 import {
   Button,
+  Checkbox,
   Field,
   Input,
   Modal,
@@ -273,12 +274,13 @@ function PublishForm({
               shown disabled so the path is legible. Deliberately unlike the
               version-bump control B3 does *not* render — that one is neither
               designed nor scheduled, and advertising it would be a promise. */}
-          <label className="flex cursor-not-allowed items-start gap-2 text-sm text-ink-3">
-            <input type="checkbox" disabled className="mt-0.5" />
-            <span>
-              Publish to the public catalog <span className="text-ink-3">· Coming soon</span>
-            </span>
-          </label>
+          <Checkbox
+            disabled
+            checked={false}
+            onChange={() => {}}
+            label="Publish to the public catalog"
+            description="Coming soon"
+          />
         </section>
 
         {publish.isError && (

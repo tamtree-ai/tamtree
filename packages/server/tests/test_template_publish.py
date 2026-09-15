@@ -699,3 +699,113 @@ async def test_a_ninth_tag_is_refused(publisher: httpx.AsyncClient) -> None:
     )
     assert resp.status_code == 422, resp.text
     assert "8" in resp.json()["error"]["message"]
+
+
+# -- B3: the workspace tier is a place you can install from and unpublish ------
+
+
+async def test_a_published_template_installs_from_the_workspace_tier(
+    publisher: httpx.AsyncClient,
+) -> None:
+    """What makes the tab more than a shelf. A workspace entry's package lives
+    in the object store, so `gallery:` cannot reach it — `workspace: <slug>`
+    resolves the row inside the caller's RLS scope and reads the key off it."""
+    seeded = await _seed_closure(publisher)
+    published = await _publish(publisher, seeded["flow_id"])
+    assert published.status_code == 201, published.text
+    slug = published.json()["slug"]
+
+    inspected = await publisher.post(
+        "/api/templates/inspect", json={"workspace": slug}, headers=CSRF
+    )
+    assert inspected.status_code == 200, inspected.text
+    assert inspected.json()["name"] == published.json()["name"]
+
+    installed = await publisher.post(
+        "/api/templates/import",
+        json={"workspace": slug, "credentials": {}, "models": {}, "acknowledged_grants": True},
+        headers=CSRF,
+    )
+    assert installed.status_code == 201, installed.text
+    assert installed.json()["flows"], "the install must have created the flow"
+
+
+async def test_installing_an_unpublished_slug_is_404(publisher: httpx.AsyncClient) -> None:
+    resp = await publisher.post(
+        "/api/templates/inspect", json={"workspace": "never-published"}, headers=CSRF
+    )
+    assert resp.status_code == 404, resp.text
+
+
+async def test_another_workspaces_slug_is_not_installable(
+    publisher: httpx.AsyncClient, other: httpx.AsyncClient
+) -> None:
+    """The slug is resolved inside the caller's own RLS scope, so knowing one
+    is not a way to reach the package behind it. Cross-workspace installation
+    is Wave C's question, not a query with a different workspace id."""
+    seeded = await _seed_closure(publisher)
+    slug = (await _publish(publisher, seeded["flow_id"])).json()["slug"]
+
+    resp = await other.post("/api/templates/inspect", json={"workspace": slug}, headers=CSRF)
+    assert resp.status_code == 404, resp.text
+
+
+async def test_two_sources_at_once_are_refused(publisher: httpx.AsyncClient) -> None:
+    """`workspace` joins the exactly-one rule rather than sitting beside it."""
+    resp = await publisher.post(
+        "/api/templates/inspect",
+        json={"workspace": "a-slug", "gallery": "support-crew"},
+        headers=CSRF,
+    )
+    assert resp.status_code == 422, resp.text
+    assert "exactly one" in resp.json()["error"]["message"]
+
+
+async def test_the_catalog_entry_carries_what_manage_needs(
+    publisher: httpx.AsyncClient,
+) -> None:
+    """`published_by` gates the card's `Manage`; `template_id` is the row the
+    unpublish route takes. The entry's own `id` is the display form the detail
+    route uses, and the two are not interchangeable."""
+    seeded = await _seed_closure(publisher)
+    published = (await _publish(publisher, seeded["flow_id"])).json()
+
+    items = (await publisher.get("/api/templates/catalog")).json()["items"]
+    workspace = next(item for item in items if item["trust"] == "workspace")
+    assert workspace["template_id"] == published["id"]
+    assert workspace["published_by"] == published["published_by"]
+    assert workspace["id"] == f"workspace/{published['slug']}"
+
+    # The bundled tier has neither: a bundled template has an author, not a
+    # publisher, and no row to unpublish.
+    official = next((item for item in items if item["trust"] == "official"), None)
+    if official is not None:
+        assert official["template_id"] is None
+        assert official["published_by"] is None
+
+
+async def test_unpublishing_leaves_an_installed_copy_alone(
+    publisher: httpx.AsyncClient,
+) -> None:
+    """The sentence the Manage dialog puts in bold, asserted. An install is a
+    copy that carries no link home."""
+    seeded = await _seed_closure(publisher)
+    published = (await _publish(publisher, seeded["flow_id"])).json()
+    installed = await publisher.post(
+        "/api/templates/import",
+        json={
+            "workspace": published["slug"],
+            "credentials": {},
+            "models": {},
+            "acknowledged_grants": True,
+        },
+        headers=CSRF,
+    )
+    assert installed.status_code == 201, installed.text
+    flow_id = next(iter(installed.json()["flows"].values()))
+
+    removed = await publisher.delete(f"/api/templates/workspace/{published['id']}", headers=CSRF)
+    assert removed.status_code == 200, removed.text
+
+    still_there = await publisher.get(f"/api/flows/{flow_id}")
+    assert still_there.status_code == 200, still_there.text

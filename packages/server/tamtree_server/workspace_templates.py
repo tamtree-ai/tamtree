@@ -49,6 +49,7 @@ __all__ = [
     "WorkspaceTemplateRow",
     "delete_workspace_template",
     "find_workspace_template_by_name",
+    "find_workspace_template_by_slug",
     "list_workspace_templates",
     "package_object_key",
     "publish_workspace_template",
@@ -171,6 +172,15 @@ async def _find_by_name(conn: AsyncConnection, name: str) -> WorkspaceTemplateRo
     )
     record = result.first()
     return _row(record) if record is not None else None
+
+
+async def find_workspace_template_by_slug(
+    conn: AsyncConnection, slug: str
+) -> WorkspaceTemplateRow | None:
+    """The row behind a published catalog entry, by the slug its `id` carries.
+    B3 installs through it: the object key comes off the row rather than being
+    rebuilt from the slug, so the lookup and the fetch cannot disagree."""
+    return await _find_by_slug(conn, slug)
 
 
 async def _find_by_slug(conn: AsyncConnection, slug: str) -> WorkspaceTemplateRow | None:

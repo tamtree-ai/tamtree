@@ -81,6 +81,7 @@ from tamtree_server.workspace_templates import (
     WorkspaceTemplateRow,
     delete_workspace_template,
     find_workspace_template_by_name,
+    find_workspace_template_by_slug,
     list_workspace_templates,
     merged_catalog,
     publish_workspace_template,
@@ -117,11 +118,13 @@ def _api_error(error: TemplateError) -> ApiError:
 
 
 class PackageSource(BaseModel):
-    """Exactly one of: inline package bytes, a URL, or a gallery entry."""
+    """Exactly one of: inline package bytes, a URL, a gallery entry, or a
+    template this workspace published (B3, by its catalog slug)."""
 
     data_base64: str | None = None
     url: str | None = None
     gallery: str | None = None
+    workspace: str | None = None
 
 
 class InspectRequest(PackageSource):
@@ -411,6 +414,16 @@ class CatalogEntry(BaseModel):
     setup_minutes: int
     package_url: str  # internal reference (gallery slug), never fetched by the client
     stats: None = None
+    # B3, workspace tier only. `None` on every other tier — a bundled template
+    # has an author rather than a publisher, and no row to unpublish.
+    #
+    # `published_by` is what gates the card's `Manage` action (`01` §5: its
+    # publisher and admins, nobody else). `template_id` is the `templates` row
+    # the unpublish route takes: this model's own `id` is the display form
+    # (`workspace/<slug>`) that the detail route uses, and the two are not
+    # interchangeable.
+    published_by: str | None = None
+    template_id: str | None = None
 
 
 class CatalogPage(BaseModel):
@@ -461,13 +474,39 @@ async def _fetch_url(url: str) -> bytes:
     return bytes(response.content)
 
 
-async def _acquire(source: PackageSource) -> TemplatePackage:
+async def _load_workspace_package(slug: str, ctx: WorkspaceContext, deps: V1Deps) -> bytes:
+    """B3: the stored zip behind a published catalog entry.
+
+    The slug is resolved inside the caller's RLS scope and the object key is
+    read off the row rather than rebuilt from the slug, so this can only ever
+    reach a package the caller's own workspace published. Cross-workspace
+    installation is a Wave C question (federation), not a query with a
+    different `workspace_id`.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        row = await find_workspace_template_by_slug(conn, slug)
+    if row is None:
+        raise ApiError(404, "not_found", f"published template {slug!r} not found")
+    store = _publish_store(deps, ctx.workspace_id)
+    data = await store.get_bytes(row.package_key)
+    if data is None:
+        # A row whose object is gone: possible only if the store lost it, and
+        # a 404 is the honest answer — there is nothing to install.
+        raise ApiError(404, "not_found", f"the package for {slug!r} is no longer stored")
+    return data
+
+
+async def _acquire(source: PackageSource, ctx: WorkspaceContext, deps: V1Deps) -> TemplatePackage:
     provided = [
-        value for value in (source.data_base64, source.url, source.gallery) if value is not None
+        value
+        for value in (source.data_base64, source.url, source.gallery, source.workspace)
+        if value is not None
     ]
     if len(provided) != 1:
         raise ApiError(
-            422, "validation_error", "provide exactly one of data_base64, url, or gallery"
+            422,
+            "validation_error",
+            "provide exactly one of data_base64, url, gallery, or workspace",
         )
     if source.data_base64 is not None:
         try:
@@ -476,8 +515,10 @@ async def _acquire(source: PackageSource) -> TemplatePackage:
             raise ApiError(422, "validation_error", "data_base64 is not valid base64") from error
     elif source.url is not None:
         data = await _fetch_url(source.url)
-    else:
+    elif source.gallery is not None:
         data = _load_gallery_package(str(source.gallery))
+    else:
+        data = await _load_workspace_package(str(source.workspace), ctx, deps)
     try:
         return parse_package_zip(data)
     except TemplateError as error:
@@ -646,6 +687,8 @@ def _workspace_catalog_entry(
         setup_minutes=catalog.get("setup_minutes") or 3,
         package_url=row.slug,
         stats=None,
+        published_by=row.published_by,
+        template_id=row.id,
     )
 
 
@@ -1025,7 +1068,7 @@ def _grants_out(grants: PackageGrants) -> GrantsOut:
 async def inspect_template(
     body: InspectRequest, ctx: WorkspaceDep, deps: DepsDep
 ) -> InspectResponse:
-    package = await _acquire(body)
+    package = await _acquire(body, ctx, deps)
     try:
         # Read-only, in the caller's workspace scope: what the wizard's Names
         # step (A13) is built from, and what it skips itself when empty.
@@ -1038,7 +1081,7 @@ async def inspect_template(
 
 @templates_router.post("/templates/import", status_code=201)
 async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep) -> ImportResponse:
-    package = await _acquire(body)
+    package = await _acquire(body, ctx, deps)
     grants = derive_package_grants(package)
     if not grants.is_empty() and not body.acknowledged_grants:
         # The consent gate (H9). A 422 rather than a silent install: the summary

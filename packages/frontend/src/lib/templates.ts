@@ -101,11 +101,13 @@ export interface TemplateInspection {
   collisions?: TemplateCollision[];
 }
 
-/** Exactly one of the three source fields identifies the package. */
+/** Exactly one of these source fields identifies the package. `workspace` is
+ *  B3's: a template this workspace published, by its catalog slug. */
 export interface TemplateSource {
   data_base64?: string;
   url?: string;
   gallery?: string;
+  workspace?: string;
 }
 
 export interface TemplateImportResult {
@@ -208,6 +210,12 @@ export interface CatalogEntry {
   package_url: string;
   /** Wave A: local tiers never carry stats (catalog spec §7). */
   stats: null;
+  /** B3, workspace tier only; `null` elsewhere. `published_by` gates the
+   *  card's `Manage` action, and `template_id` is the row the unpublish route
+   *  takes — `id` above is the display form (`workspace/<slug>`) the detail
+   *  route uses, and the two are not interchangeable. */
+  published_by?: string | null;
+  template_id?: string | null;
 }
 
 export interface TemplateDetail extends CatalogEntry {

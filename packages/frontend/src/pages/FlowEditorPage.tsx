@@ -22,6 +22,7 @@ import {
   Play,
   Save,
   Settings,
+  Share2,
   Sun,
   Zap,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
+import { PublishTemplateModal } from '../components/templates/PublishTemplateModal';
 import { StopRunDialog } from '../components/runs/StopRunDialog';
 import {
   Button,
@@ -451,6 +453,10 @@ export function FlowEditorPage() {
     () => new URLSearchParams(location.search).get('history') === '1',
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /* B2: publishing this flow as a workspace template. Its own state rather
+     than a route, because it is an action on the flow you are editing and
+     leaving the editor to take it would lose the draft. */
+  const [publishOpen, setPublishOpen] = useState(false);
   /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */
   const [chatFocusSignal, setChatFocusSignal] = useState(0);
@@ -1121,6 +1127,16 @@ export function FlowEditorPage() {
             >
               Workflow settings
             </MenuItem>
+            {/* B2 (`01` §5): the catalog's own entry point. In the overflow
+                rather than the bar for the same reason as the rest of it —
+                you publish a workflow as a template once, not once a
+                session. */}
+            <MenuItem
+              icon={<Share2 className="h-4 w-4" />}
+              onSelect={() => setPublishOpen(true)}
+            >
+              Publish as template
+            </MenuItem>
             <MenuSeparator />
             {/* Both were in the app-shell header T4.1 removed. They are global,
                 not editor actions, which is exactly why they belong in the
@@ -1324,6 +1340,9 @@ export function FlowEditorPage() {
           onClose={() => setHistoryOpen(false)}
           onRolledBack={onRolledBack}
         />
+      )}
+      {publishOpen && (
+        <PublishTemplateModal flowId={id} onClose={() => setPublishOpen(false)} />
       )}
       {settingsOpen && (
         <FlowSettingsDialog

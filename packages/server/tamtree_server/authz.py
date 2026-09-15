@@ -256,6 +256,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # export walks prompts/skills across the closure — an editor concern, not
     # read-only browsing (P9.4)
     ("GET", "/api/flows/{flow_id}/export"): _EDITOR,
+    # B2: read-only, but editor-gated like the export it previews — a viewer
+    # cannot publish, so previewing a publish tells them nothing they can act on.
+    ("GET", "/api/flows/{flow_id}/publish-preview"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
     ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,

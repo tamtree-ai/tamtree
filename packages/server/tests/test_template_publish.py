@@ -466,3 +466,236 @@ async def test_rls_is_enabled_and_forced(app_engine: AsyncEngine) -> None:
             )
         ).one()
     assert row[0] and row[1], "templates needs RLS enabled and forced"
+
+
+# -- B2: the publish preview, and the catalog block the modal sends back --------
+
+
+async def _preview(api: httpx.AsyncClient, flow_id: str) -> httpx.Response:
+    return await api.get(f"/api/flows/{flow_id}/publish-preview")
+
+
+async def test_preview_derives_the_catalog_and_names_what_is_stripped(
+    publisher: httpx.AsyncClient,
+) -> None:
+    """The modal's whole first screen in one call: what travels, what does
+    not, and the form values A2 derived."""
+    seeded = await _seed_closure(publisher)
+    resp = await _preview(publisher, seeded["flow_id"])
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    assert body["flow_id"] == seeded["flow_id"]
+    assert body["slug"] == "support-crew"
+    # What travels: the closure, not just the flow.
+    kinds = {resource["kind"] for resource in body["resources"]}
+    assert {"Flow", "Agent", "Persona", "Skill", "KnowledgeBase"} <= kinds
+
+    # The derived block is complete enough to render a card without an edit.
+    assert body["catalog"]["title"]
+    assert body["catalog"]["category"]
+    assert body["catalog"]["setup_minutes"] >= 1
+    assert body["shape"] is not None, "the live cover preview needs a shape"
+
+    # The seeded closure carries a knowledge base, so its documents are the
+    # one thing here that has to stay behind.
+    knowledge = [item for item in body["stripped"] if item["kind"] == "knowledge"]
+    assert len(knowledge) == 1
+    assert "Product docs" in knowledge[0]["detail"]
+
+
+async def test_preview_names_the_credential_slot_and_the_trigger_it_switches_off(
+    publisher: httpx.AsyncClient,
+) -> None:
+    """The other two strip rules `01` §5 promises. Both are read back off the
+    package the exporter built, so neither can claim a strip that did not
+    happen: the slot exists in `requires` *because* a credential id was lifted
+    out of the node."""
+    credential = await publisher.post(
+        "/api/credentials",
+        json={"name": "Feed key", "type": "api_key", "data": {"api_key": "sk-test-not-a-secret"}},
+        headers=CSRF,
+    )
+    assert credential.status_code == 201, credential.text
+    flow = await publisher.post(
+        "/api/flows",
+        json={
+            "name": "Polled feed",
+            "definition": {
+                "flow_type": "pipeline",
+                "nodes": [
+                    {
+                        "id": "poll",
+                        "type": "tamtree.poll_trigger",
+                        "position": [0.0, 0.0],
+                        "params": {},
+                        "credentials": {"api_key": credential.json()["id"]},
+                    }
+                ],
+                "connections": [],
+                "nodes_in_order": ["poll"],
+            },
+        },
+        headers=CSRF,
+    )
+    assert flow.status_code == 201, flow.text
+
+    body = (await _preview(publisher, flow.json()["id"])).json()
+    credentials = [item for item in body["stripped"] if item["kind"] == "credentials"]
+    triggers = [item for item in body["stripped"] if item["kind"] == "triggers"]
+    assert len(credentials) == 1 and "api_key" in credentials[0]["detail"]
+    assert len(triggers) == 1 and "Polled feed" in triggers[0]["detail"]
+
+
+async def test_preview_reports_the_entry_a_republish_would_replace(
+    publisher: httpx.AsyncClient,
+) -> None:
+    """So the modal can warn before the form is filled in, rather than letting
+    the contract refuse it after."""
+    seeded = await _seed_closure(publisher)
+    assert (await _preview(publisher, seeded["flow_id"])).json()["published"] is None
+
+    published = await _publish(publisher, seeded["flow_id"])
+    assert published.status_code == 201, published.text
+
+    again = (await _preview(publisher, seeded["flow_id"])).json()["published"]
+    assert again is not None
+    assert again["id"] == published.json()["id"]
+    assert again["version"] == published.json()["version"]
+
+
+async def test_preview_refuses_a_flow_carrying_a_credential_value(
+    publisher: httpx.AsyncClient, store: InMemoryObjectStore
+) -> None:
+    """The same refusal publishing gives, ten fields earlier. Read-only, so
+    nothing reaches the store either way."""
+    agent = await publisher.post(
+        "/api/agents",
+        json={"name": "Leaky agent", "instructions": "Use AKIAABCDEFGHIJKLMNOP to sign."},
+        headers=CSRF,
+    )
+    assert agent.status_code == 201, agent.text
+    flow = await publisher.post(
+        "/api/flows",
+        json={
+            "name": "Leaky crew",
+            "definition": {
+                "flow_type": "crew",
+                "nodes": [
+                    {
+                        "id": "lead",
+                        "type": "tamtree.agent",
+                        "position": [0.0, 0.0],
+                        "params": {"agent_id": agent.json()["id"]},
+                    }
+                ],
+                "connections": [],
+                "nodes_in_order": ["lead"],
+            },
+        },
+        headers=CSRF,
+    )
+    assert flow.status_code == 201, flow.text
+
+    resp = await _preview(publisher, flow.json()["id"])
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "secret_material_found"
+    assert store._bytes == {}
+
+
+async def test_preview_of_an_unknown_flow_is_404(publisher: httpx.AsyncClient) -> None:
+    resp = await _preview(publisher, str(uuid.uuid4()))
+    assert resp.status_code == 404, resp.text
+
+
+async def test_a_viewer_cannot_preview_a_publish(
+    publisher: httpx.AsyncClient, app_engine: AsyncEngine
+) -> None:
+    """Editor-gated like the export it previews: a viewer cannot publish, so
+    previewing a publish tells them nothing they could act on."""
+    seeded = await _seed_closure(publisher)
+    await _relogin_as(publisher, app_engine, "viewer")
+    resp = await _preview(publisher, seeded["flow_id"])
+    assert resp.status_code == 403, resp.text
+
+
+async def test_preview_writes_no_audit_row(
+    publisher: httpx.AsyncClient, app_engine: AsyncEngine
+) -> None:
+    """It writes nothing and hands back no package bytes, so it is a question
+    about a flow rather than an export of it — unlike `GET /flows/{id}/export`,
+    which keeps its `template.export` row."""
+    seeded = await _seed_closure(publisher)
+    assert (await _preview(publisher, seeded["flow_id"])).status_code == 200
+
+    async with _scoped(app_engine, await _ws_id(publisher)) as conn:
+        count = (
+            await conn.execute(
+                text("SELECT count(*) FROM audit_events WHERE action LIKE 'template.%'")
+            )
+        ).scalar_one()
+    assert count == 0
+
+
+async def test_the_modals_edits_win_over_the_derivation(publisher: httpx.AsyncClient) -> None:
+    """B2's whole point: the person in the modal is the last one in the loop.
+    Untouched fields are not sent, and must keep their derived values rather
+    than being blanked by the edit."""
+    seeded = await _seed_closure(publisher)
+    derived = (await _preview(publisher, seeded["flow_id"])).json()["catalog"]
+
+    resp = await _publish(
+        publisher,
+        seeded["flow_id"],
+        {"title": "Front-line support", "category": "customer-support", "tags": ["triage"]},
+    )
+    assert resp.status_code == 201, resp.text
+
+    catalog = (await publisher.get("/api/templates/catalog")).json()["items"]
+    entry = next(item for item in catalog if item["trust"] == "workspace")
+    assert entry["title"] == "Front-line support"
+    assert entry["category"] == "customer-support"
+    assert entry["tags"] == ["triage"]
+    # `summary` was never sent; the derivation still holds it.
+    assert entry["summary"] == derived["summary"]
+
+
+async def test_an_oversized_title_is_refused_in_the_validators_own_words(
+    publisher: httpx.AsyncClient, app_engine: AsyncEngine
+) -> None:
+    """B2 renders the server's sentence rather than re-deriving copy from an
+    error code, so the sentence has to be the readable one — not FastAPI's
+    flat "invalid request" plus a pydantic error array."""
+    seeded = await _seed_closure(publisher)
+    resp = await _publish(publisher, seeded["flow_id"], {"title": "x" * 61})
+    assert resp.status_code == 422, resp.text
+    error = resp.json()["error"]
+    assert error["code"] == "validation_error"
+    assert "61" in error["message"] and "60" in error["message"]
+    assert error["message"] != "invalid request"
+
+    # Refused before the transaction: no row, and no export ran.
+    async with _scoped(app_engine, await _ws_id(publisher)) as conn:
+        count = (await conn.execute(text("SELECT count(*) FROM templates"))).scalar_one()
+    assert count == 0
+
+
+async def test_a_catalog_field_the_block_does_not_define_is_refused(
+    publisher: httpx.AsyncClient,
+) -> None:
+    """`TemplateCatalog` forbids extras, and B1 took this block as an unchecked
+    dict — a key nobody defined would have been stored and then rendered by a
+    card built for neither."""
+    seeded = await _seed_closure(publisher)
+    resp = await _publish(publisher, seeded["flow_id"], {"headline": "not a field"})
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "validation_error"
+
+
+async def test_a_ninth_tag_is_refused(publisher: httpx.AsyncClient) -> None:
+    seeded = await _seed_closure(publisher)
+    resp = await _publish(
+        publisher, seeded["flow_id"], {"tags": [f"tag-{index}" for index in range(9)]}
+    )
+    assert resp.status_code == 422, resp.text
+    assert "8" in resp.json()["error"]["message"]

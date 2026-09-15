@@ -48,6 +48,7 @@ __all__ = [
     "PublishResult",
     "WorkspaceTemplateRow",
     "delete_workspace_template",
+    "find_workspace_template_by_name",
     "list_workspace_templates",
     "package_object_key",
     "publish_workspace_template",
@@ -152,6 +153,15 @@ async def list_workspace_templates(conn: AsyncConnection) -> list[WorkspaceTempl
         text(f"SELECT {_COLUMNS} FROM templates ORDER BY published_at DESC")
     )
     return [_row(record) for record in result]
+
+
+async def find_workspace_template_by_name(
+    conn: AsyncConnection, name: str
+) -> WorkspaceTemplateRow | None:
+    """Is this package name already published here? B2's preview asks before
+    the modal opens, so a republish can say what it is about to replace
+    instead of letting the contract refuse a filled-in form."""
+    return await _find_by_name(conn, name)
 
 
 async def _find_by_name(conn: AsyncConnection, name: str) -> WorkspaceTemplateRow | None:

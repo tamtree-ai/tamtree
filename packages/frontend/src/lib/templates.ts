@@ -266,6 +266,75 @@ export const importTemplate = (
     },
   });
 
+/* -- B2: publishing a flow into the workspace catalog ---------------------- */
+
+/** One line of the modal's "what will be stripped" list (`01` §5), grouped by
+ *  `kind`. The sentences are the server's — §17.9's export rules read back off
+ *  the package it just built, so the list cannot claim a strip the exporter
+ *  did not perform. */
+export interface PublishStripped {
+  kind: 'credentials' | 'knowledge' | 'triggers';
+  detail: string;
+}
+
+/** A2's derivation, as the modal's starting form values. */
+export interface PublishCatalogPrefill {
+  title: string;
+  category: string;
+  summary: string;
+  integrations: string[];
+  primitives: string[];
+  tags: string[];
+  setup_minutes: number;
+}
+
+export interface PublishedTemplate {
+  id: string;
+  name: string;
+  slug: string;
+  version: string;
+  published_by: string | null;
+  published_at: string;
+  updated_at: string;
+}
+
+export interface PublishPreview {
+  flow_id: string;
+  /** The package name and the catalog id it derives to — both fixed by the
+   *  flow's name, neither editable here, and both what a slug collision is
+   *  refused on. */
+  name: string;
+  slug: string;
+  version: string;
+  resources: TemplateResource[];
+  stripped: PublishStripped[];
+  catalog: PublishCatalogPrefill;
+  shape: CatalogShape | null;
+  /** The entry a republish would overwrite; `null` on a first publish. */
+  published: Pick<PublishedTemplate, 'id' | 'name' | 'version' | 'published_by'> & {
+    published_at: string;
+  } | null;
+}
+
+/** What publishing this flow would carry, strip and be filed under. Read-only
+ *  — it writes nothing and hands back no package bytes. */
+export const getPublishPreview = (flowId: string) =>
+  api<PublishPreview>(`/api/flows/${flowId}/publish-preview`);
+
+/** Publish into the workspace tier. `catalog` carries only the fields the
+ *  person actually edited: the server merges them over A2's derivation, so a
+ *  field sent as `undefined` keeps its derived value rather than blanking it. */
+export const publishTemplate = (flowId: string, catalog: Partial<PublishCatalogPrefill>) =>
+  api<PublishedTemplate>('/api/templates/publish', {
+    method: 'POST',
+    body: { flow_id: flowId, ...(Object.keys(catalog).length > 0 ? { catalog } : {}) },
+  });
+
+/** B3's `Manage` action. Installed copies are unaffected — an install is a
+ *  copy, not a link. */
+export const unpublishTemplate = (templateId: string) =>
+  api<PublishedTemplate>(`/api/templates/workspace/${templateId}`, { method: 'DELETE' });
+
 /** The export download URL for a flow (same-origin; cookies ride along). */
 export const flowExportUrl = (flowId: string) => `/api/flows/${flowId}/export`;
 

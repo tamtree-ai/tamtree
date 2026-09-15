@@ -33,12 +33,14 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_engine import WorkspaceObjectStore
 from tamtree_sdk import SafeHttpClient, TemplateManifest, WorkspaceContext
 from tamtree_sdk.flowdef import FlowDefinition
 from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 
 from tamtree_server.audit import _actor_user_id, record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.authz import role_at_least
 from tamtree_server.seed import default_examples_dir
 from tamtree_server.skills_api import _dispatch_skill_scan
 from tamtree_server.template_catalog import (
@@ -70,6 +72,13 @@ from tamtree_server.template_io import (
     unsatisfied_plugin_requirement,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.workspace_templates import (
+    WorkspaceTemplateRow,
+    delete_workspace_template,
+    list_workspace_templates,
+    merged_catalog,
+    publish_workspace_template,
+)
 
 __all__ = ["gallery_dir", "templates_router"]
 
@@ -90,7 +99,7 @@ async def _tx(deps: V1Deps, workspace_id: str) -> AsyncIterator[AsyncConnection]
 
 
 def _api_error(error: TemplateError) -> ApiError:
-    status = {"not_found": 404, "resource_exists": 409}.get(error.code, 422)
+    status = {"not_found": 404, "resource_exists": 409, "forbidden": 403}.get(error.code, 422)
     # `disposition_invalid` is a 422 by the fallback — the body is well-formed
     # but describes a workspace state that no longer holds, which is exactly
     # what "unprocessable" means and what tells the wizard to re-inspect.
@@ -592,6 +601,52 @@ def _shape_out(shape: Shape | None) -> ShapeOut | None:
         edges=list(shape.edges),
         truncated=shape.truncated,
     )
+
+
+def _workspace_catalog_entry(
+    row: WorkspaceTemplateRow, *, readiness: str, missing: list[MissingOut]
+) -> CatalogEntry:
+    """A published row, as a catalog entry.
+
+    Built from the stored `catalog`/`shape` columns rather than by re-deriving
+    from the package — that is what those columns are for, and it keeps the
+    catalog wall from fetching every published zip out of the object store to
+    render a card.
+    """
+    catalog = row.catalog or {}
+    manifest = TemplateManifest.model_validate(row.manifest)
+    meta = manifest.metadata
+    author = catalog.get("author") or {}
+    return CatalogEntry(
+        id=f"workspace/{row.slug}",
+        name=row.name,
+        version=row.version,
+        title=catalog.get("title") or meta.name,
+        description=meta.description,
+        summary=catalog.get("summary") or meta.description,
+        category=catalog.get("category") or "uncategorised",
+        integrations=list(catalog.get("integrations") or []),
+        primitives=list(catalog.get("primitives") or []),
+        tags=list(catalog.get("tags") or []),
+        author=CatalogAuthorOut(name=author.get("name") or "Unknown author", url=author.get("url")),
+        license=catalog.get("license") or meta.license,
+        homepage=catalog.get("homepage") or meta.homepage,
+        trust="workspace",
+        requires=_requires_out(manifest.spec.requires),
+        readiness=readiness,
+        missing=missing,
+        shape=ShapeOut.model_validate(row.shape) if row.shape else None,
+        setup_minutes=catalog.get("setup_minutes") or 3,
+        package_url=row.slug,
+        stats=None,
+    )
+
+
+def _shape_payload(shape: Shape | None) -> dict[str, Any] | None:
+    """The stored form of a shape: the same projection the catalog serves, so
+    a published row renders without re-deriving anything from the package."""
+    out = _shape_out(shape)
+    return out.model_dump() if out is not None else None
 
 
 def _primary_flow_shape(package: TemplatePackage, manifests: dict[str, Any]) -> Shape | None:
@@ -1129,6 +1184,7 @@ async def list_catalog(ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
     loaded_plugins = deps.registry.plugins()
     async with _tx(deps, ctx.workspace_id) as conn:
         inputs = await _readiness_inputs(conn, ctx.workspace_id)
+        rows = await list_workspace_templates(conn)
     items: list[CatalogEntry] = []
     for _slug, package in _gallery_packages():
         requires = package.manifest.spec.requires
@@ -1139,6 +1195,12 @@ async def list_catalog(ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
                 package, source="official", readiness=readiness, missing=missing, shape=shape
             )
         )
+    # B3's second tier. Readiness is computed the same way and against the same
+    # workspace — a published template can be as unready as a bundled one.
+    for row in rows:
+        manifest = TemplateManifest.model_validate(row.manifest)
+        readiness, missing = _compute_readiness(manifest.spec.requires, loaded_plugins, inputs)
+        items.append(_workspace_catalog_entry(row, readiness=readiness, missing=missing))
     return CatalogPage(items=items)
 
 
@@ -1308,3 +1370,131 @@ async def get_template_detail(
         ],
         readme=readme,
     )
+
+
+# -- B1: the workspace catalog tier ---------------------------------------------
+
+
+class PublishRequest(BaseModel):
+    """`03` §5: publish a flow and its dependency closure into this
+    workspace's catalog tier. `catalog` is the modal's edited metadata (B2);
+    omitted entirely, the server derives the whole block."""
+
+    flow_id: str
+    catalog: dict[str, Any] | None = None
+
+
+class WorkspaceTemplateOut(BaseModel):
+    id: str
+    name: str
+    slug: str
+    version: str
+    published_by: str | None
+    published_at: datetime
+    updated_at: datetime
+
+
+def _publish_store(deps: V1Deps, workspace_id: str) -> WorkspaceObjectStore:
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store unavailable")
+    return WorkspaceObjectStore(deps.object_store, workspace_id)
+
+
+def _out(row: WorkspaceTemplateRow) -> WorkspaceTemplateOut:
+    return WorkspaceTemplateOut(
+        id=row.id,
+        name=row.name,
+        slug=row.slug,
+        version=row.version,
+        published_by=row.published_by,
+        published_at=row.published_at,
+        updated_at=row.updated_at,
+    )
+
+
+@templates_router.post("/templates/publish")
+async def publish_template(
+    body: PublishRequest, ctx: WorkspaceDep, deps: DepsDep, response: Response
+) -> WorkspaceTemplateOut:
+    """B1: export → secret-scan → store → row. The five-case contract lives in
+    `workspace_templates.publish_workspace_template`; this handler is the
+    transaction, the scan and the audit around it."""
+    store = _publish_store(deps, ctx.workspace_id)
+    manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
+
+    async with _tx(deps, ctx.workspace_id) as conn:
+        try:
+            package = await export_flow_package(conn, deps.registry, body.flow_id)
+            # The gate that makes publishing safe: a package carrying a
+            # credential value never reaches the store, let alone another
+            # workspace. Same scanner the import path runs.
+            scan_package_for_secrets(package)
+
+            derived = derive_catalog(package.manifest, package.resources)
+            authored = package.manifest.metadata.catalog
+            catalog = merged_catalog(
+                authored.model_dump(exclude_none=True) if authored is not None else None, derived
+            )
+            # The modal's edits win over both — it is the last human in the loop.
+            for key, value in (body.catalog or {}).items():
+                if value is not None:
+                    catalog[key] = value
+
+            shape = _primary_flow_shape(package, manifests)
+            result = await publish_workspace_template(
+                conn,
+                store,
+                workspace_id=ctx.workspace_id,
+                name=package.manifest.metadata.name,
+                version=package.manifest.metadata.version,
+                manifest=package.manifest.model_dump(by_alias=True, exclude_none=True),
+                catalog=catalog,
+                shape=_shape_payload(shape),
+                package=package_to_zip(package),
+                actor_user_id=_actor_user_id(ctx.principal),
+                actor_is_admin=role_at_least(ctx.role, "admin"),
+            )
+        except TemplateError as error:
+            raise _api_error(error) from error
+
+        await record_audit(
+            conn,
+            ctx,
+            action="template.publish",
+            target_type="template",
+            target_id=result.row.id,
+            metadata={"name": result.row.name, "version": result.row.version},
+        )
+
+    response.status_code = 201 if result.created else 200
+    return _out(result.row)
+
+
+@templates_router.delete("/templates/workspace/{template_id}")
+async def unpublish_template(
+    template_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> WorkspaceTemplateOut:
+    """B1: unpublish. Removes the catalog row and the stored package; already
+    installed copies are untouched, because an install is a copy."""
+    store = _publish_store(deps, ctx.workspace_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        try:
+            row = await delete_workspace_template(
+                conn,
+                store,
+                template_id=template_id,
+                actor_user_id=_actor_user_id(ctx.principal),
+                actor_is_admin=role_at_least(ctx.role, "admin"),
+            )
+        except TemplateError as error:
+            raise _api_error(error) from error
+
+        await record_audit(
+            conn,
+            ctx,
+            action="template.unpublish",
+            target_type="template",
+            target_id=row.id,
+            metadata={"name": row.name, "version": row.version},
+        )
+    return _out(row)

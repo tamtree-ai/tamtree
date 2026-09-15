@@ -471,6 +471,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/templates/catalog"): _VIEWER,
     ("GET", "/api/templates/{source}/{name}"): _VIEWER,
     # -- template provenance (A1-A4) — read-only, so viewer like every other GET
+    # -- workspace catalog (templates-page B1) — publishing is an editor act,
+    #    and the row-level "publisher or admin" rule is enforced in-handler ---
+    ("POST", "/api/templates/publish"): _EDITOR,
+    ("DELETE", "/api/templates/workspace/{template_id}"): _EDITOR,
     ("GET", "/api/templates/installs"): _VIEWER,
     ("GET", "/api/templates/installs/{install_id}"): _VIEWER,
     ("GET", "/api/templates/origin/{kind}/{resource_id}"): _VIEWER,

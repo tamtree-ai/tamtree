@@ -23,6 +23,7 @@ import {
   LIST_PAGE_FRAME,
   ListToolbar,
   PageHeader,
+  Notice,
   Pagination,
   Skeleton,
   StatStrip,
@@ -40,12 +41,14 @@ import { UnpublishTemplateDialog } from '../components/templates/UnpublishTempla
 import { relativeTime } from '../lib/format';
 import { useSession } from '../lib/session';
 import { clampPage, pageCountOf, pageSlice } from '../lib/pagination';
-import { categoryLabel } from '../lib/template-card';
+import { categoryLabel, coarseAge, TIER_LABEL } from '../lib/template-card';
 import {
   getInstall,
+  installSourceFor,
   listCatalog,
   listInstalls,
   type CatalogEntry,
+  type CatalogFederation,
   type CatalogReadiness,
   type TemplateInstallResource,
   type TemplateInstallSummary,
@@ -54,20 +57,23 @@ import {
 
 /* ---------- module constants ------------------------------------------- */
 
-type Tier = 'official' | 'workspace' | 'community' | 'registry';
+/** §01 §2.2's fixed tab order. `all` is a view over the other four rather than
+ *  a fifth `trust` value — no entry is ever labelled "all".
+ *
+ *  C3 corrected the set: Wave A guessed at `community` + `registry`, and the
+ *  four tiers §02 §4 actually derives are official / workspace / vendor /
+ *  community. `vendor` and `community` are one federated fetch apart, not two
+ *  different registries. */
+const TIERS = ['all', 'official', 'workspace', 'vendor', 'community'] as const;
 
-/** Wave A only populates `official` (catalog spec §4) — the other three are
- *  real axes of the eventual four-tier model, not placeholders, so they stay
- *  in the tab row with an honest `0` rather than being hidden. */
-const TIERS: { key: Tier; label: string }[] = [
-  { key: 'official', label: 'Official' },
-  { key: 'workspace', label: 'Workspace' },
-  { key: 'community', label: 'Community' },
-  { key: 'registry', label: 'Registry' },
-];
+type Tier = (typeof TIERS)[number];
+
+/** The two federated tabs, which share every structural empty state. */
+const FEDERATED_TIERS: Tier[] = ['vendor', 'community'];
 
 const ANY_CATEGORY = '';
 const ANY_READINESS = '';
+const ANY_INTEGRATION = '';
 
 const READINESS_OPTIONS: { value: CatalogReadiness | ''; label: string }[] = [
   { value: ANY_READINESS, label: 'Any readiness' },
@@ -93,9 +99,101 @@ const nf = new Intl.NumberFormat('en-US');
 
 /* ---------- filter predicates: pure, so they stay testable -------------- */
 
+/** §2.6: `title`, `description`, `summary`, `tags`, `integrations` and the
+ *  publisher's name. The publisher matters most on the tiers C3 added — "acme"
+ *  should find everything Acme published, and before C3 it found nothing. */
 function matchesSearch(entry: CatalogEntry, needle: string): boolean {
   if (!needle) return true;
-  return `${entry.title} ${entry.description}`.toLowerCase().includes(needle);
+  const haystack = [
+    entry.title,
+    entry.description,
+    entry.summary,
+    entry.author.name,
+    ...entry.tags,
+    ...entry.integrations,
+  ]
+    .join(' ')
+    .toLowerCase();
+  return haystack.includes(needle);
+}
+
+/* ---------- C3: §01 §2.7's degraded states -------------------------------- */
+
+/**
+ * The one-line reason a structurally-empty tab carries (§01 §2.2).
+ *
+ * "Structurally" is the load-bearing word: a tab emptied by the *filters* is
+ * not this — it gets the "no templates match" state with a way back, because
+ * telling someone to publish a template when they have simply typed a word
+ * that matches nothing would be nonsense. Returns `null` when the tab has a
+ * real reason to be enabled.
+ */
+export function emptyTierReason(
+  tier: Tier,
+  federation: CatalogFederation,
+  isAdmin: boolean,
+): string | null {
+  if (tier === 'workspace') {
+    return 'Nobody here has published a template yet. Open any workflow and choose Publish as template to share it with your team.';
+  }
+  if (FEDERATED_TIERS.includes(tier) && !federation.enabled) {
+    return isAdmin
+      ? 'Turn on the community catalog in Settings to browse templates published by vendors and the community.'
+      : 'Ask an owner or admin to turn on the community catalog in Settings.';
+  }
+  return null;
+}
+
+/**
+ * §01 §2.7's three federated notices, as one component so the copy lives in a
+ * single place. Each is *inline* and scoped to the federated tabs — never a
+ * full-page error, because the official and workspace tiers are still working
+ * and a page-level failure would hide them.
+ */
+function FederationNotice({ federation }: { federation: CatalogFederation }) {
+  if (!federation.enabled) return null;
+  if (federation.state === 'unreachable') {
+    return (
+      <Notice
+        className="mt-4"
+        tone="warn"
+        title="Can’t reach the community catalog right now."
+      >
+        Showing the templates on this instance.
+      </Notice>
+    );
+  }
+  if (federation.state === 'unverified') {
+    /* §02 §4: a failed signature shows nothing from that index and says why.
+       The second sentence is the one that matters to a reader who has just
+       been told something failed a security check — it answers "did anything
+       reach my workspace?" before they have to ask. */
+    return (
+      <Notice
+        className="mt-4"
+        tone="error"
+        title="The community catalog didn’t pass its signature check, so we’re not showing it."
+      >
+        Nothing was installed.
+      </Notice>
+    );
+  }
+  return null;
+}
+
+/** §2.7's stale row: "Community catalog as of 2 days ago", in the tab strip.
+ *  Rendered beside the tabs rather than as a notice — stale content is still
+ *  content, and interrupting the page for it would overstate the problem. */
+function StaleStamp({ federation }: { federation: CatalogFederation }) {
+  if (!federation.enabled || federation.state !== 'stale' || federation.age_seconds === null) {
+    return null;
+  }
+  const asOf = coarseAge(new Date(Date.now() - federation.age_seconds * 1000).toISOString());
+  return (
+    <span className="ml-auto self-center whitespace-nowrap pr-1 text-xs text-ink-3">
+      Community catalog {asOf === 'just now' ? 'just refreshed' : `as of ${asOf}`}
+    </span>
+  );
 }
 
 /* ---------- zone 4: stat strip ------------------------------------------ */
@@ -314,23 +412,22 @@ export function TemplatesPage() {
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState(ANY_CATEGORY);
   const [readiness, setReadiness] = useState<CatalogReadiness | ''>(ANY_READINESS);
-  const [tier, setTier] = useState<Tier>('official');
+  const [integration, setIntegration] = useState(ANY_INTEGRATION);
+  /* §2.2 leads with All, and C3 gave the page four populated tiers to lead
+     over. Landing on `official` made the other three feel like somewhere else
+     to go rather than part of one catalog. */
+  const [tier, setTier] = useState<Tier>('all');
   const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
   const [page, setPage] = useState(1);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   const allEntries = useMemo(() => catalog.data?.items ?? [], [catalog.data]);
-
-  // At Wave A every catalog entry ships `trust: "official"` — every other
-  // tab's count is real and honestly `0` rather than hidden.
-  const tierCounts = useMemo(
-    () =>
-      Object.fromEntries(TIERS.map((t) => [t.key, allEntries.filter((e) => e.trust === t.key).length])) as Record<
-        Tier,
-        number
-      >,
-    [allEntries],
-  );
+  const federation: CatalogFederation = catalog.data?.federation ?? {
+    enabled: false,
+    state: 'disabled',
+    age_seconds: null,
+    generated_at: null,
+  };
 
   // Options come from the data, not a hardcoded list — a filter offering a
   // value no template has is a dead end you can select.
@@ -342,17 +439,67 @@ export function TemplatesPage() {
     [allEntries],
   );
 
-  const activeFilters = (category === ANY_CATEGORY ? 0 : 1) + (readiness === ANY_READINESS ? 0 : 1);
+  /* D-C2 (2026-09-16): the integration facet renders **only populated
+     values** — an integration appears when some entry carries it, and the 13
+     slugs §02 §2.2 lists but nothing declares simply do not appear. Same rule
+     on every tier, so there is one behaviour to explain. */
+  const integrationOptions = useMemo(
+    () =>
+      [...new Set(allEntries.flatMap((e) => e.integrations))]
+        .sort()
+        .map((value) => ({ value, label: value })),
+    [allEntries],
+  );
+
+  const activeFilters =
+    (category === ANY_CATEGORY ? 0 : 1) +
+    (readiness === ANY_READINESS ? 0 : 1) +
+    (integration === ANY_INTEGRATION ? 0 : 1);
   const needle = search.trim().toLowerCase();
 
+  /* Everything the current search and facets admit, *across* tiers. §2.2's
+     counts are live against this rather than against the raw catalog, so a
+     zero on a tab means "nothing here matches what you typed" — which is the
+     question the tab strip is being asked once a search is running. */
+  const matching = useMemo(
+    () =>
+      allEntries.filter(
+        (entry) =>
+          matchesSearch(entry, needle) &&
+          (category === ANY_CATEGORY || entry.category === category) &&
+          (readiness === ANY_READINESS || entry.readiness === readiness) &&
+          (integration === ANY_INTEGRATION || entry.integrations.includes(integration)),
+      ),
+    [allEntries, needle, category, readiness, integration],
+  );
+
+  const tierCounts = useMemo(
+    () =>
+      Object.fromEntries(
+        TIERS.map((key) => [
+          key,
+          key === 'all' ? matching.length : matching.filter((e) => e.trust === key).length,
+        ]),
+      ) as Record<Tier, number>,
+    [matching],
+  );
+
+  /** How many entries a tier holds ignoring the filters — what decides whether
+   *  a tab is structurally empty (disabled, with a reason) or merely filtered
+   *  to nothing (enabled, with a way back). */
+  const tierTotals = useMemo(
+    () =>
+      Object.fromEntries(
+        TIERS.map((key) => [
+          key,
+          key === 'all' ? allEntries.length : allEntries.filter((e) => e.trust === key).length,
+        ]),
+      ) as Record<Tier, number>,
+    [allEntries],
+  );
+
   const visible = useMemo(() => {
-    const filtered = allEntries.filter(
-      (entry) =>
-        entry.trust === tier &&
-        matchesSearch(entry, needle) &&
-        (category === ANY_CATEGORY || entry.category === category) &&
-        (readiness === ANY_READINESS || entry.readiness === readiness),
-    );
+    const filtered = tier === 'all' ? matching : matching.filter((entry) => entry.trust === tier);
     const compare = (a: CatalogEntry, b: CatalogEntry) => {
       switch (sort) {
         case 'name':
@@ -364,7 +511,7 @@ export function TemplatesPage() {
       }
     };
     return [...filtered].sort(compare);
-  }, [allEntries, tier, needle, category, readiness, sort]);
+  }, [matching, tier, sort]);
 
   const pageCount = pageCountOf(visible.length, PAGE_SIZE);
   const current = clampPage(page, pageCount);
@@ -376,6 +523,28 @@ export function TemplatesPage() {
     setSearch('');
     setCategory(ANY_CATEGORY);
     setReadiness(ANY_READINESS);
+    setIntegration(ANY_INTEGRATION);
+    setPage(1);
+  }
+
+  /* One entry per *distinct* reason, carrying every tab it explains. */
+  const tierReasons = useMemo(() => {
+    const groups: { keys: Tier[]; reason: string }[] = [];
+    for (const key of TIERS) {
+      if (tierTotals[key] !== 0) continue;
+      const reason = emptyTierReason(key, federation, isAdmin);
+      if (!reason) continue;
+      const existing = groups.find((group) => group.reason === reason);
+      if (existing) existing.keys.push(key);
+      else groups.push({ keys: [key], reason });
+    }
+    return groups;
+  }, [tierTotals, federation, isAdmin]);
+
+  /** §2.7's second escape hatch: switch to All and **keep the query**. The
+   *  point is to answer "is it anywhere?" without retyping. */
+  function searchAllTiers() {
+    setTier('all');
     setPage(1);
   }
 
@@ -490,6 +659,22 @@ export function TemplatesPage() {
                   setPage(1);
                 }}
               />
+              {/* D-C2: rendered only when some entry actually carries an
+                  integration, so the rail never offers a dead value. */}
+              {integrationOptions.length > 0 && (
+                <FilterChip
+                  label="Integration"
+                  options={[
+                    { value: ANY_INTEGRATION, label: 'Any integration' },
+                    ...integrationOptions,
+                  ]}
+                  selected={integration || undefined}
+                  onSelect={(value) => {
+                    setIntegration(value);
+                    setPage(1);
+                  }}
+                />
+              )}
               {activeFilters > 0 && (
                 <Button size="sm" variant="ghost" className="ml-auto" onClick={clearFilters}>
                   Clear filters
@@ -507,15 +692,68 @@ export function TemplatesPage() {
             }}
           >
             <TabsList aria-label="Template source" variant="underline">
-              {TIERS.map((t) => (
-                <TabsTrigger key={t.key} value={t.key}>
-                  {t.label} <TabCount count={tierCounts[t.key]} active={tier === t.key} />
-                </TabsTrigger>
-              ))}
+              {TIERS.map((key) => {
+                /* §2.2: a zero-count tab "stays visible and disabled with a
+                   one-line reason" — but only where the emptiness is
+                   structural. A tab the current search emptied stays live, or
+                   the filters would lock people out of the tier they are
+                   searching for. */
+                const reason =
+                  tierTotals[key] === 0 ? emptyTierReason(key, federation, isAdmin) : null;
+                const describedBy = tierReasons.find((group) => group.keys.includes(key));
+                return (
+                  <TabsTrigger
+                    key={key}
+                    value={key}
+                    disabled={reason !== null}
+                    aria-describedby={
+                      describedBy ? `tier-reason-${describedBy.keys[0]}` : undefined
+                    }
+                    className="disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    {TIER_LABEL[key]} <TabCount count={tierCounts[key]} active={tier === key} />
+                  </TabsTrigger>
+                );
+              })}
+              <StaleStamp federation={federation} />
             </TabsList>
           </Tabs>
 
-          {visible.length === 0 && tier === 'workspace' && tierCounts.workspace === 0 ? (
+          {/* The disabled tabs' reasons. They live under the strip rather than
+              in a tooltip because a disabled tab cannot be focused, and a
+              reason nobody using a keyboard can reach is not a reason.
+
+              The two federated tabs share one line when federation is off:
+              the reason is identical and printing it twice reads as a stutter
+              rather than as two facts. Each disabled tab still points at its
+              own copy through `aria-describedby`. */}
+          {tierReasons.map(({ keys, reason }) => (
+            <p
+              key={keys.join('-')}
+              id={`tier-reason-${keys[0]}`}
+              className="mt-2 text-xs text-ink-3"
+            >
+              <span className="font-medium text-ink-2">
+                {keys.map((key) => TIER_LABEL[key]).join(' and ')}
+              </span>{' '}
+              — {reason}
+              {keys.some((key) => FEDERATED_TIERS.includes(key)) && isAdmin && (
+                <>
+                  {' '}
+                  <Link
+                    to="/settings/catalog"
+                    className="text-brand-ink underline-offset-2 hover:underline"
+                  >
+                    Open Settings
+                  </Link>
+                </>
+              )}
+            </p>
+          ))}
+
+          <FederationNotice federation={federation} />
+
+          {visible.length === 0 && tier === 'workspace' && tierTotals.workspace === 0 ? (
             /* B3: an empty workspace tab is not a failed filter. Nothing has
                been published here yet, and the way to change that is in a
                workflow's own editor rather than on this page — so this state
@@ -527,15 +765,30 @@ export function TemplatesPage() {
               detail="Open a workflow, then ⋯ → Publish as template. It joins this tab, and anyone here can install a copy of it."
             />
           ) : visible.length === 0 ? (
+            /* §2.7: name the query and the tab it failed in, then offer the
+               two highest-value ways out. "Search all tiers" keeps the query
+               and switches the tab, which is the answer to the question the
+               person is actually asking — is it anywhere? */
             <EmptyState
               className="mt-6"
               variant="results"
-              title="No templates match these filters."
+              title={
+                needle
+                  ? `No templates match “${search.trim()}” in ${TIER_LABEL[tier]}.`
+                  : `No templates match these filters in ${TIER_LABEL[tier]}.`
+              }
               detail="Try a different search, tab, or filter."
               action={
-                <Button className="mt-4" variant="secondary" onClick={clearFilters}>
-                  Clear filters
-                </Button>
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                  {tier !== 'all' && (
+                    <Button variant="ghost" onClick={searchAllTiers}>
+                      Search all tiers
+                    </Button>
+                  )}
+                </div>
               }
             />
           ) : (
@@ -549,13 +802,7 @@ export function TemplatesPage() {
                        store, not in `examples/templates/` — `gallery:` would
                        404 on it. `package_url` is the catalog spec's internal
                        reference, which for this tier is the published slug. */
-                    onInstall={() =>
-                      setSource(
-                        entry.trust === 'workspace'
-                          ? { workspace: entry.package_url }
-                          : { gallery: entry.name },
-                      )
-                    }
+                    onInstall={() => setSource(installSourceFor(entry))}
                     onManage={canManage(entry) ? () => setManaging(entry) : undefined}
                   />
                 ))}

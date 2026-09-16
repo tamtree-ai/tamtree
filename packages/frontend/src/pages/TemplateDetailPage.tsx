@@ -38,9 +38,39 @@ import { ImportWizard } from '../components/templates/ImportWizard';
 import { ReadmeMarkdown } from '../components/templates/ReadmeMarkdown';
 import { TemplateCover } from '../components/TemplateCover';
 import { usePageHeader } from '../layouts/AppShell';
-import { categoryLabel, readinessLabel, readinessTone } from '../lib/template-card';
-import { getCatalogEntry, type TemplateSource } from '../lib/templates';
+import {
+  categoryLabel,
+  publisherLine,
+  readinessLabel,
+  readinessLine,
+  readinessTone,
+  tierBadgeLabel,
+} from '../lib/template-card';
+import { getCatalogEntry, installSourceFor, type TemplateSource } from '../lib/templates';
 import { TemplateRail } from './TemplateRail';
+
+/**
+ * §01 §3.1's community caution — **a single calm line**, directly under the
+ * publisher line.
+ *
+ * Deliberately not a red banner: §3.1 says so in as many words, and the reason
+ * is that a banner on every community entry teaches people to skip banners,
+ * including the ones that matter. The line's job is to be read once, so it
+ * states what is true (anyone can publish; we have not reviewed it), then what
+ * already protects the reader (drafts, triggers off, skills scanned), then the
+ * one thing only they can do (read *What you'll get*).
+ */
+function CommunityCaution({ trust }: { trust: string }) {
+  if (trust !== 'community') return null;
+  return (
+    <p className="mt-3 rounded border border-line bg-nested px-3.5 py-2.5 text-sm text-ink-2">
+      <span className="font-semibold text-ink">Community template.</span> Anyone can publish here.
+      Tamtree hasn’t reviewed it. It installs as drafts with its triggers off, and any skills
+      inside are scanned before they can be used — but read <em>What you’ll get</em> before you
+      publish anything.
+    </p>
+  );
+}
 
 export function TemplateDetailPage() {
   const { source = '', name = '' } = useParams();
@@ -91,9 +121,15 @@ export function TemplateDetailPage() {
                   tone={readinessTone(record.readiness)}
                   label={readinessLabel(record.readiness)}
                 />,
+                tierBadgeLabel(record),
                 categoryLabel(record.category),
                 `v${record.version}`,
-              ]}
+                /* §3's hero line: publisher, then the stat with its age. Both
+                   come out of `lib/template-card`, where §02 §7's label and
+                   suppression rules are enforced once. `MetaBar` drops the
+                   falsy entries, so a bundled template's line simply ends. */
+                publisherLine(record),
+              ].filter(Boolean)}
             />
           }
           title={
@@ -107,14 +143,26 @@ export function TemplateDetailPage() {
             record.description || <span className="text-ink-3 italic">No description yet</span>
           }
           actions={
+            /* §3: on a `blocked` readiness the CTA is disabled with the reason
+               directly beneath — never a dead button with no explanation. The
+               reason is already rendered by the rail's Readiness widget, which
+               sits beside this on every screen wide enough to have a rail. */
             <Button
               icon={<Download className="h-4 w-4" aria-hidden />}
-              onClick={() => setInstallSource({ gallery: record.name })}
+              disabled={record.readiness === 'blocked'}
+              title={record.readiness === 'blocked' ? readinessLine(record) : undefined}
+              /* C3: the source depends on the tier — the bundled gallery, this
+                 workspace's store, or the signed registry index. This page sent
+                 every tier through `gallery` until now, which 404s on anything
+                 the release image does not ship. */
+              onClick={() => setInstallSource(installSourceFor(record))}
             >
               Install
             </Button>
           }
         />
+
+        <CommunityCaution trust={record.trust} />
 
         <div className={DETAIL_GRID}>
           <div className={DETAIL_COLUMN}>

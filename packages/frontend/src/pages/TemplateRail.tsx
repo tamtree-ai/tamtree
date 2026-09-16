@@ -6,10 +6,18 @@
  * by construction — a catalog entry owns nothing here until it is installed.
  */
 
-import { Boxes, KeyRound, ShieldCheck, User } from 'lucide-react';
+import { BadgeCheck, Boxes, ExternalLink, KeyRound, ShieldCheck, ThumbsUp, User } from 'lucide-react';
 
 import { Identifier, RailEmpty, RailStat, RailWidget, StatusDot } from '../components/ui';
-import { readinessLabel, readinessLine, readinessTone, setupMinutesLabel } from '../lib/template-card';
+import {
+  coarseAge,
+  downloadsLabel,
+  readinessLabel,
+  readinessLine,
+  readinessTone,
+  setupMinutesLabel,
+  statsAgeLabel,
+} from '../lib/template-card';
 import type { CatalogRequires, TemplateDetail } from '../lib/templates';
 
 const REQUIRES_LABEL: Record<keyof CatalogRequires, string> = {
@@ -21,6 +29,8 @@ const REQUIRES_LABEL: Record<keyof CatalogRequires, string> = {
 };
 
 export function TemplateRail({ entry }: { entry: TemplateDetail }) {
+  const downloads = downloadsLabel(entry);
+  const statsAge = statsAgeLabel(entry);
   const requiresRows = (Object.keys(REQUIRES_LABEL) as (keyof CatalogRequires)[])
     .map((key) => ({ key, label: REQUIRES_LABEL[key], count: entry.requires[key].length }))
     .filter((row) => row.count > 0);
@@ -78,6 +88,37 @@ export function TemplateRail({ entry }: { entry: TemplateDetail }) {
             )
           }
         />
+        {/* §3's hero line, "with the verification state spelled out". The
+            domain is only ever set on a `vendor` entry whose signed index
+            attested it (§02 §4) — a community publisher can write any name it
+            likes, and this row is the one place that distinction is visible. */}
+        {entry.author.verified_domain && (
+          <RailStat
+            label="Verified"
+            value={
+              <span className="flex items-center gap-1 text-good-ink">
+                <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                {entry.author.verified_domain}
+              </span>
+            }
+          />
+        )}
+        {/* §02 §7: the label is "Downloads", never "installs" or "used by",
+            the number is suppressed under ~50, and every stat carries the age
+            of the data because the index is cached and staleness is honest.
+            All three rules live in `downloadsLabel`/`statsAgeLabel`. */}
+        {downloads && (
+          <RailStat
+            label="Downloads"
+            value={
+              <span className="flex flex-wrap items-baseline gap-1">
+                {downloads}
+                {statsAge && <span className="text-xs text-ink-3">({statsAge})</span>}
+              </span>
+            }
+          />
+        )}
+        {entry.updated_at && <RailStat label="Updated" value={coarseAge(entry.updated_at)} />}
         <RailStat label="License" value={entry.license ?? 'Unspecified'} />
         {entry.homepage && (
           <RailStat
@@ -90,6 +131,23 @@ export function TemplateRail({ entry }: { entry: TemplateDetail }) {
           />
         )}
         <RailStat label="Version" value={<Identifier>v{entry.version}</Identifier>} />
+        {/* Deep-link voting (§03 §6, C3). Rendered only where the signed index
+            published a URL — the registry service does not exist yet, and a
+            derived route would be a link we cannot promise resolves. Votes are
+            cast on the registry, never here: nothing about this workspace is
+            sent by the act of following a link the user chose to click. */}
+        {entry.vote_url && (
+          <a
+            href={entry.vote_url}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 flex items-center gap-1.5 text-sm text-brand hover:underline"
+          >
+            <ThumbsUp className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            Vote on tamtree.dev
+            <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
+          </a>
+        )}
       </RailWidget>
     </div>
   );

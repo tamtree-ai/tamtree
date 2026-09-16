@@ -20,6 +20,8 @@ The fetch, signature verification and cache are C2 and land beside this.
 
 import base64
 import binascii
+import hashlib
+import hmac
 import json
 import logging
 from dataclasses import dataclass
@@ -41,10 +43,13 @@ __all__ = [
     "URL_SETTING",
     "IndexResult",
     "IndexState",
+    "PackageVerificationError",
     "RegistryConfig",
     "RegistryEntry",
     "RegistryIndex",
     "clear_index_cache",
+    "fetch_package",
+    "find_entry",
     "load_index",
     "read_registry_config",
     "verify_detached",
@@ -251,6 +256,11 @@ class RegistryEntry(BaseModel):
     package_url: str = ""
     package_sha256: str = ""
     readme_url: str | None = None
+    #: C3: where "Vote on tamtree.dev" points. Carried by the index rather than
+    #: derived from the registry origin — the registry service does not exist
+    #: yet (DP-D/R10), and deriving a route we cannot verify would ship links
+    #: that 404. Absent means the affordance simply does not render.
+    vote_url: str | None = None
 
 
 class RegistryIndex(BaseModel):
@@ -428,3 +438,77 @@ def _stale_or_nothing(cached: _Cached | None, now: datetime) -> IndexResult:
         age_seconds=int((now - cached.fetched_at).total_seconds()),
         generated_at=cached.index.generated_at,
     )
+
+
+# -- §02 §4's third link: the package bytes ------------------------------------
+#
+# The chain the spec names is **index signature → entry digest → downloaded
+# bytes**. `load_index` above is the first link and it is the only one Wave C's
+# task list mentions; without this function the third link does not exist, and
+# installing a federated template would be a plain unchecked fetch — precisely
+# the fallback §02 §4 forbids. So the catalog can be browsed only as far as it
+# can be trusted.
+
+
+class PackageVerificationError(Exception):
+    """The package behind a signed entry could not be obtained *and* proven to
+    be the bytes that entry attests to. Carries a sentence fit to show a user,
+    because every one of these is something they need to be told rather than a
+    condition the app can retry its way out of."""
+
+
+def find_entry(result: IndexResult, entry_id: str) -> RegistryEntry | None:
+    """One entry out of a loaded index, by its immutable `id` (§02 §6)."""
+    for entry in result.entries:
+        if entry.id == entry_id:
+            return entry
+    return None
+
+
+async def fetch_package(*, entry: RegistryEntry, client: HttpClient) -> bytes:
+    """Download one entry's package and prove it is the one the signed index
+    attested to.
+
+    The digest is **required**, not best-effort: an entry that carries no
+    `package_sha256` is refused rather than fetched, because a missing digest
+    is indistinguishable from an unverifiable one and "we could not check" must
+    not read as "it was fine". Same reasoning as the empty pinned key above.
+    """
+    if not entry.package_url.startswith("https://"):
+        raise PackageVerificationError(
+            "this template's package address is not an https URL, so it was not downloaded"
+        )
+    if not entry.package_sha256:
+        raise PackageVerificationError(
+            "the catalog index does not publish a checksum for this template, "
+            "so its download cannot be verified"
+        )
+    try:
+        # A bare GET, exactly as D7 requires of the index fetch: the URL came
+        # off the signed index and nothing about this workspace is added to it.
+        response = await client.get(entry.package_url)
+    except Exception as exc:
+        raise PackageVerificationError(
+            f"could not download this template's package: {exc}"
+        ) from exc
+    if response.status_code != 200:
+        raise PackageVerificationError(
+            f"the registry answered {response.status_code} for this template's package"
+        )
+    data = bytes(response.content)
+    digest = hashlib.sha256(data).hexdigest()
+    if not hmac.compare_digest(digest.lower(), entry.package_sha256.strip().lower()):
+        # The index is signed, so a mismatch means the bytes are not what the
+        # signature covers. Nothing is parsed, nothing is cached, nothing is
+        # installed.
+        logger.warning(
+            "package digest mismatch for %s: index says %s, download is %s",
+            entry.id,
+            entry.package_sha256,
+            digest,
+        )
+        raise PackageVerificationError(
+            "this template's download did not match the checksum in the signed catalog, "
+            "so nothing was installed"
+        )
+    return data

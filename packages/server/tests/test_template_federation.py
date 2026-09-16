@@ -27,6 +27,7 @@ real against a locally-signed file rather than stubbed out.
 """
 
 import base64
+import hashlib
 import json
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -450,3 +451,225 @@ async def test_a_signed_but_unparseable_index_reads_as_unreachable(
     await _enable(api)
     body = (await api.get("/api/templates/catalog")).json()
     assert body["federation"]["state"] == "unreachable"
+
+
+# -- C3: the rest of §02 §4's chain, and what the page renders from ------------
+#
+# C2 verified the index. These cover the two links after it — the entry digest
+# and the downloaded bytes — plus the fields C3's UI reads. The install path is
+# a scope addition beyond `03` §6's C3 bullets, taken deliberately: without it
+# the vendor and community tiers offer an `Install` button whose only honest
+# implementation would be an unattested URL fetch, which §02 §4 forbids by
+# name. See the subproject handover for the record.
+
+
+def _package_zip() -> bytes:
+    """A minimal importable package — the bytes a registry would serve."""
+    from .test_templates import _flow_yaml, _manifest_yaml, _zip_files
+
+    return _zip_files(
+        {
+            "template.yaml": _manifest_yaml(["flows/tiny.yaml"], name="invoice-chaser"),
+            "flows/tiny.yaml": _flow_yaml(),
+        }
+    )
+
+
+PACKAGE_URL = "https://registry.tamtree.dev/p/acme/invoice-chaser/1.2.0.zip"
+
+
+def _installable_index(package: bytes, *, digest: str | None = None) -> bytes:
+    """One vendor entry whose digest matches the package bytes, so the whole
+    chain — index signature, entry digest, downloaded bytes — can run."""
+    return json.dumps(
+        {
+            "apiVersion": "tamtree.dev/catalog-index/v1",
+            "generated_at": "2026-09-16T09:00:00Z",
+            "entries": [
+                {
+                    "id": "acme/invoice-chaser",
+                    "name": "invoice-chaser",
+                    "version": "1.2.0",
+                    "title": "Invoice chaser",
+                    "publisher": {
+                        "id": "acme",
+                        "name": "Acme Automations",
+                        "verified_domain": "acme.com",
+                        "url": "https://acme.com",
+                    },
+                    "trust": "vendor",
+                    "requires": {},
+                    "package_url": PACKAGE_URL,
+                    "package_sha256": digest
+                    if digest is not None
+                    else hashlib.sha256(package).hexdigest(),
+                    "published_at": "2026-03-02T00:00:00Z",
+                    "updated_at": "2026-07-11T00:00:00Z",
+                    "vote_url": "https://tamtree.dev/t/acme/invoice-chaser",
+                    "stats": {"downloads": 4210, "measured_at": "2026-09-16T09:00:00Z"},
+                }
+            ],
+        }
+    ).encode()
+
+
+def _install_responses(
+    private_key: Ed25519PrivateKey, package: bytes, *, digest: str | None = None
+) -> dict[str, httpx.Response]:
+    index = _installable_index(package, digest=digest)
+    responses = _signed_responses(private_key, payload=index)
+    responses[PACKAGE_URL] = httpx.Response(200, content=package)
+    return responses
+
+
+async def test_a_federated_entry_installs_when_its_digest_matches(
+    ws_app: FastAPI, api: httpx.AsyncClient, private_key: Ed25519PrivateKey
+) -> None:
+    package = _package_zip()
+    client = RecordingClient(_install_responses(private_key, package))
+    _serve(ws_app, client)
+    await _enable(api)
+
+    resp = await api.post(
+        "/api/templates/inspect", json={"registry": "acme/invoice-chaser"}, headers=CSRF
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["name"] == "invoice-chaser"
+
+    # The package fetch is a bare GET too: the URL came off the signed index and
+    # nothing about this workspace was added to it.
+    package_calls = [call for call in client.calls if call[0] == PACKAGE_URL]
+    assert package_calls, client.calls
+    assert package_calls[0][1] == {}
+
+
+async def test_a_tampered_package_is_refused_even_under_a_good_signature(
+    ws_app: FastAPI, api: httpx.AsyncClient, private_key: Ed25519PrivateKey
+) -> None:
+    """The index is properly signed; the *bytes* are not what it attests to.
+
+    This is the case the digest exists for — a registry (or anything between it
+    and here) serving different content than the signed index describes. The
+    index signature alone cannot catch it, which is why §02 §4's chain has
+    three links rather than one.
+    """
+    package = _package_zip()
+    client = RecordingClient(
+        _install_responses(private_key, package, digest=hashlib.sha256(b"not this").hexdigest())
+    )
+    _serve(ws_app, client)
+    await _enable(api)
+
+    resp = await api.post(
+        "/api/templates/inspect", json={"registry": "acme/invoice-chaser"}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "package_unverified"
+    assert "checksum" in resp.json()["error"]["message"]
+
+
+async def test_an_entry_with_no_published_digest_is_refused_rather_than_trusted(
+    ws_app: FastAPI, api: httpx.AsyncClient, private_key: Ed25519PrivateKey
+) -> None:
+    """ "We could not check" must not read as "it was fine" — the same reasoning
+    that makes an empty pinned key a hard failure rather than a bypass."""
+    package = _package_zip()
+    client = RecordingClient(_install_responses(private_key, package, digest=""))
+    _serve(ws_app, client)
+    await _enable(api)
+
+    resp = await api.post(
+        "/api/templates/inspect", json={"registry": "acme/invoice-chaser"}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "package_unverified"
+    # Refused *before* the fetch: there is nothing a download could have proven.
+    assert not [call for call in client.calls if call[0] == PACKAGE_URL]
+
+
+async def test_installing_from_the_registry_is_refused_while_the_gate_is_off(
+    ws_app: FastAPI, api: httpx.AsyncClient, private_key: Ed25519PrivateKey
+) -> None:
+    """A workspace that turned the community catalog off must not be
+    installable from it by someone who kept a tab open."""
+    package = _package_zip()
+    client = RecordingClient(_install_responses(private_key, package))
+    _serve(ws_app, client)
+    # deliberately not enabled
+
+    resp = await api.post(
+        "/api/templates/inspect", json={"registry": "acme/invoice-chaser"}, headers=CSRF
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error"]["code"] == "federation_disabled"
+    assert client.calls == []
+
+
+async def test_an_unknown_entry_id_is_a_404_not_a_fetch(
+    ws_app: FastAPI, api: httpx.AsyncClient, private_key: Ed25519PrivateKey
+) -> None:
+    package = _package_zip()
+    client = RecordingClient(_install_responses(private_key, package))
+    _serve(ws_app, client)
+    await _enable(api)
+
+    resp = await api.post(
+        "/api/templates/inspect", json={"registry": "someone/not-in-the-index"}, headers=CSRF
+    )
+    assert resp.status_code == 404, resp.text
+    assert not [call for call in client.calls if call[0] == PACKAGE_URL]
+
+
+async def test_the_catalog_carries_what_c3_renders(
+    ws_app: FastAPI, api: httpx.AsyncClient, private_key: Ed25519PrivateKey
+) -> None:
+    """§02 §7's stats and §3's publisher line need fields Wave A never sent."""
+    package = _package_zip()
+    client = RecordingClient(_install_responses(private_key, package))
+    _serve(ws_app, client)
+    await _enable(api)
+
+    body = (await api.get("/api/templates/catalog")).json()
+    entry = next(item for item in body["items"] if item["id"] == "acme/invoice-chaser")
+
+    assert entry["stats"]["downloads"] == 4210
+    assert entry["stats"]["measured_at"] == "2026-09-16T09:00:00Z"
+    assert entry["published_at"] == "2026-03-02T00:00:00Z"
+    assert entry["updated_at"] == "2026-07-11T00:00:00Z"
+    assert entry["vote_url"] == "https://tamtree.dev/t/acme/invoice-chaser"
+    # The verified domain is a vendor claim attested by the signed index.
+    assert entry["author"]["verified_domain"] == "acme.com"
+
+
+async def test_a_community_publisher_cannot_wear_the_verified_badge(
+    ws_app: FastAPI, api: httpx.AsyncClient, private_key: Ed25519PrivateKey
+) -> None:
+    """Anyone may write a `publisher` block. Only the tier the *index* attests
+    decides whether its domain is rendered as verified — otherwise the weakest
+    tier gets the strongest sentence on the page."""
+    index = json.loads(_installable_index(_package_zip()))
+    index["entries"][0]["trust"] = "community"
+    payload = json.dumps(index).encode()
+    _serve(ws_app, RecordingClient(_signed_responses(private_key, payload=payload)))
+    await _enable(api)
+
+    body = (await api.get("/api/templates/catalog")).json()
+    entry = next(item for item in body["items"] if item["id"] == "acme/invoice-chaser")
+    assert entry["trust"] == "community"
+    assert entry["author"]["verified_domain"] is None
+
+
+async def test_a_non_https_vote_url_is_dropped_rather_than_rendered(
+    ws_app: FastAPI, api: httpx.AsyncClient, private_key: Ed25519PrivateKey
+) -> None:
+    """The one field on the page that sends someone off the instance, arriving
+    from a community-writable index."""
+    index = json.loads(_installable_index(_package_zip()))
+    index["entries"][0]["vote_url"] = "javascript:alert(1)"
+    payload = json.dumps(index).encode()
+    _serve(ws_app, RecordingClient(_signed_responses(private_key, payload=payload)))
+    await _enable(api)
+
+    body = (await api.get("/api/templates/catalog")).json()
+    entry = next(item for item in body["items"] if item["id"] == "acme/invoice-chaser")
+    assert entry["vote_url"] is None

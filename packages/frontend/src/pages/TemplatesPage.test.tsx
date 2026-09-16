@@ -660,12 +660,20 @@ describe('TemplatesPage workspace tier (B3)', () => {
     expect(await screen.findByRole('button', { name: 'Manage' })).toBeTruthy();
   });
 
-  it('never offers Manage on the bundled tier', async () => {
+  /* C3 sharpened this one. It used to lean on the page opening on the bundled
+     tab, so "no Manage anywhere" and "no Manage on a bundled card" were the
+     same assertion; the All tab puts both tiers on screen at once and pulls
+     them apart. The bundled card is the claim — and an owner is the hardest
+     case, since role alone would be enough to offer Manage if `trust` were not
+     also checked. */
+  it('never offers Manage on the bundled tier, even beside a workspace card', async () => {
     stubWorkspaceTier({ me: { ...ME, role: 'owner' } });
     renderPage();
 
-    await screen.findByText('Support crew');
-    expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
+    const bundled = (await screen.findByText('Support crew')).closest('div.group')!;
+    const published = screen.getByText('Front-line support').closest('div.group')!;
+    expect(within(bundled).queryByRole('button', { name: 'Manage' })).toBeNull();
+    expect(within(published).getByRole('button', { name: 'Manage' })).toBeTruthy();
   });
 
   /* C3 moved this state. §01 §2.2 disables a structurally empty tab and gives
@@ -777,11 +785,11 @@ describe('TemplatesPage federated tiers (C3)', () => {
 
     const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
     expect(tabs).toEqual([
-      'All3',
-      'By Tamtree1',
-      'From your workspace0',
-      'Verified vendors1',
-      'Community1',
+      'All 3',
+      'By Tamtree 1',
+      'From your workspace 0',
+      'Verified vendors 1',
+      'Community 1',
     ]);
 
     // The counts move with the query — a zero tab is visibly zero rather than
@@ -789,11 +797,11 @@ describe('TemplatesPage federated tiers (C3)', () => {
     fireEvent.change(screen.getByLabelText('Search templates'), { target: { value: 'invoice' } });
     await waitFor(() =>
       expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-        'All1',
-        'By Tamtree0',
-        'From your workspace0',
-        'Verified vendors1',
-        'Community0',
+        'All 1',
+        'By Tamtree 0',
+        'From your workspace 0',
+        'Verified vendors 1',
+        'Community 0',
       ]),
     );
   });

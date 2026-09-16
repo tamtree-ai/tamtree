@@ -123,9 +123,11 @@ test('P9.4 templates catalog journey', async ({ page }) => {
     const expected = official.filter((e) => e.readiness === readiness).length;
     await selectReadiness(page, label);
     if (expected === 0) {
-      await expect(page.getByText('No templates match these filters.')).toBeVisible();
+      // C3 names the tab in this copy (§01 §2.7) — "in All." here, since the
+      // page opens on the All tab rather than on the bundled one.
+      await expect(page.getByText(/No templates match these filters in \w+\./)).toBeVisible();
     } else {
-      await expect(page.getByText('No templates match these filters.')).toHaveCount(0);
+      await expect(page.getByText(/No templates match these filters in/)).toHaveCount(0);
       await expect(page.getByText(new RegExp(`Showing 1–\\d+ of ${expected}`))).toBeVisible();
     }
   }

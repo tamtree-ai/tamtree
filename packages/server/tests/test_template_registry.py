@@ -180,7 +180,7 @@ async def test_an_editor_cannot_change_it(
     await _relogin_as(admin, app_engine, "editor")
     resp = await admin.put("/api/templates/registry", json={"enabled": True}, headers=CSRF)
     assert resp.status_code == 403, resp.text
-    assert resp.json()["error"] == "forbidden"
+    assert resp.json()["error"]["code"] == "forbidden"
 
 
 async def test_a_viewer_can_read_it(admin: httpx.AsyncClient, app_engine: AsyncEngine) -> None:
@@ -204,7 +204,7 @@ async def test_the_override_must_be_https(admin: httpx.AsyncClient) -> None:
         headers=CSRF,
     )
     assert resp.status_code == 422, resp.text
-    assert resp.json()["error"] == "invalid_url"
+    assert resp.json()["error"]["code"] == "invalid_url"
 
 
 async def test_an_override_is_stored_and_read_back(admin: httpx.AsyncClient) -> None:

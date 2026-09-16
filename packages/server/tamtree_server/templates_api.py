@@ -38,6 +38,7 @@ from tamtree_sdk import (
     SafeHttpClient,
     TemplateCatalog,
     TemplateManifest,
+    TemplateRequires,
     WorkspaceContext,
 )
 from tamtree_sdk.flowdef import FlowDefinition
@@ -78,6 +79,11 @@ from tamtree_server.template_io import (
     unsatisfied_plugin_requirement,
 )
 from tamtree_server.template_registry import (
+    MAX_INDEX_BYTES,
+    IndexResult,
+    RegistryConfig,
+    RegistryEntry,
+    load_index,
     read_registry_config,
     write_registry_config,
 )
@@ -393,6 +399,18 @@ class CatalogAuthorOut(BaseModel):
     url: str | None
 
 
+class CatalogStatsOut(BaseModel):
+    """§02 §7. Registry tiers only — a bundled or workspace template has no
+    downloads to report, and `None` is how the card knows to render nothing
+    rather than a zero."""
+
+    downloads: int | None = None
+    downloads_90d: int | None = None
+    votes: int | None = None
+    vote_score: float | None = None
+    measured_at: str | None = None
+
+
 class CatalogEntry(BaseModel):
     """Catalog spec §6's entry shape, projected from a local (bundled)
     source — `trust` is always `official` and `stats` always `None` for
@@ -418,7 +436,9 @@ class CatalogEntry(BaseModel):
     shape: ShapeOut | None
     setup_minutes: int
     package_url: str  # internal reference (gallery slug), never fetched by the client
-    stats: None = None
+    # C2 widened this from `None`: registry tiers carry §02 §7 stats, local
+    # tiers still never do.
+    stats: CatalogStatsOut | None = None
     # B3, workspace tier only. `None` on every other tier — a bundled template
     # has an author rather than a publisher, and no row to unpublish.
     #
@@ -431,8 +451,22 @@ class CatalogEntry(BaseModel):
     template_id: str | None = None
 
 
+class CatalogFederationOut(BaseModel):
+    """§01 §2.7's degraded states as a value the frontend switches on, rather
+    than something it infers from an empty list. "Off" and "empty" are
+    different pages and the user is owed the difference."""
+
+    enabled: bool
+    # "ok" | "stale" | "unreachable" | "unverified" | "disabled"
+    state: str
+    #: Only on "stale" — how old the cache being rendered is ("as of 2 days ago").
+    age_seconds: int | None = None
+    generated_at: str | None = None
+
+
 class CatalogPage(BaseModel):
     items: list[CatalogEntry]
+    federation: CatalogFederationOut = CatalogFederationOut(enabled=False, state="disabled")
 
 
 class TemplateDetailOut(CatalogEntry):
@@ -760,9 +794,21 @@ def _catalog_entry(
     if catalog is not None and catalog.author is not None:
         author_name = catalog.author.name
         author_url = catalog.author.url
+    # D-C1 (2026-09-16): **`metadata.license` wins.** R10's field is the one the
+    # plugin manifest and the §18.3 license-audit gate already use, so one field
+    # stays authoritative across both package families; `catalog.license` is
+    # deprecated and read only when R10's is absent, so existing packages keep
+    # rendering. `08` §3 said the catalog block should never have redeclared it.
+    # The same precedence applies to federated entries, or one package renders
+    # two ways depending on the tier it arrived through.
     license_ = (
-        catalog.license if catalog is not None and catalog.license is not None else meta.license
+        meta.license
+        if meta.license is not None
+        else (catalog.license if catalog is not None else None)
     )
+    # NOTE: `homepage` deliberately still prefers the catalog block. `08` §3
+    # names it alongside `license`, but only the license precedence was decided
+    # (D-C1) — flipping this one too is a follow-up, not an inference.
     homepage = (
         catalog.homepage if catalog is not None and catalog.homepage is not None else meta.homepage
     )
@@ -790,6 +836,130 @@ def _catalog_entry(
         package_url=meta.name,
         stats=None,
     )
+
+
+def _registry_catalog_entry(
+    entry: RegistryEntry, *, readiness: str, missing: list[MissingOut], requires: Any
+) -> CatalogEntry:
+    """Project one signed index entry into the same `CatalogEntry` the local
+    tiers use (§02 §6: "one type to render").
+
+    **`trust` comes off the signed index, never off the package.** That is the
+    whole of TP-D8 in one line: a manifest's `metadata.publisher` is a
+    self-declared string in a YAML file, so it is display attribution only, and
+    what an entry is *entitled* to claim is attested by the signature over the
+    index it arrived in.
+    """
+    publisher = entry.publisher
+    author_name = publisher.name if publisher is not None else "Unknown author"
+    author_url = publisher.url if publisher is not None else None
+    stats = (
+        CatalogStatsOut(**entry.stats.model_dump(exclude_none=False))
+        if entry.stats is not None
+        else None
+    )
+    return CatalogEntry(
+        id=entry.id,
+        name=entry.name,
+        version=entry.version,
+        title=entry.title,
+        description=entry.description,
+        summary=entry.summary or entry.description,
+        category=entry.category,
+        integrations=list(entry.integrations),
+        primitives=list(entry.primitives),
+        tags=list(entry.tags),
+        author=CatalogAuthorOut(name=author_name, url=author_url),
+        license=entry.license,
+        homepage=entry.homepage,
+        trust=entry.trust,
+        requires=_requires_out(requires),
+        readiness=readiness,
+        missing=missing,
+        shape=_shape_out_from_dict(entry.shape),
+        setup_minutes=entry.setup_minutes,
+        # The registry's own URL. The client never fetches it — install goes
+        # through the wizard's import path, which re-verifies the digest.
+        package_url=entry.package_url,
+        stats=stats,
+    )
+
+
+def _shape_out_from_dict(shape: dict[str, Any] | None) -> ShapeOut | None:
+    """§02 §3's shape as it travels in the index. Malformed geometry costs the
+    card its picture, never its entry — the rest of the entry still renders."""
+    if not shape:
+        return None
+    try:
+        return ShapeOut.model_validate(shape)
+    except ValidationError:
+        return None
+
+
+#: A federated entry whose `requires` the SDK model refuses. The registry
+#: published something this instance cannot reason about, so it is surfaced as
+#: blocked rather than dropped: a silently missing card is a worse bug report
+#: than a card that says why it cannot be installed.
+_MALFORMED_REQUIRES = MissingOut(
+    kind="plugins", detail="this entry's requirements could not be read"
+)
+
+
+def _federated_entries(
+    result: IndexResult, loaded_plugins: dict[str, Any], inputs: _ReadinessInputs
+) -> list[CatalogEntry]:
+    """C2's done-when: entries from a verified index appear in the vendor and
+    community tiers **with readiness computed locally**.
+
+    Locally is the point — §02 §6's index is a static file that knows nothing
+    about this workspace, and §01 §6 promises nothing about the workspace is
+    ever sent. Both hold only because this loop runs here.
+    """
+    items: list[CatalogEntry] = []
+    for entry in result.entries:
+        try:
+            requires = TemplateRequires.model_validate(entry.requires.model_dump())
+        except ValidationError:
+            items.append(
+                _registry_catalog_entry(
+                    entry,
+                    readiness="blocked",
+                    missing=[_MALFORMED_REQUIRES],
+                    requires=TemplateRequires(),
+                )
+            )
+            continue
+        readiness, missing = _compute_readiness(requires, loaded_plugins, inputs)
+        items.append(
+            _registry_catalog_entry(entry, readiness=readiness, missing=missing, requires=requires)
+        )
+    return items
+
+
+async def _load_federated(
+    request: Request, conn: AsyncConnection
+) -> tuple[IndexResult | None, RegistryConfig]:
+    """Read the gate, and fetch only if it is on.
+
+    **No client is constructed when the setting is off** — that is how C2's
+    "the setting off ⇒ no fetch is attempted at all" is provable rather than
+    merely true today.
+    """
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    config = await read_registry_config(conn, default_url=settings.registry_url)
+    if not config.enabled:
+        return None, config
+    factory = getattr(request.app.state, "registry_http_client_factory", None) or (
+        lambda: SafeHttpClient(max_response_bytes=MAX_INDEX_BYTES)
+    )
+    client = factory()
+    try:
+        result = await load_index(
+            url=config.url, public_key=settings.registry_public_key, client=client
+        )
+    finally:
+        await client.aclose()
+    return result, config
 
 
 # A2: the `InstallResult` field name and the `template_install_resources.kind`
@@ -1249,15 +1419,22 @@ def _gallery_packages() -> list[tuple[str, TemplatePackage]]:
 
 
 @templates_router.get("/templates/catalog")
-async def list_catalog(ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
+async def list_catalog(request: Request, ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
     """A3: the enriched gallery (§02 §6 entries) with readiness computed
     against this workspace (§8). Additive — `GET /templates/gallery` above is
-    untouched; the frontend moves to this route in A5."""
+    untouched; the frontend moves to this route in A5.
+
+    C2 adds the vendor and community tiers from the signed registry index, when
+    the workspace has turned them on. All four tiers are the same entry shape
+    and all four have readiness computed here, against this workspace —
+    federation changes where an entry's *description* came from, never where
+    the judgement about it is made."""
     manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
     loaded_plugins = deps.registry.plugins()
     async with _tx(deps, ctx.workspace_id) as conn:
         inputs = await _readiness_inputs(conn, ctx.workspace_id)
         rows = await list_workspace_templates(conn)
+        federated, config = await _load_federated(request, conn)
     items: list[CatalogEntry] = []
     for _slug, package in _gallery_packages():
         requires = package.manifest.spec.requires
@@ -1274,7 +1451,21 @@ async def list_catalog(ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
         manifest = TemplateManifest.model_validate(row.manifest)
         readiness, missing = _compute_readiness(manifest.spec.requires, loaded_plugins, inputs)
         items.append(_workspace_catalog_entry(row, readiness=readiness, missing=missing))
-    return CatalogPage(items=items)
+    # C2's third and fourth tiers. An `unverified` or `unreachable` index
+    # contributes **zero** entries — §02 §4 forbids falling back to unverified
+    # content, and §01 §2.7 wants the official and workspace tiers to keep
+    # working regardless. Neither state is allowed to empty the page.
+    if federated is not None:
+        items.extend(_federated_entries(federated, loaded_plugins, inputs))
+    return CatalogPage(
+        items=items,
+        federation=CatalogFederationOut(
+            enabled=config.enabled,
+            state=federated.state if federated is not None else "disabled",
+            age_seconds=federated.age_seconds if federated is not None else None,
+            generated_at=federated.generated_at if federated is not None else None,
+        ),
+    )
 
 
 # -- C1: the community-catalog gate (§01 §6) ----------------------------------

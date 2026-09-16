@@ -47,7 +47,7 @@ MIRROR = "https://mirror.acme.example/catalog-index.json"
 
 
 @pytest.fixture
-def ws_app(app_engine: AsyncEngine) -> FastAPI:
+def ws_app(app_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> FastAPI:
     from tamtree_server.pgvector_adapter import configure as configure_pgvector
 
     configure_pgvector(engine=app_engine)
@@ -65,7 +65,10 @@ def ws_app(app_engine: AsyncEngine) -> FastAPI:
     )
     # The handlers read settings off app.state when it is there, so the default
     # URL under test is this one rather than whatever the environment holds.
-    app.state.settings = Settings(TAMTREE_REGISTRY_URL=DEFAULT_URL)
+    # Set through the env var rather than as a kwarg: the field carries a
+    # `validation_alias`, so the env path is the one production uses.
+    monkeypatch.setenv("TAMTREE_REGISTRY_URL", DEFAULT_URL)
+    app.state.settings = Settings()
     return app
 
 

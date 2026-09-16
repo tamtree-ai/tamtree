@@ -175,6 +175,15 @@ class Settings(BaseSettings):
         default="https://registry.tamtree.dev/catalog-index.json",
         validation_alias="TAMTREE_REGISTRY_URL",
     )
+    # The pinned Tamtree release public key the catalog index is verified
+    # against (catalog spec §02 §4) — raw Ed25519, base64. **Empty by default,
+    # and an empty key is a hard verification failure, not a bypass**: an
+    # instance that cannot verify shows nothing from the index and says why,
+    # because falling back to unverified catalog content is the one thing §02
+    # §4 forbids. Set it to point at a mirror signed by a different key.
+    registry_public_key: str = Field(
+        default="", validation_alias="TAMTREE_REGISTRY_PUBLIC_KEY"
+    )
     temporal_address: str = Field(
         default="localhost:7233", validation_alias="TAMTREE_TEMPORAL_ADDRESS"
     )

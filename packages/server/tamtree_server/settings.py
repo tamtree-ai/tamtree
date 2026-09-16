@@ -165,6 +165,16 @@ class Settings(BaseSettings):
     # decryptable until they are re-wrapped.
     root_key_previous: str = Field(default="", validation_alias="TAMTREE_ROOT_KEY_PREVIOUS")
     public_url: str = Field(default="http://localhost:5173", validation_alias="TAMTREE_PUBLIC_URL")
+    # Wave C (catalog federation): the instance default for the public catalog
+    # index. This is only a *default* — the feature is gated by the workspace
+    # setting `community_catalog_enabled`, never by the presence of this URL,
+    # so shipping a real default here turns nothing on. A workspace may point
+    # at its own mirror (`community_catalog_url`), which is how an air-gapped
+    # org gets a private catalog without us building one (catalog spec §01 §6).
+    registry_url: str = Field(
+        default="https://registry.tamtree.dev/catalog-index.json",
+        validation_alias="TAMTREE_REGISTRY_URL",
+    )
     temporal_address: str = Field(
         default="localhost:7233", validation_alias="TAMTREE_TEMPORAL_ADDRESS"
     )

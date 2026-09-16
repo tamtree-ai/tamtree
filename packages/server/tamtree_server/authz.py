@@ -481,6 +481,14 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/templates/installs"): _VIEWER,
     ("GET", "/api/templates/installs/{install_id}"): _VIEWER,
     ("GET", "/api/templates/origin/{kind}/{resource_id}"): _VIEWER,
+    # -- community catalog (templates-page C1) — the read is viewer because the
+    #    catalog page renders a different empty state when the tiers are off
+    #    than when they are merely empty, so every member must be able to ask.
+    #    The write is `admin` per §01 §6: turning it on is what decides this
+    #    workspace talks to a third party at all, and the URL override decides
+    #    *which* third party. Audited on both outcomes.
+    ("GET", "/api/templates/registry"): _VIEWER,
+    ("PUT", "/api/templates/registry"): _ADMIN,
     # -- tools (P5.5) — `side_effecting`/egress flips are admin (SEC-F4) -------
     ("GET", "/api/tools"): _VIEWER,
     ("PATCH", "/api/tools/{tool_id}"): _ADMIN,

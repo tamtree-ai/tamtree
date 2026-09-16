@@ -29,8 +29,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field, ValidationError
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import WorkspaceObjectStore
@@ -47,6 +47,7 @@ from tamtree_server.audit import _actor_user_id, record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import role_at_least
 from tamtree_server.seed import default_examples_dir
+from tamtree_server.settings import Settings
 from tamtree_server.skills_api import _dispatch_skill_scan
 from tamtree_server.template_catalog import (
     DerivedCatalog,
@@ -75,6 +76,10 @@ from tamtree_server.template_io import (
     parse_package_zip,
     scan_package_for_secrets,
     unsatisfied_plugin_requirement,
+)
+from tamtree_server.template_registry import (
+    read_registry_config,
+    write_registry_config,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.workspace_templates import (
@@ -945,6 +950,24 @@ async def _resolve_display_names(
 # -- routes ---------------------------------------------------------------------
 
 
+class RegistryConfigOut(BaseModel):
+    """C1's read shape. `default_url` travels so the settings form can show what
+    clearing the override would fall back to, without a second request."""
+
+    enabled: bool
+    url: str
+    url_is_override: bool
+    default_url: str
+
+
+class RegistryConfigIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    #: `None` or "" clears the override and follows the instance default.
+    url: str | None = None
+
+
 @templates_router.get("/flows/{flow_id}/export")
 async def export_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     """The flow + its dependency closure as a downloadable template zip."""
@@ -1252,6 +1275,82 @@ async def list_catalog(ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
         readiness, missing = _compute_readiness(manifest.spec.requires, loaded_plugins, inputs)
         items.append(_workspace_catalog_entry(row, readiness=readiness, missing=missing))
     return CatalogPage(items=items)
+
+
+# -- C1: the community-catalog gate (§01 §6) ----------------------------------
+#
+# Declared ahead of `/templates/{source}/{name}` for the same path-precedence
+# reason `/judge-profile` is: a one-segment literal cannot be swallowed by a
+# two-segment parameterised route today, but the ordering is free insurance if
+# either route ever grows a segment.
+
+
+@templates_router.get("/templates/registry")
+async def get_registry_config(
+    request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> RegistryConfigOut:
+    """The workspace's community-catalog configuration.
+
+    Readable by any member (`viewer`) — the catalog page renders a different
+    empty state depending on whether the tiers are off or merely empty, so it
+    has to be able to ask. Changing it is `admin`; see the PUT.
+    """
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    async with _tx(deps, ctx.workspace_id) as conn:
+        config = await read_registry_config(conn, default_url=settings.registry_url)
+    return RegistryConfigOut(
+        enabled=config.enabled,
+        url=config.url,
+        url_is_override=config.url_is_override,
+        default_url=settings.registry_url,
+    )
+
+
+@templates_router.put("/templates/registry")
+async def put_registry_config(
+    body: RegistryConfigIn, request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> RegistryConfigOut:
+    """Turn the community catalog on or off, and optionally point this workspace
+    at its own mirror. Owner/admin only, audited either way."""
+    if not role_at_least(ctx.role, "admin"):
+        raise ApiError(
+            403,
+            "forbidden",
+            "only an owner or admin can change the community catalog setting",
+        )
+    override = (body.url or "").strip() or None
+    if override is not None and not override.startswith("https://"):
+        # Refused here as well as at fetch time. `SafeHttpClient` is what
+        # actually stops SSRF (SEC-C1) and C2 fetches through it, but a plain
+        # sentence at the moment of typing beats a failed fetch an hour later.
+        raise ApiError(422, "invalid_url", "the registry URL must start with https://")
+
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    async with _tx(deps, ctx.workspace_id) as conn:
+        before = await read_registry_config(conn, default_url=settings.registry_url)
+        await write_registry_config(conn, enabled=body.enabled, url_override=override)
+        await record_audit(
+            conn,
+            ctx,
+            action="workspace.community_catalog",
+            target_type="workspace",
+            target_id=ctx.workspace_id,
+            metadata={
+                "enabled": body.enabled,
+                "was_enabled": before.enabled,
+                # The URL is operator configuration, not workspace content —
+                # recording it is what makes "who pointed us at that mirror"
+                # answerable.
+                "url_override": override,
+                "was_url_override": before.url if before.url_is_override else None,
+            },
+        )
+    return RegistryConfigOut(
+        enabled=body.enabled,
+        url=override or settings.registry_url,
+        url_is_override=override is not None,
+        default_url=settings.registry_url,
+    )
 
 
 @templates_router.get("/templates/installs")

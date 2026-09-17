@@ -31,11 +31,13 @@ import {
   type KeyScope,
 } from '../lib/keys';
 import { useSession, useSessionActions } from '../lib/session';
+import { getRegistryConfig, putRegistryConfig } from '../lib/templates';
 import {
   Activity,
   Building2,
   CircleDollarSign,
   KeyRound,
+  LibraryBig,
   List,
   Lock,
   LogOut,
@@ -79,7 +81,7 @@ interface SettingsSectionDef {
   render: (isOwner: boolean) => ReactNode;
 }
 
-type SectionSlug = 'workspace' | 'members' | 'keys' | 'pricing' | 'code' | 'audit';
+type SectionSlug = 'workspace' | 'members' | 'keys' | 'pricing' | 'code' | 'catalog' | 'audit';
 
 const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
   workspace: {
@@ -111,6 +113,12 @@ const SECTIONS: Record<SectionSlug, SettingsSectionDef> = {
     lede: 'Which websites code steps may reach — unbounded by default.',
     docs: 'extend/authoring-nodes',
     render: () => <CodeSecurityPanel />,
+  },
+  catalog: {
+    title: 'Community catalog',
+    lede: 'Whether this workspace browses templates published by vendors and the community.',
+    docs: 'package/templates',
+    render: () => <CommunityCatalogPanel />,
   },
   audit: {
     title: 'Audit log',
@@ -186,6 +194,13 @@ const HUB_CARDS: HubCard[] = [
     title: 'Code security',
     description: 'Bound which websites code steps are allowed to reach.',
     icon: ShieldCheck,
+    adminOnly: true,
+  },
+  {
+    to: '/settings/catalog',
+    title: 'Community catalog',
+    description: 'Browse vendor and community templates — off until you turn it on.',
+    icon: LibraryBig,
     adminOnly: true,
   },
   {
@@ -1035,6 +1050,136 @@ function CodeSecurityPanel() {
       </div>
     </Section>
   );
+}
+
+// -- Community catalog tab (Wave C, C4) ---------------------------------------
+
+/**
+ * §01 §6's setting, and its copy is a **product commitment**: `03` §6 says in
+ * as many words not to paraphrase it into something vaguer. The privacy
+ * sentence is the reason the feature is allowed to exist at all — the index is
+ * fetched with a bare GET carrying no query string, no headers and nothing
+ * derived from this workspace (D7, asserted by a test that may not be
+ * weakened), and readiness is computed here rather than asked for. Every
+ * clause below is a claim the code keeps. If you change the code so one stops
+ * being true, change the code back.
+ *
+ * The registry host is read from the configuration rather than hard-coded into
+ * the sentence: an enterprise pointing at its own mirror must not be told
+ * Tamtree is fetching from `registry.tamtree.dev`, because it is not.
+ */
+function CommunityCatalogPanel() {
+  const queryClient = useQueryClient();
+  const config = useQuery({ queryKey: ['registry-config'], queryFn: getRegistryConfig });
+
+  const [url, setUrl] = useState('');
+  const [dirty, setDirty] = useState(false);
+
+  useEffect(() => {
+    if (config.data && !dirty) setUrl(config.data.url_is_override ? config.data.url : '');
+  }, [config.data, dirty]);
+
+  const save = useMutation({
+    mutationFn: (next: { enabled: boolean; url?: string | null }) => putRegistryConfig(next),
+    onSuccess: (updated) => {
+      setDirty(false);
+      queryClient.setQueryData(['registry-config'], updated);
+      // The catalog page renders a different set of tabs either way, and the
+      // server only fetches an index once the flag is on.
+      void queryClient.invalidateQueries({ queryKey: ['template-catalog'] });
+    },
+  });
+
+  if (config.isLoading) return <p className="text-sm text-ink-3">Loading…</p>;
+  if (config.isError || !config.data)
+    return <p className="text-sm text-danger-ink">Couldn’t load the community catalog setting.</p>;
+
+  const { enabled, default_url: defaultUrl } = config.data;
+  const host = registryHost(config.data.url) ?? registryHost(defaultUrl) ?? 'the registry';
+
+  return (
+    <Section
+      title="Community catalog"
+      description="Templates published by verified vendors and the community, browsed from this instance."
+    >
+      <div className="max-w-xl space-y-5 p-5">
+        <div className="flex items-center gap-2 text-sm">
+          <span className="font-semibold text-ink">Community catalog</span>
+          <span className="text-ink-3">—</span>
+          <span className={enabled ? 'font-medium text-good-ink' : 'text-ink-2'}>
+            {enabled ? 'on' : 'off'}
+          </span>
+        </div>
+
+        {/* §01 §6, verbatim but for the host. Do not soften "Nothing about
+            your workspace is sent" into "we don't collect personal data" or
+            any other hedge — the specific list is the promise. */}
+        <p className="text-sm text-ink-2">
+          Browse templates published by verified vendors and the community. When this is on,
+          Tamtree fetches a public catalog file from <code className="font-mono">{host}</code>.{' '}
+          <strong className="font-semibold text-ink">Nothing about your workspace is sent</strong> —
+          not what you install, not what you search for, not that you exist. Whether a template
+          fits your workspace is worked out here, on this instance.
+        </p>
+
+        <Field
+          htmlFor="registry-url"
+          label="Registry URL (advanced)"
+          hint={`Point this workspace at your own mirror — which is also how an air-gapped organisation gets a private catalog. Leave it empty to use ${defaultUrl}.`}
+        >
+          {(field) => (
+            <Input
+              {...field}
+              value={url}
+              onChange={(event) => {
+                setUrl(event.target.value);
+                setDirty(true);
+              }}
+              placeholder={defaultUrl}
+              className="font-mono"
+            />
+          )}
+        </Field>
+
+        {save.isError && (
+          <p className="text-sm text-danger-ink">
+            {errorMessage(save.error, 'Could not save the setting.')}
+          </p>
+        )}
+        {save.isSuccess && !dirty && <p className="text-sm text-good-ink">Saved.</p>}
+
+        <div className="flex items-center justify-between gap-3">
+          <Button
+            type="button"
+            variant={enabled ? 'secondary' : 'primary'}
+            onClick={() => save.mutate({ enabled: !enabled, url: url.trim() || null })}
+            disabled={save.isPending}
+          >
+            {save.isPending ? 'Saving…' : enabled ? 'Turn off' : 'Turn on'}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => save.mutate({ enabled, url: url.trim() || null })}
+            disabled={!dirty || save.isPending}
+          >
+            Save registry URL
+          </Button>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/** The host out of a registry URL, for the sentence above. Returns `null`
+ *  rather than throwing on a malformed stored value — the setting is editable
+ *  and a half-typed URL must not blank the page. */
+function registryHost(value: string): string | null {
+  try {
+    return new URL(value).host;
+  } catch {
+    return null;
+  }
 }
 
 // -- Audit tab ----------------------------------------------------------------

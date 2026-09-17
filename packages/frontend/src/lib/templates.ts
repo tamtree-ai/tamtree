@@ -102,12 +102,16 @@ export interface TemplateInspection {
 }
 
 /** Exactly one of these source fields identifies the package. `workspace` is
- *  B3's: a template this workspace published, by its catalog slug. */
+ *  B3's: a template this workspace published, by its catalog slug. `registry`
+ *  is C3's: an entry in the signed index, by its immutable id — never a URL,
+ *  because the server resolves the id in the index it verified itself and
+ *  checks the downloaded bytes against that index's digest (§02 §4). */
 export interface TemplateSource {
   data_base64?: string;
   url?: string;
   gallery?: string;
   workspace?: string;
+  registry?: string;
 }
 
 export interface TemplateImportResult {
@@ -125,7 +129,7 @@ export interface TemplateInstallSummary {
   id: string;
   package_name: string;
   package_version: string;
-  source_kind: 'gallery' | 'url' | 'file';
+  source_kind: 'gallery' | 'url' | 'file' | 'workspace' | 'registry';
   source_ref: string | null;
   /** The importer's display name, already resolved server-side — `null` for
    *  an api-key import or a since-deleted user. */
@@ -162,6 +166,33 @@ export const listGallery = () => api<{ items: GalleryEntry[] }>('/api/templates/
 export interface CatalogAuthor {
   name: string;
   url: string | null;
+  /** C3/§02 §4: set only where the signed index attests a domain-verified
+   *  publisher — `null` on every local tier and on every community entry. */
+  verified_domain?: string | null;
+}
+
+/** §02 §7's measurements. Registry tiers only; `null` on official and
+ *  workspace, which is how the card knows to render a publisher line instead
+ *  of a downloads count. Read `statsLine` in `lib/template-card` before
+ *  rendering any of these — the suppression rules are normative. */
+export interface CatalogStats {
+  downloads: number | null;
+  downloads_90d: number | null;
+  votes: number | null;
+  vote_score: number | null;
+  measured_at: string | null;
+}
+
+/** §01 §2.7's degraded states as a value, not an inference. `disabled` and an
+ *  empty vendor tier are different pages and the user is owed the difference. */
+export type FederationState = 'ok' | 'stale' | 'unreachable' | 'unverified' | 'disabled';
+
+export interface CatalogFederation {
+  enabled: boolean;
+  state: FederationState;
+  /** Only on `stale` — how old the cache being rendered is. */
+  age_seconds: number | null;
+  generated_at: string | null;
 }
 
 export interface CatalogMissing {
@@ -208,22 +239,69 @@ export interface CatalogEntry {
   shape: CatalogShape | null;
   setup_minutes: number;
   package_url: string;
-  /** Wave A: local tiers never carry stats (catalog spec §7). */
-  stats: null;
+  /** §7: local tiers never carry stats; registry tiers do. */
+  stats: CatalogStats | null;
   /** B3, workspace tier only; `null` elsewhere. `published_by` gates the
    *  card's `Manage` action, and `template_id` is the row the unpublish route
    *  takes — `id` above is the display form (`workspace/<slug>`) the detail
    *  route uses, and the two are not interchangeable. */
   published_by?: string | null;
   template_id?: string | null;
+  /** C3. `published_at` drives §7's "New" rule and the workspace tier's
+   *  "Published by Priya · 3 weeks ago"; `updated_at` is the detail hero's
+   *  "updated 9 days ago". Both `null` on the bundled tier. */
+  published_at?: string | null;
+  updated_at?: string | null;
+  /** Where "Vote on tamtree.dev" points, when the index publishes it. */
+  vote_url?: string | null;
 }
+
+/** §2.2's five tabs are a view over one list — `trust` is the entry's own,
+ *  and `all` is not a trust value. */
+export type CatalogTrust = 'official' | 'workspace' | 'vendor' | 'community';
 
 export interface TemplateDetail extends CatalogEntry {
   resources: TemplateResource[];
   readme: string;
 }
 
-export const listCatalog = () => api<{ items: CatalogEntry[] }>('/api/templates/catalog');
+/**
+ * Which `TemplateSource` installs a given catalog entry — one function, because
+ * the card and the detail page were each deriving it and the detail page's copy
+ * was still sending every tier through `gallery`, which 404s on anything the
+ * release image does not ship.
+ *
+ * The tiers are genuinely different acquisition paths, not one path with a
+ * label: `gallery` reads the release image, `workspace` reads this workspace's
+ * object store, and `registry` resolves the id against the signed index and
+ * checks the downloaded bytes against its digest (§02 §4).
+ */
+export function installSourceFor(entry: CatalogEntry): TemplateSource {
+  if (entry.trust === 'workspace') return { workspace: entry.package_url };
+  if (entry.trust === 'vendor' || entry.trust === 'community') return { registry: entry.id };
+  return { gallery: entry.name };
+}
+
+export interface CatalogPage {
+  items: CatalogEntry[];
+  federation: CatalogFederation;
+}
+
+export const listCatalog = () => api<CatalogPage>('/api/templates/catalog');
+
+/** C1's community-catalog configuration. Readable by any member — the catalog
+ *  page has to tell "off" from "empty" — and writable by owner/admin only. */
+export interface RegistryConfig {
+  enabled: boolean;
+  url: string;
+  url_is_override: boolean;
+  default_url: string;
+}
+
+export const getRegistryConfig = () => api<RegistryConfig>('/api/templates/registry');
+
+export const putRegistryConfig = (body: { enabled: boolean; url?: string | null }) =>
+  api<RegistryConfig>('/api/templates/registry', { method: 'PUT', body });
 
 export const getCatalogEntry = (source: string, name: string) =>
   api<TemplateDetail>(`/api/templates/${source}/${name}`);

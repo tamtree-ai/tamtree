@@ -29,8 +29,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field, ValidationError
+from fastapi import APIRouter, Depends, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import WorkspaceObjectStore
@@ -38,6 +38,7 @@ from tamtree_sdk import (
     SafeHttpClient,
     TemplateCatalog,
     TemplateManifest,
+    TemplateRequires,
     WorkspaceContext,
 )
 from tamtree_sdk.flowdef import FlowDefinition
@@ -47,6 +48,7 @@ from tamtree_server.audit import _actor_user_id, record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.authz import role_at_least
 from tamtree_server.seed import default_examples_dir
+from tamtree_server.settings import Settings
 from tamtree_server.skills_api import _dispatch_skill_scan
 from tamtree_server.template_catalog import (
     DerivedCatalog,
@@ -75,6 +77,18 @@ from tamtree_server.template_io import (
     parse_package_zip,
     scan_package_for_secrets,
     unsatisfied_plugin_requirement,
+)
+from tamtree_server.template_registry import (
+    MAX_INDEX_BYTES,
+    IndexResult,
+    PackageVerificationError,
+    RegistryConfig,
+    RegistryEntry,
+    fetch_package,
+    find_entry,
+    load_index,
+    read_registry_config,
+    write_registry_config,
 )
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps
 from tamtree_server.workspace_templates import (
@@ -118,13 +132,20 @@ def _api_error(error: TemplateError) -> ApiError:
 
 
 class PackageSource(BaseModel):
-    """Exactly one of: inline package bytes, a URL, a gallery entry, or a
-    template this workspace published (B3, by its catalog slug)."""
+    """Exactly one of: inline package bytes, a URL, a gallery entry, a template
+    this workspace published (B3, by its catalog slug), or an entry in the
+    signed registry index (C3, by its immutable `id`).
+
+    `registry` is not a synonym for `url`. A URL import is an unattested fetch
+    whose whole story is the wizard's security summary (§02 §4: "no tier"); a
+    registry import resolves the id in the verified index and checks the bytes
+    against the digest that index attests to."""
 
     data_base64: str | None = None
     url: str | None = None
     gallery: str | None = None
     workspace: str | None = None
+    registry: str | None = None
 
 
 class InspectRequest(PackageSource):
@@ -386,6 +407,23 @@ class ShapeOut(BaseModel):
 class CatalogAuthorOut(BaseModel):
     name: str
     url: str | None
+    #: C3/§02 §4: the domain a **verified publisher** proved, straight off the
+    #: signed index. `None` on every local tier and on any community entry —
+    #: which is what lets the detail page say "Verified publisher · acme.com"
+    #: only where that sentence is attested rather than merely claimed.
+    verified_domain: str | None = None
+
+
+class CatalogStatsOut(BaseModel):
+    """§02 §7. Registry tiers only — a bundled or workspace template has no
+    downloads to report, and `None` is how the card knows to render nothing
+    rather than a zero."""
+
+    downloads: int | None = None
+    downloads_90d: int | None = None
+    votes: int | None = None
+    vote_score: float | None = None
+    measured_at: str | None = None
 
 
 class CatalogEntry(BaseModel):
@@ -413,7 +451,9 @@ class CatalogEntry(BaseModel):
     shape: ShapeOut | None
     setup_minutes: int
     package_url: str  # internal reference (gallery slug), never fetched by the client
-    stats: None = None
+    # C2 widened this from `None`: registry tiers carry §02 §7 stats, local
+    # tiers still never do.
+    stats: CatalogStatsOut | None = None
     # B3, workspace tier only. `None` on every other tier — a bundled template
     # has an author rather than a publisher, and no row to unpublish.
     #
@@ -424,10 +464,34 @@ class CatalogEntry(BaseModel):
     # interchangeable.
     published_by: str | None = None
     template_id: str | None = None
+    # C3. `published_at` drives §02 §7's "New" rule (a template with too few
+    # downloads to show a number, published inside 60 days, reads "New") and
+    # the workspace tier's "Published by Priya · 3 weeks ago"; `updated_at` is
+    # the detail hero's "updated 9 days ago". Both are `None` on the bundled
+    # tier, which ships with the image and has no publication event of its own.
+    published_at: str | None = None
+    updated_at: str | None = None
+    #: Where "Vote on tamtree.dev" points, when the index publishes it. Never
+    #: derived from the registry origin — see `RegistryEntry.vote_url`.
+    vote_url: str | None = None
+
+
+class CatalogFederationOut(BaseModel):
+    """§01 §2.7's degraded states as a value the frontend switches on, rather
+    than something it infers from an empty list. "Off" and "empty" are
+    different pages and the user is owed the difference."""
+
+    enabled: bool
+    # "ok" | "stale" | "unreachable" | "unverified" | "disabled"
+    state: str
+    #: Only on "stale" — how old the cache being rendered is ("as of 2 days ago").
+    age_seconds: int | None = None
+    generated_at: str | None = None
 
 
 class CatalogPage(BaseModel):
     items: list[CatalogEntry]
+    federation: CatalogFederationOut = CatalogFederationOut(enabled=False, state="disabled")
 
 
 class TemplateDetailOut(CatalogEntry):
@@ -496,17 +560,72 @@ async def _load_workspace_package(slug: str, ctx: WorkspaceContext, deps: V1Deps
     return data
 
 
-async def _acquire(source: PackageSource, ctx: WorkspaceContext, deps: V1Deps) -> TemplatePackage:
+async def _load_registry_package(
+    entry_id: str, request: Request, ctx: WorkspaceContext, deps: V1Deps
+) -> bytes:
+    """C3: the package behind a federated catalog entry, proven against the
+    signed index before a single byte of it is parsed.
+
+    §02 §4's chain is **index signature → entry digest → downloaded bytes**.
+    C2 built the first link; this is the second and third, and it is why the
+    vendor and community tiers can offer an `Install` button at all. The index
+    is re-loaded rather than trusted from the client: it is cached for the hour
+    so this is normally free, and the entry id the browser sent decides
+    *nothing* on its own — it only selects a row out of content this instance
+    verified for itself.
+
+    The gate is re-checked here too. A workspace that has turned the community
+    catalog off must not be installable from it by anyone who kept a tab open.
+    """
+    async with _tx(deps, ctx.workspace_id) as conn:
+        result, config = await _load_federated(request, conn)
+    if not config.enabled or result is None:
+        raise ApiError(
+            422, "federation_disabled", "the community catalog is turned off for this workspace"
+        )
+    if result.state == "unverified":
+        raise ApiError(
+            422,
+            "index_unverified",
+            "the community catalog didn't pass its signature check, so nothing was installed",
+        )
+    entry = find_entry(result, entry_id)
+    if entry is None:
+        raise ApiError(404, "not_found", f"no catalog entry {entry_id!r} in the registry index")
+    # The same seam C2 uses for the index fetch, so a test drives both halves
+    # of the chain through one factory and the package fetch is as observable
+    # as the index fetch is.
+    factory = getattr(request.app.state, "registry_http_client_factory", None) or (
+        lambda: SafeHttpClient(max_response_bytes=MAX_PACKAGE_BYTES)
+    )
+    client = factory()
+    try:
+        return await fetch_package(entry=entry, client=client)
+    except PackageVerificationError as error:
+        raise ApiError(422, "package_unverified", str(error)) from error
+    finally:
+        await client.aclose()
+
+
+async def _acquire(
+    source: PackageSource, ctx: WorkspaceContext, deps: V1Deps, request: Request
+) -> TemplatePackage:
     provided = [
         value
-        for value in (source.data_base64, source.url, source.gallery, source.workspace)
+        for value in (
+            source.data_base64,
+            source.url,
+            source.gallery,
+            source.workspace,
+            source.registry,
+        )
         if value is not None
     ]
     if len(provided) != 1:
         raise ApiError(
             422,
             "validation_error",
-            "provide exactly one of data_base64, url, gallery, or workspace",
+            "provide exactly one of data_base64, url, gallery, workspace, or registry",
         )
     if source.data_base64 is not None:
         try:
@@ -517,6 +636,8 @@ async def _acquire(source: PackageSource, ctx: WorkspaceContext, deps: V1Deps) -
         data = await _fetch_url(source.url)
     elif source.gallery is not None:
         data = _load_gallery_package(str(source.gallery))
+    elif source.registry is not None:
+        data = await _load_registry_package(str(source.registry), request, ctx, deps)
     else:
         data = await _load_workspace_package(str(source.workspace), ctx, deps)
     try:
@@ -651,6 +772,20 @@ def _shape_out(shape: Shape | None) -> ShapeOut | None:
     )
 
 
+def _iso(value: Any) -> str | None:
+    """A timestamp as the wire string `CatalogEntry` carries.
+
+    The field is typed `str` rather than `datetime` because the federated half
+    of the same field arrives as a string out of a JSON index (§02 §6) — one
+    type on the wire beats two shapes the frontend has to tell apart.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
 def _workspace_catalog_entry(
     row: WorkspaceTemplateRow, *, readiness: str, missing: list[MissingOut]
 ) -> CatalogEntry:
@@ -677,8 +812,9 @@ def _workspace_catalog_entry(
         primitives=list(catalog.get("primitives") or []),
         tags=list(catalog.get("tags") or []),
         author=CatalogAuthorOut(name=author.get("name") or "Unknown author", url=author.get("url")),
-        license=catalog.get("license") or meta.license,
-        homepage=catalog.get("homepage") or meta.homepage,
+        # D-C1: `metadata` wins for both fields, on every tier.
+        license=meta.license or catalog.get("license"),
+        homepage=meta.homepage or catalog.get("homepage"),
         trust="workspace",
         requires=_requires_out(manifest.spec.requires),
         readiness=readiness,
@@ -686,9 +822,14 @@ def _workspace_catalog_entry(
         shape=ShapeOut.model_validate(row.shape) if row.shape else None,
         setup_minutes=catalog.get("setup_minutes") or 3,
         package_url=row.slug,
+        # §02 §7: local tiers show no stats. A workspace template shows
+        # "Published by Priya · 3 weeks ago" instead, which is the socially
+        # useful signal at this scale — hence the timestamps below.
         stats=None,
         published_by=row.published_by,
         template_id=row.id,
+        published_at=_iso(row.published_at),
+        updated_at=_iso(row.updated_at),
     )
 
 
@@ -755,11 +896,28 @@ def _catalog_entry(
     if catalog is not None and catalog.author is not None:
         author_name = catalog.author.name
         author_url = catalog.author.url
+    # D-C1 (2026-09-16): **`metadata.license` wins.** R10's field is the one the
+    # plugin manifest and the §18.3 license-audit gate already use, so one field
+    # stays authoritative across both package families; `catalog.license` is
+    # deprecated and read only when R10's is absent, so existing packages keep
+    # rendering. `08` §3 said the catalog block should never have redeclared it.
+    # The same precedence applies to federated entries, or one package renders
+    # two ways depending on the tier it arrived through.
     license_ = (
-        catalog.license if catalog is not None and catalog.license is not None else meta.license
+        meta.license
+        if meta.license is not None
+        else (catalog.license if catalog is not None else None)
     )
+    # D-C1 extended to `homepage` (owner, 2026-09-16, C3): the same rule, so
+    # there is one precedence to explain rather than two. `08` §3 named both
+    # fields; the license half was decided first and this half followed once
+    # the inconsistency had to be rendered on a page. A package that sets both
+    # now shows the R10 field; one that sets only `catalog.homepage` is
+    # unaffected.
     homepage = (
-        catalog.homepage if catalog is not None and catalog.homepage is not None else meta.homepage
+        meta.homepage
+        if meta.homepage is not None
+        else (catalog.homepage if catalog is not None else None)
     )
 
     return CatalogEntry(
@@ -787,6 +945,143 @@ def _catalog_entry(
     )
 
 
+def _registry_catalog_entry(
+    entry: RegistryEntry, *, readiness: str, missing: list[MissingOut], requires: Any
+) -> CatalogEntry:
+    """Project one signed index entry into the same `CatalogEntry` the local
+    tiers use (§02 §6: "one type to render").
+
+    **`trust` comes off the signed index, never off the package.** That is the
+    whole of TP-D8 in one line: a manifest's `metadata.publisher` is a
+    self-declared string in a YAML file, so it is display attribution only, and
+    what an entry is *entitled* to claim is attested by the signature over the
+    index it arrived in.
+    """
+    publisher = entry.publisher
+    author_name = publisher.name if publisher is not None else "Unknown author"
+    author_url = publisher.url if publisher is not None else None
+    # The verified domain is a `vendor` claim and only a `vendor` claim. A
+    # community entry may carry a publisher block — anyone can write one — and
+    # rendering "Verified publisher · …" off it would hand the weakest tier the
+    # strongest sentence on the page.
+    verified_domain = (
+        publisher.verified_domain if publisher is not None and entry.trust == "vendor" else None
+    )
+    stats = (
+        CatalogStatsOut(**entry.stats.model_dump(exclude_none=False))
+        if entry.stats is not None
+        else None
+    )
+    return CatalogEntry(
+        id=entry.id,
+        name=entry.name,
+        version=entry.version,
+        title=entry.title,
+        description=entry.description,
+        summary=entry.summary or entry.description,
+        category=entry.category,
+        integrations=list(entry.integrations),
+        primitives=list(entry.primitives),
+        tags=list(entry.tags),
+        author=CatalogAuthorOut(name=author_name, url=author_url, verified_domain=verified_domain),
+        license=entry.license,
+        homepage=entry.homepage,
+        trust=entry.trust,
+        requires=_requires_out(requires),
+        readiness=readiness,
+        missing=missing,
+        shape=_shape_out_from_dict(entry.shape),
+        setup_minutes=entry.setup_minutes,
+        # The registry's own URL. The client never fetches it — install goes
+        # through the wizard's import path, which re-verifies the digest.
+        package_url=entry.package_url,
+        stats=stats,
+        published_at=entry.published_at,
+        updated_at=entry.updated_at,
+        # https-only, and dropped rather than rendered otherwise: this is the
+        # one field on the page that sends someone off the instance, and it
+        # arrives from a community-writable index.
+        vote_url=entry.vote_url if (entry.vote_url or "").startswith("https://") else None,
+    )
+
+
+def _shape_out_from_dict(shape: dict[str, Any] | None) -> ShapeOut | None:
+    """§02 §3's shape as it travels in the index. Malformed geometry costs the
+    card its picture, never its entry — the rest of the entry still renders."""
+    if not shape:
+        return None
+    try:
+        return ShapeOut.model_validate(shape)
+    except ValidationError:
+        return None
+
+
+#: A federated entry whose `requires` the SDK model refuses. The registry
+#: published something this instance cannot reason about, so it is surfaced as
+#: blocked rather than dropped: a silently missing card is a worse bug report
+#: than a card that says why it cannot be installed.
+_MALFORMED_REQUIRES = MissingOut(
+    kind="plugins", detail="this entry's requirements could not be read"
+)
+
+
+def _federated_entries(
+    result: IndexResult, loaded_plugins: dict[str, Any], inputs: _ReadinessInputs
+) -> list[CatalogEntry]:
+    """C2's done-when: entries from a verified index appear in the vendor and
+    community tiers **with readiness computed locally**.
+
+    Locally is the point — §02 §6's index is a static file that knows nothing
+    about this workspace, and §01 §6 promises nothing about the workspace is
+    ever sent. Both hold only because this loop runs here.
+    """
+    items: list[CatalogEntry] = []
+    for entry in result.entries:
+        try:
+            requires = TemplateRequires.model_validate(entry.requires.model_dump())
+        except ValidationError:
+            items.append(
+                _registry_catalog_entry(
+                    entry,
+                    readiness="blocked",
+                    missing=[_MALFORMED_REQUIRES],
+                    requires=TemplateRequires(),
+                )
+            )
+            continue
+        readiness, missing = _compute_readiness(requires, loaded_plugins, inputs)
+        items.append(
+            _registry_catalog_entry(entry, readiness=readiness, missing=missing, requires=requires)
+        )
+    return items
+
+
+async def _load_federated(
+    request: Request, conn: AsyncConnection
+) -> tuple[IndexResult | None, RegistryConfig]:
+    """Read the gate, and fetch only if it is on.
+
+    **No client is constructed when the setting is off** — that is how C2's
+    "the setting off ⇒ no fetch is attempted at all" is provable rather than
+    merely true today.
+    """
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    config = await read_registry_config(conn, default_url=settings.registry_url)
+    if not config.enabled:
+        return None, config
+    factory = getattr(request.app.state, "registry_http_client_factory", None) or (
+        lambda: SafeHttpClient(max_response_bytes=MAX_INDEX_BYTES)
+    )
+    client = factory()
+    try:
+        result = await load_index(
+            url=config.url, public_key=settings.registry_public_key, client=client
+        )
+    finally:
+        await client.aclose()
+    return result, config
+
+
 # A2: the `InstallResult` field name and the `template_install_resources.kind`
 # it records as. `skill_versions` is deliberately absent — it is a second map
 # over the same skills already covered by `skills`.
@@ -804,12 +1099,22 @@ _RESOURCE_KIND_FIELDS: tuple[tuple[str, str], ...] = (
 
 def _install_source(body: PackageSource) -> tuple[str, str | None]:
     """The same discriminator `_acquire` validated, restated as
-    `template_installs.source_kind` / `source_ref` — gallery slug or URL,
-    `None` for an inline upload."""
+    `template_installs.source_kind` / `source_ref` — gallery slug, URL,
+    workspace slug or registry entry id, `None` for an inline upload.
+
+    `workspace` and `registry` joined the enum in `1789600000`. Until then a
+    B3 workspace install recorded itself as a **file** upload, which made the
+    installs list say a template came from someone's disk when it came from the
+    workspace catalog — provenance that reads wrong is worse than none.
+    """
     if body.gallery is not None:
         return "gallery", body.gallery
     if body.url is not None:
         return "url", body.url
+    if body.workspace is not None:
+        return "workspace", body.workspace
+    if body.registry is not None:
+        return "registry", body.registry
     return "file", None
 
 
@@ -945,6 +1250,24 @@ async def _resolve_display_names(
 # -- routes ---------------------------------------------------------------------
 
 
+class RegistryConfigOut(BaseModel):
+    """C1's read shape. `default_url` travels so the settings form can show what
+    clearing the override would fall back to, without a second request."""
+
+    enabled: bool
+    url: str
+    url_is_override: bool
+    default_url: str
+
+
+class RegistryConfigIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    #: `None` or "" clears the override and follows the instance default.
+    url: str | None = None
+
+
 @templates_router.get("/flows/{flow_id}/export")
 async def export_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Response:
     """The flow + its dependency closure as a downloadable template zip."""
@@ -1066,9 +1389,9 @@ def _grants_out(grants: PackageGrants) -> GrantsOut:
 
 @templates_router.post("/templates/inspect")
 async def inspect_template(
-    body: InspectRequest, ctx: WorkspaceDep, deps: DepsDep
+    body: InspectRequest, request: Request, ctx: WorkspaceDep, deps: DepsDep
 ) -> InspectResponse:
-    package = await _acquire(body, ctx, deps)
+    package = await _acquire(body, ctx, deps, request)
     try:
         # Read-only, in the caller's workspace scope: what the wizard's Names
         # step (A13) is built from, and what it skips itself when empty.
@@ -1080,8 +1403,10 @@ async def inspect_template(
 
 
 @templates_router.post("/templates/import", status_code=201)
-async def import_template(body: ImportRequest, ctx: WorkspaceDep, deps: DepsDep) -> ImportResponse:
-    package = await _acquire(body, ctx, deps)
+async def import_template(
+    body: ImportRequest, request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> ImportResponse:
+    package = await _acquire(body, ctx, deps, request)
     grants = derive_package_grants(package)
     if not grants.is_empty() and not body.acknowledged_grants:
         # The consent gate (H9). A 422 rather than a silent install: the summary
@@ -1226,15 +1551,22 @@ def _gallery_packages() -> list[tuple[str, TemplatePackage]]:
 
 
 @templates_router.get("/templates/catalog")
-async def list_catalog(ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
+async def list_catalog(request: Request, ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
     """A3: the enriched gallery (§02 §6 entries) with readiness computed
     against this workspace (§8). Additive — `GET /templates/gallery` above is
-    untouched; the frontend moves to this route in A5."""
+    untouched; the frontend moves to this route in A5.
+
+    C2 adds the vendor and community tiers from the signed registry index, when
+    the workspace has turned them on. All four tiers are the same entry shape
+    and all four have readiness computed here, against this workspace —
+    federation changes where an entry's *description* came from, never where
+    the judgement about it is made."""
     manifests = {name: impl.manifest for name, impl in deps.registry.nodes().items()}
     loaded_plugins = deps.registry.plugins()
     async with _tx(deps, ctx.workspace_id) as conn:
         inputs = await _readiness_inputs(conn, ctx.workspace_id)
         rows = await list_workspace_templates(conn)
+        federated, config = await _load_federated(request, conn)
     items: list[CatalogEntry] = []
     for _slug, package in _gallery_packages():
         requires = package.manifest.spec.requires
@@ -1251,7 +1583,97 @@ async def list_catalog(ctx: WorkspaceDep, deps: DepsDep) -> CatalogPage:
         manifest = TemplateManifest.model_validate(row.manifest)
         readiness, missing = _compute_readiness(manifest.spec.requires, loaded_plugins, inputs)
         items.append(_workspace_catalog_entry(row, readiness=readiness, missing=missing))
-    return CatalogPage(items=items)
+    # C2's third and fourth tiers. An `unverified` or `unreachable` index
+    # contributes **zero** entries — §02 §4 forbids falling back to unverified
+    # content, and §01 §2.7 wants the official and workspace tiers to keep
+    # working regardless. Neither state is allowed to empty the page.
+    if federated is not None:
+        items.extend(_federated_entries(federated, loaded_plugins, inputs))
+    return CatalogPage(
+        items=items,
+        federation=CatalogFederationOut(
+            enabled=config.enabled,
+            state=federated.state if federated is not None else "disabled",
+            age_seconds=federated.age_seconds if federated is not None else None,
+            generated_at=federated.generated_at if federated is not None else None,
+        ),
+    )
+
+
+# -- C1: the community-catalog gate (§01 §6) ----------------------------------
+#
+# Declared ahead of `/templates/{source}/{name}` for the same path-precedence
+# reason `/judge-profile` is: a one-segment literal cannot be swallowed by a
+# two-segment parameterised route today, but the ordering is free insurance if
+# either route ever grows a segment.
+
+
+@templates_router.get("/templates/registry")
+async def get_registry_config(
+    request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> RegistryConfigOut:
+    """The workspace's community-catalog configuration.
+
+    Readable by any member (`viewer`) — the catalog page renders a different
+    empty state depending on whether the tiers are off or merely empty, so it
+    has to be able to ask. Changing it is `admin`; see the PUT.
+    """
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    async with _tx(deps, ctx.workspace_id) as conn:
+        config = await read_registry_config(conn, default_url=settings.registry_url)
+    return RegistryConfigOut(
+        enabled=config.enabled,
+        url=config.url,
+        url_is_override=config.url_is_override,
+        default_url=settings.registry_url,
+    )
+
+
+@templates_router.put("/templates/registry")
+async def put_registry_config(
+    body: RegistryConfigIn, request: Request, ctx: WorkspaceDep, deps: DepsDep
+) -> RegistryConfigOut:
+    """Turn the community catalog on or off, and optionally point this workspace
+    at its own mirror. Owner/admin only, audited either way."""
+    if not role_at_least(ctx.role, "admin"):
+        raise ApiError(
+            403,
+            "forbidden",
+            "only an owner or admin can change the community catalog setting",
+        )
+    override = (body.url or "").strip() or None
+    if override is not None and not override.startswith("https://"):
+        # Refused here as well as at fetch time. `SafeHttpClient` is what
+        # actually stops SSRF (SEC-C1) and C2 fetches through it, but a plain
+        # sentence at the moment of typing beats a failed fetch an hour later.
+        raise ApiError(422, "invalid_url", "the registry URL must start with https://")
+
+    settings = getattr(request.app.state, "settings", None) or Settings()
+    async with _tx(deps, ctx.workspace_id) as conn:
+        before = await read_registry_config(conn, default_url=settings.registry_url)
+        await write_registry_config(conn, enabled=body.enabled, url_override=override)
+        await record_audit(
+            conn,
+            ctx,
+            action="workspace.community_catalog",
+            target_type="workspace",
+            target_id=ctx.workspace_id,
+            metadata={
+                "enabled": body.enabled,
+                "was_enabled": before.enabled,
+                # The URL is operator configuration, not workspace content —
+                # recording it is what makes "who pointed us at that mirror"
+                # answerable.
+                "url_override": override,
+                "was_url_override": before.url if before.url_is_override else None,
+            },
+        )
+    return RegistryConfigOut(
+        enabled=body.enabled,
+        url=override or settings.registry_url,
+        url_is_override=override is not None,
+        default_url=settings.registry_url,
+    )
 
 
 @templates_router.get("/templates/installs")

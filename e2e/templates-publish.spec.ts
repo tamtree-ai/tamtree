@@ -67,7 +67,9 @@ async function createFlow(page: Page, name: string): Promise<string> {
 
 async function openWorkspaceTab(page: Page) {
   await page.goto('/templates');
-  await page.getByRole('tab', { name: /Workspace/ }).click();
+  // C3 renamed the tabs to §01 §2.2's labels: "Workspace" is now "From your
+  // workspace".
+  await page.getByRole('tab', { name: /your workspace/i }).click();
 }
 
 test('B4 publish journey: editor → workspace tier → install → unpublish', async ({ page }) => {
@@ -110,7 +112,7 @@ test('B4 publish journey: editor → workspace tier → install → unpublish', 
 
   // -- 3: it is on the wall, in the Workspace tab, with the edited title -----
   await openWorkspaceTab(page);
-  await expect(page.getByRole('tab', { name: /Workspace 1/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /your workspace\s*1/i })).toBeVisible();
   const card = page.getByRole('link', { name: published, exact: true });
   await expect(card).toBeVisible();
   await page.screenshot({ path: `${SHOTS}/3-workspace-tab.png` });
@@ -166,8 +168,13 @@ test('B4 publish journey: editor → workspace tier → install → unpublish', 
   expect(deleteResponse.status(), await deleteResponse.text()).toBe(200);
 
   // -- 6: the tab empties, and both installed copies are untouched -----------
-  await openWorkspaceTab(page);
-  await expect(page.getByText('Nothing published from this workspace yet.')).toBeVisible();
+  // C3: an emptied tier goes back to being structurally empty, so the tab
+  // disables itself again and its reason returns under the strip. That the
+  // *count* falls to zero is the assertion B4 cared about; where the sentence
+  // renders is C3's business.
+  await page.goto('/templates');
+  await expect(page.getByRole('tab', { name: /your workspace\s*0/i })).toBeDisabled();
+  await expect(page.getByText(/Nobody here has published a template yet/)).toBeVisible();
   await page.goto('/flows');
   await page.getByRole('radio', { name: 'Table' }).click();
   await expect(page.locator('tbody tr').filter({ hasText: `Nightly digest ${STAMP}` })).toHaveCount(
@@ -177,13 +184,19 @@ test('B4 publish journey: editor → workspace tier → install → unpublish', 
 
 test('B4 the boundary: another workspace never sees the published entry', async ({ page }) => {
   await registerFreshUser(page, 'neighbour');
-  await openWorkspaceTab(page);
+  await page.goto('/templates');
 
   // Registering creates a fresh workspace, and the workspace tier is scoped by
   // RLS — so whatever the run above published is invisible here. This is the
   // assertion that stands in for `03` §5 B4's "install into a second
   // workspace", which the product refuses by design.
-  await expect(page.getByText('Nothing published from this workspace yet.')).toBeVisible();
+  //
+  // C3 changed how that emptiness reads: §01 §2.2 disables a structurally
+  // empty tab and prints its reason under the strip, so the tab can no longer
+  // be opened — which is why this no longer clicks it. The sentence is the
+  // same one B4 asserted, in the place it now lives.
+  await expect(page.getByRole('tab', { name: /your workspace/i })).toBeDisabled();
+  await expect(page.getByText(/Nobody here has published a template yet/)).toBeVisible();
 
   const catalog = await page.request.get('/api/templates/catalog');
   expect(catalog.ok()).toBe(true);

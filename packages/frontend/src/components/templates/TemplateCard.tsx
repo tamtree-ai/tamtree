@@ -4,7 +4,7 @@
  * identity/description/chips/footer stack.
  */
 
-import { Download } from 'lucide-react';
+import { Download, Settings2 } from 'lucide-react';
 
 import { Button, EntityCard, Identifier, TagList } from '../ui';
 import { categoryLabel, readinessLine, readinessTone, setupMinutesLabel } from '../../lib/template-card';
@@ -14,9 +14,14 @@ import { TemplateCover } from '../TemplateCover';
 export function TemplateCard({
   entry,
   onInstall,
+  onManage,
 }: {
   entry: CatalogEntry;
   onInstall: () => void;
+  /** B3: passed only for a workspace-tier entry this person may unpublish —
+   *  its publisher, or an admin. Absent everywhere else, which is what keeps
+   *  `Manage` off the bundled tier entirely. */
+  onManage?: () => void;
 }) {
   return (
     <EntityCard
@@ -50,6 +55,28 @@ export function TemplateCard({
           <span>{readinessLine(entry)}</span>
           <span className="shrink-0">{setupMinutesLabel(entry.setup_minutes)}</span>
         </>
+      }
+      /* B3: `Manage` is unpublish-only in v1 (`01` §5, `03` §5) — there is no
+       * version-bump control and no "Coming soon" hover for one, because a
+       * versioning endpoint does not exist and a v1 advertising a feature it
+       * does not have is worse than a v1 without it. Hover/focus-revealed
+       * rather than pinned: installing is the wall's action, managing is the
+       * publisher's, and `Install` above stays the card's always-on one. */
+      actions={
+        onManage ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={<Settings2 className="h-4 w-4" aria-hidden />}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onManage();
+            }}
+          >
+            Manage
+          </Button>
+        ) : undefined
       }
       /* Always visible, not hover-revealed (unlike `actions`): installing is
        * this page's one primary action, so it gets the `pin` slot's

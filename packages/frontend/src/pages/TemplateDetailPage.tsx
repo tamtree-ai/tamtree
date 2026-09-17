@@ -6,9 +6,11 @@
  * Save, no delete — the one action is Install, reusing the same `ImportWizard`
  * the card's pinned button opens.
  *
- * The readme renders as plain text, not markdown. `dangerouslySetInnerHTML`
- * appears nowhere in this app today (A7b, still owed, is that surface) — a
- * detail page is not the place to add the app's first untrusted-HTML render.
+ * The readme renders through `ReadmeMarkdown` (A7b), which maps a closed
+ * markdown AST onto React elements and builds no markup string — so this page
+ * gained rendered structure without the app gaining a
+ * `dangerouslySetInnerHTML` call. See `lib/readme-markdown.ts` for why that is
+ * the shape rather than a sanitiser.
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -33,6 +35,7 @@ import {
   TagList,
 } from '../components/ui';
 import { ImportWizard } from '../components/templates/ImportWizard';
+import { ReadmeMarkdown } from '../components/templates/ReadmeMarkdown';
 import { TemplateCover } from '../components/TemplateCover';
 import { usePageHeader } from '../layouts/AppShell';
 import { categoryLabel, readinessLabel, readinessTone } from '../lib/template-card';
@@ -169,10 +172,10 @@ export function TemplateDetailPage() {
                 density="page"
                 icon={ScrollText}
                 title="Readme"
-                description="The package's own notes, shown as plain text."
+                description="The package's own notes, as the author wrote them."
               >
-                <div className="max-h-[480px] overflow-y-auto p-5 font-mono text-sm whitespace-pre-wrap text-ink-2">
-                  {record.readme}
+                <div className="max-h-[480px] overflow-y-auto p-5">
+                  <ReadmeMarkdown source={record.readme} />
                 </div>
               </Section>
             )}

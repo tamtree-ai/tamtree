@@ -546,3 +546,132 @@ describe('TemplatesPage installed packages', () => {
     expect(await within(installedSection).findByRole('link', { name: 'Support crew' })).toBeTruthy();
   });
 });
+
+/* B3 — the workspace tier. The tab and its count came with A5 and B1; what is
+   new here is that an entry in it is installable (its package is in the object
+   store, not in `examples/templates/`), that `Manage` reaches exactly its
+   publisher and admins, and that an empty tab says where to publish rather
+   than offering to clear filters that are not set. */
+
+const WORKSPACE_ENTRY = entry({
+  id: 'workspace/front-line-support',
+  name: 'front-line-support',
+  title: 'Front-line support',
+  description: 'Published from this workspace.',
+  trust: 'workspace',
+  package_url: 'front-line-support',
+  published_by: 'user-me',
+  template_id: 'tpl-1',
+});
+
+const ME = { id: 'user-me', email: 'me@example.com', name: 'Me', workspace_id: 'ws-1', workspace_name: 'Acme', role: 'editor' };
+
+function stubWorkspaceTier({
+  items = [entry(), WORKSPACE_ENTRY],
+  me = ME,
+  unpublish,
+}: {
+  items?: CatalogEntry[];
+  me?: Record<string, unknown>;
+  unpublish?: () => Response;
+} = {}) {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0];
+    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(me));
+    if (path.endsWith('/api/templates/catalog')) return Promise.resolve(json({ items }));
+    if (/\/api\/templates\/workspace\/[^/]+$/.test(path) && init?.method === 'DELETE')
+      return Promise.resolve(unpublish ? unpublish() : json({ ...WORKSPACE_ENTRY, id: 'tpl-1' }));
+    if (path.endsWith('/api/templates/inspect') && init?.method === 'POST')
+      return Promise.resolve(json(INSPECTION));
+    return Promise.resolve(json({ items: [] }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+/** Radix's `TabsTrigger` switches on `mousedown`, not on `click` — a plain
+ *  `fireEvent.click` leaves the Official tab selected and the assertions
+ *  looking at the wrong grid. */
+async function openWorkspaceTab() {
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: /Workspace/ }));
+}
+
+describe('TemplatesPage workspace tier (B3)', () => {
+  it('installs a workspace entry through its published slug, not the gallery', async () => {
+    const fetchMock = stubWorkspaceTier();
+    renderPage();
+    await openWorkspaceTab();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Install' }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith('/api/templates/inspect') &&
+          (init as RequestInit | undefined)?.method === 'POST',
+      );
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String((call![1] as RequestInit).body)) as Record<string, unknown>;
+      expect(body.workspace).toBe('front-line-support');
+      expect(body.gallery).toBeUndefined();
+    });
+  });
+
+  it('offers Manage to the publisher, and unpublish says installed copies are unaffected', async () => {
+    const fetchMock = stubWorkspaceTier();
+    renderPage();
+    await openWorkspaceTab();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
+
+    await screen.findByText('Unpublish Front-line support?');
+    expect(screen.getByText('Anything already installed from it keeps working.')).toBeTruthy();
+    expect(screen.getByText(/An install is a copy, not a link/)).toBeTruthy();
+    // v1 is unpublish-only: no bump-version control, not even a disabled one.
+    expect(screen.queryByText(/bump version/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === 'DELETE',
+      );
+      expect(String(call?.[0])).toContain('/api/templates/workspace/tpl-1');
+    });
+  });
+
+  it('hides Manage from an editor who did not publish it', async () => {
+    stubWorkspaceTier({ me: { ...ME, id: 'user-someone-else' } });
+    renderPage();
+    await openWorkspaceTab();
+
+    await screen.findByText('Front-line support');
+    expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
+  });
+
+  it('offers Manage to an admin who did not publish it', async () => {
+    stubWorkspaceTier({ me: { ...ME, id: 'user-someone-else', role: 'admin' } });
+    renderPage();
+    await openWorkspaceTab();
+
+    expect(await screen.findByRole('button', { name: 'Manage' })).toBeTruthy();
+  });
+
+  it('never offers Manage on the bundled tier', async () => {
+    stubWorkspaceTier({ me: { ...ME, role: 'owner' } });
+    renderPage();
+
+    await screen.findByText('Support crew');
+    expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
+  });
+
+  it('tells an empty workspace tab where to publish instead of offering to clear filters', async () => {
+    stubWorkspaceTier({ items: [entry()] });
+    renderPage();
+    await openWorkspaceTab();
+
+    await screen.findByText('Nothing published from this workspace yet.');
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+  });
+});

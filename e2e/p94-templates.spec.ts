@@ -105,19 +105,31 @@ test('P9.4 templates catalog journey', async ({ page }) => {
   await page.screenshot({ path: `${SHOTS}/1-gallery.png` });
   await assertACardPerEntry(page, official);
 
-  // -- 2: the "Ready to install" facet narrows to readiness=ready -------------
-  // (this corpus is deliberately credential-free (A8), so "Needs setup" and
-  // "Blocked" are the negative case that proves the facet actually filters —
-  // "Ready to install" alone would trivially still show all 13.)
+  // -- 2: each readiness facet narrows the wall to exactly its own entries ----
+  // Counted from the catalog this run actually fetched, not from what the
+  // corpus held when this was written. The original asserted "Needs setup" and
+  // "Blocked" were both empty because A8's corpus was credential-free — which
+  // stopped being true when `tech-news-digest` (a model + MCP slot) joined it,
+  // and left the facet gate asserting a fact about the fixture instead of a
+  // property of the filter. Whichever facets are empty here still carry the
+  // negative case; the ones that are not now carry a positive one too.
   await page.goto('/templates');
   await openReadinessFilter(page);
-  await selectReadiness(page, 'Needs setup');
-  await expect(page.getByText('No templates match these filters.')).toBeVisible();
-  await selectReadiness(page, 'Blocked');
-  await expect(page.getByText('No templates match these filters.')).toBeVisible();
-  await selectReadiness(page, 'Ready to install');
-  await expect(page.getByText('No templates match these filters.')).toHaveCount(0);
-  await expect(page.getByText(new RegExp(`Showing 1–\\d+ of ${readyCount}`))).toBeVisible();
+  for (const [label, readiness] of [
+    ['Needs setup', 'needs-setup'],
+    ['Blocked', 'blocked'],
+    ['Ready to install', 'ready'],
+  ] as const) {
+    const expected = official.filter((e) => e.readiness === readiness).length;
+    await selectReadiness(page, label);
+    if (expected === 0) {
+      await expect(page.getByText('No templates match these filters.')).toBeVisible();
+    } else {
+      await expect(page.getByText('No templates match these filters.')).toHaveCount(0);
+      await expect(page.getByText(new RegExp(`Showing 1–\\d+ of ${expected}`))).toBeVisible();
+    }
+  }
+  expect(readyCount).toBeGreaterThan(0);
   await page.getByRole('button', { name: 'Clear filters' }).click();
 
   // -- 3: opening a card navigates to the detail route, readiness block present

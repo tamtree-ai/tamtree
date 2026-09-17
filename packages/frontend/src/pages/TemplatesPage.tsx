@@ -36,7 +36,9 @@ import {
 import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
 import { ImportWizard } from '../components/templates/ImportWizard';
 import { TemplateCard } from '../components/templates/TemplateCard';
+import { UnpublishTemplateDialog } from '../components/templates/UnpublishTemplateDialog';
 import { relativeTime } from '../lib/format';
+import { useSession } from '../lib/session';
 import { clampPage, pageCountOf, pageSlice } from '../lib/pagination';
 import { categoryLabel } from '../lib/template-card';
 import {
@@ -293,9 +295,21 @@ export function TemplatesPage() {
   const catalog = useQuery({ queryKey: ['template-catalog'], queryFn: listCatalog });
   const installs = useQuery({ queryKey: ['template-installs'], queryFn: listInstalls });
 
+  const session = useSession();
+  /* B3: `Manage` belongs to the entry's publisher and to admins — the same
+     rule `delete_workspace_template` enforces, mirrored here so the button
+     is absent rather than present-and-refused. An admin is who you escalate
+     to when the publisher has left. */
+  const isAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const canManage = (entry: CatalogEntry) =>
+    entry.trust === 'workspace' &&
+    entry.template_id != null &&
+    (isAdmin || (session.data != null && entry.published_by === session.data.id));
+
   const [picking, setPicking] = useState(false);
   const [source, setSource] = useState<TemplateSource | null>(null);
   const [highlightInstallId, setHighlightInstallId] = useState<string | null>(null);
+  const [managing, setManaging] = useState<CatalogEntry | null>(null);
 
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState(ANY_CATEGORY);
@@ -501,7 +515,18 @@ export function TemplatesPage() {
             </TabsList>
           </Tabs>
 
-          {visible.length === 0 ? (
+          {visible.length === 0 && tier === 'workspace' && tierCounts.workspace === 0 ? (
+            /* B3: an empty workspace tab is not a failed filter. Nothing has
+               been published here yet, and the way to change that is in a
+               workflow's own editor rather than on this page — so this state
+               says where to go instead of offering a Clear filters button
+               that would change nothing. */
+            <EmptyState
+              className="mt-6"
+              title="Nothing published from this workspace yet."
+              detail="Open a workflow, then ⋯ → Publish as template. It joins this tab, and anyone here can install a copy of it."
+            />
+          ) : visible.length === 0 ? (
             <EmptyState
               className="mt-6"
               variant="results"
@@ -517,7 +542,22 @@ export function TemplatesPage() {
             <>
               <CardGrid className="mt-4">
                 {pageRows.map((entry) => (
-                  <TemplateCard key={entry.id} entry={entry} onInstall={() => setSource({ gallery: entry.name })} />
+                  <TemplateCard
+                    key={entry.id}
+                    entry={entry}
+                    /* B3: a workspace entry's package lives in the object
+                       store, not in `examples/templates/` — `gallery:` would
+                       404 on it. `package_url` is the catalog spec's internal
+                       reference, which for this tier is the published slug. */
+                    onInstall={() =>
+                      setSource(
+                        entry.trust === 'workspace'
+                          ? { workspace: entry.package_url }
+                          : { gallery: entry.name },
+                      )
+                    }
+                    onManage={canManage(entry) ? () => setManaging(entry) : undefined}
+                  />
                 ))}
               </CardGrid>
               <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
@@ -534,6 +574,14 @@ export function TemplatesPage() {
         </>
       )}
 
+      {managing && managing.template_id && (
+        <UnpublishTemplateDialog
+          entry={managing}
+          templateId={managing.template_id}
+          onClose={() => setManaging(null)}
+          onUnpublished={() => setManaging(null)}
+        />
+      )}
       {picking && (
         <ImportSourceDialog
           onClose={() => setPicking(false)}

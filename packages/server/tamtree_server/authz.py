@@ -256,6 +256,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # export walks prompts/skills across the closure — an editor concern, not
     # read-only browsing (P9.4)
     ("GET", "/api/flows/{flow_id}/export"): _EDITOR,
+    # B2: read-only, but editor-gated like the export it previews — a viewer
+    # cannot publish, so previewing a publish tells them nothing they can act on.
+    ("GET", "/api/flows/{flow_id}/publish-preview"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
     ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,
@@ -471,6 +474,10 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/templates/catalog"): _VIEWER,
     ("GET", "/api/templates/{source}/{name}"): _VIEWER,
     # -- template provenance (A1-A4) — read-only, so viewer like every other GET
+    # -- workspace catalog (templates-page B1) — publishing is an editor act,
+    #    and the row-level "publisher or admin" rule is enforced in-handler ---
+    ("POST", "/api/templates/publish"): _EDITOR,
+    ("DELETE", "/api/templates/workspace/{template_id}"): _EDITOR,
     ("GET", "/api/templates/installs"): _VIEWER,
     ("GET", "/api/templates/installs/{install_id}"): _VIEWER,
     ("GET", "/api/templates/origin/{kind}/{resource_id}"): _VIEWER,

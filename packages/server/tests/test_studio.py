@@ -1395,8 +1395,10 @@ async def test_steps_carry_the_usage_and_timings_the_timeline_draws(
     `run_steps` stores neither a start nor a finish — `record_step` writes the
     row once, when the step is already over — so the server derives the pair
     from `updated_at` and `duration_ms` rather than making every client repeat
-    the trick. `model`/`provider` are not on `run_steps` either (the column is
-    never written); `usage_ledger` is where they actually live.
+    the trick. `model`/`provider` come off `usage_ledger`, which is the only
+    row carrying both — `run_steps` gained a written `model` with the
+    Router-poisoning fix but has no `provider` column, and a run recorded
+    before that fix has a NULL one.
     """
     flow = await _create_flow(api)
     started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()

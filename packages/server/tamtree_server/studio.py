@@ -389,9 +389,11 @@ class StudioStepOut(StepOut):
       is over, so `updated_at` *is* the finish). The start is that finish minus
       the duration, and is `None` when the duration is — a bar whose width was
       never measured must not be drawn.
-    * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
-      writes it; `usage_ledger` is the row that actually carries both, keyed by
-      the same `(run_id, node_id)`.
+    * **`model`/`provider`** — read from `usage_ledger`, keyed by the same
+      `(run_id, node_id)`. It is the only row that carries *both*: `run_steps`
+      has a `model` column (written since the Router-poisoning fix; NULL on
+      every row recorded before it) and no `provider` column at all. Reading
+      the ledger for the pair keeps old runs rendering exactly as they did.
 
     S1/S2 add the four fields the run tree is built from. Each is optional, for
     one reason: a run recorded before they shipped has no value to give, and the

@@ -36,7 +36,7 @@ from decimal import Decimal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.pricing import catalog_keys, pin_catalog
+from tamtree_sdk.pricing import catalog_rates, pin_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -110,33 +110,29 @@ class RefreshResult:
 def _catalog_rates(provider: str, model: str) -> tuple[Decimal, Decimal] | None:
     """litellm's per-1K rates for one model, under the key shapes its map uses.
 
-    Priced at 1,000 tokens rather than read out of litellm's dict directly: the
-    map's own field names have changed shape across releases, and
-    `cost_per_token` is the supported way to ask. It also means this and
-    `resolve_cost`'s catalog rung agree by construction — they call the same
-    function through the same key candidates.
-    """
-    try:
-        from litellm import cost_per_token
-    except ImportError:  # pragma: no cover - litellm ships with packages/ai
-        return None
+    Reads `tamtree_sdk.pricing.catalog_rates` — the same seam `resolve_cost`'s
+    catalog rung reads, so this and the ladder agree by construction about what
+    the catalog says and which key shape said it. That seam prices from a copy
+    of litellm's map frozen before any Router can poison it; this function used
+    to call `cost_per_token` against the live map and had the bug in a sharper
+    form than the ladder did, because a poisoned first key returned a zero and
+    it **gave up** rather than trying the next shape — reporting every routed
+    model as one the catalog cannot price.
 
-    for key in catalog_keys(provider, model):
-        try:
-            prompt_cost, _ = cost_per_token(model=key, prompt_tokens=1000, completion_tokens=0)
-            _, completion_cost = cost_per_token(model=key, prompt_tokens=0, completion_tokens=1000)
-        except Exception:
-            continue
-        rates = (
-            Decimal(str(prompt_cost)).quantize(Decimal("0.000001")),
-            Decimal(str(completion_cost)).quantize(Decimal("0.000001")),
-        )
-        # A model litellm knows but prices at nothing is a free provider, which
-        # `resolve_cost` already answers at its own rung. Writing a zero row
-        # here would shadow that with a rate, and a rate of zero reads as
-        # `catalog`-estimated when the truth is an exact `free`.
-        return None if rates == (Decimal(0), Decimal(0)) else rates
-    return None
+    A model litellm knows but prices at nothing never reaches here: a zero-rate
+    entry is not admitted to the snapshot at all. That is deliberate and
+    unchanged in effect — `resolve_cost` answers a genuinely free provider at
+    its own `free` rung, and writing a zero row here would shadow an exact
+    `free` with a `catalog`-estimated rate.
+    """
+    rates = catalog_rates(provider, model)
+    if rates is None:
+        return None
+    input_per_token, output_per_token = rates
+    return (
+        (input_per_token * _PER_1K).quantize(Decimal("0.000001")),
+        (output_per_token * _PER_1K).quantize(Decimal("0.000001")),
+    )
 
 
 async def refresh_catalog_pricing(engine: AsyncEngine, *, days: int = 90) -> RefreshResult:

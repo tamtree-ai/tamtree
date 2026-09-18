@@ -18,6 +18,15 @@ from typing import Any
 
 from litellm.router import Router
 from pydantic import BaseModel, Field
+from tamtree_sdk.pricing import snapshot_catalog
+
+# Before `build_router` below can run — which is to say before any `Router`
+# exists in this process, since this module is the only place one is built.
+# `Router.__init__` registers every routed model into the process-global
+# `litellm.model_cost` at zero rates, which silently turned the pricing
+# ladder's catalog rung into a $0 answer labelled `catalog`. The rung reads a
+# copy taken here instead; see `tamtree_sdk.pricing.snapshot_catalog`.
+snapshot_catalog()
 
 __all__ = [
     "FAKE_PROVIDER",

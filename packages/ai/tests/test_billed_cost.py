@@ -13,7 +13,8 @@ from typing import Any
 
 import pytest
 from tamtree_ai import nodes as ai_nodes
-from tamtree_ai.nodes import EmbedNode, LlmChatNode, _billed_cost, _billed_cost_of_response
+from tamtree_ai.models import billed_cost, billed_cost_of_response
+from tamtree_ai.nodes import EmbedNode, LlmChatNode
 from tamtree_sdk.testing import FakeExecutionContext
 
 
@@ -97,14 +98,14 @@ async def test_the_last_usage_frame_wins_so_a_repeat_never_doubles(
 def test_the_float_is_read_through_str_not_decimal_of_float() -> None:
     """`Decimal(0.1)` is 0.1000000000000000055511151231257827; `Decimal("0.1")`
     is 0.1. The ledger stores ten decimals, so the difference is visible."""
-    assert _billed_cost(0.1) == Decimal("0.1")
+    assert billed_cost(0.1) == Decimal("0.1")
 
 
 @pytest.mark.parametrize("value", [None, "", "not-a-number", float("nan"), -1.0, True])
 def test_a_figure_that_is_not_a_usable_cost_is_no_figure(value: Any) -> None:
     """A bad value must fall through to the ladder, never poison the ledger.
     `True` is in here because `bool` is an `int` and would price at $1."""
-    assert _billed_cost(value) is None
+    assert billed_cost(value) is None
 
 
 def test_the_non_streaming_cost_lives_in_litellm_s_hidden_header() -> None:
@@ -113,7 +114,7 @@ def test_the_non_streaming_cost_lives_in_litellm_s_hidden_header() -> None:
     response = SimpleNamespace(
         _hidden_params={"additional_headers": {"llm_provider-x-litellm-response-cost": 0.00007}}
     )
-    assert _billed_cost_of_response(response) == Decimal("0.00007")
+    assert billed_cost_of_response(response) == Decimal("0.00007")
 
 
 @pytest.mark.parametrize(
@@ -127,7 +128,7 @@ def test_the_non_streaming_cost_lives_in_litellm_s_hidden_header() -> None:
     ],
 )
 def test_a_response_without_the_header_is_unpriced_here(response: Any) -> None:
-    assert _billed_cost_of_response(response) is None
+    assert billed_cost_of_response(response) is None
 
 
 async def test_embed_reports_the_billed_cost_of_a_non_streamed_call(

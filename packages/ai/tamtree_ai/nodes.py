@@ -16,7 +16,7 @@ it in here would drag langchain into every worker that only runs pipelines.
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any, ClassVar
 
 import jsonschema
@@ -27,7 +27,13 @@ from tamtree_sdk.tools import ToolSpec
 
 from tamtree_ai.cascade import CascadeExhaustedError, run_cascade
 from tamtree_ai.embeddings import FAKE_EMBED_DIMS, fake_embedding
-from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
+from tamtree_ai.models import (
+    FAKE_PROVIDER,
+    ModelProfile,
+    billed_cost,
+    billed_cost_of_response,
+    build_router,
+)
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
 from tamtree_ai.skillmd import skill_bodies
 
@@ -190,34 +196,6 @@ class _Reply:
         return "".join(self.parts)
 
 
-def _billed_cost(value: Any) -> Decimal | None:
-    """A provider's own cost figure as `Decimal`, or `None` if there isn't one.
-
-    Via `str`, never `Decimal(float)`: the float carries binary noise that would
-    land in the ledger as a false twentieth decimal place.
-    """
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        cost = Decimal(str(value))
-    except (InvalidOperation, ValueError, TypeError):
-        return None
-    return cost if cost.is_finite() and cost >= 0 else None
-
-
-def _billed_cost_of_response(response: Any) -> Decimal | None:
-    """The billed figure on a **non-streaming** LiteLLM response.
-
-    LiteLLM parks it in a hidden-params header rather than on `usage`, so the
-    two shapes need two readers. Populated with no request changes of ours.
-    """
-    hidden = getattr(response, "_hidden_params", None) or {}
-    headers = hidden.get("additional_headers") or {} if isinstance(hidden, dict) else {}
-    if not isinstance(headers, dict):
-        return None
-    return _billed_cost(headers.get("llm_provider-x-litellm-response-cost"))
-
-
 def _merge_tool_call_deltas(chunk: Any, acc: dict[int, dict[str, str]]) -> None:
     """Fold one chunk's tool-call fragments into the accumulator, keyed by the
     provider's `index`. Name and id arrive once, `arguments` streams in pieces —
@@ -274,7 +252,7 @@ async def _stream_turn(
                     tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
                     tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
                     # T6: OpenRouter puts what it charged on the same frame.
-                    cost_usd = _billed_cost(getattr(usage, "cost", None))
+                    cost_usd = billed_cost(getattr(usage, "cost", None))
                 if not chunk.choices:
                     continue
                 _merge_tool_call_deltas(chunk, calls)
@@ -904,7 +882,7 @@ class EmbedNode:
                         tokens_out=0,
                         provider=profile.provider,
                         model=profile.model,
-                        cost_usd=_billed_cost_of_response(response),
+                        cost_usd=billed_cost_of_response(response),
                     )
             outputs.append(
                 Item.model_validate(

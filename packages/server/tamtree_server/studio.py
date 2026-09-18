@@ -2516,7 +2516,7 @@ async def generate_code(
     )
     messages = build_messages(body, input_names=input_names, packages=packages, sample=sample)
 
-    from tamtree_ai.models import ModelProfile, build_router
+    from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
 
     profile = ModelProfile.model_validate(raw)
     try:
@@ -2551,6 +2551,10 @@ async def generate_code(
         model=profile.model,
         tokens_in=usage["tokens_in"],
         tokens_out=usage["tokens_out"],
+        # T3: the provider's own figure, off the same response the token counts
+        # came from. Without it this row fell through to the estimated
+        # `catalog` rung for spend the provider had already priced.
+        cost_usd=billed_cost_of_response(response),
     )
 
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -2635,7 +2639,7 @@ async def infer_output_schema(
         body.code, language=body.language, input_names=input_names, sample=sample
     )
 
-    from tamtree_ai.models import ModelProfile, build_router
+    from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
 
     profile = ModelProfile.model_validate(raw)
     try:
@@ -2669,6 +2673,9 @@ async def infer_output_schema(
         model=profile.model,
         tokens_in=usage["tokens_in"],
         tokens_out=usage["tokens_out"],
+        # T3: as in `code.generate` above — the billed figure is on the
+        # response, and dropping it estimated spend that was already priced.
+        cost_usd=billed_cost_of_response(response),
     )
 
     async with _tx(deps, ctx.workspace_id) as conn:

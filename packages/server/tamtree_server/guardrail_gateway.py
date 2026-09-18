@@ -221,7 +221,11 @@ class PgGuardrailGateway:
 
         async def _complete(system: str, user: str) -> str:
             # Lazy: litellm loads only when a judge detector actually runs.
-            from tamtree_ai.models import ModelProfile, build_router
+            from tamtree_ai.models import (
+                ModelProfile,
+                billed_cost_of_response,
+                build_router,
+            )
 
             nonlocal calls
             calls += 1
@@ -244,10 +248,14 @@ class PgGuardrailGateway:
                 model=profile.model,
                 tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
                 tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
-                # No cost argument: `record_usage` walks the same ladder the
-                # engine does and labels the row with the rung it landed on.
-                # Guardrails fire on every run, so this line was the largest
-                # unpriced item in the product until it did.
+                # T3: the provider's own figure, off the same response the
+                # token counts came from. `record_usage` still walks the same
+                # ladder the engine does when there is no figure to pass — this
+                # only stops the row estimating spend the provider has already
+                # priced. Guardrails fire on every run, so this line was the
+                # largest unpriced item in the product until it ledgered at
+                # all, and the largest *estimated* one until now.
+                cost_usd=billed_cost_of_response(response),
             )
             return str(response.choices[0].message.content or "")
 

@@ -14,15 +14,37 @@ through the exact same Router path with no key and no network.
 
 import re
 import time
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from litellm.router import Router
 from pydantic import BaseModel, Field
+from tamtree_sdk.pricing import snapshot_catalog
+
+from tamtree_ai.openrouter_cost import install as install_openrouter_cost_capture
+
+# Before `build_router` below can run — which is to say before any `Router`
+# exists in this process, since this module is the only place one is built.
+# `Router.__init__` registers every routed model into the process-global
+# `litellm.model_cost` at zero rates, which silently turned the pricing
+# ladder's catalog rung into a $0 answer labelled `catalog`. The rung reads a
+# copy taken here instead; see `tamtree_sdk.pricing.snapshot_catalog`.
+snapshot_catalog()
+
+# The other half of the same defect, at the other end of the call: OpenRouter
+# returns what it charged, and LiteLLM drops that figure from every *streamed*
+# response before a caller can read it, leaving the estimated catalog rung to
+# price traffic the provider had already priced. Installed here, beside the
+# snapshot, because both compensate for LiteLLM and both must be in place
+# before a call is made.
+install_openrouter_cost_capture()
 
 __all__ = [
     "FAKE_PROVIDER",
     "ModelProfile",
     "TestConnectionResult",
+    "billed_cost",
+    "billed_cost_of_response",
     "build_router",
     "test_connection",
 ]
@@ -119,6 +141,46 @@ def build_router(profiles: list[ModelProfile]) -> Router:
     `disable_cooldowns=True` makes that guarantee explicit and bump-proof —
     every call reaches the provider, and the cascade decides fallover."""
     return Router(model_list=model_list(profiles), disable_cooldowns=True)
+
+
+def billed_cost(value: Any) -> Decimal | None:
+    """A provider's own cost figure as `Decimal`, or `None` if there isn't one.
+
+    Via `str`, never `Decimal(float)`: the float carries binary noise that would
+    land in the ledger as a false twentieth decimal place.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        cost = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+    return cost if cost.is_finite() and cost >= 0 else None
+
+
+def billed_cost_of_response(response: Any) -> Decimal | None:
+    """The billed figure on a **non-streaming** LiteLLM response.
+
+    LiteLLM parks it in a hidden-params header rather than on `usage`, so the
+    streaming and non-streaming shapes need two readers — the streaming one
+    reads `usage.cost` off the final frame. Populated with no request changes
+    of ours: litellm's OpenRouter adapter always sends `usage: {include: true}`
+    and puts what comes back here.
+
+    Public, and in `models.py` rather than `nodes.py`, because the server's
+    judge-style gateways need it too. Five of them (code generation, schema
+    inference, skill generation, the eval judge and the guardrail judge) made a
+    non-streaming call, read the token counts off the response, and ledgered
+    with no cost — dropping a figure that was sitting on the same object and
+    falling through to the estimated `catalog` rung for spend the provider had
+    already told us the price of. They reach it by the same lazy
+    `from tamtree_ai.models import …` line they already use for `build_router`.
+    """
+    hidden = getattr(response, "_hidden_params", None) or {}
+    headers = hidden.get("additional_headers") or {} if isinstance(hidden, dict) else {}
+    if not isinstance(headers, dict):
+        return None
+    return billed_cost(headers.get("llm_provider-x-litellm-response-cost"))
 
 
 _URL_RE = re.compile(r"https?://\S+")

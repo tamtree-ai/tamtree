@@ -24,8 +24,10 @@ __all__ = [
     "CostSource",
     "PriceRow",
     "catalog_keys",
+    "catalog_rates",
     "pin_catalog",
     "resolve_cost",
+    "snapshot_catalog",
     "step_cost_usd",
     "weakest_source",
 ]
@@ -59,6 +61,111 @@ def pin_catalog() -> None:
 
 
 pin_catalog()
+
+#: The catalog rung's own copy of litellm's rate map: `key -> (input_per_token,
+#: output_per_token)`. `None` until `snapshot_catalog()` has run.
+_CATALOG: dict[str, tuple[Decimal, Decimal]] | None = None
+
+
+def snapshot_catalog() -> None:
+    """Freeze litellm's cost map, so the catalog rung cannot be poisoned.
+
+    `litellm.model_cost` is **process-global and third-party mutable**, and one
+    of the things that mutates it is our own router: `Router.__init__` calls
+    `register_model` on every deployment, which inserts each routed model's key
+    with **zero rates** when litellm's built-in map has never heard of it
+    (`register_model: … cache cost fields will default to 0`). A worker or API
+    process builds a Router and then prices usage through the same map, so
+    `provider/model` — the first shape `catalog_keys` tries — silently stopped
+    raising and started answering `$0`. A zero labelled `catalog` is worse than
+    no answer at all: `cost_bands` counts it as estimated spend,
+    `budgets.unpriced_block_count` cannot see it, and the UI prints **free**
+    over real tokens. Ten days of ledger rows read `$0.00` that way.
+
+    So the rung reads a copy taken before any Router can exist, not the live
+    map. Two properties do the work:
+
+    * **Taken early.** `packages/ai/tamtree_ai/models.py` calls this at import,
+      immediately after it imports litellm and therefore before `build_router`
+      — the only place in the codebase a `Router` is constructed — can run. A
+      process that never imports the AI layer snapshots lazily on first use,
+      which is safe precisely because it has no Router in it either.
+    * **Zero-rate entries are not admitted.** Reject-zero, folded into the
+      snapshot: an entry with no usable input *or* output rate never enters the
+      copy, so even a snapshot taken too late cannot return a poisoned `$0`. It
+      falls through to the next key shape, and to `unpriced` if every shape
+      fails. A genuinely free provider is answered by the `free` rung *above*
+      this one, so no true zero needs this path.
+
+    Rates are flattened to `(input, output)` Decimals at snapshot time rather
+    than the entry dicts being copied: litellm's own entries stay mutable and a
+    shallow `dict()` copy would still share them. Idempotent — the first call
+    wins, later ones are no-ops, so an early snapshot is never overwritten by a
+    lazy one.
+    """
+    global _CATALOG
+    if _CATALOG is not None:
+        return
+    try:
+        import litellm
+    except ImportError:  # pragma: no cover - litellm ships with packages/ai
+        return
+    catalog: dict[str, tuple[Decimal, Decimal]] = {}
+    for key, entry in dict(litellm.model_cost).items():
+        if not isinstance(entry, Mapping):
+            continue
+        rates = _entry_rates(entry)
+        if rates is not None:
+            catalog[str(key)] = rates
+    _CATALOG = catalog
+
+
+def _entry_rates(entry: Mapping[str, object]) -> tuple[Decimal, Decimal] | None:
+    """One map entry's `(input, output)` per-token rates, or `None`.
+
+    `None` when neither rate is usable — absent, unparseable, or zero. Either
+    one alone is enough: an embedding model prices input and has no output
+    rate, and that is a real rate card, not a poisoned entry.
+    """
+    input_rate = _rate(entry.get("input_cost_per_token"))
+    output_rate = _rate(entry.get("output_cost_per_token"))
+    if not input_rate and not output_rate:
+        return None
+    return input_rate, output_rate
+
+
+def _rate(value: object) -> Decimal:
+    """A map rate as a Decimal — `0` for anything that is not a finite number.
+
+    Via `str`, never `Decimal(float)`: the map quotes rates as floats and the
+    binary noise would land in the ledger as a false twentieth decimal place.
+    """
+    if value is None or isinstance(value, bool):
+        return Decimal(0)
+    try:
+        rate = Decimal(str(value))
+    except (ArithmeticError, ValueError, TypeError):
+        return Decimal(0)
+    return rate if rate.is_finite() and rate > 0 else Decimal(0)
+
+
+def catalog_rates(provider: str, model: str) -> tuple[Decimal, Decimal] | None:
+    """The catalog's per-**token** `(input, output)` rates for one model.
+
+    The shared seam under both catalog readers — `resolve_cost`'s catalog rung
+    and `tamtree pricing refresh` — so the two agree by construction about what
+    the catalog says and which key shape said it. Walks `catalog_keys` in
+    order and returns the first shape present in the snapshot; `None` when no
+    shape is.
+    """
+    snapshot_catalog()
+    catalog = _CATALOG or {}
+    for key in catalog_keys(provider, model):
+        rates = catalog.get(key)
+        if rates is not None:
+            return rates
+    return None
+
 
 _PER = Decimal(1000)
 _CENT_MICRO = Decimal("0.000001")  # numeric(12,6) — the legacy column scale
@@ -185,26 +292,23 @@ def _from_rates(
 def _catalog_cost(tokens_in: int, tokens_out: int, provider: str, model: str) -> Decimal | None:
     """litellm's public price map, tried under the key shapes its map uses.
 
-    litellm is not an sdk dependency — it arrives with `packages/ai` and is
-    always present in a worker, so the import is lazy and a missing one simply
-    means this rung of the ladder does not exist.
-    """
-    try:
-        from litellm import cost_per_token
-    except ImportError:  # pragma: no cover - litellm ships with packages/ai
-        return None
+    Priced from `snapshot_catalog`'s frozen copy rather than by calling
+    `cost_per_token`, because the live map is mutated under us — see
+    `snapshot_catalog` for what does the mutating and what it cost. The
+    arithmetic is the same multiplication `cost_per_token` performs for a plain
+    prompt/completion pair; the key shapes it resolves are covered by
+    `catalog_keys` (verified against litellm 1.91.0 for OpenRouter, OpenAI,
+    Anthropic, region-prefixed Bedrock and Azure).
 
-    for key in catalog_keys(provider, model):
-        try:
-            prompt_cost, completion_cost = cost_per_token(
-                model=key, prompt_tokens=tokens_in, completion_tokens=tokens_out
-            )
-        except Exception:
-            # litellm raises for an unmapped model, and its exception types are
-            # not part of its public surface. Any failure means "not this key".
-            continue
-        return _quantize(Decimal(str(prompt_cost)) + Decimal(str(completion_cost)))
-    return None
+    litellm is not an sdk dependency — it arrives with `packages/ai` and is
+    always present in a worker, so the snapshot's import is lazy and a missing
+    litellm simply means this rung of the ladder does not exist.
+    """
+    rates = catalog_rates(provider, model)
+    if rates is None:
+        return None
+    input_rate, output_rate = rates
+    return _quantize(Decimal(tokens_in) * input_rate + Decimal(tokens_out) * output_rate)
 
 
 def catalog_keys(provider: str, model: str) -> list[str]:
@@ -214,6 +318,13 @@ def catalog_keys(provider: str, model: str) -> list[str]:
     namespaced (`anthropic/claude-sonnet-4.5`), so the vendor's own key is the
     tail. `01-findings.md`'s matrix shows this sequence covers every tested
     shape for Anthropic, OpenAI, Bedrock and Ollama, and 3 of 4 for OpenRouter.
+
+    `provider/model` stays first even though it is the shape the Router
+    poisoned: it is also the shape that carries a *reseller's* own rate when
+    the catalog has one (`openrouter/anthropic/claude-sonnet-4.5` is a real map
+    entry, and what OpenRouter charges is closer to the truth than what the
+    vendor lists). What made it dangerous was reading it out of a mutable map,
+    which `snapshot_catalog` fixes; the order is right on its own terms.
     """
     candidates = [f"{provider}/{model}" if provider else model, model]
     if "/" in model:

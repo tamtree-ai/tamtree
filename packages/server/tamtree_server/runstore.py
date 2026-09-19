@@ -347,6 +347,15 @@ class PostgresRunStore:
                 # COALESCEd on update for the same reason the counts are — the
                 # opening `running` write knows no cost and must not erase one.
                 "cost_source": record.cost_source,
+                # The model this step ran on. `run_steps.model` has existed
+                # since 0002 and was never written: `StepRecord` carried it all
+                # the way here and the statements below simply left the column
+                # out, so every step row said NULL while its ledger row named
+                # the model. Bound under its own name because the ledger insert
+                # injects a `:model` of its own, which must stay the raw value
+                # the record carries; this one is NULLed when empty so the
+                # COALESCE below can tell "no model" from "not learnt yet".
+                "step_model": record.model or None,
                 # S2/S1: unset on the opening `running` write and on every
                 # caller that cannot measure them — see the COALESCE below.
                 "items_in": record.items_in,
@@ -416,6 +425,7 @@ class PostgresRunStore:
                     # measured; this way an unset value means "I did not learn
                     # anything new", never "set it back to nothing". Clearing a
                     # count is not a thing any caller needs to do.
+                    " model = COALESCE(:step_model, model),"
                     " items_in = COALESCE(:items_in, items_in),"
                     " items_out = COALESCE(:items_out, items_out),"
                     " ports = COALESCE(CAST(:ports AS jsonb), ports),"
@@ -430,12 +440,12 @@ class PostgresRunStore:
                     text(
                         "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                         " node_type, status, output_ref, duration_ms, error,"
-                        " tokens_in, tokens_out, cost_usd, cost_source,"
+                        " tokens_in, tokens_out, cost_usd, cost_source, model,"
                         " items_in, items_out, ports, variables, iteration)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
                         " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
-                        " :cost_source,"
+                        " :cost_source, :step_model,"
                         " :items_in, :items_out, CAST(:ports AS jsonb),"
                         " CAST(:variables AS jsonb), :iteration)"
                     ),

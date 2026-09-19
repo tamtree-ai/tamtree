@@ -305,7 +305,7 @@ class SkillGenerator:
     ) -> str:
         # Lazy, and only ever `tamtree_ai.models`: litellm lives behind that
         # module and langchain is banned outside `packages/ai` (IS4).
-        from tamtree_ai.models import ModelProfile, build_router
+        from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
 
         profile = ModelProfile.model_validate(raw_profile)
         try:
@@ -332,6 +332,10 @@ class SkillGenerator:
             model=profile.model,
             tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
             tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
+            # T3: what the provider says it charged, off the same response.
+            # `None` when it offers no figure, which drops the row back onto
+            # `record_usage`'s ladder exactly as before.
+            cost_usd=billed_cost_of_response(response),
         )
         return str(response.choices[0].message.content or "")
 

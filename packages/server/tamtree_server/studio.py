@@ -389,9 +389,11 @@ class StudioStepOut(StepOut):
       is over, so `updated_at` *is* the finish). The start is that finish minus
       the duration, and is `None` when the duration is — a bar whose width was
       never measured must not be drawn.
-    * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
-      writes it; `usage_ledger` is the row that actually carries both, keyed by
-      the same `(run_id, node_id)`.
+    * **`model`/`provider`** — read from `usage_ledger`, keyed by the same
+      `(run_id, node_id)`. It is the only row that carries *both*: `run_steps`
+      has a `model` column (written since the Router-poisoning fix; NULL on
+      every row recorded before it) and no `provider` column at all. Reading
+      the ledger for the pair keeps old runs rendering exactly as they did.
 
     S1/S2 add the four fields the run tree is built from. Each is optional, for
     one reason: a run recorded before they shipped has no value to give, and the
@@ -2514,7 +2516,7 @@ async def generate_code(
     )
     messages = build_messages(body, input_names=input_names, packages=packages, sample=sample)
 
-    from tamtree_ai.models import ModelProfile, build_router
+    from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
 
     profile = ModelProfile.model_validate(raw)
     try:
@@ -2549,6 +2551,10 @@ async def generate_code(
         model=profile.model,
         tokens_in=usage["tokens_in"],
         tokens_out=usage["tokens_out"],
+        # T3: the provider's own figure, off the same response the token counts
+        # came from. Without it this row fell through to the estimated
+        # `catalog` rung for spend the provider had already priced.
+        cost_usd=billed_cost_of_response(response),
     )
 
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -2633,7 +2639,7 @@ async def infer_output_schema(
         body.code, language=body.language, input_names=input_names, sample=sample
     )
 
-    from tamtree_ai.models import ModelProfile, build_router
+    from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
 
     profile = ModelProfile.model_validate(raw)
     try:
@@ -2667,6 +2673,9 @@ async def infer_output_schema(
         model=profile.model,
         tokens_in=usage["tokens_in"],
         tokens_out=usage["tokens_out"],
+        # T3: as in `code.generate` above — the billed figure is on the
+        # response, and dropping it estimated spend that was already priced.
+        cost_usd=billed_cost_of_response(response),
     )
 
     async with _tx(deps, ctx.workspace_id) as conn:

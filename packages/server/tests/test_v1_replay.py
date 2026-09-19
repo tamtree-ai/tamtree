@@ -193,6 +193,57 @@ async def test_replay_pins_boundary_and_dispatches(
     assert dispatch["arg"].flow_version == 0
 
 
+async def test_replay_pins_recorded_attachments(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    object_store: InMemoryObjectStore,
+) -> None:
+    """A pinned boundary output carries its `binary` attachments through intact.
+
+    The sibling test above pins a JSON-only output (`"binary": None`), which
+    leaves the expensive case unproven: replaying from a step whose upstream
+    produced *bytes* — a rendered file, a generated clip, synthesized audio. If
+    the ref did not survive into `pinned_data`, replay would silently re-derive
+    (or fail on) an attachment the original run already paid for, which is the
+    whole reason to replay rather than re-run.
+
+    It also pins *why* the surviving ref still resolves: `storage_key` is
+    workspace-scoped (`ws/{ws}/binary/{id}`), not run-scoped, so a ref recorded
+    by the original run is readable from the brand-new replay run. A run-scoped
+    key would make every one of these pins dangle.
+    """
+    _flow_id, run_id = await _seed_flow_and_run(admin_engine, workspace_id)
+    binary_id = str(uuid7())
+    attachment = {
+        "id": binary_id,
+        "file_name": "clip.mp4",
+        "mime_type": "video/mp4",
+        "size_bytes": 1234,
+        "storage_key": f"ws/{workspace_id}/binary/{binary_id}",
+    }
+    await object_store.put_json(
+        step_output_key(workspace_id, run_id, "a"),
+        {"main": [{"json": {"greeting": "hi"}, "binary": {"clip": attachment}}]},
+    )
+
+    resp = await api.post(f"/v1/runs/{run_id}/replay", json={"from_step": "b"})
+    assert resp.status_code == 202, resp.text
+    new_run_id = resp.json()["run"]["id"]
+
+    snapshot = await object_store.get_json(draft_definition_key(workspace_id, new_run_id))
+    assert snapshot is not None
+    pinned = snapshot["pinned_data"]["a"]
+    assert pinned == [{"json": {"greeting": "hi"}, "binary": {"clip": attachment}}]
+
+    # The surviving key belongs to the workspace, not to either run — which is
+    # what makes it dereferenceable from the replay run.
+    storage_key = pinned[0]["binary"]["clip"]["storage_key"]
+    assert storage_key.startswith(f"ws/{workspace_id}/binary/")
+    assert run_id not in storage_key
+    assert new_run_id not in storage_key
+
+
 async def test_replay_unknown_step_is_422(
     api: httpx.AsyncClient, admin_engine: AsyncEngine, workspace_id: str
 ) -> None:

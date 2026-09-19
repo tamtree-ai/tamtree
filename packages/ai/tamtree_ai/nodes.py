@@ -34,6 +34,7 @@ from tamtree_ai.models import (
     billed_cost_of_response,
     build_router,
 )
+from tamtree_ai.openrouter_cost import capture_streamed_cost
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
 from tamtree_ai.skillmd import skill_bodies
 
@@ -241,26 +242,35 @@ async def _stream_turn(
         cost_usd: Decimal | None = None
         emitted = False
         try:
-            response = await _agent_completion(
-                routers.get(profile), profile=profile, messages=messages, tools=tools or []
-            )
-            async for chunk in response:
-                usage = getattr(chunk, "usage", None)
-                if usage is not None:
-                    # last-wins: the final usage frame is authoritative, so
-                    # a provider that repeats usage never double-counts.
-                    tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
-                    tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
-                    # T6: OpenRouter puts what it charged on the same frame.
-                    cost_usd = billed_cost(getattr(usage, "cost", None))
-                if not chunk.choices:
-                    continue
-                _merge_tool_call_deltas(chunk, calls)
-                delta = chunk.choices[0].delta.content or ""
-                if delta:
-                    parts.append(delta)
-                    emitted = True
-                    await ctx.emit_event(_token_event(ctx, delta))
+            with capture_streamed_cost() as billed:
+                response = await _agent_completion(
+                    routers.get(profile), profile=profile, messages=messages, tools=tools or []
+                )
+                async for chunk in response:
+                    usage = getattr(chunk, "usage", None)
+                    if usage is not None:
+                        # last-wins: the final usage frame is authoritative, so
+                        # a provider that repeats usage never double-counts.
+                        tokens_in = int(getattr(usage, "prompt_tokens", 0) or 0)
+                        tokens_out = int(getattr(usage, "completion_tokens", 0) or 0)
+                        # T6: OpenRouter puts what it charged on the same frame.
+                        cost_usd = billed_cost(getattr(usage, "cost", None))
+                    if not chunk.choices:
+                        continue
+                    _merge_tool_call_deltas(chunk, calls)
+                    delta = chunk.choices[0].delta.content or ""
+                    if delta:
+                        parts.append(delta)
+                        emitted = True
+                        await ctx.emit_event(_token_event(ctx, delta))
+            # T7: LiteLLM 1.91.0 strips `cost` from the usage frame it hands a
+            # streaming caller and rebuilds that frame from token counts alone,
+            # so the read above comes back empty on every real OpenRouter call.
+            # `capture_streamed_cost` caught the figure off the provider's own
+            # frame. The direct read stays first and still wins: a litellm that
+            # stops discarding it needs no change here.
+            if cost_usd is None:
+                cost_usd = billed_cost(billed.raw)
         except Exception as error:
             if emitted or index == last_index:
                 raise

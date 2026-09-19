@@ -8,11 +8,13 @@ import httpx
 import pytest
 from tamtree_sdk.errors import ErrorCategory, classify
 from tamtree_sdk.http_client import (
+    DEFAULT_MAX_RESPONSE_BYTES,
     EgressPolicyError,
     ResponseTooLargeError,
     SafeHttpClient,
     check_egress_host,
     credential_auth_headers,
+    get_bounded,
 )
 
 
@@ -324,3 +326,194 @@ def test_unconnected_oauth_credential_sends_nothing() -> None:
 
 def test_unknown_kind_sends_nothing() -> None:
     assert credential_auth_headers("mystery", {"token": "t"}) == {}
+
+
+# -- the per-call size cap (`get_bounded`, CONTRACTS_VERSION 1.34.0) ---------
+#
+# A client is built once per node context with one `max_response_bytes`, and
+# the constructor is the only place that value can be set. These cover the
+# seam that lets one call ask for more without any node ever reaching around
+# this class — and, more importantly, cover that raising the cap raises
+# *nothing else*.
+
+
+def _public_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
+        return [(2, "93.184.216.34")]
+
+    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+
+
+def _serving(client: SafeHttpClient, response: httpx.Response) -> SafeHttpClient:
+    client._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: response),
+        follow_redirects=False,
+    )
+    return client
+
+
+@pytest.mark.asyncio
+async def test_a_per_call_cap_can_exceed_the_client_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole point: a node fetching one large artifact from an expiring
+    URL should not have to raise the cap for every request it ever makes."""
+    _public_resolver(monkeypatch)
+    client = _serving(
+        SafeHttpClient(block_private=False, max_response_bytes=8),
+        httpx.Response(200, content=b"x" * 64),
+    )
+
+    response = await get_bounded(client, "http://public.example/big", max_bytes=128)
+
+    assert response.content == b"x" * 64
+
+
+@pytest.mark.asyncio
+async def test_the_per_call_cap_still_refuses_above_itself(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_resolver(monkeypatch)
+    client = _serving(
+        SafeHttpClient(block_private=False, max_response_bytes=1024),
+        httpx.Response(200, content=b"x" * 64),
+    )
+
+    with pytest.raises(ResponseTooLargeError):
+        await get_bounded(client, "http://public.example/big", max_bytes=32)
+
+
+@pytest.mark.asyncio
+async def test_a_per_call_cap_can_also_lower_the_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It is an override, not an escape hatch — a caller that knows a response
+    should be small can say so."""
+    _public_resolver(monkeypatch)
+    client = _serving(
+        SafeHttpClient(block_private=False, max_response_bytes=DEFAULT_MAX_RESPONSE_BYTES),
+        httpx.Response(200, content=b"x" * 64),
+    )
+
+    with pytest.raises(ResponseTooLargeError):
+        await client.request("GET", "http://public.example/big", max_response_bytes=8)
+
+
+@pytest.mark.asyncio
+async def test_omitting_the_override_leaves_the_client_default_in_force(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every call written before 1.34.0 behaves exactly as it did."""
+    _public_resolver(monkeypatch)
+    client = _serving(
+        SafeHttpClient(block_private=False, max_response_bytes=8),
+        httpx.Response(200, content=b"x" * 64),
+    )
+
+    with pytest.raises(ResponseTooLargeError):
+        await client.request("GET", "http://public.example/big")
+
+
+@pytest.mark.asyncio
+async def test_raising_the_cap_does_not_relax_the_scheme_allowlist() -> None:
+    client = SafeHttpClient(block_private=True)
+
+    with pytest.raises(EgressPolicyError, match="scheme"):
+        await get_bounded(client, "ftp://example.com/big", max_bytes=1024)
+
+
+@pytest.mark.asyncio
+async def test_raising_the_cap_does_not_relax_private_range_denial() -> None:
+    """The check that matters most: a large-download seam that skipped SSRF
+    policy would be the hole SEC-C1 exists to close, reopened by the back
+    door."""
+    client = SafeHttpClient(block_private=True)
+
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await get_bounded(client, "http://169.254.169.254/latest/meta-data/", max_bytes=1024)
+
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await get_bounded(client, "http://10.0.0.1/big", max_bytes=1024)
+
+
+@pytest.mark.asyncio
+async def test_raising_the_cap_does_not_relax_the_egress_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_resolver(monkeypatch)
+    client = SafeHttpClient(block_private=False, egress_allowlist=["allowed.example"])
+
+    with pytest.raises(EgressPolicyError, match="allowlist"):
+        await get_bounded(client, "http://other.example/big", max_bytes=1024)
+
+
+@pytest.mark.asyncio
+async def test_a_redirect_is_still_revalidated_under_a_raised_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Per-hop re-validation is the control an attacker-supplied download URL
+    is most likely to probe: a public host that 302s to the metadata service.
+    Raising the size cap must not buy a free hop."""
+
+    async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
+        if host == "public.example":
+            return [(2, "93.184.216.34")]
+        return [(2, "169.254.169.254")]
+
+    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    client = _serving(
+        SafeHttpClient(block_private=True),
+        httpx.Response(302, headers={"location": "http://metadata.example/latest/"}),
+    )
+
+    with pytest.raises(EgressPolicyError, match="blocked"):
+        await get_bounded(client, "http://public.example/big", max_bytes=64 * 1024 * 1024)
+
+
+@pytest.mark.asyncio
+async def test_headers_still_reach_the_request_under_a_raised_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_resolver(monkeypatch)
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"ok")
+
+    client = SafeHttpClient(block_private=False)
+    client._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), follow_redirects=False
+    )
+
+    await get_bounded(client, "http://public.example/big", max_bytes=1024, headers={"X-Probe": "1"})
+
+    assert seen[0].headers["x-probe"] == "1"
+    assert seen[0].headers["host"] == "public.example"
+
+
+@pytest.mark.asyncio
+async def test_get_bounded_works_on_a_plain_client_and_still_bounds_it() -> None:
+    """Node tests are handed a plain `httpx.AsyncClient` over a MockTransport.
+    It carries no egress controls — none of them do, which is why the runtime
+    hands nodes a `SafeHttpClient` — but the size bound must still hold, or
+    the seam would be untestable from a plugin."""
+    plain = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * 64))
+    )
+
+    response = await get_bounded(plain, "http://public.example/big", max_bytes=128)
+    assert response.content == b"x" * 64
+    assert response.status_code == 200
+
+    with pytest.raises(ResponseTooLargeError):
+        await get_bounded(plain, "http://public.example/big", max_bytes=32)
+
+
+@pytest.mark.asyncio
+async def test_a_nonsense_cap_is_refused_rather_than_treated_as_unbounded() -> None:
+    client = SafeHttpClient(block_private=False)
+
+    for limit in (0, -1):
+        with pytest.raises(ValueError, match="must be positive"):
+            await get_bounded(client, "http://public.example/big", max_bytes=limit)

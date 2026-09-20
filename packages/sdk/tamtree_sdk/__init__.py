@@ -117,7 +117,12 @@ from tamtree_sdk.hooks import (
     WorkspaceResolver,
 )
 from tamtree_sdk.host import HostServices, ObjectStoreHandle, UsageEntry
-from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_sdk.http_client import (
+    DEFAULT_MAX_RESPONSE_BYTES,
+    ResponseTooLargeError,
+    SafeHttpClient,
+    get_bounded,
+)
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
 from tamtree_sdk.items import BinaryRef, Item
@@ -221,6 +226,7 @@ __all__ = [
     "CONTRACTS_VERSION",
     "DEFAULT_CRAWL_PAGES",
     "DEFAULT_DISTANCE_METRIC",
+    "DEFAULT_MAX_RESPONSE_BYTES",
     "DISTANCE_METRICS",
     "ENTRY_POINT_GROUPS",
     "GROUP_CREDENTIAL_PROVIDERS",
@@ -344,6 +350,7 @@ __all__ = [
     "ResourceEnvelope",
     "ResourceKind",
     "ResourceMeta",
+    "ResponseTooLargeError",
     "RetrievalPayload",
     "RetrievalUsed",
     "RetrievedChunk",
@@ -393,6 +400,7 @@ __all__ = [
     "detect_drift",
     "detector_tier",
     "extension_manifest_of",
+    "get_bounded",
     "infer_schema",
     "infer_schema_from_items",
     "looks_like_spdx",

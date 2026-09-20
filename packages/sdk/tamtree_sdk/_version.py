@@ -355,7 +355,6 @@ from typing import Final
 # advertisement (`"Execute the {id} tool."` and an open `input` object), so a
 # plugin that constructs a `ToolSpec` positionally or omits them is unaffected
 # and `^1.x` pins load unchanged.
-#
 # Why it was needed: the catalog has synced every MCP tool's description and
 # JSON Schema since the servers feature shipped, but nothing carried them from
 # the `tools` row to the model. Every agent — crew and pipeline step alike — was
@@ -364,4 +363,26 @@ from typing import Final
 # the call on validation, and the agent gave up. The resolver now projects both
 # columns on the agent-version *and* the crew-member path, so the same tool is
 # advertised identically wherever it is attached.
-CONTRACTS_VERSION: Final = "1.33.0"
+# 1.34.0 (bounded download): additive — `tamtree_sdk.http_client.get_bounded`,
+# a new importable surface, `ResponseTooLargeError` promoted to the package
+# root and to `tamtree_plugin_sdk` (a caller that can raise the cap has to
+# be able to catch it hitting one), plus an optional keyword-only
+# `max_response_bytes` on `SafeHttpClient.request` that overrides the size
+# cap for one call. Nothing else is relaxed: the scheme allowlist, egress
+# allowlist, DNS pinning, private-range denial, SNI and per-hop redirect
+# re-validation all live in `_pin_request`, which is untouched and still
+# runs on every hop. No signature lost a parameter and no default changed,
+# so a plugin written against 1.33.0 compiles and behaves identically, and
+# `^1.x` pins load unchanged.
+#
+# Why it was needed: a client is built once per node context with one
+# `max_response_bytes`, and the constructor is the only place that value
+# can be set — `ExecutionContext.http()` builds it with `block_private` and
+# `egress_allowlist` alone. A node whose whole job is fetching one large
+# artifact from a URL that expires shortly (a generated video) therefore
+# had two options: raise the cap for every request the node ever makes, or
+# reach around `SafeHttpClient` with raw httpx — and the second is exactly
+# the hole SEC-C1 exists to close. `max_bytes` is required on `get_bounded`
+# and has no default, so no caller raises the cap by accident.
+#
+CONTRACTS_VERSION: Final = "1.34.0"

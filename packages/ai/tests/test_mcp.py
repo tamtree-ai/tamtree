@@ -158,7 +158,9 @@ async def test_a_curated_tool_reaches_the_curated_runtime() -> None:
     class _Curated:
         name = "curated"
 
-        async def execute(self, tool: ToolSpec, input: dict, **kwargs: object) -> ToolResult:
+        async def execute(
+            self, tool: ToolSpec, input: dict[str, object], **kwargs: object
+        ) -> ToolResult:
             seen.append(tool)
             return ToolResult(ok=True, output={"rendered": True}, error=None, duration_ms=1)
 

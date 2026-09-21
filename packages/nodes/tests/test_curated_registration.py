@@ -10,13 +10,20 @@ Nothing here runs a render: what is under test is composition, and composition
 is checkable with no binary installed.
 """
 
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 import pytest
 from pydantic import BaseModel
 from tamtree_nodes.curated import CuratedCliToolRuntime
 from tamtree_nodes.ffmpeg import FfmpegBackend
-from tamtree_sdk import CompiledCommand, MediaLimits, PresetOutput, ToolLimits, ToolSpec
+from tamtree_sdk import (
+    CompiledCommand,
+    MediaLimits,
+    Preset,
+    PresetOutput,
+    ToolLimits,
+    ToolSpec,
+)
 
 
 class _Params(BaseModel):
@@ -27,7 +34,7 @@ class _Preset:
     name: str = "render"
     params_model: type[BaseModel] = _Params
 
-    def compile(self, *, binary: str, inputs: Any, params: BaseModel) -> CompiledCommand:
+    def compile(self, *, binary: str, inputs: Sequence[str], params: BaseModel) -> CompiledCommand:
         return CompiledCommand(
             argv=[binary, *inputs, "out.mp4"],
             output=PresetOutput(attachment="media", rel_path="out.mp4", mime="video/mp4"),
@@ -39,9 +46,9 @@ class _Backend:
     attributes, no import from this package."""
 
     def __init__(self, backend_id: str = "remotion") -> None:
-        self.id = backend_id
-        self.limits = MediaLimits(fsize_bytes=1024, timeout_s=10, memory_mb=64)
-        self.presets = {"render": _Preset()}
+        self.id: str = backend_id
+        self.limits: MediaLimits = MediaLimits(fsize_bytes=1024, timeout_s=10, memory_mb=64)
+        self.presets: Mapping[str, Preset] = {"render": _Preset()}
 
     def resolve_binary(self) -> str:
         raise RuntimeError("not installed on this worker")

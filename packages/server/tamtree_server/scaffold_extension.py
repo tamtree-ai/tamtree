@@ -691,22 +691,26 @@ class __CLASS__:
     validates every knob to a bounded numeric/enum value, and `compile` then
     builds a **fixed argv list** from typed values. Never a shell string, never
     a caller's text interpolated into an argument.
+
+    Note the plain annotations rather than `ClassVar`: `CuratedBackend` declares
+    instance attributes, and mypy --strict refuses a class variable in their
+    place.
     """
 
     #: Must match the name this plugin registers under — it is what a
     #: `ToolSpec.entrypoint` names, and the host refuses a backend whose `id`
     #: disagrees rather than leaving the tool unreachable under one spelling.
-    id: ClassVar[str] = "__NAME__"
+    id: str = "__NAME__"
 
     #: This tool's own ceilings (decision E). A node may ask for less, never more.
-    limits: ClassVar[MediaLimits] = MediaLimits(
+    limits: MediaLimits = MediaLimits(
         fsize_bytes=512 * 1024 * 1024,
         timeout_s=300,
         memory_mb=1024,
     )
 
     def __init__(self) -> None:
-        self.presets: Mapping[str, Any] = {"render": _RenderPreset()}
+        self.presets: Mapping[str, Preset] = {"render": _RenderPreset()}
 
     def resolve_binary(self) -> str:
         # Raise if it is absent — the host reports the tool as unavailable on
@@ -728,8 +732,8 @@ class _RenderParams(BaseModel):
 
 
 class _RenderPreset:
-    name: ClassVar[str] = "render"
-    params_model: ClassVar[type[BaseModel]] = _RenderParams
+    name: str = "render"
+    params_model: type[BaseModel] = _RenderParams
 
     def compile(
         self, *, binary: str, inputs: Sequence[str], params: BaseModel
@@ -866,7 +870,13 @@ _TABLE: dict[str, _Family] = {
         contract="CuratedBackendContract",
         factory="make_backend",
         body=_CURATED_BACKEND_BODY,
-        imports=("CompiledCommand", "CuratedCompileError", "MediaLimits", "PresetOutput"),
+        imports=(
+            "CompiledCommand",
+            "CuratedCompileError",
+            "MediaLimits",
+            "Preset",
+            "PresetOutput",
+        ),
         dependencies=("pydantic",),
         extra_notes=(
             "The host runs this backend inside its own sandbox — the plugin "
@@ -978,7 +988,11 @@ def _plugin_module(spec: _Family) -> str:
     point of a scaffold is that it is green when it lands.
     """
     body = spec.body
-    typing_names = ["ClassVar"] if spec.contract else []
+    # Derived from the body, not from `spec.contract`: a family whose Protocol
+    # declares plain instance attributes cannot use `ClassVar` at all (mypy
+    # --strict refuses "expected instance variable, got class variable"), so
+    # tying the import to the contract base would render an unused import for it.
+    typing_names = ["ClassVar"] if "ClassVar[" in body else []
     if "Literal[" in body:
         typing_names.append("Literal")
     if "Any" in body:

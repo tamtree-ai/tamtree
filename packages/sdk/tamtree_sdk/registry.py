@@ -17,6 +17,7 @@ from typing import Literal, cast
 from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.context import Node
 from tamtree_sdk.credential_types import CredentialTypeSpec
+from tamtree_sdk.curated import CuratedBackend
 from tamtree_sdk.embeddings import EmbeddingProvider
 from tamtree_sdk.extension_manifest import extension_manifest_of
 from tamtree_sdk.extensions import (
@@ -32,6 +33,7 @@ from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
+    GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
@@ -80,6 +82,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_RERANKERS: Reranker,
     GROUP_CREDENTIAL_PROVIDERS: CredentialProvider,
     GROUP_TELEMETRY_EXPORTERS: TelemetryExporter,
+    GROUP_CURATED_BACKENDS: CuratedBackend,
 }
 
 _GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
@@ -589,6 +592,16 @@ class PluginRegistry:
 
     def rerankers(self) -> dict[str, Reranker]:
         return cast(dict[str, Reranker], dict(self._families[GROUP_RERANKERS]))
+
+    def curated_backends(self) -> dict[str, CuratedBackend]:
+        """Contributed curated-tool backends (D11), by `ToolSpec.entrypoint`.
+
+        Read by the host when it composes the curated runtime, and empty on any
+        instance that has installed none — the common case, since core's ffmpeg
+        backend is in-tree rather than an entry point. A name here shadows
+        nothing: the host merges its own backends first and refuses a clash, so
+        a plugin cannot quietly replace `ffmpeg` with its own."""
+        return cast(dict[str, CuratedBackend], dict(self._families[GROUP_CURATED_BACKENDS]))
 
     def credential_providers(self) -> dict[str, CredentialProvider]:
         return cast(dict[str, CredentialProvider], dict(self._families[GROUP_CREDENTIAL_PROVIDERS]))

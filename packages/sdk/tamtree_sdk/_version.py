@@ -384,5 +384,28 @@ from typing import Final
 # reach around `SafeHttpClient` with raw httpx — and the second is exactly
 # the hole SEC-C1 exists to close. `max_bytes` is required on `get_bounded`
 # and has no default, so no caller raises the cap by accident.
+## 1.35.0 (video-generation V3.2): additive — the curated-tool contract becomes
+# reachable from outside the monorepo. A new `tamtree_sdk.curated` module holds
+# `CuratedBackend` / `Preset` and their payloads (`MediaLimits`, `PresetOutput`,
+# `CompiledCommand`, `CuratedCompileError`), all six re-exported from the
+# package root and from `tamtree_plugin_sdk`; and a new entry-point group
+# `tamtree.curated_backends` (kind `curated_backend`) registers one, with
+# `registry.curated_backends()` to read them back.
 #
-CONTRACTS_VERSION: Final = "1.34.0"
+# Why it was needed: D11 already asserted that `CuratedBackend`/`Preset` were
+# "structural Protocols registered into a shared registry", and none of that was
+# true — the three names lived in `packages/nodes`, the plugin SDK exported no
+# curated symbol, and no group existed. A plugin adding a curated tool had to
+# import `tamtree_nodes.curated` directly, coupling a published distribution to
+# an unversioned internal module. The objects themselves are not new and the
+# in-tree ffmpeg backend is unchanged; `tamtree_nodes.curated` re-exports every
+# moved name under its old spelling, so no existing import changes.
+#
+# What deliberately did **not** move is the point of the split:
+# `CuratedCliToolRuntime`, the SEC-D3 hosted gate and the SEC-D1 sandbox stay
+# server-side. The group contributes a *backend* — a binary path, a preset
+# vocabulary and a fixed argv — never a runtime, so a plugin cannot reach
+# isolation internals or weaken them. No Protocol gained a member and no
+# signature changed; `^1.x` pins load unchanged.
+
+CONTRACTS_VERSION: Final = "1.35.0"

@@ -29,12 +29,19 @@ import asyncio
 import contextlib
 import os
 import time
-from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from collections.abc import AsyncIterator, Mapping
+from typing import Any, ClassVar
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from tamtree_sdk import BinaryPutter, BinaryStore, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk.curated import (
+    CompiledCommand,
+    CuratedBackend,
+    CuratedCompileError,
+    MediaLimits,
+    Preset,
+    PresetOutput,
+)
 from tamtree_sdk.items import BinaryRef
 
 from tamtree_nodes.runtime_base import MissingRuntime, is_hosted_profile
@@ -56,6 +63,13 @@ __all__ = [
     "WorkspaceConcurrencyGate",
 ]
 
+# `MediaLimits`, `PresetOutput`, `CompiledCommand`, `CuratedCompileError`,
+# `Preset` and `CuratedBackend` moved to `tamtree_sdk.curated` (contracts
+# 1.35.0) so an out-of-tree author can name what they implement; they are
+# re-exported here unchanged, so every existing `from tamtree_nodes.curated
+# import …` still resolves to the same objects. What stayed is the half a
+# plugin must not reach: the runtime, the SEC-D3 gate and the SEC-D1 sandbox.
+
 # A curated tool is first-party, not customer code — but ffmpeg (and any media
 # decoder) parses attacker-controlled bytes, so on shared multi-tenant hosting
 # the subprocess boundary is not enough (SEC-D3). v1 disables curated tools on
@@ -66,70 +80,6 @@ _HOSTED_REFUSAL = (
     "self-hosted installations (SEC-D3); hosted multi-tenant requires the "
     "per-tool pod runtime."
 )
-
-
-@dataclass(frozen=True)
-class MediaLimits:
-    """Per-backend resource ceilings for a curated render (decision E: media
-    limits are the tool's own, independent of the code node's config). A node
-    may request a *lower* timeout, never a higher one — a platform ceiling must
-    not be undercut."""
-
-    fsize_bytes: int
-    timeout_s: int
-    memory_mb: int
-
-
-@dataclass(frozen=True)
-class PresetOutput:
-    """Where a preset writes its single output inside the sandbox workdir, and
-    how the result should surface. `rel_path` stays at the workdir root so the
-    sandbox never has to create a nested output directory."""
-
-    attachment: str  # attachment name the ref is returned under
-    rel_path: str  # e.g. "output.mp4" — workdir-relative, no subdirectory
-    mime: str
-
-
-@dataclass(frozen=True)
-class CompiledCommand:
-    """A preset's fixed plan: the exact argv to exec and the file to collect."""
-
-    argv: list[str]
-    output: PresetOutput
-
-
-class CuratedCompileError(Exception):
-    """A preset cannot build a command for the given (already type-valid) params
-    — e.g. too few inputs for the operation. A node error, never a silent skip."""
-
-
-@runtime_checkable
-class Preset(Protocol):
-    """One curated operation. `params_model` is the security boundary: it
-    validates every knob to a bounded numeric/enum value, so `compile` only ever
-    sees typed values and can build a fixed argv with no user string in it."""
-
-    name: str
-    params_model: type[BaseModel]
-
-    def compile(self, *, binary: str, inputs: Sequence[str], params: BaseModel) -> CompiledCommand:
-        """Return the fixed argv + output plan. `inputs` are workdir-relative
-        paths of the materialized input files, in order. Pure — no I/O."""
-        ...
-
-
-@runtime_checkable
-class CuratedBackend(Protocol):
-    """Everything that varies per curated tool, and nothing else."""
-
-    id: str  # matches `ToolSpec.entrypoint`, e.g. "ffmpeg"
-    limits: MediaLimits
-    presets: Mapping[str, Preset]
-
-    def resolve_binary(self) -> str:
-        """The tool's executable path, or raise `MissingRuntime` if absent."""
-        ...
 
 
 class WorkspaceConcurrencyGate:

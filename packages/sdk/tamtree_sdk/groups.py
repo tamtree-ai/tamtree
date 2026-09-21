@@ -17,6 +17,13 @@ GROUP_VECTOR_STORES: Final = "tamtree.vector_stores"
 GROUP_EMBEDDING_PROVIDERS: Final = "tamtree.embedding_providers"
 GROUP_RERANKERS: Final = "tamtree.rerankers"
 GROUP_CREDENTIAL_PROVIDERS: Final = "tamtree.credential_providers"
+# D11: a curated tool's per-tool half — `CuratedBackend` (binary, presets,
+# limits). Unlike every other group here the *runtime* is deliberately not
+# extensible through it: isolation, the SEC-D3 hosted gate, materialization and
+# the SEC-D1 sandbox are written once server-side, and a backend contributes
+# only the fixed argv it wants run. That asymmetry is the whole point — a
+# plugin adds a curated tool without ever reaching sandbox internals.
+GROUP_CURATED_BACKENDS: Final = "tamtree.curated_backends"
 # OB-D3: where a run's spans go. Core ships `console` and `otlp` in-tree, and
 # OTLP already reaches Langfuse, Grafana Tempo, Jaeger, Datadog and Phoenix —
 # so this group is deliberately NOT the "one connector per vendor" seam it
@@ -46,6 +53,7 @@ ENTRY_POINT_GROUPS: Final[frozenset[str]] = frozenset(
         GROUP_RERANKERS,
         GROUP_CREDENTIAL_PROVIDERS,
         GROUP_CREDENTIAL_TYPES,
+        GROUP_CURATED_BACKENDS,
         GROUP_TELEMETRY_EXPORTERS,
         GROUP_MODEL_PROVIDERS,
         GROUP_PLUGINS,

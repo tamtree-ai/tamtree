@@ -7,9 +7,11 @@ against your implementation. Bases are deliberately not collected directly
 """
 
 import pytest
+from pydantic import BaseModel, ValidationError
 
 from tamtree_sdk.assets import AssetInfo, AssetStore
 from tamtree_sdk.context import ExecutionContext, Node
+from tamtree_sdk.curated import CuratedBackend, CuratedCompileError
 from tamtree_sdk.embeddings import EmbeddingProvider
 from tamtree_sdk.extensions import (
     CredentialProvider,
@@ -323,6 +325,92 @@ class ToolRuntimeContract:
         result = ToolResult(ok=True, output={}, error=None, duration_ms=1, binary={"image": ref})
         restored = ToolResult.model_validate(result.model_dump(mode="json"))
         assert restored == result
+
+
+class CuratedBackendContract:
+    """Conformance for `tamtree.curated_backends` (D11).
+
+    A curated backend's whole security claim is that a preset compiles bounded,
+    already-validated params into a **fixed argv** — so these tests are about
+    that claim rather than about whether the render looks right. They run with
+    no binary installed and no sandbox: `compile` is pure by contract, which is
+    what makes conformance checkable in a unit test at all.
+    """
+
+    def make_backend(self) -> CuratedBackend:
+        raise NotImplementedError("override make_backend()")
+
+    def sample_params(self, preset: str) -> dict[str, object]:
+        """Valid params for one preset. The default — nothing — is right for a
+        preset whose every field is optional; override for any that requires
+        one, or its compile tests skip rather than lie about having passed."""
+        return {}
+
+    def sample_inputs(self, preset: str) -> list[str]:
+        """Workdir-relative input paths handed to `compile`, in order."""
+        return ["input-0.bin"]
+
+    def test_declares_an_id_presets_and_limits(self) -> None:
+        backend = self.make_backend()
+        assert isinstance(backend, CuratedBackend)
+        assert isinstance(backend.id, str) and backend.id
+        assert backend.presets, "a backend with no presets can run nothing"
+        limits = backend.limits
+        assert limits.timeout_s > 0 and limits.memory_mb > 0 and limits.fsize_bytes > 0
+
+    def test_every_preset_is_keyed_by_its_own_name(self) -> None:
+        """The map key is what a `ToolSpec` names; a preset whose `name`
+        disagrees is reachable under one spelling and reports the other."""
+        backend = self.make_backend()
+        for key, preset in backend.presets.items():
+            assert preset.name == key, f"preset {key!r} calls itself {preset.name!r}"
+
+    def test_params_are_validated_before_any_argv_exists(self) -> None:
+        """`params_model` is the security boundary — it must be a pydantic model
+        that refuses an unknown knob rather than carrying it into `compile`."""
+        backend = self.make_backend()
+        for preset in backend.presets.values():
+            model = preset.params_model
+            assert issubclass(model, BaseModel)
+            with pytest.raises(ValidationError):
+                model(**{"__not_a_real_knob__": "; rm -rf /"})
+
+    def test_compile_returns_a_fixed_argv_and_one_output(self) -> None:
+        backend = self.make_backend()
+        for name, preset in backend.presets.items():
+            params = preset.params_model(**self.sample_params(name))
+            try:
+                command = preset.compile(
+                    binary="/usr/bin/tool", inputs=self.sample_inputs(name), params=params
+                )
+            except CuratedCompileError:
+                pytest.skip(f"preset {name!r} needs different sample inputs")
+            assert isinstance(command.argv, list) and command.argv
+            assert all(isinstance(arg, str) for arg in command.argv)
+            assert command.argv[0] == "/usr/bin/tool", "argv[0] is the resolved binary"
+            output = command.output
+            assert output.rel_path and "/" not in output.rel_path, (
+                "the output stays at the workdir root — the sandbox creates no subdirectory"
+            )
+            assert output.attachment and output.mime
+
+    def test_compile_is_pure(self) -> None:
+        """Two compiles of the same params produce the same argv. A backend that
+        stamped a timestamp or a temp path into argv would make a render
+        unreproducible and its idempotency key a lie."""
+        backend = self.make_backend()
+        for name, preset in backend.presets.items():
+            params = preset.params_model(**self.sample_params(name))
+            try:
+                first = preset.compile(
+                    binary="/usr/bin/tool", inputs=self.sample_inputs(name), params=params
+                )
+                second = preset.compile(
+                    binary="/usr/bin/tool", inputs=self.sample_inputs(name), params=params
+                )
+            except CuratedCompileError:
+                pytest.skip(f"preset {name!r} needs different sample inputs")
+            assert first.argv == second.argv
 
 
 class VectorStoreAdapterContract:

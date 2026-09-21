@@ -1531,6 +1531,7 @@ Both tiers share the same manifest, the same inventory endpoint, the same config
 | Tool | ❌ code-only | ✅ `tamtree.tools` | tools execute; the Cloud answer is MCP (rung 4′) or `ToolRuntime` (R3), not a spec |
 | Credential provider | ❌ code-only | ✅ `tamtree.credential_providers` | a storage backend is behaviour — Vault / External Secrets clients, not config |
 | Telemetry exporter | ❌ code-only | ✅ `tamtree.telemetry_exporters` | the declarative form of "send spans somewhere" is not an extension at all — it is `OTEL_TRACES_EXPORTER=otlp` plus the standard `OTEL_*` variables, which core ships in-tree and every OTLP platform accepts (OB-D3). The group exists only for what OTLP cannot express: a proprietary wire format, an in-process collector |
+| Curated tool backend | ❌ **code-only** | ✅ `tamtree.curated_backends` | the contribution *is* an argv: a preset compiles validated params into a fixed argument list, and a spec that built one would be a string-building DSL for subprocess arguments — precisely what the family exists to make impossible (D11) |
 | Chat model provider | ✅ **only** — `ModelProfile` over LiteLLM | ⛔ `tamtree.model_providers` stays **RESERVED** (D9) | LiteLLM fully serves chat; no in-process case exists, so the group stays reserved |
 
 Three rules this matrix carries:
@@ -1704,6 +1705,12 @@ tamtree.rerankers              Reranker implementations — same split, plus a p
                                position (over-fetch -> rerank -> cut to k) that the platform
                                has to invoke rather than configure
 tamtree.credential_providers   CredentialProvider implementations
+tamtree.curated_backends       CuratedBackend implementations — the per-tool half of a
+                               curated CLI tool (binary, presets, limits). The RUNTIME is
+                               deliberately not extensible through it: isolation, the SEC-D3
+                               hosted gate, materialization and the SEC-D1 sandbox stay
+                               server-side in CuratedCliToolRuntime, and a backend
+                               contributes only the fixed argv it wants run (D11)
 tamtree.telemetry_exporters    TelemetryExporter implementations — span exporters selected by
                                OTEL_TRACES_EXPORTER. Core's `console` and `otlp` are in-tree,
                                NOT entry points: generic OTLP already reaches Langfuse,

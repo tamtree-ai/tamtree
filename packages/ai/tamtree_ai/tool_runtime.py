@@ -16,7 +16,7 @@ IdempotencyFactory = Callable[[str], Any]
 
 
 class CompositeToolRuntime:
-    """Dispatches tool execution to the v1 runtimes (subprocess + MCP HTTP)."""
+    """Dispatches tool execution to the v1 runtimes (subprocess + curated + MCP HTTP)."""
 
     name = "composite"
 
@@ -24,12 +24,17 @@ class CompositeToolRuntime:
         self,
         *,
         code_runtime: ToolRuntime | None = None,
+        curated_runtime: ToolRuntime | None = None,
         idempotency_factory: IdempotencyFactory | None = None,
         http_client: Any | None = None,
         native_runtimes: dict[str, ToolRuntime] | None = None,
         mcp_auth_resolver: AuthResolver | None = None,
     ) -> None:
         self._subprocess = code_runtime
+        # Injected rather than imported: the curated runtime lives in
+        # `tamtree_nodes`, which this package may not depend on (§20.2). The
+        # host resolves it out of the plugin registry and passes it in.
+        self._curated = curated_runtime
         self._mcp = McpHttpToolRuntime(http_client=http_client, auth_resolver=mcp_auth_resolver)
         self._idempotency_factory = idempotency_factory
         # Managed native tools (e.g. knowledge.search, P6.2) keyed by entrypoint.
@@ -68,6 +73,26 @@ class CompositeToolRuntime:
                 )
             else:
                 result = await self._subprocess.execute(
+                    tool,
+                    input,
+                    workspace_id=workspace_id,
+                    idempotency_key=None,
+                    limits=limits,
+                    binary_store=binary_store,
+                )
+        elif tool.kind == "curated":
+            # D11: reachable from a plugin node as well as from `tamtree.media`,
+            # which is the whole point of routing it here — a node contributes a
+            # backend and calls `ctx.run_tool`, and never touches the sandbox.
+            if self._curated is None:
+                result = ToolResult(
+                    ok=False,
+                    output=None,
+                    error="curated tool runtime is not configured on this worker",
+                    duration_ms=0,
+                )
+            else:
+                result = await self._curated.execute(
                     tool,
                     input,
                     workspace_id=workspace_id,

@@ -334,7 +334,15 @@ class PluginRegistry:
                 node_manifest = getattr(instance, "manifest", None)
                 if node_manifest is not None and getattr(node_manifest, "abstract", False):
                     continue
-            name = str(getattr(instance, "name", entry_point.name))
+            if group == GROUP_CURATED_BACKENDS:
+                # This family's identity is `id` — the Protocol member that
+                # matches `ToolSpec.entrypoint` — exactly as a telemetry
+                # exporter's is `name`. Keying on the entry-point name instead
+                # would let a backend be reachable under one spelling while
+                # every error it raises names another.
+                name = str(getattr(instance, "id", entry_point.name))
+            else:
+                name = str(getattr(instance, "name", entry_point.name))
             self.register(group, name, instance, plugin=manifest.name)
 
     def _register_settings(self, manifest: PluginManifest) -> None:

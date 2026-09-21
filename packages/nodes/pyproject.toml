@@ -20,7 +20,10 @@ dependencies = [
 utility = "tamtree_nodes:UTILITY_NODES"
 
 [project.entry-points."tamtree.tools"]
-subprocess = "tamtree_nodes.code:SubprocessToolRuntime"
+runtimes = "tamtree_nodes:TOOL_RUNTIMES"
+
+[project.entry-points."tamtree.curated_backends"]
+ffmpeg = "tamtree_nodes.ffmpeg:FfmpegBackend"
 
 [project.entry-points."tamtree.knowledge_sources"]
 knowledge = "tamtree_nodes.knowledge:KNOWLEDGE_SOURCES"

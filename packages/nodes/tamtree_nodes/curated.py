@@ -133,12 +133,43 @@ class CuratedCliToolRuntime:
     `SubprocessToolRuntime`; shares nothing with it but the SEC-D1 sandbox and
     the SEC-D3 gate, both defined once elsewhere."""
 
+    #: The `tamtree.tools` name this runtime registers under, so the host can
+    #: resolve it out of the registry rather than importing this module (§20.2).
     name: ClassVar[str] = "curated"
 
-    def __init__(self, registry: Mapping[str, CuratedBackend]) -> None:
+    def __init__(self, registry: Mapping[str, CuratedBackend] | None = None) -> None:
         #: backend id -> backend. A new curated tool adds an entry here; the
-        #: execute() path below never changes.
-        self._registry: dict[str, CuratedBackend] = dict(registry)
+        #: execute() path below never changes. Empty is the entry-point case:
+        #: the host constructs the runtime at boot and attaches the backends it
+        #: discovered through `register_backends`.
+        self._registry: dict[str, CuratedBackend] = dict(registry or {})
+
+    def register_backends(self, backends: Mapping[str, CuratedBackend]) -> None:
+        """Merge discovered backends (D11) into this runtime's map.
+
+        A clash is refused rather than resolved. Two backends answering to one
+        id is not a precedence question — neither is more authoritative, and
+        silently picking one would hand a workspace a different renderer than
+        the tool it thinks it is calling. Same posture as a credential-type
+        clash (D-G6).
+
+        The key is the backend's own `id`, and a mapping whose key disagrees
+        with it is refused too: `id` is what every error message names, so a
+        backend reachable as `x` while calling itself `y` produces refusals
+        nobody can act on."""
+        for key, backend in backends.items():
+            if backend.id != key:
+                raise ValueError(
+                    f"curated backend registered as {key!r} calls itself {backend.id!r} — "
+                    "the registered name and the backend's id must agree"
+                )
+            existing = self._registry.get(key)
+            if existing is not None and existing is not backend:
+                raise ValueError(
+                    f"two curated backends claim the id {key!r} — refusing rather than "
+                    "picking one; rename the contributed backend"
+                )
+            self._registry[key] = backend
 
     async def execute(
         self,
@@ -191,10 +222,18 @@ class CuratedCliToolRuntime:
         except ValidationError as error:
             return fail(f"invalid parameters for preset {preset.name!r}: {error}")
 
+        # `MissingRuntime` is the in-tree spelling of "not installed here". A
+        # contributed backend (D11) cannot import it — it lives in this package,
+        # not the SDK — so any exception from resolution is reported as the tool
+        # being unavailable on this worker rather than escaping as a traceback
+        # through the engine. Resolution is a `which`, so there is no other
+        # failure it could be hiding.
         try:
             binary = backend.resolve_binary()
         except MissingRuntime as error:
             return fail(str(error))
+        except Exception as error:  # a contributed backend's own error, not ours
+            return fail(f"{backend.id} is not available on this worker: {error}")
 
         refs = input.get("inputs") or []
         if not refs:

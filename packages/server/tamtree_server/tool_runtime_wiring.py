@@ -2,9 +2,9 @@
 
 Both the Temporal worker (`cli.build_runtime_context`) and the studio web tier
 (the `/api/tools/{id}/test` Inspector) execute tools through the *same* runtime
-wiring — subprocess (code) + MCP HTTP + managed native tools (knowledge.search,
-memory.read/memory.write) with Postgres idempotency — so the composition lives
-here once rather than being duplicated per entry point.
+wiring — subprocess (code) + curated CLI + MCP HTTP + managed native tools
+(knowledge.search, memory.read/memory.write) with Postgres idempotency — so the
+composition lives here once rather than being duplicated per entry point.
 """
 
 from __future__ import annotations
@@ -79,9 +79,20 @@ def build_tool_runtime(
 ) -> CompositeToolRuntime:
     """Compose the v1 tool runtime. `models` may be shared with the crew runner
     to avoid a second resolver; when omitted it is built from `crypto`."""
-    subprocess_runtime = registry.tools()["subprocess"]
+    tools = registry.tools()
+    subprocess_runtime = tools["subprocess"]
     if not isinstance(subprocess_runtime, ToolRuntime):
         raise RuntimeError("subprocess tool runtime plugin is missing or invalid")
+    # D11: the curated runtime is resolved the same way — out of the registry,
+    # never imported — and then handed the backends discovery found. Core's
+    # ffmpeg is itself an entry point now, so the in-tree tool and a contributed
+    # one arrive by exactly the same route; `register_backends` refuses a clash
+    # rather than picking a winner.
+    curated_runtime = tools.get("curated")
+    if curated_runtime is not None:
+        attach_backends = getattr(curated_runtime, "register_backends", None)
+        if attach_backends is not None:
+            attach_backends(registry.curated_backends())
     # CN6/T3.2: attach the package cache to the registry's singleton, so the
     # worker and the studio Run Code path share one cache and one code path (I3)
     # — a step cannot behave differently depending on where it was run from.
@@ -102,6 +113,7 @@ def build_tool_runtime(
         native_runtimes[DEV_ACTION_ENTRYPOINT] = DevActionRuntime()
     return CompositeToolRuntime(
         code_runtime=subprocess_runtime,
+        curated_runtime=curated_runtime if isinstance(curated_runtime, ToolRuntime) else None,
         idempotency_factory=lambda workspace_id: PostgresIdempotencyStore(
             db_engine, workspace_id=workspace_id
         ),

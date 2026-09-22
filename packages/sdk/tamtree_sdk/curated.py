@@ -50,11 +50,38 @@ class MediaLimits:
     """Per-backend resource ceilings for a curated render (decision E: media
     limits are the tool's own, independent of the code node's config). A node
     may request a *lower* timeout, never a higher one — a platform ceiling must
-    not be undercut."""
+    not be undercut.
+
+    Two of the three fields are not what their names suggest on Linux, and a
+    backend that sizes them by the obvious reading gets them wrong:
+
+    - **`timeout_s` is spent as CPU-seconds, not wall-seconds.** It becomes
+      `RLIMIT_CPU`, which is a *cross-core* budget: a render using four cores
+      burns four CPU-seconds per wall-second. A tree that renders in 5s wall can
+      easily spend 8 to 9 CPU-seconds, and a backend budgeting wall-time will kill
+      its own renders on a busy worker.
+    - **`memory_mb` becomes `RLIMIT_AS`, which caps *virtual* address space**,
+      not resident memory — and `limit_address_space` exists because for some
+      runtimes that distinction is fatal rather than conservative."""
 
     fsize_bytes: int
     timeout_s: int
     memory_mb: int
+    #: Whether `memory_mb` is enforced as an `RLIMIT_AS` ceiling. Default on,
+    #: which is right for every tool that allocates roughly what it uses.
+    #:
+    #: A browser-based renderer is the case it is wrong for: Chrome and V8
+    #: reserve an enormous virtual region at startup (measured ~6 TB of VmSize
+    #: against ~890 MB of RSS), so *any* `RLIMIT_AS` a worker could survive
+    #: kills the child during Node's own startup, before the tool's code runs at
+    #: all. Turning it off is not a request for more memory — the limit was
+    #: never measuring memory for such a tool.
+    #:
+    #: **A backend that sets this to False owes a replacement ceiling and must
+    #: say what it is** (a runtime flag, a cgroup, or an explicitly documented
+    #: none). It is declared per backend rather than inferred so that switching
+    #: off a resource control is a visible line in a reviewable file.
+    limit_address_space: bool = True
 
 
 @dataclass(frozen=True)

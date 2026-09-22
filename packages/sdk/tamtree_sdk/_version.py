@@ -408,4 +408,27 @@ from typing import Final
 # isolation internals or weaken them. No Protocol gained a member and no
 # signature changed; `^1.x` pins load unchanged.
 
-CONTRACTS_VERSION: Final = "1.35.0"
+## 1.36.0 (video-generation V3.2): additive — `MediaLimits` gains
+# `limit_address_space: bool = True`, and `CuratedCliToolRuntime` passes it to
+# `run_sandboxed`. Existing backends are unaffected by construction: the
+# default is the behaviour they already had, and the field is keyword-optional
+# on a frozen dataclass, so every current `MediaLimits(...)` call still
+# type-checks and still gets `RLIMIT_AS`.
+#
+# Why it was needed: `RLIMIT_AS` caps *virtual* address space, and a browser
+# reserves an enormous amount of it at startup — measured ~6 TB of VmSize
+# against ~890 MB of RSS. The V0.3 spike drove the shipped `run_sandboxed`
+# with the exact parameters `CuratedCliToolRuntime` passes today and the child
+# was dead in 0.2s, inside Node's own startup, before any tool code ran:
+# `WebAssembly.instantiate(): Out of memory`. `run_sandboxed` has had the
+# `limit_address_space=False` escape hatch since T2.1 and documents it for
+# precisely this case — but the curated runtime never passed it, so a curated
+# backend could not reach it. This closes that gap and nothing else.
+#
+# The asymmetry is deliberate: it is a **backend**-declared property, not a
+# node param and not a `ToolLimits` field. Whether a tool's memory use is
+# measurable by address space is a fact about the tool, and a workspace author
+# must not be able to switch off a resource control. A backend that declines it
+# owes a replacement ceiling and the docstring says so.
+
+CONTRACTS_VERSION: Final = "1.36.0"

@@ -356,3 +356,49 @@ async def test_fsize_limit_kills_an_oversized_write() -> None:
         fsize_limit_bytes=1024,
     )
     assert run.returncode != 0
+
+
+@linux_only
+async def test_loopback_is_up_inside_the_namespace() -> None:
+    """A fresh netns arrives with `lo` down, which breaks every tool that serves
+    its own content to its own child over 127.0.0.1 — a browser renderer above
+    all (V0.3: `connect ENETUNREACH 127.0.0.1`). SEC-D1 brings it up, and this
+    asserts the interface is actually usable rather than merely present."""
+    if not netns_isolation_available():
+        pytest.skip("this host cannot unshare(CLONE_NEWNET) — nothing to assert about a netns")
+
+    # Bind and connect inside one process: with `lo` down both fail; with it up
+    # both succeed and reach nothing outside this namespace.
+    probe = (
+        "import socket, json\n"
+        "server = socket.socket(); server.bind(('127.0.0.1', 0)); server.listen(1)\n"
+        "client = socket.socket(); client.connect(server.getsockname())\n"
+        "conn, _ = server.accept(); conn.sendall(b'ok')\n"
+        "print(json.dumps({'reply': client.recv(2).decode()}))\n"
+    )
+    result = await run_sandboxed(
+        [sys.executable, "-c", probe], b"", memory_mb=256, timeout_s=20, network_off=True
+    )
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert json.loads(result.stdout)["reply"] == "ok"
+
+
+@linux_only
+async def test_loopback_reaches_nothing_outside_the_namespace() -> None:
+    """The other half of the claim: `lo` up is not a hole. The namespace still
+    has no route off the host, so an outbound connection fails as before."""
+    if not netns_isolation_available():
+        pytest.skip("this host cannot unshare(CLONE_NEWNET) — nothing to assert about a netns")
+
+    probe = (
+        "import socket\n"
+        "try:\n"
+        "    socket.create_connection(('1.1.1.1', 53), timeout=3)\n"
+        "    print('REACHED')\n"
+        "except OSError:\n"
+        "    print('denied')\n"
+    )
+    result = await run_sandboxed(
+        [sys.executable, "-c", probe], b"", memory_mb=256, timeout_s=20, network_off=True
+    )
+    assert result.stdout.decode().strip() == "denied"

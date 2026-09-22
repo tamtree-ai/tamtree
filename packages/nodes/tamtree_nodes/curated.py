@@ -282,6 +282,14 @@ class CuratedCliToolRuntime:
                 binary_files=binary_files,
                 collect=collect,
                 fsize_limit_bytes=backend.limits.fsize_bytes,
+                # Contracts 1.36.0: a backend may decline the `RLIMIT_AS`
+                # ceiling. Only a backend knows whether its tool allocates
+                # roughly what it uses (ffmpeg) or reserves terabytes of
+                # address space at startup (a browser), and the second kind
+                # cannot boot under any cap a worker could survive. Declining
+                # it is a declared property of the backend, not a per-call
+                # knob — a node cannot reach this.
+                limit_address_space=backend.limits.limit_address_space,
             )
         except PayloadTooLarge as error:
             return fail(f"curated render exceeded the {error.channel} size cap")

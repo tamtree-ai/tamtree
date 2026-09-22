@@ -42,6 +42,7 @@ from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
+    GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
@@ -193,6 +194,11 @@ class _Family:
     factory: str  # the contract base's factory method to override
     body: str  # the stub implementation, `__CLASS__`/`__NAME__`-templated
     imports: tuple[str, ...] = ()  # names imported from `tamtree_plugin_sdk`
+    # Third-party distributions the stub imports directly. pydantic arrives
+    # transitively with the SDK, but a package that imports a name declares it:
+    # a transitive pin is not a promise, and the day the SDK stops re-exporting
+    # it the author's build breaks for a reason nothing in their tree explains.
+    dependencies: tuple[str, ...] = ()
     permissions: tuple[str, ...] = ()  # minimal `tamtree-plugin.toml` permissions
     entry_point_target: str = "__PKG__:__CLASS__"
     # True where resolution keys on something other than the registered name, so
@@ -672,6 +678,84 @@ class __CLASS__:
         return ConsoleSpanExporter()
 '''
 
+_CURATED_BACKEND_BODY = '''\
+class __CLASS__:
+    """A curated tool backend: one binary, a fixed vocabulary of operations.
+
+    The platform runs it — isolation, the hosted-profile gate, input
+    materialization and the resource ceilings all live in the host's curated
+    runtime. This class contributes only three things: where the binary is,
+    what operations exist, and what each one's argv is.
+
+    The security rule the family exists to enforce: a preset's `params_model`
+    validates every knob to a bounded numeric/enum value, and `compile` then
+    builds a **fixed argv list** from typed values. Never a shell string, never
+    a caller's text interpolated into an argument.
+
+    Note the plain annotations rather than `ClassVar`: `CuratedBackend` declares
+    instance attributes, and mypy --strict refuses a class variable in their
+    place.
+    """
+
+    #: Must match the name this plugin registers under — it is what a
+    #: `ToolSpec.entrypoint` names, and the host refuses a backend whose `id`
+    #: disagrees rather than leaving the tool unreachable under one spelling.
+    id: str = "__NAME__"
+
+    #: This tool's own ceilings (decision E). A node may ask for less, never more.
+    limits: MediaLimits = MediaLimits(
+        fsize_bytes=512 * 1024 * 1024,
+        timeout_s=300,
+        memory_mb=1024,
+    )
+
+    def __init__(self) -> None:
+        self.presets: Mapping[str, Preset] = {"render": _RenderPreset()}
+
+    def resolve_binary(self) -> str:
+        # Raise if it is absent — the host reports the tool as unavailable on
+        # this worker rather than failing the render with a confusing error.
+        path = shutil.which("__NAME__")
+        if path is None:
+            raise RuntimeError("__NAME__ is not installed on this worker")
+        return path
+
+
+class _RenderParams(BaseModel):
+    """Every knob, bounded. `extra="forbid"` is what makes an unknown key a
+    refusal instead of something that reaches argv."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    width: int = Field(default=1080, ge=16, le=4096)
+    height: int = Field(default=1920, ge=16, le=4096)
+
+
+class _RenderPreset:
+    name: str = "render"
+    params_model: type[BaseModel] = _RenderParams
+
+    def compile(
+        self, *, binary: str, inputs: Sequence[str], params: BaseModel
+    ) -> CompiledCommand:
+        assert isinstance(params, _RenderParams)
+        if not inputs:
+            raise CuratedCompileError("render needs at least one input")
+        # Pure: no I/O, no clock, no temp paths — two compiles of the same
+        # params must produce the same argv, or the render is not reproducible.
+        return CompiledCommand(
+            argv=[
+                binary,
+                "--size",
+                f"{params.width}x{params.height}",
+                *inputs,
+                "output.mp4",
+            ],
+            output=PresetOutput(attachment="media", rel_path="output.mp4", mime="video/mp4"),
+        )
+'''
+
+
 _TABLE: dict[str, _Family] = {
     GROUP_GUARDRAILS: _Family(
         protocol="GuardrailDetector",
@@ -781,6 +865,25 @@ _TABLE: dict[str, _Family] = {
             "PortSpec",
         ),
     ),
+    GROUP_CURATED_BACKENDS: _Family(
+        protocol="CuratedBackend",
+        contract="CuratedBackendContract",
+        factory="make_backend",
+        body=_CURATED_BACKEND_BODY,
+        imports=(
+            "CompiledCommand",
+            "CuratedCompileError",
+            "MediaLimits",
+            "Preset",
+            "PresetOutput",
+        ),
+        dependencies=("pydantic",),
+        extra_notes=(
+            "The host runs this backend inside its own sandbox — the plugin "
+            "never starts a process. Keep `compile` pure and `resolve_binary` "
+            "the only method that touches the filesystem.",
+        ),
+    ),
     GROUP_CREDENTIAL_TYPES: _Family(
         protocol="CredentialTypeSpec",
         contract="",  # data, not an implementation — no contract base exists
@@ -853,7 +956,10 @@ def render_plugin_scaffold(
     files = {
         "pyproject.toml": fill(_PLUGIN_PYPROJECT)
         .replace("__PERMISSIONS__", _toml_list(spec.permissions))
-        .replace("__DEPENDENCIES__", _toml_list(("tamtree-plugin-sdk", *extra_dependencies))),
+        .replace(
+            "__DEPENDENCIES__",
+            _toml_list(("tamtree-plugin-sdk", *spec.dependencies, *extra_dependencies)),
+        ),
         "README.md": fill(_PLUGIN_README),
         ".gitignore": ".venv/\n__pycache__/\ndist/\n*.egg-info/\n",
         f"{pkg}/__init__.py": fill(_plugin_module(spec)),
@@ -882,22 +988,45 @@ def _plugin_module(spec: _Family) -> str:
     point of a scaffold is that it is green when it lands.
     """
     body = spec.body
-    typing_names = ["ClassVar"] if spec.contract else []
+    # Derived from the body, not from `spec.contract`: a family whose Protocol
+    # declares plain instance attributes cannot use `ClassVar` at all (mypy
+    # --strict refuses "expected instance variable, got class variable"), so
+    # tying the import to the contract base would render an unused import for it.
+    typing_names = ["ClassVar"] if "ClassVar[" in body else []
     if "Literal[" in body:
         typing_names.append("Literal")
     if "Any" in body:
         typing_names.append("Any")
     if "cast(" in body:
         typing_names.append("cast")
+    abc_names = [
+        name
+        for name, marker in (
+            ("AsyncIterator", "AsyncIterator"),
+            ("Mapping", "Mapping["),
+            ("Sequence", "Sequence["),
+        )
+        if marker in body
+    ]
     stdlib: list[str] = []
-    if "AsyncIterator" in body:
-        stdlib.append("from collections.abc import AsyncIterator")
-    if "Sequence[" in body:
-        stdlib.append("from collections.abc import Sequence")
-    if "Mapping[" in body:
-        stdlib.append("from collections.abc import Mapping")
+    # A plain `import x` sorts above the `from` imports in the same section, and
+    # one `collections.abc` line carries every name — both are what ruff would
+    # rewrite the file to, and a scaffold ruff would reformat is not green when
+    # it lands.
+    if "shutil." in body:
+        stdlib.append("import shutil")
+    if abc_names:
+        stdlib.append(f"from collections.abc import {', '.join(sorted(abc_names))}")
     if typing_names:
         stdlib.append(f"from typing import {', '.join(sorted(set(typing_names)))}")
+
+    # pydantic is the one third-party import a body may need: a family whose
+    # contract *is* a validated model (a curated preset's `params_model`) cannot
+    # express its own stub without it.
+    pydantic_names = sorted(
+        {name for name in ("BaseModel", "ConfigDict", "Field") if f"{name}(" in body}
+        | ({"BaseModel"} if "BaseModel" in body else set())
+    )
 
     # The §17.3 runtime lives in `tamtree_nodes`, not the SDK — it is an
     # implementation, not a contract. Only an ejected body (H7) reaches for it,
@@ -908,6 +1037,8 @@ def _plugin_module(spec: _Family) -> str:
     )
     header = ['"""__NAME__ — a Tamtree __FAMILY__ extension (code tier)."""', ""]
     header.extend([*stdlib, ""] if stdlib else [])
+    if pydantic_names:
+        header.extend([f"from pydantic import {', '.join(pydantic_names)}", ""])
     if runtime:
         # Before the facade import: `tamtree_nodes` sorts first, and a scaffold
         # whose imports ruff would reorder is not green when it lands.

@@ -145,3 +145,50 @@ async def test_composite_runtime_deduplicates_side_effects() -> None:
     assert first.deduplicated is False
     assert second.deduplicated is True
     assert calls == 1
+
+
+async def test_a_curated_tool_reaches_the_curated_runtime() -> None:
+    """D11: `kind="curated"` is dispatched like any other kind, so a plugin node
+    runs a curated backend through `ctx.run_tool` instead of constructing a
+    runtime — which it could not do anyway without importing the sandbox."""
+    from tamtree_sdk.tools import ToolResult
+
+    seen: list[ToolSpec] = []
+
+    class _Curated:
+        name = "curated"
+
+        async def execute(
+            self, tool: ToolSpec, input: dict[str, object], **kwargs: object
+        ) -> ToolResult:
+            seen.append(tool)
+            return ToolResult(ok=True, output={"rendered": True}, error=None, duration_ms=1)
+
+    runtime = CompositeToolRuntime(curated_runtime=_Curated())
+    result = await runtime.execute(
+        ToolSpec(id="t", kind="curated", entrypoint="remotion"),
+        {"preset": "compose"},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+
+    assert result.ok and result.output == {"rendered": True}
+    assert [tool.entrypoint for tool in seen] == ["remotion"]
+
+
+async def test_a_curated_tool_on_a_worker_with_no_curated_runtime_says_so() -> None:
+    """Better than "unsupported tool kind": the kind *is* supported, this
+    deployment just has no runtime wired, and the two are different problems."""
+    runtime = CompositeToolRuntime()
+
+    result = await runtime.execute(
+        ToolSpec(id="t", kind="curated", entrypoint="remotion"),
+        {},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+
+    assert not result.ok
+    assert result.error == "curated tool runtime is not configured on this worker"

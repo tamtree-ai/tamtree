@@ -13,7 +13,7 @@ the decision is the backend's rather than the caller's.
 """
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from pydantic import BaseModel, ConfigDict
@@ -66,7 +66,7 @@ async def _run(monkeypatch: pytest.MonkeyPatch, *, limit_address_space: bool) ->
         timed_out = False
         returncode = 0
         stderr = b""
-        output_files = {"output.mp4": b"rendered"}
+        output_files: ClassVar[dict[str, bytes]] = {"output.mp4": b"rendered"}
 
     async def fake_run_sandboxed(argv: Sequence[str], payload: bytes, **kwargs: Any) -> Any:
         seen.update(kwargs)

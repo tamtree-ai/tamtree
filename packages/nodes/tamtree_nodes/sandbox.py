@@ -7,7 +7,9 @@ rlimits, own process group killed as a group at `timeout_s`+2 s grace, 10 MB
 stdin/stdout caps (over-cap = node error, never truncation), and network off via
 `unshare(CLONE_NEWNET)` where the platform supports it with a logged warning
 where it doesn't — with `lo` brought up inside that namespace, so a tool may
-talk to itself and to nothing else (`_bring_up_loopback`).
+talk to itself and to nothing else (`_bring_up_loopback`). The two need
+different capabilities: `unshare` needs `CAP_SYS_ADMIN`, bringing `lo` up needs
+`CAP_NET_ADMIN`, and each is probed and warned about on its own.
 
 The controls live here rather than in `code.py` because they are
 language-agnostic: the JavaScript runtime (T2.2) spawns a different binary
@@ -35,6 +37,7 @@ __all__ = [
     "PayloadTooLarge",
     "SandboxResult",
     "UnsafeWorkdirPath",
+    "loopback_in_netns_available",
     "netns_isolation_available",
     "run_sandboxed",
     "safe_workdir_path",
@@ -161,9 +164,16 @@ def _bring_up_loopback() -> None:
     sandboxed step. The alternative — leaving it down — does not deny any
     capability an attacker wants, it only denies one honest tools need.
 
-    Runs inside the child, after `unshare` and while still privileged:
-    `SIOCSIFFLAGS` needs `CAP_NET_ADMIN` in the namespace, which the process
-    that just created it holds and which is dropped moments later with the UID.
+    Runs inside the child, after `unshare` and while still privileged.
+    `SIOCSIFFLAGS` needs `CAP_NET_ADMIN` over the namespace — and because no
+    user namespace is created, the new netns is owned by the *initial* user
+    namespace, so that means `CAP_NET_ADMIN` on the worker itself. Creating
+    the netns does **not** confer it: a container granted only `SYS_ADMIN` (the
+    grant `unshare` needs) gets EPERM here, a namespace with `lo` down, and
+    tools that fail with `ENETUNREACH` on their own loopback. The caller
+    suppresses the error so the step still runs isolated;
+    `loopback_in_netns_available` is the probe that turns it into a warning
+    naming the missing capability (V3.5 acceptance, short-video renderer).
     """
     import fcntl
     import socket
@@ -203,6 +213,29 @@ def netns_isolation_available() -> bool:
 
 
 @functools.cache
+def loopback_in_netns_available() -> bool:
+    """Whether `lo` can actually be brought up inside the namespace SEC-D1
+    creates — probed, like `netns_isolation_available`, in a forked child.
+
+    A separate probe because it is a separate capability (`CAP_NET_ADMIN`, see
+    `_bring_up_loopback`). False wherever there is no netns at all: on that
+    fallback path the tool shares the host's `lo`, which is already up.
+    """
+    if not netns_isolation_available():
+        return False
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - runs in the probe child
+        try:
+            _unshare_netns()
+            _bring_up_loopback()
+        except OSError:
+            os._exit(1)
+        os._exit(0)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status) == 0
+
+
+@functools.cache
 def _sandbox_uid() -> tuple[int, int] | None:
     """The dedicated non-root UID/GID to drop to, if the deployment set one and
     this process can actually do it. Warns (once) rather than failing when it
@@ -233,6 +266,16 @@ def _warn_missing_controls(*, network_off: bool) -> None:
         logger.warning(
             "network-namespace isolation is unavailable on this host; sandboxed code "
             "falls back to in-process network denial (SEC-D1 defense-in-depth only)"
+        )
+    elif network_off and not loopback_in_netns_available():
+        # Isolation still holds — this is a *capability* loss, not a security
+        # one — but it is a silent one without this line: the tool just sees
+        # ENETUNREACH on 127.0.0.1 and reports it as its own failure.
+        logger.warning(
+            "sandboxed code runs in an isolated network namespace, but loopback cannot "
+            "be brought up inside it (the worker lacks CAP_NET_ADMIN); tools that talk "
+            "to 127.0.0.1 — a browser renderer, a local language server — will fail "
+            "with ENETUNREACH. Grant CAP_NET_ADMIN alongside CAP_SYS_ADMIN."
         )
     _sandbox_uid()
 

@@ -17,12 +17,13 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from tamtree_nodes import CodeNode
+from tamtree_nodes import CodeNode, sandbox
 from tamtree_nodes.sandbox import (
     MAX_PAYLOAD_BYTES,
     PayloadTooLarge,
     SandboxResult,
     UnsafeWorkdirPath,
+    loopback_in_netns_available,
     netns_isolation_available,
     run_sandboxed,
     safe_workdir_path,
@@ -221,6 +222,50 @@ def test_netns_isolation_is_unavailable_off_linux() -> None:
         assert netns_isolation_available() is False
 
 
+def test_loopback_is_never_reported_up_without_a_netns() -> None:
+    """On the fallback path there is no namespace to bring `lo` up in, so the
+    probe must not claim one — whatever the host."""
+    if not netns_isolation_available():
+        assert loopback_in_netns_available() is False
+
+
+def test_a_netns_without_loopback_is_warned_about_by_capability(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """V3.5: with CAP_SYS_ADMIN but not CAP_NET_ADMIN the netns is created,
+    `lo` stays down, and the EPERM is suppressed — so every loopback-using tool
+    reported ENETUNREACH as its *own* failure. The operator has to be told which
+    grant is missing. Faked probes, so this holds on every host, macOS included."""
+    monkeypatch.setattr(sandbox, "netns_isolation_available", lambda: True)
+    monkeypatch.setattr(sandbox, "loopback_in_netns_available", lambda: False)
+    with caplog.at_level("WARNING", logger=sandbox.logger.name):
+        sandbox._warn_missing_controls(network_off=True)
+    assert "CAP_NET_ADMIN" in caplog.text
+    assert "ENETUNREACH" in caplog.text
+
+
+def test_a_fully_capable_host_gets_no_loopback_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(sandbox, "netns_isolation_available", lambda: True)
+    monkeypatch.setattr(sandbox, "loopback_in_netns_available", lambda: True)
+    with caplog.at_level("WARNING", logger=sandbox.logger.name):
+        sandbox._warn_missing_controls(network_off=True)
+    assert "CAP_NET_ADMIN" not in caplog.text
+
+
+def test_network_on_never_asks_about_loopback(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A step with network on gets no netns, so a loopback warning would be
+    noise on every networked step."""
+    monkeypatch.setattr(sandbox, "netns_isolation_available", lambda: True)
+    monkeypatch.setattr(sandbox, "loopback_in_netns_available", lambda: False)
+    with caplog.at_level("WARNING", logger=sandbox.logger.name):
+        sandbox._warn_missing_controls(network_off=False)
+    assert "CAP_NET_ADMIN" not in caplog.text
+
+
 async def test_network_is_still_denied_where_namespaces_are_unavailable() -> None:
     # macOS dev has no netns; the audit hook must still fail the connection
     # closed, which is exactly the defense-in-depth SEC-D1 asks for.
@@ -366,6 +411,10 @@ async def test_loopback_is_up_inside_the_namespace() -> None:
     asserts the interface is actually usable rather than merely present."""
     if not netns_isolation_available():
         pytest.skip("this host cannot unshare(CLONE_NEWNET) — nothing to assert about a netns")
+    if not loopback_in_netns_available():
+        # Not a pass: the warning test below is what holds this case. A worker
+        # with SYS_ADMIN but no NET_ADMIN gets an isolated netns with `lo` down.
+        pytest.skip("this host can unshare but lacks CAP_NET_ADMIN — `lo` cannot come up")
 
     # Bind and connect inside one process: with `lo` down both fail; with it up
     # both succeed and reach nothing outside this namespace.

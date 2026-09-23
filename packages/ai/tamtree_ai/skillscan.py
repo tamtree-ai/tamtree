@@ -99,9 +99,16 @@ _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 # No leading \b: env-style names (ACME_API_KEY) put a word char before the
 # keyword, which a boundary anchor would miss.
+# The value is taken whole — the first lookahead stops a backtrack to a
+# 16-char prefix — and is not a secret when a colon follows it, because then
+# it is a YAML *key*: `credentials:\n  google_service_account: google` is a
+# block mapping from a credential type to a slot, not a 22-char literal
+# assigned to `credentials`. `\s*` still spans the newline, so a value on the
+# next line (`token:\n  <secret>`) is still caught.
 _ASSIGNMENT_PATTERN = re.compile(
     r"(?i)(?:api[_-]?key|secret|password|passwd|token|credential)s?"
-    r"[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9+/=_-]{16,})[\"']?"
+    r"[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9+/=_-]{16,})(?![A-Za-z0-9+/=_-])"
+    r"(?![\"']?[ \t]*:)[\"']?"
 )
 
 _WORD_PATTERN = re.compile(r"\S+")

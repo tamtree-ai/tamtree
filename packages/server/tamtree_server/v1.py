@@ -1741,6 +1741,29 @@ class RunDecisionIn(BaseModel):
     message: str = ""
 
 
+def _approval_evidence(payload: dict[str, Any]) -> dict[str, Any]:
+    """The subject and attachment ids an approval gate put in front of its
+    reviewer, from the `awaiting_human` event's payload (V4.3). Empty for a
+    gate that showed neither, so an ordinary approval's audit row is
+    unchanged."""
+    detail = payload.get("payload")
+    detail = detail if isinstance(detail, dict) else payload
+    evidence: dict[str, Any] = {}
+    subject = detail.get("subject")
+    if isinstance(subject, str) and subject:
+        evidence["subject"] = subject
+    attachments = detail.get("attachments")
+    if isinstance(attachments, list):
+        ids = [
+            entry["binary_id"]
+            for entry in attachments
+            if isinstance(entry, dict) and isinstance(entry.get("binary_id"), str)
+        ]
+        if ids:
+            evidence["attachment_ids"] = ids
+    return evidence
+
+
 @router.post("/runs/{run_id}/human", status_code=202, dependencies=[scope("run:flow")])
 async def post_run_decision(
     run_id: str, body: RunDecisionIn, deps: DepsDep, context: V1AuthDep
@@ -1796,7 +1819,9 @@ async def post_run_decision(
         payload = park.payload if park is not None else None
         target = f"run-{run_id}"
         parked_node = ""
+        shown: dict[str, Any] = {}
         if isinstance(payload, dict):
+            shown = _approval_evidence(payload)
             named = payload.get("workflow_id")
             if isinstance(named, str) and named:
                 target = named
@@ -1828,7 +1853,14 @@ async def post_run_decision(
             # A crew reply names no gate, so fall back to the node the park
             # itself reported — an audit row that cannot say what was answered
             # is not much of an audit row.
-            metadata={"node_id": body.node_id or parked_node, "decision": body.decision},
+            metadata={
+                "node_id": body.node_id or parked_node,
+                "decision": body.decision,
+                # V4.3: what the reviewer was shown, taken from the park the
+                # engine published — never from the request — so "approved
+                # this draft" is a claim the client cannot make up.
+                **shown,
+            },
         )
     await _publish_human_message(deps, run_id, message)
     return MessageAccepted(run_id=run_id)

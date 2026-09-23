@@ -49,8 +49,10 @@ from tamtree_engine import (
     TERMINAL_STATUSES,
     TQ_CREW,
     TQ_DEFAULT,
+    ObjectStoreTenantError,
     PipelineWorkflow,
     RunInput,
+    WorkspaceObjectStore,
     draft_definition_key,
     partial_run_nodes,
     run_options_key,
@@ -66,6 +68,7 @@ from tamtree_sdk import FlowDefinition, Item, PluginRegistry, ToolLimits, ToolSp
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.code_gen import (
@@ -3028,6 +3031,87 @@ async def get_run_event_payload(
         messages=document.get("messages") or [],
         completion=document.get("completion") or {},
     )
+
+
+@studio_flows_router.get("/runs/{run_id}/approval-attachments/{binary_id}")
+async def get_approval_attachment(
+    run_id: str, binary_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> Response:
+    """V4.3: the bytes of one attachment an approval gate showed its reviewer.
+
+    Addressed by `(run_id, binary_id)` and resolved through the run's own
+    `awaiting_human` events — the same rule as `…/events/{seq}/payload`: the
+    stored event names the key, never the client. A binary the gate did not
+    list is a 404 even when it exists, so this route cannot become a way to
+    fetch arbitrary run data; `WorkspaceObjectStore` refuses a key outside the
+    caller's workspace on top of RLS scoping the event lookup.
+
+    Every past gate of the run is searched, not just the latest, so a
+    decision's audit row stays inspectable after the run has moved on.
+    Attachment-only (SEC-E5): `<video>`/`<audio>`/`<img>` ignore
+    `Content-Disposition` and play inline; a navigation downloads.
+    """
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        run = await _fetch_run(conn, ctx.workspace_id, run_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT payload FROM run_events"
+                    " WHERE run_id = :id AND workspace_id = :ws AND event = 'awaiting_human'"
+                    " AND created_at >= :floor ORDER BY seq DESC"
+                ),
+                {
+                    "id": run_id,
+                    "ws": ctx.workspace_id,
+                    "floor": run.created_at - timedelta(days=1),
+                },
+            )
+        ).all()
+    entry = _listed_attachment([row.payload for row in rows], binary_id)
+    if entry is None:
+        raise ApiError(404, "not_found", f"run {run_id} showed no attachment {binary_id}")
+    store = WorkspaceObjectStore(deps.object_store, ctx.workspace_id)
+    try:
+        stream = store.stream_bytes(str(entry["storage_key"])).__aiter__()
+        first_chunk = await stream.__anext__()
+    except (StopAsyncIteration, ObjectStoreTenantError):
+        raise ApiError(404, "not_found", f"attachment {binary_id} has no stored content") from None
+
+    async def _body() -> AsyncIterator[bytes]:
+        yield first_chunk
+        async for chunk in stream:
+            yield chunk
+
+    return StreamingResponse(
+        _body(),
+        media_type=str(entry.get("mime_type") or "application/octet-stream"),
+        headers={
+            "Content-Disposition": _content_disposition(
+                str(entry.get("file_name") or entry.get("attachment") or binary_id)
+            )
+        },
+    )
+
+
+def _listed_attachment(payloads: list[Any], binary_id: str) -> dict[str, Any] | None:
+    """The attachment entry with `binary_id` from any of the run's approval
+    parks, or None. Accepts the stored event whether its detail sits under
+    `payload` (the §17.4 envelope) or at the top level."""
+    for payload in payloads:
+        if not isinstance(payload, dict):
+            continue
+        detail = payload.get("payload")
+        detail = detail if isinstance(detail, dict) else payload
+        for entry in detail.get("attachments") or []:
+            if (
+                isinstance(entry, dict)
+                and entry.get("binary_id") == binary_id
+                and isinstance(entry.get("storage_key"), str)
+            ):
+                return entry
+    return None
 
 
 @studio_flows_router.get("/runs/{run_id}/nodes/{node_id}/output")

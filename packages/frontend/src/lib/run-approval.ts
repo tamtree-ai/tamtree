@@ -32,6 +32,49 @@ export interface PendingApproval {
    * along. `null` where the engine sent no count.
    */
   itemsCount: number | null;
+  /**
+   * What exactly is being decided — a digest, an invoice number — as the
+   * gate's `subject` param resolved it. Shown to the reviewer and recorded on
+   * the decision's audit row. Empty when the gate sets none.
+   */
+  subject: string;
+  /**
+   * The media the gate put in front of its reviewer (V4.3): video, audio or
+   * raster images from the items it is holding, bounded by the engine. Each
+   * is served by `approvalAttachmentUrl`, which only serves what a park of
+   * this run listed.
+   */
+  attachments: ApprovalAttachment[];
+}
+
+export interface ApprovalAttachment {
+  binaryId: string;
+  /** The attachment name on its item — `video`, `audio`, `data`. */
+  name: string;
+  mimeType: string;
+  sizeBytes: number | null;
+  fileName: string;
+}
+
+export const approvalAttachmentUrl = (runId: string, binaryId: string) =>
+  `/api/runs/${encodeURIComponent(runId)}/approval-attachments/${encodeURIComponent(binaryId)}`;
+
+function readAttachments(raw: unknown): ApprovalAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ApprovalAttachment[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    if (typeof e.binary_id !== 'string' || typeof e.mime_type !== 'string') continue;
+    out.push({
+      binaryId: e.binary_id,
+      name: typeof e.attachment === 'string' ? e.attachment : '',
+      mimeType: e.mime_type,
+      sizeBytes: typeof e.size_bytes === 'number' && Number.isFinite(e.size_bytes) ? e.size_bytes : null,
+      fileName: typeof e.file_name === 'string' ? e.file_name : '',
+    });
+  }
+  return out;
 }
 
 /**
@@ -57,6 +100,8 @@ export function pendingApproval(
       message: typeof detail.message === 'string' ? detail.message : '',
       stepId: typeof detail.step_id === 'string' ? detail.step_id : nodeId,
       itemsCount: typeof items === 'number' && Number.isFinite(items) ? items : null,
+      subject: typeof detail.subject === 'string' ? detail.subject : '',
+      attachments: readAttachments(detail.attachments),
     };
   }
   return null;

@@ -14,13 +14,17 @@
  * buttons, and nothing else.
  */
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation } from '@tanstack/react-query';
 
 import { Button, Input } from '../ui';
 import { ApiError } from '../../lib/api';
 import { postRunDecision } from '../../lib/flows';
-import type { PendingApproval } from '../../lib/run-approval';
+import {
+  approvalAttachmentUrl,
+  type ApprovalAttachment,
+  type PendingApproval,
+} from '../../lib/run-approval';
 import { humaniseNodeId } from './runtree/run-tree';
 import { noticeBox } from '../ui';
 import { cn } from '../../lib/utils';
@@ -125,6 +129,28 @@ export function ApprovalBanner({
           </Button>
         </div>
       </div>
+      {pending.subject && (
+        /* What exactly is being decided — the same string the audit row
+           records, so the reviewer can see what their answer will say. */
+        <p className={cn('mt-2 break-all font-mono text-ink-2', dense ? 'text-xs' : 'text-sm')}>
+          Approving · {pending.subject}
+        </p>
+      )}
+      {pending.attachments.length > 0 && (
+        <ul
+          aria-label="What you are approving"
+          className={cn('mt-3 grid gap-3', dense ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fill,minmax(220px,1fr))]')}
+        >
+          {pending.attachments.map((attachment) => (
+            <AttachmentPreview
+              key={attachment.binaryId}
+              runId={runId}
+              attachment={attachment}
+              dense={dense}
+            />
+          ))}
+        </ul>
+      )}
       <Input
         className="mt-3"
         aria-label="Note on this decision"
@@ -143,5 +169,59 @@ export function ApprovalBanner({
         </p>
       )}
     </div>
+  );
+}
+
+function formatBytes(bytes: number | null): string {
+  if (bytes === null) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * One piece of media the gate is holding, playable where the browser can play
+ * it, and always downloadable. The download link is the fallback that matters:
+ * a codec the browser cannot decode renders an empty player, and the reviewer
+ * still has to be able to see what they are approving.
+ *
+ * The id is shown because it is what the decision records — a reviewer
+ * comparing a draft against the final can tell them apart by it.
+ */
+function AttachmentPreview({
+  runId,
+  attachment,
+  dense,
+}: {
+  runId: string;
+  attachment: ApprovalAttachment;
+  dense?: boolean;
+}) {
+  const src = approvalAttachmentUrl(runId, attachment.binaryId);
+  const label = attachment.fileName || attachment.name || 'attachment';
+  const media = cn('w-full rounded bg-surface-2', dense ? 'max-h-48' : 'max-h-[420px]');
+  let player: ReactNode = null;
+  if (attachment.mimeType.startsWith('video/')) {
+    player = (
+      <video controls preload="metadata" src={src} className={cn(media, 'object-contain')}>
+        Your browser cannot play this video — download it below.
+      </video>
+    );
+  } else if (attachment.mimeType.startsWith('audio/')) {
+    player = <audio controls preload="metadata" src={src} className="w-full" />;
+  } else if (attachment.mimeType.startsWith('image/')) {
+    player = <img src={src} alt={label} className={cn(media, 'object-contain')} />;
+  }
+  return (
+    <li className="min-w-0">
+      {player}
+      <p className={cn('mt-1 flex flex-wrap items-center gap-x-2 text-ink-3', dense ? 'text-xs' : 'text-sm')}>
+        <a href={src} download={label} className="underline underline-offset-2 hover:text-ink-2">
+          Download {attachment.name || label}
+        </a>
+        {attachment.sizeBytes !== null && <span>{formatBytes(attachment.sizeBytes)}</span>}
+        <span className="break-all font-mono">{attachment.binaryId}</span>
+      </p>
+    </li>
   );
 }

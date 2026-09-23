@@ -48,6 +48,8 @@ describe('pendingApproval', () => {
       message: '',
       stepId: 'gate2',
       itemsCount: null,
+      subject: '',
+      attachments: [],
     });
   });
 
@@ -69,6 +71,48 @@ describe('pendingApproval', () => {
       message: 'Refunds go out tonight.',
       stepId: 'gate',
       itemsCount: 3,
+      subject: '',
+      attachments: [],
+    });
+  });
+
+  it('reads what the gate is approving and the media it shows (V4.3)', () => {
+    const withMedia: RunEventOut = {
+      ...APPROVAL_EVENT,
+      payload: {
+        ...APPROVAL_EVENT.payload,
+        payload: {
+          node_id: 'review',
+          step_id: 'review',
+          message: '',
+          subject: 'digest 3f9a1c',
+          attachments: [
+            {
+              binary_id: 'bin_draft',
+              attachment: 'video',
+              mime_type: 'video/mp4',
+              size_bytes: 1200,
+              file_name: 'output.mp4',
+              storage_key: 'ws/w/binary/bin_draft',
+            },
+            // Malformed entries are dropped, not rendered as broken players.
+            { attachment: 'audio' },
+            'nonsense',
+          ],
+        },
+      },
+    };
+    expect(pendingApproval(run('awaiting_human'), [withMedia])).toMatchObject({
+      subject: 'digest 3f9a1c',
+      attachments: [
+        {
+          binaryId: 'bin_draft',
+          name: 'video',
+          mimeType: 'video/mp4',
+          sizeBytes: 1200,
+          fileName: 'output.mp4',
+        },
+      ],
     });
   });
 

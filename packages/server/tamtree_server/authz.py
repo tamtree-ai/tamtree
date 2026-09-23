@@ -433,6 +433,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # OB-T2/OB-D2: prompt visibility equals step-output visibility.
     ("GET", "/api/runs/{run_id}/events/{seq}/payload"): _VIEWER,
     ("GET", "/api/runs/{run_id}/nodes/{node_id}/output"): _VIEWER,
+    # V4.3: what an approval gate showed its reviewer is a step's output by
+    # another name — the same visibility, even though deciding needs an editor.
+    ("GET", "/api/runs/{run_id}/approval-attachments/{binary_id}"): _VIEWER,
     ("GET", "/api/runs/{run_id}/definition"): _VIEWER,
     ("GET", "/api/runs/{run_id}/output"): _VIEWER,
     # Approving is an operational act on a run, not a config change: the same

@@ -185,6 +185,50 @@ async def test_the_decision_is_audited(
     assert row.metadata["decision"] == "reject"
 
 
+async def test_the_audit_records_what_the_reviewer_was_shown(
+    api: httpx.AsyncClient, admin_engine: AsyncEngine, workspace_id: str
+) -> None:
+    """V4.3: the subject and the attachment ids come from the park the engine
+    published, never from the request — so "approved this draft" is a claim
+    the client cannot make up, and a draft and a final can be told apart."""
+    run_id = await _seed_run(admin_engine, workspace_id)
+    park = {
+        "event": "awaiting_human",
+        "kind": "approval",
+        "payload": {
+            "node_id": "gate",
+            "subject": "digest 3f9a1c",
+            "attachments": [{"binary_id": "bin_draft", "mime_type": "video/mp4"}],
+        },
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO run_events (workspace_id, run_id, seq, event, payload)"
+                " VALUES (:ws, :run_id, 1, 'awaiting_human', CAST(:payload AS jsonb))"
+            ),
+            {"ws": workspace_id, "run_id": run_id, "payload": json.dumps(park)},
+        )
+    resp = await api.post(
+        f"/v1/runs/{run_id}/human",
+        # A client claiming a different subject changes nothing.
+        json={"node_id": "gate", "decision": "approve", "message": "subject: forged"},
+    )
+    assert resp.status_code == 202, resp.text
+    async with admin_engine.begin() as conn:
+        metadata = (
+            await conn.execute(
+                text(
+                    "SELECT metadata FROM audit_log WHERE workspace_id = :ws"
+                    " AND action = 'run.approval' ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"ws": workspace_id},
+            )
+        ).scalar_one()
+    assert metadata["subject"] == "digest 3f9a1c"
+    assert metadata["attachment_ids"] == ["bin_draft"]
+
+
 async def test_a_run_that_is_not_parked_is_409(
     api: httpx.AsyncClient,
     admin_engine: AsyncEngine,

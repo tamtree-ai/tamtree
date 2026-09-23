@@ -233,6 +233,12 @@ _POLL_CONFIG_KEYS = frozenset(
 # its 30 s and duration is bounded by `timeout_s` alone.
 _STEP_HEARTBEAT_S = 10.0
 
+# V4.3: an approval gate lists at most this many attachments for its reviewer
+# to inspect, and a `subject` line at most this long — both ride the
+# `awaiting_human` event and the decision's audit row, so both are bounded.
+_APPROVAL_PREVIEW_LIMIT = 6
+_APPROVAL_SUBJECT_MAX = 300
+
 
 @contextlib.asynccontextmanager
 async def _heartbeating(interval_s: float) -> AsyncIterator[None]:
@@ -2381,6 +2387,44 @@ class PipelineActivities:
             ) from error
         return "" if resolved is None else str(resolved)
 
+    @staticmethod
+    def _approval_attachments(items: list[Item], only: str) -> list[dict[str, Any]]:
+        """The attachments a reviewer can look at before deciding (V4.3).
+
+        Media only — video, audio and raster images — because those are what a
+        browser plays inline and what a person can actually judge; SVG is left
+        out since it is a document that can carry script, not a picture
+        (SEC-E5). Bounded, so a gate over four hundred items does not publish
+        four hundred refs: the first `_APPROVAL_PREVIEW_LIMIT`, in item order.
+        `only` narrows it to one attachment name — the gate's `preview` param —
+        for a step whose items also carry their sources (a render's clips).
+
+        The server serves exactly these refs to the run's reviewers and records
+        their ids on the decision, so what is listed here is also what the
+        audit says was shown."""
+        found: list[dict[str, Any]] = []
+        for index, item in enumerate(items):
+            for name, ref in (item.binary or {}).items():
+                if only and name != only:
+                    continue
+                mime = (ref.mime_type or "").lower()
+                if not mime.startswith(("video/", "audio/", "image/")) or "svg" in mime:
+                    continue
+                found.append(
+                    {
+                        "binary_id": ref.id,
+                        "attachment": name,
+                        "item_index": index,
+                        "mime_type": ref.mime_type,
+                        "size_bytes": ref.size_bytes,
+                        "file_name": ref.file_name,
+                        "storage_key": ref.storage_key,
+                    }
+                )
+                if len(found) >= _APPROVAL_PREVIEW_LIMIT:
+                    return found
+        return found
+
     @activity.defn
     @run_error_boundary
     async def park_for_approval(self, inp: ParkForApprovalInput) -> ApprovalPark:
@@ -2417,6 +2461,10 @@ class PipelineActivities:
         )
         title = self._approval_text(node, "title", "Approval needed", scope)
         message = self._approval_text(node, "message", "", scope)
+        subject = self._approval_text(node, "subject", "", scope)[:_APPROVAL_SUBJECT_MAX]
+        attachments = self._approval_attachments(
+            items, self._approval_text(node, "preview", "", scope).strip()
+        )
         if self._ctx.runs is not None:
             await self._ctx.runs.transition_run(
                 inp.run.workspace_id, inp.run.run_id, "awaiting_human"
@@ -2448,6 +2496,11 @@ class PipelineActivities:
                     "message": message,
                     "workflow_id": inp.workflow_id,
                     "items_count": len(items),
+                    # V4.3: what is being approved, in the reviewer's words
+                    # (a digest, an amount), and the media they can inspect.
+                    # Both are recorded on the decision's audit row.
+                    "subject": subject,
+                    "attachments": attachments,
                 },
             ),
             workspace_id=inp.run.workspace_id,

@@ -6,7 +6,8 @@ explicit passthrough, fresh per-invocation temp CWD deleted after, the five
 rlimits, own process group killed as a group at `timeout_s`+2 s grace, 10 MB
 stdin/stdout caps (over-cap = node error, never truncation), and network off via
 `unshare(CLONE_NEWNET)` where the platform supports it with a logged warning
-where it doesn't.
+where it doesn't — with `lo` brought up inside that namespace, so a tool may
+talk to itself and to nothing else (`_bring_up_loopback`).
 
 The controls live here rather than in `code.py` because they are
 language-agnostic: the JavaScript runtime (T2.2) spawns a different binary
@@ -144,6 +145,40 @@ def _unshare_netns() -> None:
         raise OSError(ctypes.get_errno(), "unshare(CLONE_NEWNET) failed")
 
 
+def _bring_up_loopback() -> None:
+    """Bring `lo` up inside the *new* network namespace.
+
+    A fresh netns arrives with a loopback interface that exists and is **down**,
+    so a process in it cannot even talk to itself. That is more isolation than
+    SEC-D1 asks for and it breaks a whole class of legitimate tool: anything
+    that serves its own content to its own child over `127.0.0.1` — a browser
+    renderer serving a bundle, a language server, a local test harness — dies
+    with `ENETUNREACH` rather than being contained.
+
+    Bringing it up weakens nothing. The namespace still has no route, no
+    address and no interface to the outside world; `lo` reaches this process
+    tree and nothing else, not the host, not another tenant, not another
+    sandboxed step. The alternative — leaving it down — does not deny any
+    capability an attacker wants, it only denies one honest tools need.
+
+    Runs inside the child, after `unshare` and while still privileged:
+    `SIOCSIFFLAGS` needs `CAP_NET_ADMIN` in the namespace, which the process
+    that just created it holds and which is dropped moments later with the UID.
+    """
+    import fcntl
+    import socket
+    import struct
+
+    siocgifflags, siocsifflags, iff_up = 0x8913, 0x8914, 0x1
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        request = struct.pack("16sh", b"lo", 0)
+        flags = struct.unpack("16sh", fcntl.ioctl(sock.fileno(), siocgifflags, request))[1]
+        fcntl.ioctl(sock.fileno(), siocsifflags, struct.pack("16sh", b"lo", flags | iff_up))
+    finally:
+        sock.close()
+
+
 @functools.cache
 def netns_isolation_available() -> bool:
     """Whether this host can put sandboxed code in an empty network namespace.
@@ -229,6 +264,10 @@ def _child_setup(
         if network_off and netns_available:
             with contextlib.suppress(OSError):
                 _unshare_netns()
+                # Only inside a namespace we actually created. On the fallback
+                # path there is no new netns, and `lo` is the *host's* — which
+                # this must never touch.
+                _bring_up_loopback()
 
         limits = [
             (resource.RLIMIT_CPU, (timeout_s, timeout_s)),

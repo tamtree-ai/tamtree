@@ -895,11 +895,13 @@ class PipelineActivities:
             model = str(record["model"] or "")
             usage.provider = provider or usage.provider
             usage.model = model or usage.model
-            if not (tokens_in or tokens_out or billed is not None):
-                # A record with no spend in it is not a call that went unpriced;
-                # counting it as one would inflate the "N calls could not be
-                # priced" number the label exists to make trustworthy.
-                continue
+            # Every record is a call the node made, so every record is priced —
+            # including one with no tokens and no billed figure. That shape is
+            # what a speech, video or image generation reports when the
+            # provider's price lookup has not answered, and it used to be
+            # skipped here as "no spend": no ledger row, no `unpriced` label,
+            # and `free` on the run (`changes/2026-09-25-metered-spend-contract`).
+            # `resolve_cost` prices it `unpriced`, or `free` for a local provider.
             key = (provider, model)
             if key not in listed_by_model:
                 # One price-book read per distinct model, not per record: an

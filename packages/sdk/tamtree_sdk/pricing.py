@@ -255,6 +255,17 @@ def resolve_cost(
     if billed_usd is not None:
         return _quantize(billed_usd), "billed"
 
+    if tokens_in == 0 and tokens_out == 0:
+        # Every rung below `billed` is a per-token rate, and a rate times zero
+        # tokens is a `$0` that means "we measured nothing", not "it was free".
+        # A speech, video or image generation reports no tokens by nature, and
+        # a model in the price book or the catalog would otherwise be charged
+        # at exactly zero and rendered `free` — the third time that word was
+        # printed over real spend (`changes/2026-09-25-metered-spend-contract`).
+        if is_local or provider in _FREE_PROVIDERS:
+            return Decimal(0), "free"
+        return None, "unpriced"
+
     if listed is not None:
         return (
             _from_rates(tokens_in, tokens_out, listed["input_per_1k"], listed["output_per_1k"]),

@@ -372,7 +372,16 @@ class PostgresRunStore:
             #: without a ledger row (or the reverse) is how the two numbers
             #: drifted apart in the first place.
             usage = ""
-            if record.tokens_in or record.tokens_out or record.cost_usd:
+            # Keyed on `cost_source`, which is set exactly when the node
+            # reported a call: an `unpriced` call with no tokens carries
+            # neither a count nor a cost, and gating on those alone left it off
+            # the ledger — invisible to `unpriced_block_count` as well.
+            if (
+                record.tokens_in
+                or record.tokens_out
+                or record.cost_usd
+                or record.cost_source is not None
+            ):
                 # P4.9 append-only ledger row, in the same transaction as the
                 # step write and exactly once per (run_id, node_id, attempt) —
                 # the NOT EXISTS guard absorbs at-least-once redelivery of *this*

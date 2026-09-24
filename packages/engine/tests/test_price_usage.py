@@ -152,12 +152,35 @@ async def test_a_free_provider_is_zero_and_says_so() -> None:
     assert usage.cost_source == "free"
 
 
-async def test_a_step_that_spent_nothing_is_not_an_unpriced_call() -> None:
-    """A record with no tokens and no cost is not a call that went unpriced.
-    Counting it would inflate the number that label exists to make honest."""
-    usage = await _activities(_Models())._price_usage([_record(0, 0, provider="", model="")])
+async def test_a_call_with_no_tokens_and_no_price_is_an_unpriced_call() -> None:
+    """The shape a speech/video/image generation reports when the provider's
+    price lookup never answered. It used to be skipped as "no spend", which left
+    no ledger row and printed `free` over run `01a0d310`'s six TTS calls."""
+    usage = await _activities(_Models())._price_usage(
+        [_record(0, 0, provider="openrouter", model="google/gemini-3.1-flash-tts-preview")]
+    )
     assert usage.cost_usd is None
-    assert usage.cost_source is None
+    assert usage.cost_source == "unpriced"
+
+
+async def test_a_priced_model_with_no_tokens_is_not_charged_zero() -> None:
+    """A per-token rate times zero tokens is not a price. With a price-book row
+    for the model, the old ladder answered `$0 listed` — `free` again."""
+    models = _Models({("anthropic", "claude-sonnet-4-5"): SONNET})
+    usage = await _activities(models)._price_usage([_record(0, 0)])
+    assert (usage.cost_usd, usage.cost_source) == (None, "unpriced")
+
+
+async def test_a_generation_with_a_billed_figure_and_no_tokens_is_billed() -> None:
+    usage = await _activities(_Models())._price_usage(
+        [_record(0, 0, provider="openrouter", model="minimax/hailuo-3-max", cost_usd=Decimal("0.48"))]
+    )
+    assert (usage.cost_usd, usage.cost_source) == (Decimal("0.48"), "billed")
+
+
+async def test_a_local_provider_with_no_tokens_is_still_free() -> None:
+    usage = await _activities(_Models())._price_usage([_record(0, 0, provider="fake", model="m")])
+    assert (usage.cost_usd, usage.cost_source) == (Decimal(0), "free")
 
 
 async def test_no_records_at_all_leaves_the_step_unsourced() -> None:

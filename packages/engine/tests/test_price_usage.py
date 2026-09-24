@@ -173,7 +173,11 @@ async def test_a_priced_model_with_no_tokens_is_not_charged_zero() -> None:
 
 async def test_a_generation_with_a_billed_figure_and_no_tokens_is_billed() -> None:
     usage = await _activities(_Models())._price_usage(
-        [_record(0, 0, provider="openrouter", model="minimax/hailuo-3-max", cost_usd=Decimal("0.48"))]
+        [
+            _record(
+                0, 0, provider="openrouter", model="minimax/hailuo-3-max", cost_usd=Decimal("0.48")
+            )
+        ]
     )
     assert (usage.cost_usd, usage.cost_source) == (Decimal("0.48"), "billed")
 

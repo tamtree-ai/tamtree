@@ -41,6 +41,7 @@ import {
   costSourceNote,
   formatTimestamp,
   formatTokens,
+  formatRunCost,
   formatUsd,
   weakestCostSource,
   type CostSource,
@@ -134,15 +135,20 @@ export function RunDetailsFold({
           and was drawing one. */}
       <div className="grid grid-cols-1 gap-px bg-line @[520px]/detail:grid-cols-2 @[860px]/detail:grid-cols-3">
         <Widget icon={DollarSign} label="What it cost" note="this run">
-          {usage.cost === 0 && usage.tokens === 0 ? (
+          {/* Keyed on metered steps, not on a zero cost and zero tokens: a
+              speech or video call nobody could price has both, and is exactly
+              the step this panel must not describe as costing nothing. */}
+          {usage.meteredSteps === 0 ? (
             <Note>
-              {run.status === 'succeeded' || run.status === 'failed' || run.status === 'cancelled'
-                ? 'This run called no model, so it cost nothing.'
-                : 'Nothing totalled yet — the cost is written when the run ends.'}
+              {usage.pinnedSteps > 0
+                ? `No spend in this run: ${usage.pinnedSteps} ${usage.pinnedSteps === 1 ? 'step' : 'steps'} replayed pinned data and did not re-run. What that data cost was paid by the run it was pinned from.`
+                : run.status === 'succeeded' || run.status === 'failed' || run.status === 'cancelled'
+                  ? 'Nothing in this run reports usage, so it spent nothing.'
+                  : 'Nothing totalled yet — the cost is written when the run ends.'}
             </Note>
           ) : (
             <>
-              <Row k="Total" v={formatUsd(usage.cost, usage.source)} />
+              <Row k="Total" v={formatRunCost(usage.cost, usage, usage.source)} />
               <Row k="Tokens" v={formatTokens(usage.tokens)} />
               {modelSpend(steps).map((entry) => (
                 <Row
@@ -164,6 +170,12 @@ export function RunDetailsFold({
                 <Row
                   k="Not priced"
                   v={`${usage.unpricedSteps} ${usage.unpricedSteps === 1 ? 'step' : 'steps'}`}
+                />
+              )}
+              {usage.pinnedSteps > 0 && (
+                <Row
+                  k="Pinned, not re-run"
+                  v={`${usage.pinnedSteps} ${usage.pinnedSteps === 1 ? 'step' : 'steps'}`}
                 />
               )}
             </>

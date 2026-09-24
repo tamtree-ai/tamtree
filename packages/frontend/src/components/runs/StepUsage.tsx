@@ -34,7 +34,7 @@ import { cn } from '../../lib/utils';
 import type { RunNode } from './runtree/run-tree';
 
 export interface StepUsageProps {
-  node: Pick<RunNode, 'tokensIn' | 'tokensOut' | 'costUsd' | 'costSource' | 'model'>;
+  node: Pick<RunNode, 'tokensIn' | 'tokensOut' | 'costUsd' | 'costSource' | 'model' | 'pinned'>;
   className?: string;
 }
 
@@ -42,7 +42,19 @@ export function StepUsage({ node, className }: StepUsageProps) {
   const tokens = (node.tokensIn ?? 0) + (node.tokensOut ?? 0);
   const cost = node.costUsd ?? 0;
   const source = node.costSource ?? null;
-  if (tokens === 0 && cost === 0 && !node.model) return null;
+  if (node.pinned) {
+    /* A pinned step never ran. Its zero is "not re-run in this run", and the
+       cost of the data it replays was paid by the run it was pinned from. */
+    return (
+      <span data-testid="step-usage" className={cn('text-xs text-ink-3', className)}>
+        pinned, not re-run
+      </span>
+    );
+  }
+  /* `source` counts as usage on its own: a speech or video call nobody could
+     price reports no tokens and no cost, and hiding it here was the step-level
+     half of reading `free` over real spend. */
+  if (tokens === 0 && cost === 0 && !node.model && source === null) return null;
   return (
     <span
       data-testid="step-usage"
@@ -52,7 +64,7 @@ export function StepUsage({ node, className }: StepUsageProps) {
         <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono">{node.model}</span>
       )}
       {tokens > 0 && <span className="tabular-nums">{formatTokens(tokens)} tokens</span>}
-      {(cost > 0 || tokens > 0) && (
+      {(cost > 0 || tokens > 0 || source !== null) && (
         <span className="tabular-nums" title={costSourceNote(source)}>
           {formatUsd(node.costUsd ?? null, source)}
         </span>

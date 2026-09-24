@@ -1019,6 +1019,9 @@ class PipelineActivities:
                 duration_ms=0,
                 items_out=len(items),
                 ports=ports,
+                # Its zero cost means "not re-run", not "free": whatever these
+                # items cost was paid by the run they were pinned from.
+                origin="pinned",
             )
         )
         await self._publish(

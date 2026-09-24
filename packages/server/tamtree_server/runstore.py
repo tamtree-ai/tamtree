@@ -366,6 +366,9 @@ class PostgresRunStore:
                 # `running` write, and on every caller that has no state to
                 # report.
                 "variables": (_as_json(record.variables) if record.variables is not None else None),
+                # Insert-only, like `node_type`: the write that creates the row
+                # knows whether the step executed or replayed pinned data.
+                "origin": record.origin,
             }
             #: Empty unless the ledger insert below writes a row — see
             #: `_USAGE_ACCUMULATE`. The two must agree: adding to `run_steps`
@@ -450,13 +453,13 @@ class PostgresRunStore:
                         "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                         " node_type, status, output_ref, duration_ms, error,"
                         " tokens_in, tokens_out, cost_usd, cost_source, model,"
-                        " items_in, items_out, ports, variables, iteration)"
+                        " items_in, items_out, ports, variables, iteration, origin)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
                         " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
                         " :cost_source, :step_model,"
                         " :items_in, :items_out, CAST(:ports AS jsonb),"
-                        " CAST(:variables AS jsonb), :iteration)"
+                        " CAST(:variables AS jsonb), :iteration, :origin)"
                     ),
                     params,
                 )

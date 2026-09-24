@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   costSourceNote,
   formatDuration,
+  formatRunCost,
   formatTimestamp,
   formatUsd,
   relativeTime,
+  runCostNote,
   runDurationMs,
   weakestCostSource,
 } from './format';
@@ -120,5 +122,36 @@ describe('costSourceNote', () => {
     expect(costSourceNote('catalog')).toMatch(/public price list/);
     expect(costSourceNote('unpriced')).toMatch(/not counted/);
     expect(costSourceNote(null)).toBeUndefined();
+  });
+});
+
+describe('formatRunCost', () => {
+  const basis = (over: Partial<Parameters<typeof formatRunCost>[1]> = {}) => ({
+    meteredSteps: 1,
+    pinnedSteps: 0,
+    unpricedSteps: 0,
+    ...over,
+  });
+
+  it('never says free for a run where nothing metered ran, pinned or not', () => {
+    // Run 01a0d34d replayed eight pinned steps and read `free`.
+    expect(formatRunCost(0, basis({ meteredSteps: 0, pinnedSteps: 8 }))).toBe('No spend');
+    expect(formatRunCost(0, basis({ meteredSteps: 0 }))).toBe('No spend');
+  });
+
+  it('says free only for a metered run a provider charged nothing for', () => {
+    expect(formatRunCost(0, basis(), 'free')).toBe('free');
+  });
+
+  it('marks a total with unpriced calls beside it as a floor, and a bare one as unknown', () => {
+    expect(formatRunCost(2.88, basis({ meteredSteps: 8, unpricedSteps: 1 }))).toBe('$2.88+');
+    expect(formatRunCost(0, basis({ unpricedSteps: 1 }))).toBe('—');
+  });
+
+  it('explains pinned and unpriced steps in one line', () => {
+    expect(runCostNote(basis({ meteredSteps: 0, pinnedSteps: 8 }))).toBe(
+      '8 steps replayed pinned data and did not re-run',
+    );
+    expect(runCostNote(basis())).toBeUndefined();
   });
 });

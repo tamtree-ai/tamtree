@@ -31,7 +31,15 @@ import {
   type StudioRun,
   type TriggerAttention,
 } from '../lib/flows';
-import { formatDuration, formatTimestamp, formatUsd, runDurationMs } from '../lib/format';
+import {
+  formatDuration,
+  formatRunCost,
+  formatTimestamp,
+  formatUsd,
+  runCostNote,
+  runDurationMs,
+  type RunCostBasis,
+} from '../lib/format';
 import { parseRunFailure } from '../lib/run-errors';
 import { useSort } from '../lib/sort';
 
@@ -320,10 +328,17 @@ export function RunsPage() {
                   <Td className="text-right tabular-nums text-ink-3">
                     {formatDuration(runDurationMs(run))}
                   </Td>
-                  <Td className="text-right tabular-nums text-ink-3">
+                  <Td
+                    className="text-right tabular-nums text-ink-3"
+                    title={
+                      MOVING.has(run.status) ? undefined : runCostNote(runCostBasis(run) ?? NO_BASIS)
+                    }
+                  >
                     {/* The run row's own rollup, written when the run ended —
-                        an unfinished run has not totalled anything yet. */}
-                    {MOVING.has(run.status) ? '—' : formatUsd(run.total_cost_usd)}
+                        an unfinished run has not totalled anything yet. Worded
+                        by `formatRunCost` so a pinned replay or a run that
+                        metered nothing never reads `free`. */}
+                    {MOVING.has(run.status) ? '—' : runCostLabel(run)}
                   </Td>
                 </Tr>
               ))}
@@ -346,4 +361,21 @@ export function RunsPage() {
       )}
     </div>
   );
+}
+
+const NO_BASIS: RunCostBasis = { meteredSteps: 1, pinnedSteps: 0, unpricedSteps: 0 };
+
+/** The counts behind a run's total, or `null` from a server that predates them. */
+function runCostBasis(run: StudioRun): RunCostBasis | null {
+  if (run.metered_steps === undefined) return null;
+  return {
+    meteredSteps: run.metered_steps,
+    pinnedSteps: run.pinned_steps ?? 0,
+    unpricedSteps: run.unpriced_steps ?? 0,
+  };
+}
+
+function runCostLabel(run: StudioRun): string {
+  const basis = runCostBasis(run);
+  return basis ? formatRunCost(run.total_cost_usd, basis) : formatUsd(run.total_cost_usd);
 }

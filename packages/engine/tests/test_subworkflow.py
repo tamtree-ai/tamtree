@@ -393,6 +393,31 @@ async def test_child_without_subworkflow_trigger_is_refused(client: Client) -> N
     assert "no Sub-workflow Trigger" in str(excinfo.value.cause)
 
 
+async def test_unpublished_child_fails_the_run_instead_of_stranding_it(client: Client) -> None:
+    """Issues batch 2 #1: a child flow with no published version is refused at
+    plan time — before any step runs — and the run *ends* `failed` with a
+    sentence the author can act on. It used to stay `queued` forever: the
+    refusal came before `queued -> running`, so `finalize_run` hit an illegal
+    `queued -> failed`, and the workflow failed as a platform fault on top."""
+    ProbeNode.received.clear()
+    runs = RecordingRunStore()
+    store = InMemoryObjectStore()
+    ctx = _ctx({("flow-parent", 1): _parent_flow()}, runs, store)  # child never published
+    run = RunInput(run_id="run-swu", flow_id="flow-parent", flow_version=1, workspace_id="ws-1")
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        output = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-swu", task_queue=TQ_DEFAULT
+        )
+    assert output.status == "failed"  # a business outcome, not a failed workflow
+    assert output.run_error is not None
+    assert output.run_error.code == "resource.flow_unpublished"
+    assert output.run_error.node_id == "s"
+    assert "publish it" in (output.error or "")
+    assert runs.transitions == ["running", "failed"]
+    assert runs.steps == []  # nothing ran
+    assert ProbeNode.received == {}
+
+
 async def test_depth_guard_refuses_runaway_recursion(client: Client) -> None:
     ProbeNode.received.clear()
     runs = RecordingRunStore()

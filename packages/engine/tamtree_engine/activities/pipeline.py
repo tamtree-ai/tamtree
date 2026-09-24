@@ -28,7 +28,7 @@ from tamtree_sdk import (
     NodeInstance,
     NodeManifest,
 )
-from tamtree_sdk.errors import RunError
+from tamtree_sdk.errors import RunError, TamtreeRunError
 from tamtree_sdk.events import (
     AwaitingHumanEvent,
     RunCompleteEvent,
@@ -96,6 +96,7 @@ from tamtree_engine.models import (
     PolledRunSpec,
     PolledTrigger,
     PollFireInput,
+    PublishedFlow,
     RecordPollErrorInput,
     ResumeFromApprovalInput,
     RunInput,
@@ -1052,7 +1053,15 @@ class PipelineActivities:
         a start node (partial execution) narrows the plan to that node and
         its downstream; every boundary source must be pinned. The explicit
         start node always executes, pin or not — that is what was asked for.
+
+        The run goes `queued -> running` *first*, before anything here can
+        fail. §6.2 has no `queued -> failed` edge, so a plan that refused (an
+        unpublished child flow, a broken definition) used to leave the row
+        `queued`: `finalize_run` hit an illegal transition, the workflow failed
+        on top of the real error, and the run sat queued forever.
         """
+        if self._ctx.runs is not None:  # queued -> running; a retry is a no-op
+            await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
         definition = await self._definition(run)
         manifests = await self._manifests(run.workspace_id)
         plan = ExecutionPlan(definition, manifests)  # validates per §17.10
@@ -1060,18 +1069,21 @@ class PipelineActivities:
         included = {node.id for node in definition.nodes}
         if start_node_id is not None:
             if start_node_id not in included:
-                raise ApplicationError(
-                    f"start node {start_node_id!r} is not in the flow", non_retryable=True
+                raise TamtreeRunError.of(
+                    "workflow.invalid_definition",
+                    f"start node {start_node_id!r} is not in the flow",
+                    node_id=start_node_id,
                 )
             included, boundary = partial_run_nodes(definition, manifests, start_node_id)
             unpinned = sorted(
                 node_id for node_id in boundary if not definition.pinned_data.get(node_id)
             )
             if unpinned:
-                raise ApplicationError(
+                raise TamtreeRunError.of(
+                    "workflow.invalid_definition",
                     f"cannot run from {start_node_id!r}: upstream steps {unpinned} have no"
                     " pinned output",
-                    non_retryable=True,
+                    node_id=start_node_id,
                 )
             included = included | boundary
 
@@ -1118,8 +1130,6 @@ class PipelineActivities:
             )
             for edge in data_edges(definition, manifests)
         ]
-        if self._ctx.runs is not None:  # queued -> running; a retry is a no-op
-            await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
         return WorkflowPlan(
             task_queue=TQ_DEFAULT,
             nodes=nodes,
@@ -1133,6 +1143,37 @@ class PipelineActivities:
             # variable reads as anyway.
             variable_defaults={spec.name: spec.default for spec in definition.variables},
         )
+
+    async def _resolve_child_flow(
+        self, run: RunInput, node: NodeInstance, param: str, what: str, kind: str
+    ) -> tuple[str, PublishedFlow]:
+        """The published version a Crew / Sub-workflow / Loop step will run.
+
+        Both refusals are the *tenant's* to fix, so they are raised classified
+        (`workflow.invalid_definition`, `resource.flow_unpublished`) and anchored
+        to the step. A bare `ApplicationError` here read as `platform.unexpected`:
+        the author got "an internal error occurred" instead of "publish the
+        child", and the workflow failed as though the fault were ours."""
+        ref = node.params.get(param)
+        if not ref:
+            raise TamtreeRunError.of(
+                "workflow.invalid_definition",
+                f"{what} {node.id!r} has no {param} param — pick the flow it runs",
+                node_id=node.id,
+                field=param,
+            )
+        published = await self._flows().resolve_published(run.workspace_id, str(ref))
+        if published is None:
+            raise TamtreeRunError.of(
+                "resource.flow_unpublished",
+                f"{what} {node.id!r} runs {kind} {ref!r}, which has no published"
+                " version — open it and publish it, then run this flow again. A"
+                " template installs its sub-flows as drafts, so a freshly installed"
+                " template needs each one published once",
+                node_id=node.id,
+                field=param,
+            )
+        return str(ref), published
 
     async def _plan_node(
         self, run: RunInput, node: NodeInstance, manifest: NodeManifest
@@ -1151,64 +1192,32 @@ class PipelineActivities:
         # `kind == "ai_root"` — LLM Chat/Classify/Extract/Embed and the Agent step
         # are all `ai_root` and stay legal in a pipeline.
         if role == "agent" and node.type in DEFAULT_CREW_LEAD_TYPES:
-            raise ApplicationError(
+            raise TamtreeRunError.of(
+                "workflow.invalid_definition",
                 f"step {node.id!r} is a crew lead Agent, which only runs inside a crew"
                 " workflow. In a pipeline, use the Agent step node for a single agent"
                 " call, or the Crew step to run a whole crew.",
-                non_retryable=True,
+                node_id=node.id,
             )
         crew_flow_id = crew_flow_version = crew_task_queue = None
         subflow_flow_id = subflow_flow_version = subflow_task_queue = None
         loop_flow_id = loop_flow_version = loop_task_queue = None
         if role == "crew":
-            ref = node.params.get("crew_flow_id")
-            if not ref:
-                raise ApplicationError(
-                    f"crew node {node.id!r} has no crew_flow_id param", non_retryable=True
-                )
-            published = await self._flows().resolve_published(run.workspace_id, str(ref))
-            if published is None:
-                raise ApplicationError(
-                    f"crew node {node.id!r} references crew flow {ref!r}, which has no"
-                    " published version — open it and publish it before running this flow",
-                    non_retryable=True,
-                )
-            crew_flow_id = str(ref)
+            crew_flow_id, published = await self._resolve_child_flow(
+                run, node, "crew_flow_id", "crew node", "crew flow"
+            )
             crew_flow_version = published.version
             crew_task_queue = published.task_queue
         if role == "subflow":
-            ref = node.params.get("flow_id")
-            if not ref:
-                raise ApplicationError(
-                    f"sub-workflow node {node.id!r} has no flow_id param", non_retryable=True
-                )
-            published = await self._flows().resolve_published(run.workspace_id, str(ref))
-            if published is None:
-                raise ApplicationError(
-                    f"sub-workflow node {node.id!r} references flow {ref!r}, which has no"
-                    " published version — open it and publish it before running this flow."
-                    " A template installs its sub-flows as drafts, so a freshly installed"
-                    " template needs each one published once",
-                    non_retryable=True,
-                )
-            subflow_flow_id = str(ref)
+            subflow_flow_id, published = await self._resolve_child_flow(
+                run, node, "flow_id", "sub-workflow node", "flow"
+            )
             subflow_flow_version = published.version
             subflow_task_queue = published.task_queue
         if role == "loop":
-            ref = node.params.get("flow_id")
-            if not ref:
-                raise ApplicationError(
-                    f"loop node {node.id!r} has no flow_id param — pick the flow to run each pass",
-                    non_retryable=True,
-                )
-            published = await self._flows().resolve_published(run.workspace_id, str(ref))
-            if published is None:
-                raise ApplicationError(
-                    f"loop node {node.id!r} references flow {ref!r}, which has no"
-                    " published version — open it and publish it before running this flow",
-                    non_retryable=True,
-                )
-            loop_flow_id = str(ref)
+            loop_flow_id, published = await self._resolve_child_flow(
+                run, node, "flow_id", "loop node", "flow"
+            )
             loop_flow_version = published.version
             loop_task_queue = published.task_queue
         return PlanNode(

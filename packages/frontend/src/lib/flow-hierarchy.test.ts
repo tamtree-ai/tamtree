@@ -115,7 +115,7 @@ describe('buildFlowHierarchy (T2.3)', () => {
     expect(names(tree.childrenOf.get('m')!.map((entry) => entry.flow))).toEqual(['Leaf']);
   });
 
-  it('nests sibling flows from the same template install under the first', () => {
+  it('nests sibling flows from the same template install under one head', () => {
     const a = makeFlow({
       id: 'a',
       name: 'Daily triage',
@@ -162,5 +162,55 @@ describe('buildFlowHierarchy (T2.3)', () => {
     ]);
     expect(tree.childrenOf.get('p')![0].fromTemplate).toBeUndefined();
     expect(tree.childrenOf.get('p')![1].fromTemplate).toBe('support-crew');
+  });
+
+  it('keeps the same head whichever of the package flows were published first', () => {
+    /* Issues batch 2 #2, the shape of the short-form-video package: the main
+       flow and a helper both loop over one body. `/flows` lists by
+       `updated_at`, and publishing bumps it — so publishing the helper but not
+       the main flow listed the helper first, and it became the head with the
+       real parent tucked underneath it. */
+    const step = (id: string) => ({ id, type: 'tamtree.set', position: [0, 0] });
+    const shared = { template_install_id: 'inst-v', template_package_name: 'short-video' };
+    const main = makeFlow({
+      ...shared,
+      id: 'main',
+      name: 'Short-form video',
+      sub_workflow_ids: ['beat'],
+      definition: { nodes: ['a', 'b', 'c', 'd', 'e', 'f'].map(step) } as StudioFlow['definition'],
+      published_version: 0,
+      updated_at: '2026-09-24T10:13:55Z',
+    });
+    const helper = makeFlow({
+      ...shared,
+      id: 'helper',
+      name: 'Beats to clips',
+      sub_workflow_ids: ['beat'],
+      definition: { nodes: ['a', 'b', 'c'].map(step) } as StudioFlow['definition'],
+      published_version: 1,
+      updated_at: '2026-09-24T10:55:13Z',
+    });
+    const beat = makeFlow({
+      ...shared,
+      id: 'beat',
+      name: 'Generate one beat',
+      has_subworkflow_trigger: true,
+      published_version: 1,
+      updated_at: '2026-09-24T10:55:00Z',
+    });
+
+    // Listing order as the server sends it: newest `updated_at` first.
+    const unpublishedParent = buildFlowHierarchy([helper, beat, main]);
+    const allPublished = buildFlowHierarchy([main, helper, beat]);
+
+    for (const tree of [unpublishedParent, allPublished]) {
+      expect(names(tree.topLevel)).toEqual(['Short-form video']);
+      expect(names(tree.childrenOf.get('main')!.map((entry) => entry.flow))).toEqual([
+        'Generate one beat',
+        'Beats to clips',
+      ]);
+      expect(tree.childrenOf.has('helper')).toBe(true); // still runs the body
+      expect(tree.childrenOf.get('main')![1].fromTemplate).toBe('short-video');
+    }
   });
 });

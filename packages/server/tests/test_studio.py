@@ -1114,6 +1114,51 @@ async def test_test_run_on_unknown_flow_is_404(api: httpx.AsyncClient) -> None:
     assert response.status_code == 404
 
 
+async def test_test_run_refuses_an_unpublished_sub_workflow(api: httpx.AsyncClient) -> None:
+    """Issues batch 2 #1: a draft that runs a never-published child is refused
+    with a warning naming it — and *no run is created*. It used to start, fail
+    in the engine's planner, and leave the run `queued` with the worker
+    logging errors in the background."""
+    created = await api.post(
+        "/api/flows", json={"name": "beat", "definition": SUBFLOW_DEFINITION}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    child = created.json()
+    parent_definition = dict(
+        DRAFT_DEFINITION,
+        nodes=[
+            DRAFT_DEFINITION["nodes"][0],
+            {
+                "id": "per_beat",
+                "type": "tamtree.subworkflow",
+                "position": [1.0, 0.0],
+                "params": {"flow_id": child["id"]},
+            },
+        ],
+        connections=[{"from_node": "start", "to_node": "per_beat"}],
+        nodes_in_order=["start", "per_beat"],
+    )
+    created = await api.post(
+        "/api/flows", json={"name": "parent", "definition": parent_definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    parent = created.json()
+    runs_before = (await api.get("/api/runs")).json()["items"]
+
+    refused = await api.post(f"/api/flows/{parent['id']}/test-run", headers=CSRF)
+    assert refused.status_code == 409, refused.text
+    error = refused.json()["error"]
+    assert "“beat”" in error["message"]
+    assert "not published" in error["message"]
+    assert error["detail"] == ["step 'per_beat' runs “beat”, which has no published version"]
+    assert (await api.get("/api/runs")).json()["items"] == runs_before
+
+    published = await api.post(f"/api/flows/{child['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    started = await api.post(f"/api/flows/{parent['id']}/test-run", headers=CSRF)
+    assert started.status_code == 202, started.text
+
+
 # -- resolved output contract (T3.3) ---------------------------------------------
 
 

@@ -25,7 +25,9 @@ class ImportRequest:
         dispositions (Union[Unset, ImportRequestDispositions]):
         gallery (Union[None, Unset, str]):
         models (Union[Unset, ImportRequestModels]):
+        registry (Union[None, Unset, str]):
         url (Union[None, Unset, str]):
+        workspace (Union[None, Unset, str]):
     """
 
     acknowledged_grants: Union[Unset, bool] = False
@@ -34,7 +36,9 @@ class ImportRequest:
     dispositions: Union[Unset, "ImportRequestDispositions"] = UNSET
     gallery: Union[None, Unset, str] = UNSET
     models: Union[Unset, "ImportRequestModels"] = UNSET
+    registry: Union[None, Unset, str] = UNSET
     url: Union[None, Unset, str] = UNSET
+    workspace: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -64,11 +68,23 @@ class ImportRequest:
         if not isinstance(self.models, Unset):
             models = self.models.to_dict()
 
+        registry: Union[None, Unset, str]
+        if isinstance(self.registry, Unset):
+            registry = UNSET
+        else:
+            registry = self.registry
+
         url: Union[None, Unset, str]
         if isinstance(self.url, Unset):
             url = UNSET
         else:
             url = self.url
+
+        workspace: Union[None, Unset, str]
+        if isinstance(self.workspace, Unset):
+            workspace = UNSET
+        else:
+            workspace = self.workspace
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -85,8 +101,12 @@ class ImportRequest:
             field_dict["gallery"] = gallery
         if models is not UNSET:
             field_dict["models"] = models
+        if registry is not UNSET:
+            field_dict["registry"] = registry
         if url is not UNSET:
             field_dict["url"] = url
+        if workspace is not UNSET:
+            field_dict["workspace"] = workspace
 
         return field_dict
 
@@ -138,6 +158,15 @@ class ImportRequest:
         else:
             models = ImportRequestModels.from_dict(_models)
 
+        def _parse_registry(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        registry = _parse_registry(d.pop("registry", UNSET))
+
         def _parse_url(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -147,6 +176,15 @@ class ImportRequest:
 
         url = _parse_url(d.pop("url", UNSET))
 
+        def _parse_workspace(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        workspace = _parse_workspace(d.pop("workspace", UNSET))
+
         import_request = cls(
             acknowledged_grants=acknowledged_grants,
             credentials=credentials,
@@ -154,7 +192,9 @@ class ImportRequest:
             dispositions=dispositions,
             gallery=gallery,
             models=models,
+            registry=registry,
             url=url,
+            workspace=workspace,
         )
 
         import_request.additional_properties = d

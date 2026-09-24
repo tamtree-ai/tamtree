@@ -45,7 +45,10 @@ class StudioRunOut:
             trigger_type (str):
             trust_status (str):
             error_details (Union['ErrorDetailsOut', None, Unset]):
+            metered_steps (Union[Unset, int]):  Default: 0.
             output_ref (Union[None, Unset, str]):
+            pinned_steps (Union[Unset, int]):  Default: 0.
+            unpriced_steps (Union[Unset, int]):  Default: 0.
     """
 
     completed_at: Union[None, datetime.datetime]
@@ -65,7 +68,10 @@ class StudioRunOut:
     trigger_type: str
     trust_status: str
     error_details: Union["ErrorDetailsOut", None, Unset] = UNSET
+    metered_steps: Union[Unset, int] = 0
     output_ref: Union[None, Unset, str] = UNSET
+    pinned_steps: Union[Unset, int] = 0
+    unpriced_steps: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -124,11 +130,17 @@ class StudioRunOut:
         else:
             error_details = self.error_details
 
+        metered_steps = self.metered_steps
+
         output_ref: Union[None, Unset, str]
         if isinstance(self.output_ref, Unset):
             output_ref = UNSET
         else:
             output_ref = self.output_ref
+
+        pinned_steps = self.pinned_steps
+
+        unpriced_steps = self.unpriced_steps
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -154,8 +166,14 @@ class StudioRunOut:
         )
         if error_details is not UNSET:
             field_dict["error_details"] = error_details
+        if metered_steps is not UNSET:
+            field_dict["metered_steps"] = metered_steps
         if output_ref is not UNSET:
             field_dict["output_ref"] = output_ref
+        if pinned_steps is not UNSET:
+            field_dict["pinned_steps"] = pinned_steps
+        if unpriced_steps is not UNSET:
+            field_dict["unpriced_steps"] = unpriced_steps
 
         return field_dict
 
@@ -254,6 +272,8 @@ class StudioRunOut:
 
         error_details = _parse_error_details(d.pop("error_details", UNSET))
 
+        metered_steps = d.pop("metered_steps", UNSET)
+
         def _parse_output_ref(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -262,6 +282,10 @@ class StudioRunOut:
             return cast(Union[None, Unset, str], data)
 
         output_ref = _parse_output_ref(d.pop("output_ref", UNSET))
+
+        pinned_steps = d.pop("pinned_steps", UNSET)
+
+        unpriced_steps = d.pop("unpriced_steps", UNSET)
 
         studio_run_out = cls(
             completed_at=completed_at,
@@ -281,7 +305,10 @@ class StudioRunOut:
             trigger_type=trigger_type,
             trust_status=trust_status,
             error_details=error_details,
+            metered_steps=metered_steps,
             output_ref=output_ref,
+            pinned_steps=pinned_steps,
+            unpriced_steps=unpriced_steps,
         )
 
         studio_run_out.additional_properties = d

@@ -9,6 +9,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.catalog_author_out import CatalogAuthorOut
     from ..models.catalog_requires_out import CatalogRequiresOut
+    from ..models.catalog_stats_out import CatalogStatsOut
     from ..models.missing_out import MissingOut
     from ..models.shape_out import ShapeOut
 
@@ -44,7 +45,12 @@ class CatalogEntry:
             title (str):
             trust (str):
             version (str):
-            stats (Union[Unset, None]):
+            published_at (Union[None, Unset, str]):
+            published_by (Union[None, Unset, str]):
+            stats (Union['CatalogStatsOut', None, Unset]):
+            template_id (Union[None, Unset, str]):
+            updated_at (Union[None, Unset, str]):
+            vote_url (Union[None, Unset, str]):
     """
 
     author: "CatalogAuthorOut"
@@ -67,10 +73,16 @@ class CatalogEntry:
     title: str
     trust: str
     version: str
-    stats: Union[Unset, None] = UNSET
+    published_at: Union[None, Unset, str] = UNSET
+    published_by: Union[None, Unset, str] = UNSET
+    stats: Union["CatalogStatsOut", None, Unset] = UNSET
+    template_id: Union[None, Unset, str] = UNSET
+    updated_at: Union[None, Unset, str] = UNSET
+    vote_url: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.catalog_stats_out import CatalogStatsOut
         from ..models.shape_out import ShapeOut
 
         author = self.author.to_dict()
@@ -122,7 +134,43 @@ class CatalogEntry:
 
         version = self.version
 
-        stats = self.stats
+        published_at: Union[None, Unset, str]
+        if isinstance(self.published_at, Unset):
+            published_at = UNSET
+        else:
+            published_at = self.published_at
+
+        published_by: Union[None, Unset, str]
+        if isinstance(self.published_by, Unset):
+            published_by = UNSET
+        else:
+            published_by = self.published_by
+
+        stats: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.stats, Unset):
+            stats = UNSET
+        elif isinstance(self.stats, CatalogStatsOut):
+            stats = self.stats.to_dict()
+        else:
+            stats = self.stats
+
+        template_id: Union[None, Unset, str]
+        if isinstance(self.template_id, Unset):
+            template_id = UNSET
+        else:
+            template_id = self.template_id
+
+        updated_at: Union[None, Unset, str]
+        if isinstance(self.updated_at, Unset):
+            updated_at = UNSET
+        else:
+            updated_at = self.updated_at
+
+        vote_url: Union[None, Unset, str]
+        if isinstance(self.vote_url, Unset):
+            vote_url = UNSET
+        else:
+            vote_url = self.vote_url
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -150,8 +198,18 @@ class CatalogEntry:
                 "version": version,
             }
         )
+        if published_at is not UNSET:
+            field_dict["published_at"] = published_at
+        if published_by is not UNSET:
+            field_dict["published_by"] = published_by
         if stats is not UNSET:
             field_dict["stats"] = stats
+        if template_id is not UNSET:
+            field_dict["template_id"] = template_id
+        if updated_at is not UNSET:
+            field_dict["updated_at"] = updated_at
+        if vote_url is not UNSET:
+            field_dict["vote_url"] = vote_url
 
         return field_dict
 
@@ -159,6 +217,7 @@ class CatalogEntry:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.catalog_author_out import CatalogAuthorOut
         from ..models.catalog_requires_out import CatalogRequiresOut
+        from ..models.catalog_stats_out import CatalogStatsOut
         from ..models.missing_out import MissingOut
         from ..models.shape_out import ShapeOut
 
@@ -231,7 +290,67 @@ class CatalogEntry:
 
         version = d.pop("version")
 
-        stats = d.pop("stats", UNSET)
+        def _parse_published_at(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        published_at = _parse_published_at(d.pop("published_at", UNSET))
+
+        def _parse_published_by(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        published_by = _parse_published_by(d.pop("published_by", UNSET))
+
+        def _parse_stats(data: object) -> Union["CatalogStatsOut", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                stats_type_0 = CatalogStatsOut.from_dict(data)
+
+                return stats_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["CatalogStatsOut", None, Unset], data)
+
+        stats = _parse_stats(d.pop("stats", UNSET))
+
+        def _parse_template_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        template_id = _parse_template_id(d.pop("template_id", UNSET))
+
+        def _parse_updated_at(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        updated_at = _parse_updated_at(d.pop("updated_at", UNSET))
+
+        def _parse_vote_url(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        vote_url = _parse_vote_url(d.pop("vote_url", UNSET))
 
         catalog_entry = cls(
             author=author,
@@ -254,7 +373,12 @@ class CatalogEntry:
             title=title,
             trust=trust,
             version=version,
+            published_at=published_at,
+            published_by=published_by,
             stats=stats,
+            template_id=template_id,
+            updated_at=updated_at,
+            vote_url=vote_url,
         )
 
         catalog_entry.additional_properties = d

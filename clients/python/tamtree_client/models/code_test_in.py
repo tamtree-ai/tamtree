@@ -24,6 +24,7 @@ class CodeTestIn:
         language (Union[Unset, str]):  Default: 'python'.
         network (Union[None, Unset, str]):
         network_hosts (Union[Unset, list[Any]]):
+        run_id (Union[None, Unset, str]):
         sample_items (Union[None, Unset, list['CodeTestInSampleItemsType0Item']]):
         timeout_s (Union[Unset, int]):  Default: 30.
     """
@@ -34,6 +35,7 @@ class CodeTestIn:
     language: Union[Unset, str] = "python"
     network: Union[None, Unset, str] = UNSET
     network_hosts: Union[Unset, list[Any]] = UNSET
+    run_id: Union[None, Unset, str] = UNSET
     sample_items: Union[None, Unset, list["CodeTestInSampleItemsType0Item"]] = UNSET
     timeout_s: Union[Unset, int] = 30
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -61,6 +63,12 @@ class CodeTestIn:
         network_hosts: Union[Unset, list[Any]] = UNSET
         if not isinstance(self.network_hosts, Unset):
             network_hosts = self.network_hosts
+
+        run_id: Union[None, Unset, str]
+        if isinstance(self.run_id, Unset):
+            run_id = UNSET
+        else:
+            run_id = self.run_id
 
         sample_items: Union[None, Unset, list[dict[str, Any]]]
         if isinstance(self.sample_items, Unset):
@@ -93,6 +101,8 @@ class CodeTestIn:
             field_dict["network"] = network
         if network_hosts is not UNSET:
             field_dict["network_hosts"] = network_hosts
+        if run_id is not UNSET:
+            field_dict["run_id"] = run_id
         if sample_items is not UNSET:
             field_dict["sample_items"] = sample_items
         if timeout_s is not UNSET:
@@ -130,6 +140,15 @@ class CodeTestIn:
 
         network_hosts = cast(list[Any], d.pop("network_hosts", UNSET))
 
+        def _parse_run_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        run_id = _parse_run_id(d.pop("run_id", UNSET))
+
         def _parse_sample_items(data: object) -> Union[None, Unset, list["CodeTestInSampleItemsType0Item"]]:
             if data is None:
                 return data
@@ -161,6 +180,7 @@ class CodeTestIn:
             language=language,
             network=network,
             network_hosts=network_hosts,
+            run_id=run_id,
             sample_items=sample_items,
             timeout_s=timeout_s,
         )

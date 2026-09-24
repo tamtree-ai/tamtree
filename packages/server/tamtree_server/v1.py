@@ -65,6 +65,7 @@ from temporalio.service import RPCError, RPCStatusCode
 
 from tamtree_server.audit import record_audit
 from tamtree_server.budget_gate import budget_block
+from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
 from tamtree_server.concurrency import (
     CONCURRENCY_LIMIT_CODE,
     CONCURRENCY_LIMIT_MESSAGE,
@@ -836,7 +837,9 @@ async def create_flow(body: FlowCreate, deps: DepsDep) -> FlowOut:
                     # §6.11: crews default to tq-crew so long-held segments never
                     # queue in front of two-second pipelines.
                     "task_queue": TQ_CREW if body.definition.flow_type == "crew" else "tq-default",
-                    "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
+                    "definition": json.dumps(
+                        body.definition.model_dump(mode="json", by_alias=True)
+                    ),
                 },
             )
         except IntegrityError as error:
@@ -1073,7 +1076,8 @@ async def run_flow(
         flow = (
             await conn.execute(
                 text(
-                    "SELECT f.id, f.flow_type, f.task_queue, f.sync_timeout_ms, v.version"
+                    "SELECT f.id, f.flow_type, f.task_queue, f.sync_timeout_ms, v.version,"
+                    " v.definition"
                     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
                     " WHERE f.id = :id"
                 ),
@@ -1100,6 +1104,12 @@ async def run_flow(
             ).first()
             if existing is not None:  # replay returns the original run (§11.1)
                 return await _fetch_run_detail(deps, str(existing.id))
+        # Issues batch 2 #1: a child flow with no published version would only
+        # fail inside the engine, after the run row exists — refuse up front.
+        missing = await unpublished_child_flows(conn, flow.definition)
+        if missing:
+            message, detail = unpublished_children_message(missing)
+            raise ApiError(409, "conflict", message, detail=detail)
         await check_budget(conn, deps.workspace_id)  # P4.9: 402 before the INSERT
     run_id = str(uuid7())
     # Staged before the INSERT so the row never points at an object that is not

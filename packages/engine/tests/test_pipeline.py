@@ -34,7 +34,7 @@ from tamtree_sdk.flowdef import NodeInstance
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.exceptions import ActivityError, ApplicationError, ApplicationErrorCategory
+from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer
 
@@ -782,16 +782,18 @@ async def test_crew_node_without_flow_ref_fails_at_plan(client: Client) -> None:
     )
     ctx, _ = _runtime(flow)
     async with create_worker(client, ctx, TQ_DEFAULT):
-        with pytest.raises(WorkflowFailureError) as excinfo:
-            await client.execute_workflow(
-                PipelineWorkflow.run,
-                _run_input("run-crew"),
-                id="wf-run-crew",
-                task_queue=TQ_DEFAULT,
-            )
-    # ApplicationError ("... has no crew_flow_id param") under the ActivityError.
-    activity_error = excinfo.value.cause
-    assert "crew_flow_id" in str(getattr(activity_error, "cause", activity_error))
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-crew"),
+            id="wf-run-crew",
+            task_queue=TQ_DEFAULT,
+        )
+    # The author's defect, so a failed *run* (D-E9) — not a failed workflow —
+    # and the sentence names the missing param rather than "internal error".
+    assert result.status == "failed"
+    assert result.run_error is not None
+    assert result.run_error.code == "workflow.invalid_definition"
+    assert "crew_flow_id" in (result.error or "")
 
 
 async def test_crew_lead_in_pipeline_is_refused_at_plan_time() -> None:
@@ -1033,13 +1035,15 @@ async def test_partial_run_requires_pinned_boundary(client: Client) -> None:
     ctx, store = _runtime(LINEAR_FLOW)
     run = await _start_draft_run(store, LINEAR_FLOW, "run-nopin", "capture")
     async with create_worker(client, ctx, TQ_DEFAULT):
-        with pytest.raises(WorkflowFailureError) as excinfo:
-            await client.execute_workflow(
-                PipelineWorkflow.run, run, id="wf-run-nopin", task_queue=TQ_DEFAULT
-            )
-    cause = excinfo.value.cause  # ActivityError wrapping the ApplicationError
-    assert isinstance(cause, ActivityError)
-    assert "pinned" in str(cause.cause).lower()
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-nopin", task_queue=TQ_DEFAULT
+        )
+    # The author's to fix (pin the upstream step), so a failed run — not a
+    # failed workflow — classified and naming the missing pin.
+    assert result.status == "failed"
+    assert result.run_error is not None
+    assert result.run_error.code == "workflow.invalid_definition"
+    assert "pinned" in (result.error or "").lower()
     assert CaptureNode.received == {}
 
 

@@ -71,6 +71,7 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
 from tamtree_server.code_gen import (
     CodeGenIn,
     CodeGenOut,
@@ -1671,14 +1672,15 @@ async def rollback_flow_version(
 
 def _check_partial_run(
     definition: FlowDefinition, registry: PluginRegistry, start_node_id: str
-) -> None:
+) -> set[str]:
     """Run-from-node preflight (P3.4): the start node must exist, and every
     upstream step feeding the partial subgraph must have pinned output —
-    those steps will not execute, so their data can only come from pins."""
+    those steps will not execute, so their data can only come from pins.
+    Returns the ids of the steps that will execute."""
     if all(node.id != start_node_id for node in definition.nodes):
         raise ApiError(422, "validation_error", f"step {start_node_id!r} is not in this workflow")
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
-    _, boundary = partial_run_nodes(definition, manifests, start_node_id)
+    included, boundary = partial_run_nodes(definition, manifests, start_node_id)
     unpinned = sorted(node_id for node_id in boundary if not definition.pinned_data.get(node_id))
     if unpinned:
         raise ApiError(
@@ -1687,6 +1689,34 @@ def _check_partial_run(
             "pin the output of every step feeding this one before running from here",
             detail=[f"step {node_id!r} has no pinned output" for node_id in unpinned],
         )
+    return set(included)
+
+
+async def _refuse_unpublished_children(
+    conn: AsyncConnection,
+    definition: FlowDefinition,
+    *,
+    start_node_id: str | None = None,
+    executes: set[str] | None = None,
+) -> None:
+    """Issues batch 2 #1: refuse a test-run whose Crew / Sub-workflow / Loop
+    steps name a child flow with no published version, before a run row
+    exists. Only the steps that will execute count: a pinned step is
+    precompleted and a "run from here" plans its downstream alone — the same
+    cut `load_execution_plan` makes."""
+    if executes is None:
+        executes = {node.id for node in definition.nodes}
+    planned = definition.model_dump(mode="json")
+    planned["nodes"] = [
+        node
+        for node in planned["nodes"]
+        if node["id"] in executes
+        and (node["id"] == start_node_id or not definition.pinned_data.get(node["id"]))
+    ]
+    missing = await unpublished_child_flows(conn, planned)
+    if missing:
+        message, detail = unpublished_children_message(missing)
+        raise ApiError(409, "conflict", message, detail=detail)
 
 
 @studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
@@ -1725,8 +1755,13 @@ async def test_run(
     # gate Code nodes here too (OSS default allows all).
     await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)
     start_node_id = body.start_node_id if body is not None else None
+    executes: set[str] | None = None
     if start_node_id is not None:
-        _check_partial_run(definition, deps.registry, start_node_id)
+        executes = _check_partial_run(definition, deps.registry, start_node_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _refuse_unpublished_children(
+            conn, definition, start_node_id=start_node_id, executes=executes
+        )
 
     run_id = str(uuid7())
     snapshot_key = draft_definition_key(ctx.workspace_id, run_id)

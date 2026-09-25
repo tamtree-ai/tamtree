@@ -34,6 +34,7 @@ from tamtree_engine import TQ_DEFAULT, WorkspaceObjectStore
 from tamtree_engine.assets import create_asset
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
+from tamtree_sdk.ids import uuid7
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
@@ -562,7 +563,9 @@ async def _seed_listed_run(
     metadata: dict[str, str] | None = None,
     end_user_id: str | None = None,
 ) -> str:
-    run_id = str(uuid.uuid4())
+    # uuid7, as admission mints them: the list pages on id order, and a uuid4
+    # "late" run could sort before the cursor and be skipped.
+    run_id = str(uuid7())
     async with engine.begin() as conn:
         await conn.execute(
             text(

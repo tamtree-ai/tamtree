@@ -4,6 +4,8 @@ from typing import Any, TypeVar, Union, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
+
 T = TypeVar("T", bound="CatalogAuthorOut")
 
 
@@ -13,10 +15,12 @@ class CatalogAuthorOut:
     Attributes:
         name (str):
         url (Union[None, str]):
+        verified_domain (Union[None, Unset, str]):
     """
 
     name: str
     url: Union[None, str]
+    verified_domain: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -24,6 +28,12 @@ class CatalogAuthorOut:
 
         url: Union[None, str]
         url = self.url
+
+        verified_domain: Union[None, Unset, str]
+        if isinstance(self.verified_domain, Unset):
+            verified_domain = UNSET
+        else:
+            verified_domain = self.verified_domain
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -33,6 +43,8 @@ class CatalogAuthorOut:
                 "url": url,
             }
         )
+        if verified_domain is not UNSET:
+            field_dict["verified_domain"] = verified_domain
 
         return field_dict
 
@@ -48,9 +60,19 @@ class CatalogAuthorOut:
 
         url = _parse_url(d.pop("url"))
 
+        def _parse_verified_domain(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        verified_domain = _parse_verified_domain(d.pop("verified_domain", UNSET))
+
         catalog_author_out = cls(
             name=name,
             url=url,
+            verified_domain=verified_domain,
         )
 
         catalog_author_out.additional_properties = d

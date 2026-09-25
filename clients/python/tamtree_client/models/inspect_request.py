@@ -15,12 +15,16 @@ class InspectRequest:
     Attributes:
         data_base64 (Union[None, Unset, str]):
         gallery (Union[None, Unset, str]):
+        registry (Union[None, Unset, str]):
         url (Union[None, Unset, str]):
+        workspace (Union[None, Unset, str]):
     """
 
     data_base64: Union[None, Unset, str] = UNSET
     gallery: Union[None, Unset, str] = UNSET
+    registry: Union[None, Unset, str] = UNSET
     url: Union[None, Unset, str] = UNSET
+    workspace: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -36,11 +40,23 @@ class InspectRequest:
         else:
             gallery = self.gallery
 
+        registry: Union[None, Unset, str]
+        if isinstance(self.registry, Unset):
+            registry = UNSET
+        else:
+            registry = self.registry
+
         url: Union[None, Unset, str]
         if isinstance(self.url, Unset):
             url = UNSET
         else:
             url = self.url
+
+        workspace: Union[None, Unset, str]
+        if isinstance(self.workspace, Unset):
+            workspace = UNSET
+        else:
+            workspace = self.workspace
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -49,8 +65,12 @@ class InspectRequest:
             field_dict["data_base64"] = data_base64
         if gallery is not UNSET:
             field_dict["gallery"] = gallery
+        if registry is not UNSET:
+            field_dict["registry"] = registry
         if url is not UNSET:
             field_dict["url"] = url
+        if workspace is not UNSET:
+            field_dict["workspace"] = workspace
 
         return field_dict
 
@@ -76,6 +96,15 @@ class InspectRequest:
 
         gallery = _parse_gallery(d.pop("gallery", UNSET))
 
+        def _parse_registry(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        registry = _parse_registry(d.pop("registry", UNSET))
+
         def _parse_url(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -85,10 +114,21 @@ class InspectRequest:
 
         url = _parse_url(d.pop("url", UNSET))
 
+        def _parse_workspace(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        workspace = _parse_workspace(d.pop("workspace", UNSET))
+
         inspect_request = cls(
             data_base64=data_base64,
             gallery=gallery,
+            registry=registry,
             url=url,
+            workspace=workspace,
         )
 
         inspect_request.additional_properties = d

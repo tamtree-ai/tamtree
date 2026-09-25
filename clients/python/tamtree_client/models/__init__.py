@@ -41,8 +41,11 @@ from .budget_out import BudgetOut
 from .budget_put import BudgetPut
 from .catalog_author_out import CatalogAuthorOut
 from .catalog_entry import CatalogEntry
+from .catalog_federation_out import CatalogFederationOut
 from .catalog_page import CatalogPage
+from .catalog_prefill_out import CatalogPrefillOut
 from .catalog_requires_out import CatalogRequiresOut
+from .catalog_stats_out import CatalogStatsOut
 from .change_proposal_create import ChangeProposalCreate
 from .change_proposal_out import ChangeProposalOut
 from .change_proposal_page import ChangeProposalPage
@@ -376,10 +379,16 @@ from .project_out import ProjectOut
 from .promotion_gate_in import PromotionGateIn
 from .promotion_gate_out import PromotionGateOut
 from .promotion_gate_page import PromotionGatePage
+from .publish_preview_out import PublishPreviewOut
+from .publish_request import PublishRequest
+from .publish_request_catalog_type_0 import PublishRequestCatalogType0
 from .publish_status_out import PublishStatusOut
 from .publish_status_out_status import PublishStatusOutStatus
+from .published_entry_out import PublishedEntryOut
 from .quality_row import QualityRow
 from .register_body import RegisterBody
+from .registry_config_in import RegistryConfigIn
+from .registry_config_out import RegistryConfigOut
 from .replay_in import ReplayIn
 from .resource_summary import ResourceSummary
 from .rollout_out import RolloutOut
@@ -445,6 +454,7 @@ from .step_out import StepOut
 from .step_out_error_type_0 import StepOutErrorType0
 from .step_out_variables_type_0 import StepOutVariablesType0
 from .step_page import StepPage
+from .stripped_out import StrippedOut
 from .studio_flow_create import StudioFlowCreate
 from .studio_flow_create_flow_type import StudioFlowCreateFlowType
 from .studio_flow_out import StudioFlowOut
@@ -534,6 +544,7 @@ from .workspace_membership_list import WorkspaceMembershipList
 from .workspace_membership_out import WorkspaceMembershipOut
 from .workspace_out import WorkspaceOut
 from .workspace_patch import WorkspacePatch
+from .workspace_template_out import WorkspaceTemplateOut
 
 __all__ = (
     "AgentCreate",
@@ -577,8 +588,11 @@ __all__ = (
     "BudgetPut",
     "CatalogAuthorOut",
     "CatalogEntry",
+    "CatalogFederationOut",
     "CatalogPage",
+    "CatalogPrefillOut",
     "CatalogRequiresOut",
+    "CatalogStatsOut",
     "ChangeProposalCreate",
     "ChangeProposalOut",
     "ChangeProposalPage",
@@ -912,10 +926,16 @@ __all__ = (
     "PromotionGateIn",
     "PromotionGateOut",
     "PromotionGatePage",
+    "PublishedEntryOut",
+    "PublishPreviewOut",
+    "PublishRequest",
+    "PublishRequestCatalogType0",
     "PublishStatusOut",
     "PublishStatusOutStatus",
     "QualityRow",
     "RegisterBody",
+    "RegistryConfigIn",
+    "RegistryConfigOut",
     "ReplayIn",
     "ResourceSummary",
     "RolloutOut",
@@ -981,6 +1001,7 @@ __all__ = (
     "StepOutErrorType0",
     "StepOutVariablesType0",
     "StepPage",
+    "StrippedOut",
     "StudioFlowCreate",
     "StudioFlowCreateFlowType",
     "StudioFlowOut",
@@ -1070,4 +1091,5 @@ __all__ = (
     "WorkspaceMembershipOut",
     "WorkspaceOut",
     "WorkspacePatch",
+    "WorkspaceTemplateOut",
 )

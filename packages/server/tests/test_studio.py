@@ -1403,6 +1403,12 @@ async def test_run_from_node_uses_pinned_upstream(api: httpx.AsyncClient) -> Non
     assert set(by_node) == {"start", "greet"}
     assert by_node["start"]["status"] == "succeeded"  # pre-completed from the pin
     assert by_node["start"]["duration_ms"] == 0
+    # Metered-spend contract: the replayed step says it never ran, so its zero
+    # reads "pinned, not re-run" rather than "free".
+    assert by_node["start"]["origin"] == "pinned"
+    assert by_node["greet"]["origin"] == "executed"
+    run = (await api.get(f"/api/runs/{finished['id']}")).json()
+    assert (run["pinned_steps"], run["metered_steps"], run["unpriced_steps"]) == (1, 0, 0)
 
     output = (await api.get(f"/api/runs/{finished['id']}/nodes/greet/output")).json()
     item = output["ports"]["main"][0]["json"]

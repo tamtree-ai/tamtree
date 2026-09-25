@@ -439,6 +439,9 @@ class StudioStepOut(StepOut):
     # state) and `{}` is a measured "this flow declares no variables". The pane
     # renders those two differently, so the endpoint must not flatten them.
     variables: dict[str, Any] | None
+    #: `executed`, or `pinned` when the step replayed pinned data and never
+    #: ran — its zero cost then means "not re-run in this run", not "free".
+    origin: str = "executed"
 
 
 class StudioStepPage(BaseModel):
@@ -515,6 +518,13 @@ class StudioRunOut(RunOut):
     tokens_in: int
     tokens_out: int
     total_cost_usd: float
+    #: Why `total_cost_usd` is what it is (metered-spend contract). A zero
+    #: with `pinned_steps` replayed work paid for elsewhere; a zero with no
+    #: `metered_steps` ran nothing that reports usage; `unpriced_steps` made
+    #: calls nobody could price, so the total is a floor, not the bill.
+    pinned_steps: int = 0
+    metered_steps: int = 0
+    unpriced_steps: int = 0
     # OB2-T8: the worst thing the guardrails did to this run. On the Studio
     # model, not `RunOut` — the /v1 run contract is frozen, and this is a
     # trust-surface field, not part of what an API client was promised.
@@ -728,8 +738,16 @@ _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
     " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
     " r.total_cost_usd, r.trust_status, r.output_ref, f.name AS flow_name,"
-    " (SELECT count(*) FROM run_steps s WHERE s.run_id = r.id) AS step_count"
+    " sc.step_count, sc.pinned_steps, sc.metered_steps, sc.unpriced_steps"
     " FROM runs r JOIN flows f ON f.id = r.flow_id"
+    # One pass over the run's steps for every count the list needs. The three
+    # cost counts are what let a zero total say *why* it is zero — pinned,
+    # nothing metered, or genuinely free — instead of always printing `free`.
+    " CROSS JOIN LATERAL (SELECT count(*) AS step_count,"
+    " count(*) FILTER (WHERE s.origin = 'pinned') AS pinned_steps,"
+    " count(*) FILTER (WHERE s.cost_source IS NOT NULL) AS metered_steps,"
+    " count(*) FILTER (WHERE s.cost_source = 'unpriced') AS unpriced_steps"
+    " FROM run_steps s WHERE s.run_id = r.id) sc"
 )
 
 
@@ -739,6 +757,9 @@ def _studio_run_out(row: Any) -> StudioRunOut:
         flow_name=row.flow_name,
         trigger_type=row.trigger_type,
         step_count=row.step_count,
+        pinned_steps=row.pinned_steps,
+        metered_steps=row.metered_steps,
+        unpriced_steps=row.unpriced_steps,
         tokens_in=int(row.tokens_in or 0),
         tokens_out=int(row.tokens_out or 0),
         total_cost_usd=float(row.total_cost_usd or 0),
@@ -2908,6 +2929,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
                     " s.cost_source,"
                     " s.iteration, s.items_in, s.items_out, s.ports, s.variables,"
+                    " s.origin,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
                     "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
@@ -2945,6 +2967,7 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         items_out=row.items_out,
         ports=row.ports,
         variables=row.variables,
+        origin=row.origin,
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(
             finished_at - timedelta(milliseconds=duration_ms)

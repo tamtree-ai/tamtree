@@ -265,3 +265,32 @@ async def test_a_step_that_never_called_a_model_ledgers_nothing(
     assert step["tokens_in"] == 0
     assert step["cost_usd"] is None
     assert step["cost_source"] is None
+
+
+async def test_an_unpriced_call_with_no_tokens_still_reaches_the_ledger(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """A speech or video generation whose price lookup never answered carries
+    no tokens and no cost — only the `unpriced` label. Gating the ledger on
+    tokens or cost dropped it, so `unpriced_block_count` could never see it and
+    the run read `free` (`changes/2026-09-25-metered-spend-contract`)."""
+    ws_id, run_id = seeded_run
+    await store.record_step(_running(ws_id, run_id, 1))
+    await store.record_step(
+        _terminal(
+            ws_id,
+            run_id,
+            1,
+            status="succeeded",
+            tokens_in=0,
+            tokens_out=0,
+            cost_usd=None,
+            cost_source="unpriced",
+        )
+    )
+
+    ledger = await _ledger(admin_engine, run_id)
+    assert [(row["cost_usd"], row["cost_source"]) for row in ledger] == [(None, "unpriced")]
+    step = await _step(admin_engine, run_id)
+    assert step["cost_usd"] is None
+    assert step["cost_source"] == "unpriced"

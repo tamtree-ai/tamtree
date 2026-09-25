@@ -1790,6 +1790,17 @@
               }
             ],
             "title": "Url"
+          },
+          "verified_domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Domain"
           }
         },
         "required": [
@@ -1868,6 +1879,28 @@
             "title": "Primitives",
             "type": "array"
           },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
           "readiness": {
             "title": "Readiness",
             "type": "string"
@@ -1890,8 +1923,14 @@
             ]
           },
           "stats": {
-            "title": "Stats",
-            "type": "null"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogStatsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "summary": {
             "title": "Summary",
@@ -1904,6 +1943,17 @@
             "title": "Tags",
             "type": "array"
           },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -1912,9 +1962,31 @@
             "title": "Trust",
             "type": "string"
           },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
           "version": {
             "title": "Version",
             "type": "string"
+          },
+          "vote_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote Url"
           }
         },
         "required": [
@@ -1942,8 +2014,56 @@
         "title": "CatalogEntry",
         "type": "object"
       },
+      "CatalogFederationOut": {
+        "description": "\u00a701 \u00a72.7's degraded states as a value the frontend switches on, rather\nthan something it infers from an empty list. \"Off\" and \"empty\" are\ndifferent pages and the user is owed the difference.",
+        "properties": {
+          "age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Seconds"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "state"
+        ],
+        "title": "CatalogFederationOut",
+        "type": "object"
+      },
       "CatalogPage": {
         "properties": {
+          "federation": {
+            "$ref": "#/components/schemas/CatalogFederationOut",
+            "default": {
+              "enabled": false,
+              "state": "disabled"
+            }
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/CatalogEntry"
@@ -1956,6 +2076,59 @@
           "items"
         ],
         "title": "CatalogPage",
+        "type": "object"
+      },
+      "CatalogPrefillOut": {
+        "description": "A2's derivation, handed over as the modal's starting form values. Every\nfield is editable there, and what comes back is `PublishRequest.catalog`.",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "integrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "primitives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primitives",
+            "type": "array"
+          },
+          "setup_minutes": {
+            "title": "Setup Minutes",
+            "type": "integer"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "category",
+          "summary",
+          "integrations",
+          "primitives",
+          "tags",
+          "setup_minutes"
+        ],
+        "title": "CatalogPrefillOut",
         "type": "object"
       },
       "CatalogRequiresOut": {
@@ -2005,6 +2178,68 @@
           "knowledge"
         ],
         "title": "CatalogRequiresOut",
+        "type": "object"
+      },
+      "CatalogStatsOut": {
+        "description": "\u00a702 \u00a77. Registry tiers only \u2014 a bundled or workspace template has no\ndownloads to report, and `None` is how the card knows to render nothing\nrather than a zero.",
+        "properties": {
+          "downloads": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloads"
+          },
+          "downloads_90d": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloads 90D"
+          },
+          "measured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured At"
+          },
+          "vote_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote Score"
+          },
+          "votes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Votes"
+          }
+        },
+        "title": "CatalogStatsOut",
         "type": "object"
       },
       "ChangeProposalCreate": {
@@ -2317,6 +2552,17 @@
             "items": {},
             "title": "Network Hosts",
             "type": "array"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
           },
           "sample_items": {
             "anyOf": [
@@ -6837,6 +7083,17 @@
             "title": "Models",
             "type": "object"
           },
+          "registry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry"
+          },
           "url": {
             "anyOf": [
               {
@@ -6847,6 +7104,17 @@
               }
             ],
             "title": "Url"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace"
           }
         },
         "title": "ImportRequest",
@@ -7059,6 +7327,17 @@
             ],
             "title": "Gallery"
           },
+          "registry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry"
+          },
           "url": {
             "anyOf": [
               {
@@ -7069,6 +7348,17 @@
               }
             ],
             "title": "Url"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace"
           }
         },
         "title": "InspectRequest",
@@ -11810,6 +12100,103 @@
         "title": "PromotionGatePage",
         "type": "object"
       },
+      "PublishPreviewOut": {
+        "description": "Everything the publish modal needs, in one read-only call.\n\nIt exists because none of the three things the modal shows can be reached\nfrom a flow id with the endpoints Wave A left: `POST /templates/inspect`\nparses a package the caller already holds (`data_base64`/`url`/`gallery`),\nand neither the derived catalog nor the cover's shape is computable in the\nbrowser \u2014 both are A2 server code. Round-tripping the zip out through\n`GET /flows/{id}/export` and back in as base64 would still answer only the\nfirst of the three.",
+        "properties": {
+          "catalog": {
+            "$ref": "#/components/schemas/CatalogPrefillOut"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishedEntryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceSummary"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShapeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "stripped": {
+            "items": {
+              "$ref": "#/components/schemas/StrippedOut"
+            },
+            "title": "Stripped",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id",
+          "name",
+          "slug",
+          "version",
+          "resources",
+          "stripped",
+          "catalog",
+          "shape",
+          "published"
+        ],
+        "title": "PublishPreviewOut",
+        "type": "object"
+      },
+      "PublishRequest": {
+        "description": "`03` \u00a75: publish a flow and its dependency closure into this\nworkspace's catalog tier. `catalog` is the modal's edited metadata (B2);\nomitted entirely, the server derives the whole block.",
+        "properties": {
+          "catalog": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id"
+        ],
+        "title": "PublishRequest",
+        "type": "object"
+      },
       "PublishStatusOut": {
         "description": "Detailed gate status of a flow's latest version (P7.5): drives the\neditor's publish banner while a gate runs and after it passes/blocks.",
         "properties": {
@@ -11853,6 +12240,48 @@
           "status"
         ],
         "title": "PublishStatusOut",
+        "type": "object"
+      },
+      "PublishedEntryOut": {
+        "description": "The row a republish would overwrite, when this name is already\npublished. `None` for a first publish.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "published_by",
+          "published_at"
+        ],
+        "title": "PublishedEntryOut",
         "type": "object"
       },
       "QualityRow": {
@@ -11930,6 +12359,60 @@
           "password"
         ],
         "title": "RegisterBody",
+        "type": "object"
+      },
+      "RegistryConfigIn": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "RegistryConfigIn",
+        "type": "object"
+      },
+      "RegistryConfigOut": {
+        "description": "C1's read shape. `default_url` travels so the settings form can show what\nclearing the override would fall back to, without a second request.",
+        "properties": {
+          "default_url": {
+            "title": "Default Url",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "url_is_override": {
+            "title": "Url Is Override",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "url",
+          "url_is_override",
+          "default_url"
+        ],
+        "title": "RegistryConfigOut",
         "type": "object"
       },
       "ReplayIn": {
@@ -13586,6 +14069,25 @@
         "title": "StepPage",
         "type": "object"
       },
+      "StrippedOut": {
+        "description": "One line of the modal's \"what will be stripped\" list (`01` \u00a75). `kind`\ngroups the lines under a heading; `detail` is the sentence shown.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "StrippedOut",
+        "type": "object"
+      },
       "StudioFlowCreate": {
         "properties": {
           "definition": {
@@ -13886,6 +14388,11 @@
             "title": "Id",
             "type": "string"
           },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
           "output_ref": {
             "anyOf": [
               {
@@ -13896,6 +14403,11 @@
               }
             ],
             "title": "Output Ref"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
           },
           "started_at": {
             "anyOf": [
@@ -13940,6 +14452,11 @@
           "trust_status": {
             "title": "Trust Status",
             "type": "string"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
+            "type": "integer"
           }
         },
         "required": [
@@ -13992,7 +14509,7 @@
         "type": "object"
       },
       "StudioStepOut": {
-        "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 `run_steps.model` exists but `record_step` never\n  writes it; `usage_ledger` is the row that actually carries both, keyed by\n  the same `(run_id, node_id)`.\n\nS1/S2 add the four fields the run tree is built from. Each is optional, for\none reason: a run recorded before they shipped has no value to give, and the\ntree must render it degraded rather than refuse to render it or invent a\nzero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a\nmeasured nothing, and the tree draws `\u2014` and `0` differently.\n\nNote what is deliberately **not** here: a child-run id. A sub-flow, a\ncrew-as-node and each loop pass share their parent's `run_id` and namespace\ntheir rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so\n`node_id` on those rows is already the qualified path \u2014 `enrich.format`,\n`batch:3.send`. A whole run tree, nesting and all, therefore arrives in one\nresponse from this one endpoint; there is nothing to link out to and no\nsecond fetch to make.",
+        "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 read from `usage_ledger`, keyed by the same\n  `(run_id, node_id)`. It is the only row that carries *both*: `run_steps`\n  has a `model` column (written since the Router-poisoning fix; NULL on\n  every row recorded before it) and no `provider` column at all. Reading\n  the ledger for the pair keeps old runs rendering exactly as they did.\n\nS1/S2 add the four fields the run tree is built from. Each is optional, for\none reason: a run recorded before they shipped has no value to give, and the\ntree must render it degraded rather than refuse to render it or invent a\nzero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a\nmeasured nothing, and the tree draws `\u2014` and `0` differently.\n\nNote what is deliberately **not** here: a child-run id. A sub-flow, a\ncrew-as-node and each loop pass share their parent's `run_id` and namespace\ntheir rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so\n`node_id` on those rows is already the qualified path \u2014 `enrich.format`,\n`batch:3.send`. A whole run tree, nesting and all, therefore arrives in one\nresponse from this one endpoint; there is nothing to link out to and no\nsecond fetch to make.",
         "properties": {
           "cost_source": {
             "anyOf": [
@@ -14108,6 +14625,11 @@
           },
           "node_type": {
             "title": "Node Type",
+            "type": "string"
+          },
+          "origin": {
+            "default": "executed",
+            "title": "Origin",
             "type": "string"
           },
           "output_ref": {
@@ -14472,6 +14994,28 @@
             "title": "Primitives",
             "type": "array"
           },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
           "readiness": {
             "title": "Readiness",
             "type": "string"
@@ -14505,8 +15049,14 @@
             ]
           },
           "stats": {
-            "title": "Stats",
-            "type": "null"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogStatsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "summary": {
             "title": "Summary",
@@ -14519,6 +15069,17 @@
             "title": "Tags",
             "type": "array"
           },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
           "title": {
             "title": "Title",
             "type": "string"
@@ -14527,9 +15088,31 @@
             "title": "Trust",
             "type": "string"
           },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
           "version": {
             "title": "Version",
             "type": "string"
+          },
+          "vote_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote Url"
           }
         },
         "required": [
@@ -16361,6 +16944,58 @@
           }
         },
         "title": "WorkspacePatch",
+        "type": "object"
+      },
+      "WorkspaceTemplateOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "version",
+          "published_by",
+          "published_at",
+          "updated_at"
+        ],
+        "title": "WorkspaceTemplateOut",
         "type": "object"
       },
       "tamtree_ai__models__TestConnectionResult": {

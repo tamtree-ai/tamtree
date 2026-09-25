@@ -1226,6 +1226,8 @@ export interface components {
             name: string;
             /** Url */
             url: string | null;
+            /** Verified Domain */
+            verified_domain?: string | null;
         };
         /**
          * CatalogEntry
@@ -1255,29 +1257,80 @@ export interface components {
             package_url: string;
             /** Primitives */
             primitives: string[];
+            /** Published At */
+            published_at?: string | null;
+            /** Published By */
+            published_by?: string | null;
             /** Readiness */
             readiness: string;
             requires: components["schemas"]["CatalogRequiresOut"];
             /** Setup Minutes */
             setup_minutes: number;
             shape: components["schemas"]["ShapeOut"] | null;
-            /** Stats */
-            stats?: null;
+            stats?: components["schemas"]["CatalogStatsOut"] | null;
+            /** Summary */
+            summary: string;
+            /** Tags */
+            tags: string[];
+            /** Template Id */
+            template_id?: string | null;
+            /** Title */
+            title: string;
+            /** Trust */
+            trust: string;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Version */
+            version: string;
+            /** Vote Url */
+            vote_url?: string | null;
+        };
+        /**
+         * CatalogFederationOut
+         * @description §01 §2.7's degraded states as a value the frontend switches on, rather
+         *     than something it infers from an empty list. "Off" and "empty" are
+         *     different pages and the user is owed the difference.
+         */
+        CatalogFederationOut: {
+            /** Age Seconds */
+            age_seconds?: number | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Generated At */
+            generated_at?: string | null;
+            /** State */
+            state: string;
+        };
+        /** CatalogPage */
+        CatalogPage: {
+            /** @default {
+             *       "enabled": false,
+             *       "state": "disabled"
+             *     } */
+            federation: components["schemas"]["CatalogFederationOut"];
+            /** Items */
+            items: components["schemas"]["CatalogEntry"][];
+        };
+        /**
+         * CatalogPrefillOut
+         * @description A2's derivation, handed over as the modal's starting form values. Every
+         *     field is editable there, and what comes back is `PublishRequest.catalog`.
+         */
+        CatalogPrefillOut: {
+            /** Category */
+            category: string;
+            /** Integrations */
+            integrations: string[];
+            /** Primitives */
+            primitives: string[];
+            /** Setup Minutes */
+            setup_minutes: number;
             /** Summary */
             summary: string;
             /** Tags */
             tags: string[];
             /** Title */
             title: string;
-            /** Trust */
-            trust: string;
-            /** Version */
-            version: string;
-        };
-        /** CatalogPage */
-        CatalogPage: {
-            /** Items */
-            items: components["schemas"]["CatalogEntry"][];
         };
         /**
          * CatalogRequiresOut
@@ -1295,6 +1348,24 @@ export interface components {
             models: components["schemas"]["ModelSlotOut"][];
             /** Plugins */
             plugins: components["schemas"]["PluginRequirementOut"][];
+        };
+        /**
+         * CatalogStatsOut
+         * @description §02 §7. Registry tiers only — a bundled or workspace template has no
+         *     downloads to report, and `None` is how the card knows to render nothing
+         *     rather than a zero.
+         */
+        CatalogStatsOut: {
+            /** Downloads */
+            downloads?: number | null;
+            /** Downloads 90D */
+            downloads_90d?: number | null;
+            /** Measured At */
+            measured_at?: string | null;
+            /** Vote Score */
+            vote_score?: number | null;
+            /** Votes */
+            votes?: number | null;
         };
         /** ChangeProposalCreate */
         ChangeProposalCreate: {
@@ -1418,6 +1489,8 @@ export interface components {
              * @default []
              */
             network_hosts: unknown[];
+            /** Run Id */
+            run_id?: string | null;
             /** Sample Items */
             sample_items?: {
                 [key: string]: unknown;
@@ -3276,8 +3349,12 @@ export interface components {
             models?: {
                 [key: string]: string;
             };
+            /** Registry */
+            registry?: string | null;
             /** Url */
             url?: string | null;
+            /** Workspace */
+            workspace?: string | null;
         };
         /** ImportResponse */
         ImportResponse: {
@@ -3353,8 +3430,12 @@ export interface components {
             data_base64?: string | null;
             /** Gallery */
             gallery?: string | null;
+            /** Registry */
+            registry?: string | null;
             /** Url */
             url?: string | null;
+            /** Workspace */
+            workspace?: string | null;
         };
         /** InspectResponse */
         InspectResponse: {
@@ -5173,6 +5254,49 @@ export interface components {
             items: components["schemas"]["PromotionGateOut"][];
         };
         /**
+         * PublishPreviewOut
+         * @description Everything the publish modal needs, in one read-only call.
+         *
+         *     It exists because none of the three things the modal shows can be reached
+         *     from a flow id with the endpoints Wave A left: `POST /templates/inspect`
+         *     parses a package the caller already holds (`data_base64`/`url`/`gallery`),
+         *     and neither the derived catalog nor the cover's shape is computable in the
+         *     browser — both are A2 server code. Round-tripping the zip out through
+         *     `GET /flows/{id}/export` and back in as base64 would still answer only the
+         *     first of the three.
+         */
+        PublishPreviewOut: {
+            catalog: components["schemas"]["CatalogPrefillOut"];
+            /** Flow Id */
+            flow_id: string;
+            /** Name */
+            name: string;
+            published: components["schemas"]["PublishedEntryOut"] | null;
+            /** Resources */
+            resources: components["schemas"]["ResourceSummary"][];
+            shape: components["schemas"]["ShapeOut"] | null;
+            /** Slug */
+            slug: string;
+            /** Stripped */
+            stripped: components["schemas"]["StrippedOut"][];
+            /** Version */
+            version: string;
+        };
+        /**
+         * PublishRequest
+         * @description `03` §5: publish a flow and its dependency closure into this
+         *     workspace's catalog tier. `catalog` is the modal's edited metadata (B2);
+         *     omitted entirely, the server derives the whole block.
+         */
+        PublishRequest: {
+            /** Catalog */
+            catalog?: {
+                [key: string]: unknown;
+            } | null;
+            /** Flow Id */
+            flow_id: string;
+        };
+        /**
          * PublishStatusOut
          * @description Detailed gate status of a flow's latest version (P7.5): drives the
          *     editor's publish banner while a gate runs and after it passes/blocks.
@@ -5192,6 +5316,26 @@ export interface components {
             status: "none" | "pending_gate" | "published" | "blocked" | "archived";
             /** Version */
             version: number;
+        };
+        /**
+         * PublishedEntryOut
+         * @description The row a republish would overwrite, when this name is already
+         *     published. `None` for a first publish.
+         */
+        PublishedEntryOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /** Published By */
+            published_by: string | null;
+            /** Version */
+            version: string;
         };
         /** QualityRow */
         QualityRow: {
@@ -5220,6 +5364,28 @@ export interface components {
             name: string;
             /** Password */
             password: string;
+        };
+        /** RegistryConfigIn */
+        RegistryConfigIn: {
+            /** Enabled */
+            enabled: boolean;
+            /** Url */
+            url?: string | null;
+        };
+        /**
+         * RegistryConfigOut
+         * @description C1's read shape. `default_url` travels so the settings form can show what
+         *     clearing the override would fall back to, without a second request.
+         */
+        RegistryConfigOut: {
+            /** Default Url */
+            default_url: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Url */
+            url: string;
+            /** Url Is Override */
+            url_is_override: boolean;
         };
         /**
          * ReplayIn
@@ -5927,6 +6093,17 @@ export interface components {
             /** Next Cursor */
             next_cursor: string | null;
         };
+        /**
+         * StrippedOut
+         * @description One line of the modal's "what will be stripped" list (`01` §5). `kind`
+         *     groups the lines under a heading; `detail` is the sentence shown.
+         */
+        StrippedOut: {
+            /** Detail */
+            detail: string;
+            /** Kind */
+            kind: string;
+        };
         /** StudioFlowCreate */
         StudioFlowCreate: {
             definition: components["schemas"]["FlowDefinition"];
@@ -6059,8 +6236,18 @@ export interface components {
             flow_version: number;
             /** Id */
             id: string;
+            /**
+             * Metered Steps
+             * @default 0
+             */
+            metered_steps: number;
             /** Output Ref */
             output_ref?: string | null;
+            /**
+             * Pinned Steps
+             * @default 0
+             */
+            pinned_steps: number;
             /** Started At */
             started_at: string | null;
             /** Status */
@@ -6079,6 +6266,11 @@ export interface components {
             trigger_type: string;
             /** Trust Status */
             trust_status: string;
+            /**
+             * Unpriced Steps
+             * @default 0
+             */
+            unpriced_steps: number;
         };
         /** StudioRunPage */
         StudioRunPage: {
@@ -6102,9 +6294,11 @@ export interface components {
          *       is over, so `updated_at` *is* the finish). The start is that finish minus
          *       the duration, and is `None` when the duration is — a bar whose width was
          *       never measured must not be drawn.
-         *     * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
-         *       writes it; `usage_ledger` is the row that actually carries both, keyed by
-         *       the same `(run_id, node_id)`.
+         *     * **`model`/`provider`** — read from `usage_ledger`, keyed by the same
+         *       `(run_id, node_id)`. It is the only row that carries *both*: `run_steps`
+         *       has a `model` column (written since the Router-poisoning fix; NULL on
+         *       every row recorded before it) and no `provider` column at all. Reading
+         *       the ledger for the pair keeps old runs rendering exactly as they did.
          *
          *     S1/S2 add the four fields the run tree is built from. Each is optional, for
          *     one reason: a run recorded before they shipped has no value to give, and the
@@ -6145,6 +6339,11 @@ export interface components {
             node_id: string | null;
             /** Node Type */
             node_type: string;
+            /**
+             * Origin
+             * @default executed
+             */
+            origin: string;
             /** Output Ref */
             output_ref: string | null;
             /** Ports */
@@ -6283,6 +6482,10 @@ export interface components {
             package_url: string;
             /** Primitives */
             primitives: string[];
+            /** Published At */
+            published_at?: string | null;
+            /** Published By */
+            published_by?: string | null;
             /** Readiness */
             readiness: string;
             /** Readme */
@@ -6293,18 +6496,23 @@ export interface components {
             /** Setup Minutes */
             setup_minutes: number;
             shape: components["schemas"]["ShapeOut"] | null;
-            /** Stats */
-            stats?: null;
+            stats?: components["schemas"]["CatalogStatsOut"] | null;
             /** Summary */
             summary: string;
             /** Tags */
             tags: string[];
+            /** Template Id */
+            template_id?: string | null;
             /** Title */
             title: string;
             /** Trust */
             trust: string;
+            /** Updated At */
+            updated_at?: string | null;
             /** Version */
             version: string;
+            /** Vote Url */
+            vote_url?: string | null;
         };
         /**
          * TestConnectorResult
@@ -7036,6 +7244,29 @@ export interface components {
             max_concurrent_runs?: number | null;
             /** Name */
             name?: string | null;
+        };
+        /** WorkspaceTemplateOut */
+        WorkspaceTemplateOut: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Published At
+             * Format: date-time
+             */
+            published_at: string;
+            /** Published By */
+            published_by: string | null;
+            /** Slug */
+            slug: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: string;
         };
         /** TestConnectionResult */
         tamtree_ai__models__TestConnectionResult: {

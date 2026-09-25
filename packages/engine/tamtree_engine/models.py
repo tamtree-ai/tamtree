@@ -921,6 +921,10 @@ class StepRecord(BaseModel):
     # for *watching* a run; a payload that needs to survive intact has the
     # object store, and the live run is unaffected either way.
     variables: dict[str, Any] | None = None
+    # `pinned`: the step replayed pinned data and never executed, so its zero
+    # cost is "not re-run", not "free". Written on insert only — a step's origin
+    # is fixed by the write that creates its row.
+    origin: Literal["executed", "pinned"] = "executed"
 
 
 class UsageTotals(BaseModel):

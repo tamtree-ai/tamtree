@@ -126,6 +126,11 @@ export interface StepOut {
   cost_usd: number | null;
   /** Which rung of the pricing ladder produced `cost_usd`. */
   cost_source: CostSource;
+  /**
+   * `pinned`: the step replayed pinned data and never ran, so a zero cost is
+   * "not re-run", not "free". Absent on a server that predates the field.
+   */
+  origin?: 'executed' | 'pinned';
   /** From `usage_ledger` — null for steps that never called a model. */
   model: string | null;
   provider: string | null;
@@ -201,6 +206,15 @@ export interface StudioRun extends RunOut {
   tokens_in: number;
   tokens_out: number;
   total_cost_usd: number;
+  /**
+   * Why `total_cost_usd` is what it is. A zero with `pinned_steps` replayed
+   * work paid for elsewhere; a zero with no `metered_steps` ran nothing that
+   * reports usage; `unpriced_steps` made calls nobody could price, so the total
+   * is a floor. Optional: absent on a server that predates them.
+   */
+  pinned_steps?: number;
+  metered_steps?: number;
+  unpriced_steps?: number;
   /**
    * OB2-T8: the worst thing the guardrails did to this run —
    * `clean | flagged | redacted | regenerated | escalated | blocked`, worst

@@ -106,6 +106,47 @@ export function formatUsd(cost: number | null | undefined, source?: CostSource):
   return `${tilde}$${amount}`;
 }
 
+/** Why a run's total is what it is — the counts behind a zero. */
+export interface RunCostBasis {
+  /** Steps that reported usage at all (any `cost_source`). */
+  meteredSteps: number;
+  /** Steps that replayed pinned data and never ran. */
+  pinnedSteps: number;
+  /** Steps whose calls nothing could price. */
+  unpricedSteps: number;
+}
+
+/**
+ * A run's total, worded for why it is what it is.
+ *
+ * `formatUsd` alone says `free` at exactly zero, and a run's zero has three
+ * causes that must not read alike: nothing metered ran (`No spend` — a pinned
+ * replay included, whose work was paid for by the run it was pinned from), a
+ * call nobody could price (`—`), or a provider that genuinely charged nothing
+ * (`free`). A known total with unpriced calls beside it is a floor, not the
+ * bill, and carries a `+`.
+ */
+export function formatRunCost(cost: number, basis: RunCostBasis, source?: CostSource): string {
+  if (basis.meteredSteps === 0) return 'No spend';
+  if (basis.unpricedSteps > 0) return cost > 0 ? `${formatUsd(cost)}+` : '—';
+  return formatUsd(cost, source);
+}
+
+/** The one-line reason beside `formatRunCost`, or `undefined` for a plain total. */
+export function runCostNote(basis: RunCostBasis): string | undefined {
+  const notes: string[] = [];
+  if (basis.pinnedSteps > 0) {
+    const steps = basis.pinnedSteps === 1 ? '1 step' : `${basis.pinnedSteps} steps`;
+    notes.push(`${steps} replayed pinned data and did not re-run`);
+  }
+  if (basis.unpricedSteps > 0) {
+    const steps = basis.unpricedSteps === 1 ? '1 step' : `${basis.unpricedSteps} steps`;
+    notes.push(`${steps} made calls that could not be priced`);
+  }
+  if (basis.meteredSteps === 0 && basis.pinnedSteps === 0) notes.push('Nothing in this run reports usage');
+  return notes.length ? notes.join(' · ') : undefined;
+}
+
 /** Plain-language caption for a cost's provenance — a `title` tooltip beside
  *  the figure. `undefined` where there is nothing worth saying. */
 export function costSourceNote(source: CostSource): string | undefined {

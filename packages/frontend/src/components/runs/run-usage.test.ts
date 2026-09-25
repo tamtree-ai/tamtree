@@ -51,6 +51,8 @@ describe('runUsage', () => {
       // nothing honest to say about provenance here.
       source: null,
       unpricedSteps: 0,
+      meteredSteps: 0,
+      pinnedSteps: 0,
     });
   });
 
@@ -66,6 +68,8 @@ describe('runUsage', () => {
       cost: 0.03,
       source: null,
       unpricedSteps: 0,
+      meteredSteps: 0,
+      pinnedSteps: 0,
     });
   });
 
@@ -76,6 +80,8 @@ describe('runUsage', () => {
       cost: 0.1,
       source: null,
       unpricedSteps: 0,
+      meteredSteps: 0,
+      pinnedSteps: 0,
     });
   });
 
@@ -95,6 +101,8 @@ describe('runUsage', () => {
       cost: 0.03,
       source: 'catalog',
       unpricedSteps: 0,
+      meteredSteps: 2,
+      pinnedSteps: 0,
     });
   });
 
@@ -117,6 +125,36 @@ describe('runUsage', () => {
       cost: 0.02,
       source: 'unpriced',
       unpricedSteps: 1,
+      meteredSteps: 2,
+      pinnedSteps: 0,
+    });
+  });
+
+  it('counts pinned steps, and keeps counting after the run has rolled up', () => {
+    // Run 01a0d34d: eight steps replayed pins and nothing metered ran. The run
+    // row's total is zero, so the steps are the only place the reason lives.
+    const steps = [
+      step({ node_id: 'script', origin: 'pinned' }),
+      step({ step_index: 1, node_id: 'narrate', origin: 'pinned' }),
+      step({ step_index: 2, node_id: 'draft', origin: 'executed' }),
+    ];
+    expect(runUsage(run(), steps)).toMatchObject({
+      cost: 0,
+      meteredSteps: 0,
+      pinnedSteps: 2,
+    });
+  });
+
+  it('still reports an unpriced step beside a finished run total', () => {
+    // Run 01a0d310: $2.88 on the run row, narration unpriced on its step.
+    const steps = [
+      step({ node_id: 'clip', cost_usd: 2.88, cost_source: 'billed' }),
+      step({ step_index: 1, node_id: 'narrate', cost_usd: null, cost_source: 'unpriced' }),
+    ];
+    expect(runUsage(run({ total_cost_usd: 2.88 }), steps)).toMatchObject({
+      cost: 2.88,
+      unpricedSteps: 1,
+      meteredSteps: 2,
     });
   });
 });

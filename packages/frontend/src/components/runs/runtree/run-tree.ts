@@ -152,6 +152,8 @@ export interface RunNode {
    * group's source down, which is exactly the pair of facts the reader needs.
    */
   costSource?: CostSource;
+  /** The step replayed pinned data and never ran (`StepOut.origin`). */
+  pinned?: boolean;
   /**
    * The model and provider behind the row — and on a group, **only when its
    * whole subtree agrees**.
@@ -613,6 +615,7 @@ function fillFromStep(
      keeps it out of the sums; `costSource` is what carries the reason. */
   node.costUsd = step.cost_usd ?? undefined;
   node.costSource = step.cost_source;
+  if (step.origin === 'pinned') node.pinned = true;
   if (step.model !== null) node.model = step.model;
   if (step.provider !== null) node.provider = step.provider;
   if (step.started_at !== null) node.startedAt = step.started_at;

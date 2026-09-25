@@ -37,18 +37,30 @@ export interface RunUsage {
    * shows. `0` from the run row's rollup for the same reason `source` is null.
    */
   unpricedSteps: number;
+  /** Steps that reported usage at all — `0` means nothing metered ran. */
+  meteredSteps: number;
+  /** Steps that replayed pinned data and never ran. */
+  pinnedSteps: number;
 }
 
 export function runUsage(
   run: Pick<StudioRun, 'tokens_in' | 'tokens_out' | 'total_cost_usd' | 'status'>,
   steps: readonly StepOut[],
 ): RunUsage {
+  /* The counts come from the steps whichever total is shown: the run row stores
+     a sum, not what is behind it, and a finished run whose narration went
+     unpriced must still say so beside its $2.88. */
+  const basis = {
+    unpricedSteps: steps.filter((step) => step.cost_source === 'unpriced').length,
+    meteredSteps: steps.filter((step) => step.cost_source != null).length,
+    pinnedSteps: steps.filter((step) => step.origin === 'pinned').length,
+  };
   if (TERMINAL_RUN.has(run.status) && (run.tokens_in || run.tokens_out || run.total_cost_usd)) {
     return {
       tokens: run.tokens_in + run.tokens_out,
       cost: run.total_cost_usd,
       source: null,
-      unpricedSteps: 0,
+      ...basis,
     };
   }
   return {
@@ -58,6 +70,6 @@ export function runUsage(
     // the whole bug; saying so is what makes the sum publishable.
     cost: steps.reduce((sum, step) => sum + (step.cost_usd ?? 0), 0),
     source: weakestCostSource(steps.map((step) => step.cost_source)),
-    unpricedSteps: steps.filter((step) => step.cost_source === 'unpriced').length,
+    ...basis,
   };
 }

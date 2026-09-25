@@ -95,6 +95,29 @@ def test_an_unknown_model_is_unpriced_and_never_zero() -> None:
     assert source == "unpriced"
 
 
+def test_zero_tokens_are_never_priced_at_a_per_token_rate() -> None:
+    """A generation call reports no tokens. Every rung below `billed` is a
+    per-token rate, and rate x 0 is a `$0` that reads as free — whether the rate
+    came from the price book or the catalog."""
+    assert resolve_cost(
+        tokens_in=0, tokens_out=0, provider="anthropic", model="claude-sonnet-4-5", listed=SONNET
+    ) == (None, "unpriced")
+    assert resolve_cost(tokens_in=0, tokens_out=0, provider="openai", model="gpt-4o-mini") == (
+        None,
+        "unpriced",
+    )
+
+
+def test_zero_tokens_with_a_billed_figure_or_a_local_provider_still_price() -> None:
+    assert resolve_cost(
+        tokens_in=0, tokens_out=0, provider="openrouter", model="x", billed_usd=Decimal("0.48")
+    ) == (Decimal("0.4800000000"), "billed")
+    assert resolve_cost(tokens_in=0, tokens_out=0, provider="fake", model="m") == (
+        Decimal(0),
+        "free",
+    )
+
+
 def test_sub_micro_dollar_calls_survive_the_scale() -> None:
     """numeric(12,6) rounded a cheap embedding to nothing; T8 widens it to
     numeric(18,10) and the ladder already quantizes there."""

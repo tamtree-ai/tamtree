@@ -2695,6 +2695,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
@@ -2962,6 +2990,10 @@ an expression in even one space of surrounding text turns it into a string.</p>
 <td>an upstream node's output — <code>.json</code> (first item) or <code>.items</code></td>
 </tr>
 <tr>
+<td><code>$node("Name", "port")</code></td>
+<td>one named output of a step that has several — an If's <code>true</code>/<code>false</code>, a Switch's <code>"0"</code>, <code>"1"</code>…</td>
+</tr>
+<tr>
 <td><code>$vars</code></td>
 <td>workflow variables set earlier in the run</td>
 </tr>
@@ -3025,6 +3057,11 @@ syntax construct — is generated from the evaluator itself:
   <a href="../../shaping-data/">Shaping data between steps</a>.</li>
 <li><strong><code>$node("Name")</code> uses the node's display name</strong>, not its id, and it only sees
   nodes upstream of the current one.</li>
+<li><strong>A step with branches needs the branch named.</strong> <code>$node("Check")</code> on a step
+  whose outputs are <code>true</code> and <code>false</code> is an error listing them, rather than
+  resolving to nothing — say <code>$node("Check", "true")</code>. A branch that exists and
+  received no items is simply empty, which is not an error: that is the answer
+  to "why did nothing arrive?".</li>
 </ul>
 <h2 id="see-also">See also<a class="headerlink" href="#see-also" title="Permanent link">&para;</a></h2>
 <ul>

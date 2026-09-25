@@ -11,10 +11,12 @@ had nothing of its own to find its runs by.
   is a containment probe, not a scan.
 - `end_user_id` — the `end_users` row an API caller's `end_user_ref` resolved
   to. Same FK shape as `conversations.end_user_id` (0018): ON DELETE SET NULL.
-  Indexed on `end_user_id` alone: its readers are the end-user merge and that
-  FK's cascade, and the cascade's `WHERE end_user_id = $1` carries no
-  workspace (referential checks bypass RLS), so a `(workspace_id, …)` index
-  could not serve it and every merge would read all of `runs`.
+  Indexed on `end_user_id` alone. Deleting an end user (a merge, a privacy
+  erasure) cascades that FK with `WHERE end_user_id = $1` and no workspace,
+  since referential checks bypass RLS, so a `(workspace_id, …)` index could
+  not serve it and every delete would read all of `runs`. The
+  `GET /v1/runs?end_user_id=` filter is served too: an end user's id
+  belongs to one workspace.
 
 Both indexes are partial (`IS NOT NULL`): only API-started runs set either
 column, so studio and chat runs never enter them. They are not built

@@ -2784,6 +2784,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
@@ -3277,6 +3305,17 @@ pipeline secret-scans the package, installs it as a draft, asks for the
 credential the resource declared, and gates promotion. Then the source is
 selectable when creating a KB, and the studio renders its <code>params</code> through the
 generic config form. See <a href="../templates/">Template packages</a>.</p>
+<p>A brand icon travels the same way. Put an <code>icons:</code> map in <code>template.yaml</code>
+alongside the existing <code>resources:</code> list — <code>{"&lt;resource name&gt;": "&lt;package-relative
+SVG path&gt;"}</code> — and the import pipeline resolves, sanitizes and stores each
+file the same run it secret-scans everything else, exactly the same size
+(20 KB raw) and shape (square <code>viewBox</code>) rules as the code tier
+(<code>docs/package/manifest-and-capabilities.md#icon</code>). It <strong>does</strong> go through
+the import's secret scan — a malicious SVG is exactly the covert-channel
+class that scan exists for — but it does <strong>not</strong> gate promotion the way a
+credential-touching resource does: sanitization already strips anything
+dangerous, and an icon carries no behavior, so it's live as soon as the
+package installs rather than waiting on the promotion step.</p>
 <h2 id="changing-it-later">Changing it later<a class="headerlink" href="#changing-it-later" title="Permanent link">&para;</a></h2>
 <p>Every edit to a published spec carries a <strong>version bump</strong>. Change anything —
 the URL, the pagination mode, the record mapping — and raise <code>version</code>; the

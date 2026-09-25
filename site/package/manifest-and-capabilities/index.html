@@ -1703,6 +1703,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#icon" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Icon
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#badges-that-flatter-are-worse-than-none" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2773,6 +2784,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
@@ -2966,6 +3005,17 @@
     <span class="md-ellipsis">
       
         params is the node vocabulary, reused
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#icon" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Icon
       
     </span>
   </a>
@@ -3316,6 +3366,61 @@ conditional fields, and three ways to fill a dropdown:</p>
 <p>There is no separate extension field vocabulary to learn, and no
 source-specific frontend code — which is the payoff of one manifest shape across
 both tiers.</p>
+<h3 id="icon">Icon<a class="headerlink" href="#icon" title="Permanent link">&para;</a></h3>
+<p>A real brand mark in the palette, instead of a category icon or a bare name,
+needs one field and one file:</p>
+<div class="highlight"><pre><span></span><code><span class="k">class</span><span class="w"> </span><span class="nc">MyVendorAdapter</span><span class="p">:</span>
+    <span class="n">name</span> <span class="o">=</span> <span class="s2">&quot;myvendor&quot;</span>
+    <span class="n">manifest</span><span class="p">:</span> <span class="n">ClassVar</span><span class="p">[</span><span class="n">ExtensionManifest</span><span class="p">]</span> <span class="o">=</span> <span class="n">ExtensionManifest</span><span class="p">(</span>
+        <span class="n">name</span><span class="o">=</span><span class="s2">&quot;myvendor&quot;</span><span class="p">,</span>
+        <span class="n">display_name</span><span class="o">=</span><span class="s2">&quot;MyVendor&quot;</span><span class="p">,</span>
+        <span class="n">description</span><span class="o">=</span><span class="s2">&quot;Managed vector search.&quot;</span><span class="p">,</span>
+        <span class="n">icon</span><span class="o">=</span><span class="s2">&quot;icons/myvendor.svg&quot;</span><span class="p">,</span>           <span class="c1"># package-relative — not a URL</span>
+        <span class="n">group_label</span><span class="o">=</span><span class="s2">&quot;Bring your own&quot;</span><span class="p">,</span>
+        <span class="n">badges</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;remote hybrid&quot;</span><span class="p">],</span>
+        <span class="n">params</span><span class="o">=</span><span class="p">[</span><span class="n">ParamField</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s2">&quot;endpoint&quot;</span><span class="p">,</span> <span class="n">label</span><span class="o">=</span><span class="s2">&quot;Endpoint&quot;</span><span class="p">,</span> <span class="nb">type</span><span class="o">=</span><span class="s2">&quot;string&quot;</span><span class="p">,</span> <span class="n">required</span><span class="o">=</span><span class="kc">True</span><span class="p">)],</span>
+        <span class="n">credentials</span><span class="o">=</span><span class="p">[</span><span class="n">CredentialRequirement</span><span class="p">(</span><span class="nb">type</span><span class="o">=</span><span class="s2">&quot;myvendor_api&quot;</span><span class="p">)],</span>
+        <span class="n">supports_probe</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="p">)</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>myvendor_tamtree/
+  __init__.py
+  tamtree-plugin.toml
+  icons/
+    myvendor.svg
+</code></pre></div>
+<p><code>icon</code> is a path to an SVG file <strong>inside your own package</strong> — resolved the
+same way <code>tamtree-plugin.toml</code> itself is located, with
+<code>importlib.resources.files(root_package) / icon</code>. It is never a URL: your
+package ships the bytes, Tamtree sanitizes them once at plugin load and
+serves them itself at <code>GET /api/extensions/{family}/{name}/icon</code>, so nothing
+your icon renders depends on your CDN staying up, unchanged, or reachable
+from a self-hosted, air-gapped instance. <code>NodeManifest.icon</code> (§17.2 of
+<a href="../../architecture/">architecture.md</a>) works identically for a node's own
+manifest — same field, same resolution, same route shape.</p>
+<p>The same field on a template package's declarative extensions works too, via
+an <code>icons:</code> map in <code>template.yaml</code> — see
+<a href="../declarative-extensions/">Declarative extensions</a>.</p>
+<p>Three rules, checked once at plugin load (not per request — a bad icon fails
+your boot, exactly like a missing <code>tamtree-plugin.toml</code>, rather than showing
+up as a blank tile later):</p>
+<ul>
+<li><strong>SVG only</strong>, 20 KB raw, pre-sanitization. Brand marks are flat vector art;
+  if you're over this you're probably shipping more than a logomark.</li>
+<li><strong>A declared, square <code>viewBox</code>.</strong> Bare <code>width</code>/<code>height</code>-only SVGs don't
+  scale predictably inside the palette's fixed tile, and a non-square
+  <code>viewBox</code> is refused rather than silently letterboxed.</li>
+<li><strong>Full color is expected and fine.</strong> Unlike Tamtree's own <code>currentColor</code>
+  brand marks, a third-party icon isn't recolored for dark mode — ship your
+  logo as it actually looks.</li>
+</ul>
+<p>Anything the sanitizer would need to strip (<code>&lt;script&gt;</code>, event-handler
+attributes, external <code>href</code>/<code>xlink:href</code> references, embedded <code>&lt;style&gt;</code> with
+<code>url(...)</code>) fails the load outright rather than shipping a silently
+neutered drawing — you'll see the refusal at boot, naming your package, the
+same way a malformed <code>tamtree-plugin.toml</code> is refused today.</p>
+<p>Omitting <code>icon</code> is legal and common — you fall through to a category icon,
+exactly as before this existed.</p>
 <h3 id="badges-that-flatter-are-worse-than-none">Badges that flatter are worse than none<a class="headerlink" href="#badges-that-flatter-are-worse-than-none" title="Permanent link">&para;</a></h3>
 <p>The shipped Qdrant adapter declares <code>badges=["local hybrid (RRF)", "filter-grade
 keyword"]</code>. Its keyword path is filter-grade rather than BM25, and hybrid is

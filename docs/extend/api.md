@@ -55,6 +55,7 @@ every route declares the scope it needs:
 | `read:runs` | read runs, steps, conversation state |
 | `write:flows` | create / update / publish flows |
 | `read:usage` | month-to-date spend and budget (opt-in, not a default) |
+| `read:assets` | download the files runs saved (opt-in, not a default) |
 | `admin` | workspace + Git-sync administration |
 
 Keys can carry per-key rate limits (rpm / daily quota / max concurrency). A
@@ -190,6 +191,36 @@ curl "https://<host>/v1/runs/$RUN_ID/events?types=awaiting_human" \
   types are added over time: ignore an `event` you do not recognise.
 
 All three need `read:runs`. A run in another workspace is `404`, never `403`.
+
+## Files a run saved
+
+A flow that ends in a *Save Asset* step (a PDF report, a rendered video) leaves
+its files in the workspace's Asset Library. List them per run, then fetch the
+bytes:
+
+```sh
+curl https://<host>/v1/runs/$RUN_ID/assets -H "Authorization: Bearer $KEY"
+# → {"items": [{"id": "…", "name": "business-review.pdf", "kind": "other",
+#     "mime_type": "application/pdf", "size_bytes": 284119,
+#     "created_at": "…", "run_id": "…"}], "next_cursor": null}
+
+curl -LOJ https://<host>/v1/assets/$ASSET_ID/content -H "Authorization: Bearer $KEY"
+```
+
+Both need `read:assets`, which a new key does **not** carry by default.
+
+- **Only what a run saved.** `/v1` reads assets that a run in the key's
+  workspace produced, never the whole library: an uploaded logo is not
+  reachable. An asset no run reaches is `404`, the same as one that does not
+  exist.
+- **Identical output is listed under every run that saved it.** The library
+  keeps one copy of identical bytes, so a re-run that renders the same file
+  lists the same asset `id` as the first run.
+- **Always a download.** Content comes back as `Content-Disposition: attachment`
+  with `X-Content-Type-Options: nosniff`, never inline. To show media in a
+  browser, proxy the bytes through your own server rather than linking this
+  URL. Some deployments answer with a `302` to a short-lived storage URL
+  instead of streaming, so let your client follow redirects.
 
 ## Stopping a run
 

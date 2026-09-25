@@ -3,7 +3,8 @@
 Batch A — a run's usage rollup, trigger and output pointer on `RunOut` (A1),
 its assembled output (A2), its persisted trace (A3) and the workspace's
 month-to-date spend (A5). Batch B — a run started with the caller's metadata
-and end user (B2), and the run list filtered by them (B3). Each route is driven
+and end user (B2), and the run list filtered by them (B3). Batch D — the files
+a run saved, listed and downloaded (D1). Each route is driven
 with a real minted API key, so scope enforcement and key-resolved tenancy are
 the production path, not a bootstrap shortcut:
 
@@ -29,7 +30,8 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_engine import TQ_DEFAULT
+from tamtree_engine import TQ_DEFAULT, WorkspaceObjectStore
+from tamtree_engine.assets import create_asset
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
@@ -718,3 +720,196 @@ async def test_the_metadata_filter_is_served_by_the_gin_index(
             ).scalars()
         )
     assert "runs_metadata_gin_idx" in plan, plan
+
+
+# -- D1: the files a run saved ---------------------------------------------------
+
+
+async def _seed_asset(
+    engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+    workspace_id: str,
+    *,
+    saved_by: Sequence[str],
+    name: str = "business-review.pdf",
+    data: bytes = b"%PDF-1.7 review",
+    mime_type: str = "application/pdf",
+) -> str:
+    """An asset in the library, linked to each run in `saved_by` the way
+    `DbAssetStore.save` links it. `saved_by=()` is an uploaded asset."""
+    async with engine.begin() as conn:
+        record = await create_asset(
+            conn,
+            WorkspaceObjectStore(object_store, workspace_id),
+            workspace_id,
+            data=data,
+            name=name,
+            kind="other",
+            mime_type=mime_type,
+            created_by_run_id=saved_by[0] if saved_by else None,
+        )
+        for run_id in saved_by:
+            await conn.execute(
+                text(
+                    "INSERT INTO run_assets (workspace_id, run_id, asset_id)"
+                    " VALUES (:ws, :run, :asset)"
+                ),
+                {"ws": workspace_id, "run": run_id, "asset": record.id},
+            )
+    return record.id
+
+
+async def test_a_run_lists_the_files_it_saved_and_they_download(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    studio, workspace_id = tenant
+    run_id = await _seed_run(admin_engine, workspace_id)
+    asset_id = await _seed_asset(
+        admin_engine, object_store, workspace_id, saved_by=[run_id], name="Übersicht Q3.pdf"
+    )
+    headers = await _headers(studio, "read:assets")
+
+    listed = await v1.get(f"/v1/runs/{run_id}/assets", headers=headers)
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["next_cursor"] is None
+    [item] = body["items"]
+    assert item["id"] == asset_id
+    assert item["name"] == "Übersicht Q3.pdf"
+    assert item["mime_type"] == "application/pdf"
+    assert item["size_bytes"] == len(b"%PDF-1.7 review")
+    assert item["run_id"] == run_id
+
+    content = await v1.get(f"/v1/assets/{asset_id}/content", headers=headers)
+    assert content.status_code == 200, content.text
+    assert content.content == b"%PDF-1.7 review"
+    assert content.headers["content-type"] == "application/pdf"
+    # Never inline, never sniffed; the Unicode name survives as RFC 5987.
+    disposition = content.headers["content-disposition"]
+    assert disposition.startswith("attachment;")
+    assert "filename*=UTF-8''%C3%9Cbersicht%20Q3.pdf" in disposition
+    assert content.headers["x-content-type-options"] == "nosniff"
+
+
+async def test_a_run_that_saved_nothing_has_an_empty_page(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    studio, workspace_id = tenant
+    run_id = await _seed_run(admin_engine, workspace_id)
+    listed = await v1.get(
+        f"/v1/runs/{run_id}/assets", headers=await _headers(studio, "read:assets")
+    )
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == {"items": [], "next_cursor": None}
+
+
+async def test_a_deduped_file_is_listed_under_every_run_that_saved_it(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    """A replay rendering identical bytes resolves to the first run's row;
+    it is still the replay's file."""
+    studio, workspace_id = tenant
+    first = await _seed_run(admin_engine, workspace_id)
+    replay = await _seed_run(admin_engine, workspace_id)
+    asset_id = await _seed_asset(admin_engine, object_store, workspace_id, saved_by=[first, replay])
+    headers = await _headers(studio, "read:assets")
+    for run_id in (first, replay):
+        listed = (await v1.get(f"/v1/runs/{run_id}/assets", headers=headers)).json()
+        assert [(i["id"], i["run_id"]) for i in listed["items"]] == [(asset_id, run_id)]
+
+
+async def test_run_assets_page_by_cursor(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    studio, workspace_id = tenant
+    run_id = await _seed_run(admin_engine, workspace_id)
+    saved = {
+        await _seed_asset(
+            admin_engine, object_store, workspace_id, saved_by=[run_id], data=f"part {n}".encode()
+        )
+        for n in range(3)
+    }
+    headers = await _headers(studio, "read:assets")
+    first = (await v1.get(f"/v1/runs/{run_id}/assets?limit=2", headers=headers)).json()
+    assert len(first["items"]) == 2 and first["next_cursor"]
+    rest = (
+        await v1.get(
+            f"/v1/runs/{run_id}/assets?limit=2&cursor={first['next_cursor']}", headers=headers
+        )
+    ).json()
+    assert rest["next_cursor"] is None
+    assert {i["id"] for i in first["items"] + rest["items"]} == saved
+
+
+async def test_a_file_no_run_saved_is_not_found(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    """An uploaded library asset exists but no run reaches it: it answers
+    exactly like an id that was never issued, so status never confirms one."""
+    studio, workspace_id = tenant
+    uploaded = await _seed_asset(
+        admin_engine, object_store, workspace_id, saved_by=(), name="logo.png"
+    )
+    headers = await _headers(studio, "read:assets")
+    for asset_id in (uploaded, str(uuid.uuid4()), "not-a-uuid"):
+        response = await v1.get(f"/v1/assets/{asset_id}/content", headers=headers)
+        assert response.status_code == 404, f"{asset_id}: {response.text}"
+        assert response.json()["error"]["code"] == "not_found"
+
+
+async def test_another_workspaces_files_are_not_found(
+    ws_app: FastAPI,
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    studio, _ = tenant
+    other_studio, other_workspace = await _register(ws_app)
+    await other_studio.aclose()
+    foreign_run = await _seed_run(admin_engine, other_workspace)
+    foreign_asset = await _seed_asset(
+        admin_engine, object_store, other_workspace, saved_by=[foreign_run]
+    )
+    headers = await _headers(studio, "read:assets")
+    for route in (f"/v1/runs/{foreign_run}/assets", f"/v1/assets/{foreign_asset}/content"):
+        response = await v1.get(route, headers=headers)
+        assert response.status_code == 404, f"{route}: {response.text}"
+        assert response.json()["error"]["code"] == "not_found"
+
+
+async def test_read_assets_is_opt_in(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    """A default key, and a `read:runs` key, cannot read files: `read:assets`
+    is never a default and `read:runs` does not imply it."""
+    studio, workspace_id = tenant
+    run_id = await _seed_run(admin_engine, workspace_id)
+    asset_id = await _seed_asset(admin_engine, object_store, workspace_id, saved_by=[run_id])
+    minted = await _mint(studio)
+    assert "read:assets" not in minted["scopes"]
+    for headers in (
+        {"Authorization": f"Bearer {minted['key']}"},
+        await _headers(studio, "read:runs"),
+    ):
+        for route in (f"/v1/runs/{run_id}/assets", f"/v1/assets/{asset_id}/content"):
+            response = await v1.get(route, headers=headers)
+            assert response.status_code == 403, f"{route}: {response.text}"
+            assert response.json()["error"]["code"] == "forbidden"

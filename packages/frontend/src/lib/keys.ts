@@ -7,11 +7,18 @@
 import { api } from './api';
 
 /** The `/v1` scope catalog (server `V1_SCOPES`); `admin` is the superset. */
-export const KEY_SCOPES = ['run:flow', 'read:runs', 'write:flows', 'read:usage', 'admin'] as const;
+export const KEY_SCOPES = [
+  'run:flow',
+  'read:runs',
+  'write:flows',
+  'read:usage',
+  'read:assets',
+  'admin',
+] as const;
 export type KeyScope = (typeof KEY_SCOPES)[number];
 
-/** A fresh key defaults to the run and flow scopes; `read:usage` (spend) and
- * `admin` are opt-in. */
+/** A fresh key defaults to the run and flow scopes; `read:usage` (spend),
+ * `read:assets` (files runs saved) and `admin` are opt-in. */
 export const DEFAULT_KEY_SCOPES: KeyScope[] = ['run:flow', 'read:runs', 'write:flows'];
 
 export const SCOPE_LABELS: Record<KeyScope, string> = {
@@ -19,6 +26,7 @@ export const SCOPE_LABELS: Record<KeyScope, string> = {
   'read:runs': 'Read runs',
   'write:flows': 'Manage workflows',
   'read:usage': 'Read spend',
+  'read:assets': 'Download run files',
   admin: 'Full access',
 };
 

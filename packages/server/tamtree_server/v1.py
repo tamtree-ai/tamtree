@@ -202,8 +202,9 @@ def _base_deps(request: Request) -> V1Deps:
 
 
 # The SEC-A5 scope catalog (§11): `admin` is a superset of the others.
-# `read:usage` (engine API A5) is opt-in — never in a fresh key's defaults.
-V1_SCOPES = ("run:flow", "read:runs", "write:flows", "read:usage", "admin")
+# `read:usage` (engine API A5) and `read:assets` (D1) are opt-in — never in a
+# fresh key's defaults.
+V1_SCOPES = ("run:flow", "read:runs", "write:flows", "read:usage", "read:assets", "admin")
 
 
 async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:

@@ -23,26 +23,27 @@ from tamtree_engine import (
 )
 from tamtree_engine.models import HumanMessage
 from tamtree_engine.temporal import create_worker
-from temporalio.client import Client, WorkflowHandle
+from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import WorkflowEnvironment
 
 from .test_approval import ProbeNode, RecordingEvents, RecordingRunStore, _flow, _registry
 
 
 class RecordingDeliverer:
-    """`OutputDeliverer` double: records (key, event) per delivery, or fails
-    every attempt when `failing`."""
+    """`OutputDeliverer` double: records (key, event) per delivery. Fails
+    every attempt when `failing`, or only the first `fail_first` attempts."""
 
-    def __init__(self, *, failing: bool = False) -> None:
+    def __init__(self, *, failing: bool = False, fail_first: int = 0) -> None:
         self.deliveries: list[tuple[str, str]] = []
         self.attempts = 0
         self._failing = failing
+        self._fail_first = fail_first
 
     async def deliver(self, run_id: str, idempotency_key: str, payload: Any) -> None:
         self.attempts += 1
-        if self._failing:
+        if self._failing or self.attempts <= self._fail_first:
             raise ApplicationError("receiver down", type="callback.delivery_failed")
         request = DeliveryRequest.model_validate(payload)
         self.deliveries.append((idempotency_key, request.event))
@@ -155,3 +156,45 @@ async def test_a_receiver_that_is_down_does_not_hold_up_the_run(client: Client) 
         output = await asyncio.wait_for(handle.result(), timeout=10)
     assert output.status == "succeeded"
     assert deliverer.deliveries == []
+
+
+async def test_a_retried_delivery_is_sent_once(client: Client) -> None:
+    """E1's accept, the engine's half: a receiver error retries the activity,
+    and the run still reports one delivery for its end. The retry after a
+    successful send is the server's ledger, `test_callbacks.py`."""
+    deliverer = RecordingDeliverer(fail_first=1)
+    async with create_worker(client, _ctx(deliverer, Directory(configured=True)), TQ_DEFAULT):
+        handle: WorkflowHandle[Any, Any] = await client.start_workflow(
+            PipelineWorkflow.run, _run_input("cb-retry"), id="run-cb-retry", task_queue=TQ_DEFAULT
+        )
+        await _until(lambda: deliverer.deliveries, "the park's delivery, after one retry")
+        await handle.signal(
+            PipelineWorkflow.human_input, HumanMessage(decision="approve", content="ok")
+        )
+        await handle.result()
+        await _until(lambda: len(deliverer.deliveries) == 2, "the completion's delivery")
+    assert deliverer.attempts == 3  # one failed park attempt, its retry, the end
+    assert deliverer.deliveries == [
+        ("cb-retry:awaiting_human:ap", "run.awaiting_human"),
+        ("cb-retry:completed", "run.completed"),
+    ]
+
+
+async def test_cancelling_a_parked_run_delivers_its_end(client: Client) -> None:
+    """A cancel finalizes through `_finalize`, so the app hears the run ended
+    rather than waiting on a gate nobody will answer."""
+    deliverer = RecordingDeliverer()
+    async with create_worker(client, _ctx(deliverer, Directory(configured=True)), TQ_DEFAULT):
+        handle: WorkflowHandle[Any, Any] = await client.start_workflow(
+            PipelineWorkflow.run, _run_input("cb-cancel"), id="run-cb-cancel", task_queue=TQ_DEFAULT
+        )
+        await _until(lambda: deliverer.deliveries, "the park's delivery")
+        await handle.cancel()
+        with pytest.raises(WorkflowFailureError) as excinfo:
+            await handle.result()
+        assert isinstance(excinfo.value.cause, CancelledError)
+        await _until(lambda: len(deliverer.deliveries) == 2, "the cancel's delivery")
+    assert deliverer.deliveries == [
+        ("cb-cancel:awaiting_human:ap", "run.awaiting_human"),
+        ("cb-cancel:completed", "run.completed"),
+    ]

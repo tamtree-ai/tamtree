@@ -114,6 +114,12 @@ it parked, and **when silence decides and which way** (`expires_at`,
 the run list: `flow_id`, `metadata.<key>=<value>`, `end_user_id` or
 `end_user_ref`. See the [API reference](api.md#approvals-waiting-on-a-person).
 
+**Being told instead of asking.** A flow with a callback URL gets a
+`run.awaiting_human` POST as soon as a run parks. The body carries the same item
+`GET /v1/approvals` returns, so your app can notify a reviewer without a poll
+loop. A gate answered before the POST goes out is dropped, not sent late. See
+[callbacks](api.md#being-told-when-a-run-finishes-callbacks).
+
 ## Two limits worth knowing
 
 **A gate belongs in the flow the run starts from.** A decision is addressed to

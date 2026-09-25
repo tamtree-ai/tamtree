@@ -25,7 +25,7 @@ from tamtree_engine.activities.pipeline import (
     _wait_until,
 )
 from tamtree_engine.expressions import ExpressionError
-from tamtree_engine.models import EmitOutputInput, FinalizeRunInput
+from tamtree_engine.models import DeliveryRequest, EmitOutputInput, FinalizeRunInput
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
 from tamtree_engine.workflows import _run_error
 from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
@@ -849,8 +849,14 @@ async def test_emit_output_delivers_via_seam_with_idempotency_key() -> None:
             run=_run_input("run-emit"), output_ref=ref, idempotency_key="run-emit:final"
         )
     )
+    # Engine API E1: the engine sends coordinates, not the output body — the
+    # deliverer reads the run itself, so it posts what `/v1` would show.
     assert deliverer.calls == [
-        ("run-emit", "run-emit:final", {"main": [{"json": {"ok": True}, "binary": None}]})
+        (
+            "run-emit",
+            "run-emit:final",
+            DeliveryRequest(event="run.completed", workspace_id="ws-1", flow_id="flow-1"),
+        )
     ]
 
 

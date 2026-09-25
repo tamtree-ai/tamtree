@@ -725,6 +725,26 @@ async def test_the_metadata_filter_is_served_by_the_gin_index(
     assert "runs_metadata_gin_idx" in plan, plan
 
 
+async def test_the_end_user_merge_is_served_by_the_end_user_index(
+    admin_engine: AsyncEngine,
+) -> None:
+    """The end-user merge re-points `runs.end_user_id`, and deleting the
+    merged-away row cascades `ON DELETE SET NULL` over the same predicate.
+    Neither carries a workspace (a referential check bypasses RLS), so the
+    index must lead on `end_user_id`, or every merge reads all of `runs`."""
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("SET LOCAL enable_seqscan = off"))
+        plan = "\n".join(
+            (
+                await conn.execute(
+                    text("EXPLAIN SELECT id FROM runs WHERE end_user_id = CAST(:id AS uuid)"),
+                    {"id": str(uuid.uuid4())},
+                )
+            ).scalars()
+        )
+    assert "runs_end_user_id_idx" in plan, plan
+
+
 # -- D1: the files a run saved ---------------------------------------------------
 
 

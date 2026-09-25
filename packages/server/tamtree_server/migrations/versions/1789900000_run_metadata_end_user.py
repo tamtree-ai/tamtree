@@ -11,6 +11,15 @@ had nothing of its own to find its runs by.
   is a containment probe, not a scan.
 - `end_user_id` — the `end_users` row an API caller's `end_user_ref` resolved
   to. Same FK shape as `conversations.end_user_id` (0018): ON DELETE SET NULL.
+  Indexed on `end_user_id` alone: its readers are the end-user merge and that
+  FK's cascade, and the cascade's `WHERE end_user_id = $1` carries no
+  workspace (referential checks bypass RLS), so a `(workspace_id, …)` index
+  could not serve it and every merge would read all of `runs`.
+
+Both indexes are partial (`IS NOT NULL`): only API-started runs set either
+column, so studio and chat runs never enter them. They are not built
+`CONCURRENTLY`, like every other index here: both columns are new, so the build
+is one scan of `runs` that writes nothing for existing rows.
 
 Grants (§10.1): the app role writes both at admission through its existing
 table-wide INSERT. `metadata` is never updated afterwards — it records what the
@@ -34,14 +43,19 @@ def upgrade() -> None:
         "ALTER TABLE runs ADD COLUMN end_user_id uuid NULL"
         " CONSTRAINT runs_end_user_fk REFERENCES end_users(id) ON DELETE SET NULL"
     )
-    op.execute("CREATE INDEX runs_metadata_gin_idx ON runs USING gin (metadata jsonb_path_ops)")
-    op.execute("CREATE INDEX runs_workspace_end_user_idx ON runs (workspace_id, end_user_id)")
+    op.execute(
+        "CREATE INDEX runs_metadata_gin_idx ON runs USING gin (metadata jsonb_path_ops)"
+        " WHERE metadata IS NOT NULL"
+    )
+    op.execute(
+        "CREATE INDEX runs_end_user_id_idx ON runs (end_user_id) WHERE end_user_id IS NOT NULL"
+    )
     op.execute("GRANT UPDATE (end_user_id) ON runs TO tamtree_app")
 
 
 def downgrade() -> None:
     op.execute("REVOKE UPDATE (end_user_id) ON runs FROM tamtree_app")
-    op.execute("DROP INDEX runs_workspace_end_user_idx")
+    op.execute("DROP INDEX runs_end_user_id_idx")
     op.execute("DROP INDEX runs_metadata_gin_idx")
     op.execute("ALTER TABLE runs DROP COLUMN end_user_id")
     op.execute("ALTER TABLE runs DROP COLUMN metadata")

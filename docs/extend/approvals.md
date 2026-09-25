@@ -124,6 +124,18 @@ to do.
 Both park on the same signal and carry the same payload, which is what will let
 a single cross-run approval inbox serve them together later.
 
+### Runs your app starts for its users
+
+A run started over the API with an API key is a **trusted channel**, even when
+it names the person it is for with `end_user_ref`. Side-effecting tools run
+without parking, the same as for any other key-started run. Your app
+authenticated the request, so Tamtree trusts it and does not second-guess
+your users.
+
+If a person must confirm something before it happens, **put an Approval step in
+the flow** in front of it. Naming an end user attributes the run to that person
+but does not change what the run is allowed to do.
+
 ### Turning the tool-call gate off, per tool
 
 The agent-side gate is not all-or-nothing. Each tool attached to an agent

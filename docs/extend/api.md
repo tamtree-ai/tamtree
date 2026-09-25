@@ -92,12 +92,48 @@ curl https://<host>/v1/runs/$RUN_ID -H "Authorization: Bearer $KEY"
 Pass an `Idempotency-Key` header on run/trigger requests to make retries safe —
 a replay returns the original run instead of starting a new one.
 
+## Tagging runs with your own ids
+
+Pass your own correlation keys and the user the run is for when you start it:
+
+```sh
+curl -X POST https://<host>/v1/flows/$FLOW_ID/run \
+  -H "Authorization: Bearer $KEY" -H "Idempotency-Key: $UNIQUE" \
+  -d '{"input": {"place_id": "ChIJ…"},
+       "metadata": {"customer_id": "c_42", "ticket": "T-118"},
+       "end_user_ref": "portal-user-9f3"}'
+```
+
+- **`metadata`** is stored on the run and returned on every read of it. Keys
+  and values are strings: at most 32 keys, keys up to 64 characters, values up
+  to 512, and 4 KiB in total. A body over any cap is a `422` that names the
+  limit.
+- **`end_user_ref`** is an id from your own user table, up to 256 characters.
+  Tamtree maps it to one end-user identity, so the same ref always lands on the
+  same person, and `RunOut.end_user_id` reports it. It does **not** make the run
+  untrusted: see [Runs your app starts for its users](approvals.md#runs-your-app-starts-for-its-users).
+
+Then find them again:
+
+```sh
+curl "https://<host>/v1/runs?metadata.customer_id=c_42&status=failed" \
+  -H "Authorization: Bearer $KEY"
+```
+
+`GET /v1/runs` takes `flow_id`, `status` (repeat it or comma-separate to match
+any of several), `since` / `until` (ISO-8601 on the run's creation time; no
+offset means UTC), `metadata.<key>=<value>` (exact match; repeat for several
+keys), and `end_user_id` or your own `end_user_ref`. Filters combine with AND.
+An `end_user_ref` Tamtree has never seen returns an empty page, not a `404`. A
+misspelt status or a malformed id is a `422`, never a silently unfiltered list.
+
 ## Reading a run's result
 
 A finished run carries what an app built on top needs, without a second system:
 
 ```sh
-# Status, plus tokens_in / tokens_out / total_cost_usd, trigger_type, output_ref:
+# Status, tokens_in / tokens_out / total_cost_usd, trigger_type, output_ref,
+# pinned_steps / metered_steps / unpriced_steps, metadata, end_user_id:
 curl https://<host>/v1/runs/$RUN_ID -H "Authorization: Bearer $KEY"
 
 # The run's assembled output, grouped by port:
@@ -112,6 +148,11 @@ curl "https://<host>/v1/runs/$RUN_ID/events?types=awaiting_human" \
 - **Usage reads zero until the run is terminal.** The rollup is written once, on
   the terminal transition — a partial number presented as a total would be worse
   than a zero. For a live figure, sum the steps from `GET /v1/runs/{id}/steps`.
+- **A zero cost is explained, not just reported.** `pinned_steps` counts steps
+  that replayed pinned data (paid for in an earlier run), `metered_steps` steps
+  that reported usage at all, and `unpriced_steps` calls nobody could price.
+  With `unpriced_steps > 0` the total is a floor. These count live, unlike the
+  rollup.
 - **No output is not no run.** A run still going, one that failed, or one that
   wrote nothing returns `{"output_ref": null, "ports": {}}` with `200`. The output
   is the flow's explicit *Respond to Webhook* step if it has one, else the last

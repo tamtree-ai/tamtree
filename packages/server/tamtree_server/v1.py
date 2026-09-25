@@ -26,10 +26,11 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticCustomError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -416,6 +417,20 @@ class RunOut(BaseModel):
     #: The run's assembled output (`GET …/output` reads it); null until a
     #: terminal transition wrote one, and on a run that produced none.
     output_ref: str | None = None
+    #: Why `total_cost_usd` is what it is (metered-spend contract; on `/v1`
+    #: since engine API batch B). A zero with `pinned_steps` replayed work paid
+    #: for elsewhere; a zero with no `metered_steps` ran nothing that reports
+    #: usage; `unpriced_steps` made calls nobody could price, so the total is a
+    #: floor, not the bill. Unlike the rollup these count live.
+    pinned_steps: int = 0
+    metered_steps: int = 0
+    unpriced_steps: int = 0
+    #: Engine API B2: the caller's own correlation keys, exactly as given at
+    #: `POST /v1/flows/{id}/run` (null on a run started any other way).
+    metadata: dict[str, str] | None = None
+    #: Engine API B2: the `end_users` row the run was started for — from an
+    #: API caller's `end_user_ref`, or a chat run's conversation.
+    end_user_id: str | None = None
 
 
 class RunPage(BaseModel):
@@ -836,6 +851,11 @@ def _run_out(row: Any) -> RunOut:
         total_cost_usd=float(row.total_cost_usd or 0),
         trigger_type=row.trigger_type,
         output_ref=str(row.output_ref) if row.output_ref else None,
+        pinned_steps=row.pinned_steps,
+        metered_steps=row.metered_steps,
+        unpriced_steps=row.unpriced_steps,
+        metadata=row.metadata,
+        end_user_id=str(row.end_user_id) if row.end_user_id is not None else None,
     )
 
 
@@ -847,8 +867,22 @@ _FLOW_SELECT = (
 
 _RUN_SELECT = (
     "SELECT id, flow_id, flow_version, status, error, created_at, started_at, completed_at,"
-    " tokens_in, tokens_out, total_cost_usd, trigger_type, output_ref"
+    " tokens_in, tokens_out, total_cost_usd, trigger_type, output_ref,"
+    " sc.pinned_steps, sc.metered_steps, sc.unpriced_steps,"
+    " runs.metadata,"
+    # A chat run's end user still hangs off its conversation; an API run
+    # carries its own (engine API B1).
+    " COALESCE(runs.end_user_id,"
+    " (SELECT c.end_user_id FROM conversations c WHERE c.id = runs.conversation_id))"
+    " AS end_user_id"
     " FROM runs"
+    # The studio's one-pass step counts (`_STUDIO_RUN_SELECT`), minus its
+    # chrome: why a zero cost is zero.
+    " CROSS JOIN LATERAL (SELECT"
+    " count(*) FILTER (WHERE s.origin = 'pinned') AS pinned_steps,"
+    " count(*) FILTER (WHERE s.cost_source IS NOT NULL) AS metered_steps,"
+    " count(*) FILTER (WHERE s.cost_source = 'unpriced') AS unpriced_steps"
+    " FROM run_steps s WHERE s.run_id = runs.id) sc"
 )
 
 
@@ -1114,6 +1148,23 @@ async def _wait_terminal(deps: V1Deps, run_id: str, timeout_ms: int) -> bool:
     return await _run_status(deps, run_id) in TERMINAL_STATUSES
 
 
+#: Engine API B2 caps on a run's caller-supplied correlation data.
+RUN_METADATA_MAX_KEYS = 32
+RUN_METADATA_MAX_BYTES = 4096
+RUN_METADATA_MAX_KEY_LEN = 64
+RUN_METADATA_MAX_VALUE_LEN = 512
+RUN_END_USER_REF_MAX = 256
+#: The `end_user_identities.channel` an API caller's `end_user_ref` lives on.
+API_END_USER_CHANNEL = "api"
+
+
+def _metadata_error(message: str) -> PydanticCustomError:
+    """A cap refusal carrying only its message. A bare `ValueError` puts the
+    exception object in the error's `ctx`, which the 422 envelope cannot
+    serialize, so a refusal would surface as a 500."""
+    return PydanticCustomError("metadata_limit", message)
+
+
 class RunFlowIn(BaseModel):
     """Optional run body: `input` is the payload the flow's trigger node
     receives, exactly as the webhook ingress and the MCP `run_flow` tool stage
@@ -1129,6 +1180,44 @@ class RunFlowIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     input: dict[str, Any] | None = None
+    #: Engine API B2: the caller's own correlation keys (`{"customer_id":
+    #: "c_42"}`), stored on the run and filterable on `GET /v1/runs`. String
+    #: values only: a query-string filter can only say a string, so a stored
+    #: `42` could never be matched exactly. Capped — it is tenant-supplied and
+    #: indexed.
+    metadata: dict[str, str] | None = None
+    #: Engine API B2: an opaque id from the app's own user table. Resolved to
+    #: an `end_users` row (channel `api`), so it can later be merged with the
+    #: same person's widget identity. Does **not** make the run untrusted
+    #: (decision D4): an app that needs a person to confirm a side effect puts
+    #: an Approval step in the flow.
+    end_user_ref: str | None = Field(default=None, min_length=1, max_length=RUN_END_USER_REF_MAX)
+
+    @field_validator("metadata")
+    @classmethod
+    def _cap_metadata(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is None:
+            return None
+        if len(value) > RUN_METADATA_MAX_KEYS:
+            raise _metadata_error(
+                f"metadata can hold at most {RUN_METADATA_MAX_KEYS} keys (got {len(value)})"
+            )
+        for key, item in value.items():
+            if not key or len(key) > RUN_METADATA_MAX_KEY_LEN:
+                raise _metadata_error(
+                    f"metadata keys must be 1-{RUN_METADATA_MAX_KEY_LEN} characters ({key!r})"
+                )
+            if len(item) > RUN_METADATA_MAX_VALUE_LEN:
+                raise _metadata_error(
+                    f"metadata value for {key!r} is longer than"
+                    f" {RUN_METADATA_MAX_VALUE_LEN} characters"
+                )
+        size = len(json.dumps(value, separators=(",", ":")).encode())
+        if size > RUN_METADATA_MAX_BYTES:
+            raise _metadata_error(
+                f"metadata is {size} bytes serialized; the limit is {RUN_METADATA_MAX_BYTES}"
+            )
+        return value
 
 
 @router.post("/flows/{flow_id}/run", dependencies=[scope("run:flow")])
@@ -1146,6 +1235,8 @@ async def run_flow(
     a new one."""
     idempotency_key = request.headers.get("Idempotency-Key")
     payload = body.input if body is not None else None
+    run_metadata = body.metadata if body is not None else None
+    end_user_ref = body.end_user_ref if body is not None else None
     if payload is not None and deps.object_store is None:
         raise ApiError(500, "internal", "object store is unavailable")
     async with _tx(deps) as conn:
@@ -1187,6 +1278,18 @@ async def run_flow(
             message, detail = unpublished_children_message(missing)
             raise ApiError(409, "conflict", message, detail=detail)
         await check_budget(conn, deps.workspace_id)  # P4.9: 402 before the INSERT
+    end_user_id: str | None = None
+    if end_user_ref is not None:
+        # Call-time import: `endusers_api` imports this module.
+        from tamtree_server.endusers_api import resolve_end_user
+
+        # Its own transaction, so a get-or-create that commits is never undone
+        # by a 429 on the run INSERT, and its UNIQUE race cannot be mistaken
+        # for the idempotency-key race handled below.
+        async with _tx(deps) as conn:
+            end_user_id = await resolve_end_user(
+                conn, deps.workspace_id, channel=API_END_USER_CHANNEL, external_id=end_user_ref
+            )
     run_id = str(uuid7())
     # Staged before the INSERT so the row never points at an object that is not
     # there yet; the engine reads this key when it runs the trigger node. An
@@ -1202,9 +1305,9 @@ async def run_flow(
             await conn.execute(
                 text(
                     "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
-                    " trigger_type, idempotency_key, input_ref)"
+                    " trigger_type, idempotency_key, input_ref, metadata, end_user_id)"
                     " VALUES (:id, :workspace_id, :flow_id, :version, 'queued', 'api', :key,"
-                    " :input_ref)"
+                    " :input_ref, CAST(:metadata AS jsonb), :end_user_id)"
                 ),
                 {
                     "id": run_id,
@@ -1213,6 +1316,8 @@ async def run_flow(
                     "version": flow.version,
                     "key": idempotency_key,
                     "input_ref": input_ref,
+                    "metadata": json.dumps(run_metadata) if run_metadata is not None else None,
+                    "end_user_id": end_user_id,
                 },
             )
             # SEC-H1 run trigger, atomic with the run row (an idempotent
@@ -1260,18 +1365,142 @@ async def run_flow(
     return await _fetch_run_detail(deps, run_id)
 
 
+#: The `run_status` enum's members. A value outside this set would fail the
+#: cast anyway; checking first turns a 500 into a 422 that names the typo.
+RUN_STATUSES = frozenset(
+    {"queued", "running", "succeeded", "failed", "cancelled", "awaiting_human"}
+)
+
+#: `GET /v1/runs?metadata.<key>=<value>` — the query-param prefix.
+_METADATA_FILTER_PREFIX = "metadata."
+
+
+def run_list_predicates(
+    alias: str, *, flow_id: str | None, statuses: list[str]
+) -> tuple[list[str], dict[str, Any]]:
+    """The run-list filters both the studio executions list and `/v1` take,
+    as SQL predicates over `runs` (`alias` is its name in the caller's FROM).
+    Each one only narrows. `statuses` are ORed; the predicates are ANDed.
+    Ordering, cursors and time bounds differ per surface and stay with the
+    caller (engine API B3 — lifted from the studio list rather than copied)."""
+    p = f"{alias}." if alias else ""
+    where: list[str] = []
+    params: dict[str, Any] = {}
+    if flow_id is not None:
+        try:
+            uuid.UUID(flow_id)
+        except ValueError as error:
+            raise ApiError(422, "validation_error", "invalid flow_id") from error
+        where.append(f"{p}flow_id = :flow_id")
+        params["flow_id"] = flow_id
+    wanted = [value.strip() for value in statuses if value.strip()]
+    unknown = sorted(set(wanted) - RUN_STATUSES)
+    if unknown:
+        raise ApiError(422, "validation_error", f"unknown status: {', '.join(unknown)}")
+    if wanted:
+        where.append(f"{p}status = ANY(CAST(:statuses AS run_status[]))")
+        params["statuses"] = wanted
+    return where, params
+
+
+def _metadata_filter(request: Request) -> dict[str, str]:
+    """`metadata.<key>=<value>` pairs: exact string matches, no operators, no
+    nesting. The key is everything after the first dot, so it may contain dots.
+    One value per key, since a run holds only one."""
+    wanted: dict[str, str] = {}
+    for name, value in request.query_params.multi_items():
+        if not name.startswith(_METADATA_FILTER_PREFIX):
+            continue
+        key = name[len(_METADATA_FILTER_PREFIX) :]
+        if not key:
+            raise ApiError(422, "validation_error", "metadata filter needs a key: metadata.<key>")
+        if key in wanted:
+            raise ApiError(422, "validation_error", f"metadata.{key} was given more than once")
+        wanted[key] = value
+    return wanted
+
+
+def _as_utc(value: datetime) -> datetime:
+    """A bound without an offset is read as UTC, not the server's zone."""
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
 @router.get("/runs", dependencies=[scope("read:runs")])
 async def list_runs(
-    deps: DepsDep, limit: int = DEFAULT_PAGE_LIMIT, cursor: str | None = None
+    request: Request,
+    deps: DepsDep,
+    limit: int = DEFAULT_PAGE_LIMIT,
+    cursor: str | None = None,
+    flow_id: str | None = None,
+    status: Annotated[list[str] | None, Query()] = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    end_user_id: str | None = None,
+    end_user_ref: str | None = None,
 ) -> RunPage:
+    """The workspace's runs, oldest first, cursor-paged (never offsets: the
+    list grows under you, and a uuid7 cursor stays stable across an insert).
+
+    Engine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`
+    (repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,
+    inclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`
+    (exact match on what `POST …/run` stored); and `end_user_id`, or the
+    app's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,
+    not a 404."""
     limit, cursor = _page_query(limit, cursor)
-    where = " WHERE id > :cursor" if cursor else ""
+    where, params = run_list_predicates(
+        "runs",
+        flow_id=flow_id,
+        statuses=[part for value in status or [] for part in value.split(",")],
+    )
+    params["limit"] = limit
+    if since is not None:
+        where.append("runs.created_at >= :since")
+        params["since"] = _as_utc(since)
+    if until is not None:
+        where.append("runs.created_at <= :until")
+        params["until"] = _as_utc(until)
+    wanted_metadata = _metadata_filter(request)
+    if wanted_metadata:
+        # One containment probe for every pair: `jsonb_path_ops` GIN serves it.
+        where.append("runs.metadata @> CAST(:metadata AS jsonb)")
+        params["metadata"] = json.dumps(wanted_metadata)
+    if end_user_id is not None and end_user_ref is not None:
+        raise ApiError(422, "validation_error", "pass end_user_id or end_user_ref, not both")
+    if end_user_id is not None:
+        try:
+            uuid.UUID(end_user_id)
+        except ValueError as error:
+            raise ApiError(422, "validation_error", "invalid end_user_id") from error
+    if end_user_id is not None or end_user_ref is not None:
+        # Matches what `RunOut.end_user_id` reports: the run's own end user,
+        # else (a chat run) its conversation's.
+        where.append(
+            "(runs.end_user_id = :end_user OR runs.conversation_id IN"
+            " (SELECT c.id FROM conversations c WHERE c.end_user_id = :end_user))"
+        )
+    if cursor:
+        where.append("runs.id > :cursor")
+        params["cursor"] = cursor
     async with _tx(deps) as conn:
+        if end_user_ref is not None:
+            resolved = (
+                await conn.execute(
+                    text(
+                        "SELECT end_user_id FROM end_user_identities"
+                        " WHERE channel = :channel AND external_id = :ref"
+                    ),
+                    {"channel": API_END_USER_CHANNEL, "ref": end_user_ref},
+                )
+            ).scalar_one_or_none()
+            if resolved is None:
+                return RunPage(items=[], next_cursor=None)
+            params["end_user"] = str(resolved)
+        elif end_user_id is not None:
+            params["end_user"] = end_user_id
+        clause = f" WHERE {' AND '.join(where)}" if where else ""
         rows = (
-            await conn.execute(
-                text(f"{_RUN_SELECT}{where} ORDER BY id LIMIT :limit"),
-                {"limit": limit} | ({"cursor": cursor} if cursor else {}),
-            )
+            await conn.execute(text(f"{_RUN_SELECT}{clause} ORDER BY runs.id LIMIT :limit"), params)
         ).all()
     return RunPage(
         items=[_run_out(row) for row in rows],

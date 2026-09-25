@@ -32,7 +32,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -137,6 +136,7 @@ from tamtree_server.v1 import (
     post_run_decision,
     read_run_events,
     read_run_output,
+    run_list_predicates,
     validate_definition_for_workspace,
 )
 from tamtree_server.webhook_capture import (
@@ -512,13 +512,9 @@ class StudioRunOut(RunOut):
     tokens_in: int
     tokens_out: int
     total_cost_usd: float
-    #: Why `total_cost_usd` is what it is (metered-spend contract). A zero
-    #: with `pinned_steps` replayed work paid for elsewhere; a zero with no
-    #: `metered_steps` ran nothing that reports usage; `unpriced_steps` made
-    #: calls nobody could price, so the total is a floor, not the bill.
-    pinned_steps: int = 0
-    metered_steps: int = 0
-    unpriced_steps: int = 0
+    # `pinned_steps` / `metered_steps` / `unpriced_steps` (why a zero cost is
+    # zero) moved onto `RunOut` in engine API batch B: an app reading
+    # `total_cost_usd == 0` faces the same ambiguity the studio did.
     # OB2-T8: the worst thing the guardrails did to this run. On the Studio
     # model, not `RunOut`: `/v1` is append-only (ADR "/v1 is append-only, not
     # frozen"), so anything added there is a promise kept forever — and this
@@ -720,6 +716,9 @@ _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
     " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
     " r.total_cost_usd, r.trust_status, r.output_ref, f.name AS flow_name,"
+    " r.metadata, COALESCE(r.end_user_id,"
+    " (SELECT c.end_user_id FROM conversations c WHERE c.id = r.conversation_id))"
+    " AS end_user_id,"
     " sc.step_count, sc.pinned_steps, sc.metered_steps, sc.unpriced_steps"
     " FROM runs r JOIN flows f ON f.id = r.flow_id"
     # One pass over the run's steps for every count the list needs. The three
@@ -735,14 +734,12 @@ _STUDIO_RUN_SELECT = (
 
 def _studio_run_out(row: Any) -> StudioRunOut:
     return StudioRunOut(
-        # `_run_out` fills the usage rollup, `trigger_type` and `output_ref`
-        # (all on `RunOut` since Engine API A1); only studio chrome is added here.
+        # `_run_out` fills the usage rollup, `trigger_type`, `output_ref` (A1),
+        # the step cost counts, metadata and end user (batch B); only studio
+        # chrome is added here.
         **_run_out(row).model_dump(),
         flow_name=row.flow_name,
         step_count=row.step_count,
-        pinned_steps=row.pinned_steps,
-        metered_steps=row.metered_steps,
-        unpriced_steps=row.unpriced_steps,
         trust_status=str(row.trust_status),
         trace_id=run_trace_id_hex(str(row.id)),
     )
@@ -2747,12 +2744,6 @@ async def infer_output_schema(
 # OB-T1 trace reads: a page the panel can render at once, and a ceiling that
 # keeps one request from pulling a whole chatty crew run into memory.
 
-# OB-T7 explorer filters. The `run_status` enum's members — a value outside
-# this set would fail the cast anyway; checking here turns a 500 into a 422
-# that names the typo.
-_RUN_STATUSES = frozenset(
-    {"queued", "running", "succeeded", "failed", "cancelled", "awaiting_human"}
-)
 _MAX_FILTER_DAYS = 3650
 
 
@@ -2790,24 +2781,12 @@ async def list_runs(
     requirement here, unlike `run_events`.)
     """
     limit, cursor = _page_query(limit, cursor)
-    if flow_id is not None:
-        try:
-            uuid.UUID(flow_id)
-        except ValueError as error:
-            raise ApiError(422, "validation_error", "invalid flow_id") from error
-    where = ["r.workspace_id = :ws"]
-    params: dict[str, Any] = {"ws": ctx.workspace_id, "limit": limit}
-    if flow_id is not None:
-        where.append("r.flow_id = :flow_id")
-        params["flow_id"] = flow_id
-    if status is not None:
-        wanted = [value.strip() for value in status.split(",") if value.strip()]
-        unknown = sorted(set(wanted) - _RUN_STATUSES)
-        if unknown:
-            raise ApiError(422, "validation_error", f"unknown status: {', '.join(unknown)}")
-        if wanted:
-            where.append("r.status = ANY(CAST(:statuses AS run_status[]))")
-            params["statuses"] = wanted
+    # `flow_id` and `status` are the predicates `/v1` shares (engine API B3).
+    shared, params = run_list_predicates(
+        "r", flow_id=flow_id, statuses=status.split(",") if status is not None else []
+    )
+    where = ["r.workspace_id = :ws", *shared]
+    params |= {"ws": ctx.workspace_id, "limit": limit}
     if trust_status is not None:
         # OB2-T8: same comma-list shape as `status` — "show me every run the
         # guardrails acted on" is `blocked,escalated,regenerated,redacted,flagged`,

@@ -12739,6 +12739,19 @@
         "additionalProperties": false,
         "description": "Optional run body: `input` is the payload the flow's trigger node\nreceives, exactly as the webhook ingress and the MCP `run_flow` tool stage\ntheirs (\u00a717.1 \u2014 one item on `main`, the object as its `json`).\n\nWrapped rather than posted bare so the body has somewhere to grow, and\n`extra=\"forbid\"` so a caller who posts their payload *unwrapped* is told to\nwrap it. Ignoring the extra keys instead would start the run with an empty\ntrigger and report success, which is the failure this endpoint had before:\nthe body was read by nobody at all.",
         "properties": {
+          "end_user_ref": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Ref"
+          },
           "input": {
             "anyOf": [
               {
@@ -12750,6 +12763,20 @@
               }
             ],
             "title": "Input"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
           }
         },
         "title": "RunFlowIn",
@@ -12773,6 +12800,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
           },
           "error": {
             "anyOf": [
@@ -12798,6 +12836,25 @@
             "title": "Id",
             "type": "string"
           },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
           "output_ref": {
             "anyOf": [
               {
@@ -12808,6 +12865,11 @@
               }
             ],
             "title": "Output Ref"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
           },
           "started_at": {
             "anyOf": [
@@ -12850,6 +12912,11 @@
               }
             ],
             "title": "Trigger Type"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
+            "type": "integer"
           }
         },
         "required": [
@@ -14415,6 +14482,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
           "error": {
             "anyOf": [
               {
@@ -14452,6 +14530,20 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
           },
           "metered_steps": {
             "default": 0,
@@ -17741,6 +17833,7 @@
     },
     "/v1/runs": {
       "get": {
+        "description": "The workspace's runs, oldest first, cursor-paged (never offsets: the\nlist grows under you, and a uuid7 cursor stays stable across an insert).\n\nEngine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`\n(repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,\ninclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`\n(exact match on what `POST \u2026/run` stored); and `end_user_id`, or the\napp's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,\nnot a 404.",
         "operationId": "list_runs_v1_runs_get",
         "parameters": [
           {
@@ -17767,6 +17860,107 @@
                 }
               ],
               "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "flow_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flow Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Ref"
             }
           }
         ],

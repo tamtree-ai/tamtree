@@ -57,8 +57,12 @@ class Directory:
         return self._configured
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 async def env() -> AsyncIterator[WorkflowEnvironment]:
+    """One environment per test, not per module. Once a run has abandoned a
+    delivery child, the time-skipping test server stops skipping for every
+    later workflow in it, so the next test's day-long gate waits in real time.
+    Production Temporal has no time-skipping; the child pattern is fine there."""
     environment = await WorkflowEnvironment.start_time_skipping(
         data_converter=pydantic_data_converter
     )
@@ -95,6 +99,13 @@ def _run_input(run_id: str) -> RunInput:
     return RunInput(run_id=run_id, flow_id="flow-1", flow_version=1, workspace_id="ws-1")
 
 
+async def _drain(client: Client, *keys: str) -> None:
+    """Wait out each delivery workflow, so a test asserts on every attempt
+    rather than on however many landed before the worker closed."""
+    for key in keys:
+        await client.get_workflow_handle(f"callback-{key}").result()
+
+
 async def _until(predicate: Any, what: str) -> None:
     for _ in range(200):
         if predicate():
@@ -118,7 +129,7 @@ async def test_a_run_that_parks_then_completes_delivers_both_edges_in_order(
             PipelineWorkflow.human_input, HumanMessage(decision="approve", content="ok")
         )
         output = await handle.result()
-        await _until(lambda: len(deliverer.deliveries) == 2, "the completion's delivery")
+        await _drain(client, "cb-park:awaiting_human:ap", "cb-park:completed")
     assert output.status == "succeeded"
     assert deliverer.deliveries == [
         ("cb-park:awaiting_human:ap", "run.awaiting_human"),
@@ -154,8 +165,11 @@ async def test_a_receiver_that_is_down_does_not_hold_up_the_run(client: Client) 
             PipelineWorkflow.human_input, HumanMessage(decision="approve", content="ok")
         )
         output = await asyncio.wait_for(handle.result(), timeout=10)
+        # Five failed attempts end the delivery quietly, not as a failure.
+        await _drain(client, "cb-down:awaiting_human:ap", "cb-down:completed")
     assert output.status == "succeeded"
     assert deliverer.deliveries == []
+    assert deliverer.attempts == 10
 
 
 async def test_a_retried_delivery_is_sent_once(client: Client) -> None:
@@ -172,7 +186,7 @@ async def test_a_retried_delivery_is_sent_once(client: Client) -> None:
             PipelineWorkflow.human_input, HumanMessage(decision="approve", content="ok")
         )
         await handle.result()
-        await _until(lambda: len(deliverer.deliveries) == 2, "the completion's delivery")
+        await _drain(client, "cb-retry:awaiting_human:ap", "cb-retry:completed")
     assert deliverer.attempts == 3  # one failed park attempt, its retry, the end
     assert deliverer.deliveries == [
         ("cb-retry:awaiting_human:ap", "run.awaiting_human"),
@@ -193,7 +207,7 @@ async def test_cancelling_a_parked_run_delivers_its_end(client: Client) -> None:
         with pytest.raises(WorkflowFailureError) as excinfo:
             await handle.result()
         assert isinstance(excinfo.value.cause, CancelledError)
-        await _until(lambda: len(deliverer.deliveries) == 2, "the cancel's delivery")
+        await _drain(client, "cb-cancel:awaiting_human:ap", "cb-cancel:completed")
     assert deliverer.deliveries == [
         ("cb-cancel:awaiting_human:ap", "run.awaiting_human"),
         ("cb-cancel:completed", "run.completed"),

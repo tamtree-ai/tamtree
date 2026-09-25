@@ -309,6 +309,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Events
+         * @description Engine API A3: the persisted twin of `…/stream` — how an app rebuilds a
+         *     finished run's trace, `awaiting_human` payload included, without having
+         *     held a stream open. `cursor` (a previous page's `next_cursor`) wins over
+         *     `after_seq`; `types` is a comma-separated event filter.
+         *
+         *     `token` events are absent (never persisted, §6.10). Captured LLM
+         *     prompt/response bodies are unreachable from `/v1` at any `seq`: they live
+         *     behind the studio's capture setting, and the object key that points at
+         *     one (`payload_ref`) is stripped here rather than handed to a client that
+         *     has no route to resolve it.
+         */
+        get: operations["get_run_events_v1_runs__run_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}/feedback": {
         parameters: {
             query?: never;
@@ -351,6 +380,29 @@ export interface paths {
          *     Two reviewers racing is the expected case, not an edge case.
          */
         post: operations["post_run_decision_v1_runs__run_id__human_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Output
+         * @description Engine API A2: the run's assembled output, `{output_ref, ports}`.
+         *     `{"output_ref": null, "ports": {}}` (200) while the run is going, when it
+         *     failed, or when it wrote nothing — absence of output is not absence of a
+         *     run.
+         */
+        get: operations["get_run_output_v1_runs__run_id__output_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5482,9 +5534,10 @@ export interface components {
         };
         /**
          * RunEventOut
-         * @description One persisted §17.4 trace event (OB-T1). `payload` is the whole stored
-         *     event exactly as it went out on the live stream, so the trace panel renders
-         *     a replayed run and a live one through the same code.
+         * @description One persisted §17.4 trace event (OB-T1). `payload` is the stored event
+         *     as it went out on the live stream, so a replayed run and a live one render
+         *     through the same code. The event union is append-only: a client must
+         *     ignore an `event` it does not recognise rather than fail on it.
          */
         RunEventOut: {
             /**
@@ -5538,6 +5591,13 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** RunEventV1Page */
+        RunEventV1Page: {
+            /** Items */
+            items: components["schemas"]["RunEventOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /**
          * RunFlowIn
          * @description Optional run body: `input` is the payload the flow's trigger node
@@ -5575,17 +5635,37 @@ export interface components {
             flow_version: number;
             /** Id */
             id: string;
+            /** Output Ref */
+            output_ref?: string | null;
             /** Started At */
             started_at: string | null;
             /** Status */
             status: string;
+            /**
+             * Tokens In
+             * @default 0
+             */
+            tokens_in: number;
+            /**
+             * Tokens Out
+             * @default 0
+             */
+            tokens_out: number;
+            /**
+             * Total Cost Usd
+             * @default 0
+             */
+            total_cost_usd: number;
+            /** Trigger Type */
+            trigger_type?: string | null;
         };
         /**
          * RunOutputOut
          * @description The run's own assembled output (`runs.output_ref`) — the explicit
          *     `respond_to_webhook` step if the flow has one, else the last step that
          *     wrote a doc. `None`/empty ports on a run with no such step (still
-         *     correct: not every flow produces one).
+         *     correct: not every flow produces one, and a run still going has none yet).
+         *     Absence of output is not absence of a run, so this is never a 404.
          */
         RunOutputOut: {
             /** Output Ref */
@@ -7823,6 +7903,42 @@ export interface operations {
             };
         };
     };
+    get_run_events_v1_runs__run_id__events_get: {
+        parameters: {
+            query?: {
+                after_seq?: number;
+                types?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunEventV1Page"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_feedback_v1_runs__run_id__feedback_post: {
         parameters: {
             query?: never;
@@ -7880,6 +7996,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_output_v1_runs__run_id__output_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOutputOut"];
                 };
             };
             /** @description Validation Error */

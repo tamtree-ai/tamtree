@@ -16,7 +16,8 @@ class RunOutputOut:
     """The run's own assembled output (`runs.output_ref`) — the explicit
     `respond_to_webhook` step if the flow has one, else the last step that
     wrote a doc. `None`/empty ports on a run with no such step (still
-    correct: not every flow produces one).
+    correct: not every flow produces one, and a run still going has none yet).
+    Absence of output is not absence of a run, so this is never a 404.
 
         Attributes:
             output_ref (Union[None, str]):

@@ -12569,7 +12569,7 @@
         "type": "object"
       },
       "RunEventOut": {
-        "description": "One persisted \u00a717.4 trace event (OB-T1). `payload` is the whole stored\nevent exactly as it went out on the live stream, so the trace panel renders\na replayed run and a live one through the same code.",
+        "description": "One persisted \u00a717.4 trace event (OB-T1). `payload` is the stored event\nas it went out on the live stream, so a replayed run and a live one render\nthrough the same code. The event union is append-only: a client must\nignore an `event` it does not recognise rather than fail on it.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -12707,6 +12707,34 @@
         "title": "RunEventPayloadOut",
         "type": "object"
       },
+      "RunEventV1Page": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunEventOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "RunEventV1Page",
+        "type": "object"
+      },
       "RunFlowIn": {
         "additionalProperties": false,
         "description": "Optional run body: `input` is the payload the flow's trigger node\nreceives, exactly as the webhook ingress and the MCP `run_flow` tool stage\ntheirs (\u00a717.1 \u2014 one item on `main`, the object as its `json`).\n\nWrapped rather than posted bare so the body has somewhere to grow, and\n`extra=\"forbid\"` so a caller who posts their payload *unwrapped* is told to\nwrap it. Ignoring the extra keys instead would start the run with an empty\ntrigger and report success, which is the failure this endpoint had before:\nthe body was read by nobody at all.",
@@ -12770,6 +12798,17 @@
             "title": "Id",
             "type": "string"
           },
+          "output_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Ref"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -12785,6 +12824,32 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "tokens_in": {
+            "default": 0,
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "default": 0,
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "default": 0.0,
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
+          "trigger_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Type"
           }
         },
         "required": [
@@ -12801,7 +12866,7 @@
         "type": "object"
       },
       "RunOutputOut": {
-        "description": "The run's own assembled output (`runs.output_ref`) \u2014 the explicit\n`respond_to_webhook` step if the flow has one, else the last step that\nwrote a doc. `None`/empty ports on a run with no such step (still\ncorrect: not every flow produces one).",
+        "description": "The run's own assembled output (`runs.output_ref`) \u2014 the explicit\n`respond_to_webhook` step if the flow has one, else the last step that\nwrote a doc. `None`/empty ports on a run with no such step (still\ncorrect: not every flow produces one, and a run still going has none yet).\nAbsence of output is not absence of a run, so this is never a 404.",
         "properties": {
           "output_ref": {
             "anyOf": [
@@ -14468,12 +14533,12 @@
           "created_at",
           "started_at",
           "completed_at",
-          "flow_name",
-          "trigger_type",
-          "step_count",
           "tokens_in",
           "tokens_out",
           "total_cost_usd",
+          "trigger_type",
+          "flow_name",
+          "step_count",
           "trust_status",
           "trace_id"
         ],
@@ -17769,6 +17834,98 @@
         "summary": "Get Run"
       }
     },
+    "/v1/runs/{run_id}/events": {
+      "get": {
+        "description": "Engine API A3: the persisted twin of `\u2026/stream` \u2014 how an app rebuilds a\nfinished run's trace, `awaiting_human` payload included, without having\nheld a stream open. `cursor` (a previous page's `next_cursor`) wins over\n`after_seq`; `types` is a comma-separated event filter.\n\n`token` events are absent (never persisted, \u00a76.10). Captured LLM\nprompt/response bodies are unreachable from `/v1` at any `seq`: they live\nbehind the studio's capture setting, and the object key that points at\none (`payload_ref`) is stripped here rather than handed to a client that\nhas no route to resolve it.",
+        "operationId": "get_run_events_v1_runs__run_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_seq",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "After Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "types",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Types"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunEventV1Page"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Events"
+      }
+    },
     "/v1/runs/{run_id}/feedback": {
       "post": {
         "operationId": "create_feedback_v1_runs__run_id__feedback_post",
@@ -17866,6 +18023,46 @@
           }
         },
         "summary": "Post Run Decision"
+      }
+    },
+    "/v1/runs/{run_id}/output": {
+      "get": {
+        "description": "Engine API A2: the run's assembled output, `{output_ref, ports}`.\n`{\"output_ref\": null, \"ports\": {}}` (200) while the run is going, when it\nfailed, or when it wrote nothing \u2014 absence of output is not absence of a\nrun.",
+        "operationId": "get_run_output_v1_runs__run_id__output_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOutputOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Output"
       }
     },
     "/v1/runs/{run_id}/replay": {

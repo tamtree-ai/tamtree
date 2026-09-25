@@ -2515,6 +2515,11 @@ class PipelineActivities:
                     # Both are recorded on the decision's audit row.
                     "subject": subject,
                     "attachments": attachments,
+                    # Engine API C1: when silence decides, and which way. The
+                    # approvals inbox reads these from the park instead of
+                    # re-deriving the node's params (0 = waits forever).
+                    "timeout_s": _approval_timeout_s(node),
+                    "on_timeout": _approval_on_timeout(node),
                 },
             ),
             workspace_id=inp.run.workspace_id,

@@ -1286,6 +1286,208 @@
         "title": "ApplyProposal",
         "type": "object"
       },
+      "ApprovalOut": {
+        "description": "One run waiting on a person (engine API C1): what it asks, where it\nasks it, and what silence will do. Read from the run's latest\n`awaiting_human` park. There is no approvals table, so the queue cannot\ndrift from the runs it describes.",
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "human_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Kind"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "on_timeout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Timeout"
+          },
+          "parked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parked At"
+          },
+          "pending_tool": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Tool"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "required": [
+          "run_id",
+          "flow_id",
+          "flow_name",
+          "node_id",
+          "human_kind",
+          "headline",
+          "context",
+          "subject",
+          "pending_tool",
+          "parked_at",
+          "expires_at",
+          "on_timeout",
+          "metadata",
+          "end_user_id",
+          "conversation_id"
+        ],
+        "title": "ApprovalOut",
+        "type": "object"
+      },
+      "ApprovalPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ApprovalPage",
+        "type": "object"
+      },
       "AssetOut": {
         "properties": {
           "content_hash": {
@@ -17220,6 +17422,111 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/approvals": {
+      "get": {
+        "description": "Every run waiting on a person, oldest first, cursor-paged (engine API\nC1/C2). The same set as `GET /v1/runs?status=awaiting_human` with the\nsame filters (`flow_id`, `metadata.<key>=<value>`, `end_user_id` or\n`end_user_ref`); each item adds what its gate asks.\n\nAnswer with `POST /v1/runs/{run_id}/human`. **A 409 there is information,\nnot a transient failure**: someone answered first, or the deadline\npassed. Refetch this list; never retry the decision.",
+        "operationId": "list_approvals_v1_approvals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "flow_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flow Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Approvals"
+      }
+    },
     "/v1/conversations": {
       "post": {
         "description": "One durable chat thread on a crew flow (\u00a76.12: the conversation\noutlives every workflow it routes to).",
@@ -18211,7 +18518,7 @@
     },
     "/v1/runs/{run_id}/human": {
       "post": {
-        "description": "Answer a pipeline run parked on an approval gate.\n\nThe crew path for this is `POST /v1/conversations/{id}/message` \u2014 a\npipeline has no conversation to hang a reply off, so the decision is\naddressed to the run itself. Everything below it is the same mechanism:\nthe same `human_input` signal, the same `HumanMessage` payload, so the\ncross-run approval inbox (\u00a716, post-v1) has one thing to build on.\n\n409, never a silent no-op, when the run is not parked: an approval that\narrives after someone else answered, or after the gate timed out, must\ntell the caller so rather than accepting a decision that changed nothing.\nTwo reviewers racing is the expected case, not an edge case.",
+        "description": "Answer a pipeline run parked on an approval gate.\n\nThe crew path for this is `POST /v1/conversations/{id}/message` \u2014 a\npipeline has no conversation to hang a reply off, so the decision is\naddressed to the run itself. Everything below it is the same mechanism:\nthe same `human_input` signal, the same `HumanMessage` payload, so the\ncross-run approval inbox (\u00a716, post-v1) has one thing to build on.\n\n409, never a silent no-op, when the run is not parked: an approval that\narrives after someone else answered, or after the gate timed out, must\ntell the caller so rather than accepting a decision that changed nothing.\nTwo reviewers racing is the expected case, not an edge case.\n\nEngine API C2: the run row stays `awaiting_human` until the engine has\nprocessed the signal, so the status check alone let two racing reviewers\nboth get a 202. Decisions on one run are now serialized by an advisory\nlock, and the first one's audit row claims the park (`park_seq`): a second\ndecision on the same park is a 409 even before the engine catches up.",
         "operationId": "post_run_decision_v1_runs__run_id__human_post",
         "parameters": [
           {

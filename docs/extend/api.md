@@ -127,6 +127,32 @@ keys), and `end_user_id` or your own `end_user_ref`. Filters combine with AND.
 An `end_user_ref` Tamtree has never seen returns an empty page, not a `404`. A
 misspelt status or a malformed id is a `422`, never a silently unfiltered list.
 
+## Approvals waiting on a person
+
+```sh
+curl "https://<host>/v1/approvals?metadata.customer_id=c_42" \
+  -H "Authorization: Bearer $KEY"
+# → {"items": [{"run_id": "…", "flow_name": "Refund review", "node_id": "gate",
+#      "human_kind": "approval", "headline": "Refund 240 to ada@example.com?",
+#      "context": "…", "subject": "…", "pending_tool": null,
+#      "parked_at": "…", "expires_at": "…", "on_timeout": "reject",
+#      "metadata": {…}, "end_user_id": null, "conversation_id": null}],
+#    "next_cursor": null}
+```
+
+Needs `read:runs`. It lists the same runs as `GET /v1/runs?status=awaiting_human`
+and takes the same filters (`flow_id`, `metadata.<key>`, `end_user_id` or
+`end_user_ref`). Answer with `POST /v1/runs/{run_id}/human`, or on the
+conversation when `conversation_id` is set.
+
+- **A `409` on the answer is information, not a transient failure.** Someone
+  answered first, or the deadline passed. Refetch the list; **never retry the
+  decision**. Only one decision lands per gate, even when two arrive at once.
+- **Silence is a decision.** `on_timeout` says which way it falls and
+  `expires_at` says when. `expires_at: null` with `on_timeout` set means the
+  gate waits forever. Both are null when the gate did not say, as with an
+  agent's tool-call gate.
+
 ## Reading a run's result
 
 A finished run carries what an app built on top needs, without a second system:

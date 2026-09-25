@@ -490,6 +490,10 @@ async def test_the_park_publishes_what_the_reviewer_needs(client: Client) -> Non
     assert parked.payload["message"] == "Approved refunds go out tonight."
     assert parked.payload["workflow_id"] == "run-ap-event"
     assert parked.payload["items_count"] == 2
+    # Engine API C1: the park names its own deadline, so the approvals inbox
+    # can say when silence decides and which way (defaults: a day, reject).
+    assert parked.payload["timeout_s"] == 86400.0
+    assert parked.payload["on_timeout"] == "reject"
 
 
 async def test_the_park_names_what_is_being_approved(client: Client) -> None:

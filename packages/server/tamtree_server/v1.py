@@ -1420,6 +1420,56 @@ def _metadata_filter(request: Request) -> dict[str, str]:
     return wanted
 
 
+async def _correlation_predicates(
+    conn: AsyncConnection,
+    request: Request,
+    *,
+    end_user_id: str | None,
+    end_user_ref: str | None,
+) -> tuple[list[str], dict[str, Any]] | None:
+    """The caller-correlation filters `GET /v1/runs` and `GET /v1/approvals`
+    share (engine API B3/C2): `metadata.<key>=<value>` and the end user, by
+    id or by the app's own ref. `None` when no run can match — an
+    `end_user_ref` never seen — so the caller answers with an empty page
+    rather than a 404."""
+    where: list[str] = []
+    params: dict[str, Any] = {}
+    wanted_metadata = _metadata_filter(request)
+    if wanted_metadata:
+        # One containment probe for every pair: `jsonb_path_ops` GIN serves it.
+        where.append("runs.metadata @> CAST(:metadata AS jsonb)")
+        params["metadata"] = json.dumps(wanted_metadata)
+    if end_user_id is not None and end_user_ref is not None:
+        raise ApiError(422, "validation_error", "pass end_user_id or end_user_ref, not both")
+    if end_user_id is not None:
+        try:
+            uuid.UUID(end_user_id)
+        except ValueError as error:
+            raise ApiError(422, "validation_error", "invalid end_user_id") from error
+        params["end_user"] = end_user_id
+    elif end_user_ref is not None:
+        resolved = (
+            await conn.execute(
+                text(
+                    "SELECT end_user_id FROM end_user_identities"
+                    " WHERE channel = :channel AND external_id = :ref"
+                ),
+                {"channel": API_END_USER_CHANNEL, "ref": end_user_ref},
+            )
+        ).scalar_one_or_none()
+        if resolved is None:
+            return None
+        params["end_user"] = str(resolved)
+    if "end_user" in params:
+        # Matches what `RunOut.end_user_id` reports: the run's own end user,
+        # else (a chat run) its conversation's.
+        where.append(
+            "(runs.end_user_id = :end_user OR runs.conversation_id IN"
+            " (SELECT c.id FROM conversations c WHERE c.end_user_id = :end_user))"
+        )
+    return where, params
+
+
 def _as_utc(value: datetime) -> datetime:
     """A bound without an offset is read as UTC, not the server's zone."""
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
@@ -1460,44 +1510,17 @@ async def list_runs(
     if until is not None:
         where.append("runs.created_at <= :until")
         params["until"] = _as_utc(until)
-    wanted_metadata = _metadata_filter(request)
-    if wanted_metadata:
-        # One containment probe for every pair: `jsonb_path_ops` GIN serves it.
-        where.append("runs.metadata @> CAST(:metadata AS jsonb)")
-        params["metadata"] = json.dumps(wanted_metadata)
-    if end_user_id is not None and end_user_ref is not None:
-        raise ApiError(422, "validation_error", "pass end_user_id or end_user_ref, not both")
-    if end_user_id is not None:
-        try:
-            uuid.UUID(end_user_id)
-        except ValueError as error:
-            raise ApiError(422, "validation_error", "invalid end_user_id") from error
-    if end_user_id is not None or end_user_ref is not None:
-        # Matches what `RunOut.end_user_id` reports: the run's own end user,
-        # else (a chat run) its conversation's.
-        where.append(
-            "(runs.end_user_id = :end_user OR runs.conversation_id IN"
-            " (SELECT c.id FROM conversations c WHERE c.end_user_id = :end_user))"
-        )
     if cursor:
         where.append("runs.id > :cursor")
         params["cursor"] = cursor
     async with _tx(deps) as conn:
-        if end_user_ref is not None:
-            resolved = (
-                await conn.execute(
-                    text(
-                        "SELECT end_user_id FROM end_user_identities"
-                        " WHERE channel = :channel AND external_id = :ref"
-                    ),
-                    {"channel": API_END_USER_CHANNEL, "ref": end_user_ref},
-                )
-            ).scalar_one_or_none()
-            if resolved is None:
-                return RunPage(items=[], next_cursor=None)
-            params["end_user"] = str(resolved)
-        elif end_user_id is not None:
-            params["end_user"] = end_user_id
+        correlation = await _correlation_predicates(
+            conn, request, end_user_id=end_user_id, end_user_ref=end_user_ref
+        )
+        if correlation is None:
+            return RunPage(items=[], next_cursor=None)
+        where += correlation[0]
+        params |= correlation[1]
         clause = f" WHERE {' AND '.join(where)}" if where else ""
         rows = (
             await conn.execute(text(f"{_RUN_SELECT}{clause} ORDER BY runs.id LIMIT :limit"), params)
@@ -2182,13 +2205,21 @@ class RunDecisionIn(BaseModel):
     message: str = ""
 
 
+def _park_detail(stored: dict[str, Any]) -> dict[str, Any]:
+    """The park's own detail from a persisted `awaiting_human` row. The row
+    holds the whole event (`kind`, `prompt`, `ts`, …), so what the park said —
+    `node_id`, `workflow_id`, `subject`, `pending_tool`, its deadline — is
+    under `payload`. A flat dict is accepted too, for rows seeded that way."""
+    detail = stored.get("payload")
+    return detail if isinstance(detail, dict) else stored
+
+
 def _approval_evidence(payload: dict[str, Any]) -> dict[str, Any]:
     """The subject and attachment ids an approval gate put in front of its
     reviewer, from the `awaiting_human` event's payload (V4.3). Empty for a
     gate that showed neither, so an ordinary approval's audit row is
     unchanged."""
-    detail = payload.get("payload")
-    detail = detail if isinstance(detail, dict) else payload
+    detail = _park_detail(payload)
     evidence: dict[str, Any] = {}
     subject = detail.get("subject")
     if isinstance(subject, str) and subject:
@@ -2221,6 +2252,12 @@ async def post_run_decision(
     arrives after someone else answered, or after the gate timed out, must
     tell the caller so rather than accepting a decision that changed nothing.
     Two reviewers racing is the expected case, not an edge case.
+
+    Engine API C2: the run row stays `awaiting_human` until the engine has
+    processed the signal, so the status check alone let two racing reviewers
+    both get a 202. Decisions on one run are now serialized by an advisory
+    lock, and the first one's audit row claims the park (`park_seq`): a second
+    decision on the same park is a 409 even before the engine catches up.
     """
     if deps.temporal is None:
         raise ApiError(500, "internal", "temporal is unavailable")
@@ -2233,6 +2270,11 @@ async def post_run_decision(
         decided_by=audit_ctx.principal,
     )
     async with _tx(deps) as conn:
+        # Held to commit: the claim check below and the audit row that makes
+        # the claim are one critical section per run.
+        await conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": f"run-decision:{run_id}"}
+        )
         row = (
             await conn.execute(text("SELECT id, status FROM runs WHERE id = :id"), {"id": run_id})
         ).first()
@@ -2251,7 +2293,7 @@ async def post_run_decision(
         park = (
             await conn.execute(
                 text(
-                    "SELECT payload FROM run_events WHERE run_id = :id"
+                    "SELECT seq, payload FROM run_events WHERE run_id = :id"
                     " AND event = 'awaiting_human' ORDER BY seq DESC LIMIT 1"
                 ),
                 {"id": run_id},
@@ -2261,12 +2303,33 @@ async def post_run_decision(
         target = f"run-{run_id}"
         parked_node = ""
         shown: dict[str, Any] = {}
+        claim: dict[str, Any] = {}
+        if park is not None:
+            claim = {"park_seq": int(park.seq)}
+            answered = (
+                await conn.execute(
+                    text(
+                        "SELECT 1 FROM audit_log WHERE action = 'run.approval'"
+                        " AND target_type = 'run' AND target_id = :id"
+                        " AND metadata->>'park_seq' = :seq LIMIT 1"
+                    ),
+                    {"id": run_id, "seq": str(park.seq)},
+                )
+            ).first()
+            if answered is not None:
+                raise ApiError(
+                    409, "conflict", f"run {run_id} has already been answered at this gate"
+                )
         if isinstance(payload, dict):
             shown = _approval_evidence(payload)
-            named = payload.get("workflow_id")
+            detail = _park_detail(payload)
+            # Read from the park's detail, where the engine puts them. Reading
+            # the stored row's top level found nothing, so a crew nested in a
+            # pipeline was always signalled at the parent's `run-{run_id}`.
+            named = detail.get("workflow_id")
             if isinstance(named, str) and named:
                 target = named
-            at = payload.get("node_id")
+            at = detail.get("node_id")
             if isinstance(at, str):
                 parked_node = at
         try:
@@ -2301,10 +2364,148 @@ async def post_run_decision(
                 # engine published — never from the request — so "approved
                 # this draft" is a claim the client cannot make up.
                 **shown,
+                # C2: which park this decision answered — the claim a second
+                # racing decision is refused against.
+                **claim,
             },
         )
     await _publish_human_message(deps, run_id, message)
     return MessageAccepted(run_id=run_id)
+
+
+class ApprovalOut(BaseModel):
+    """One run waiting on a person (engine API C1): what it asks, where it
+    asks it, and what silence will do. Read from the run's latest
+    `awaiting_human` park. There is no approvals table, so the queue cannot
+    drift from the runs it describes."""
+
+    run_id: str
+    flow_id: str
+    flow_name: str
+    #: The gate's node: what a decision names (`POST …/human` `node_id`).
+    node_id: str | None
+    #: `approval` (approve / reject) or `input` (a free-text reply).
+    human_kind: str | None
+    headline: str | None
+    context: str | None
+    #: V4.3: what is being approved, in the reviewer's own words (a digest,
+    #: an amount); the decision's audit row records it.
+    subject: str | None
+    #: The tool call awaiting sign-off, when an agent's gate parked the run.
+    pending_tool: dict[str, Any] | None
+    parked_at: datetime | None
+    #: When silence decides. Null with `on_timeout` set: the gate waits
+    #: forever. Both null: the park did not say (a crew gate, or one parked
+    #: before the engine recorded its deadline).
+    expires_at: datetime | None
+    #: What silence will do: `approve` or `reject`. An inbox that hides which
+    #: way silence falls is misleading, since a timeout is a decision.
+    on_timeout: str | None
+    metadata: dict[str, str] | None
+    end_user_id: str | None
+    #: Set on a chat run: its park is answered on the conversation
+    #: (`POST /v1/conversations/{id}/message`), not on `…/human`.
+    conversation_id: str | None
+
+
+class ApprovalPage(BaseModel):
+    items: list[ApprovalOut]
+    next_cursor: str | None
+
+
+def _park_str(detail: dict[str, Any], key: str) -> str | None:
+    value = detail.get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def _approval_out(row: Any) -> ApprovalOut:
+    stored = row.park if isinstance(row.park, dict) else {}
+    detail = _park_detail(stored) if stored else {}
+    timeout_s = detail.get("timeout_s")
+    on_timeout = _park_str(detail, "on_timeout")
+    expires_at = (
+        row.parked_at + timedelta(seconds=float(timeout_s))
+        if isinstance(timeout_s, int | float) and timeout_s > 0 and row.parked_at is not None
+        else None
+    )
+    pending_tool = detail.get("pending_tool")
+    return ApprovalOut(
+        run_id=str(row.id),
+        flow_id=str(row.flow_id),
+        flow_name=row.flow_name,
+        node_id=_park_str(detail, "node_id"),
+        human_kind=_park_str(stored, "kind"),
+        headline=_park_str(stored, "prompt"),
+        context=_park_str(detail, "message"),
+        subject=_park_str(detail, "subject"),
+        pending_tool=pending_tool if isinstance(pending_tool, dict) else None,
+        parked_at=row.parked_at,
+        expires_at=expires_at,
+        on_timeout=on_timeout,
+        metadata=row.metadata,
+        end_user_id=str(row.end_user_id) if row.end_user_id is not None else None,
+        conversation_id=str(row.conversation_id) if row.conversation_id is not None else None,
+    )
+
+
+@router.get("/approvals", dependencies=[scope("read:runs")])
+async def list_approvals(
+    request: Request,
+    deps: DepsDep,
+    limit: int = DEFAULT_PAGE_LIMIT,
+    cursor: str | None = None,
+    flow_id: str | None = None,
+    end_user_id: str | None = None,
+    end_user_ref: str | None = None,
+) -> ApprovalPage:
+    """Every run waiting on a person, oldest first, cursor-paged (engine API
+    C1/C2). The same set as `GET /v1/runs?status=awaiting_human` with the
+    same filters (`flow_id`, `metadata.<key>=<value>`, `end_user_id` or
+    `end_user_ref`); each item adds what its gate asks.
+
+    Answer with `POST /v1/runs/{run_id}/human`. **A 409 there is information,
+    not a transient failure**: someone answered first, or the deadline
+    passed. Refetch this list; never retry the decision."""
+    limit, cursor = _page_query(limit, cursor)
+    where, params = run_list_predicates("runs", flow_id=flow_id, statuses=["awaiting_human"])
+    params["limit"] = limit
+    if cursor:
+        where.append("runs.id > :cursor")
+        params["cursor"] = cursor
+    async with _tx(deps) as conn:
+        correlation = await _correlation_predicates(
+            conn, request, end_user_id=end_user_id, end_user_ref=end_user_ref
+        )
+        if correlation is None:
+            return ApprovalPage(items=[], next_cursor=None)
+        where += correlation[0]
+        params |= correlation[1]
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT runs.id, runs.flow_id, f.name AS flow_name, runs.metadata,"
+                    " runs.conversation_id,"
+                    " COALESCE(runs.end_user_id,"
+                    " (SELECT c.end_user_id FROM conversations c"
+                    "  WHERE c.id = runs.conversation_id)) AS end_user_id,"
+                    " park.payload AS park, park.created_at AS parked_at"
+                    " FROM runs JOIN flows f ON f.id = runs.flow_id"
+                    # LEFT, so a parked run whose event is missing still shows:
+                    # the queue must be the same set `?status=awaiting_human`
+                    # lists, never a subset of it.
+                    " LEFT JOIN LATERAL (SELECT e.payload, e.created_at FROM run_events e"
+                    "  WHERE e.run_id = runs.id AND e.event = 'awaiting_human'"
+                    "  ORDER BY e.seq DESC LIMIT 1) park ON true"
+                    f" WHERE {' AND '.join(where)}"
+                    " ORDER BY runs.id LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+    return ApprovalPage(
+        items=[_approval_out(row) for row in rows],
+        next_cursor=str(rows[-1].id) if len(rows) == limit else None,
+    )
 
 
 @router.post("/runs/{run_id}/cancel", status_code=202, dependencies=[scope("run:flow")])

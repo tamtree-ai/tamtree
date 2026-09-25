@@ -103,6 +103,17 @@ curl -X POST https://…/v1/runs/$RUN_ID/human \
 for anyone — because someone answered first, or the deadline passed. A `409` is
 information, not a transient failure: refetch the run rather than retrying.
 
+Only one decision lands per gate. If two people answer at once, one gets `202`
+and the other `409`, even if the run has not moved on yet.
+
+**Finding what is waiting.** `GET /v1/approvals` lists every run waiting on a
+person, oldest first. Each item gives the gate's `node_id`, `headline`,
+`context` and `subject`, the tool call awaiting sign-off (`pending_tool`), when
+it parked, and **when silence decides and which way** (`expires_at`,
+`on_timeout`). A portal can narrow it to one customer with the same filters as
+the run list: `flow_id`, `metadata.<key>=<value>`, `end_user_id` or
+`end_user_ref`. See the [API reference](api.md#approvals-waiting-on-a-person).
+
 ## Two limits worth knowing
 
 **A gate belongs in the flow the run starts from.** A decision is addressed to

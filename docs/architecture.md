@@ -1116,6 +1116,7 @@ POST /v1/flows/{id}/run[/stream]      sync≤timeout | 202 | SSE (token+step)
 GET  /v1/runs?flow_id&status&since&until&metadata.<k>&end_user_id|end_user_ref   filtered run list (cursor)
 GET  /v1/runs/{id}[/steps|/stream]    status/trace/re-attach (Last-Event-ID)
 GET  /v1/runs/{id}/{output|events}    assembled output · persisted trace (after_seq/types)
+GET  /v1/approvals                    parked runs + what each gate asks (same filters as /v1/runs)
 POST /v1/runs/{id}/{message|cancel|retry|feedback}
 GET  /v1/usage/summary                 month-to-date spend in three cost bands + budget (read:usage)
 POST /v1/flows/{id}/conversations     GET/POST /v1/conversations/{cid}[/message|/stream]

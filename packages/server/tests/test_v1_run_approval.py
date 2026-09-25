@@ -8,11 +8,18 @@ post-v1 approval inbox (§16) sitting on one thing rather than two.
 The signal target is a spy: this asserts what the endpoint *does* (the row it
 reads, the refusals, the audit row, the payload it signals), not the engine's
 park, which `packages/engine/tests/test_approval.py` covers end to end.
+
+Engine API C1/C2 live here too: the approvals inbox (`GET /v1/approvals`) and
+the one-decision-per-park rule. The app connects as `tamtree_app`, the role
+the API really runs as. The decision claim reads `audit_log`, which only that
+role may read.
 """
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import httpx
@@ -85,7 +92,7 @@ def spy_temporal() -> _SpyTemporal:
 
 @pytest.fixture
 async def app(
-    engine_role_engine: AsyncEngine,
+    app_engine: AsyncEngine,
     admin_engine: AsyncEngine,
     workspace_id: str,
     spy_temporal: _SpyTemporal,
@@ -99,7 +106,7 @@ async def app(
     registry.discover()
     return create_app(
         V1Deps(
-            db=engine_role_engine,
+            db=app_engine,
             registry=registry,
             workspace_id=workspace_id,
             temporal=cast(TemporalClient, spy_temporal),
@@ -352,3 +359,210 @@ async def test_cancelling_another_workspaces_run_is_404(
     resp = await api.post(f"/v1/runs/{run_id}/cancel")
     assert resp.status_code == 404
     assert spy_temporal.cancelled == []
+
+
+# -- engine API C1/C2: the approvals inbox and one decision per park --------------
+
+
+async def _park(
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    run_id: str,
+    *,
+    seq: int = 1,
+    kind: str = "approval",
+    prompt: str = "Send it?",
+    detail: dict[str, Any],
+    at: datetime | None = None,
+) -> datetime:
+    """A persisted park in the shape the sink stores: the whole event, with
+    what the park said under `payload`."""
+    at = at or datetime(2026, 9, 25, 9, 0, tzinfo=UTC)
+    stored = {"event": "awaiting_human", "kind": kind, "prompt": prompt, "payload": detail}
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO run_events (workspace_id, run_id, seq, event, payload, created_at)"
+                " VALUES (:ws, :run_id, :seq, 'awaiting_human', CAST(:payload AS jsonb), :at)"
+            ),
+            {
+                "ws": workspace_id,
+                "run_id": run_id,
+                "seq": seq,
+                "payload": json.dumps(stored),
+                "at": at,
+            },
+        )
+    return at
+
+
+async def test_a_nested_crew_is_signalled_at_its_own_execution(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    spy_temporal: _SpyTemporal,
+) -> None:
+    """P4.10b: a crew running as a node parks as a child execution and names
+    it on the park. The name lives in the park's detail. Reading the stored
+    row's top level missed it and signalled the parent instead."""
+    run_id = await _seed_run(admin_engine, workspace_id)
+    await _park(
+        admin_engine,
+        workspace_id,
+        run_id,
+        detail={"node_id": "crew", "workflow_id": f"run-{run_id}-crew."},
+    )
+    resp = await api.post(
+        f"/v1/runs/{run_id}/human", json={"node_id": "crew", "decision": "approve"}
+    )
+    assert resp.status_code == 202, resp.text
+    (signal,) = spy_temporal.signals
+    assert signal["workflow_id"] == f"run-{run_id}-crew."
+
+
+async def test_a_second_decision_on_the_same_park_is_409(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    spy_temporal: _SpyTemporal,
+) -> None:
+    """The row stays `awaiting_human` until the engine processes the signal,
+    so the status alone cannot refuse the loser. The first decision claims
+    the park; the second is told so."""
+    run_id = await _seed_run(admin_engine, workspace_id)
+    await _park(admin_engine, workspace_id, run_id, detail={"node_id": "gate"})
+    first = await api.post(
+        f"/v1/runs/{run_id}/human", json={"node_id": "gate", "decision": "approve"}
+    )
+    assert first.status_code == 202, first.text
+    second = await api.post(
+        f"/v1/runs/{run_id}/human", json={"node_id": "gate", "decision": "reject"}
+    )
+    assert second.status_code == 409, second.text
+    assert "already been answered" in second.json()["error"]["message"]
+    assert len(spy_temporal.signals) == 1
+
+    # A later park on the same run (a second gate) is a new question.
+    await _park(admin_engine, workspace_id, run_id, seq=2, detail={"node_id": "gate2"})
+    third = await api.post(
+        f"/v1/runs/{run_id}/human", json={"node_id": "gate2", "decision": "approve"}
+    )
+    assert third.status_code == 202, third.text
+
+
+async def test_two_racing_decisions_get_one_202_and_one_409(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    spy_temporal: _SpyTemporal,
+) -> None:
+    run_id = await _seed_run(admin_engine, workspace_id)
+    await _park(admin_engine, workspace_id, run_id, detail={"node_id": "gate"})
+    responses = await asyncio.gather(
+        *(
+            api.post(f"/v1/runs/{run_id}/human", json={"node_id": "gate", "decision": decision})
+            for decision in ("approve", "reject")
+        )
+    )
+    assert sorted(response.status_code for response in responses) == [202, 409]
+    assert len(spy_temporal.signals) == 1
+
+
+async def test_the_inbox_lists_what_each_gate_asks(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    gated = await _seed_run(admin_engine, workspace_id)
+    parked_at = await _park(
+        admin_engine,
+        workspace_id,
+        gated,
+        prompt="Refund 240 to ada@example.com?",
+        detail={
+            "node_id": "gate",
+            "message": "Order #4417",
+            "subject": "refund #4417",
+            "timeout_s": 3600.0,
+            "on_timeout": "reject",
+        },
+    )
+    tool_gated = await _seed_run(admin_engine, workspace_id)
+    await _park(
+        admin_engine,
+        workspace_id,
+        tool_gated,
+        prompt="Allow send_email?",
+        detail={"node_id": "crew", "pending_tool": {"name": "send_email", "args": {}}},
+    )
+    forever = await _seed_run(admin_engine, workspace_id)
+    await _park(
+        admin_engine,
+        workspace_id,
+        forever,
+        detail={"node_id": "gate", "timeout_s": 0, "on_timeout": "approve"},
+    )
+    unannounced = await _seed_run(admin_engine, workspace_id)  # parked, no event (yet)
+    finished = await _seed_run(admin_engine, workspace_id, status="succeeded")
+
+    items = {item["run_id"]: item for item in (await api.get("/v1/approvals")).json()["items"]}
+    listed = {
+        item["id"] for item in (await api.get("/v1/runs?status=awaiting_human")).json()["items"]
+    }
+    assert set(items) == listed == {gated, tool_gated, forever, unannounced}
+    assert finished not in items
+
+    gate = items[gated]
+    assert (gate["node_id"], gate["human_kind"], gate["headline"]) == (
+        "gate",
+        "approval",
+        "Refund 240 to ada@example.com?",
+    )
+    assert (gate["context"], gate["subject"]) == ("Order #4417", "refund #4417")
+    assert datetime.fromisoformat(gate["parked_at"]) == parked_at
+    assert datetime.fromisoformat(gate["expires_at"]) == parked_at + timedelta(hours=1)
+    assert gate["on_timeout"] == "reject"
+    assert gate["flow_name"].startswith("f-")
+
+    assert items[tool_gated]["pending_tool"] == {"name": "send_email", "args": {}}
+    assert (items[tool_gated]["expires_at"], items[tool_gated]["on_timeout"]) == (None, None)
+    assert (items[forever]["expires_at"], items[forever]["on_timeout"]) == (None, "approve")
+    assert items[unannounced]["headline"] is None
+
+
+async def test_the_inbox_filters_like_the_run_list(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    mine = await _seed_run(admin_engine, workspace_id)
+    theirs = await _seed_run(admin_engine, workspace_id)
+    async with admin_engine.begin() as conn:
+        for run_id, customer in ((mine, "c_42"), (theirs, "c_7")):
+            await conn.execute(
+                text("UPDATE runs SET metadata = CAST(:m AS jsonb) WHERE id = :id"),
+                {"m": json.dumps({"customer_id": customer}), "id": run_id},
+            )
+    page = (await api.get("/v1/approvals?metadata.customer_id=c_42")).json()
+    assert [item["run_id"] for item in page["items"]] == [mine]
+    assert page["items"][0]["metadata"] == {"customer_id": "c_42"}
+    assert (await api.get("/v1/approvals?end_user_ref=nobody")).json()["items"] == []
+
+
+async def test_a_run_leaves_the_inbox_once_it_moves_on(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+) -> None:
+    run_id = await _seed_run(admin_engine, workspace_id)
+    await _park(admin_engine, workspace_id, run_id, detail={"node_id": "gate"})
+    assert [i["run_id"] for i in (await api.get("/v1/approvals")).json()["items"]] == [run_id]
+    answered = await api.post(
+        f"/v1/runs/{run_id}/human", json={"node_id": "gate", "decision": "approve"}
+    )
+    assert answered.status_code == 202
+    async with admin_engine.begin() as conn:  # the engine resuming, as the signal does
+        await conn.execute(
+            text("UPDATE runs SET status = 'running' WHERE id = :id"), {"id": run_id}
+        )
+    assert (await api.get("/v1/approvals")).json()["items"] == []

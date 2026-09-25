@@ -396,6 +396,8 @@ from .registry_config_out import RegistryConfigOut
 from .replay_in import ReplayIn
 from .resource_summary import ResourceSummary
 from .rollout_out import RolloutOut
+from .run_asset_out import RunAssetOut
+from .run_asset_page import RunAssetPage
 from .run_decision_in import RunDecisionIn
 from .run_decision_in_decision_type_0 import RunDecisionInDecisionType0
 from .run_definition_out import RunDefinitionOut
@@ -951,6 +953,8 @@ __all__ = (
     "ReplayIn",
     "ResourceSummary",
     "RolloutOut",
+    "RunAssetOut",
+    "RunAssetPage",
     "RunDecisionIn",
     "RunDecisionInDecisionType0",
     "RunDefinitionOut",

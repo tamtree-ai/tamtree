@@ -12691,6 +12691,79 @@
         "title": "RolloutOut",
         "type": "object"
       },
+      "RunAssetOut": {
+        "description": "An asset as `/v1` shows it: what an app needs to label and fetch it.\n`run_id` is the run it was listed under \u2014 a deduped asset is listed under\nevery run that saved it, not only the one that first wrote the bytes.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "mime_type",
+          "size_bytes",
+          "created_at",
+          "run_id"
+        ],
+        "title": "RunAssetOut",
+        "type": "object"
+      },
+      "RunAssetPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunAssetOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "RunAssetPage",
+        "type": "object"
+      },
       "RunDecisionIn": {
         "description": "One answer to a run parked for a person. `node_id` names the gate being\nanswered \u2014 carried so a client that raced a resume is answering something\nit can still identify, and so the audit row says *what* was approved rather\nthan only that something was.\n\nBoth fields are optional because a run parks for two different reasons. A\n\u00a76.8 approval gate wants a verdict, and `node_id` identifies which gate. A\ncrew node's `request_human_input` (P4.10b) wants prose \u2014 the agent asked a\nquestion \u2014 and forcing an approve/reject onto it would hand the harness a\ndecision dict where it is waiting for a reply string, which resumes the\nagent with nonsense. Omitting `decision` sends `message` through as a plain\nreply; the park's own event supplies the node id.",
         "properties": {
@@ -17527,6 +17600,39 @@
         "summary": "List Approvals"
       }
     },
+    "/v1/assets/{asset_id}/content": {
+      "get": {
+        "description": "An asset's bytes, always as an attachment. Readable only when some run\nin this workspace saved it; an asset that exists but no run reaches (an\nuploaded brand asset, say) is a 404 exactly like one that does not exist,\nso the status never confirms an id is real.",
+        "operationId": "download_run_asset_v1_assets__asset_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Run Asset"
+      }
+    },
     "/v1/conversations": {
       "post": {
         "description": "One durable chat thread on a crew flow (\u00a76.12: the conversation\noutlives every workflow it routes to).",
@@ -18333,6 +18439,72 @@
           }
         },
         "summary": "Get Run"
+      }
+    },
+    "/v1/runs/{run_id}/assets": {
+      "get": {
+        "description": "The assets a run saved (`Save Asset`), cursor-paged on the asset id.\nAn empty page when the run saved nothing; 404 when the run is not this\nworkspace's. Uploaded library assets never appear: `/v1` reads only what a\nrun the caller can see produced.",
+        "operationId": "list_run_assets_v1_runs__run_id__assets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunAssetPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Run Assets"
       }
     },
     "/v1/runs/{run_id}/cancel": {

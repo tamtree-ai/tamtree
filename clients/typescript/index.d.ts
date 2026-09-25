@@ -31,6 +31,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/assets/{asset_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Run Asset
+         * @description An asset's bytes, always as an attachment. Readable only when some run
+         *     in this workspace saved it; an asset that exists but no run reaches (an
+         *     uploaded brand asset, say) is a 404 exactly like one that does not exist,
+         *     so the status never confirms an id is real.
+         */
+        get: operations["download_run_asset_v1_assets__asset_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations": {
         parameters: {
             query?: never;
@@ -339,6 +362,29 @@ export interface paths {
         };
         /** Get Run */
         get: operations["get_run_v1_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Run Assets
+         * @description The assets a run saved (`Save Asset`), cursor-paged on the asset id.
+         *     An empty page when the run saved nothing; 404 when the run is not this
+         *     workspace's. Uploaded library assets never appear: `/v1` reads only what a
+         *     run the caller can see produced.
+         */
+        get: operations["list_run_assets_v1_runs__run_id__assets_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5615,6 +5661,38 @@ export interface components {
             desired_set_hash: string;
         };
         /**
+         * RunAssetOut
+         * @description An asset as `/v1` shows it: what an app needs to label and fetch it.
+         *     `run_id` is the run it was listed under — a deduped asset is listed under
+         *     every run that saved it, not only the one that first wrote the bytes.
+         */
+        RunAssetOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Mime Type */
+            mime_type: string;
+            /** Name */
+            name: string;
+            /** Run Id */
+            run_id: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** RunAssetPage */
+        RunAssetPage: {
+            /** Items */
+            items: components["schemas"]["RunAssetOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
          * RunDecisionIn
          * @description One answer to a run parked for a person. `node_id` names the gate being
          *     answered — carried so a client that raced a resume is answering something
@@ -7593,6 +7671,35 @@ export interface operations {
             };
         };
     };
+    download_run_asset_v1_assets__asset_id__content_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_conversation_v1_conversations_post: {
         parameters: {
             query?: never;
@@ -8112,6 +8219,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_run_assets_v1_runs__run_id__assets_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunAssetPage"];
                 };
             };
             /** @description Validation Error */

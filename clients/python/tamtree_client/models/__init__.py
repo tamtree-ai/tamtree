@@ -43,6 +43,8 @@ from .body_upload_asset_api_assets_post import BodyUploadAssetApiAssetsPost
 from .budget_envelope import BudgetEnvelope
 from .budget_out import BudgetOut
 from .budget_put import BudgetPut
+from .callback_in import CallbackIn
+from .callback_out import CallbackOut
 from .catalog_author_out import CatalogAuthorOut
 from .catalog_entry import CatalogEntry
 from .catalog_federation_out import CatalogFederationOut
@@ -600,6 +602,8 @@ __all__ = (
     "BudgetEnvelope",
     "BudgetOut",
     "BudgetPut",
+    "CallbackIn",
+    "CallbackOut",
     "CatalogAuthorOut",
     "CatalogEntry",
     "CatalogFederationOut",

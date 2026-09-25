@@ -24,6 +24,10 @@ from .agent_version_detail import AgentVersionDetail
 from .agent_version_page import AgentVersionPage
 from .agent_version_summary import AgentVersionSummary
 from .apply_proposal import ApplyProposal
+from .approval_out import ApprovalOut
+from .approval_out_metadata_type_0 import ApprovalOutMetadataType0
+from .approval_out_pending_tool_type_0 import ApprovalOutPendingToolType0
+from .approval_page import ApprovalPage
 from .asset_out import AssetOut
 from .asset_out_metadata import AssetOutMetadata
 from .asset_out_source import AssetOutSource
@@ -575,6 +579,10 @@ __all__ = (
     "AgentVersionPage",
     "AgentVersionSummary",
     "ApplyProposal",
+    "ApprovalOut",
+    "ApprovalOutMetadataType0",
+    "ApprovalOutPendingToolType0",
+    "ApprovalPage",
     "AssetOut",
     "AssetOutMetadata",
     "AssetOutSource",

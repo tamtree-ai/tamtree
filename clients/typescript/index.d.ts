@@ -4,6 +4,33 @@
  */
 
 export interface paths {
+    "/v1/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Approvals
+         * @description Every run waiting on a person, oldest first, cursor-paged (engine API
+         *     C1/C2). The same set as `GET /v1/runs?status=awaiting_human` with the
+         *     same filters (`flow_id`, `metadata.<key>=<value>`, `end_user_id` or
+         *     `end_user_ref`); each item adds what its gate asks.
+         *
+         *     Answer with `POST /v1/runs/{run_id}/human`. **A 409 there is information,
+         *     not a transient failure**: someone answered first, or the deadline
+         *     passed. Refetch this list; never retry the decision.
+         */
+        get: operations["list_approvals_v1_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations": {
         parameters: {
             query?: never;
@@ -421,6 +448,12 @@ export interface paths {
          *     arrives after someone else answered, or after the gate timed out, must
          *     tell the caller so rather than accepting a decision that changed nothing.
          *     Two reviewers racing is the expected case, not an edge case.
+         *
+         *     Engine API C2: the run row stays `awaiting_human` until the engine has
+         *     processed the signal, so the status check alone let two racing reviewers
+         *     both get a 202. Decisions on one run are now serialized by an advisory
+         *     lock, and the first one's audit row claims the park (`park_seq`): a second
+         *     decision on the same park is a 409 even before the engine catches up.
          */
         post: operations["post_run_decision_v1_runs__run_id__human_post"];
         delete?: never;
@@ -1162,6 +1195,56 @@ export interface components {
              * @default false
              */
             force: boolean;
+        };
+        /**
+         * ApprovalOut
+         * @description One run waiting on a person (engine API C1): what it asks, where it
+         *     asks it, and what silence will do. Read from the run's latest
+         *     `awaiting_human` park. There is no approvals table, so the queue cannot
+         *     drift from the runs it describes.
+         */
+        ApprovalOut: {
+            /** Context */
+            context: string | null;
+            /** Conversation Id */
+            conversation_id: string | null;
+            /** End User Id */
+            end_user_id: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /** Headline */
+            headline: string | null;
+            /** Human Kind */
+            human_kind: string | null;
+            /** Metadata */
+            metadata: {
+                [key: string]: string;
+            } | null;
+            /** Node Id */
+            node_id: string | null;
+            /** On Timeout */
+            on_timeout: string | null;
+            /** Parked At */
+            parked_at: string | null;
+            /** Pending Tool */
+            pending_tool: {
+                [key: string]: unknown;
+            } | null;
+            /** Run Id */
+            run_id: string;
+            /** Subject */
+            subject: string | null;
+        };
+        /** ApprovalPage */
+        ApprovalPage: {
+            /** Items */
+            items: components["schemas"]["ApprovalOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
         };
         /** AssetOut */
         AssetOut: {
@@ -7475,6 +7558,41 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_approvals_v1_approvals_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                flow_id?: string | null;
+                end_user_id?: string | null;
+                end_user_ref?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_conversation_v1_conversations_post: {
         parameters: {
             query?: never;

@@ -282,7 +282,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Runs */
+        /**
+         * List Runs
+         * @description The workspace's runs, oldest first, cursor-paged (never offsets: the
+         *     list grows under you, and a uuid7 cursor stays stable across an insert).
+         *
+         *     Engine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`
+         *     (repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,
+         *     inclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`
+         *     (exact match on what `POST …/run` stored); and `end_user_id`, or the
+         *     app's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,
+         *     not a 404.
+         */
         get: operations["list_runs_v1_runs_get"];
         put?: never;
         post?: never;
@@ -5665,9 +5676,15 @@ export interface components {
          *     the body was read by nobody at all.
          */
         RunFlowIn: {
+            /** End User Ref */
+            end_user_ref?: string | null;
             /** Input */
             input?: {
                 [key: string]: unknown;
+            } | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
             } | null;
         };
         /** RunOut */
@@ -5679,6 +5696,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** End User Id */
+            end_user_id?: string | null;
             /** Error */
             error: {
                 [key: string]: unknown;
@@ -5689,8 +5708,22 @@ export interface components {
             flow_version: number;
             /** Id */
             id: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Metered Steps
+             * @default 0
+             */
+            metered_steps: number;
             /** Output Ref */
             output_ref?: string | null;
+            /**
+             * Pinned Steps
+             * @default 0
+             */
+            pinned_steps: number;
             /** Started At */
             started_at: string | null;
             /** Status */
@@ -5712,6 +5745,11 @@ export interface components {
             total_cost_usd: number;
             /** Trigger Type */
             trigger_type?: string | null;
+            /**
+             * Unpriced Steps
+             * @default 0
+             */
+            unpriced_steps: number;
         };
         /**
          * RunOutputOut
@@ -6357,6 +6395,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** End User Id */
+            end_user_id?: string | null;
             /** Error */
             error: {
                 [key: string]: unknown;
@@ -6370,6 +6410,10 @@ export interface components {
             flow_version: number;
             /** Id */
             id: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
+            } | null;
             /**
              * Metered Steps
              * @default 0
@@ -7899,6 +7943,12 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string | null;
+                flow_id?: string | null;
+                status?: string[] | null;
+                since?: string | null;
+                until?: string | null;
+                end_user_id?: string | null;
+                end_user_ref?: string | null;
             };
             header?: never;
             path?: never;

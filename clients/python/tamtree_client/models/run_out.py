@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.run_out_error_type_0 import RunOutErrorType0
+    from ..models.run_out_metadata_type_0 import RunOutMetadataType0
 
 
 T = TypeVar("T", bound="RunOut")
@@ -27,11 +28,16 @@ class RunOut:
         id (str):
         started_at (Union[None, datetime.datetime]):
         status (str):
+        end_user_id (Union[None, Unset, str]):
+        metadata (Union['RunOutMetadataType0', None, Unset]):
+        metered_steps (Union[Unset, int]):  Default: 0.
         output_ref (Union[None, Unset, str]):
+        pinned_steps (Union[Unset, int]):  Default: 0.
         tokens_in (Union[Unset, int]):  Default: 0.
         tokens_out (Union[Unset, int]):  Default: 0.
         total_cost_usd (Union[Unset, float]):  Default: 0.0.
         trigger_type (Union[None, Unset, str]):
+        unpriced_steps (Union[Unset, int]):  Default: 0.
     """
 
     completed_at: Union[None, datetime.datetime]
@@ -42,15 +48,21 @@ class RunOut:
     id: str
     started_at: Union[None, datetime.datetime]
     status: str
+    end_user_id: Union[None, Unset, str] = UNSET
+    metadata: Union["RunOutMetadataType0", None, Unset] = UNSET
+    metered_steps: Union[Unset, int] = 0
     output_ref: Union[None, Unset, str] = UNSET
+    pinned_steps: Union[Unset, int] = 0
     tokens_in: Union[Unset, int] = 0
     tokens_out: Union[Unset, int] = 0
     total_cost_usd: Union[Unset, float] = 0.0
     trigger_type: Union[None, Unset, str] = UNSET
+    unpriced_steps: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.run_out_error_type_0 import RunOutErrorType0
+        from ..models.run_out_metadata_type_0 import RunOutMetadataType0
 
         completed_at: Union[None, str]
         if isinstance(self.completed_at, datetime.datetime):
@@ -80,11 +92,29 @@ class RunOut:
 
         status = self.status
 
+        end_user_id: Union[None, Unset, str]
+        if isinstance(self.end_user_id, Unset):
+            end_user_id = UNSET
+        else:
+            end_user_id = self.end_user_id
+
+        metadata: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.metadata, Unset):
+            metadata = UNSET
+        elif isinstance(self.metadata, RunOutMetadataType0):
+            metadata = self.metadata.to_dict()
+        else:
+            metadata = self.metadata
+
+        metered_steps = self.metered_steps
+
         output_ref: Union[None, Unset, str]
         if isinstance(self.output_ref, Unset):
             output_ref = UNSET
         else:
             output_ref = self.output_ref
+
+        pinned_steps = self.pinned_steps
 
         tokens_in = self.tokens_in
 
@@ -97,6 +127,8 @@ class RunOut:
             trigger_type = UNSET
         else:
             trigger_type = self.trigger_type
+
+        unpriced_steps = self.unpriced_steps
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -112,8 +144,16 @@ class RunOut:
                 "status": status,
             }
         )
+        if end_user_id is not UNSET:
+            field_dict["end_user_id"] = end_user_id
+        if metadata is not UNSET:
+            field_dict["metadata"] = metadata
+        if metered_steps is not UNSET:
+            field_dict["metered_steps"] = metered_steps
         if output_ref is not UNSET:
             field_dict["output_ref"] = output_ref
+        if pinned_steps is not UNSET:
+            field_dict["pinned_steps"] = pinned_steps
         if tokens_in is not UNSET:
             field_dict["tokens_in"] = tokens_in
         if tokens_out is not UNSET:
@@ -122,12 +162,15 @@ class RunOut:
             field_dict["total_cost_usd"] = total_cost_usd
         if trigger_type is not UNSET:
             field_dict["trigger_type"] = trigger_type
+        if unpriced_steps is not UNSET:
+            field_dict["unpriced_steps"] = unpriced_steps
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.run_out_error_type_0 import RunOutErrorType0
+        from ..models.run_out_metadata_type_0 import RunOutMetadataType0
 
         d = dict(src_dict)
 
@@ -186,6 +229,34 @@ class RunOut:
 
         status = d.pop("status")
 
+        def _parse_end_user_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        end_user_id = _parse_end_user_id(d.pop("end_user_id", UNSET))
+
+        def _parse_metadata(data: object) -> Union["RunOutMetadataType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                metadata_type_0 = RunOutMetadataType0.from_dict(data)
+
+                return metadata_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["RunOutMetadataType0", None, Unset], data)
+
+        metadata = _parse_metadata(d.pop("metadata", UNSET))
+
+        metered_steps = d.pop("metered_steps", UNSET)
+
         def _parse_output_ref(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -194,6 +265,8 @@ class RunOut:
             return cast(Union[None, Unset, str], data)
 
         output_ref = _parse_output_ref(d.pop("output_ref", UNSET))
+
+        pinned_steps = d.pop("pinned_steps", UNSET)
 
         tokens_in = d.pop("tokens_in", UNSET)
 
@@ -210,6 +283,8 @@ class RunOut:
 
         trigger_type = _parse_trigger_type(d.pop("trigger_type", UNSET))
 
+        unpriced_steps = d.pop("unpriced_steps", UNSET)
+
         run_out = cls(
             completed_at=completed_at,
             created_at=created_at,
@@ -219,11 +294,16 @@ class RunOut:
             id=id,
             started_at=started_at,
             status=status,
+            end_user_id=end_user_id,
+            metadata=metadata,
+            metered_steps=metered_steps,
             output_ref=output_ref,
+            pinned_steps=pinned_steps,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             total_cost_usd=total_cost_usd,
             trigger_type=trigger_type,
+            unpriced_steps=unpriced_steps,
         )
 
         run_out.additional_properties = d

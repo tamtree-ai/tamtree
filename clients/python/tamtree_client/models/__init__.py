@@ -406,8 +406,10 @@ from .run_event_payload_out_messages_item import RunEventPayloadOutMessagesItem
 from .run_event_v1_page import RunEventV1Page
 from .run_flow_in import RunFlowIn
 from .run_flow_in_input_type_0 import RunFlowInInputType0
+from .run_flow_in_metadata_type_0 import RunFlowInMetadataType0
 from .run_out import RunOut
 from .run_out_error_type_0 import RunOutErrorType0
+from .run_out_metadata_type_0 import RunOutMetadataType0
 from .run_output_out import RunOutputOut
 from .run_output_out_ports import RunOutputOutPorts
 from .run_output_out_ports_additional_property_item import RunOutputOutPortsAdditionalPropertyItem
@@ -465,6 +467,7 @@ from .studio_flow_page import StudioFlowPage
 from .studio_flow_update import StudioFlowUpdate
 from .studio_run_out import StudioRunOut
 from .studio_run_out_error_type_0 import StudioRunOutErrorType0
+from .studio_run_out_metadata_type_0 import StudioRunOutMetadataType0
 from .studio_run_page import StudioRunPage
 from .studio_step_out import StudioStepOut
 from .studio_step_out_error_type_0 import StudioStepOutErrorType0
@@ -954,8 +957,10 @@ __all__ = (
     "RunEventV1Page",
     "RunFlowIn",
     "RunFlowInInputType0",
+    "RunFlowInMetadataType0",
     "RunOut",
     "RunOutErrorType0",
+    "RunOutMetadataType0",
     "RunOutputOut",
     "RunOutputOutPorts",
     "RunOutputOutPortsAdditionalPropertyItem",
@@ -1013,6 +1018,7 @@ __all__ = (
     "StudioFlowUpdate",
     "StudioRunOut",
     "StudioRunOutErrorType0",
+    "StudioRunOutMetadataType0",
     "StudioRunPage",
     "StudioStepOut",
     "StudioStepOutErrorType0",

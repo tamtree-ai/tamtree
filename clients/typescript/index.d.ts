@@ -309,6 +309,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Run
+         * @description A person asking a run to stop (P0 gap: the engine has modelled
+         *     `cancelled` since P4.9 — the budget kill-switch, an approval gate's own
+         *     timeout — but nothing let a *person* ask for it; a runaway or simply
+         *     wrong run had no way to be killed).
+         *
+         *     Requests Temporal's own workflow cancellation; the workflow's T2.1
+         *     catch-all (`PipelineWorkflow`/`CrewWorkflow`'s outer `except
+         *     CancelledError`) finalizes the run row once cancellation is delivered —
+         *     this call does not wait for that, the same async contract `/human`
+         *     already has. A parked run cancels too and ends `cancelled`, not "still
+         *     waiting". Shared by the studio Stop button and the `/v1` route (engine
+         *     API A4 — §11.2 had listed it all along); the body is `/human`'s
+         *     `{run_id}` ack, so both async-accept routes answer alike.
+         */
+        post: operations["cancel_run_v1_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}/events": {
         parameters: {
             query?: never;
@@ -522,6 +554,28 @@ export interface paths {
          *     state). One transaction: a bad ref or a quarantining skill rolls it back.
          */
         post: operations["sync_import_v1_sync_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/usage/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Usage Summary V1
+         * @description Engine API A5: what this workspace has spent this month. A1's run
+         *     rollup answers "what did this run cost"; this answers "what has this
+         *     customer spent", the question a portal that bills or throttles asks.
+         */
+        get: operations["usage_summary_v1_v1_usage_summary_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -7903,6 +7957,37 @@ export interface operations {
             };
         };
     };
+    cancel_run_v1_runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_run_events_v1_runs__run_id__events_get: {
         parameters: {
             query?: {
@@ -8184,6 +8269,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    usage_summary_v1_v1_usage_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummaryOut"];
                 };
             };
         };

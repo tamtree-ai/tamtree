@@ -17834,6 +17834,46 @@
         "summary": "Get Run"
       }
     },
+    "/v1/runs/{run_id}/cancel": {
+      "post": {
+        "description": "A person asking a run to stop (P0 gap: the engine has modelled\n`cancelled` since P4.9 \u2014 the budget kill-switch, an approval gate's own\ntimeout \u2014 but nothing let a *person* ask for it; a runaway or simply\nwrong run had no way to be killed).\n\nRequests Temporal's own workflow cancellation; the workflow's T2.1\ncatch-all (`PipelineWorkflow`/`CrewWorkflow`'s outer `except\nCancelledError`) finalizes the run row once cancellation is delivered \u2014\nthis call does not wait for that, the same async contract `/human`\nalready has. A parked run cancels too and ends `cancelled`, not \"still\nwaiting\". Shared by the studio Stop button and the `/v1` route (engine\nAPI A4 \u2014 \u00a711.2 had listed it all along); the body is `/human`'s\n`{run_id}` ack, so both async-accept routes answer alike.",
+        "operationId": "cancel_run_v1_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Run"
+      }
+    },
     "/v1/runs/{run_id}/events": {
       "get": {
         "description": "Engine API A3: the persisted twin of `\u2026/stream` \u2014 how an app rebuilds a\nfinished run's trace, `awaiting_human` payload included, without having\nheld a stream open. `cursor` (a previous page's `next_cursor`) wins over\n`after_seq`; `types` is a comma-separated event filter.\n\n`token` events are absent (never persisted, \u00a76.10). Captured LLM\nprompt/response bodies are unreachable from `/v1` at any `seq`: they live\nbehind the studio's capture setting, and the object key that points at\none (`payload_ref`) is stripped here rather than handed to a client that\nhas no route to resolve it.",
@@ -18241,6 +18281,25 @@
           }
         },
         "summary": "Sync Import"
+      }
+    },
+    "/v1/usage/summary": {
+      "get": {
+        "description": "Engine API A5: what this workspace has spent this month. A1's run\nrollup answers \"what did this run cost\"; this answers \"what has this\ncustomer spent\", the question a portal that bills or throttles asks.",
+        "operationId": "usage_summary_v1_v1_usage_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Usage Summary V1"
       }
     },
     "/v1/widgets/{widget_id}/cancel": {

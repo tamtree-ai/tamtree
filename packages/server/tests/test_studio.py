@@ -2047,50 +2047,6 @@ async def test_cancelling_an_unknown_run_is_404(api: httpx.AsyncClient) -> None:
     assert resp.status_code == 404
 
 
-async def _bearer(client: httpx.AsyncClient, *scopes: str) -> dict[str, str]:
-    minted = await client.post(
-        "/api/keys", json={"name": "cancel", "scopes": list(scopes)}, headers=CSRF
-    )
-    assert minted.status_code == 201, minted.text
-    return {"Authorization": f"Bearer {minted.json()['key']}"}
-
-
-async def test_v1_cancel_stops_a_parked_run(stack: FastAPI, api: httpx.AsyncClient) -> None:
-    """Engine API A4: the Stop button's mechanism on `/v1`, under a real key —
-    scope-gated, tenant-scoped, and a parked run ends `cancelled`, not still
-    waiting."""
-    run = await _parked_run(api, "gated v1")
-    route = f"/v1/runs/{run['id']}/cancel"
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=stack), base_url="http://test"
-    ) as other:
-        register = await other.post(
-            "/api/auth/register",
-            json={
-                "name": "Other Tenant",
-                "email": f"other-{uuid.uuid4().hex[:10]}@example.com",
-                "password": "correct horse ok",
-            },
-            headers=CSRF,
-        )
-        assert register.status_code == 201, register.text
-        foreign = await api.post(route, headers=await _bearer(other, "run:flow"))
-    assert foreign.status_code == 404, foreign.text  # existence is not disclosed
-
-    forbidden = await api.post(route, headers=await _bearer(api, "read:runs"))
-    assert forbidden.status_code == 403, forbidden.text
-
-    key = await _bearer(api, "run:flow")
-    accepted = await api.post(route, headers=key)
-    assert accepted.status_code == 202, accepted.text
-    assert accepted.json() == {"run_id": run["id"]}
-    assert (await _wait_terminal(api, run["id"]))["status"] == "cancelled"
-
-    again = await api.post(route, headers=key)
-    assert again.status_code == 409, again.text
-
-
 # -- SSE stream -------------------------------------------------------------------
 
 

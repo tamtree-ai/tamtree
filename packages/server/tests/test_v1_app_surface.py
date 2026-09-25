@@ -332,6 +332,9 @@ async def test_wrong_scope_is_forbidden(
         response = await v1.get(route.format(id=run_id), headers=headers)
         assert response.status_code == 403, f"{route}: {response.text}"
         assert response.json()["error"]["code"] == "forbidden"
+    # A4: stopping a run is `run:flow`; reading one does not grant it.
+    cancel = await v1.post(f"/v1/runs/{run_id}/cancel", headers=await _headers(studio, "read:runs"))
+    assert cancel.status_code == 403, cancel.text
 
 
 async def test_another_workspaces_run_is_not_found(

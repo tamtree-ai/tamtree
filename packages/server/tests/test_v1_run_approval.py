@@ -53,13 +53,20 @@ class _SpyHandle:
             raise RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
         self._spy.signals.append({"workflow_id": self.workflow_id, "message": arg})
 
+    async def cancel(self) -> None:
+        if self._spy.gone:
+            raise RPCError("not found", RPCStatusCode.NOT_FOUND, b"")
+        self._spy.cancelled.append(self.workflow_id)
+
 
 class _SpyTemporal:
-    """Records the signals the route sends. `gone` reproduces the stale
-    pointer — the row still says parked, the execution no longer exists."""
+    """Records the signals and cancellations the routes send. `gone`
+    reproduces the stale pointer — the row still says parked, the execution
+    no longer exists."""
 
     def __init__(self) -> None:
         self.signals: list[dict[str, Any]] = []
+        self.cancelled: list[str] = []
         self.gone = False
 
     def get_workflow_handle(self, workflow_id: str) -> _SpyHandle:
@@ -290,3 +297,58 @@ async def test_only_approve_or_reject_are_accepted(
     run_id = await _seed_run(admin_engine, workspace_id)
     resp = await api.post(f"/v1/runs/{run_id}/human", json={"node_id": "gate", "decision": "edit"})
     assert resp.status_code == 422
+
+
+# -- engine API A4: POST /v1/runs/{run_id}/cancel ---------------------------------
+# The same `cancel_run` as the studio Stop button; `test_studio.py` drives a
+# real parked run through it to `cancelled`. These pin the `/v1` route.
+
+
+async def test_cancel_asks_the_runs_workflow_to_stop(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    spy_temporal: _SpyTemporal,
+) -> None:
+    run_id = await _seed_run(admin_engine, workspace_id)
+    resp = await api.post(f"/v1/runs/{run_id}/cancel")
+    assert resp.status_code == 202, resp.text
+    assert resp.json() == {"run_id": run_id}
+    assert spy_temporal.cancelled == [f"run-{run_id}"]
+    async with admin_engine.begin() as conn:
+        action = (
+            await conn.execute(
+                text("SELECT action FROM audit_log WHERE target_id = :id"), {"id": run_id}
+            )
+        ).scalar_one()
+    assert action == "run.cancel"
+
+
+async def test_cancelling_a_finished_run_is_409(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    workspace_id: str,
+    spy_temporal: _SpyTemporal,
+) -> None:
+    run_id = await _seed_run(admin_engine, workspace_id, status="succeeded")
+    resp = await api.post(f"/v1/runs/{run_id}/cancel")
+    assert resp.status_code == 409
+    assert resp.json()["error"]["code"] == "conflict"
+    assert spy_temporal.cancelled == []
+
+
+async def test_cancelling_another_workspaces_run_is_404(
+    api: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    spy_temporal: _SpyTemporal,
+) -> None:
+    other = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :slug, :slug)"),
+            {"id": other, "slug": f"ap-{other[:8]}"},
+        )
+    run_id = await _seed_run(admin_engine, other)
+    resp = await api.post(f"/v1/runs/{run_id}/cancel")
+    assert resp.status_code == 404
+    assert spy_temporal.cancelled == []

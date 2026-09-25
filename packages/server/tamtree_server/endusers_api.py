@@ -7,8 +7,8 @@ user id, an email — so later work (widgets P8, channel adapters post-v1) maps 
 raw channel id to a durable identity through `resolve_end_user`.
 
 The merge endpoint folds two identities into one: it re-points every FK that
-references the source (`conversations`, `end_user_identities`, scope=user
-`agent_memories`) onto the target and deletes the source, so a person first
+references the source (`conversations`, `runs`, `end_user_identities`,
+scope=user `agent_memories`) onto the target and deletes the source, so a person first
 seen as an anonymous widget visitor and later as a signed-in email becomes one
 memory subject.
 """
@@ -204,6 +204,11 @@ async def merge_end_users(
         await conn.execute(
             text("UPDATE conversations SET end_user_id = :target WHERE end_user_id = :source"),
             args,
+        )
+        # Engine API B1: an API-triggered run carries its own end user. Left
+        # behind, the source's DELETE below would null it (ON DELETE SET NULL).
+        await conn.execute(
+            text("UPDATE runs SET end_user_id = :target WHERE end_user_id = :source"), args
         )
         await conn.execute(
             text(

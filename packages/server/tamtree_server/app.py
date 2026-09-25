@@ -39,7 +39,7 @@ from tamtree_server.auth import (
     studio_router,
 )
 from tamtree_server.authz import enforce_studio_authz
-from tamtree_server.budgets_api import budgets_router
+from tamtree_server.budgets_api import budgets_router, usage_v1_router
 from tamtree_server.change_proposals_api import change_proposals_router
 from tamtree_server.code_egress_api import code_egress_router
 from tamtree_server.composer_api import composer_router
@@ -74,7 +74,7 @@ from tamtree_server.privacy_api import privacy_router
 from tamtree_server.settings import Settings
 from tamtree_server.studio import studio_flows_router
 from tamtree_server.telemetry import configure_telemetry
-from tamtree_server.v1 import ApiError, V1Deps
+from tamtree_server.v1 import ApiError, V1Deps, rate_limit_headers
 from tamtree_server.v1 import router as v1_router
 from tamtree_server.vector_store_connections import vector_store_connections_router
 from tamtree_server.vectorstores_api import vector_stores_router
@@ -434,6 +434,7 @@ def create_app(
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     app.include_router(v1_router)
+    app.include_router(usage_v1_router)  # month-to-date spend for API keys (engine API A5)
     if sync_router is not None:
         app.include_router(sync_router)  # git sync export/import (P9.6, admin scope)
     app.include_router(auth_router)
@@ -514,6 +515,18 @@ def create_app(
                 403, "forbidden", f"missing {CSRF_HEADER}: {CSRF_VALUE} header"
             ).response()
         return await call_next(request)
+
+    @app.middleware("http")
+    async def v1_rate_limit_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """Engine API A6: stamp every `/v1` response — a 429 and an SSE stream
+        included, which a dependency-injected `Response` would miss — with the
+        window `_v1_auth` counted it against."""
+        response = await call_next(request)
+        if request.url.path.startswith("/v1"):
+            response.headers.update(rate_limit_headers(request))
+        return response
 
     app.add_middleware(
         CORSMiddleware,

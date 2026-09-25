@@ -1,6 +1,7 @@
 """P4.9 budgets & usage studio surface (§10): `/api/budgets` — the single
 per-workspace monthly-limit row consumed by the kill-switch check — and
-`/api/usage/summary`, a month-to-date rollup over `usage_ledger`.
+`/api/usage/summary`, a month-to-date rollup over `usage_ledger`. Engine API
+A5 serves the same rollup to API keys as `/v1/usage/summary` (`read:usage`).
 
 Layering (§20.2): this module reads/writes only `budgets` and `usage_ledger`
 via plain SQL — it never imports `tamtree_ai`, so it stays outside the
@@ -20,11 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.cost_bands import cost_band_columns
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.v1 import ApiError, DepsDep, V1Deps, scope
 
-__all__ = ["budgets_router"]
+__all__ = ["budgets_router", "usage_v1_router"]
 
 budgets_router = APIRouter(prefix="/api", dependencies=[Depends(require_workspace)])
+#: Lives here rather than in `v1.py` because this module already imports `v1`
+#: (the `v1_evals` precedent); `app.py` mounts it beside the `/v1` router.
+usage_v1_router = APIRouter(prefix="/v1")
 
 
 @asynccontextmanager
@@ -210,9 +214,12 @@ async def delete_budget(ctx: WorkspaceDep, deps: DepsDep) -> Response:
     return Response(status_code=204)
 
 
-@budgets_router.get("/usage/summary")
-async def usage_summary(ctx: WorkspaceDep, deps: DepsDep) -> UsageSummaryOut:
-    async with _tx(deps, ctx.workspace_id) as conn:
+async def _usage_summary(deps: V1Deps, workspace_id: str) -> UsageSummaryOut:
+    """The month-to-date rollup both surfaces serve. The three cost bands go
+    out intact on `/v1` too: an app that bills or throttles on this number
+    must be able to tell an invoice from an estimate from an admission of
+    ignorance (`cost_bands`)."""
+    async with _tx(deps, workspace_id) as conn:
         totals = (
             await conn.execute(
                 text(
@@ -223,7 +230,7 @@ async def usage_summary(ctx: WorkspaceDep, deps: DepsDep) -> UsageSummaryOut:
                     " WHERE workspace_id = :ws"
                     " AND created_at >= date_trunc('month', now())"
                 ),
-                {"ws": ctx.workspace_id},
+                {"ws": workspace_id},
             )
         ).one()
         month = (
@@ -234,10 +241,10 @@ async def usage_summary(ctx: WorkspaceDep, deps: DepsDep) -> UsageSummaryOut:
                 text(
                     "SELECT COALESCE(SUM(size_bytes), 0) AS b FROM assets WHERE workspace_id = :ws"
                 ),
-                {"ws": ctx.workspace_id},
+                {"ws": workspace_id},
             )
         ).scalar_one()
-        budget = await _fetch_budget(conn, ctx.workspace_id)
+        budget = await _fetch_budget(conn, workspace_id)
     return UsageSummaryOut(
         month=str(month),
         tokens_in=int(totals.tokens_in),
@@ -249,3 +256,16 @@ async def usage_summary(ctx: WorkspaceDep, deps: DepsDep) -> UsageSummaryOut:
         storage_bytes=int(storage_bytes),
         budget=budget,
     )
+
+
+@budgets_router.get("/usage/summary")
+async def usage_summary(ctx: WorkspaceDep, deps: DepsDep) -> UsageSummaryOut:
+    return await _usage_summary(deps, ctx.workspace_id)
+
+
+@usage_v1_router.get("/usage/summary", dependencies=[scope("read:usage")])
+async def usage_summary_v1(deps: DepsDep) -> UsageSummaryOut:
+    """Engine API A5: what this workspace has spent this month. A1's run
+    rollup answers "what did this run cost"; this answers "what has this
+    customer spent", the question a portal that bills or throttles asks."""
+    return await _usage_summary(deps, deps.workspace_id)

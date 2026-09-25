@@ -73,7 +73,7 @@ from tamtree_server.concurrency import (
 )
 from tamtree_server.crypto import EnvelopeCrypto
 from tamtree_server.events import TERMINAL_EVENTS, RunEventStream, run_sse_frames
-from tamtree_server.ratelimit import KeyRateLimiter, RateLimited
+from tamtree_server.ratelimit import KeyRateLimiter, RateLimited, RateWindow
 
 _McpEndpoint = Callable[..., Awaitable[None]]
 _mcp_http_endpoint: _McpEndpoint | None = None
@@ -200,8 +200,9 @@ def _base_deps(request: Request) -> V1Deps:
     return deps
 
 
-# The SEC-A5 scope catalog (§11): `admin` is a superset of the other three.
-V1_SCOPES = ("run:flow", "read:runs", "write:flows", "admin")
+# The SEC-A5 scope catalog (§11): `admin` is a superset of the others.
+# `read:usage` (engine API A5) is opt-in — never in a fresh key's defaults.
+V1_SCOPES = ("run:flow", "read:runs", "write:flows", "read:usage", "admin")
 
 
 async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
@@ -218,7 +219,10 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
     P9.7: this is also the one chokepoint every keyed request passes, so the
     key's `rate_limit_rpm`/`daily_quota`/`max_concurrency` columns are
     enforced here (429; a concurrency permit is returned after the response
-    via the dependency teardown)."""
+    via the dependency teardown).
+
+    Engine API A6: the tightest counted window lands on `request.state` —
+    on a 429 too — for `rate_limit_headers` to turn into `X-RateLimit-*`."""
     route = request.scope.get("route")
     if (
         not isinstance(route, APIRoute)
@@ -248,12 +252,15 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
     holds_permit = False
     if limiter is not None and auth.limits.enforced():
         try:
-            holds_permit = await limiter.acquire(auth.limits)
+            admission = await limiter.admit(auth.limits)
         except RateLimited as error:
+            request.state.rate_window = error.window
             detail = (
                 {"retry_after_s": error.retry_after_s} if error.retry_after_s is not None else None
             )
             raise ApiError(429, error.code, error.message, detail=detail) from error
+        holds_permit = admission.permit
+        request.state.rate_window = admission.window
     try:
         yield auth.context
     finally:
@@ -262,6 +269,21 @@ async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
 
 
 V1AuthDep = Annotated[WorkspaceContext | None, Depends(_v1_auth)]
+
+
+def rate_limit_headers(request: Request) -> dict[str, str]:
+    """Engine API A6: the `X-RateLimit-*` headers for the window `_v1_auth`
+    counted this request against. Empty — the headers are omitted, never
+    zeroed — when the key has no rpm or daily limit (NULL = unlimited) or
+    Redis failed open: a `0` would read as "you have none left"."""
+    window: RateWindow | None = getattr(request.state, "rate_window", None)
+    if window is None:
+        return {}
+    return {
+        "X-RateLimit-Limit": str(window.limit),
+        "X-RateLimit-Remaining": str(window.remaining),
+        "X-RateLimit-Reset": str(window.reset_at),
+    }
 
 
 def scope(required: str) -> Any:
@@ -2056,6 +2078,7 @@ async def post_run_decision(
     return MessageAccepted(run_id=run_id)
 
 
+@router.post("/runs/{run_id}/cancel", status_code=202, dependencies=[scope("run:flow")])
 async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageAccepted:
     """A person asking a run to stop (P0 gap: the engine has modelled
     `cancelled` since P4.9 — the budget kill-switch, an approval gate's own
@@ -2066,8 +2089,10 @@ async def cancel_run(run_id: str, deps: DepsDep, context: V1AuthDep) -> MessageA
     catch-all (`PipelineWorkflow`/`CrewWorkflow`'s outer `except
     CancelledError`) finalizes the run row once cancellation is delivered —
     this call does not wait for that, the same async contract `/human`
-    already has. Studio-only (no `/v1` route): an operator action, same
-    surface as reading a step's output.
+    already has. A parked run cancels too and ends `cancelled`, not "still
+    waiting". Shared by the studio Stop button and the `/v1` route (engine
+    API A4 — §11.2 had listed it all along); the body is `/human`'s
+    `{run_id}` ack, so both async-accept routes answer alike.
     """
     if deps.temporal is None:
         raise ApiError(500, "internal", "temporal is unavailable")

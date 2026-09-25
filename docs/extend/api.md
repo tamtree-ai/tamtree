@@ -54,9 +54,25 @@ every route declares the scope it needs:
 | `run:flow` | trigger runs, open conversations, call flows-as-MCP-tools |
 | `read:runs` | read runs, steps, conversation state |
 | `write:flows` | create / update / publish flows |
+| `read:usage` | month-to-date spend and budget (opt-in, not a default) |
 | `admin` | workspace + Git-sync administration |
 
-Keys can carry per-key rate limits (rpm / daily quota / max concurrency).
+Keys can carry per-key rate limits (rpm / daily quota / max concurrency). A
+key with an rpm or daily limit gets these headers on every `/v1` response,
+including the `429`, so a client can slow down before it is refused:
+
+```
+X-RateLimit-Limit: 600
+X-RateLimit-Remaining: 597
+X-RateLimit-Reset: 1789012860     # unix seconds, when the window resets
+```
+
+They describe whichever window has fewer requests left. They are **absent**
+when the key has no rpm or daily limit, and when the limiter cannot reach its
+store, which admits the request rather than blocking it. Absent means
+unlimited, not zero. A concurrency cap alone adds no headers. The `429` body
+still carries its code (`rate_limited`, `quota_exhausted`,
+`too_many_concurrent`) and `retry_after_s`.
 
 ## The core flow
 
@@ -107,6 +123,39 @@ curl "https://<host>/v1/runs/$RUN_ID/events?types=awaiting_human" \
   types are added over time: ignore an `event` you do not recognise.
 
 All three need `read:runs`. A run in another workspace is `404`, never `403`.
+
+## Stopping a run
+
+```sh
+curl -X POST https://<host>/v1/runs/$RUN_ID/cancel -H "Authorization: Bearer $KEY"
+# → 202 {"run_id": "…"}
+```
+
+Needs `run:flow`. The call asks the run to stop and returns without waiting;
+poll `GET /v1/runs/{id}` until it reads `cancelled`. A run parked on an approval
+cancels too, and it ends `cancelled`, not still waiting. A run that has
+already finished returns `409 conflict`.
+
+## Spend
+
+```sh
+curl https://<host>/v1/usage/summary -H "Authorization: Bearer $KEY"
+# → {"month": "2026-09", "tokens_in": …, "tokens_out": …,
+#    "cost_usd": 41.88, "cost_exact": 39.10, "cost_estimated": 2.78,
+#    "unpriced_calls": 12, "storage_bytes": …, "budget": {…} | null}
+```
+
+Month-to-date for the key's workspace. It needs `read:usage`, which a new key
+does **not** carry by default, so add it when you mint the key. The response is
+the same one the studio's Budgets page reads.
+
+- **`cost_usd` is not the whole bill.** It is `cost_exact` (the provider's own
+  number) plus `cost_estimated` (priced from a public rate card).
+  `unpriced_calls` counts model calls nothing could price. If you bill or
+  throttle on this figure, look at all three: a zero `cost_usd` with a non-zero
+  `unpriced_calls` means unmeasured spend, not free spend.
+- **`storage_bytes` is all-time.** It is what the workspace holds in the Asset
+  Library now, not what it added this month.
 
 ## Pagination and errors
 

@@ -1,7 +1,8 @@
 """Engine API accept suite: the `/v1` surface an app built on Tamtree reads.
 
 Batch A — a run's usage rollup, trigger and output pointer on `RunOut` (A1),
-its assembled output (A2) and its persisted trace (A3). Each route is driven
+its assembled output (A2), its persisted trace (A3) and the workspace's
+month-to-date spend (A5). Each route is driven
 with a real minted API key, so scope enforcement and key-resolved tenancy are
 the production path, not a bootstrap shortcut:
 
@@ -352,3 +353,73 @@ async def test_another_workspaces_run_is_not_found(
         response = await v1.get(route.format(id=foreign), headers=headers)
         assert response.status_code == 404, f"{route}: {response.text}"
         assert response.json()["error"]["code"] == "not_found"
+
+
+# -- A5: month-to-date spend -----------------------------------------------------
+
+
+async def _seed_spend(engine: AsyncEngine, workspace_id: str) -> None:
+    """One row in each cost band: an invoice, an estimate, and a call nothing
+    could price."""
+    rows = [
+        (1000, 200, "0.0120", "billed"),
+        (500, 100, "0.0040", "catalog"),
+        (300, 50, "0", "unpriced"),
+    ]
+    async with engine.begin() as conn:
+        for tokens_in, tokens_out, cost_usd, cost_source in rows:
+            await conn.execute(
+                text(
+                    "INSERT INTO usage_ledger (workspace_id, node_id, tokens_in, tokens_out,"
+                    " cost_usd, cost_source)"
+                    " VALUES (:ws, 'node-1', :tin, :tout, CAST(:cost AS numeric), :source)"
+                ),
+                {
+                    "ws": workspace_id,
+                    "tin": tokens_in,
+                    "tout": tokens_out,
+                    "cost": cost_usd,
+                    "source": cost_source,
+                },
+            )
+
+
+async def test_usage_summary_matches_the_studio_rollup(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    studio, workspace_id = tenant
+    await _seed_spend(admin_engine, workspace_id)
+    budget = await studio.put(
+        "/api/budgets", json={"monthly_limit_usd": "200", "enabled": True}, headers=CSRF
+    )
+    assert budget.status_code == 200, budget.text
+
+    response = await v1.get("/v1/usage/summary", headers=await _headers(studio, "read:usage"))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body == (await studio.get("/api/usage/summary")).json()
+    # The three bands survive onto /v1 intact — an invoice, an estimate, and
+    # an admission of ignorance, never collapsed into the one figure.
+    assert (body["tokens_in"], body["tokens_out"]) == (1800, 350)
+    assert float(body["cost_exact"]) == pytest.approx(0.012)
+    assert float(body["cost_estimated"]) == pytest.approx(0.004)
+    assert float(body["cost_usd"]) == pytest.approx(0.016)
+    assert body["unpriced_calls"] == 1
+    assert float(body["budget"]["monthly_limit_usd"]) == 200.0
+
+
+async def test_usage_summary_is_opt_in(
+    v1: httpx.AsyncClient, tenant: tuple[httpx.AsyncClient, str]
+) -> None:
+    """A key minted with the default scopes cannot read spend: `read:usage` is
+    never a default."""
+    studio, _ = tenant
+    minted = await _mint(studio)
+    assert "read:usage" not in minted["scopes"]
+    response = await v1.get(
+        "/v1/usage/summary", headers={"Authorization": f"Bearer {minted['key']}"}
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["error"]["code"] == "forbidden"

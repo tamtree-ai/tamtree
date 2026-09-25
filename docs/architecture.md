@@ -1114,6 +1114,7 @@ This carve-out is recorded as the sole exception to the "no table without `works
 # Execution (/v1, API-key auth)
 POST /v1/flows/{id}/run[/stream]      sync≤timeout | 202 | SSE (token+step)
 GET  /v1/runs/{id}[/steps|/stream]    status/trace/re-attach (Last-Event-ID)
+GET  /v1/runs/{id}/{output|events}    assembled output · persisted trace (after_seq/types)
 POST /v1/runs/{id}/{message|cancel|retry|feedback}
 POST /v1/flows/{id}/conversations     GET/POST /v1/conversations/{cid}[/message|/stream]
 POST /v1/widgets/{id}/session         origin-checked → visitor token (vt_…)

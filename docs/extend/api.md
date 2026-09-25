@@ -76,6 +76,38 @@ curl https://<host>/v1/runs/$RUN_ID -H "Authorization: Bearer $KEY"
 Pass an `Idempotency-Key` header on run/trigger requests to make retries safe —
 a replay returns the original run instead of starting a new one.
 
+## Reading a run's result
+
+A finished run carries what an app built on top needs, without a second system:
+
+```sh
+# Status, plus tokens_in / tokens_out / total_cost_usd, trigger_type, output_ref:
+curl https://<host>/v1/runs/$RUN_ID -H "Authorization: Bearer $KEY"
+
+# The run's assembled output, grouped by port:
+curl https://<host>/v1/runs/$RUN_ID/output -H "Authorization: Bearer $KEY"
+# → {"output_ref": "…", "ports": {"main": [{"json": {…}, "binary": null}]}}
+
+# The persisted trace, in seq order (filterable, pageable):
+curl "https://<host>/v1/runs/$RUN_ID/events?types=awaiting_human" \
+  -H "Authorization: Bearer $KEY"
+```
+
+- **Usage reads zero until the run is terminal.** The rollup is written once, on
+  the terminal transition — a partial number presented as a total would be worse
+  than a zero. For a live figure, sum the steps from `GET /v1/runs/{id}/steps`.
+- **No output is not no run.** A run still going, one that failed, or one that
+  wrote nothing returns `{"output_ref": null, "ports": {}}` with `200`. The output
+  is the flow's explicit *Respond to Webhook* step if it has one, else the last
+  step that wrote data.
+- **Events are the stream's persisted twin.** Use them to rebuild a finished
+  run's story — including what an approval gate asked — without having held
+  `…/stream` open. Page with `cursor` (or `after_seq`). `token` events are never
+  persisted, and captured LLM prompts are not reachable from `/v1`. New event
+  types are added over time: ignore an `event` you do not recognise.
+
+All three need `read:runs`. A run in another workspace is `404`, never `403`.
+
 ## Pagination and errors
 
 List endpoints page with `limit` and an opaque `cursor`; keep following the

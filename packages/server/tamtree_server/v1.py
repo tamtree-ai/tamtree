@@ -23,7 +23,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
@@ -379,6 +379,21 @@ class RunOut(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+    # Engine API A1 (ADR "/v1 is append-only"): the run's usage rollup and
+    # output pointer. Additive and defaulted, so a client written against the
+    # pre-A1 shape parses unchanged. The rollup is written by
+    # `record_run_status` on the terminal transition and reads **zero until the
+    # run ends** — a partial number presented as a total is worse than a zero;
+    # a live total is the sum of `GET …/steps`.
+    tokens_in: int = 0
+    tokens_out: int = 0
+    total_cost_usd: float = 0.0
+    #: How the run started — the `trigger_kind` enum (api, webhook, schedule,
+    #: chat, manual, error, eval, …). Always set on a served run.
+    trigger_type: str | None = None
+    #: The run's assembled output (`GET …/output` reads it); null until a
+    #: terminal transition wrote one, and on a run that produced none.
+    output_ref: str | None = None
 
 
 class RunPage(BaseModel):
@@ -411,6 +426,39 @@ class StepPage(BaseModel):
 class RunDetail(BaseModel):
     run: RunOut
     steps: list[StepOut]
+
+
+class RunOutputOut(BaseModel):
+    """The run's own assembled output (`runs.output_ref`) — the explicit
+    `respond_to_webhook` step if the flow has one, else the last step that
+    wrote a doc. `None`/empty ports on a run with no such step (still
+    correct: not every flow produces one, and a run still going has none yet).
+    Absence of output is not absence of a run, so this is never a 404."""
+
+    output_ref: str | None
+    ports: dict[str, list[dict[str, Any]]]
+
+
+class RunEventOut(BaseModel):
+    """One persisted §17.4 trace event (OB-T1). `payload` is the stored event
+    as it went out on the live stream, so a replayed run and a live one render
+    through the same code. The event union is append-only: a client must
+    ignore an `event` it does not recognise rather than fail on it."""
+
+    seq: int
+    event: str
+    member: str | None
+    iteration: int | None
+    step_id: str | None
+    created_at: datetime
+    payload: dict[str, Any]
+
+
+class RunEventV1Page(BaseModel):
+    items: list[RunEventOut]
+    #: The last `seq` returned, as an opaque string — pass it back as
+    #: `cursor`. Null when the page came back short (nothing further yet).
+    next_cursor: str | None
 
 
 # -- helpers ----------------------------------------------------------------
@@ -761,6 +809,11 @@ def _run_out(row: Any) -> RunOut:
         created_at=row.created_at,
         started_at=row.started_at,
         completed_at=row.completed_at,
+        tokens_in=int(row.tokens_in or 0),
+        tokens_out=int(row.tokens_out or 0),
+        total_cost_usd=float(row.total_cost_usd or 0),
+        trigger_type=row.trigger_type,
+        output_ref=str(row.output_ref) if row.output_ref else None,
     )
 
 
@@ -771,7 +824,8 @@ _FLOW_SELECT = (
 )
 
 _RUN_SELECT = (
-    "SELECT id, flow_id, flow_version, status, error, created_at, started_at, completed_at"
+    "SELECT id, flow_id, flow_version, status, error, created_at, started_at, completed_at,"
+    " tokens_in, tokens_out, total_cost_usd, trigger_type, output_ref"
     " FROM runs"
 )
 
@@ -1213,6 +1267,132 @@ async def get_run(run_id: str, deps: DepsDep) -> RunOut:
 async def get_run_steps(run_id: str, deps: DepsDep) -> StepPage:
     detail = await _fetch_run_detail(deps, run_id)
     return StepPage(items=detail.steps, next_cursor=None)
+
+
+async def read_run_output(deps: V1Deps, run_id: str) -> RunOutputOut:
+    """Shared by `/v1` and the studio's `/api/runs/{id}/output` (Engine API
+    A2 — lifted, not duplicated, the P10.12 way). `deps.workspace_id` scopes
+    it; a run outside that workspace 404s."""
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    async with _tx(deps) as conn:
+        row = (
+            await conn.execute(
+                text("SELECT output_ref FROM runs WHERE id = :run AND workspace_id = :ws"),
+                {"run": run_id, "ws": deps.workspace_id},
+            )
+        ).first()
+    if row is None:
+        raise ApiError(404, "not_found", f"run {run_id} not found")
+    ports: dict[str, list[dict[str, Any]]] = {}
+    if row.output_ref:
+        payload = await deps.object_store.get_json(str(row.output_ref))
+        if isinstance(payload, dict):
+            ports = payload
+    return RunOutputOut(output_ref=row.output_ref, ports=ports)
+
+
+EVENTS_DEFAULT_LIMIT = 200
+EVENTS_MAX_LIMIT = 500
+
+
+async def read_run_events(
+    deps: V1Deps, run_id: str, *, after_seq: int, types: str | None, limit: int
+) -> list[RunEventOut]:
+    """The run's persisted trace, in `seq` order — shared by `/v1` and the
+    studio's `/api/runs/{id}/events` (Engine API A3).
+
+    This is what makes a finished run's story survive — the live Redis stream
+    (`…/stream`) expires 24 h after the run ends, this does not (until the
+    workspace's retention window). `types` is a comma-separated filter over the
+    §17.4 discriminator; `after_seq` is the cursor. `limit` is clamped here.
+
+    Every query carries the `created_at >=` bound partition pruning needs: the
+    run's own `created_at`, minus a day of slack for a run that crossed
+    midnight on a month boundary.
+    """
+    limit = max(1, min(limit, EVENTS_MAX_LIMIT))
+    wanted = [kind.strip() for kind in (types or "").split(",") if kind.strip()]
+    params: dict[str, Any] = {
+        "id": run_id,
+        "ws": deps.workspace_id,
+        "after_seq": after_seq,
+        "limit": limit,
+    }
+    where = [
+        "run_id = :id",
+        "workspace_id = :ws",
+        "created_at >= :floor",
+        "seq > :after_seq",
+    ]
+    if wanted:
+        where.append("event = ANY(:types)")
+        params["types"] = wanted
+    async with _tx(deps) as conn:
+        run = (
+            await conn.execute(
+                text("SELECT created_at FROM runs WHERE id = :id AND workspace_id = :ws"),
+                {"id": run_id, "ws": deps.workspace_id},
+            )
+        ).first()
+        if run is None:
+            raise ApiError(404, "not_found", f"run {run_id} not found")
+        params["floor"] = run.created_at - timedelta(days=1)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT seq, event, member, iteration, step_id, created_at, payload"
+                    f" FROM run_events WHERE {' AND '.join(where)}"
+                    " ORDER BY seq LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+    return [RunEventOut(**dict(row._mapping)) for row in rows]
+
+
+@router.get("/runs/{run_id}/output", dependencies=[scope("read:runs")])
+async def get_run_output(run_id: str, deps: DepsDep) -> RunOutputOut:
+    """Engine API A2: the run's assembled output, `{output_ref, ports}`.
+    `{"output_ref": null, "ports": {}}` (200) while the run is going, when it
+    failed, or when it wrote nothing — absence of output is not absence of a
+    run."""
+    return await read_run_output(deps, run_id)
+
+
+@router.get("/runs/{run_id}/events", dependencies=[scope("read:runs")])
+async def get_run_events(
+    run_id: str,
+    deps: DepsDep,
+    after_seq: int = 0,
+    types: str | None = None,
+    limit: int = EVENTS_DEFAULT_LIMIT,
+    cursor: str | None = None,
+) -> RunEventV1Page:
+    """Engine API A3: the persisted twin of `…/stream` — how an app rebuilds a
+    finished run's trace, `awaiting_human` payload included, without having
+    held a stream open. `cursor` (a previous page's `next_cursor`) wins over
+    `after_seq`; `types` is a comma-separated event filter.
+
+    `token` events are absent (never persisted, §6.10). Captured LLM
+    prompt/response bodies are unreachable from `/v1` at any `seq`: they live
+    behind the studio's capture setting, and the object key that points at
+    one (`payload_ref`) is stripped here rather than handed to a client that
+    has no route to resolve it."""
+    if cursor is not None:
+        try:
+            after_seq = int(cursor)
+        except ValueError as error:
+            raise ApiError(422, "validation_error", "invalid cursor") from error
+    events = await read_run_events(deps, run_id, after_seq=after_seq, types=types, limit=limit)
+    items = [
+        event.model_copy(
+            update={"payload": {k: v for k, v in event.payload.items() if k != "payload_ref"}}
+        )
+        for event in events
+    ]
+    full = len(items) == max(1, min(limit, EVENTS_MAX_LIMIT))
+    return RunEventV1Page(items=items, next_cursor=str(items[-1].seq) if full and items else None)
 
 
 @router.get(

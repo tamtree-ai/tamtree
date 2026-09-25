@@ -1,0 +1,354 @@
+"""Engine API accept suite: the `/v1` surface an app built on Tamtree reads.
+
+Batch A — a run's usage rollup, trigger and output pointer on `RunOut` (A1),
+its assembled output (A2) and its persisted trace (A3). Each route is driven
+with a real minted API key, so scope enforcement and key-resolved tenancy are
+the production path, not a bootstrap shortcut:
+
+* happy path over a seeded terminal run;
+* wrong scope → 403 `forbidden`;
+* another workspace's run → 404, never 403 (existence is not disclosed);
+* cursor paging;
+* and, for events, that no captured-prompt pointer is reachable from `/v1`.
+
+Runs are seeded straight into Postgres: what is under test is the read
+surface, and the rollup that fills it is `record_run_status`'s — a real run
+proving the two meet is in `test_api_v1.py`.
+"""
+
+import json
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_engine import TQ_DEFAULT
+from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_sdk import PluginRegistry
+from tamtree_server.app import create_app
+from tamtree_server.auth import AuthDeps
+from tamtree_server.v1 import V1Deps
+
+from .test_api_keys import CSRF, _mint
+from .test_api_v1 import FLOW_DEFINITION
+
+OUTPUT = {"main": [{"json": {"sentiment": "positive"}, "binary": None}]}
+
+
+@pytest.fixture
+def object_store() -> InMemoryObjectStore:
+    return InMemoryObjectStore()
+
+
+@pytest.fixture
+def ws_app(app_engine: AsyncEngine, object_store: InMemoryObjectStore) -> FastAPI:
+    registry = PluginRegistry()
+    registry.discover()
+    return create_app(
+        V1Deps(
+            db=app_engine,
+            registry=registry,
+            workspace_id=str(uuid.uuid4()),  # decoy: the key decides
+            object_store=object_store,
+        ),
+        auth=AuthDeps(db=app_engine, jwt_secret="app-surface-secret-0123456789abc"),
+    )
+
+
+async def _register(app: FastAPI) -> tuple[httpx.AsyncClient, str]:
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    register = await client.post(
+        "/api/auth/register",
+        json={
+            "name": "App Owner",
+            "email": f"app-owner-{uuid.uuid4().hex[:10]}@example.com",
+            "password": "correct horse ok",
+        },
+        headers=CSRF,
+    )
+    assert register.status_code == 201, register.text
+    return client, str(register.json()["workspace_id"])
+
+
+@pytest.fixture
+async def v1(ws_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=ws_app), base_url="http://test"
+    ) as client:
+        yield client
+
+
+@pytest.fixture
+async def tenant(ws_app: FastAPI) -> AsyncIterator[tuple[httpx.AsyncClient, str]]:
+    studio, workspace_id = await _register(ws_app)
+    try:
+        yield studio, workspace_id
+    finally:
+        await studio.aclose()
+
+
+async def _headers(studio: httpx.AsyncClient, *scopes: str) -> dict[str, str]:
+    minted = await _mint(studio, scopes=list(scopes))
+    return {"Authorization": f"Bearer {minted['key']}"}
+
+
+async def _seed_run(
+    engine: AsyncEngine,
+    workspace_id: str,
+    *,
+    output_ref: str | None = None,
+    events: Sequence[tuple[str, dict[str, Any]]] = (),
+) -> str:
+    """A terminal run with a usage rollup, optionally an output pointer and a
+    persisted trace (seq 1..n in the order given)."""
+    flow_id, run_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                " draft_definition)"
+                " VALUES (:id, :ws, :name, 'pipeline', :tq, CAST(:definition AS jsonb))"
+            ),
+            {
+                "id": flow_id,
+                "ws": workspace_id,
+                "name": f"surface-{flow_id[:8]}",
+                "tq": TQ_DEFAULT,
+                "definition": json.dumps(FLOW_DEFINITION),
+            },
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, flow_version, status,"
+                " trigger_type, tokens_in, tokens_out, total_cost_usd, output_ref,"
+                " started_at, completed_at)"
+                " VALUES (:id, :ws, :flow, 1, 'succeeded', 'webhook', 4210, 880, 0.0231,"
+                " :output_ref, now(), now())"
+            ),
+            {"id": run_id, "ws": workspace_id, "flow": flow_id, "output_ref": output_ref},
+        )
+        for seq, (event, payload) in enumerate(events, start=1):
+            await conn.execute(
+                text(
+                    "INSERT INTO run_events (workspace_id, run_id, seq, event, payload)"
+                    " VALUES (:ws, :run_id, :seq, :event, CAST(:payload AS jsonb))"
+                ),
+                {
+                    "ws": workspace_id,
+                    "run_id": run_id,
+                    "seq": seq,
+                    "event": event,
+                    "payload": json.dumps({"event": event, **payload}),
+                },
+            )
+    return run_id
+
+
+# -- A1: RunOut widened --------------------------------------------------------
+
+
+async def test_run_reports_usage_trigger_and_output_pointer(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    studio, workspace_id = tenant
+    ref = f"ws/{workspace_id}/run/x/out.json"
+    run_id = await _seed_run(admin_engine, workspace_id, output_ref=ref)
+    headers = await _headers(studio, "read:runs")
+
+    run = await v1.get(f"/v1/runs/{run_id}", headers=headers)
+    assert run.status_code == 200, run.text
+    body = run.json()
+    assert body["tokens_in"] == 4210
+    assert body["tokens_out"] == 880
+    assert body["total_cost_usd"] == pytest.approx(0.0231)
+    assert body["trigger_type"] == "webhook"
+    assert body["output_ref"] == ref
+    # D1: widened, not widened into studio internals.
+    assert not {"trust_status", "trace_id", "error_details"} & body.keys()
+
+    # The list serializes through the same `_run_out`.
+    listed = await v1.get("/v1/runs", headers=headers)
+    assert listed.status_code == 200, listed.text
+    (item,) = [r for r in listed.json()["items"] if r["id"] == run_id]
+    assert item["tokens_in"] == 4210 and item["trigger_type"] == "webhook"
+
+    # The studio reads the same numbers off the same row.
+    studio_run = await studio.get(f"/api/runs/{run_id}", headers=CSRF)
+    assert studio_run.status_code == 200, studio_run.text
+    for field in ("tokens_in", "tokens_out", "total_cost_usd", "trigger_type", "output_ref"):
+        assert studio_run.json()[field] == body[field], field
+
+
+# -- A2: GET /v1/runs/{id}/output ---------------------------------------------
+
+
+async def test_output_returns_the_assembled_ports(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    studio, workspace_id = tenant
+    ref = f"ws/{workspace_id}/run/out.json"
+    await object_store.put_json(ref, OUTPUT)
+    run_id = await _seed_run(admin_engine, workspace_id, output_ref=ref)
+    headers = await _headers(studio, "read:runs")
+
+    response = await v1.get(f"/v1/runs/{run_id}/output", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"output_ref": ref, "ports": OUTPUT}
+
+    # Lifted, not duplicated: the studio route answers identically.
+    studio_output = await studio.get(f"/api/runs/{run_id}/output", headers=CSRF)
+    assert studio_output.json() == response.json()
+
+
+async def test_a_run_with_no_output_is_empty_not_missing(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    studio, workspace_id = tenant
+    run_id = await _seed_run(admin_engine, workspace_id)
+    headers = await _headers(studio, "read:runs")
+
+    response = await v1.get(f"/v1/runs/{run_id}/output", headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"output_ref": None, "ports": {}}
+
+
+# -- A3: GET /v1/runs/{id}/events ---------------------------------------------
+
+
+_TRACE: list[tuple[str, dict[str, Any]]] = [
+    ("step_start", {"node_id": "start"}),
+    ("llm_call", {"model": "m", "provider": "p", "payload_ref": "ws/secret/prompt.json"}),
+    ("awaiting_human", {"kind": "approval", "prompt": "Refund 240?", "node_id": "gate"}),
+    ("step_complete", {"node_id": "gate"}),
+    ("run_complete", {"status": "succeeded"}),
+]
+
+
+async def test_events_replay_the_trace_in_seq_order(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    studio, workspace_id = tenant
+    run_id = await _seed_run(admin_engine, workspace_id, events=_TRACE)
+    headers = await _headers(studio, "read:runs")
+
+    response = await v1.get(f"/v1/runs/{run_id}/events", headers=headers)
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert [item["seq"] for item in page["items"]] == [1, 2, 3, 4, 5]
+    assert [item["event"] for item in page["items"]] == [event for event, _ in _TRACE]
+    assert page["next_cursor"] is None
+
+    parked = await v1.get(
+        f"/v1/runs/{run_id}/events", params={"types": "awaiting_human"}, headers=headers
+    )
+    (gate,) = parked.json()["items"]
+    assert gate["seq"] == 3
+    assert gate["payload"]["prompt"] == "Refund 240?"
+
+
+async def test_events_never_expose_a_captured_payload_pointer(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    studio, workspace_id = tenant
+    run_id = await _seed_run(admin_engine, workspace_id, events=_TRACE)
+    headers = await _headers(studio, "read:runs")
+
+    response = await v1.get(f"/v1/runs/{run_id}/events", headers=headers)
+    assert response.status_code == 200, response.text
+    assert "payload_ref" not in response.text
+    (llm,) = [item for item in response.json()["items"] if item["event"] == "llm_call"]
+    assert llm["payload"]["model"] == "m"
+
+    # The studio's own trace keeps the pointer its payload route resolves.
+    studio_events = await studio.get(f"/api/runs/{run_id}/events", headers=CSRF)
+    assert "payload_ref" in studio_events.text
+    # …and that route has no `/v1` twin.
+    twin = await v1.get(f"/v1/runs/{run_id}/events/2/payload", headers=headers)
+    assert twin.status_code == 404, twin.text
+
+
+async def test_events_page_by_cursor(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    studio, workspace_id = tenant
+    run_id = await _seed_run(admin_engine, workspace_id, events=_TRACE)
+    headers = await _headers(studio, "read:runs")
+
+    seen: list[int] = []
+    cursor: str | None = None
+    for _ in range(10):
+        params: dict[str, Any] = {"limit": 2}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = (await v1.get(f"/v1/runs/{run_id}/events", params=params, headers=headers)).json()
+        seen.extend(item["seq"] for item in page["items"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == [1, 2, 3, 4, 5]
+
+    # `after_seq` is the same cursor, spelled as a number.
+    tail = await v1.get(f"/v1/runs/{run_id}/events", params={"after_seq": 3}, headers=headers)
+    assert [item["seq"] for item in tail.json()["items"]] == [4, 5]
+
+    bad = await v1.get(f"/v1/runs/{run_id}/events", params={"cursor": "x"}, headers=headers)
+    assert bad.status_code == 422, bad.text
+    assert bad.json()["error"]["code"] == "validation_error"
+
+
+# -- scope + tenancy, every batch-A route --------------------------------------
+
+
+_READS = ("/v1/runs/{id}", "/v1/runs/{id}/output", "/v1/runs/{id}/events")
+
+
+async def test_wrong_scope_is_forbidden(
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+) -> None:
+    studio, workspace_id = tenant
+    run_id = await _seed_run(admin_engine, workspace_id, events=_TRACE)
+    headers = await _headers(studio, "write:flows")
+    for route in _READS:
+        response = await v1.get(route.format(id=run_id), headers=headers)
+        assert response.status_code == 403, f"{route}: {response.text}"
+        assert response.json()["error"]["code"] == "forbidden"
+
+
+async def test_another_workspaces_run_is_not_found(
+    ws_app: FastAPI,
+    v1: httpx.AsyncClient,
+    tenant: tuple[httpx.AsyncClient, str],
+    admin_engine: AsyncEngine,
+    object_store: InMemoryObjectStore,
+) -> None:
+    studio, _ = tenant
+    other_studio, other_workspace = await _register(ws_app)
+    await other_studio.aclose()
+    ref = f"ws/{other_workspace}/run/out.json"
+    await object_store.put_json(ref, OUTPUT)
+    foreign = await _seed_run(admin_engine, other_workspace, output_ref=ref, events=_TRACE)
+
+    headers = await _headers(studio, "read:runs")
+    for route in _READS:
+        response = await v1.get(route.format(id=foreign), headers=headers)
+        assert response.status_code == 404, f"{route}: {response.text}"
+        assert response.json()["error"]["code"] == "not_found"

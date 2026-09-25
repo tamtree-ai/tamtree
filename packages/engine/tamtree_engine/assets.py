@@ -411,6 +411,17 @@ class DbAssetStore:
                 metadata=metadata,
                 created_by_run_id=self._run_id,
             )
+            # Engine API D1: link the run to whatever row the save resolved
+            # to. A deduped save returns an older run's row, and
+            # `created_by_run_id` alone would leave this run with no assets.
+            if self._run_id is not None:
+                await conn.execute(
+                    text(
+                        "INSERT INTO run_assets (workspace_id, run_id, asset_id)"
+                        " VALUES (:ws, :run, :asset) ON CONFLICT DO NOTHING"
+                    ),
+                    {"ws": self._workspace_id, "run": self._run_id, "asset": record.id},
+                )
         return _to_info(record)
 
     async def resolve(

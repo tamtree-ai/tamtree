@@ -40,6 +40,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
         BinaryGcWorkflow,
+        CallbackDeliveryWorkflow,
         CodePackageResolveWorkflow,
         ComposerWorkflow,
         CrewWorkflow,
@@ -197,6 +198,7 @@ class TestConnectionWorkflow:
 
 WORKFLOWS: list[type] = [
     BinaryGcWorkflow,
+    CallbackDeliveryWorkflow,
     CodePackageResolveWorkflow,
     ComposerWorkflow,
     CrewWorkflow,

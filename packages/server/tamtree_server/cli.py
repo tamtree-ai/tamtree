@@ -342,6 +342,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         tool_runtime=tool_runtime,
         ledger=_ledger_composer,
     )
+    from tamtree_server.callbacks import HttpOutputDeliverer
+
+    callbacks = HttpOutputDeliverer(
+        db_engine, crypto, block_private=settings.egress_block_private_effective()
+    )
     return RuntimeContext(
         registry=registry,
         settings=EngineSettings(
@@ -403,6 +408,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # `ctx.assets` (`DbAssetStore` sets RLS `app.workspace_id` per txn;
         # migration 0044 grants the engine role INSERT + SELECT on `assets`).
         asset_db=db_engine.begin,
+        # Engine API E1-E3: a flow's callback, read and delivered on the engine
+        # role. One object serves both seams: whether a flow has a callback
+        # (asked at plan load) and the signed POST itself.
+        deliverer=callbacks,
+        callbacks=callbacks,
         # P2.1 (D-K10): the retrieval seam behind both knowledge nodes — the
         # `knowledge_search` node through `ctx.knowledge()`, and P6.2's
         # `tamtree.retrieve` through `ctx.knowledge_search()`. The same service

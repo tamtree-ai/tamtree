@@ -76,6 +76,7 @@ from tamtree_engine.models import (
     BinaryGcInput,
     BinaryGcResult,
     CollectLoopIterationInput,
+    DeliveryRequest,
     EmitOutputInput,
     ErrorRunInput,
     EvaluateLoopConditionInput,
@@ -1147,7 +1148,15 @@ class PipelineActivities:
             # without a default starts as None, which is what an unwritten
             # variable reads as anyway.
             variable_defaults={spec.name: spec.default for spec in definition.variables},
+            callbacks=await self._has_callback(run),
         )
+
+    async def _has_callback(self, run: RunInput) -> bool:
+        """Engine API E1: whether this run's edges are delivered anywhere. A
+        nested run shares its parent's row and never delivers on its own."""
+        if run.nested or self._ctx.callbacks is None or self._ctx.deliverer is None:
+            return False
+        return await self._ctx.callbacks.has_callback(run.workspace_id, run.flow_id)
 
     async def _resolve_child_flow(
         self, run: RunInput, node: NodeInstance, param: str, what: str, kind: str
@@ -2515,6 +2524,11 @@ class PipelineActivities:
                     # Both are recorded on the decision's audit row.
                     "subject": subject,
                     "attachments": attachments,
+                    # Engine API C1: when silence decides, and which way. The
+                    # approvals inbox reads these from the park instead of
+                    # re-deriving the node's params (0 = waits forever).
+                    "timeout_s": _approval_timeout_s(node),
+                    "on_timeout": _approval_on_timeout(node),
                 },
             ),
             workspace_id=inp.run.workspace_id,
@@ -2615,13 +2629,22 @@ class PipelineActivities:
     @activity.defn
     @run_error_boundary
     async def emit_output(self, inp: EmitOutputInput) -> None:
-        """Deliver to the run's destination (§6.5). No configured deliverer
-        (editor test runs, CLI) is a no-op; webhook/API destinations land at
-        P1.8+."""
+        """Deliver one run edge to the flow's callback (§6.5; engine API E1/E3).
+        No configured deliverer (editor test runs, CLI) is a no-op.
+
+        Runs inside `CallbackDeliveryWorkflow`, never inside the run's own
+        workflow, so a slow receiver cannot hold the run up. The deliverer
+        raises typed `ApplicationError`s: a refused destination is final, and
+        a receiver that did not answer 2xx is retried."""
         if self._ctx.deliverer is None:
             return
-        payload = await self._store().get_json(inp.output_ref) if inp.output_ref else None
-        await self._ctx.deliverer.deliver(inp.run.run_id, inp.idempotency_key, payload)
+        await self._ctx.deliverer.deliver(
+            inp.run.run_id,
+            inp.idempotency_key,
+            DeliveryRequest(
+                event=inp.event, workspace_id=inp.run.workspace_id, flow_id=inp.run.flow_id
+            ),
+        )
 
     @activity.defn
     @run_error_boundary

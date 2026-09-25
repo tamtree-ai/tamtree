@@ -17,6 +17,7 @@ resolve outside the request's workspace; downloads are served attachment-only
 from __future__ import annotations
 
 import json
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -34,11 +35,22 @@ from tamtree_server import assets_service
 from tamtree_server.assets_service import AssetRecord
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.settings import Settings
-from tamtree_server.v1 import ApiError, DepsDep, V1Deps
+from tamtree_server.v1 import (
+    DEFAULT_PAGE_LIMIT,
+    ApiError,
+    DepsDep,
+    V1Deps,
+    _page_query,
+    scope,
+)
 
-__all__ = ["assets_router"]
+__all__ = ["assets_router", "assets_v1_router"]
 
 assets_router = APIRouter(prefix="/api/assets", dependencies=[Depends(require_workspace)])
+# Engine API D1: a run's assets for API keys (`read:assets`). Lives here, not in
+# `v1.py`, because this module already imports `v1` (the A5 `usage_v1_router`
+# precedent).
+assets_v1_router = APIRouter(prefix="/v1")
 
 
 @asynccontextmanager
@@ -264,12 +276,19 @@ async def get_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> AssetOut
 async def download_asset(
     asset_id: str, ctx: WorkspaceDep, deps: DepsDep, request: Request
 ) -> Response:
-    store = _store(deps, ctx.workspace_id)
     async with _tx(deps, ctx.workspace_id) as conn:
         record = await assets_service.get_asset(conn, ctx.workspace_id, asset_id)
     if record is None:
         raise ApiError(404, "not_found", f"asset {asset_id} not found")
+    return await asset_content_response(_store(deps, ctx.workspace_id), record, request)
 
+
+async def asset_content_response(
+    store: WorkspaceObjectStore, record: AssetRecord, request: Request
+) -> Response:
+    """The bytes of an asset the caller is already allowed to read — shared by
+    the studio download and `/v1/assets/{id}/content` (engine API D1), which
+    differ only in who may reach which row."""
     # P14 T9.4: on a SaaS S3 deployment that opts in (setting default off),
     # hand the client a short-TTL presigned URL and 302 to it, so large media
     # is fetched straight from S3 instead of proxied byte-for-byte through the
@@ -296,18 +315,23 @@ async def download_asset(
     try:
         first_chunk = await stream.__anext__()
     except StopAsyncIteration:
-        raise ApiError(404, "not_found", f"asset {asset_id} has no stored content") from None
+        raise ApiError(404, "not_found", f"asset {record.id} has no stored content") from None
 
     async def _body() -> AsyncIterator[bytes]:
         yield first_chunk
         async for chunk in stream:
             yield chunk
 
-    # Attachment-only (SEC-E5): never render workspace content inline.
+    # Attachment-only (SEC-E5): never render workspace content inline, and never
+    # let a browser sniff it into something renderable. The edge sets `nosniff`
+    # too, but a deployment without Caddy in front must not depend on it.
     return StreamingResponse(
         _body(),
         media_type=record.mime_type,
-        headers={"Content-Disposition": _content_disposition(record.name)},
+        headers={
+            "Content-Disposition": _content_disposition(record.name),
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -337,3 +361,116 @@ async def delete_asset(asset_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respo
     # residual failure is an orphaned object, never a row pointing at absent bytes.
     await store.delete_prefix(storage_key)
     return Response(status_code=204)
+
+
+# -- /v1 (engine API D1) ------------------------------------------------------
+
+
+class RunAssetOut(BaseModel):
+    """An asset as `/v1` shows it: what an app needs to label and fetch it.
+    `run_id` is the run it was listed under — a deduped asset is listed under
+    every run that saved it, not only the one that first wrote the bytes."""
+
+    id: str
+    name: str
+    kind: str
+    mime_type: str
+    size_bytes: int
+    created_at: datetime
+    run_id: str
+
+
+class RunAssetPage(BaseModel):
+    items: list[RunAssetOut]
+    next_cursor: str | None
+
+
+def _uuid_or_404(value: str, what: str) -> None:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        raise ApiError(404, "not_found", f"{what} {value} not found") from None
+
+
+@assets_v1_router.get("/runs/{run_id}/assets", dependencies=[scope("read:assets")])
+async def list_run_assets(
+    run_id: str, deps: DepsDep, limit: int = DEFAULT_PAGE_LIMIT, cursor: str | None = None
+) -> RunAssetPage:
+    """The assets a run saved (`Save Asset`), cursor-paged on the asset id.
+    An empty page when the run saved nothing; 404 when the run is not this
+    workspace's. Uploaded library assets never appear: `/v1` reads only what a
+    run the caller can see produced."""
+    _uuid_or_404(run_id, "run")
+    limit, cursor = _page_query(limit, cursor)
+    params: dict[str, Any] = {"run": run_id, "ws": deps.workspace_id, "limit": limit}
+    after = ""
+    if cursor:
+        after = " AND l.asset_id > :cursor"
+        params["cursor"] = cursor
+    async with _tx(deps, deps.workspace_id) as conn:
+        run = (
+            await conn.execute(
+                text("SELECT 1 FROM runs WHERE id = :run AND workspace_id = :ws"),
+                {"run": run_id, "ws": deps.workspace_id},
+            )
+        ).first()
+        if run is None:
+            raise ApiError(404, "not_found", f"run {run_id} not found")
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT a.id, a.name, a.kind, a.mime_type, a.size_bytes, a.created_at,"
+                    " l.run_id FROM run_assets l JOIN assets a ON a.id = l.asset_id"
+                    f" WHERE l.run_id = :run AND l.workspace_id = :ws{after}"
+                    " ORDER BY l.asset_id LIMIT :limit"
+                ),
+                params,
+            )
+        ).all()
+    return RunAssetPage(
+        items=[
+            RunAssetOut(
+                id=str(row.id),
+                name=row.name,
+                kind=row.kind,
+                mime_type=row.mime_type,
+                size_bytes=int(row.size_bytes),
+                created_at=row.created_at,
+                run_id=str(row.run_id),
+            )
+            for row in rows
+        ],
+        next_cursor=str(rows[-1].id) if len(rows) == limit else None,
+    )
+
+
+@assets_v1_router.get(
+    "/assets/{asset_id}/content",
+    dependencies=[scope("read:assets")],
+    response_class=StreamingResponse,
+)
+async def download_run_asset(asset_id: str, deps: DepsDep, request: Request) -> Response:
+    """An asset's bytes, always as an attachment. Readable only when some run
+    in this workspace saved it; an asset that exists but no run reaches (an
+    uploaded brand asset, say) is a 404 exactly like one that does not exist,
+    so the status never confirms an id is real."""
+    _uuid_or_404(asset_id, "asset")
+    async with _tx(deps, deps.workspace_id) as conn:
+        reached = (
+            await conn.execute(
+                text(
+                    # A link outlives neither its run nor its asset (both FKs
+                    # cascade), so a link is proof enough.
+                    "SELECT 1 FROM run_assets WHERE asset_id = :id AND workspace_id = :ws LIMIT 1"
+                ),
+                {"id": asset_id, "ws": deps.workspace_id},
+            )
+        ).first()
+        record = (
+            await assets_service.get_asset(conn, deps.workspace_id, asset_id)
+            if reached is not None
+            else None
+        )
+    if record is None:
+        raise ApiError(404, "not_found", f"asset {asset_id} not found")
+    return await asset_content_response(_store(deps, deps.workspace_id), record, request)

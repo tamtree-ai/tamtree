@@ -21,6 +21,7 @@ __all__ = [
     "ApprovalPark",
     "AsyncGuardrailInput",
     "AttachmentRef",
+    "CallbackEvent",
     "CodePackageResolveFail",
     "CodePackageResolveInput",
     "CodePackageResolveResult",
@@ -32,6 +33,7 @@ __all__ = [
     "CrewRunInput",
     "CrewSegmentInput",
     "CrewSpec",
+    "DeliveryRequest",
     "EmitOutputInput",
     "ErrorReport",
     "ErrorRunInput",
@@ -800,10 +802,29 @@ class PublishedFlow(BaseModel):
     task_queue: str
 
 
+#: Engine API E3: the two run edges an app is told about.
+CallbackEvent = Literal["run.completed", "run.awaiting_human"]
+
+
 class EmitOutputInput(BaseModel):
     run: RunInput
     output_ref: str | None
     idempotency_key: str
+    #: Engine API E3: which edge fired. Defaulted, so a history written before
+    #: callbacks existed still decodes.
+    event: CallbackEvent = "run.completed"
+
+
+class DeliveryRequest(BaseModel):
+    """What `emit_output` hands an `OutputDeliverer` as its `payload` (engine
+    API E1). The Protocol's signature is unchanged; this is the shape its
+    `payload: Any` carries. The engine sends coordinates, not a body: the
+    deliverer reads the run itself, so what it sends is what `/v1` would show
+    at that moment."""
+
+    event: CallbackEvent
+    workspace_id: str
+    flow_id: str
 
 
 class FinalizeRunInput(BaseModel):
@@ -1019,6 +1040,11 @@ class WorkflowPlan(BaseModel):
     # workflow seeds the run's state without a second load. A dict, not the
     # specs: the workflow only ever needs the starting values.
     variable_defaults: dict[str, Any] = Field(default_factory=dict)
+    # Engine API E1: this flow has a callback configured, read once at plan
+    # load, so a run that nobody is listening to starts no delivery workflow.
+    # A callback therefore applies to runs started after it was set. Default
+    # False: a replayed history without it never delivers.
+    callbacks: bool = False
 
     def should_run(self, node_id: str, results: Mapping[str, StepResult]) -> bool:
         """A node runs when any incoming data edge's source emitted items on

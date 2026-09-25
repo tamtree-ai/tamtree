@@ -1291,6 +1291,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#transparency" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transparency
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#human-in-the-loop" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2734,6 +2745,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
@@ -2861,6 +2900,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#transparency" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transparency
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#human-in-the-loop" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2966,7 +3016,8 @@ else.</p>
 <li><strong>Name</strong> it and pick the <strong>crew workflow</strong> it drives (chat widgets run on a
    crew).</li>
 <li>Tune the <strong>display</strong> — mode (bubble / window / fullscreen / inline), accent
-   color, header title, greeting, and composer placeholder.</li>
+   color, header title, greeting, composer placeholder, and the
+   <a href="#transparency">transparency tier</a> (minimal / grounded).</li>
 <li>Add the <strong>origins</strong> allowed to embed it (one per line, e.g.
    <code>https://example.com</code>), or <code>*</code> to allow any.</li>
 <li>Save, then copy an <strong>embed snippet</strong>.</li>
@@ -3026,6 +3077,29 @@ with a named reference for PDFs and anything else.</p>
 <li><strong>Ownership.</strong> A stored upload is namespaced by workspace + widget + visitor, so
   one visitor can never reference another visitor's (or another widget's) file.</li>
 </ul>
+<h2 id="transparency">Transparency<a class="headerlink" href="#transparency" title="Permanent link">&para;</a></h2>
+<p>The <strong>Transparency</strong> field on the display config (<code>minimal</code> by default, or
+<code>grounded</code>) governs how much of the crew's working is shown to the visitor
+while a turn is in flight — nothing else.</p>
+<ul>
+<li><strong><code>minimal</code></strong> — replies only. A typing indicator covers the gaps while the
+  crew thinks, calls tools, and reads results.</li>
+<li><strong><code>grounded</code></strong> — the typing indicator is replaced by a one-line status
+  ("Using knowledge_search…") that follows the crew's current step, and a
+  reply that a guardrail retracted and regenerated gets a short, non-alarming
+  note ("This answer was reviewed and corrected") instead of silently
+  swapping out from under the visitor. Neither is a trace log: there is no
+  scrollback and no history kept, just what is happening right now.</li>
+</ul>
+<p>Reach for <code>grounded</code> on a flow where visitors benefit from knowing the crew is
+doing real work (a knowledge-base lookup, a multi-step task) rather than just
+waiting; <code>minimal</code> suits a flow that answers quickly enough that narrating the
+steps would only add noise.</p>
+<p><strong>This tier never governs authority.</strong> The human-in-the-loop affordances below
+— choice buttons on an <code>input</code> interrupt, the "checking with our team" banner
+and its cancel on an <code>approval</code> one — ship identically at both tiers, and
+tool-approval authority reaches the visitor at neither. Turning on <code>grounded</code>
+makes the crew's working more visible; it does not open any new door.</p>
 <h2 id="human-in-the-loop">Human-in-the-loop<a class="headerlink" href="#human-in-the-loop" title="Permanent link">&para;</a></h2>
 <p>A crew run can pause for a person in two different ways, and the widget treats
 them differently because <strong>they are not addressed to the same person</strong>. Getting

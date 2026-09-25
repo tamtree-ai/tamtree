@@ -12,6 +12,10 @@ quota is P9.7 part A).
 Enforcement **fails open**: rate limiting protects availability, so an
 unreachable Redis logs a warning and lets the request through rather than
 becoming the outage itself. A NULL column means unlimited.
+
+Engine API A6: `admit` also reports the window a client is closest to
+exhausting (`RateWindow`), which `/v1` turns into `X-RateLimit-*` headers so a
+client can slow down before it is refused rather than only after.
 """
 
 import logging
@@ -21,7 +25,7 @@ from dataclasses import dataclass
 
 from redis.asyncio import Redis
 
-__all__ = ["KeyLimits", "KeyRateLimiter", "RateLimited"]
+__all__ = ["Admission", "KeyLimits", "KeyRateLimiter", "RateLimited", "RateWindow"]
 
 logger = logging.getLogger("tamtree.ratelimit")
 
@@ -47,14 +51,42 @@ class KeyLimits:
         )
 
 
+@dataclass(frozen=True)
+class RateWindow:
+    """One counted window after this request: its cap, what is left, and the
+    unix second it resets at."""
+
+    limit: int
+    remaining: int
+    reset_at: int
+
+
+@dataclass(frozen=True)
+class Admission:
+    #: A concurrency permit was taken; the caller must `release` it.
+    permit: bool
+    #: The counted window with the fewest requests left (the one that will
+    #: refuse first). None when the key counts no window — no rpm and no daily
+    #: quota (unlimited, or concurrency-only) — or Redis failed open: a
+    #: missing window must never be reported as an exhausted one.
+    window: RateWindow | None = None
+
+
 class RateLimited(Exception):
     """A limit was exceeded; the caller maps this to HTTP 429."""
 
-    def __init__(self, code: str, message: str, retry_after_s: int | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        retry_after_s: int | None = None,
+        window: RateWindow | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.retry_after_s = retry_after_s
+        self.window = window
 
 
 class KeyRateLimiter:
@@ -67,26 +99,41 @@ class KeyRateLimiter:
         concurrency permit was taken (the caller must `release` it after the
         response). Raises `RateLimited` on any exceeded limit; a Redis failure
         fails open."""
+        return (await self.admit(limits)).permit
+
+    async def admit(self, limits: KeyLimits) -> Admission:
+        """`acquire`, plus the tightest counted window for the caller to
+        report. A `RateLimited` raised here carries that window too."""
         now = self._clock()
+        window: RateWindow | None = None
         try:
             if limits.rate_limit_rpm is not None:
                 minute = int(now // 60)
                 count = await self._bump(f"rlk:{limits.key_ref}:m:{minute}", ttl_s=120)
+                window = _tighter(
+                    window, _window(limits.rate_limit_rpm, count, reset_at=(minute + 1) * 60)
+                )
                 if count > limits.rate_limit_rpm:
                     raise RateLimited(
                         "rate_limited",
                         f"this API key is limited to {limits.rate_limit_rpm} requests"
                         " per minute — slow down and retry",
                         retry_after_s=max(1, 60 - int(now % 60)),
+                        window=window,
                     )
             if limits.daily_quota is not None:
                 day = time.strftime("%Y%m%d", time.gmtime(now))
                 count = await self._bump(f"rlk:{limits.key_ref}:d:{day}", ttl_s=90_000)
+                window = _tighter(
+                    window,
+                    _window(limits.daily_quota, count, reset_at=(int(now // 86_400) + 1) * 86_400),
+                )
                 if count > limits.daily_quota:
                     raise RateLimited(
                         "quota_exhausted",
                         f"this API key's daily quota of {limits.daily_quota} requests"
                         " is used up — it resets at midnight UTC",
+                        window=window,
                     )
             if limits.max_concurrency is not None:
                 gauge = f"rlk:{limits.key_ref}:c"
@@ -98,13 +145,15 @@ class KeyRateLimiter:
                         "too_many_concurrent",
                         f"this API key allows {limits.max_concurrency} concurrent"
                         " request(s) — wait for one to finish",
+                        window=window,
                     )
-                return True
+                return Admission(permit=True, window=window)
         except RateLimited:
             raise
         except Exception:
             logger.warning("rate-limit check failed open (redis unavailable?)", exc_info=True)
-        return False
+            return Admission(permit=False)
+        return Admission(permit=False, window=window)
 
     async def release(self, limits: KeyLimits) -> None:
         """Return a concurrency permit. Best-effort: the gauge's TTL is the
@@ -121,3 +170,14 @@ class KeyRateLimiter:
         if count == 1:  # first hit in this window owns the expiry
             await self._redis.expire(key, ttl_s)
         return count
+
+
+def _window(limit: int, count: int, *, reset_at: int) -> RateWindow:
+    return RateWindow(limit=limit, remaining=max(0, limit - count), reset_at=reset_at)
+
+
+def _tighter(current: RateWindow | None, candidate: RateWindow) -> RateWindow:
+    """Fewest remaining wins; on a tie the earlier reset (the minute window)."""
+    if current is None:
+        return candidate
+    return min(current, candidate, key=lambda w: (w.remaining, w.reset_at))

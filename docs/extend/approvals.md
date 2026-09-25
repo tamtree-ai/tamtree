@@ -103,6 +103,23 @@ curl -X POST https://…/v1/runs/$RUN_ID/human \
 for anyone — because someone answered first, or the deadline passed. A `409` is
 information, not a transient failure: refetch the run rather than retrying.
 
+Only one decision lands per gate. If two people answer at once, one gets `202`
+and the other `409`, even if the run has not moved on yet.
+
+**Finding what is waiting.** `GET /v1/approvals` lists every run waiting on a
+person, oldest first. Each item gives the gate's `node_id`, `headline`,
+`context` and `subject`, the tool call awaiting sign-off (`pending_tool`), when
+it parked, and **when silence decides and which way** (`expires_at`,
+`on_timeout`). A portal can narrow it to one customer with the same filters as
+the run list: `flow_id`, `metadata.<key>=<value>`, `end_user_id` or
+`end_user_ref`. See the [API reference](api.md#approvals-waiting-on-a-person).
+
+**Being told instead of asking.** A flow with a callback URL gets a
+`run.awaiting_human` POST as soon as a run parks. The body carries the same item
+`GET /v1/approvals` returns, so your app can notify a reviewer without a poll
+loop. A gate answered before the POST goes out is dropped, not sent late. See
+[callbacks](api.md#being-told-when-a-run-finishes-callbacks).
+
 ## Two limits worth knowing
 
 **A gate belongs in the flow the run starts from.** A decision is addressed to
@@ -123,6 +140,18 @@ to do.
 
 Both park on the same signal and carry the same payload, which is what will let
 a single cross-run approval inbox serve them together later.
+
+### Runs your app starts for its users
+
+A run started over the API with an API key is a **trusted channel**, even when
+it names the person it is for with `end_user_ref`. Side-effecting tools run
+without parking, the same as for any other key-started run. Your app
+authenticated the request, so Tamtree trusts it and does not second-guess
+your users.
+
+If a person must confirm something before it happens, **put an Approval step in
+the flow** in front of it. Naming an end user attributes the run to that person
+but does not change what the run is allowed to do.
 
 ### Turning the tool-call gate off, per tool
 

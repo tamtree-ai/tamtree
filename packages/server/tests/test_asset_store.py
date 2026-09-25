@@ -26,10 +26,34 @@ async def _seed_workspace(admin_engine: AsyncEngine) -> str:
             text("INSERT INTO workspaces (id, name, slug) VALUES (:id, :slug, :slug)"),
             {"id": workspace_id, "slug": f"assets-{workspace_id[:8]}"},
         )
+    # A real run to save under: `run_assets` (engine API D1) FKs `runs`.
+    await _seed_run(admin_engine, workspace_id, _run_for(workspace_id))
     return workspace_id
 
 
-_RUN_ID = "019f71bb-0000-7000-8000-000000000001"
+async def _seed_run(admin_engine: AsyncEngine, workspace_id: str, run_id: str) -> str:
+    flow_id = str(uuid.uuid4())
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": flow_id, "ws": workspace_id, "name": f"assets flow-{flow_id[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, status, trigger_type)"
+                " VALUES (:id, :ws, :flow, 'running', 'api')"
+            ),
+            {"id": run_id, "ws": workspace_id, "flow": flow_id},
+        )
+    return run_id
+
+
+def _run_for(workspace_id: str) -> str:
+    """The run `_seed_workspace` created for this workspace."""
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"asset-store-run/{workspace_id}"))
+
+
+_SEEDED_RUN = "seeded"
 
 
 def _store(
@@ -37,13 +61,13 @@ def _store(
     object_store: InMemoryObjectStore,
     workspace_id: str,
     *,
-    run_id: str | None = _RUN_ID,
+    run_id: str | None = _SEEDED_RUN,
 ) -> DbAssetStore:
     return DbAssetStore(
         connect=engine_role_engine.begin,
         object_store=WorkspaceObjectStore(object_store, workspace_id),
         workspace_id=workspace_id,
-        run_id=run_id,
+        run_id=_run_for(workspace_id) if run_id == _SEEDED_RUN else run_id,
     )
 
 
@@ -62,7 +86,7 @@ async def test_save_resolve_and_content_bytes(
     )
     assert info.kind == "image"  # auto-detected from the MIME type
     assert info.source == "generated"  # stamped with the run id
-    assert info.created_by_run_id == _RUN_ID
+    assert info.created_by_run_id == _run_for(ws)
 
     # Bytes live at the content key (one segment past the row prefix).
     ws_store = WorkspaceObjectStore(object_store, ws)
@@ -93,6 +117,35 @@ async def test_save_from_binary_ref_and_dedupe(
     # Identical bytes collapse to the existing asset (content-hash dedupe).
     again = await store.save(data=b"clip", name="intro-copy", mime_type="video/mp4")
     assert again.id == first.id
+
+
+async def test_every_save_links_its_run_even_when_deduped(
+    engine_role_engine: AsyncEngine, admin_engine: AsyncEngine
+) -> None:
+    """Engine API D1: `run_assets` records every run that saved an asset. A
+    second run whose bytes dedupe onto the first run's row is linked as well,
+    though `created_by_run_id` still names only the first."""
+    ws = await _seed_workspace(admin_engine)
+    replay = await _seed_run(admin_engine, ws, str(uuid.uuid4()))
+    object_store = InMemoryObjectStore()
+
+    first = await _store(engine_role_engine, object_store, ws).save(
+        data=b"render", name="final.mp4", mime_type="video/mp4"
+    )
+    again = await _store(engine_role_engine, object_store, ws, run_id=replay).save(
+        data=b"render", name="final.mp4", mime_type="video/mp4"
+    )
+    assert again.id == first.id and again.deduped is True
+    assert again.created_by_run_id == _run_for(ws)
+
+    async with admin_engine.begin() as conn:
+        links = (
+            await conn.execute(
+                text("SELECT run_id::text FROM run_assets WHERE asset_id = :id"),
+                {"id": first.id},
+            )
+        ).scalars()
+        assert set(links) == {_run_for(ws), replay}
 
 
 async def test_dedupe_merges_new_tags_and_flags_deduped(

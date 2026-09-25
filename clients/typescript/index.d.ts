@@ -4,6 +4,56 @@
  */
 
 export interface paths {
+    "/v1/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Approvals
+         * @description Every run waiting on a person, oldest first, cursor-paged (engine API
+         *     C1/C2). The same set as `GET /v1/runs?status=awaiting_human` with the
+         *     same filters (`flow_id`, `metadata.<key>=<value>`, `end_user_id` or
+         *     `end_user_ref`); each item adds what its gate asks.
+         *
+         *     Answer with `POST /v1/runs/{run_id}/human`. **A 409 there is information,
+         *     not a transient failure**: someone answered first, or the deadline
+         *     passed. Refetch this list; never retry the decision.
+         */
+        get: operations["list_approvals_v1_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/assets/{asset_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Run Asset
+         * @description An asset's bytes, always as an attachment. Readable only when some run
+         *     in this workspace saved it; an asset that exists but no run reaches (an
+         *     uploaded brand asset, say) is a 404 exactly like one that does not exist,
+         *     so the status never confirms an id is real.
+         */
+        get: operations["download_run_asset_v1_assets__asset_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations": {
         parameters: {
             query?: never;
@@ -198,6 +248,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/flows/{flow_id}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Callback */
+        get: operations["get_callback_v1_flows__flow_id__callback_get"];
+        /**
+         * Put Callback
+         * @description Set where this flow's runs report. The first call creates the callback
+         *     and returns its signing `secret`, once. Later calls change `url` or
+         *     `enabled` and keep the secret. Applies to runs started afterwards.
+         */
+        put: operations["put_callback_v1_flows__flow_id__callback_put"];
+        post?: never;
+        /** Delete Callback */
+        delete: operations["delete_callback_v1_flows__flow_id__callback_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/flows/{flow_id}/callback/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate Callback Secret
+         * @description A new signing secret, returned once. The old one stops working at
+         *     once, so deploy the new secret to the receiver straight after.
+         */
+        post: operations["rotate_callback_secret_v1_flows__flow_id__callback_rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/flows/{flow_id}/publish": {
         parameters: {
             query?: never;
@@ -282,7 +377,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Runs */
+        /**
+         * List Runs
+         * @description The workspace's runs, oldest first, cursor-paged (never offsets: the
+         *     list grows under you, and a uuid7 cursor stays stable across an insert).
+         *
+         *     Engine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`
+         *     (repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,
+         *     inclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`
+         *     (exact match on what `POST …/run` stored); and `end_user_id`, or the
+         *     app's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,
+         *     not a 404.
+         */
         get: operations["list_runs_v1_runs_get"];
         put?: never;
         post?: never;
@@ -301,6 +407,90 @@ export interface paths {
         };
         /** Get Run */
         get: operations["get_run_v1_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Run Assets
+         * @description The assets a run saved (`Save Asset`), cursor-paged on the asset id.
+         *     An empty page when the run saved nothing; 404 when the run is not this
+         *     workspace's. Uploaded library assets never appear: `/v1` reads only what a
+         *     run the caller can see produced.
+         */
+        get: operations["list_run_assets_v1_runs__run_id__assets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Run
+         * @description A person asking a run to stop (P0 gap: the engine has modelled
+         *     `cancelled` since P4.9 — the budget kill-switch, an approval gate's own
+         *     timeout — but nothing let a *person* ask for it; a runaway or simply
+         *     wrong run had no way to be killed).
+         *
+         *     Requests Temporal's own workflow cancellation; the workflow's T2.1
+         *     catch-all (`PipelineWorkflow`/`CrewWorkflow`'s outer `except
+         *     CancelledError`) finalizes the run row once cancellation is delivered —
+         *     this call does not wait for that, the same async contract `/human`
+         *     already has. A parked run cancels too and ends `cancelled`, not "still
+         *     waiting". Shared by the studio Stop button and the `/v1` route (engine
+         *     API A4 — §11.2 had listed it all along); the body is `/human`'s
+         *     `{run_id}` ack, so both async-accept routes answer alike.
+         */
+        post: operations["cancel_run_v1_runs__run_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Events
+         * @description Engine API A3: the persisted twin of `…/stream` — how an app rebuilds a
+         *     finished run's trace, `awaiting_human` payload included, without having
+         *     held a stream open. `cursor` (a previous page's `next_cursor`) wins over
+         *     `after_seq`; `types` is a comma-separated event filter.
+         *
+         *     `token` events are absent (never persisted, §6.10). Captured LLM
+         *     prompt/response bodies are unreachable from `/v1` at any `seq`: they live
+         *     behind the studio's capture setting, and the object key that points at
+         *     one (`payload_ref`) is stripped here rather than handed to a client that
+         *     has no route to resolve it.
+         */
+        get: operations["get_run_events_v1_runs__run_id__events_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -349,8 +539,37 @@ export interface paths {
          *     arrives after someone else answered, or after the gate timed out, must
          *     tell the caller so rather than accepting a decision that changed nothing.
          *     Two reviewers racing is the expected case, not an edge case.
+         *
+         *     Engine API C2: the run row stays `awaiting_human` until the engine has
+         *     processed the signal, so the status check alone let two racing reviewers
+         *     both get a 202. Decisions on one run are now serialized by an advisory
+         *     lock, and the first one's audit row claims the park (`park_seq`): a second
+         *     decision on the same park is a 409 even before the engine catches up.
          */
         post: operations["post_run_decision_v1_runs__run_id__human_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{run_id}/output": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Run Output
+         * @description Engine API A2: the run's assembled output, `{output_ref, ports}`.
+         *     `{"output_ref": null, "ports": {}}` (200) while the run is going, when it
+         *     failed, or when it wrote nothing — absence of output is not absence of a
+         *     run.
+         */
+        get: operations["get_run_output_v1_runs__run_id__output_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -470,6 +689,28 @@ export interface paths {
          *     state). One transaction: a bad ref or a quarantining skill rolls it back.
          */
         post: operations["sync_import_v1_sync_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/usage/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Usage Summary V1
+         * @description Engine API A5: what this workspace has spent this month. A1's run
+         *     rollup answers "what did this run cost"; this answers "what has this
+         *     customer spent", the question a portal that bills or throttles asks.
+         */
+        get: operations["usage_summary_v1_v1_usage_summary_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1046,6 +1287,56 @@ export interface components {
              */
             force: boolean;
         };
+        /**
+         * ApprovalOut
+         * @description One run waiting on a person (engine API C1): what it asks, where it
+         *     asks it, and what silence will do. Read from the run's latest
+         *     `awaiting_human` park. There is no approvals table, so the queue cannot
+         *     drift from the runs it describes.
+         */
+        ApprovalOut: {
+            /** Context */
+            context: string | null;
+            /** Conversation Id */
+            conversation_id: string | null;
+            /** End User Id */
+            end_user_id: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Flow Id */
+            flow_id: string;
+            /** Flow Name */
+            flow_name: string;
+            /** Headline */
+            headline: string | null;
+            /** Human Kind */
+            human_kind: string | null;
+            /** Metadata */
+            metadata: {
+                [key: string]: string;
+            } | null;
+            /** Node Id */
+            node_id: string | null;
+            /** On Timeout */
+            on_timeout: string | null;
+            /** Parked At */
+            parked_at: string | null;
+            /** Pending Tool */
+            pending_tool: {
+                [key: string]: unknown;
+            } | null;
+            /** Run Id */
+            run_id: string;
+            /** Subject */
+            subject: string | null;
+        };
+        /** ApprovalPage */
+        ApprovalPage: {
+            /** Items */
+            items: components["schemas"]["ApprovalOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /** AssetOut */
         AssetOut: {
             /** Content Hash */
@@ -1219,6 +1510,42 @@ export interface components {
             unpriced_block_count?: number | null;
             /** Warn Threshold Pct */
             warn_threshold_pct?: number | null;
+        };
+        /** CallbackIn */
+        CallbackIn: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Url */
+            url: string;
+        };
+        /**
+         * CallbackOut
+         * @description A flow's callback. `secret` is filled in only by the call that made
+         *     it (the first `PUT`, or `…/rotate`): it is shown once and is not
+         *     readable afterwards.
+         */
+        CallbackOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Flow Id */
+            flow_id: string;
+            /** Secret */
+            secret?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Url */
+            url: string;
         };
         /** CatalogAuthorOut */
         CatalogAuthorOut: {
@@ -5415,6 +5742,38 @@ export interface components {
             desired_set_hash: string;
         };
         /**
+         * RunAssetOut
+         * @description An asset as `/v1` shows it: what an app needs to label and fetch it.
+         *     `run_id` is the run it was listed under — a deduped asset is listed under
+         *     every run that saved it, not only the one that first wrote the bytes.
+         */
+        RunAssetOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Mime Type */
+            mime_type: string;
+            /** Name */
+            name: string;
+            /** Run Id */
+            run_id: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
+        /** RunAssetPage */
+        RunAssetPage: {
+            /** Items */
+            items: components["schemas"]["RunAssetOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /**
          * RunDecisionIn
          * @description One answer to a run parked for a person. `node_id` names the gate being
          *     answered — carried so a client that raced a resume is answering something
@@ -5482,9 +5841,10 @@ export interface components {
         };
         /**
          * RunEventOut
-         * @description One persisted §17.4 trace event (OB-T1). `payload` is the whole stored
-         *     event exactly as it went out on the live stream, so the trace panel renders
-         *     a replayed run and a live one through the same code.
+         * @description One persisted §17.4 trace event (OB-T1). `payload` is the stored event
+         *     as it went out on the live stream, so a replayed run and a live one render
+         *     through the same code. The event union is append-only: a client must
+         *     ignore an `event` it does not recognise rather than fail on it.
          */
         RunEventOut: {
             /**
@@ -5538,6 +5898,13 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** RunEventV1Page */
+        RunEventV1Page: {
+            /** Items */
+            items: components["schemas"]["RunEventOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
         /**
          * RunFlowIn
          * @description Optional run body: `input` is the payload the flow's trigger node
@@ -5551,9 +5918,15 @@ export interface components {
          *     the body was read by nobody at all.
          */
         RunFlowIn: {
+            /** End User Ref */
+            end_user_ref?: string | null;
             /** Input */
             input?: {
                 [key: string]: unknown;
+            } | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
             } | null;
         };
         /** RunOut */
@@ -5565,6 +5938,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** End User Id */
+            end_user_id?: string | null;
             /** Error */
             error: {
                 [key: string]: unknown;
@@ -5575,17 +5950,56 @@ export interface components {
             flow_version: number;
             /** Id */
             id: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Metered Steps
+             * @default 0
+             */
+            metered_steps: number;
+            /** Output Ref */
+            output_ref?: string | null;
+            /**
+             * Pinned Steps
+             * @default 0
+             */
+            pinned_steps: number;
             /** Started At */
             started_at: string | null;
             /** Status */
             status: string;
+            /**
+             * Tokens In
+             * @default 0
+             */
+            tokens_in: number;
+            /**
+             * Tokens Out
+             * @default 0
+             */
+            tokens_out: number;
+            /**
+             * Total Cost Usd
+             * @default 0
+             */
+            total_cost_usd: number;
+            /** Trigger Type */
+            trigger_type?: string | null;
+            /**
+             * Unpriced Steps
+             * @default 0
+             */
+            unpriced_steps: number;
         };
         /**
          * RunOutputOut
          * @description The run's own assembled output (`runs.output_ref`) — the explicit
          *     `respond_to_webhook` step if the flow has one, else the last step that
          *     wrote a doc. `None`/empty ports on a run with no such step (still
-         *     correct: not every flow produces one).
+         *     correct: not every flow produces one, and a run still going has none yet).
+         *     Absence of output is not absence of a run, so this is never a 404.
          */
         RunOutputOut: {
             /** Output Ref */
@@ -6223,6 +6637,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** End User Id */
+            end_user_id?: string | null;
             /** Error */
             error: {
                 [key: string]: unknown;
@@ -6236,6 +6652,10 @@ export interface components {
             flow_version: number;
             /** Id */
             id: string;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
+            } | null;
             /**
              * Metered Steps
              * @default 0
@@ -7297,6 +7717,70 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_approvals_v1_approvals_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+                flow_id?: string | null;
+                end_user_id?: string | null;
+                end_user_ref?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_run_asset_v1_assets__asset_id__content_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     create_conversation_v1_conversations_post: {
         parameters: {
             query?: never;
@@ -7674,6 +8158,132 @@ export interface operations {
             };
         };
     };
+    get_callback_v1_flows__flow_id__callback_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_callback_v1_flows__flow_id__callback_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CallbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_callback_v1_flows__flow_id__callback_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_callback_secret_v1_flows__flow_id__callback_rotate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallbackOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     publish_flow_v1_v1_flows__flow_id__publish_post: {
         parameters: {
             query?: never;
@@ -7765,6 +8375,12 @@ export interface operations {
             query?: {
                 limit?: number;
                 cursor?: string | null;
+                flow_id?: string | null;
+                status?: string[] | null;
+                since?: string | null;
+                until?: string | null;
+                end_user_id?: string | null;
+                end_user_ref?: string | null;
             };
             header?: never;
             path?: never;
@@ -7810,6 +8426,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_run_assets_v1_runs__run_id__assets_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunAssetPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_run_v1_runs__run_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_events_v1_runs__run_id__events_get: {
+        parameters: {
+            query?: {
+                after_seq?: number;
+                types?: string | null;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunEventV1Page"];
                 };
             };
             /** @description Validation Error */
@@ -7880,6 +8597,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MessageAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_run_output_v1_runs__run_id__output_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOutputOut"];
                 };
             };
             /** @description Validation Error */
@@ -8037,6 +8785,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    usage_summary_v1_v1_usage_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageSummaryOut"];
                 };
             };
         };

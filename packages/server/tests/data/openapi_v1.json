@@ -1286,6 +1286,208 @@
         "title": "ApplyProposal",
         "type": "object"
       },
+      "ApprovalOut": {
+        "description": "One run waiting on a person (engine API C1): what it asks, where it\nasks it, and what silence will do. Read from the run's latest\n`awaiting_human` park. There is no approvals table, so the queue cannot\ndrift from the runs it describes.",
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "human_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Kind"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "on_timeout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Timeout"
+          },
+          "parked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parked At"
+          },
+          "pending_tool": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Tool"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "required": [
+          "run_id",
+          "flow_id",
+          "flow_name",
+          "node_id",
+          "human_kind",
+          "headline",
+          "context",
+          "subject",
+          "pending_tool",
+          "parked_at",
+          "expires_at",
+          "on_timeout",
+          "metadata",
+          "end_user_id",
+          "conversation_id"
+        ],
+        "title": "ApprovalOut",
+        "type": "object"
+      },
+      "ApprovalPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ApprovalPage",
+        "type": "object"
+      },
       "AssetOut": {
         "properties": {
           "content_hash": {
@@ -1772,6 +1974,73 @@
           "monthly_limit_usd"
         ],
         "title": "BudgetPut",
+        "type": "object"
+      },
+      "CallbackIn": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "CallbackIn",
+        "type": "object"
+      },
+      "CallbackOut": {
+        "description": "A flow's callback. `secret` is filled in only by the call that made\nit (the first `PUT`, or `\u2026/rotate`): it is shown once and is not\nreadable afterwards.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id",
+          "url",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CallbackOut",
         "type": "object"
       },
       "CatalogAuthorOut": {
@@ -12489,6 +12758,79 @@
         "title": "RolloutOut",
         "type": "object"
       },
+      "RunAssetOut": {
+        "description": "An asset as `/v1` shows it: what an app needs to label and fetch it.\n`run_id` is the run it was listed under \u2014 a deduped asset is listed under\nevery run that saved it, not only the one that first wrote the bytes.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "mime_type",
+          "size_bytes",
+          "created_at",
+          "run_id"
+        ],
+        "title": "RunAssetOut",
+        "type": "object"
+      },
+      "RunAssetPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunAssetOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "RunAssetPage",
+        "type": "object"
+      },
       "RunDecisionIn": {
         "description": "One answer to a run parked for a person. `node_id` names the gate being\nanswered \u2014 carried so a client that raced a resume is answering something\nit can still identify, and so the audit row says *what* was approved rather\nthan only that something was.\n\nBoth fields are optional because a run parks for two different reasons. A\n\u00a76.8 approval gate wants a verdict, and `node_id` identifies which gate. A\ncrew node's `request_human_input` (P4.10b) wants prose \u2014 the agent asked a\nquestion \u2014 and forcing an approve/reject onto it would hand the harness a\ndecision dict where it is waiting for a reply string, which resumes the\nagent with nonsense. Omitting `decision` sends `message` through as a plain\nreply; the park's own event supplies the node id.",
         "properties": {
@@ -12569,7 +12911,7 @@
         "type": "object"
       },
       "RunEventOut": {
-        "description": "One persisted \u00a717.4 trace event (OB-T1). `payload` is the whole stored\nevent exactly as it went out on the live stream, so the trace panel renders\na replayed run and a live one through the same code.",
+        "description": "One persisted \u00a717.4 trace event (OB-T1). `payload` is the stored event\nas it went out on the live stream, so a replayed run and a live one render\nthrough the same code. The event union is append-only: a client must\nignore an `event` it does not recognise rather than fail on it.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -12707,10 +13049,51 @@
         "title": "RunEventPayloadOut",
         "type": "object"
       },
+      "RunEventV1Page": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunEventOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "RunEventV1Page",
+        "type": "object"
+      },
       "RunFlowIn": {
         "additionalProperties": false,
         "description": "Optional run body: `input` is the payload the flow's trigger node\nreceives, exactly as the webhook ingress and the MCP `run_flow` tool stage\ntheirs (\u00a717.1 \u2014 one item on `main`, the object as its `json`).\n\nWrapped rather than posted bare so the body has somewhere to grow, and\n`extra=\"forbid\"` so a caller who posts their payload *unwrapped* is told to\nwrap it. Ignoring the extra keys instead would start the run with an empty\ntrigger and report success, which is the failure this endpoint had before:\nthe body was read by nobody at all.",
         "properties": {
+          "end_user_ref": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Ref"
+          },
           "input": {
             "anyOf": [
               {
@@ -12722,6 +13105,20 @@
               }
             ],
             "title": "Input"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
           }
         },
         "title": "RunFlowIn",
@@ -12745,6 +13142,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
           },
           "error": {
             "anyOf": [
@@ -12770,6 +13178,41 @@
             "title": "Id",
             "type": "string"
           },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
+          "output_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Ref"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -12785,6 +13228,37 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "tokens_in": {
+            "default": 0,
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "default": 0,
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "default": 0.0,
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
+          "trigger_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Type"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
+            "type": "integer"
           }
         },
         "required": [
@@ -12801,7 +13275,7 @@
         "type": "object"
       },
       "RunOutputOut": {
-        "description": "The run's own assembled output (`runs.output_ref`) \u2014 the explicit\n`respond_to_webhook` step if the flow has one, else the last step that\nwrote a doc. `None`/empty ports on a run with no such step (still\ncorrect: not every flow produces one).",
+        "description": "The run's own assembled output (`runs.output_ref`) \u2014 the explicit\n`respond_to_webhook` step if the flow has one, else the last step that\nwrote a doc. `None`/empty ports on a run with no such step (still\ncorrect: not every flow produces one, and a run still going has none yet).\nAbsence of output is not absence of a run, so this is never a 404.",
         "properties": {
           "output_ref": {
             "anyOf": [
@@ -14350,6 +14824,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
           "error": {
             "anyOf": [
               {
@@ -14387,6 +14872,20 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
           },
           "metered_steps": {
             "default": 0,
@@ -14468,12 +14967,12 @@
           "created_at",
           "started_at",
           "completed_at",
-          "flow_name",
-          "trigger_type",
-          "step_count",
           "tokens_in",
           "tokens_out",
           "total_cost_usd",
+          "trigger_type",
+          "flow_name",
+          "step_count",
           "trust_status",
           "trace_id"
         ],
@@ -17063,6 +17562,144 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/approvals": {
+      "get": {
+        "description": "Every run waiting on a person, oldest first, cursor-paged (engine API\nC1/C2). The same set as `GET /v1/runs?status=awaiting_human` with the\nsame filters (`flow_id`, `metadata.<key>=<value>`, `end_user_id` or\n`end_user_ref`); each item adds what its gate asks.\n\nAnswer with `POST /v1/runs/{run_id}/human`. **A 409 there is information,\nnot a transient failure**: someone answered first, or the deadline\npassed. Refetch this list; never retry the decision.",
+        "operationId": "list_approvals_v1_approvals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "flow_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flow Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Approvals"
+      }
+    },
+    "/v1/assets/{asset_id}/content": {
+      "get": {
+        "description": "An asset's bytes, always as an attachment. Readable only when some run\nin this workspace saved it; an asset that exists but no run reaches (an\nuploaded brand asset, say) is a 404 exactly like one that does not exist,\nso the status never confirms an id is real.",
+        "operationId": "download_run_asset_v1_assets__asset_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Run Asset"
+      }
+    },
     "/v1/conversations": {
       "post": {
         "description": "One durable chat thread on a crew flow (\u00a76.12: the conversation\noutlives every workflow it routes to).",
@@ -17558,6 +18195,163 @@
         "summary": "Update Flow"
       }
     },
+    "/v1/flows/{flow_id}/callback": {
+      "delete": {
+        "operationId": "delete_callback_v1_flows__flow_id__callback_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Callback"
+      },
+      "get": {
+        "operationId": "get_callback_v1_flows__flow_id__callback_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallbackOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Callback"
+      },
+      "put": {
+        "description": "Set where this flow's runs report. The first call creates the callback\nand returns its signing `secret`, once. Later calls change `url` or\n`enabled` and keep the secret. Applies to runs started afterwards.",
+        "operationId": "put_callback_v1_flows__flow_id__callback_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallbackIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallbackOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Callback"
+      }
+    },
+    "/v1/flows/{flow_id}/callback/rotate": {
+      "post": {
+        "description": "A new signing secret, returned once. The old one stops working at\nonce, so deploy the new secret to the receiver straight after.",
+        "operationId": "rotate_callback_secret_v1_flows__flow_id__callback_rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallbackOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Callback Secret"
+      }
+    },
     "/v1/flows/{flow_id}/publish": {
       "post": {
         "description": "Publish the draft as an immutable new version through the promotion\ngate (P9.1, shared core with the studio publish). `published` means the\nversion is live; `pending_gate` means its gate evals are running \u2014 poll\n`GET /flows/{id}` until `version` reflects the candidate (or it stays put\nbecause the gate blocked).",
@@ -17676,6 +18470,7 @@
     },
     "/v1/runs": {
       "get": {
+        "description": "The workspace's runs, oldest first, cursor-paged (never offsets: the\nlist grows under you, and a uuid7 cursor stays stable across an insert).\n\nEngine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`\n(repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,\ninclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`\n(exact match on what `POST \u2026/run` stored); and `end_user_id`, or the\napp's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,\nnot a 404.",
         "operationId": "list_runs_v1_runs_get",
         "parameters": [
           {
@@ -17702,6 +18497,107 @@
                 }
               ],
               "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "flow_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flow Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Ref"
             }
           }
         ],
@@ -17769,6 +18665,204 @@
         "summary": "Get Run"
       }
     },
+    "/v1/runs/{run_id}/assets": {
+      "get": {
+        "description": "The assets a run saved (`Save Asset`), cursor-paged on the asset id.\nAn empty page when the run saved nothing; 404 when the run is not this\nworkspace's. Uploaded library assets never appear: `/v1` reads only what a\nrun the caller can see produced.",
+        "operationId": "list_run_assets_v1_runs__run_id__assets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunAssetPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Run Assets"
+      }
+    },
+    "/v1/runs/{run_id}/cancel": {
+      "post": {
+        "description": "A person asking a run to stop (P0 gap: the engine has modelled\n`cancelled` since P4.9 \u2014 the budget kill-switch, an approval gate's own\ntimeout \u2014 but nothing let a *person* ask for it; a runaway or simply\nwrong run had no way to be killed).\n\nRequests Temporal's own workflow cancellation; the workflow's T2.1\ncatch-all (`PipelineWorkflow`/`CrewWorkflow`'s outer `except\nCancelledError`) finalizes the run row once cancellation is delivered \u2014\nthis call does not wait for that, the same async contract `/human`\nalready has. A parked run cancels too and ends `cancelled`, not \"still\nwaiting\". Shared by the studio Stop button and the `/v1` route (engine\nAPI A4 \u2014 \u00a711.2 had listed it all along); the body is `/human`'s\n`{run_id}` ack, so both async-accept routes answer alike.",
+        "operationId": "cancel_run_v1_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Run"
+      }
+    },
+    "/v1/runs/{run_id}/events": {
+      "get": {
+        "description": "Engine API A3: the persisted twin of `\u2026/stream` \u2014 how an app rebuilds a\nfinished run's trace, `awaiting_human` payload included, without having\nheld a stream open. `cursor` (a previous page's `next_cursor`) wins over\n`after_seq`; `types` is a comma-separated event filter.\n\n`token` events are absent (never persisted, \u00a76.10). Captured LLM\nprompt/response bodies are unreachable from `/v1` at any `seq`: they live\nbehind the studio's capture setting, and the object key that points at\none (`payload_ref`) is stripped here rather than handed to a client that\nhas no route to resolve it.",
+        "operationId": "get_run_events_v1_runs__run_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_seq",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "After Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "types",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Types"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunEventV1Page"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Events"
+      }
+    },
     "/v1/runs/{run_id}/feedback": {
       "post": {
         "operationId": "create_feedback_v1_runs__run_id__feedback_post",
@@ -17820,7 +18914,7 @@
     },
     "/v1/runs/{run_id}/human": {
       "post": {
-        "description": "Answer a pipeline run parked on an approval gate.\n\nThe crew path for this is `POST /v1/conversations/{id}/message` \u2014 a\npipeline has no conversation to hang a reply off, so the decision is\naddressed to the run itself. Everything below it is the same mechanism:\nthe same `human_input` signal, the same `HumanMessage` payload, so the\ncross-run approval inbox (\u00a716, post-v1) has one thing to build on.\n\n409, never a silent no-op, when the run is not parked: an approval that\narrives after someone else answered, or after the gate timed out, must\ntell the caller so rather than accepting a decision that changed nothing.\nTwo reviewers racing is the expected case, not an edge case.",
+        "description": "Answer a pipeline run parked on an approval gate.\n\nThe crew path for this is `POST /v1/conversations/{id}/message` \u2014 a\npipeline has no conversation to hang a reply off, so the decision is\naddressed to the run itself. Everything below it is the same mechanism:\nthe same `human_input` signal, the same `HumanMessage` payload, so the\ncross-run approval inbox (\u00a716, post-v1) has one thing to build on.\n\n409, never a silent no-op, when the run is not parked: an approval that\narrives after someone else answered, or after the gate timed out, must\ntell the caller so rather than accepting a decision that changed nothing.\nTwo reviewers racing is the expected case, not an edge case.\n\nEngine API C2: the run row stays `awaiting_human` until the engine has\nprocessed the signal, so the status check alone let two racing reviewers\nboth get a 202. Decisions on one run are now serialized by an advisory\nlock, and the first one's audit row claims the park (`park_seq`): a second\ndecision on the same park is a 409 even before the engine catches up.",
         "operationId": "post_run_decision_v1_runs__run_id__human_post",
         "parameters": [
           {
@@ -17866,6 +18960,46 @@
           }
         },
         "summary": "Post Run Decision"
+      }
+    },
+    "/v1/runs/{run_id}/output": {
+      "get": {
+        "description": "Engine API A2: the run's assembled output, `{output_ref, ports}`.\n`{\"output_ref\": null, \"ports\": {}}` (200) while the run is going, when it\nfailed, or when it wrote nothing \u2014 absence of output is not absence of a\nrun.",
+        "operationId": "get_run_output_v1_runs__run_id__output_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOutputOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Output"
       }
     },
     "/v1/runs/{run_id}/replay": {
@@ -18044,6 +19178,25 @@
           }
         },
         "summary": "Sync Import"
+      }
+    },
+    "/v1/usage/summary": {
+      "get": {
+        "description": "Engine API A5: what this workspace has spent this month. A1's run\nrollup answers \"what did this run cost\"; this answers \"what has this\ncustomer spent\", the question a portal that bills or throttles asks.",
+        "operationId": "usage_summary_v1_v1_usage_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Usage Summary V1"
       }
     },
     "/v1/widgets/{widget_id}/cancel": {

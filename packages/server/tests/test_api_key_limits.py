@@ -190,3 +190,69 @@ async def test_keys_list_shows_limits(app_engine: AsyncEngine, redis_client: Red
             1000,
             5,
         )
+
+
+# -- A6: X-RateLimit-* headers ----------------------------------------------------
+
+_RATE_HEADERS = ("x-ratelimit-limit", "x-ratelimit-remaining", "x-ratelimit-reset")
+
+
+def _rate_headers(response: httpx.Response) -> tuple[int, int, int]:
+    limit, remaining, reset = (int(response.headers[name]) for name in _RATE_HEADERS)
+    return limit, remaining, reset
+
+
+async def test_v1_rate_headers_count_down_and_survive_the_429(
+    app_engine: AsyncEngine, redis_client: Redis
+) -> None:
+    """Engine API A6: a client can see the refusal coming — and the 429 still
+    says where the window stands."""
+    limiter = KeyRateLimiter(redis_client, clock=lambda: 2_000_000.0)
+    minute_end = (2_000_000 // 60 + 1) * 60
+    async with _api_with_limiter(app_engine, limiter) as (client, _):
+        bearer = {"Authorization": f"Bearer {await _mint(client, rate_limit_rpm=2)}"}
+        first = await client.get("/v1/runs", headers=bearer)
+        assert _rate_headers(first) == (2, 1, minute_end)
+        second = await client.get("/v1/runs", headers=bearer)
+        assert _rate_headers(second) == (2, 0, minute_end)
+        refused = await client.get("/v1/runs", headers=bearer)
+        assert refused.status_code == 429
+        assert _rate_headers(refused) == (2, 0, minute_end)
+        assert refused.json()["error"]["detail"]["retry_after_s"] >= 1  # body unchanged
+
+
+async def test_v1_rate_headers_report_the_tighter_window(
+    app_engine: AsyncEngine, redis_client: Redis
+) -> None:
+    """A generous rpm with a small daily quota: the day is what will refuse
+    first, so the day is what the headers describe."""
+    limiter = KeyRateLimiter(redis_client, clock=lambda: 2_000_000.0)
+    async with _api_with_limiter(app_engine, limiter) as (client, _):
+        key = await _mint(client, rate_limit_rpm=600, daily_quota=5)
+        response = await client.get("/v1/runs", headers={"Authorization": f"Bearer {key}"})
+        assert _rate_headers(response) == (5, 4, (2_000_000 // 86_400 + 1) * 86_400)
+
+
+async def test_v1_rate_headers_absent_without_a_counted_limit(
+    app_engine: AsyncEngine, redis_client: Redis
+) -> None:
+    """NULL is unlimited: no headers at all, never a `0` that reads as "none
+    left". A concurrency cap alone counts no window either."""
+    limiter = KeyRateLimiter(redis_client)
+    async with _api_with_limiter(app_engine, limiter) as (client, _):
+        for limits in ({}, {"max_concurrency": 3}):
+            key = await _mint(client, **limits)
+            response = await client.get("/v1/runs", headers={"Authorization": f"Bearer {key}"})
+            assert response.status_code == 200, response.text
+            assert not any(name in response.headers for name in _RATE_HEADERS), limits
+
+
+async def test_v1_rate_headers_absent_when_redis_fails_open(app_engine: AsyncEngine) -> None:
+    dead = Redis(host="127.0.0.1", port=1, socket_connect_timeout=0.05)
+    async with _api_with_limiter(app_engine, KeyRateLimiter(dead)) as (client, _):
+        key = await _mint(client, rate_limit_rpm=1)
+        for _ in range(2):  # past the limit: admitted anyway, and unlabelled
+            response = await client.get("/v1/runs", headers={"Authorization": f"Bearer {key}"})
+            assert response.status_code == 200, response.text
+            assert not any(name in response.headers for name in _RATE_HEADERS)
+    await dead.aclose()

@@ -32,7 +32,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -111,6 +110,8 @@ from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, record_usag
 from tamtree_server.usage_ledger import node_id as node_id_for
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
+    EVENTS_DEFAULT_LIMIT,
+    EVENTS_MAX_LIMIT,
     ApiError,
     ConversationCreate,
     ConversationOut,
@@ -118,7 +119,9 @@ from tamtree_server.v1 import (
     MessageAccepted,
     MessageIn,
     RunDecisionIn,
+    RunEventOut,
     RunOut,
+    RunOutputOut,
     StepOut,
     V1Deps,
     _check_skill_attachments,
@@ -131,6 +134,9 @@ from tamtree_server.v1 import (
     create_conversation,
     post_conversation_message,
     post_run_decision,
+    read_run_events,
+    read_run_output,
+    run_list_predicates,
     validate_definition_for_workspace,
 )
 from tamtree_server.webhook_capture import (
@@ -448,20 +454,6 @@ class StudioStepPage(BaseModel):
     items: list[StudioStepOut]
 
 
-class RunEventOut(BaseModel):
-    """One persisted §17.4 trace event (OB-T1). `payload` is the whole stored
-    event exactly as it went out on the live stream, so the trace panel renders
-    a replayed run and a live one through the same code."""
-
-    seq: int
-    event: str
-    member: str | None
-    iteration: int | None
-    step_id: str | None
-    created_at: datetime
-    payload: dict[str, Any]
-
-
 class RunEventPage(BaseModel):
     items: list[RunEventOut]
     next_after_seq: int | None
@@ -513,36 +505,32 @@ class StudioRunOut(RunOut):
     """
 
     flow_name: str
+    # Redeclared from `RunOut` as *required*: `/v1` defaults them so pre-A1
+    # clients keep parsing, while the studio has always been guaranteed them.
     trigger_type: str
     step_count: int
     tokens_in: int
     tokens_out: int
     total_cost_usd: float
-    #: Why `total_cost_usd` is what it is (metered-spend contract). A zero
-    #: with `pinned_steps` replayed work paid for elsewhere; a zero with no
-    #: `metered_steps` ran nothing that reports usage; `unpriced_steps` made
-    #: calls nobody could price, so the total is a floor, not the bill.
-    pinned_steps: int = 0
-    metered_steps: int = 0
-    unpriced_steps: int = 0
+    # `pinned_steps` / `metered_steps` / `unpriced_steps` (why a zero cost is
+    # zero) moved onto `RunOut` in engine API batch B: an app reading
+    # `total_cost_usd == 0` faces the same ambiguity the studio did.
     # OB2-T8: the worst thing the guardrails did to this run. On the Studio
-    # model, not `RunOut` — the /v1 run contract is frozen, and this is a
-    # trust-surface field, not part of what an API client was promised.
+    # model, not `RunOut`: `/v1` is append-only (ADR "/v1 is append-only, not
+    # frozen"), so anything added there is a promise kept forever — and this
+    # is guardrail-internals vocabulary that will still churn.
     trust_status: str
     # OB2-T14: the run's OTel trace id, so a vendor deep link can be built
     # without the browser re-deriving sha256(run_id) — one implementation of
-    # the id scheme, on the server that mints it. Studio-only for the same
-    # reason as `trust_status`: /v1 is frozen.
+    # the id scheme, on the server that mints it. Studio-only on its own
+    # merits: an OTel id is nothing a tenant's integration can act on.
     trace_id: str
     # D-E8: null everywhere but the run-detail read of a deployment that set
     # `TAMTREE_SHOW_ERROR_DETAILS`. The executions list never fills it — a
     # traceback per row is not triage, and the list is not where anyone reads
-    # one.
+    # one. Never on `/v1`: it is a deployment-local debugging affordance, not
+    # an integration surface.
     error_details: ErrorDetailsOut | None = None
-    # Run-level output assembly (was deferred, never built — see runstore's
-    # `transition_run`). Studio-only, same reasoning as `trust_status`/
-    # `trace_id`: the /v1 `RunOut` contract is frozen.
-    output_ref: str | None = None
 
 
 class StudioRunPage(BaseModel):
@@ -585,16 +573,6 @@ class RunDefinitionOut(BaseModel):
     #: The published version number, or 0 for a draft test-run's snapshot.
     flow_version: int
     definition: FlowDefinition
-
-
-class RunOutputOut(BaseModel):
-    """The run's own assembled output (`runs.output_ref`) — the explicit
-    `respond_to_webhook` step if the flow has one, else the last step that
-    wrote a doc. `None`/empty ports on a run with no such step (still
-    correct: not every flow produces one)."""
-
-    output_ref: str | None
-    ports: dict[str, list[dict[str, Any]]]
 
 
 # P9.2/§WS2: a flow is callable as a sub-workflow (Run Sub-workflow's target,
@@ -738,6 +716,9 @@ _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
     " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
     " r.total_cost_usd, r.trust_status, r.output_ref, f.name AS flow_name,"
+    " r.metadata, COALESCE(r.end_user_id,"
+    " (SELECT c.end_user_id FROM conversations c WHERE c.id = r.conversation_id))"
+    " AS end_user_id,"
     " sc.step_count, sc.pinned_steps, sc.metered_steps, sc.unpriced_steps"
     " FROM runs r JOIN flows f ON f.id = r.flow_id"
     # One pass over the run's steps for every count the list needs. The three
@@ -753,19 +734,14 @@ _STUDIO_RUN_SELECT = (
 
 def _studio_run_out(row: Any) -> StudioRunOut:
     return StudioRunOut(
+        # `_run_out` fills the usage rollup, `trigger_type`, `output_ref` (A1),
+        # the step cost counts, metadata and end user (batch B); only studio
+        # chrome is added here.
         **_run_out(row).model_dump(),
         flow_name=row.flow_name,
-        trigger_type=row.trigger_type,
         step_count=row.step_count,
-        pinned_steps=row.pinned_steps,
-        metered_steps=row.metered_steps,
-        unpriced_steps=row.unpriced_steps,
-        tokens_in=int(row.tokens_in or 0),
-        tokens_out=int(row.tokens_out or 0),
-        total_cost_usd=float(row.total_cost_usd or 0),
         trust_status=str(row.trust_status),
         trace_id=run_trace_id_hex(str(row.id)),
-        output_ref=str(row.output_ref) if row.output_ref else None,
     )
 
 
@@ -2767,15 +2743,7 @@ async def infer_output_schema(
 
 # OB-T1 trace reads: a page the panel can render at once, and a ceiling that
 # keeps one request from pulling a whole chatty crew run into memory.
-_EVENTS_DEFAULT_LIMIT = 200
-_EVENTS_MAX_LIMIT = 500
 
-# OB-T7 explorer filters. The `run_status` enum's members — a value outside
-# this set would fail the cast anyway; checking here turns a 500 into a 422
-# that names the typo.
-_RUN_STATUSES = frozenset(
-    {"queued", "running", "succeeded", "failed", "cancelled", "awaiting_human"}
-)
 _MAX_FILTER_DAYS = 3650
 
 
@@ -2813,24 +2781,12 @@ async def list_runs(
     requirement here, unlike `run_events`.)
     """
     limit, cursor = _page_query(limit, cursor)
-    if flow_id is not None:
-        try:
-            uuid.UUID(flow_id)
-        except ValueError as error:
-            raise ApiError(422, "validation_error", "invalid flow_id") from error
-    where = ["r.workspace_id = :ws"]
-    params: dict[str, Any] = {"ws": ctx.workspace_id, "limit": limit}
-    if flow_id is not None:
-        where.append("r.flow_id = :flow_id")
-        params["flow_id"] = flow_id
-    if status is not None:
-        wanted = [value.strip() for value in status.split(",") if value.strip()]
-        unknown = sorted(set(wanted) - _RUN_STATUSES)
-        if unknown:
-            raise ApiError(422, "validation_error", f"unknown status: {', '.join(unknown)}")
-        if wanted:
-            where.append("r.status = ANY(CAST(:statuses AS run_status[]))")
-            params["statuses"] = wanted
+    # `flow_id` and `status` are the predicates `/v1` shares (engine API B3).
+    shared, params = run_list_predicates(
+        "r", flow_id=flow_id, statuses=status.split(",") if status is not None else []
+    )
+    where = ["r.workspace_id = :ws", *shared]
+    params |= {"ws": ctx.workspace_id, "limit": limit}
     if trust_status is not None:
         # OB2-T8: same comma-list shape as `status` — "show me every run the
         # guardrails acted on" is `blocked,escalated,regenerated,redacted,flagged`,
@@ -2985,50 +2941,18 @@ async def get_run_events(
     deps: DepsDep,
     after_seq: int = 0,
     types: str | None = None,
-    limit: int = _EVENTS_DEFAULT_LIMIT,
+    limit: int = EVENTS_DEFAULT_LIMIT,
 ) -> RunEventPage:
-    """OB-T1: the run's persisted trace, in `seq` order.
-
-    This is what makes a finished run's story survive — the live Redis stream
-    (`…/stream`) expires 24 h after the run ends, this does not (until the
-    workspace's retention window). `types` is a comma-separated filter over the
-    §17.4 discriminator; `after_seq` is the cursor.
-
-    Every query carries the `created_at >=` bound partition pruning needs: the
-    run's own `created_at`, minus a day of slack for a run that crossed
-    midnight on a month boundary.
-    """
-    limit = max(1, min(limit, _EVENTS_MAX_LIMIT))
-    wanted = [kind for kind in (types or "").split(",") if kind.strip()]
-    params: dict[str, Any] = {
-        "id": run_id,
-        "ws": ctx.workspace_id,
-        "after_seq": after_seq,
-        "limit": limit,
-    }
-    where = [
-        "run_id = :id",
-        "workspace_id = :ws",
-        "created_at >= :floor",
-        "seq > :after_seq",
-    ]
-    if wanted:
-        where.append("event = ANY(:types)")
-        params["types"] = [kind.strip() for kind in wanted]
-    async with _tx(deps, ctx.workspace_id) as conn:
-        run = await _fetch_run(conn, ctx.workspace_id, run_id)
-        params["floor"] = run.created_at - timedelta(days=1)
-        rows = (
-            await conn.execute(
-                text(
-                    "SELECT seq, event, member, iteration, step_id, created_at, payload"
-                    f" FROM run_events WHERE {' AND '.join(where)}"
-                    " ORDER BY seq LIMIT :limit"
-                ),
-                params,
-            )
-        ).all()
-    items = [RunEventOut(**dict(row._mapping)) for row in rows]
+    """OB-T1: the run's persisted trace, in `seq` order. The query is shared
+    with `/v1/runs/{id}/events` — see `v1.read_run_events`."""
+    limit = max(1, min(limit, EVENTS_MAX_LIMIT))
+    items = await read_run_events(
+        _studio_deps(deps, ctx.workspace_id),
+        run_id,
+        after_seq=after_seq,
+        types=types,
+        limit=limit,
+    )
     return RunEventPage(
         items=items,
         next_after_seq=items[-1].seq if len(items) == limit else None,
@@ -3272,24 +3196,9 @@ async def get_run_definition(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> R
 @studio_flows_router.get("/runs/{run_id}/output")
 async def get_run_output(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RunOutputOut:
     """The run detail's Output section: the run's own assembled output
-    (`runs.output_ref`, populated on a `succeeded` terminal transition)."""
-    if deps.object_store is None:
-        raise ApiError(500, "internal", "object store is unavailable")
-    async with _tx(deps, ctx.workspace_id) as conn:
-        row = (
-            await conn.execute(
-                text("SELECT output_ref FROM runs WHERE id = :run AND workspace_id = :ws"),
-                {"run": run_id, "ws": ctx.workspace_id},
-            )
-        ).first()
-    if row is None:
-        raise ApiError(404, "not_found", f"run {run_id} not found")
-    ports: dict[str, list[dict[str, Any]]] = {}
-    if row.output_ref:
-        payload = await deps.object_store.get_json(str(row.output_ref))
-        if isinstance(payload, dict):
-            ports = payload
-    return RunOutputOut(output_ref=row.output_ref, ports=ports)
+    (`runs.output_ref`, populated on a `succeeded` terminal transition).
+    Shared with `/v1/runs/{id}/output` — see `v1.read_run_output`."""
+    return await read_run_output(_studio_deps(deps, ctx.workspace_id), run_id)
 
 
 # -- SSE ------------------------------------------------------------------------

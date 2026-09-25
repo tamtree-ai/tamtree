@@ -120,6 +120,19 @@ async def test_merge_repoints_and_deletes_source(
             ),
             {"ws": workspace_id, "key": source["id"]},
         )
+        # Engine API B1: an API-triggered run keyed to the source end user.
+        flow_id, run_id = str(uuid.uuid4()), str(uuid.uuid4())
+        await conn.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, :name)"),
+            {"id": flow_id, "ws": workspace_id, "name": f"merge-{flow_id[:8]}"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, trigger_type, end_user_id)"
+                " VALUES (:id, :ws, :flow, 'api', :eu)"
+            ),
+            {"id": run_id, "ws": workspace_id, "flow": flow_id, "eu": source["id"]},
+        )
 
     merged = await api.post(
         f"/api/end-users/{target['id']}/merge",
@@ -152,6 +165,12 @@ async def test_merge_repoints_and_deletes_source(
             .all()
         )
     assert list(rows) == [target["id"]]
+    # ...and so did the run, rather than being nulled by the source's delete.
+    async with admin_engine.begin() as conn:
+        run_end_user = (
+            await conn.execute(text("SELECT end_user_id FROM runs WHERE id = :id"), {"id": run_id})
+        ).scalar_one()
+    assert str(run_end_user) == target["id"]
 
 
 async def test_merge_into_self_rejected(api: httpx.AsyncClient) -> None:

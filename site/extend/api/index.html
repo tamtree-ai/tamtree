@@ -775,6 +775,83 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#tagging-runs-with-your-own-ids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tagging runs with your own ids
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#approvals-waiting-on-a-person" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approvals waiting on a person
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-a-runs-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading a run's result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-a-run-saved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files a run saved
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#being-told-when-a-run-finishes-callbacks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Being told when a run finishes (callbacks)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stopping-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stopping a run
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#spend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Spend
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#pagination-and-errors" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2706,6 +2783,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
@@ -2815,6 +2920,83 @@
     <span class="md-ellipsis">
       
         The core flow
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tagging-runs-with-your-own-ids" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Tagging runs with your own ids
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#approvals-waiting-on-a-person" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Approvals waiting on a person
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-a-runs-result" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading a run's result
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#files-a-run-saved" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Files a run saved
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#being-told-when-a-run-finishes-callbacks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Being told when a run finishes (callbacks)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#stopping-a-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Stopping a run
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#spend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Spend
       
     </span>
   </a>
@@ -2968,12 +3150,32 @@ every route declares the scope it needs:</p>
 <td>create / update / publish flows</td>
 </tr>
 <tr>
+<td><code>read:usage</code></td>
+<td>month-to-date spend and budget (opt-in, not a default)</td>
+</tr>
+<tr>
+<td><code>read:assets</code></td>
+<td>download the files runs saved (opt-in, not a default)</td>
+</tr>
+<tr>
 <td><code>admin</code></td>
 <td>workspace + Git-sync administration</td>
 </tr>
 </tbody>
 </table>
-<p>Keys can carry per-key rate limits (rpm / daily quota / max concurrency).</p>
+<p>Keys can carry per-key rate limits (rpm / daily quota / max concurrency). A
+key with an rpm or daily limit gets these headers on every <code>/v1</code> response,
+including the <code>429</code>, so a client can slow down before it is refused:</p>
+<div class="highlight"><pre><span></span><code>X-RateLimit-Limit: 600
+X-RateLimit-Remaining: 597
+X-RateLimit-Reset: 1789012860     # unix seconds, when the window resets
+</code></pre></div>
+<p>They describe whichever window has fewer requests left. They are <strong>absent</strong>
+when the key has no rpm or daily limit, and when the limiter cannot reach its
+store, which admits the request rather than blocking it. Absent means
+unlimited, not zero. A concurrency cap alone adds no headers. The <code>429</code> body
+still carries its code (<code>rate_limited</code>, <code>quota_exhausted</code>,
+<code>too_many_concurrent</code>) and <code>retry_after_s</code>.</p>
 <h2 id="the-core-flow">The core flow<a class="headerlink" href="#the-core-flow" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="c1"># Create + publish a flow (ungated workspaces publish v1 immediately):</span>
 curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>https://&lt;host&gt;/v1/flows<span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
@@ -2988,6 +3190,207 @@ curl<span class="w"> </span>https://&lt;host&gt;/v1/runs/<span class="nv">$RUN_I
 </code></pre></div>
 <p>Pass an <code>Idempotency-Key</code> header on run/trigger requests to make retries safe —
 a replay returns the original run instead of starting a new one.</p>
+<h2 id="tagging-runs-with-your-own-ids">Tagging runs with your own ids<a class="headerlink" href="#tagging-runs-with-your-own-ids" title="Permanent link">&para;</a></h2>
+<p>Pass your own correlation keys and the user the run is for when you start it:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>https://&lt;host&gt;/v1/flows/<span class="nv">$FLOW_ID</span>/run<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;Idempotency-Key: </span><span class="nv">$UNIQUE</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{&quot;input&quot;: {&quot;place_id&quot;: &quot;ChIJ…&quot;},</span>
+<span class="s1">       &quot;metadata&quot;: {&quot;customer_id&quot;: &quot;c_42&quot;, &quot;ticket&quot;: &quot;T-118&quot;},</span>
+<span class="s1">       &quot;end_user_ref&quot;: &quot;portal-user-9f3&quot;}&#39;</span>
+</code></pre></div>
+<ul>
+<li><strong><code>metadata</code></strong> is stored on the run and returned on every read of it. Keys
+  and values are strings: at most 32 keys, keys up to 64 characters, values up
+  to 512, and 4 KiB in total. A body over any cap is a <code>422</code> that names the
+  limit.</li>
+<li><strong><code>end_user_ref</code></strong> is an id from your own user table, up to 256 characters.
+  Tamtree maps it to one end-user identity, so the same ref always lands on the
+  same person, and <code>RunOut.end_user_id</code> reports it. It does <strong>not</strong> make the run
+  untrusted: see <a href="../approvals/#runs-your-app-starts-for-its-users">Runs your app starts for its users</a>.</li>
+</ul>
+<p>Then find them again:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span><span class="s2">&quot;https://&lt;host&gt;/v1/runs?metadata.customer_id=c_42&amp;status=failed&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span>
+</code></pre></div>
+<p><code>GET /v1/runs</code> takes <code>flow_id</code>, <code>status</code> (repeat it or comma-separate to match
+any of several), <code>since</code> / <code>until</code> (ISO-8601 on the run's creation time; no
+offset means UTC), <code>metadata.&lt;key&gt;=&lt;value&gt;</code> (exact match; repeat for several
+keys), and <code>end_user_id</code> or your own <code>end_user_ref</code>. Filters combine with AND.
+An <code>end_user_ref</code> Tamtree has never seen returns an empty page, not a <code>404</code>. A
+misspelt status or a malformed id is a <code>422</code>, never a silently unfiltered list.</p>
+<h2 id="approvals-waiting-on-a-person">Approvals waiting on a person<a class="headerlink" href="#approvals-waiting-on-a-person" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span><span class="s2">&quot;https://&lt;host&gt;/v1/approvals?metadata.customer_id=c_42&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span>
+<span class="c1"># → {&quot;items&quot;: [{&quot;run_id&quot;: &quot;…&quot;, &quot;flow_name&quot;: &quot;Refund review&quot;, &quot;node_id&quot;: &quot;gate&quot;,</span>
+<span class="c1">#      &quot;human_kind&quot;: &quot;approval&quot;, &quot;headline&quot;: &quot;Refund 240 to ada@example.com?&quot;,</span>
+<span class="c1">#      &quot;context&quot;: &quot;…&quot;, &quot;subject&quot;: &quot;…&quot;, &quot;pending_tool&quot;: null,</span>
+<span class="c1">#      &quot;parked_at&quot;: &quot;…&quot;, &quot;expires_at&quot;: &quot;…&quot;, &quot;on_timeout&quot;: &quot;reject&quot;,</span>
+<span class="c1">#      &quot;metadata&quot;: {…}, &quot;end_user_id&quot;: null, &quot;conversation_id&quot;: null}],</span>
+<span class="c1">#    &quot;next_cursor&quot;: null}</span>
+</code></pre></div>
+<p>Needs <code>read:runs</code>. It lists the same runs as <code>GET /v1/runs?status=awaiting_human</code>
+and takes the same filters (<code>flow_id</code>, <code>metadata.&lt;key&gt;</code>, <code>end_user_id</code> or
+<code>end_user_ref</code>). Answer with <code>POST /v1/runs/{run_id}/human</code>, or on the
+conversation when <code>conversation_id</code> is set.</p>
+<ul>
+<li><strong>A <code>409</code> on the answer is information, not a transient failure.</strong> Someone
+  answered first, or the deadline passed. Refetch the list; <strong>never retry the
+  decision</strong>. Only one decision lands per gate, even when two arrive at once.</li>
+<li><strong>Silence is a decision.</strong> <code>on_timeout</code> says which way it falls and
+  <code>expires_at</code> says when. <code>expires_at: null</code> with <code>on_timeout</code> set means the
+  gate waits forever. Both are null when the gate did not say, as with an
+  agent's tool-call gate.</li>
+</ul>
+<h2 id="reading-a-runs-result">Reading a run's result<a class="headerlink" href="#reading-a-runs-result" title="Permanent link">&para;</a></h2>
+<p>A finished run carries what an app built on top needs, without a second system:</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Status, tokens_in / tokens_out / total_cost_usd, trigger_type, output_ref,</span>
+<span class="c1"># pinned_steps / metered_steps / unpriced_steps, metadata, end_user_id:</span>
+curl<span class="w"> </span>https://&lt;host&gt;/v1/runs/<span class="nv">$RUN_ID</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span>
+
+<span class="c1"># The run&#39;s assembled output, grouped by port:</span>
+curl<span class="w"> </span>https://&lt;host&gt;/v1/runs/<span class="nv">$RUN_ID</span>/output<span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span>
+<span class="c1"># → {&quot;output_ref&quot;: &quot;…&quot;, &quot;ports&quot;: {&quot;main&quot;: [{&quot;json&quot;: {…}, &quot;binary&quot;: null}]}}</span>
+
+<span class="c1"># The persisted trace, in seq order (filterable, pageable):</span>
+curl<span class="w"> </span><span class="s2">&quot;https://&lt;host&gt;/v1/runs/</span><span class="nv">$RUN_ID</span><span class="s2">/events?types=awaiting_human&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span>
+</code></pre></div>
+<ul>
+<li><strong>Usage reads zero until the run is terminal.</strong> The rollup is written once, on
+  the terminal transition — a partial number presented as a total would be worse
+  than a zero. For a live figure, sum the steps from <code>GET /v1/runs/{id}/steps</code>.</li>
+<li><strong>A zero cost is explained, not just reported.</strong> <code>pinned_steps</code> counts steps
+  that replayed pinned data (paid for in an earlier run), <code>metered_steps</code> steps
+  that reported usage at all, and <code>unpriced_steps</code> calls nobody could price.
+  With <code>unpriced_steps &gt; 0</code> the total is a floor. These count live, unlike the
+  rollup.</li>
+<li><strong>No output is not no run.</strong> A run still going, one that failed, or one that
+  wrote nothing returns <code>{"output_ref": null, "ports": {}}</code> with <code>200</code>. The output
+  is the flow's explicit <em>Respond to Webhook</em> step if it has one, else the last
+  step that wrote data.</li>
+<li><strong>Events are the stream's persisted twin.</strong> Use them to rebuild a finished
+  run's story — including what an approval gate asked — without having held
+  <code>…/stream</code> open. Page with <code>cursor</code> (or <code>after_seq</code>). <code>token</code> events are never
+  persisted, and captured LLM prompts are not reachable from <code>/v1</code>. New event
+  types are added over time: ignore an <code>event</code> you do not recognise.</li>
+</ul>
+<p>All three need <code>read:runs</code>. A run in another workspace is <code>404</code>, never <code>403</code>.</p>
+<h2 id="files-a-run-saved">Files a run saved<a class="headerlink" href="#files-a-run-saved" title="Permanent link">&para;</a></h2>
+<p>A flow that ends in a <em>Save Asset</em> step (a PDF report, a rendered video) leaves
+its files in the workspace's Asset Library. List them per run, then fetch the
+bytes:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>https://&lt;host&gt;/v1/runs/<span class="nv">$RUN_ID</span>/assets<span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span>
+<span class="c1"># → {&quot;items&quot;: [{&quot;id&quot;: &quot;…&quot;, &quot;name&quot;: &quot;business-review.pdf&quot;, &quot;kind&quot;: &quot;other&quot;,</span>
+<span class="c1">#     &quot;mime_type&quot;: &quot;application/pdf&quot;, &quot;size_bytes&quot;: 284119,</span>
+<span class="c1">#     &quot;created_at&quot;: &quot;…&quot;, &quot;run_id&quot;: &quot;…&quot;}], &quot;next_cursor&quot;: null}</span>
+
+curl<span class="w"> </span>-LOJ<span class="w"> </span>https://&lt;host&gt;/v1/assets/<span class="nv">$ASSET_ID</span>/content<span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span>
+</code></pre></div>
+<p>Both need <code>read:assets</code>, which a new key does <strong>not</strong> carry by default.</p>
+<ul>
+<li><strong>Only what a run saved.</strong> <code>/v1</code> reads assets that a run in the key's
+  workspace produced, never the whole library: an uploaded logo is not
+  reachable. An asset no run reaches is <code>404</code>, the same as one that does not
+  exist.</li>
+<li><strong>Identical output is listed under every run that saved it.</strong> The library
+  keeps one copy of identical bytes, so a re-run that renders the same file
+  lists the same asset <code>id</code> as the first run.</li>
+<li><strong>Always a download.</strong> Content comes back as <code>Content-Disposition: attachment</code>
+  with <code>X-Content-Type-Options: nosniff</code>, never inline. To show media in a
+  browser, proxy the bytes through your own server rather than linking this
+  URL. Some deployments answer with a <code>302</code> to a short-lived storage URL
+  instead of streaming, so let your client follow redirects.</li>
+</ul>
+<h2 id="being-told-when-a-run-finishes-callbacks">Being told when a run finishes (callbacks)<a class="headerlink" href="#being-told-when-a-run-finishes-callbacks" title="Permanent link">&para;</a></h2>
+<p>Instead of polling, give a flow a callback URL. Tamtree POSTs to it when one of
+the flow's runs finishes (<code>run.completed</code>: succeeded, failed or cancelled) and
+when it stops to wait for a person (<code>run.awaiting_human</code>).</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-X<span class="w"> </span>PUT<span class="w"> </span>https://&lt;host&gt;/v1/flows/<span class="nv">$FLOW_ID</span>/callback<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span><span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;Content-Type: application/json&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{&quot;url&quot;: &quot;https://app.example.com/tamtree/callback&quot;}&#39;</span>
+<span class="c1"># → {&quot;flow_id&quot;: &quot;…&quot;, &quot;url&quot;: &quot;…&quot;, &quot;enabled&quot;: true, &quot;secret&quot;: &quot;whsec_…&quot;, …}</span>
+</code></pre></div>
+<p>It needs <code>write:flows</code>. <strong>The <code>secret</code> is shown once</strong>, in this response. Store
+it where your receiver can read it. After that:</p>
+<ul>
+<li><code>PUT</code> again changes <code>url</code> or <code>enabled</code> and keeps the secret.</li>
+<li><code>POST …/callback/rotate</code> issues a new secret (shown once). The old one stops
+  working immediately.</li>
+<li><code>DELETE …/callback</code> removes the callback.</li>
+</ul>
+<p>A callback applies to runs <strong>started after</strong> it is set. It belongs to this
+workspace's copy of the flow and is never exported or git-synced. A private or
+loopback address is refused (<code>422</code>).</p>
+<p>Each delivery looks like this:</p>
+<div class="highlight"><pre><span></span><code><span class="err">POST /tamtree/callback</span>
+<span class="err">Content-Type: application/json</span>
+<span class="err">X-Tamtree-Event: run.completed</span>
+<span class="err">X-Tamtree-Delivery: 0199…:completed</span>
+<span class="err">X-Tamtree-Timestamp: 1789012800</span>
+<span class="err">X-Tamtree-Signature: sha256=…</span>
+
+<span class="err">{&quot;event&quot;: &quot;run.completed&quot;, &quot;run&quot;: {…the GET /v1/runs/{id} shape…}, &quot;approval&quot;: null}</span>
+</code></pre></div>
+<p>On <code>run.awaiting_human</code>, <code>approval</code> is the same item <code>GET /v1/approvals</code>
+lists: what the gate asks, when silence decides, and which <code>node_id</code> to answer
+on. Answer it with <code>POST /v1/runs/{id}/human</code>.</p>
+<p><strong>Verify every delivery before you trust it.</strong> Compute HMAC-SHA256, keyed with
+your secret, over the timestamp header, a <code>.</code>, and the raw request body (the
+bytes as received, before any JSON parsing). Compare the hex digest to
+<code>X-Tamtree-Signature</code> in constant time, and reject a timestamp more than
+300 seconds from your clock:</p>
+<div class="highlight"><pre><span></span><code><span class="kn">import</span><span class="w"> </span><span class="nn">hashlib</span><span class="o">,</span><span class="w"> </span><span class="nn">hmac</span><span class="o">,</span><span class="w"> </span><span class="nn">time</span>
+
+<span class="k">def</span><span class="w"> </span><span class="nf">verify</span><span class="p">(</span><span class="n">secret</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">timestamp</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">signature</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">body</span><span class="p">:</span> <span class="nb">bytes</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+    <span class="k">if</span> <span class="nb">abs</span><span class="p">(</span><span class="n">time</span><span class="o">.</span><span class="n">time</span><span class="p">()</span> <span class="o">-</span> <span class="nb">int</span><span class="p">(</span><span class="n">timestamp</span><span class="p">))</span> <span class="o">&gt;</span> <span class="mi">300</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>  <span class="c1"># stale: a replayed capture</span>
+    <span class="n">expected</span> <span class="o">=</span> <span class="n">hmac</span><span class="o">.</span><span class="n">new</span><span class="p">(</span>
+        <span class="n">secret</span><span class="o">.</span><span class="n">encode</span><span class="p">(),</span> <span class="n">timestamp</span><span class="o">.</span><span class="n">encode</span><span class="p">()</span> <span class="o">+</span> <span class="sa">b</span><span class="s2">&quot;.&quot;</span> <span class="o">+</span> <span class="n">body</span><span class="p">,</span> <span class="n">hashlib</span><span class="o">.</span><span class="n">sha256</span>
+    <span class="p">)</span><span class="o">.</span><span class="n">hexdigest</span><span class="p">()</span>
+    <span class="k">return</span> <span class="n">hmac</span><span class="o">.</span><span class="n">compare_digest</span><span class="p">(</span><span class="s2">&quot;sha256=&quot;</span> <span class="o">+</span> <span class="n">expected</span><span class="p">,</span> <span class="n">signature</span><span class="p">)</span>
+</code></pre></div>
+<p>Worked example: secret <code>whsec_example</code>, timestamp <code>1789012800</code>, body
+<code>{"event":"run.completed"}</code> signs as
+<code>sha256=210ad583aa738fbe5e6aea5d7332d36e6de998f26a615cd7dbc54077393b3758</code>.</p>
+<ul>
+<li><strong>Answer <code>2xx</code> quickly</strong>, then do the work. Anything else, a timeout or a
+  connection failure is retried: five attempts, 60 s each. After that the
+  delivery is dropped. The run itself is never held up or failed by it.</li>
+<li><strong>Dedup on <code>X-Tamtree-Delivery</code>.</strong> Delivery is at-least-once: a retry after
+  your <code>2xx</code> got lost looks exactly like the first try.</li>
+<li><strong>Order.</strong> A run's <code>run.awaiting_human</code> is sent before its
+  <code>run.completed</code>. A park notice that is only delivered after the run has
+  moved on is dropped rather than sent late, so <code>run.completed</code> is always the
+  last word.</li>
+<li>Runs inside a Loop or Sub-workflow step report through their parent run,
+  not on their own.</li>
+</ul>
+<h2 id="stopping-a-run">Stopping a run<a class="headerlink" href="#stopping-a-run" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>https://&lt;host&gt;/v1/runs/<span class="nv">$RUN_ID</span>/cancel<span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span>
+<span class="c1"># → 202 {&quot;run_id&quot;: &quot;…&quot;}</span>
+</code></pre></div>
+<p>Needs <code>run:flow</code>. The call asks the run to stop and returns without waiting;
+poll <code>GET /v1/runs/{id}</code> until it reads <code>cancelled</code>. A run parked on an approval
+cancels too, and it ends <code>cancelled</code>, not still waiting. A run that has
+already finished returns <code>409 conflict</code>.</p>
+<h2 id="spend">Spend<a class="headerlink" href="#spend" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>https://&lt;host&gt;/v1/usage/summary<span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;Authorization: Bearer </span><span class="nv">$KEY</span><span class="s2">&quot;</span>
+<span class="c1"># → {&quot;month&quot;: &quot;2026-09&quot;, &quot;tokens_in&quot;: …, &quot;tokens_out&quot;: …,</span>
+<span class="c1">#    &quot;cost_usd&quot;: 41.88, &quot;cost_exact&quot;: 39.10, &quot;cost_estimated&quot;: 2.78,</span>
+<span class="c1">#    &quot;unpriced_calls&quot;: 12, &quot;storage_bytes&quot;: …, &quot;budget&quot;: {…} | null}</span>
+</code></pre></div>
+<p>Month-to-date for the key's workspace. It needs <code>read:usage</code>, which a new key
+does <strong>not</strong> carry by default, so add it when you mint the key. The response is
+the same one the studio's Budgets page reads.</p>
+<ul>
+<li><strong><code>cost_usd</code> is not the whole bill.</strong> It is <code>cost_exact</code> (the provider's own
+  number) plus <code>cost_estimated</code> (priced from a public rate card).
+  <code>unpriced_calls</code> counts model calls nothing could price. If you bill or
+  throttle on this figure, look at all three: a zero <code>cost_usd</code> with a non-zero
+  <code>unpriced_calls</code> means unmeasured spend, not free spend.</li>
+<li><strong><code>storage_bytes</code> is all-time.</strong> It is what the workspace holds in the Asset
+  Library now, not what it added this month.</li>
+</ul>
 <h2 id="pagination-and-errors">Pagination and errors<a class="headerlink" href="#pagination-and-errors" title="Permanent link">&para;</a></h2>
 <p>List endpoints page with <code>limit</code> and an opaque <code>cursor</code>; keep following the
 cursor the response hands back rather than computing offsets.</p>

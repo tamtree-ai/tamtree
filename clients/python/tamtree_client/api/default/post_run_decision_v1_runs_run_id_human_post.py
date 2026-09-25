@@ -80,6 +80,12 @@ def sync_detailed(
     tell the caller so rather than accepting a decision that changed nothing.
     Two reviewers racing is the expected case, not an edge case.
 
+    Engine API C2: the run row stays `awaiting_human` until the engine has
+    processed the signal, so the status check alone let two racing reviewers
+    both get a 202. Decisions on one run are now serialized by an advisory
+    lock, and the first one's audit row claims the park (`park_seq`): a second
+    decision on the same park is a 409 even before the engine catches up.
+
     Args:
         run_id (str):
         body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
@@ -137,6 +143,12 @@ def sync(
     tell the caller so rather than accepting a decision that changed nothing.
     Two reviewers racing is the expected case, not an edge case.
 
+    Engine API C2: the run row stays `awaiting_human` until the engine has
+    processed the signal, so the status check alone let two racing reviewers
+    both get a 202. Decisions on one run are now serialized by an advisory
+    lock, and the first one's audit row claims the park (`park_seq`): a second
+    decision on the same park is a 409 even before the engine catches up.
+
     Args:
         run_id (str):
         body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
@@ -188,6 +200,12 @@ async def asyncio_detailed(
     arrives after someone else answered, or after the gate timed out, must
     tell the caller so rather than accepting a decision that changed nothing.
     Two reviewers racing is the expected case, not an edge case.
+
+    Engine API C2: the run row stays `awaiting_human` until the engine has
+    processed the signal, so the status check alone let two racing reviewers
+    both get a 202. Decisions on one run are now serialized by an advisory
+    lock, and the first one's audit row claims the park (`park_seq`): a second
+    decision on the same park is a 409 even before the engine catches up.
 
     Args:
         run_id (str):
@@ -243,6 +261,12 @@ async def asyncio(
     arrives after someone else answered, or after the gate timed out, must
     tell the caller so rather than accepting a decision that changed nothing.
     Two reviewers racing is the expected case, not an edge case.
+
+    Engine API C2: the run row stays `awaiting_human` until the engine has
+    processed the signal, so the status check alone let two racing reviewers
+    both get a 202. Decisions on one run are now serialized by an advisory
+    lock, and the first one's audit row claims the park (`park_seq`): a second
+    decision on the same park is a 409 even before the engine catches up.
 
     Args:
         run_id (str):

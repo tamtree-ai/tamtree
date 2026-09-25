@@ -420,7 +420,7 @@ The Temporal ⇄ checkpointer seam is the single most dangerous code path in the
 | `run_agent_step(NodeStepInput) -> StepResult` | One LLM node call: guardrail-in → prompt assembly → LiteLLM → guardrail-out | 300 s | 60 s | 3× |
 | `run_crew_segment(CrewSegmentInput) -> SegmentResult` | Crew loop on the deepagents harness (§5.1) until final answer, interrupt, or turn budget | 30 min | 90 s | 3× (checkpoint-resume) |
 | `run_async_guardrails(AsyncGuardrailInput) -> None` | Post-response LLM-judge guardrail tier (WS4 async tier; runs on batch-workers) | 300 s | 60 s | 3× |
-| `emit_output(OutputInput) -> None` | Deliver to API response/webhook destination (idempotency header) | 60 s | — | 5× |
+| `emit_output(OutputInput) -> None` | Deliver one run edge (`run.completed` / `run.awaiting_human`) to the flow's callback, signed, deduped on `X-Tamtree-Delivery` (engine API E1–E3). Runs in its own `CallbackDeliveryWorkflow`, abandoned by the run, and only for a flow whose plan says it has a callback | 60 s | — | 5× |
 | `record_usage / finalize_run / finalize_conversation` | Ledger rollup, terminal status, clear `current_workflow_id` | 30 s | — | 5× |
 
 All activities are `async def`, live in `packages/engine/tamtree_engine/activities/`, take/return Pydantic models, and must be safe under at-least-once execution (idempotent writes keyed by `run_id`/`step_id`).
@@ -1102,7 +1102,7 @@ This carve-out is recorded as the sole exception to the "no table without `works
 
 - **Auth:** `/api/*` = session cookie `tamtree_session` (HttpOnly JWT, 24 h, claims `{sub, ws, role, tv}`; `alg` pinned to HS256, `tv` checked against `users.token_version` on every request — SEC-A3; cookie flags and prod boot-refusal per SEC-A3); `/v1/*` = `Authorization: Bearer tk_<key>` (API key: `tk_` + 32 random bytes base62; stored as SHA-256, compared via `hmac.compare_digest`; `prefix` column enables lookup — SEC-A5; `/v1` handlers ignore cookies entirely); widget endpoints = `Authorization: Bearer vt_<visitor JWT>` (claims + origin re-validation per SEC-E4).
 - **CSRF (SEC-A4):** state-changing `/api/*` requests require header `X-Tamtree-Client: studio`; CORS on `/api` allows only the `TAMTREE_PUBLIC_URL` origin.
-- **API-key scopes:** `run:flow`, `read:runs`, `write:flows`, `admin` (superset). Every `/v1` route declares its required scope in its decorator; a CI collection test fails on any undeclared route (default-deny, SEC-A5).
+- **API-key scopes:** `run:flow`, `read:runs`, `write:flows`, `read:usage` (opt-in; engine API A5), `read:assets` (opt-in; engine API D1), `admin` (superset). Every `/v1` route declares its required scope in its decorator; a CI collection test fails on any undeclared route (default-deny, SEC-A5).
 - **Errors:** always `{"error": {"code": string, "message": string, "detail": object|null}}`. Codes: `validation_error 422 · unauthorized 401 · forbidden 403 · not_found 404 · conflict 409 · rate_limited 429 · quota_exceeded 429 · budget_exceeded 402 · unpriced_spend_blocked 402 · internal 500`.
 - **Pagination:** cursor-based — `?limit=50&cursor=…` → `{"items": [...], "next_cursor": string|null}`.
 - **Idempotency:** `Idempotency-Key` header honored on `POST /v1/flows/{id}/run` (maps to `runs.idempotency_key`; replay returns the original run).
@@ -1113,8 +1113,14 @@ This carve-out is recorded as the sole exception to the "no table without `works
 ```
 # Execution (/v1, API-key auth)
 POST /v1/flows/{id}/run[/stream]      sync≤timeout | 202 | SSE (token+step)
+GET  /v1/runs?flow_id&status&since&until&metadata.<k>&end_user_id|end_user_ref   filtered run list (cursor)
 GET  /v1/runs/{id}[/steps|/stream]    status/trace/re-attach (Last-Event-ID)
+GET  /v1/runs/{id}/{output|events}    assembled output · persisted trace (after_seq/types)
+GET  /v1/approvals                    parked runs + what each gate asks (same filters as /v1/runs)
 POST /v1/runs/{id}/{message|cancel|retry|feedback}
+GET  /v1/usage/summary                 month-to-date spend in three cost bands + budget (read:usage)
+GET  /v1/runs/{id}/assets · /v1/assets/{id}/content   files a run saved; attachment-only bytes (read:assets)
+PUT|GET|DELETE /v1/flows/{id}/callback · POST …/callback/rotate   signed run.completed / run.awaiting_human POSTs (write:flows)
 POST /v1/flows/{id}/conversations     GET/POST /v1/conversations/{cid}[/message|/stream]
 POST /v1/widgets/{id}/session         origin-checked → visitor token (vt_…)
 GET  /v1/mcp                          MCP server (published flows as tools)

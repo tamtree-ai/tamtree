@@ -420,7 +420,7 @@ The Temporal ⇄ checkpointer seam is the single most dangerous code path in the
 | `run_agent_step(NodeStepInput) -> StepResult` | One LLM node call: guardrail-in → prompt assembly → LiteLLM → guardrail-out | 300 s | 60 s | 3× |
 | `run_crew_segment(CrewSegmentInput) -> SegmentResult` | Crew loop on the deepagents harness (§5.1) until final answer, interrupt, or turn budget | 30 min | 90 s | 3× (checkpoint-resume) |
 | `run_async_guardrails(AsyncGuardrailInput) -> None` | Post-response LLM-judge guardrail tier (WS4 async tier; runs on batch-workers) | 300 s | 60 s | 3× |
-| `emit_output(OutputInput) -> None` | Deliver to API response/webhook destination (idempotency header) | 60 s | — | 5× |
+| `emit_output(OutputInput) -> None` | Deliver one run edge (`run.completed` / `run.awaiting_human`) to the flow's callback, signed, deduped on `X-Tamtree-Delivery` (engine API E1–E3). Runs in its own `CallbackDeliveryWorkflow`, abandoned by the run, and only for a flow whose plan says it has a callback | 60 s | — | 5× |
 | `record_usage / finalize_run / finalize_conversation` | Ledger rollup, terminal status, clear `current_workflow_id` | 30 s | — | 5× |
 
 All activities are `async def`, live in `packages/engine/tamtree_engine/activities/`, take/return Pydantic models, and must be safe under at-least-once execution (idempotent writes keyed by `run_id`/`step_id`).
@@ -1120,6 +1120,7 @@ GET  /v1/approvals                    parked runs + what each gate asks (same fi
 POST /v1/runs/{id}/{message|cancel|retry|feedback}
 GET  /v1/usage/summary                 month-to-date spend in three cost bands + budget (read:usage)
 GET  /v1/runs/{id}/assets · /v1/assets/{id}/content   files a run saved; attachment-only bytes (read:assets)
+PUT|GET|DELETE /v1/flows/{id}/callback · POST …/callback/rotate   signed run.completed / run.awaiting_human POSTs (write:flows)
 POST /v1/flows/{id}/conversations     GET/POST /v1/conversations/{cid}[/message|/stream]
 POST /v1/widgets/{id}/session         origin-checked → visitor token (vt_…)
 GET  /v1/mcp                          MCP server (published flows as tools)

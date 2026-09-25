@@ -61,6 +61,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AgentSource",
+    "CallbackDirectory",
     "CodePackageGateway",
     "ErrorReporter",
     "EvalGateway",
@@ -229,6 +230,15 @@ class OutputDeliverer(Protocol):
     at-least-once delivery attempts collapse to one send."""
 
     async def deliver(self, run_id: str, idempotency_key: str, payload: Any) -> None: ...
+
+
+@runtime_checkable
+class CallbackDirectory(Protocol):
+    """Engine API E1: does this flow have somewhere to deliver to? Asked once
+    per run, at plan load, so a run nobody listens to starts no delivery
+    workflow. Server-side: `flow_callbacks`, read under RLS."""
+
+    async def has_callback(self, workspace_id: str, flow_id: str) -> bool: ...
 
 
 @runtime_checkable

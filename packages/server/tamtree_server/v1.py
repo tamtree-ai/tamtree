@@ -2449,6 +2449,24 @@ def _approval_out(row: Any) -> ApprovalOut:
     )
 
 
+# The run plus its latest park. Shared by the inbox and the E3 callback, so a
+# receiver gets exactly the item `GET /v1/approvals` lists.
+APPROVAL_SELECT = (
+    "SELECT runs.id, runs.flow_id, f.name AS flow_name, runs.metadata,"
+    " runs.conversation_id,"
+    " COALESCE(runs.end_user_id,"
+    " (SELECT c.end_user_id FROM conversations c"
+    "  WHERE c.id = runs.conversation_id)) AS end_user_id,"
+    " park.payload AS park, park.created_at AS parked_at"
+    " FROM runs JOIN flows f ON f.id = runs.flow_id"
+    # LEFT, so a parked run whose event is missing still shows: the queue must
+    # be the same set `?status=awaiting_human` lists, never a subset of it.
+    " LEFT JOIN LATERAL (SELECT e.payload, e.created_at FROM run_events e"
+    "  WHERE e.run_id = runs.id AND e.event = 'awaiting_human'"
+    "  ORDER BY e.seq DESC LIMIT 1) park ON true"
+)
+
+
 @router.get("/approvals", dependencies=[scope("read:runs")])
 async def list_approvals(
     request: Request,
@@ -2484,21 +2502,7 @@ async def list_approvals(
         rows = (
             await conn.execute(
                 text(
-                    "SELECT runs.id, runs.flow_id, f.name AS flow_name, runs.metadata,"
-                    " runs.conversation_id,"
-                    " COALESCE(runs.end_user_id,"
-                    " (SELECT c.end_user_id FROM conversations c"
-                    "  WHERE c.id = runs.conversation_id)) AS end_user_id,"
-                    " park.payload AS park, park.created_at AS parked_at"
-                    " FROM runs JOIN flows f ON f.id = runs.flow_id"
-                    # LEFT, so a parked run whose event is missing still shows:
-                    # the queue must be the same set `?status=awaiting_human`
-                    # lists, never a subset of it.
-                    " LEFT JOIN LATERAL (SELECT e.payload, e.created_at FROM run_events e"
-                    "  WHERE e.run_id = runs.id AND e.event = 'awaiting_human'"
-                    "  ORDER BY e.seq DESC LIMIT 1) park ON true"
-                    f" WHERE {' AND '.join(where)}"
-                    " ORDER BY runs.id LIMIT :limit"
+                    f"{APPROVAL_SELECT} WHERE {' AND '.join(where)} ORDER BY runs.id LIMIT :limit"
                 ),
                 params,
             )

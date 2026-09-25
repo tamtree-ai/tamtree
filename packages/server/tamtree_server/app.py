@@ -40,6 +40,7 @@ from tamtree_server.auth import (
 )
 from tamtree_server.authz import enforce_studio_authz
 from tamtree_server.budgets_api import budgets_router, usage_v1_router
+from tamtree_server.callbacks import callbacks_v1_router
 from tamtree_server.change_proposals_api import change_proposals_router
 from tamtree_server.code_egress_api import code_egress_router
 from tamtree_server.composer_api import composer_router
@@ -436,6 +437,7 @@ def create_app(
     app.include_router(v1_router)
     app.include_router(usage_v1_router)  # month-to-date spend for API keys (engine API A5)
     app.include_router(assets_v1_router)  # a run's saved assets for API keys (engine API D1)
+    app.include_router(callbacks_v1_router)  # per-flow outbound callbacks (engine API E1-E3)
     if sync_router is not None:
         app.include_router(sync_router)  # git sync export/import (P9.6, admin scope)
     app.include_router(auth_router)

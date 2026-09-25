@@ -222,6 +222,82 @@ Both need `read:assets`, which a new key does **not** carry by default.
   URL. Some deployments answer with a `302` to a short-lived storage URL
   instead of streaming, so let your client follow redirects.
 
+## Being told when a run finishes (callbacks)
+
+Instead of polling, give a flow a callback URL. Tamtree POSTs to it when one of
+the flow's runs finishes (`run.completed`: succeeded, failed or cancelled) and
+when it stops to wait for a person (`run.awaiting_human`).
+
+```sh
+curl -X PUT https://<host>/v1/flows/$FLOW_ID/callback \
+  -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"url": "https://app.example.com/tamtree/callback"}'
+# → {"flow_id": "…", "url": "…", "enabled": true, "secret": "whsec_…", …}
+```
+
+It needs `write:flows`. **The `secret` is shown once**, in this response. Store
+it where your receiver can read it. After that:
+
+- `PUT` again changes `url` or `enabled` and keeps the secret.
+- `POST …/callback/rotate` issues a new secret (shown once). The old one stops
+  working immediately.
+- `DELETE …/callback` removes the callback.
+
+A callback applies to runs **started after** it is set. It belongs to this
+workspace's copy of the flow and is never exported or git-synced. A private or
+loopback address is refused (`422`).
+
+Each delivery looks like this:
+
+```http
+POST /tamtree/callback
+Content-Type: application/json
+X-Tamtree-Event: run.completed
+X-Tamtree-Delivery: 0199…:completed
+X-Tamtree-Timestamp: 1789012800
+X-Tamtree-Signature: sha256=…
+
+{"event": "run.completed", "run": {…the GET /v1/runs/{id} shape…}, "approval": null}
+```
+
+On `run.awaiting_human`, `approval` is the same item `GET /v1/approvals`
+lists: what the gate asks, when silence decides, and which `node_id` to answer
+on. Answer it with `POST /v1/runs/{id}/human`.
+
+**Verify every delivery before you trust it.** Compute HMAC-SHA256, keyed with
+your secret, over the timestamp header, a `.`, and the raw request body (the
+bytes as received, before any JSON parsing). Compare the hex digest to
+`X-Tamtree-Signature` in constant time, and reject a timestamp more than
+300 seconds from your clock:
+
+```python
+import hashlib, hmac, time
+
+def verify(secret: str, timestamp: str, signature: str, body: bytes) -> bool:
+    if abs(time.time() - int(timestamp)) > 300:
+        return False  # stale: a replayed capture
+    expected = hmac.new(
+        secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256
+    ).hexdigest()
+    return hmac.compare_digest("sha256=" + expected, signature)
+```
+
+Worked example: secret `whsec_example`, timestamp `1789012800`, body
+`{"event":"run.completed"}` signs as
+`sha256=210ad583aa738fbe5e6aea5d7332d36e6de998f26a615cd7dbc54077393b3758`.
+
+- **Answer `2xx` quickly**, then do the work. Anything else, a timeout or a
+  connection failure is retried: five attempts, 60 s each. After that the
+  delivery is dropped. The run itself is never held up or failed by it.
+- **Dedup on `X-Tamtree-Delivery`.** Delivery is at-least-once: a retry after
+  your `2xx` got lost looks exactly like the first try.
+- **Order.** A run's `run.awaiting_human` is sent before its
+  `run.completed`. A park notice that is only delivered after the run has
+  moved on is dropped rather than sent late, so `run.completed` is always the
+  last word.
+- Runs inside a Loop or Sub-workflow step report through their parent run,
+  not on their own.
+
 ## Stopping a run
 
 ```sh

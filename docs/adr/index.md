@@ -1,0 +1,24 @@
+# Architecture decision records
+
+An ADR records one decision that shapes the product: the context it was taken in, the options
+weighed, what was chosen and what follows from it. Behaviour is specified in
+[the architecture](../architecture.md). An ADR explains *why* a part of it is the way it is.
+
+## Conventions
+
+- **Numbered `NNNN-<slug>.md`**, in the order they are accepted. The number is the record's
+  identity. A planning subproject's local label (`D1`, `D2`, …) never appears here.
+- **Immutable once accepted.** A reversal is a new ADR, plus a changed `Status` line on the old
+  one (`Superseded by ADR NNNN`). The old record is never edited otherwise, and never archived.
+- **Code citations are pinned** as `path:LINE @ <sha>`, so they stay true after the code moves.
+- **No links out of `docs/`.** The site builds under `mkdocs --strict`, which fails on them.
+  Refer to planning material by its folder name in plain text.
+- ADRs are promoted here when the subproject that wrote them merges to `main`.
+
+## Index
+
+| ADR | Decision | Status | Accepted |
+|---|---|---|---|
+| [0001](0001-v1-append-only.md) | The `/v1` run contract is append-only, not frozen | Accepted | 2026-09-26 |
+| [0002](0002-app-identity.md) | App identity: BFF now, end-user tokens later | Accepted | 2026-09-26 |
+| [0003](0003-protocol-choice.md) | REST + SSE + webhooks; no new protocol | Accepted | 2026-09-26 |

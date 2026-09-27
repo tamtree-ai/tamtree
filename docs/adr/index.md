@@ -22,3 +22,4 @@ weighed, what was chosen and what follows from it. Behaviour is specified in
 | [0001](0001-v1-append-only.md) | The `/v1` run contract is append-only, not frozen | Accepted | 2026-09-26 |
 | [0002](0002-app-identity.md) | App identity: BFF now, end-user tokens later | Accepted | 2026-09-26 |
 | [0003](0003-protocol-choice.md) | REST + SSE + webhooks; no new protocol | Accepted | 2026-09-26 |
+| [0004](0004-kernel-never-published.md) | The kernel is never published; only contracts ship | Accepted | 2026-09-27 |

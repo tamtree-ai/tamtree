@@ -6,19 +6,18 @@ object store or the usage ledger, and the only way to get one was a module globa
 set by boot code that could import the adapter directly. An out-of-tree
 distribution has no such hook.
 
-Reached as **`registry.host`**, not as a second `register()` parameter:
-`register(registry)` is the published entry-point contract that every first-party
-module and every third-party plugin written to date implements, so widening it
-would break all of them (D-G1). New plugins read `registry.host`; old ones never
-look and keep working.
+Reached as **`registrar.host`** on the `PluginRegistrar` a plugin's
+`register(registrar)` entry point receives, not as a second parameter (D-G1).
+Contracts 2.0 narrowed what that entry point receives from the whole
+`PluginRegistry` to the registrar (D17 S7); `host` is one of its two members.
 
-**`registry.host` is `None` on ephemeral registries** — `tamtree seed`, template
+**`registrar.host` is `None` on ephemeral registries** — `tamtree seed`, template
 validation, local `tamtree run`, `engine.local` — so every consumer must tolerate
 its absence. That is the posture `qdrant_adapter.register` already takes when its
 URL is unset: return without registering rather than fail the boot.
 
-The SDK imports no other Tamtree package (import-linter Rule 5), so every type
-here is stdlib, pydantic or SDK-local. `ObjectStoreHandle` is a deliberate
+The plugin SDK imports no other Tamtree package, so every type here is stdlib,
+pydantic or plugin-SDK-local. `ObjectStoreHandle` is a deliberate
 structural subset of `tamtree_engine.stores.ObjectStore` for that reason: the
 engine's store satisfies it without either side importing the other.
 """

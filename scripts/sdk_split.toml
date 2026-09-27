@@ -324,6 +324,11 @@ to = "plugin"
 module = "testing.registrar"
 note = "records register() calls so a plugin's register(registrar) is testable without the registry (T3.5)"
 
+[new.Registration]
+to = "plugin"
+module = "testing.registrar"
+note = "one recorded RecordingRegistrar.register call: group, name, implementation (T3.5)"
+
 [new.RunContext]
 to = "kernel"
 module = "run_context"

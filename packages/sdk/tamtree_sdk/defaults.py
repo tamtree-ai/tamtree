@@ -1,7 +1,9 @@
 """OSS default implementations of the §17.7 ee/ hooks.
 
 Registered via the `tamtree.plugins` entry point declared by tamtree-sdk
-itself; any later registration (ee/ or another plugin) wins (§17.7).
+itself; any later registration by the application wins (§17.7). Only the
+application may register hooks — a plugin's registrar refuses them (D17 S7) —
+so this unwraps its registrar, as the kernel's own code may.
 `NullAuthProvider` / `DefaultWorkspaceResolver` are dev-grade placeholders —
 real session auth replaces their registration at P2.2.
 """
@@ -13,8 +15,7 @@ from tamtree_sdk.hooks import AuditEntry, WorkspaceContext
 
 if TYPE_CHECKING:
     from fastapi import APIRouter, Request
-
-    from tamtree_sdk.registry import PluginRegistry
+    from tamtree_plugin_sdk.registrar import PluginRegistrar
 
 logger = logging.getLogger("tamtree.audit")
 
@@ -64,7 +65,10 @@ class LoggingAuditSink:
         )
 
 
-def register(registry: "PluginRegistry") -> None:
+def register(registrar: "PluginRegistrar") -> None:
+    from tamtree_sdk.registry import unwrap_registrar
+
+    registry = unwrap_registrar(registrar)
     registry.register_hook("auth_provider", NullAuthProvider())
     registry.register_hook("workspace_resolver", DefaultWorkspaceResolver())
     registry.register_hook("entitlement_gate", AllowAllEntitlementGate())

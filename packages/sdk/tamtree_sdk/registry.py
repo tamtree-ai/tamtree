@@ -50,6 +50,7 @@ from tamtree_plugin_sdk.groups import (
 )
 from tamtree_plugin_sdk.host import HostServices
 from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP, PluginManifest, PluginManifestError
+from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.reranker import Reranker
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
@@ -319,9 +320,11 @@ class PluginRegistry:
             if not callable(target):
                 raise PluginRefusedError(
                     f"plugin {manifest.name!r}: {GROUP_PLUGINS} entry point must be a "
-                    f"callable register(registry), got {type(target)!r}"
+                    f"callable register(registrar), got {type(target)!r}"
                 )
-            target(self)
+            # The plugin contract's view of this registry, bound to this plugin
+            # (contracts 2.0, D17 S7) — never `self`.
+            target(_Registrar(self, plugin=manifest.name))
             return
 
         implementations = target if isinstance(target, list | tuple) else [target]
@@ -633,3 +636,46 @@ class PluginRegistry:
 
     def audit_sink(self) -> AuditSink:
         return cast(AuditSink, self._hooks["audit_sink"])
+
+
+class _Registrar:
+    """`PluginRegistrar` over a `PluginRegistry`, bound to one plugin.
+
+    What `_load_entry_point` hands a `tamtree.plugins` callable. `register`
+    attributes every registration to the plugin the registrar was made for, so a
+    plugin cannot register under another plugin's name."""
+
+    def __init__(self, registry: PluginRegistry, *, plugin: str) -> None:
+        self._registry = registry
+        self._plugin = plugin
+
+    @property
+    def host(self) -> HostServices | None:
+        return self._registry.host
+
+    def register(self, group: str, name: str, implementation: object) -> None:
+        self._registry.register(group, name, implementation, plugin=self._plugin)
+
+    def register_hook(self, hook: str, implementation: object) -> None:
+        """Not part of `PluginRegistrar`: refused by name so a 1.x plugin that
+        still calls it learns why, instead of reading an `AttributeError`."""
+        raise PluginRefusedError(
+            f"plugin {self._plugin!r}: {hook!r} is an application hook, and application "
+            "hooks are registered by the application, not by plugins (contracts 2.0, D17 S7)"
+        )
+
+
+def unwrap_registrar(registrar: PluginRegistrar) -> PluginRegistry:
+    """The full registry behind a registrar, for the application's own
+    `tamtree.plugins` callables (the OSS defaults, `tamtree_server`'s adapters),
+    which register hooks or need lookups a plugin may not make.
+
+    It lives in the kernel, which a plugin cannot import (it is never
+    published), so the plugin contract stays narrow without a list of trusted
+    package names. A `PluginRegistry` passed straight in is returned as is, so
+    a test that calls a `register` function directly keeps working."""
+    if isinstance(registrar, PluginRegistry):
+        return registrar
+    if isinstance(registrar, _Registrar):
+        return registrar._registry
+    raise TypeError(f"{type(registrar).__name__} is not a registrar the kernel made")

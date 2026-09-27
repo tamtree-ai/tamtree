@@ -54,10 +54,10 @@ from tamtree_plugin_sdk import (
     Chunk,
     ExtensionManifest,
     ParamField,
+    PluginRegistrar,
     ScoredChunk,
     VectorStoreAdapterBase,
 )
-from tamtree_sdk import PluginRegistry
 
 if TYPE_CHECKING:
     from qdrant_client import AsyncQdrantClient
@@ -73,7 +73,7 @@ _POINT_NS = uuid.UUID("6f9b8d2e-1c3a-5e47-9a10-7d2f4b8c1e30")
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
 
-def register(registry: PluginRegistry) -> None:
+def register(registry: PluginRegistrar) -> None:
     """Register the adapter, or return quietly. Three reasons not to register:
 
     - **no host** — the ephemeral registries (`seed`, template validation, local
@@ -104,7 +104,6 @@ def register(registry: PluginRegistry) -> None:
         GROUP_VECTOR_STORES,
         "qdrant",
         QdrantAdapter(url, host.setting("TAMTREE_QDRANT_API_KEY") or None),
-        plugin=PLUGIN_NAME,
     )
 
 

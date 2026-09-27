@@ -10,8 +10,8 @@ registers with no URL puts a broken adapter in the inventory.
 from typing import Any
 
 from tamtree_plugin_sdk import GROUP_VECTOR_STORES, ExtensionManifest
-from tamtree_sdk import PluginRegistry
-from tamtree_vectorstore_qdrant import PLUGIN_NAME, QdrantAdapter, register
+from tamtree_plugin_sdk.testing import RecordingRegistrar
+from tamtree_vectorstore_qdrant import QdrantAdapter, register
 
 
 class _Host:
@@ -24,8 +24,8 @@ class _Host:
         return self._settings.get(key)
 
 
-def _registry(host: Any) -> PluginRegistry:
-    return PluginRegistry(host=host)
+def _registry(host: Any) -> RecordingRegistrar:
+    return RecordingRegistrar(host=host)
 
 
 def test_no_host_registers_nothing() -> None:
@@ -34,14 +34,14 @@ def test_no_host_registers_nothing() -> None:
     vector store."""
     registry = _registry(None)
     register(registry)
-    assert registry.vector_stores() == {}
+    assert registry.names(GROUP_VECTOR_STORES) == []
 
 
 def test_an_unset_url_registers_nothing() -> None:
     """The default. Not an error — the operator simply has no Qdrant."""
     registry = _registry(_Host())
     register(registry)
-    assert registry.vector_stores() == {}
+    assert registry.names(GROUP_VECTOR_STORES) == []
 
 
 def test_a_blank_url_registers_nothing() -> None:
@@ -49,14 +49,15 @@ def test_a_blank_url_registers_nothing() -> None:
     than as a URL of zero length."""
     registry = _registry(_Host(TAMTREE_QDRANT_URL=""))
     register(registry)
-    assert registry.vector_stores() == {}
+    assert registry.names(GROUP_VECTOR_STORES) == []
 
 
 def test_a_configured_url_registers_the_adapter_under_qdrant() -> None:
     registry = _registry(_Host(TAMTREE_QDRANT_URL="http://qdrant.internal:6333"))
     register(registry)
-    assert set(registry.vector_stores()) == {"qdrant"}
-    assert registry.provider_plugin(GROUP_VECTOR_STORES, "qdrant") == PLUGIN_NAME
+    assert registry.names(GROUP_VECTOR_STORES) == ["qdrant"]
+    # Attribution to PLUGIN_NAME is the registry's, bound from the manifest at
+    # boot; `packages/server/tests/test_qdrant_plugin_boot.py` covers that path.
 
 
 def test_the_api_key_is_optional_and_blank_means_absent() -> None:
@@ -66,7 +67,7 @@ def test_the_api_key_is_optional_and_blank_means_absent() -> None:
         _Host(TAMTREE_QDRANT_URL="http://qdrant.internal:6333", TAMTREE_QDRANT_API_KEY="")
     )
     register(registry)
-    adapter = registry.vector_stores()["qdrant"]
+    adapter = registry.get(GROUP_VECTOR_STORES, "qdrant")
     assert isinstance(adapter, QdrantAdapter)
     assert adapter._api_key is None
 

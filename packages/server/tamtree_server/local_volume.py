@@ -19,8 +19,8 @@ nowhere to inject the roots or to decline.
 
 import logging
 
+from tamtree_plugin_sdk import PluginRegistrar
 from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES
-from tamtree_sdk import PluginRegistry
 
 from tamtree_server.settings import Settings
 
@@ -29,7 +29,7 @@ __all__ = ["register"]
 logger = logging.getLogger(__name__)
 
 
-def register(registry: PluginRegistry) -> None:
+def register(registry: PluginRegistrar) -> None:
     """Register `local_volume`, or nothing at all.
 
     `Settings()` is constructed here rather than handed in because `register`
@@ -60,5 +60,4 @@ def register(registry: PluginRegistry) -> None:
         GROUP_KNOWLEDGE_SOURCES,
         LocalVolumeKnowledgeSource.name,
         LocalVolumeKnowledgeSource(roots=roots),
-        plugin="tamtree-server",
     )

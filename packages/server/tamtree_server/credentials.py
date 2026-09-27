@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_PROVIDERS
 from tamtree_plugin_sdk.http_client import SafeHttpClient, credential_auth_headers
 from tamtree_sdk.ids import uuid7
+from tamtree_sdk.registry import unwrap_registrar
 
 from tamtree_server.credential_types import (
     CREDENTIAL_TYPES,
@@ -24,6 +25,7 @@ from tamtree_server.credential_types import (
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 
 if TYPE_CHECKING:
+    from tamtree_plugin_sdk import PluginRegistrar
     from tamtree_sdk.registry import PluginRegistry
 
 __all__ = [
@@ -44,14 +46,17 @@ def configure(*, engine: AsyncEngine, crypto: EnvelopeCrypto) -> None:
     _crypto = crypto
 
 
-def register(registry: PluginRegistry) -> None:
+def register(registrar: PluginRegistrar) -> None:
     if _engine is None or _crypto is None:
         return
-    registry.register(
+    # The provider resolves OAuth credential types through the registry's
+    # lookups, which a plugin's registrar does not offer; this is the
+    # application's own code, so it may unwrap (D17 S7).
+    registry = unwrap_registrar(registrar)
+    registrar.register(
         GROUP_CREDENTIAL_PROVIDERS,
         "envelope",
         EnvelopeEncryptionProvider(_engine, _crypto, registry=registry),
-        plugin="tamtree-server",
     )
 
 

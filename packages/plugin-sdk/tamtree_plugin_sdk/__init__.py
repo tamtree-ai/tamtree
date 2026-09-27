@@ -96,6 +96,7 @@ from tamtree_plugin_sdk.plugin_manifest import (
     PluginManifestError,
     plugin_settings_prefix,
 )
+from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.reranker import Reranker
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
 from tamtree_plugin_sdk.templating import TemplateError, render_template, validate_template
@@ -200,6 +201,7 @@ __all__ = [
     "PluginContracts",
     "PluginManifest",
     "PluginManifestError",
+    "PluginRegistrar",
     "PortSpec",
     "Preset",
     "PresetOutput",

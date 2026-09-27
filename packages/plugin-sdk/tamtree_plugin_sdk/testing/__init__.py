@@ -33,6 +33,7 @@ from tamtree_plugin_sdk.testing.node_test_kit import (
     NodeTestKit,
     RecordingTransport,
 )
+from tamtree_plugin_sdk.testing.registrar import RecordingRegistrar, Registration
 
 __all__ = [
     "Cassette",
@@ -50,7 +51,9 @@ __all__ = [
     "MemoryStoreContract",
     "NodeContract",
     "NodeTestKit",
+    "RecordingRegistrar",
     "RecordingTransport",
+    "Registration",
     "RerankerContract",
     "SkillSourceContract",
     "TelemetryExporterContract",

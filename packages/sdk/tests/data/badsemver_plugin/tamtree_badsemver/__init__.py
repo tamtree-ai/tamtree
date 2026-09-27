@@ -3,8 +3,8 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from tamtree_sdk import PluginRegistry
+    from tamtree_plugin_sdk import PluginRegistrar
 
 
-def register(registry: "PluginRegistry") -> None:  # pragma: no cover — never reached
+def register(registry: "PluginRegistrar") -> None:  # pragma: no cover — never reached
     raise AssertionError("a semver-mismatched plugin must never load")

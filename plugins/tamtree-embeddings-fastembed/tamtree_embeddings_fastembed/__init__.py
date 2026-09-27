@@ -39,8 +39,7 @@ import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from tamtree_plugin_sdk import GROUP_EMBEDDING_PROVIDERS, ExtensionManifest
-from tamtree_sdk import PluginRegistry
+from tamtree_plugin_sdk import GROUP_EMBEDDING_PROVIDERS, ExtensionManifest, PluginRegistrar
 
 if TYPE_CHECKING:
     from fastembed import TextEmbedding
@@ -62,7 +61,7 @@ DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
 DEFAULT_DIM = 384
 
 
-def register(registry: PluginRegistry) -> None:
+def register(registry: PluginRegistrar) -> None:
     """Register the provider, or return quietly.
 
     One reason not to register: `fastembed` is absent, which is the default
@@ -87,7 +86,6 @@ def register(registry: PluginRegistry) -> None:
         GROUP_EMBEDDING_PROVIDERS,
         FastEmbedProvider.name,
         FastEmbedProvider(cache_dir=cache_dir or None),
-        plugin=PLUGIN_NAME,
     )
 
 

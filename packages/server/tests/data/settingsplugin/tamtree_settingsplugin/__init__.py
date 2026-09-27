@@ -2,13 +2,13 @@
 
 from typing import Any
 
-from tamtree_sdk import PluginRegistry
+from tamtree_plugin_sdk import PluginRegistrar
 
 setting_seen: Any = "unset"
 undeclared_seen: Any = "unset"
 
 
-def register(registry: PluginRegistry) -> None:
+def register(registry: PluginRegistrar) -> None:
     """Reads its own declared key and an undeclared one, from its own frame."""
     global setting_seen, undeclared_seen
     host = registry.host

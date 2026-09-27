@@ -1,10 +1,12 @@
 """P0.6 acceptance: entry-point override, semver/capability refusals, allowlist."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from importlib.metadata import EntryPoint
 from pathlib import Path
+from typing import Any, ClassVar
 
 import pytest
+from tamtree_plugin_sdk import GROUP_TELEMETRY_EXPORTERS, PluginRegistrar
 from tamtree_sdk import PluginRefusedError, PluginRegistry
 from tamtree_sdk.defaults import (
     AllowAllEntitlementGate,
@@ -35,23 +37,47 @@ def test_real_entry_point_discovery_registers_oss_defaults() -> None:
     assert "tamtree-sdk" in registry.plugins()
 
 
-async def test_plugin_overrides_entitlement_gate_via_entry_point(
+def test_a_plugin_cannot_register_an_application_hook(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """S7 (contracts 2.0): auth, workspace resolution, entitlement and audit are
+    the application's. A plugin's registrar refuses the hook by name, so a 1.x
+    plugin that still tries learns why at boot rather than overriding the gate."""
     monkeypatch.syspath_prepend(str(DATA / "denyall_plugin"))
 
     def provider() -> Iterable[EntryPoint]:
         return [DENYALL_EP, SDK_DEFAULTS_EP]
 
     registry = PluginRegistry()
-    registry.discover(provider)
+    with pytest.raises(PluginRefusedError, match="application hook"):
+        registry.discover(provider)
 
-    # Deterministic ordering loads the sdk defaults first; the plugin's later
-    # registration wins (§17.7 last-registration-wins).
-    gate = registry.entitlement_gate()
-    assert not isinstance(gate, AllowAllEntitlementGate)
-    assert await gate.check("ws_a", "anything") is False
-    assert "tamtree-denyall" in registry.plugins()
+
+def test_a_plugin_callable_receives_a_registrar_not_the_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What a `tamtree.plugins` callable is handed is the narrow contract, and
+    what it registers is attributed to the plugin the registrar was made for."""
+    monkeypatch.syspath_prepend(str(DATA / "denyall_plugin"))
+    import tamtree_denyall
+
+    seen: list[object] = []
+    monkeypatch.setattr(tamtree_denyall, "register", seen.append)
+    registry = PluginRegistry()
+    registry.discover(lambda: [DENYALL_EP])
+
+    [registrar] = seen
+    assert isinstance(registrar, PluginRegistrar)
+    assert not isinstance(registrar, PluginRegistry)
+    registrar.register(GROUP_TELEMETRY_EXPORTERS, "noop", _NoopExporter())
+    assert registry.provider_plugin(GROUP_TELEMETRY_EXPORTERS, "noop") == "tamtree-denyall"
+
+
+class _NoopExporter:
+    name: ClassVar[str] = "noop"
+
+    def build(self, settings: Mapping[str, Any]) -> Any:
+        return None
 
 
 def test_semver_mismatch_refused_at_boot(monkeypatch: pytest.MonkeyPatch) -> None:

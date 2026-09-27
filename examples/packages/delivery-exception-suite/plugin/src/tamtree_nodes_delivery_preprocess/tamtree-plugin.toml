@@ -9,7 +9,7 @@ publisher = "tamtree-examples"
 permissions = []
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [entry_points]
 "tamtree.nodes" = "tamtree_nodes_delivery_preprocess:NODES"

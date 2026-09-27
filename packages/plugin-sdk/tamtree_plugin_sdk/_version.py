@@ -563,4 +563,32 @@ from typing import Final
 # new code in an append-only table, nothing existing altered, so `^1.x` pins
 # load unchanged — and a node that keeps raising `RuntimeError` keeps exactly
 # the behaviour it has today.
-CONTRACTS_VERSION: Final = "1.45.0"
+#
+# ── 2.0.0 (D17 P3, the SDK separation): the first incompatible release ─────────
+# The contract moves out of the kernel into its own distribution,
+# `tamtree-plugin-sdk`, which now *defines* every plugin-facing name rather than
+# re-exporting it, and this file moved with it. `^1.x` pins are refused at boot,
+# on purpose: each change below is one a 1.x plugin could trip over.
+# - **The entry point receives a `PluginRegistrar`, not the `PluginRegistry`.**
+#   A `tamtree.plugins` callable gets `host` and `register(group, name,
+#   implementation)`; `register` takes no `plugin=` (the registrar is bound to
+#   the plugin's manifest). A plugin that read other families off the registry,
+#   or registered under another plugin's name, no longer can (S7).
+# - **Application hooks are not plugin contract.** `AuthProvider`,
+#   `WorkspaceResolver`, `WorkspaceContext`, `EntitlementGate`, `AuditSink`,
+#   `AuditEntry` and `IdempotencyStore` left the plugin surface, and a
+#   registrar refuses `register_hook` by name (S7, C3). A third-party audit sink
+#   is application code now, not a plugin.
+# - **`ExecutionContext.emit_event` is gone** (C1). Run events are the kernel's
+#   wire vocabulary; no plugin, example or `tamtree_nodes` node ever emitted
+#   one. `FakeExecutionContext` lost `.events` with it.
+# - **The contract dialect split from the engine's use of it** (C5):
+#   `validate_schema`/`SCHEMA_TYPES` stay public; inference and drift detection
+#   (`infer_schema`, `detect_drift`, `ContractField`, …) are kernel.
+# - `accepts_binary_store` (a caller's helper) and the `AssetStore` contract
+#   base are kernel; `ToolRuntime` and everything in its signature stay public
+#   (C2, C3). The curated-backend contract (`CuratedBackend`, `Preset`,
+#   `MediaLimits`) is public (C6).
+# The import path changes for every name: `tamtree_plugin_sdk`, never
+# `tamtree_sdk`. `scripts/codemod_sdk_split.py` rewrites a plugin's imports.
+CONTRACTS_VERSION: Final = "2.0.0"

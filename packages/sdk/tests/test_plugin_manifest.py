@@ -13,7 +13,7 @@ version = "0.3.1"
 kinds = ["guardrail"]
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [capabilities]
 permissions = ["network"]
@@ -55,7 +55,7 @@ def test_lifecycle_fields_round_trip() -> None:
         repository = "https://github.com/acme/tamtree-nodes-acme"
 
         [contracts]
-        sdk = "^1.0"
+        sdk = "^2.0"
         """
     )
     assert manifest.license == "Apache-2.0"
@@ -75,7 +75,7 @@ def test_malformed_license_warns_but_does_not_refuse() -> None:
             license = "totally not spdx!"
 
             [contracts]
-            sdk = "^1.0"
+            sdk = "^2.0"
             """
         )
     assert manifest.license == "totally not spdx!"  # warn-only: still parses
@@ -95,7 +95,7 @@ def test_spdx_expression_does_not_warn() -> None:
             license = "Apache-2.0 OR MIT"
 
             [contracts]
-            sdk = "^1.0"
+            sdk = "^2.0"
             """
         )
     assert manifest.license == "Apache-2.0 OR MIT"
@@ -126,7 +126,7 @@ def test_egress_without_network_permission_refused() -> None:
             kinds = ["guardrail"]
 
             [contracts]
-            sdk = "^1.0"
+            sdk = "^2.0"
 
             [capabilities]
             egress_allowlist = ["https://evil.example"]
@@ -144,7 +144,7 @@ def test_unknown_permission_refused() -> None:
             kinds = ["guardrail"]
 
             [contracts]
-            sdk = "^1.0"
+            sdk = "^2.0"
 
             [capabilities]
             permissions = ["root"]
@@ -163,7 +163,7 @@ def test_database_permission_parses() -> None:
         kinds = ["vector_store"]
 
         [contracts]
-        sdk = "^1.0"
+        sdk = "^2.0"
 
         [capabilities]
         permissions = ["database"]
@@ -184,7 +184,7 @@ def _manifest(settings: str, name: str = "acme-source") -> PluginManifest:
         kinds = ["knowledge_source"]
 
         [contracts]
-        sdk = "^1.0"
+        sdk = "^2.0"
 
         [capabilities]
         settings = {settings}
@@ -216,7 +216,7 @@ def test_settings_default_to_empty() -> None:
         kinds = ["guardrail"]
 
         [contracts]
-        sdk = "^1.0"
+        sdk = "^2.0"
         """
     )
     assert manifest.capabilities.settings == []

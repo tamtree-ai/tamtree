@@ -129,7 +129,7 @@ def test_first_party_distributions_matches_the_workspace_members() -> None:
 
 def _manifest(name: str) -> PluginManifest:
     return PluginManifest(
-        name=name, version="1.0.0", kinds=["node"], contracts=PluginContracts(sdk="^1.0")
+        name=name, version="1.0.0", kinds=["node"], contracts=PluginContracts(sdk="^2.0")
     )
 
 

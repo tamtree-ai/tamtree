@@ -20,7 +20,7 @@ kinds = ["vector_store", "plugin"]
 permissions = ["network", "secrets"]
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [entry_points]
 "tamtree.plugins" = "tamtree_vectorstore_qdrant:register"

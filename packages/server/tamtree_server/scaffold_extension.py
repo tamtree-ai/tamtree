@@ -1124,7 +1124,7 @@ permissions = __PERMISSIONS__
 # settings = ["__SETTINGS_PREFIX__ENDPOINT", "__SETTINGS_PREFIX__TIMEOUT_S"]
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [entry_points]
 "__GROUP__" = "__PKG__:EXTENSION"

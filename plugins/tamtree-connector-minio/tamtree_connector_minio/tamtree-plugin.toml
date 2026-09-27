@@ -20,7 +20,7 @@ permissions = ["network", "secrets"]
 # and (on the node path only) an explicit `ctx.validate_egress` before connect.
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [entry_points]
 "tamtree.nodes" = "tamtree_connector_minio:NODES"

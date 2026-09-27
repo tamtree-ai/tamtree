@@ -14,7 +14,7 @@ version = "0.1.0"
 kinds = ["guardrail"]
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 """
 
 BROKEN_MANIFEST = "[plugin\nname = oops"  # not valid TOML

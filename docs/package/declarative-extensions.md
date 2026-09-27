@@ -354,7 +354,7 @@ Three things it shows that Qdrant does not:
   is refused at boot, so this is not a free choice. Never add such a key to
   core's `Settings`; a test asserts none is there.
 - **Registration that needs no host.** Qdrant returns early when
-  `registry.host` is `None`, because it has settings it cannot function without.
+  `registrar.host` is `None`, because it has settings it cannot function without.
   This one registers anyway: an ephemeral registry (`seed`, template validation,
   a local `run`) can hold a working provider, and the cache directory falls back
   to the runtime's own default. Ask for a host when you genuinely need one.

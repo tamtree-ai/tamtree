@@ -38,10 +38,15 @@ Everything else follows from this choice. The eight most common:
 | Pull documents from an internal wiki or DMS | `tamtree.knowledge_sources` | `KnowledgeSource` |
 | Load skills from your own store | `tamtree.skill_sources` | `SkillSource` |
 | Use a different vector database | `tamtree.vector_stores` | `VectorStoreAdapter` |
-| Send audit events to your SIEM | `tamtree.plugins` | `AuditSink` |
+| Run a fixed binary tool (ffmpeg-style) as a curated node | `tamtree.curated_backends` | `CuratedBackend` |
 
 All fifteen groups, their Protocols and their members are in
 [Extension contracts](extension-contracts.md).
+
+Authentication, workspace resolution, entitlement and audit are **not** plugin
+families. Since contracts 2.0 they are application hooks, registered by the
+application itself; a plugin that tries is refused at boot. Sending audit events
+to a SIEM is application code, not a plugin.
 
 !!! tip "Consider an MCP server instead"
 
@@ -171,9 +176,10 @@ DETECTORS = [AcmeSecretsDetector()]
 
 Three things to notice:
 
-- **You import from `tamtree_plugin_sdk`, never `tamtree_kernel`.** The kit
-  re-exports the identical objects, so your class passes the registry's
-  boot-time `isinstance` checks — one dependency, no source checkout.
+- **You import from `tamtree_plugin_sdk`, and only from it.** The plugin SDK
+  *defines* every Protocol and type you use, and the registry checks your class
+  against those same objects with `isinstance` at boot. The kernel
+  (`tamtree_kernel`) is never published: one dependency, no source checkout.
 - **Nothing subclasses anything.** These are structural Protocols; you provide
   the right attributes and methods. A Tamtree refactor cannot break your
   inheritance because there is none.
@@ -189,7 +195,7 @@ version = "1.0.0"
 kinds = ["guardrail"]
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [capabilities]
 permissions = []
@@ -200,7 +206,7 @@ permissions = []
 
 Every field, what declaring each one costs you, and every refusal it can produce:
 [Manifest and capabilities](manifest-and-capabilities.md). The one to get right
-now is `sdk = "^1.0"` — **pin low**, always.
+now is `sdk = "^2.0"` — **pin low**, always.
 
 **`pyproject.toml`**
 
@@ -231,13 +237,14 @@ asyncio_mode = "auto"
 Two rules. The `[project.entry-points."…"]` group here and the `[entry_points]`
 block in the manifest must **agree** — the manifest is what gets validated, the
 pyproject is what gets discovered. And leave **`tamtree-plugin-sdk` unpinned** in
-`dependencies`: it is not on PyPI yet, so a constraint like `>=1.0` fails to
-resolve.
+`dependencies` until it is on PyPI: today it is on TestPyPI only, so a constraint
+like `>=2.0` fails to resolve from the default index.
 
-## Step 3 — Reach the platform through `registry.host`
+## Step 3 — Reach the platform through `registrar.host`
 
 Anything beyond pure computation — a credential, an HTTP client, the object
-store, the usage ledger — comes from `registry.host`. This is the change that
+store, the usage ledger — comes from `registrar.host`, on the `PluginRegistrar`
+your `register` function receives. This is the change that
 makes an extension useful without living inside `packages/server`.
 
 The shipped [Qdrant adapter](https://github.com/tamtree/tamtree/tree/main/plugins/tamtree-vectorstore-qdrant)
@@ -246,8 +253,8 @@ prove these contracts are sufficient — the existing conformance suite runs
 against it with no assertion changed:
 
 ```python
-def register(registry: PluginRegistry) -> None:
-    host = registry.host
+def register(registrar: PluginRegistrar) -> None:
+    host = registrar.host
     if host is None:                       # ephemeral registry: seed, template, local run
         return
     url = host.setting("TAMTREE_QDRANT_URL")
@@ -257,10 +264,9 @@ def register(registry: PluginRegistry) -> None:
         import qdrant_client                # noqa: F401
     except ImportError:                     # installed some other way, without the extra
         return
-    registry.register(
+    registrar.register(
         GROUP_VECTOR_STORES, "qdrant",
         QdrantAdapter(url, host.setting("TAMTREE_QDRANT_API_KEY") or None),
-        plugin="tamtree-vectorstore-qdrant",
     )
 ```
 
@@ -270,8 +276,14 @@ raising there breaks commands that never touch a vector store. An unset setting 
 the normal case for most installs. And an `ImportError` at boot is a worse failure
 than an absent adapter.
 
+A registrar has exactly two members, `host` and `register(group, name,
+implementation)`, and it is bound to your plugin's manifest, so there is no
+`plugin=` to pass and no way to register under another plugin's name. Test a
+`register` function without a registry by handing it
+`tamtree_plugin_sdk.testing.RecordingRegistrar()`.
+
 Note also that this registration is *conditional*, which is why it goes through a
-`register(registry)` callable in `tamtree.plugins` rather than an entry point
+`register(registrar)` callable in `tamtree.plugins` rather than an entry point
 naming an instance — and why the manifest declares `kinds = ["vector_store",
 "plugin"]`.
 
@@ -293,7 +305,7 @@ naming an instance — and why the manifest declares `kinds = ["vector_store",
     `for_connection`, which runs per ingest and per search.
 
 The full host services table, and which permission each call needs:
-[Extension contracts](extension-contracts.md#reach-host-resources-with-registryhost).
+[Extension contracts](extension-contracts.md#reach-host-resources-with-registrarhost).
 
 ## Step 4 — Test it, with no Tamtree running
 
@@ -503,7 +515,9 @@ and rolling a new version out without dropping runs are all on
 |---|---|---|
 | Plugin silently missing, no log line | Folder rules not met | Must be an immediate subdirectory of the plugins folder, containing a `pyproject.toml` |
 | `no tamtree-plugin.toml found` | Manifest in the wrong place | Move it **inside** your package folder, next to `__init__.py` |
-| Refused: built against contracts X, instance provides Y | Version pin too tight | Use `^1.0`, not `^1.4` |
+| Refused: built against contracts X, instance provides Y | Version pin too tight | Use `^2.0`, not `^2.1` |
+| Refused: built against contracts `^1.x` | Written for contracts 1.x | Follow [Migrating to contracts 2.0](migrating-to-2.0.md) |
+| Refused: `…` is an application hook | `register_hook` from a plugin | Hooks are the application's since 2.0; see [the migration](migrating-to-2.0.md) |
 | Refused: does not declare kind '…' | `kinds` incomplete | Add the kind for every group you register into |
 | Refused: registers a credential provider without 'secrets' | Undeclared permission | Add `secrets` to `[capabilities] permissions` |
 | Refused: does not satisfy the … contract | Missing method or attribute | Run the contract test from Step 4 — it names what's missing |
@@ -518,7 +532,7 @@ and rolling a new version out without dropping runs are all on
 ## Rules to remember
 
 1. The manifest goes **inside** your Python package folder.
-2. Pin the contract version **low** (`^1.0`).
+2. Pin the contract version **low** (`^2.0`).
 3. Import from **`tamtree_plugin_sdk`**, never `tamtree_kernel`.
 4. Leave **`tamtree-plugin-sdk` unpinned** in your dependencies.
 5. Both the **API and the worker** need the plugin, and both need restarting.

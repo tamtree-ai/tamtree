@@ -54,9 +54,11 @@ runtime and works on Cloud.
 
 Two groups carry no extension family and are not in the table:
 
-- **`tamtree.plugins`** is the carrier for the [`ee/` hooks](#the-ee-hooks)
-  below, and for a *conditional* registration — a `register(registry)` callable
-  rather than an entry point naming an instance.
+- **`tamtree.plugins`** is the carrier for a *conditional* registration: a
+  `register(registrar)` callable rather than an entry point naming an instance.
+  The callable receives a [`PluginRegistrar`](#reach-host-resources-with-registrarhost).
+  The [`ee/` hooks](#the-ee-hooks) below also travel through this group, but only
+  from the application's own packages; a plugin cannot register one.
 - **`tamtree.model_providers`** is **reserved** (D9) and refused if you use it.
   Chat models are served by a `ModelProfile` over LiteLLM, and no in-process case
   for a chat model exists. `tamtree.embedding_providers` and `tamtree.rerankers`
@@ -227,23 +229,29 @@ Three things to know:
 and chunked immediately, so there is nothing to defer to, and one with no
 `content_ref` is an error.
 
-## Reach host resources with `registry.host`
+## Reach host resources with `registrar.host`
 
 A plugin that needs a credential, an HTTP client, the object store or the usage
-ledger gets them from **`registry.host`** — the reason an adapter no longer has
-to live inside `packages/server` to be useful:
+ledger gets them from **`registrar.host`** — the reason an adapter no longer has
+to live inside `packages/server` to be useful. A `register` function receives a
+`PluginRegistrar` (contracts 2.0): `host`, and `register(group, name,
+implementation)`, bound to your plugin's manifest, so there is no `plugin=`.
 
 ```python
-def register(registry: PluginRegistry) -> None:
-    host = registry.host
+from tamtree_plugin_sdk import PluginRegistrar
+
+def register(registrar: PluginRegistrar) -> None:
+    host = registrar.host
     if host is None:            # ephemeral registry: seed, template, local run
         return                  # ...so register nothing rather than fail the boot
-    registry.register(
+    registrar.register(
         "tamtree.vector_stores", "myvendor",
         MyVendorAdapter(endpoint=host.setting("TAMTREE_PLUGIN_MYVENDOR_ENDPOINT")),
-        plugin="tamtree-vectorstore-myvendor",
     )
 ```
+
+Test it without a registry: pass `tamtree_plugin_sdk.testing.RecordingRegistrar()`
+and assert on `registrar.get(group, name)`.
 
 **Always handle `host is None`.** Ephemeral registries — `tamtree seed`, template
 validation, local `tamtree run` — have no service behind them.
@@ -265,8 +273,13 @@ on self-host or a verified image, never on Cloud.
 
 ## The `ee/` hooks
 
-Four `tamtree.plugins` hooks, registered with `registry.register_hook(...)` rather
-than by family. Same boot check, same presence-not-shape caveat.
+Four **application** hooks, registered by the application with
+`registry.register_hook(...)` rather than by family. Same boot check, same
+presence-not-shape caveat. Since contracts 2.0 they are **not plugin contract**
+(D17, S7): their Protocols live in the kernel (`tamtree_kernel.hooks`), their
+contract bases in `tamtree_kernel.testing`, and a plugin's registrar refuses
+`register_hook` by name. They are listed here for `ee/` and self-hosters, who
+implement them in the application.
 
 | Hook | Protocol | Members | Contract base |
 |---|---|---|---|

@@ -214,7 +214,7 @@ normative spec.
 Three layers, cheapest first:
 
 ```python
-from tamtree_kernel.testing import FakeContext
+from tamtree_plugin_sdk.testing import FakeContext
 
 async def test_sort_orders_by_the_named_field() -> None:
     ctx = FakeContext(inputs={"main": _items({"n": 2}, {"n": 1})},

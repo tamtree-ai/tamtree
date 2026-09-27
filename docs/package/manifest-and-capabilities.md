@@ -26,7 +26,7 @@ homepage = "https://acme.example/tamtree"
 repository = "https://github.com/acme/acme-tamtree-ext"
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [capabilities]
 permissions = []
@@ -65,7 +65,7 @@ One kind per group:
 
 Two kinds is normal. The shipped Qdrant adapter declares `["vector_store",
 "plugin"]` — `vector_store` because that is what it is, and `plugin` because its
-registration is *conditional* and therefore goes through a `register(registry)`
+registration is *conditional* and therefore goes through a `register(registrar)`
 callable in `tamtree.plugins` rather than an entry point naming an instance.
 
 ### `permissions`
@@ -145,7 +145,7 @@ says what configures it. Three rules the manifest enforces at parse time:
 
 The one field that decides whether your plugin survives a Tamtree upgrade. It has
 [its own page](versioning-and-compat.md) — the short version is **pin low**
-(`^1.0`), never to the version you happen to be building against.
+(`^2.0`), never to the version you happen to be building against.
 
 ### `[entry_points]`
 
@@ -167,7 +167,7 @@ Declared as a plain class attribute on the implementation:
 
 ```python
 from typing import ClassVar
-from tamtree_kernel import CredentialRequirement, ExtensionManifest, ParamField
+from tamtree_plugin_sdk import CredentialRequirement, ExtensionManifest, ParamField
 
 class MyVendorAdapter:
     name = "myvendor"
@@ -301,7 +301,7 @@ that *before* they index a corpus into it.
 ## See also
 
 - [Extension contracts](extension-contracts.md) — the Protocol behind the kind
-  you declared, and the `registry.host` services `permissions` gate.
+  you declared, and the `registrar.host` services `permissions` gate.
 - [Versioning and compatibility](versioning-and-compat.md) — `[contracts] sdk`
   in full.
 - [Code plugins](plugins.md) — where these files sit in a working project.

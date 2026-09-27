@@ -257,7 +257,7 @@ clean: ## stop the dev infra and delete its volumes (destroys local data)
 #
 # This list is the same decision as `PUBLISHABLE` in scripts/check_publish.py,
 # and a test asserts the two agree.
-PUBLIC_PACKAGES = tamtree-exec
+PUBLIC_PACKAGES = tamtree-plugin-sdk tamtree-exec
 
 wheels: ## build the publishable wheel(s) into dist/public
 	rm -rf dist/public

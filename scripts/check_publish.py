@@ -12,28 +12,34 @@ publishing right now*. D17 answers it: **kernel code is never published**; only
 the minimum contracts are, plus the one execution library both drivers must
 share. So `tamtree-exec` publishes — the SEC-D1 sandbox and `run_code` the App
 Runtime agent installs, so that a Code step produces byte-identical output
-through either driver (D16, §17.6). `tamtree-plugin-sdk` joins it once it stops
-being a facade over the kernel (P4 of the SDK separation). The kernel,
-`tamtree-sdk`, never does again; it carries `Private :: Do Not Upload`, which
-PyPI refuses, as the backstop under this list.
+through either driver (D16, §17.6). And `tamtree-plugin-sdk` publishes — the
+plugin contract, which since P3 of the SDK separation *defines* every name a
+plugin uses rather than re-exporting the kernel's. The kernel, `tamtree-sdk`,
+never does again; it carries `Private :: Do Not Upload`, which PyPI refuses, as
+the backstop under this list.
 
-Four conditions, checked at the door:
+Five conditions, checked at the door:
 
 1. **Only the named package is in the publish directory.** The list here is the
    same decision as `PUBLIC_PACKAGES` in the Makefile, and a test asserts the
    two agree.
-2. **The wheel is installable by someone who is not us** — no dependency on a
+2. **Each wheel holds its own package and nothing else.** A wheel's top-level
+   entries are compared with the one import package its distribution declares,
+   so a kernel module that strayed into a public wheel — a bad `packages` glob,
+   a file moved into the wrong tree — fails here, not after it is on an index
+   where it can never be taken back.
+3. **The wheel is installable by someone who is not us** — no dependency on a
    workspace sibling, and no `[tool.uv.sources]` redirecting one. One exception,
    and it is told where the release is going: a dependency may be pinned to a
    *rehearsal index* while the publish chain is being exercised end to end, and
    that is correct when the release under way is itself a rehearsal. Published
    to PyPI it is a wheel with an extra nobody can resolve, so the same state
    passes for TestPyPI and fails for PyPI.
-3. **The version is a final release.** `N.N.N`, read the way hatchling reads it
+4. **The version is a final release.** `N.N.N`, read the way hatchling reads it
    (a literal `version`, or the pattern `[tool.hatch.version]` names). A `.dev`
    or `+local` version is a build of a working tree, not a release, and a
    number spent on one is spent for good.
-4. **That version is not already on the index we are about to upload to.**
+5. **That version is not already on the index we are about to upload to.**
    The one irreversible mistake is re-publishing a number, so ask before
    uploading rather than after — and ask *the index being uploaded to*. This
    check takes the upload URL and derives the read API from it, rather than
@@ -44,8 +50,8 @@ Four conditions, checked at the door:
    the shape of mistake this file exists to prevent, so now there is one.
 
 Usage:
-    python scripts/check_publish.py                    # conditions 1-3
-    python scripts/check_publish.py --check-index      # and ask PyPI (4)
+    python scripts/check_publish.py                    # conditions 1-4
+    python scripts/check_publish.py --check-index      # and ask PyPI (5)
     python scripts/check_publish.py --check-index --publish-url https://test.pypi.org/legacy/
 
 Exit 0 means the wheels may be uploaded. Anything else names what stopped it.
@@ -59,6 +65,7 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -69,9 +76,12 @@ _ROOT = Path(__file__).resolve().parents[1]
 # package joins this list by someone deciding it should be installable from an
 # index — not by being written. The kernel (`tamtree-sdk`) is deliberately absent
 # and must stay so (D17).
-PUBLISHABLE = ("tamtree-exec",)
+PUBLISHABLE = ("tamtree-plugin-sdk", "tamtree-exec")
 
-_PACKAGE_DIRS = {"tamtree-exec": Path("packages/exec")}
+_PACKAGE_DIRS = {
+    "tamtree-plugin-sdk": Path("packages/plugin-sdk"),
+    "tamtree-exec": Path("packages/exec"),
+}
 
 _FINAL_RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 
@@ -141,6 +151,40 @@ def check_only_the_named_package(dist: Path) -> Check:
             "one mistake with no undo; build the public half into a directory of its own.",
         )
     return Check("publish directory", True, f"{', '.join(artifacts)} — and nothing else")
+
+
+def import_package_of(name: str) -> str:
+    """The one import package a publishable distribution's wheel declares."""
+    wheel = _toml(_PACKAGE_DIRS[name] / "pyproject.toml")["tool"]["hatch"]["build"]["targets"]
+    packages = wheel["wheel"]["packages"]
+    if len(packages) != 1:
+        raise SystemExit(f"check-publish: {name} must ship exactly one package, got {packages}")
+    return Path(packages[0]).name
+
+
+def check_wheel_contents(dist: Path) -> Check:
+    """Every public wheel holds its own package, its `.dist-info`, and nothing
+    else at its top level (D17 T4.2)."""
+    if not dist.is_dir():
+        return Check("wheel contents", False, f"{dist} does not exist — run `make wheels` first")
+    by_prefix = {name.replace("-", "_"): name for name in PUBLISHABLE}
+    wheels = sorted(dist.glob("*.whl"))
+    if not wheels:
+        return Check("wheel contents", False, f"{dist} holds no wheel")
+    problems: list[str] = []
+    for wheel in wheels:
+        name = by_prefix.get(wheel.name.split("-")[0])
+        if name is None:
+            continue  # the publish-directory check names it
+        package = import_package_of(name)
+        with zipfile.ZipFile(wheel) as archive:
+            tops = {entry.split("/", 1)[0] for entry in archive.namelist()}
+        strays = sorted(t for t in tops if t != package and not t.endswith(".dist-info"))
+        if strays:
+            problems.append(f"{wheel.name} carries {', '.join(strays)} beside {package}")
+    if problems:
+        return Check("wheel contents", False, "; ".join(problems))
+    return Check("wheel contents", True, f"{len(wheels)} wheel(s), each only its own package")
 
 
 def _rehearsal_indexes() -> dict[str, str]:
@@ -294,6 +338,7 @@ def main(argv: list[str] | None = None) -> int:
 
     checks = [
         check_only_the_named_package(_ROOT / args.dist),
+        check_wheel_contents(_ROOT / args.dist),
         check_installable_by_a_stranger(args.publish_url),
         check_versions_are_releases(),
     ]

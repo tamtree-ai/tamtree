@@ -11,6 +11,7 @@ import importlib.util
 import re
 import sys
 import tomllib
+import zipfile
 from pathlib import Path
 from types import ModuleType
 
@@ -77,10 +78,10 @@ def test_the_makefile_builds_exactly_what_the_gate_allows() -> None:
     assert _makefile_list() == _gate_list()
 
 
-def test_this_package_is_the_one_that_publishes() -> None:
+def test_these_packages_are_the_ones_that_publish() -> None:
     # Not a tautology: it is the assertion that catches a package being added to
     # both lists at once, which is the shape the review would miss.
-    assert _gate_list() == ("tamtree-exec",)
+    assert _gate_list() == ("tamtree-plugin-sdk", "tamtree-exec")
 
 
 def test_the_kernel_can_never_be_published() -> None:
@@ -98,3 +99,38 @@ def test_a_working_tree_version_closes_the_gate(monkeypatch: pytest.MonkeyPatch)
     assert not gate.check_versions_are_releases().ok
     monkeypatch.setattr(gate, "version_of", lambda name: "0.1.0")
     assert gate.check_versions_are_releases().ok
+
+
+def _wheel(tmp_path: Path, name: str, entries: list[str]) -> Path:
+    dist = tmp_path / "dist"
+    dist.mkdir(exist_ok=True)
+    with zipfile.ZipFile(dist / f"{name}-2.0.0-py3-none-any.whl", "w") as archive:
+        for entry in entries:
+            archive.writestr(entry, "")
+    return dist
+
+
+def test_a_kernel_module_inside_a_public_wheel_closes_the_gate(tmp_path: Path) -> None:
+    """D17 T4.2: the list of *distributions* is not enough — a bad `packages`
+    glob can put kernel code inside a wheel whose name is on the list."""
+    dist = _wheel(
+        tmp_path,
+        "tamtree_plugin_sdk",
+        [
+            "tamtree_plugin_sdk/__init__.py",
+            "tamtree_sdk/registry.py",
+            "tamtree_plugin_sdk-2.0.0.dist-info/METADATA",
+        ],
+    )
+    result = _gate().check_wheel_contents(dist)
+    assert not result.ok
+    assert "tamtree_sdk" in result.detail
+
+
+def test_a_wheel_holding_only_its_own_package_passes(tmp_path: Path) -> None:
+    dist = _wheel(
+        tmp_path,
+        "tamtree_exec",
+        ["tamtree_exec/__init__.py", "tamtree_exec-2.0.0.dist-info/METADATA"],
+    )
+    assert _gate().check_wheel_contents(dist).ok

@@ -28,7 +28,7 @@ def test_valid_manifest_parses() -> None:
     manifest = PluginManifest.from_toml(VALID)
     assert manifest.name == "tamtree-guardrail-presidio"
     assert manifest.kinds == ["guardrail"]
-    assert manifest.contracts.sdk == "^1.0"
+    assert manifest.contracts.sdk == "^2.0"
     assert manifest.capabilities.permissions == ["network"]
     assert manifest.entry_points == {"tamtree.guardrails": "tamtree_guardrail_presidio:DETECTORS"}
 

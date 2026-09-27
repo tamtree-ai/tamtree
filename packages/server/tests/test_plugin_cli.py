@@ -29,7 +29,7 @@ def test_find_and_validate_manifest_returns_manifest(tmp_path: Path) -> None:
 
     assert isinstance(manifest, PluginManifest)
     assert manifest.name == "acme-guardrails"
-    assert manifest.contracts.sdk == "^1.0"
+    assert manifest.contracts.sdk == "^2.0"
 
 
 def test_find_and_validate_manifest_prefers_shallowest(tmp_path: Path) -> None:

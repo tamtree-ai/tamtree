@@ -10,7 +10,7 @@ saw. These fail first.
 import dataclasses
 
 from tamtree_exec.code_execution import ExecLimits
-from tamtree_sdk import ToolLimits
+from tamtree_plugin_sdk import ToolLimits
 
 
 def test_the_two_types_carry_the_same_fields() -> None:

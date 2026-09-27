@@ -39,7 +39,7 @@ import asyncio
 from collections.abc import Iterable, Mapping
 from urllib.parse import urlsplit
 
-from tamtree_sdk.http_client import credential_auth_headers
+from tamtree_plugin_sdk.http_client import credential_auth_headers
 
 __all__ = [
     "GIT_CREDENTIAL_TYPE",

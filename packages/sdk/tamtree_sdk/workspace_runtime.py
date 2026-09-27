@@ -30,8 +30,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar, Final, Protocol, runtime_checkable
 
 from tamtree_exec.sandbox import MAX_PAYLOAD_BYTES
-
-from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [
     "APP_WAKE_BUDGET_S",

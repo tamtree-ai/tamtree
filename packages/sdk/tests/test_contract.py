@@ -9,9 +9,9 @@ declaration disagree with reality in silence.
 from typing import Any
 
 import pytest
-from tamtree_sdk import PortSpec
+from tamtree_plugin_sdk import PortSpec
+from tamtree_plugin_sdk.contract import MAX_DEPTH, validate_schema
 from tamtree_sdk.contract import (
-    MAX_DEPTH,
     MAX_FIELDS,
     contract_fields,
     detect_drift,
@@ -19,7 +19,6 @@ from tamtree_sdk.contract import (
     infer_schema_from_items,
     merge_schemas,
     type_label,
-    validate_schema,
 )
 
 # -- inference ------------------------------------------------------------------

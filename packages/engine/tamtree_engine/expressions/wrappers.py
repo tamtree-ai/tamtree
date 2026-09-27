@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from pydantic import BaseModel
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
 
 from tamtree_engine.expressions.errors import ExpressionError
 

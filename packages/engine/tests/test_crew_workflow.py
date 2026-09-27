@@ -29,8 +29,9 @@ from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_engine.models import PrivacyEraseInput
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.workflows import PrivacyEraseWorkflow
-from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
-from tamtree_sdk.groups import GROUP_NODES
+from tamtree_plugin_sdk import NodeManifest
+from tamtree_plugin_sdk.groups import GROUP_NODES
+from tamtree_sdk import FlowDefinition, PluginRegistry
 from temporalio.client import Client, WorkflowExecutionStatus, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError

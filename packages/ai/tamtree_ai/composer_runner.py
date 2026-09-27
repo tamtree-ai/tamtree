@@ -24,7 +24,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, StructuredTool
-from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
+from tamtree_plugin_sdk import NodeManifest
+from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.events import (
     FLOW_EDIT_DETAIL_MAX,
     ComposerDoneEvent,
@@ -33,7 +35,6 @@ from tamtree_sdk.events import (
     RunCompleteEvent,
     RunFailedEvent,
 )
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 from tamtree_ai.composer import (
     CODE_NODE_TYPE,

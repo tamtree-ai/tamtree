@@ -20,9 +20,9 @@ import re
 from pathlib import Path
 
 import pytest
-from tamtree_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_TOOLS
+from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_TOOLS
+from tamtree_plugin_sdk.tools import ToolRuntime
 from tamtree_sdk.registry import _FAMILY_PROTOCOLS, _HOOK_PROTOCOLS
-from tamtree_sdk.tools import ToolRuntime
 
 PAGE = Path(__file__).resolve().parents[3] / "docs" / "package" / "extension-contracts.md"
 TEXT = PAGE.read_text()

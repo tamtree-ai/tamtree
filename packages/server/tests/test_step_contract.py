@@ -9,7 +9,7 @@ anything.
 
 from typing import Any
 
-from tamtree_sdk import NodeManifest, PortSpec
+from tamtree_plugin_sdk import NodeManifest, PortSpec
 from tamtree_sdk.flowdef import NodeInstance
 from tamtree_server.step_contract import (
     observed_items,

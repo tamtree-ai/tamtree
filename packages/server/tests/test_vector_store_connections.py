@@ -17,17 +17,17 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
-from tamtree_sdk.extension_manifest import ExtensionManifest
-from tamtree_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_VECTOR_STORES
-from tamtree_sdk.manifest import CredentialRequirement, ParamField
-from tamtree_sdk.vectorstore import (
+from tamtree_plugin_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
+from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_VECTOR_STORES
+from tamtree_plugin_sdk.manifest import CredentialRequirement, ParamField
+from tamtree_plugin_sdk.vectorstore import (
     AdapterCapabilities,
     Chunk,
     ScoredChunk,
     VectorStoreAdapterBase,
 )
+from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps

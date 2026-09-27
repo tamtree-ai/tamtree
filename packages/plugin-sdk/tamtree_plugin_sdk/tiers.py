@@ -43,7 +43,7 @@ families, in §17.8 for everything else.
 
 from typing import Final, Literal
 
-from tamtree_sdk.groups import (
+from tamtree_plugin_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,

@@ -13,7 +13,7 @@ import uuid
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.vectorstore import Chunk
+from tamtree_plugin_sdk.vectorstore import Chunk
 from tamtree_server.pgvector_adapter import PgVectorAdapter
 
 # Chunk id -> (text, embedding). Dim 4 (outside the HNSW set -> exact scan).

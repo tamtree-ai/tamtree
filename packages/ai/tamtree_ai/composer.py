@@ -30,16 +30,8 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from pydantic import BaseModel
-from tamtree_sdk import (
-    Connection,
-    FlowDefinition,
-    FlowSettings,
-    NodeInstance,
-    NodeManifest,
-    NodeSettings,
-    ParamField,
-    PortSpec,
-)
+from tamtree_plugin_sdk import NodeManifest, ParamField, PortSpec
+from tamtree_sdk import Connection, FlowDefinition, FlowSettings, NodeInstance, NodeSettings
 
 __all__ = [
     "CODE_NODE_TYPE",

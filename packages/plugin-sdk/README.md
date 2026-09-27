@@ -1,46 +1,48 @@
 # `packages/plugin-sdk` (`tamtree_plugin_sdk`)
 
-The author-facing plugin kit (§20.5). A pure facade over `tamtree-sdk`: every
-name is re-exported unchanged, so `tamtree_plugin_sdk.X is tamtree_sdk.X`
-always holds (`tests/test_reexports.py` enforces it). Plugin authors depend on
-this one package — no monorepo checkout needed — and an implementation built
-against the facade satisfies the kernel registry's `isinstance` checks exactly
-as if it had been built against `tamtree_sdk` directly.
+The plugin contract (§20.5, D17). Everything a plugin author needs, and where
+all of it is **defined**: the extension Protocols a plugin implements, the data
+types they exchange, the `tamtree-plugin.toml` manifest schema (§17.8), the
+entry-point group names, and `CONTRACTS_VERSION`, the semver a plugin pins
+(`[contracts] sdk`). It depends on no Tamtree package. The kernel
+(`packages/sdk`, `tamtree_sdk`, never published) imports from here and
+re-exports none of it, so the class a plugin implements against is the one the
+registry checks with `isinstance`.
 
-This is the package a third-party plugin author should actually
-`pip install` — never the workspace `tamtree-sdk` — because it has no
-workspace-relative dependencies. See
+This is the package a third-party plugin author should `pip install`: never the
+workspace `tamtree-sdk`. See
 [docs/package/plugins.md](../../docs/package/plugins.md).
 
 ## What's here
 
-Two files, both re-export shims:
-
-- `__init__.py` — Protocols, data types, the manifest schema, and the
-  entry-point group constants, all pulled from `tamtree_sdk`.
-- `testing.py` — the `*Contract` bases (`NodeContract`,
-  `GuardrailDetectorContract`, etc.), `FakeContext`/`FakeExecutionContext`,
-  `NodeTestKit`, `Cassette`, `RecordingTransport`. Gated behind the `testing`
-  extra (`pip install tamtree-plugin-sdk[testing]`) — this is what
-  `tamtree plugin test` runs against.
+- `__init__.py` is the export surface: the Protocols, data types, manifest
+  schema, group constants and `CONTRACTS_VERSION`. The distribution's version
+  *is* `CONTRACTS_VERSION` (`_version.py`, read by hatch).
+- The modules that define them, moved here from `tamtree_sdk` in the D17 split,
+  history intact: `items`, `context`, `manifest`, `tools`, `extensions`,
+  `http_client`, `curated`, and the rest. `scripts/sdk_split.toml` records which
+  module went where.
+- `testing/` holds the family `*Contract` bases (`NodeContract`,
+  `ToolRuntimeContract`, …), the fakes (`FakeExecutionContext`, `FakeContext`),
+  `NodeTestKit`, `Cassette` and `RecordingTransport`, behind the `testing` extra
+  (`pip install tamtree-plugin-sdk[testing]`). `tamtree plugin test` runs these.
 
 ## Contracts
 
-None of its own. Its only contract is identity-preservation with `tamtree_sdk`
-— every name it exposes must be the *same object* the kernel checks against,
-not a copy or a subclass. `test_reexports.py` is what makes a drift here a CI
-failure instead of a plugin that passes locally and fails at boot.
+`tests/test_surface.py`: every exported name is defined here, each class once;
+the kernel redefines none of them and re-exports none of them; importing this
+package loads no kernel module. A second definition of a Protocol passes every
+static check and fails a plugin at boot, so these are structural rather than
+reviewed.
 
 ## Depends on / depended on by
 
-Depends only on `tamtree-sdk`. Depended on by example plugins
-(`examples/plugins/tamtree-guardrail-example`,
-`plugins/tamtree-vectorstore-qdrant`) and by the server's scaffolding
-(`packages/server/tamtree_server/{eject_extension,scaffold_extension}.py`) —
-`tamtree new plugin` output imports this, never `tamtree_sdk` directly.
+Depends on `pydantic` and `httpx` (and `pytest` for `testing`). Depended on by
+the kernel, by every package above it, by `plugins/*` and `examples/plugins/*`,
+and by the scaffolder's output
+(`packages/server/tamtree_server/{eject_extension,scaffold_extension}.py`).
+`tamtree new plugin` generates code that imports this package, never `tamtree_sdk`.
 
 ## Start here
 
-`__init__.py`'s docstring, then whichever Protocol your plugin implements —
-same names as [`packages/sdk`](../sdk/README.md), so its README is the deeper
-reference if you need it.
+`__init__.py`, then whichever Protocol your plugin implements.

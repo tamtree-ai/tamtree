@@ -15,14 +15,8 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from tamtree_sdk import (
-    Connection,
-    FlowDefinition,
-    NodeInstance,
-    NodeManifest,
-    PortSpec,
-    VariableSpec,
-)
+from tamtree_plugin_sdk import NodeManifest, PortSpec
+from tamtree_sdk import Connection, FlowDefinition, NodeInstance, VariableSpec
 from tamtree_sdk.errors import ErrorRecord, category_of
 
 __all__ = [

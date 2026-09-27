@@ -15,10 +15,10 @@ import pytest
 from tamtree_ai import nodes as ai_nodes
 from tamtree_ai.models import billed_cost, billed_cost_of_response
 from tamtree_ai.nodes import EmbedNode, LlmChatNode
-from tamtree_sdk.testing import FakeExecutionContext
+from tamtree_sdk.testing import FakeRunContext
 
 
-def _ctx(params: dict[str, Any], *, provider: str = "fake") -> FakeExecutionContext:
+def _ctx(params: dict[str, Any], *, provider: str = "fake") -> FakeRunContext:
     profile: dict[str, Any] = {
         "id": str(uuid.uuid5(uuid.NAMESPACE_OID, provider)),
         "name": "billed default",
@@ -28,7 +28,7 @@ def _ctx(params: dict[str, Any], *, provider: str = "fake") -> FakeExecutionCont
         "api_key": None,
         "is_default": True,
     }
-    return FakeExecutionContext(params=params, model_profiles={"billed default": profile})
+    return FakeRunContext(params=params, model_profiles={"billed default": profile})
 
 
 class _BilledRouter:
@@ -182,7 +182,7 @@ async def test_a_failover_does_not_carry_the_dead_candidate_s_cost(
 
     routers: dict[str, Any] = {"cheap": _BillsThenFails(), "smart": _Answers()}
     monkeypatch.setattr(ai_nodes, "build_router", lambda profiles: routers[profiles[0].name])
-    ctx = FakeExecutionContext(
+    ctx = FakeRunContext(
         params={"prompt": "ping", "model_tier": "balanced"},
         model_profiles={
             name: {

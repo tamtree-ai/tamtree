@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any, ClassVar, Literal
 
-from tamtree_sdk import DetectorVerdict, GuardrailContext
+from tamtree_plugin_sdk import DetectorVerdict, GuardrailContext
 
 __all__ = [
     "GroundednessDetector",

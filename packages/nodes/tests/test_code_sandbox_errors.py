@@ -13,7 +13,7 @@ sandbox.
 import pytest
 from tamtree_nodes import CodeNode
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
 
 
 def _ctx(code: str, **params: object) -> NodeTestContext:

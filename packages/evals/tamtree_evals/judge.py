@@ -15,7 +15,7 @@ import re
 from collections.abc import Awaitable, Callable
 from typing import Any, ClassVar
 
-from tamtree_sdk import JudgeScore
+from tamtree_plugin_sdk import JudgeScore
 
 __all__ = ["LlmJudge"]
 

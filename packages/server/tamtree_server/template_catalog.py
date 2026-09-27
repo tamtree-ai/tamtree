@@ -13,13 +13,8 @@ every workspace — never workspace state.
 from dataclasses import dataclass, field
 from typing import Literal
 
-from tamtree_sdk import (
-    NodeManifest,
-    ResourceEnvelope,
-    TemplateIntegration,
-    TemplateManifest,
-    TemplatePrimitive,
-)
+from tamtree_plugin_sdk import NodeManifest
+from tamtree_sdk import ResourceEnvelope, TemplateIntegration, TemplateManifest, TemplatePrimitive
 from tamtree_sdk.flowdef import FlowDefinition
 
 StepKind = Literal["trigger", "action", "agent", "logic", "human", "sub"]

@@ -19,8 +19,8 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_plugin_sdk.groups import GROUP_EMBEDDING_PROVIDERS, GROUP_RERANKERS
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.groups import GROUP_EMBEDDING_PROVIDERS, GROUP_RERANKERS
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import EnvelopeCrypto
@@ -805,7 +805,7 @@ class _InvertingReranker:
                 "profile": profile,
             }
         )
-        from tamtree_sdk.vectorstore import ScoredChunk
+        from tamtree_plugin_sdk.vectorstore import ScoredChunk
 
         reversed_ = list(reversed(candidates))[:top_n]
         # Descending scores, as the Protocol requires — and on a different scale
@@ -1226,7 +1226,7 @@ async def test_a_store_that_cannot_fetch_by_id_degrades_to_no_expansion(
     """The same posture `NeighborSearchable` takes: a knowledge base whose store
     lacks an *optional* capability is still perfectly searchable, and failing the
     search over it would be the worse trade."""
-    from tamtree_sdk.vectorstore import ChunkFetchable
+    from tamtree_plugin_sdk.vectorstore import ChunkFetchable
 
     ws, kb, _ledger = await _two_document_graph(admin_engine, engine_role_engine, registry)
     service = _service(engine_role_engine, registry)

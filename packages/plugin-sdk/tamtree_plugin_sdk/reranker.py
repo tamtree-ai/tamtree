@@ -12,7 +12,7 @@ gateway.
 
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
-from tamtree_sdk.vectorstore import ScoredChunk
+from tamtree_plugin_sdk.vectorstore import ScoredChunk
 
 __all__ = ["Reranker"]
 

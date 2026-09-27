@@ -16,9 +16,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
 from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
+from tamtree_plugin_sdk.extensions import SourceDocument
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extensions import SourceDocument
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 from tamtree_server.knowledge_ingest import (
     EmbeddingDriftError,
     PostgresKbStore,
@@ -1933,7 +1933,7 @@ async def _seed_api_source(
     admin: AsyncEngine, *, spec: dict[str, Any] | None = None
 ) -> tuple[str, str, str]:
     """A workspace with the declarative source installed and one document on it."""
-    from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES as _GROUP
+    from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES as _GROUP
     from tamtree_server.declarative_extensions import upsert_declarative_extension
 
     payload = spec or _API_SPEC
@@ -2091,7 +2091,7 @@ async def test_a_bumped_spec_version_forces_a_re_embed(
     and the vendor returns byte-identical records — so the content hash matches
     and the skip would leave the new mapping unapplied, looking like the edit
     did nothing."""
-    from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES as _GROUP
+    from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES as _GROUP
     from tamtree_server.declarative_extensions import upsert_declarative_extension
 
     http = _ApiStubHttp(_TICKETS)

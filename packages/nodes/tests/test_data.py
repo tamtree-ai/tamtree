@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from tamtree_nodes import AggregateNode, SetVariableNode, SortNode, SplitOutNode
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
 
 
 def _items(*jsons: dict[str, Any]) -> list[Item]:

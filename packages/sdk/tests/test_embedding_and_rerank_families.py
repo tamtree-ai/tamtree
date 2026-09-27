@@ -9,25 +9,18 @@ from collections.abc import Sequence
 from typing import Any, ClassVar
 
 import pytest
-from tamtree_sdk import (
-    Chunk,
-    EmbeddingProvider,
-    ExtensionManifest,
-    PluginRefusedError,
-    PluginRegistry,
-    Reranker,
-    ScoredChunk,
-)
-from tamtree_sdk.groups import (
+from tamtree_plugin_sdk import Chunk, EmbeddingProvider, ExtensionManifest, Reranker, ScoredChunk
+from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_MODEL_PROVIDERS,
     GROUP_RERANKERS,
     RESERVED_ENTRY_POINT_GROUPS,
 )
-from tamtree_sdk.plugin_manifest import KIND_BY_GROUP
-from tamtree_sdk.testing import EmbeddingProviderContract, RerankerContract
-from tamtree_sdk.tiers import SUPPORTED_TIERS
+from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP
+from tamtree_plugin_sdk.testing import EmbeddingProviderContract, RerankerContract
+from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
+from tamtree_sdk import PluginRefusedError, PluginRegistry
 
 # -- dummies -------------------------------------------------------------------
 

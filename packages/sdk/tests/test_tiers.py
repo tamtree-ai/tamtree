@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import get_args
 
-from tamtree_sdk.groups import (
+from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MODEL_PROVIDERS,
@@ -12,7 +12,7 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
-from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
+from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 
 
 def test_every_entry_point_group_declares_its_tiers() -> None:

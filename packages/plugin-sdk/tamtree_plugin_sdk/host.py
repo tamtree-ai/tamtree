@@ -27,7 +27,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.http_client import SafeHttpClient
 
 __all__ = [
     "HostServices",

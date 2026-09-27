@@ -8,7 +8,7 @@ the example package stays hermetic and its eval scores are deterministic.
 
 from typing import ClassVar
 
-from tamtree_sdk import ExecutionContext, Item
+from tamtree_plugin_sdk import ExecutionContext, Item
 
 from tamtree_nodes_sentiment.manifest import MANIFEST
 

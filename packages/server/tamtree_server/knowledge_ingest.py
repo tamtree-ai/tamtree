@@ -17,12 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import IngestPlan, IngestResult
 from tamtree_engine.stores import ModelResolver, ObjectStore
 from tamtree_nodes.knowledge import normalize_exclude_selectors
+from tamtree_plugin_sdk.extensions import SourceDocument
+from tamtree_plugin_sdk.host import HostServices
+from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extensions import SourceDocument
-from tamtree_sdk.host import HostServices
-from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.vectorstore import VectorStoreAdapter
 
 from tamtree_server.declarative_extensions import (
     declarative_source_specs,
@@ -1188,7 +1188,7 @@ class ServerIngestor:
         change to what hosted permits moves both at once.
         """
         from tamtree_nodes.runtime_base import is_hosted_profile
-        from tamtree_sdk.tools import ToolLimits, ToolSpec
+        from tamtree_plugin_sdk.tools import ToolLimits, ToolSpec
 
         if is_hosted_profile():
             raise RuntimeError(

@@ -2,8 +2,8 @@
 
 from typing import Any, ClassVar
 
-from tamtree_sdk.manifest import NodeManifest, PortSpec
-from tamtree_sdk.nodes import ProgrammaticNode
+from tamtree_plugin_sdk.manifest import NodeManifest, PortSpec
+from tamtree_plugin_sdk.nodes import ProgrammaticNode
 
 
 def _manifest(name: str, icon: str | None) -> NodeManifest:

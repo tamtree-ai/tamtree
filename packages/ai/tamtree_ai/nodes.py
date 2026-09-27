@@ -21,9 +21,10 @@ from typing import Any, ClassVar
 
 import jsonschema
 from litellm.router import Router
-from tamtree_sdk import ExecutionContext, Item, NodeConfigurationError, NodeManifest
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeConfigurationError, NodeManifest
+from tamtree_plugin_sdk.tools import ToolSpec
 from tamtree_sdk.events import ActEvent, ObserveEvent, TokenEvent
-from tamtree_sdk.tools import ToolSpec
+from tamtree_sdk.run_context import RunContext, as_run_context
 
 from tamtree_ai.cascade import CascadeExhaustedError, run_cascade
 from tamtree_ai.embeddings import FAKE_EMBED_DIMS, fake_embedding
@@ -219,7 +220,7 @@ def _merge_tool_call_deltas(chunk: Any, acc: dict[int, dict[str, str]]) -> None:
 
 
 async def _stream_turn(
-    ctx: ExecutionContext,
+    ctx: RunContext,
     routers: "_RouterCache",
     route: list[ModelProfile],
     messages: list[Any],
@@ -289,7 +290,7 @@ async def _stream_turn(
 
 
 async def _stream_reply(
-    ctx: ExecutionContext,
+    ctx: RunContext,
     routers: "_RouterCache",
     route: list[ModelProfile],
     messages: list[Any],
@@ -625,7 +626,7 @@ class AgentStepNode:
             ]
 
             reply, tokens_in, tokens_out = await _run_tool_loop(
-                ctx,
+                as_run_context(ctx),
                 routers,
                 route,
                 messages,
@@ -653,7 +654,7 @@ def _tool_budget(ctx: ExecutionContext, item: Item) -> int:
 
 
 async def _run_tool_loop(
-    ctx: ExecutionContext,
+    ctx: RunContext,
     routers: "_RouterCache",
     route: list[ModelProfile],
     messages: list[Any],
@@ -722,7 +723,7 @@ async def _run_tool_loop(
 
 
 async def _call_tool(
-    ctx: ExecutionContext,
+    ctx: RunContext,
     by_id: dict[str, ToolSpec],
     call: dict[str, str],
     *,
@@ -838,7 +839,7 @@ class LlmChatNode:
                 messages.append({"role": "system", "content": str(system_prompt)})
             messages.append({"role": "user", "content": _require_text(ctx, "prompt", item)})
 
-            reply = await _stream_reply(ctx, routers, route, messages)
+            reply = await _stream_reply(as_run_context(ctx), routers, route, messages)
             profile, parts = reply.profile, reply.parts
             tokens_in, tokens_out = reply.tokens_in, reply.tokens_out
             ctx.report_usage(

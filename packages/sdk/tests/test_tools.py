@@ -6,7 +6,7 @@ that reads them, so that a crew shim and a pipeline Agent step -- which build
 their function declarations independently -- cannot drift on the fallback.
 """
 
-from tamtree_sdk.tools import ToolSpec
+from tamtree_plugin_sdk.tools import ToolSpec
 
 SCHEMA = {
     "type": "object",

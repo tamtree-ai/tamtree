@@ -14,9 +14,9 @@ from tamtree_nodes.knowledge import (
     normalize_exclude_selectors,
     parse_document,
 )
+from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
+from tamtree_plugin_sdk.testing import FakeIngestContext as SdkFakeIngestContext
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extension_manifest import extension_manifest_of
-from tamtree_sdk.testing import FakeIngestContext as SdkFakeIngestContext
 
 
 class FakeIngestContext(SdkFakeIngestContext):

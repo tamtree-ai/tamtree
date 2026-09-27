@@ -23,8 +23,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-
-from tamtree_sdk.extensions import GuardrailContext, GuardrailDetector
+from tamtree_plugin_sdk.extensions import GuardrailContext, GuardrailDetector
 
 __all__ = [
     "DEFAULT_DETECTOR_TIMEOUT_S",

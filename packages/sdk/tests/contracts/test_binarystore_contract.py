@@ -1,8 +1,8 @@
 """P14 T7 (§17.6, CONTRACTS_VERSION 1.3.0): the bidirectional `BinaryStore`
 handle — put-then-get round trip, and its `is-a BinaryPutter` relationship."""
 
-from tamtree_sdk import BinaryPutter, BinaryStore
-from tamtree_sdk.testing.fakes import FakeBinaryPutter, FakeBinaryStore
+from tamtree_plugin_sdk import BinaryPutter, BinaryStore
+from tamtree_plugin_sdk.testing.fakes import FakeBinaryPutter, FakeBinaryStore
 
 
 def test_binary_store_is_a_binary_putter() -> None:

@@ -28,10 +28,10 @@ from tamtree_embeddings_fastembed import (
     FastEmbedProvider,
     register,
 )
+from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
+from tamtree_plugin_sdk.groups import GROUP_EMBEDDING_PROVIDERS
+from tamtree_plugin_sdk.testing.contracts import EmbeddingProviderContract
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extension_manifest import extension_manifest_of
-from tamtree_sdk.groups import GROUP_EMBEDDING_PROVIDERS
-from tamtree_sdk.testing.contracts import EmbeddingProviderContract
 
 
 class _Host:

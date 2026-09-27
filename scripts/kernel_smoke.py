@@ -37,7 +37,7 @@ PLUGIN_PACKAGES = (
 def _fixture_nodes() -> list[object]:
     """Manifest-compatible stand-ins for the flow's three node types,
     defined here so the run exercises kernel machinery only."""
-    from tamtree_sdk import ExecutionContext, Item, NodeManifest
+    from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
 
     def make_manifest(**overrides: Any) -> NodeManifest:
         base: dict[str, Any] = {
@@ -110,8 +110,8 @@ async def _boot_api() -> None:
 async def _run_flow() -> None:
     """One worker, zero plugins: run Set → Wait → Set and check the items."""
     from tamtree_engine.local import run_flow_locally
+    from tamtree_plugin_sdk.groups import GROUP_NODES
     from tamtree_sdk import FlowDefinition, PluginRegistry
-    from tamtree_sdk.groups import GROUP_NODES
     from temporalio.contrib.pydantic import pydantic_data_converter
     from temporalio.testing import WorkflowEnvironment
 

@@ -11,9 +11,9 @@ REST call, or needs a library, or transforms data on the way through.
 
 from typing import ClassVar
 
-from tamtree_sdk.context import ExecutionContext
-from tamtree_sdk.items import Item
-from tamtree_sdk.manifest import NodeManifest
+from tamtree_plugin_sdk.context import ExecutionContext
+from tamtree_plugin_sdk.items import Item
+from tamtree_plugin_sdk.manifest import NodeManifest
 
 __all__ = ["ProgrammaticNode"]
 

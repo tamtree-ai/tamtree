@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
 
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve
 

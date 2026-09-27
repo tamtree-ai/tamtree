@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import DbAssetStore, WorkspaceObjectStore
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_sdk import BinaryRef
+from tamtree_plugin_sdk import BinaryRef
 
 
 async def _seed_workspace(admin_engine: AsyncEngine) -> str:

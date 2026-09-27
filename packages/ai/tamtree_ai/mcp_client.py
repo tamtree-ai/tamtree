@@ -12,7 +12,7 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import McpError
-from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [
     "McpHttpToolRuntime",

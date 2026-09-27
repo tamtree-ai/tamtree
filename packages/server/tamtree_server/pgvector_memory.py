@@ -18,9 +18,9 @@ from collections.abc import Sequence
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_plugin_sdk.extensions import MemoryRecord
+from tamtree_plugin_sdk.groups import GROUP_MEMORY_STORES
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extensions import MemoryRecord
-from tamtree_sdk.groups import GROUP_MEMORY_STORES
 from tamtree_sdk.ids import uuid7
 
 __all__ = ["PgVectorMemoryStore", "configure", "register"]

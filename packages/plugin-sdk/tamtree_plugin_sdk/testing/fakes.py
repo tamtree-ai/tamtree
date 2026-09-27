@@ -11,14 +11,13 @@ from typing import Any
 
 import httpx
 
-from tamtree_sdk.assets import AssetInfo, AssetSource, detect_kind
-from tamtree_sdk.events import RunEvent
-from tamtree_sdk.extensions import SourceDocument
-from tamtree_sdk.http_client import SafeHttpClient
-from tamtree_sdk.indexing import IndexedItem, IndexItem, IndexResult
-from tamtree_sdk.items import BinaryRef, Item
-from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+from tamtree_plugin_sdk.assets import AssetInfo, AssetSource, detect_kind
+from tamtree_plugin_sdk.extensions import SourceDocument
+from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
+from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
+from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 
 class FakeAssetStore:
@@ -412,7 +411,6 @@ class FakeExecutionContext:
         self.node_id = node_id
         self.workspace_id = workspace_id
         self.logger = logging.getLogger("tamtree.testing")
-        self.events: list[RunEvent] = []
         self.usage: list[dict[str, Any]] = []
         # D16 (F): what `report_logs` collected, in call order — a node test
         # asserts on this the way it asserts on `usage`. `None` until a node
@@ -482,7 +480,7 @@ class FakeExecutionContext:
         return self._http
 
     async def validate_egress(self, host: str, port: int = 0) -> None:
-        from tamtree_sdk.http_client import check_egress_host
+        from tamtree_plugin_sdk.http_client import check_egress_host
 
         await check_egress_host(
             host,
@@ -498,9 +496,6 @@ class FakeExecutionContext:
 
     async def get_binary(self, ref: BinaryRef) -> bytes:
         return self._binaries[ref.storage_key]
-
-    async def emit_event(self, event: RunEvent) -> None:
-        self.events.append(event)
 
     def report_usage(
         self,

@@ -6,8 +6,7 @@ import socket
 
 import httpx
 import pytest
-from tamtree_sdk.errors import ErrorCategory, classify
-from tamtree_sdk.http_client import (
+from tamtree_plugin_sdk.http_client import (
     DEFAULT_MAX_RESPONSE_BYTES,
     EgressPolicyError,
     ResponseTooLargeError,
@@ -16,6 +15,7 @@ from tamtree_sdk.http_client import (
     credential_auth_headers,
     get_bounded,
 )
+from tamtree_sdk.errors import ErrorCategory, classify
 
 
 @pytest.mark.asyncio
@@ -55,7 +55,7 @@ async def test_rejects_private_resolved_host(monkeypatch: pytest.MonkeyPatch) ->
     async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
         return [(2, "10.0.0.5")]  # AF_INET
 
-    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", fake_resolve)
     client = SafeHttpClient(block_private=True)
     with pytest.raises(EgressPolicyError, match="blocked"):
         await client.request("GET", "http://public.example/")
@@ -112,7 +112,7 @@ async def test_egress_allowlist_allows_subdomain(monkeypatch: pytest.MonkeyPatch
         assert host == "v1.api.example.com"
         return [(2, "93.184.216.34")]
 
-    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", fake_resolve)
     client = SafeHttpClient(block_private=False, egress_allowlist=["api.example.com"], timeout=0.5)
     try:
         await client.request("GET", "http://v1.api.example.com:1/")
@@ -167,7 +167,7 @@ async def test_pinned_request_sets_sni_to_hostname(monkeypatch: pytest.MonkeyPat
     async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
         return [(2, "93.184.216.34")]  # AF_INET
 
-    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", fake_resolve)
     client = SafeHttpClient(block_private=False)
     request = await client._pin_request("GET", httpx.URL("https://example.com/path"))
 
@@ -183,7 +183,7 @@ async def test_pinned_request_preserves_caller_extensions(
     async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
         return [(2, "93.184.216.34")]
 
-    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", fake_resolve)
     client = SafeHttpClient(block_private=False)
     request = await client._pin_request(
         "GET", httpx.URL("https://example.com/"), extensions={"timeout": {"connect": 1.0}}
@@ -202,7 +202,7 @@ async def test_rejects_oversized_response(monkeypatch: pytest.MonkeyPatch) -> No
     async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
         return [(2, "93.184.216.34")]
 
-    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", fake_resolve)
     client = SafeHttpClient(block_private=False, max_response_bytes=8)
     client._client = httpx.AsyncClient(
         transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * 64)),
@@ -258,7 +258,7 @@ async def test_an_unreachable_host_is_still_ours_and_still_retryable(
 
 
 def test_ip_blocked_covers_cgnat_and_ula() -> None:
-    from tamtree_sdk.http_client import _ip_blocked
+    from tamtree_plugin_sdk.http_client import _ip_blocked
 
     assert _ip_blocked(ipaddress.ip_address("100.64.0.1"), block_private=True)
     assert _ip_blocked(ipaddress.ip_address("fd00::1"), block_private=True)
@@ -341,7 +341,7 @@ def _public_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_resolve(host: str, port: int) -> list[tuple[int, str]]:
         return [(2, "93.184.216.34")]
 
-    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", fake_resolve)
 
 
 def _serving(client: SafeHttpClient, response: httpx.Response) -> SafeHttpClient:
@@ -460,7 +460,7 @@ async def test_a_redirect_is_still_revalidated_under_a_raised_cap(
             return [(2, "93.184.216.34")]
         return [(2, "169.254.169.254")]
 
-    monkeypatch.setattr("tamtree_sdk.http_client._resolve_host", fake_resolve)
+    monkeypatch.setattr("tamtree_plugin_sdk.http_client._resolve_host", fake_resolve)
     client = _serving(
         SafeHttpClient(block_private=True),
         httpx.Response(302, headers={"location": "http://metadata.example/latest/"}),

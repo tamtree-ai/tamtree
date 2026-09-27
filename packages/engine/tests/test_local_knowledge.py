@@ -16,8 +16,8 @@ from collections.abc import AsyncIterator
 
 import pytest
 from tamtree_engine.local import LOCAL_WORKSPACE_ID, run_flow_locally
+from tamtree_plugin_sdk.testing.fakes import FakeIndexer, FakeRetriever
 from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.testing.fakes import FakeIndexer, FakeRetriever
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment

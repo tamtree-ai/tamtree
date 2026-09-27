@@ -1,6 +1,6 @@
 """Palette identity for the delivery preprocess node."""
 
-from tamtree_sdk import NodeManifest
+from tamtree_plugin_sdk import NodeManifest
 
 MANIFEST = NodeManifest.model_validate(
     {

@@ -20,10 +20,10 @@ into `DeclarativeExtensionSpec`, the base below.
 """
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
+from tamtree_plugin_sdk.manifest import CredentialRequirement, HttpOperationSpec, ParamField
 
 from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
-from tamtree_sdk.extension_manifest import ExtensionManifest
-from tamtree_sdk.manifest import CredentialRequirement, HttpOperationSpec, ParamField
 
 __all__ = ["KnowledgeSourceSpec", "RecordMapping"]
 
@@ -80,7 +80,7 @@ class KnowledgeSourceSpec(DeclarativeExtensionSpec):
         against. The refusal is the templating module's, so the scope rule is
         stated once and enforced everywhere the same way.
         """
-        from tamtree_sdk.templating import NAMESPACE_PARAM, placeholders
+        from tamtree_plugin_sdk.templating import NAMESPACE_PARAM, placeholders
 
         declared = {param.name for param in self.params}
         # The operation itself, plus every dropdown's operation (H5) — a

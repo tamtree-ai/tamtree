@@ -9,17 +9,15 @@ against your implementation. Bases are deliberately not collected directly
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from tamtree_sdk.assets import AssetInfo, AssetStore
-from tamtree_sdk.context import ExecutionContext, Node
-from tamtree_sdk.curated import CuratedBackend, CuratedCompileError
-from tamtree_sdk.embeddings import EmbeddingProvider
-from tamtree_sdk.extensions import (
+from tamtree_plugin_sdk.context import ExecutionContext, Node
+from tamtree_plugin_sdk.curated import CuratedBackend, CuratedCompileError
+from tamtree_plugin_sdk.embeddings import EmbeddingProvider
+from tamtree_plugin_sdk.extensions import (
     CredentialProvider,
     DetectorVerdict,
     EvalJudge,
     GuardrailContext,
     GuardrailDetector,
-    IdempotencyStore,
     IngestContext,
     JudgeScore,
     KnowledgeSource,
@@ -30,20 +28,16 @@ from tamtree_sdk.extensions import (
     SourceDocument,
     TelemetryExporter,
 )
-from tamtree_sdk.hooks import (
-    AuditEntry,
-    AuditSink,
-    AuthProvider,
-    EntitlementGate,
-    WorkspaceContext,
-    WorkspaceResolver,
+from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.manifest import NodeManifest
+from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.testing.fakes import (
+    FakeBinaryPutter,
+    FakeExecutionContext,
+    FakeIngestContext,
 )
-from tamtree_sdk.items import BinaryRef, Item
-from tamtree_sdk.manifest import NodeManifest
-from tamtree_sdk.reranker import Reranker
-from tamtree_sdk.testing.fakes import FakeBinaryPutter, FakeExecutionContext, FakeIngestContext
-from tamtree_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
-from tamtree_sdk.vectorstore import (
+from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
     NeighborSearchable,
@@ -225,21 +219,6 @@ class CredentialProviderContract:
         await provider.delete("ws_a", "cred_1")
         with pytest.raises(KeyError):
             await provider.get("ws_a", "cred_1")
-
-
-class IdempotencyStoreContract:
-    def make_store(self) -> IdempotencyStore:
-        raise NotImplementedError("override make_store()")
-
-    async def test_missing_key_returns_none(self) -> None:
-        store = self.make_store()
-        assert isinstance(store, IdempotencyStore)
-        assert await store.get("ws_a:absent") is None
-
-    async def test_put_then_get(self) -> None:
-        store = self.make_store()
-        await store.put("ws_a:run1:t1", {"status": "sent"}, 3600)
-        assert await store.get("ws_a:run1:t1") == {"status": "sent"}
 
 
 class ToolRuntimeContract:
@@ -668,159 +647,6 @@ class RerankerContract:
     async def test_empty_candidates_returns_empty(self) -> None:
         reranker = self.make_reranker()
         assert await reranker.rerank("ws_a", self.query(), [], top_n=3, profile=None) == []
-
-
-class WorkspaceResolverContract:
-    def make_resolver(self) -> WorkspaceResolver:
-        raise NotImplementedError("override make_resolver()")
-
-    def make_request(self) -> object:
-        from fastapi import Request
-
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/",
-            "headers": [],
-            "query_string": b"",
-        }
-        return Request(scope)
-
-    async def test_resolve_returns_workspace_context(self) -> None:
-        from fastapi import Request
-
-        resolver = self.make_resolver()
-        assert isinstance(resolver, WorkspaceResolver)
-        request = self.make_request()
-        assert isinstance(request, Request)
-        context = await resolver.resolve(request)
-        assert isinstance(context, WorkspaceContext)
-
-
-class AuthProviderContract:
-    def make_provider(self) -> AuthProvider:
-        raise NotImplementedError("override make_provider()")
-
-    def make_request(self) -> object:
-        from fastapi import Request
-
-        scope = {
-            "type": "http",
-            "method": "GET",
-            "path": "/",
-            "headers": [],
-            "query_string": b"",
-        }
-        return Request(scope)
-
-    def test_routers_is_list(self) -> None:
-        provider = self.make_provider()
-        assert isinstance(provider, AuthProvider)
-        assert isinstance(provider.routers(), list)
-
-    async def test_authenticate_returns_context_or_none(self) -> None:
-        from fastapi import Request
-
-        provider = self.make_provider()
-        request = self.make_request()
-        assert isinstance(request, Request)
-        context = await provider.authenticate(request)
-        assert context is None or isinstance(context, WorkspaceContext)
-
-
-class EntitlementGateContract:
-    def make_gate(self) -> EntitlementGate:
-        raise NotImplementedError("override make_gate()")
-
-    async def test_check_returns_bool(self) -> None:
-        gate = self.make_gate()
-        assert isinstance(gate, EntitlementGate)
-        assert isinstance(await gate.check("ws_a", "widgets"), bool)
-
-
-class AuditSinkContract:
-    def make_sink(self) -> AuditSink:
-        raise NotImplementedError("override make_sink()")
-
-    async def test_record_accepts_entry(self) -> None:
-        sink = self.make_sink()
-        assert isinstance(sink, AuditSink)
-        await sink.record(AuditEntry(action="flow.publish", workspace_id="ws_a"))
-
-
-class AssetStoreContract:
-    """§17.3 `AssetStore` conformance: immutable save with content-hash dedupe,
-    resolve by id/name, and filtered listing (all tenant-scoped)."""
-
-    def make_store(self) -> AssetStore:
-        raise NotImplementedError("override make_store()")
-
-    async def test_save_then_resolve_by_id_and_name(self) -> None:
-        store = self.make_store()
-        assert isinstance(store, AssetStore)
-        info = await store.save(
-            data=b"logo-bytes", name="logo", mime_type="image/png", metadata={"tags": ["brand"]}
-        )
-        assert isinstance(info, AssetInfo)
-        assert info.kind == "image"  # auto-detected from the MIME type
-        assert info.source == "generated"  # a save from a run is generated
-        assert info.content_storage_key == f"{info.storage_key}/content"
-        assert (await store.resolve(asset_id=info.id)) == info
-        assert (await store.resolve(name="logo")) == info
-
-    async def test_save_dedupes_identical_bytes(self) -> None:
-        store = self.make_store()
-        first = await store.save(data=b"same", name="a", mime_type="text/plain")
-        again = await store.save(data=b"same", name="b", mime_type="text/plain")
-        assert again.id == first.id  # content-hash dedupe returns the existing asset
-
-    async def test_dedupe_merges_tags_and_flags_deduped(self) -> None:
-        store = self.make_store()
-        first = await store.save(
-            data=b"same", name="a", mime_type="text/plain", metadata={"tags": ["draft"]}
-        )
-        assert first.deduped is False  # a fresh save is never a dedupe hit
-        again = await store.save(
-            data=b"same", name="b", mime_type="text/plain", metadata={"tags": ["approved"]}
-        )
-        assert again.id == first.id
-        assert again.deduped is True  # dedupe hit is flagged
-        assert set(again.metadata.get("tags", [])) == {"draft", "approved"}  # tags merged in
-        # The merged tag is findable via List-by-tag (the bug R7 fixes).
-        assert [a.id for a in await store.list(tags=["approved"])] == [first.id]
-
-    async def test_resolve_missing_returns_none(self) -> None:
-        store = self.make_store()
-        assert await store.resolve(asset_id="nope") is None
-        assert await store.resolve(name="nope") is None
-        assert await store.resolve() is None
-
-    async def test_list_filters_by_kind_and_tags(self) -> None:
-        store = self.make_store()
-        await store.save(
-            data=b"img", name="pic", mime_type="image/png", metadata={"tags": ["promo"]}
-        )
-        await store.save(data=b"doc", name="notes", mime_type="text/plain")
-        images = await store.list(kind="image")
-        assert [a.name for a in images] == ["pic"]
-        promo = await store.list(tags=["promo"])
-        assert [a.name for a in promo] == ["pic"]
-        by_name = await store.list(name_query="not")
-        assert [a.name for a in by_name] == ["notes"]
-        assert await store.list(kind="video") == []
-
-    async def test_list_honors_the_created_date_window(self) -> None:
-        """F4: `created_after`/`created_before` bound the listing (a fake that
-        ignored them silently returned everything)."""
-        from datetime import UTC, datetime, timedelta
-
-        store = self.make_store()
-        await store.save(data=b"img", name="pic", mime_type="image/png")
-        now = datetime.now(UTC)
-        future, past = now + timedelta(days=1), now - timedelta(days=1)
-        assert [a.name for a in await store.list(created_before=future)] == ["pic"]
-        assert await store.list(created_after=future) == []  # nothing after tomorrow
-        assert await store.list(created_before=past) == []  # nothing before yesterday
 
 
 class NodeContract:

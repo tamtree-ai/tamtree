@@ -267,7 +267,7 @@ class _CannedDetector:
         self._detail = detail
 
     async def check(self, text: str, ctx: Any) -> Any:
-        from tamtree_sdk.extensions import DetectorVerdict
+        from tamtree_plugin_sdk.extensions import DetectorVerdict
 
         return DetectorVerdict(action=cast(Any, self._action), detail=self._detail)
 

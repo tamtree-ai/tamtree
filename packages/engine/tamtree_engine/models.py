@@ -10,8 +10,8 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_sdk.errors import RunError
-from tamtree_sdk.items import BinaryRef
 
 __all__ = [
     "MAX_NESTING_DEPTH",

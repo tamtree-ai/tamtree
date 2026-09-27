@@ -2,7 +2,7 @@
 typed params. Kept in its own module so `node.py` and the entry point share one
 source of truth (and `nodes.sentiment(...)` in the authoring SDK reads it)."""
 
-from tamtree_sdk import NodeManifest
+from tamtree_plugin_sdk import NodeManifest
 
 MANIFEST = NodeManifest.model_validate(
     {

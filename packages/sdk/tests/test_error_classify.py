@@ -202,7 +202,7 @@ def test_tamtree_run_error_wins_from_inside_a_chain() -> None:
 
 
 def test_egress_policy_refusal_is_the_tenants_not_ours() -> None:
-    from tamtree_sdk.http_client import EgressPolicyError
+    from tamtree_plugin_sdk.http_client import EgressPolicyError
 
     error = classify(EgressPolicyError("host 'fal.run' is not on the egress allowlist"))
     assert error.code == "workflow.egress_blocked"
@@ -213,7 +213,7 @@ def test_egress_policy_refusal_is_the_tenants_not_ours() -> None:
 
 
 def test_an_oversized_response_is_the_tenants_too() -> None:
-    from tamtree_sdk.http_client import ResponseTooLargeError
+    from tamtree_plugin_sdk.http_client import ResponseTooLargeError
 
     error = classify(ResponseTooLargeError("response exceeded max size of 26214400 bytes"))
     assert error.code == "workflow.response_too_large"
@@ -227,7 +227,7 @@ def test_an_unresolvable_host_stays_transient_under_the_wrapper() -> None:
     # worth retrying, unlike a policy refusal that will refuse identically.
     import socket
 
-    from tamtree_sdk.http_client import EgressPolicyError
+    from tamtree_plugin_sdk.http_client import EgressPolicyError
 
     try:
         try:

@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator
 from typing import Any, ClassVar, Literal
 
-from tamtree_sdk import (
+from tamtree_plugin_sdk import (
     CredentialProvider,
     DetectorVerdict,
     GuardrailContext,
@@ -16,15 +16,15 @@ from tamtree_sdk import (
     SkillSource,
     SourceDocument,
 )
-from tamtree_sdk.testing import (
+from tamtree_plugin_sdk.testing import (
     CredentialProviderContract,
     EvalJudgeContract,
     GuardrailDetectorContract,
-    IdempotencyStoreContract,
     KnowledgeSourceContract,
     MemoryStoreContract,
     SkillSourceContract,
 )
+from tamtree_sdk.testing import IdempotencyStoreContract
 
 
 class DummyDetector:

@@ -32,9 +32,9 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_sdk.assets import ASSET_KINDS, AssetInfo, AssetSource, content_key, detect_kind
+from tamtree_plugin_sdk.assets import ASSET_KINDS, AssetInfo, AssetSource, content_key, detect_kind
+from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.items import BinaryRef
 
 from tamtree_engine.stores import WorkspaceObjectStore
 

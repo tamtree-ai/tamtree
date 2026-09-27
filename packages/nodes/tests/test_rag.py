@@ -14,9 +14,9 @@ from typing import Any
 
 import pytest
 from tamtree_nodes import KnowledgeChunkNode, KnowledgeSearchNode, KnowledgeUpsertNode
-from tamtree_sdk import IndexItem, Item, NodeConfigurationError
-from tamtree_sdk.testing import NodeContract
-from tamtree_sdk.testing.fakes import FakeExecutionContext, FakeIndexer, FakeRetriever
+from tamtree_plugin_sdk import IndexItem, Item, NodeConfigurationError
+from tamtree_plugin_sdk.testing import NodeContract
+from tamtree_plugin_sdk.testing.fakes import FakeExecutionContext, FakeIndexer, FakeRetriever
 
 WS = "ws_test"
 KB = "kb_handbook"

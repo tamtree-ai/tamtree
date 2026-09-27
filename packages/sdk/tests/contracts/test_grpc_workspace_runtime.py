@@ -17,8 +17,8 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
-from tamtree_sdk import ToolLimits, ToolSpec
-from tamtree_sdk.testing import ToolRuntimeContract
+from tamtree_plugin_sdk import ToolLimits, ToolSpec
+from tamtree_plugin_sdk.testing import ToolRuntimeContract
 from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime, RuntimeEndpoint
 
 grpc = pytest.importorskip("grpc", reason="needs tamtree-sdk[runtime-client]")

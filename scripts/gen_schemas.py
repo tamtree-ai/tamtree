@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 from pydantic import BaseModel
+from tamtree_plugin_sdk import SkillDocument
 from tamtree_sdk import (
     RESOURCE_API_VERSION,
     AgentSpec,
@@ -31,7 +32,6 @@ from tamtree_sdk import (
     PolicySpec,
     ResourceKind,
     ResourceMeta,
-    SkillDocument,
 )
 
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"

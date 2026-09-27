@@ -11,7 +11,8 @@ from typing import Any, cast
 
 from tamtree_engine import InMemoryObjectStore, RunInput, StepRecord
 from tamtree_engine.activities.pipeline import PipelineActivities
-from tamtree_sdk import FlowDefinition, Item
+from tamtree_plugin_sdk import Item
+from tamtree_sdk import FlowDefinition
 
 
 class _Runs:

@@ -3,7 +3,7 @@
 from urllib.parse import quote
 
 import pytest
-from tamtree_sdk.templating import (
+from tamtree_plugin_sdk.templating import (
     TemplateError,
     placeholders,
     render_template,

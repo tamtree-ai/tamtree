@@ -36,6 +36,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
 from tamtree_ai.skillscan import scan_skill_markdown
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_sdk import (
     FlowDefinition,
     PluginRegistry,
@@ -44,7 +45,6 @@ from tamtree_sdk import (
     uuid7,
 )
 from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 
 from tamtree_server.declarative_extensions import (

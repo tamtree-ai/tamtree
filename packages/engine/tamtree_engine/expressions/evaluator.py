@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
 
 from tamtree_engine.expressions.errors import ExpressionError
 from tamtree_engine.expressions.wrappers import (

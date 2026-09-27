@@ -34,8 +34,8 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from tamtree_sdk.manifest import CredentialRequirement, ParamField
-from tamtree_sdk.tiers import ExtensionTier
+from tamtree_plugin_sdk.manifest import CredentialRequirement, ParamField
+from tamtree_plugin_sdk.tiers import ExtensionTier
 
 __all__ = [
     "MANIFEST_ATTR",

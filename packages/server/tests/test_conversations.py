@@ -18,8 +18,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import TQ_CREW, EngineSettings, InMemoryObjectStore, RuntimeContext
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import NodeManifest, PluginRegistry
-from tamtree_sdk.groups import GROUP_NODES
+from tamtree_plugin_sdk import NodeManifest
+from tamtree_plugin_sdk.groups import GROUP_NODES
+from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.flowprovider import PostgresFlowProvider

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, Field
-from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolRuntime, ToolSpec
+from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 from tamtree_ai.mcp_client import AuthResolver, McpHttpToolRuntime
 

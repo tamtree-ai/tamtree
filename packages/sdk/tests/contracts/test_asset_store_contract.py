@@ -1,7 +1,7 @@
 """The in-memory `FakeAssetStore` through the §17.3 `AssetStore` contract base."""
 
+from tamtree_plugin_sdk.testing.fakes import FakeAssetStore
 from tamtree_sdk.testing import AssetStoreContract
-from tamtree_sdk.testing.fakes import FakeAssetStore
 
 
 class TestFakeAssetStoreContract(AssetStoreContract):

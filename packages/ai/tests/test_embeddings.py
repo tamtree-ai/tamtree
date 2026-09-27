@@ -16,8 +16,8 @@ from tamtree_ai.embeddings import (
     embed_texts,
     fake_embedding,
 )
+from tamtree_plugin_sdk.groups import GROUP_EMBEDDING_PROVIDERS
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.groups import GROUP_EMBEDDING_PROVIDERS
 
 _FAKE_PROFILE: dict[str, Any] = {
     "id": "11111111-1111-1111-1111-111111111111",

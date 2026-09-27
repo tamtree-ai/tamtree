@@ -41,7 +41,8 @@ from tamtree_engine.expressions.evaluator import ExpressionScope
 from tamtree_engine.expressions.interpolate import resolve
 from tamtree_engine.graph import validate_flow
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_sdk import Item, PluginRegistry
+from tamtree_plugin_sdk import Item
+from tamtree_sdk import PluginRegistry
 from tamtree_sdk.flowdef import FlowDefinition
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps

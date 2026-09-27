@@ -19,7 +19,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import (
+from tamtree_plugin_sdk import (
     AdapterCapabilities,
     CredentialRequirement,
     ExtensionManifest,
@@ -27,19 +27,18 @@ from tamtree_sdk import (
     HttpResponseSpec,
     LoadOptionsSpec,
     ParamField,
-    PluginRefusedError,
-    PluginRegistry,
 )
-from tamtree_sdk.groups import (
+from tamtree_plugin_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_NODES,
     GROUP_VECTOR_STORES,
 )
+from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
+from tamtree_sdk import PluginRefusedError, PluginRegistry
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.svg_icon import validate_icon
-from tamtree_sdk.tiers import SUPPORTED_TIERS
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.credentials import EnvelopeEncryptionProvider

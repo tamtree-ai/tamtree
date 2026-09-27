@@ -54,12 +54,13 @@ from tamtree_engine import (
     trigger_input_key,
     validate_flow,
 )
-from tamtree_sdk import RESOURCE_API_VERSION, FlowDefinition, Item, PluginRegistry
+from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk.manifest import NodeManifest
+from tamtree_sdk import RESOURCE_API_VERSION, FlowDefinition, PluginRegistry
 from tamtree_sdk.errors import unresolvable_agent
 from tamtree_sdk.events import HumanMessageEvent
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.manifest import NodeManifest
 from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode

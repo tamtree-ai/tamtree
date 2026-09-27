@@ -30,8 +30,9 @@ from tamtree_engine.models import TriggeredRun
 from tamtree_engine.stores import trigger_input_key
 from tamtree_engine.temporal import create_worker
 from tamtree_nodes.utility import ErrorTriggerNode
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
-from tamtree_sdk.groups import GROUP_NODES
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk.groups import GROUP_NODES
+from tamtree_sdk import FlowDefinition, PluginRegistry
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError

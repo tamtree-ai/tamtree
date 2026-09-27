@@ -1,5 +1,5 @@
 import pytest
-from tamtree_sdk import Chunk, ScoredChunk, rrf_fuse
+from tamtree_plugin_sdk import Chunk, ScoredChunk, rrf_fuse
 
 
 def chunk(chunk_id: str) -> Chunk:

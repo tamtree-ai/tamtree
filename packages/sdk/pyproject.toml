@@ -1,17 +1,10 @@
 [project]
 name = "tamtree-sdk"
-# ⚠️ NOT here. The version is `CONTRACTS_VERSION` in `tamtree_sdk/_version.py`,
-# read by `[tool.hatch.version]` below.
-#
-# One package, one number, by construction. `CONTRACTS_VERSION` is the semver
-# plugins already pin (`[contracts] sdk = "^1.x"`, §17.8/§20.3) and it is
-# maintained with real discipline — every bump carries the reasoning for why it
-# is additive. A second version line on the same artifact would be a number
-# nobody maintains and everybody reads: `tamtree-sdk>=1.45,<2` means "speaks
-# contracts 1.x", which is the only thing a consumer wants from this pin. The
-# App Runtime agent's floor is exactly that expression, one repo away.
-dynamic = ["version"]
-description = "Tamtree kernel: normative contracts, PluginRegistry, manifest schemas, contract-test bases"
+# Never published (D17), so this is a workspace-internal number like every other
+# unpublished package's. The number plugins pin is `CONTRACTS_VERSION`, which
+# moved with the plugin contract to `tamtree-plugin-sdk` (P3).
+version = "0.1.0.dev0"
+description = "Tamtree kernel: PluginRegistry, application hooks, run vocabulary and specs (never published)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -29,6 +22,9 @@ classifiers = [
     "Private :: Do Not Upload",
 ]
 dependencies = [
+    # The plugin contract (D17). The kernel imports it and re-exports none of it;
+    # it never imports the kernel back (import-linter).
+    "tamtree-plugin-sdk",
     "pydantic>=2",
     "httpx",
     "fastapi",
@@ -72,14 +68,11 @@ runtime-client = [
 [tool.uv.sources]
 tamtree-runtime-proto = { index = "testpypi" }
 tamtree-exec = { workspace = true }
+tamtree-plugin-sdk = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
-
-[tool.hatch.version]
-path = "tamtree_sdk/_version.py"
-pattern = 'CONTRACTS_VERSION: Final = "(?P<version>[^"]+)"'
 
 [tool.hatch.build.targets.wheel]
 packages = ["tamtree_sdk"]

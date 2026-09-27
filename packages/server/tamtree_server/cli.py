@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     import httpx
     from tamtree_engine import RuntimeContext
-    from tamtree_sdk.plugin_manifest import PluginManifest
+    from tamtree_plugin_sdk.plugin_manifest import PluginManifest
 
     from tamtree_server.errorstore import StoredErrorReport
     from tamtree_server.template_io import PackageGrants
@@ -1758,7 +1758,7 @@ def _app_run(args: "argparse.Namespace") -> int:
 
     from tamtree_exec.app_calling import SOURCE_DIR, app_paths, render_call
     from tamtree_exec.code_execution import ExecLimits, run_code
-    from tamtree_sdk import Item
+    from tamtree_plugin_sdk import Item
 
     root = Path(args.directory).expanduser()
     files = _app_collect(root)
@@ -2573,7 +2573,7 @@ _MANIFEST_SKIP_SEGMENTS = frozenset({".venv", "site-packages", "build", "dist", 
 def _find_and_validate_manifest(path: Path) -> "PluginManifest":
     """Locate the plugin's `tamtree-plugin.toml` under `path` (shallowest match,
     skipping venv/build trees) and validate it against the §17.8 schema."""
-    from tamtree_sdk.plugin_manifest import PluginManifest
+    from tamtree_plugin_sdk.plugin_manifest import PluginManifest
 
     candidates = [
         candidate
@@ -3004,7 +3004,7 @@ def _plugin(args: "argparse.Namespace") -> int:
     otherwise pytest's exit code."""
     import sys
 
-    from tamtree_sdk.plugin_manifest import PluginManifestError
+    from tamtree_plugin_sdk.plugin_manifest import PluginManifestError
 
     path = Path(args.path).resolve()
     try:

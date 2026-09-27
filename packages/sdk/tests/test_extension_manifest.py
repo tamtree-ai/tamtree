@@ -4,9 +4,9 @@ from typing import ClassVar
 
 import pytest
 from pydantic import ValidationError
-from tamtree_sdk.extension_manifest import ExtensionManifest, extension_manifest_of
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_VECTOR_STORES
-from tamtree_sdk.manifest import CredentialRequirement, NodeManifest, ParamField, ParamOption
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest, extension_manifest_of
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_VECTOR_STORES
+from tamtree_plugin_sdk.manifest import CredentialRequirement, NodeManifest, ParamField, ParamOption
 from tamtree_sdk.registry import PluginRefusedError, PluginRegistry
 
 

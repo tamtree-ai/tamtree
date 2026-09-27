@@ -28,9 +28,9 @@ from typing import Any
 import httpx
 import pytest
 import yaml
-from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.testing import FakeIngestContext
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
-from tamtree_sdk.testing import FakeIngestContext
 from tamtree_server.declarative_extensions import DeclarativeKnowledgeSource
 
 REPO_ROOT = Path(__file__).resolve().parents[3]

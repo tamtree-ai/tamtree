@@ -12,7 +12,7 @@ import pytest
 from tamtree_nodes import CodeNode
 from tamtree_nodes.code import build_hosts, resolve_network_level
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, ToolLimits
+from tamtree_plugin_sdk import Item, ToolLimits
 
 needs_deno = pytest.mark.skipif(
     shutil.which("deno") is None and not os.environ.get("TAMTREE_DENO_BIN"),

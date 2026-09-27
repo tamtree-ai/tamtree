@@ -54,10 +54,10 @@ from tamtree_plugin_sdk import (
     Chunk,
     ExtensionManifest,
     ParamField,
-    PluginRegistry,
     ScoredChunk,
     VectorStoreAdapterBase,
 )
+from tamtree_sdk import PluginRegistry
 
 if TYPE_CHECKING:
     from qdrant_client import AsyncQdrantClient

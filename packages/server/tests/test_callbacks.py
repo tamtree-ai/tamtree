@@ -19,8 +19,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import DeliveryRequest
 from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.callbacks import HttpOutputDeliverer, _aad, sign, verify

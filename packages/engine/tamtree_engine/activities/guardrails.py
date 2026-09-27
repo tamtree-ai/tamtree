@@ -14,9 +14,9 @@ import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk.extensions import GuardrailContext
 from tamtree_sdk.events import GuardrailEvent
-from tamtree_sdk.extensions import GuardrailContext
 from tamtree_sdk.guardrails import (
     GuardrailDecision,
     GuardrailEventRecord,

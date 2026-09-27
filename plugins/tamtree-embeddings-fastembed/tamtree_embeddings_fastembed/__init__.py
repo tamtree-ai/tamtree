@@ -39,11 +39,8 @@ import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from tamtree_plugin_sdk import (
-    GROUP_EMBEDDING_PROVIDERS,
-    ExtensionManifest,
-    PluginRegistry,
-)
+from tamtree_plugin_sdk import GROUP_EMBEDDING_PROVIDERS, ExtensionManifest
+from tamtree_sdk import PluginRegistry
 
 if TYPE_CHECKING:
     from fastembed import TextEmbedding

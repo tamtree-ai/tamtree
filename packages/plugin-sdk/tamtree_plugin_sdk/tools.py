@@ -6,13 +6,11 @@ returns the stored result with `deduplicated=True` on replay. The runtime
 refuses `side_effecting=True` without a key (contract-tested).
 """
 
-import functools
-import inspect
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
-from tamtree_sdk.items import BinaryRef
+from tamtree_plugin_sdk.items import BinaryRef
 
 #: D-CN8 egress model. A CSP-style level rather than a boolean, because
 #: "network on/off" cannot express the common safe case — this step may reach
@@ -162,26 +160,3 @@ class ToolRuntime(Protocol):
         limits: ToolLimits,
         binary_store: BinaryPutter | None = None,
     ) -> ToolResult: ...
-
-
-@functools.cache
-def accepts_binary_store(runtime_type: type) -> bool:
-    """Whether a ToolRuntime type's `execute` takes the P14 `binary_store`
-    kwarg (contracts 1.2.0). A `**kwargs` catch-all counts. Falls back to
-    True when the signature can't be read (C-level/builtin), matching the
-    current contract. Cached per type — the shape never changes at runtime.
-
-    Lives beside the protocol rather than in any one caller: `binary_store` is
-    additive at load time but not at call time, so *every* caller of
-    `ToolRuntime.execute` must ask before passing it — the crew harness's tool
-    shim and the engine's `ctx.run_tool` both do."""
-    execute = getattr(runtime_type, "execute", None)
-    if execute is None:
-        return True
-    try:
-        params = inspect.signature(execute).parameters
-    except (ValueError, TypeError):
-        return True
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-        return True
-    return "binary_store" in params

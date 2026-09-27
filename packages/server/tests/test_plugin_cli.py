@@ -4,7 +4,7 @@ the CLI's exit codes (2 = invalid manifest, else pytest's exit code)."""
 from pathlib import Path
 
 import pytest
-from tamtree_sdk.plugin_manifest import PluginManifest, PluginManifestError
+from tamtree_plugin_sdk.plugin_manifest import PluginManifest, PluginManifestError
 from tamtree_server.cli import _find_and_validate_manifest, main
 
 GOOD_MANIFEST = """\

@@ -35,22 +35,22 @@ un-confusable in the one place it matters, the `type` string in stored YAML.
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
-
-from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
-from tamtree_sdk.extension_manifest import ExtensionManifest
-from tamtree_sdk.manifest import (
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
+from tamtree_plugin_sdk.manifest import (
     CredentialRequirement,
     HttpOperationSpec,
     NodeManifest,
     ParamField,
     PortSpec,
 )
-from tamtree_sdk.templating import (
+from tamtree_plugin_sdk.templating import (
     DEFAULT_NAMESPACES,
     NAMESPACE_ITEM,
     NAMESPACE_PARAM,
     placeholders,
 )
+
+from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
 
 __all__ = [
     "NODE_TYPE_PREFIX",

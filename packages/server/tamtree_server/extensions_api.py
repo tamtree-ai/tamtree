@@ -29,15 +29,15 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, Field
-from tamtree_sdk import ExtensionManifest, extension_manifest_of
-from tamtree_sdk.groups import (
+from tamtree_plugin_sdk import ExtensionManifest, extension_manifest_of
+from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_PLUGINS,
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
-from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
+from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import (
@@ -435,7 +435,7 @@ async def _resolve_probe_credential(
 
 def _needs_an_item(spec: Any) -> bool:
     """True when the spec's operation cannot be rendered without an input item."""
-    from tamtree_sdk.templating import KNOWN_NAMESPACES, NAMESPACE_ITEM, placeholders
+    from tamtree_plugin_sdk.templating import KNOWN_NAMESPACES, NAMESPACE_ITEM, placeholders
 
     operation = getattr(spec, "operation", None)
     if operation is None or not operation.per_item:

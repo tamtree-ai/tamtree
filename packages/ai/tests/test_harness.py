@@ -21,11 +21,12 @@ from pydantic import Field, PrivateAttr
 from tamtree_ai.events import usage_from_message
 from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel, fake_token_count
-from tamtree_sdk import FlowDefinition, NodeManifest, PluginRegistry
+from tamtree_plugin_sdk import NodeManifest
+from tamtree_plugin_sdk.extensions import MemoryRecord
+from tamtree_plugin_sdk.groups import GROUP_MEMORY_STORES, GROUP_NODES
+from tamtree_sdk import FlowDefinition, PluginRegistry
 from tamtree_sdk.errors import ErrorCategory, TamtreeRunError
 from tamtree_sdk.events import RunEvent, TokenEvent
-from tamtree_sdk.extensions import MemoryRecord
-from tamtree_sdk.groups import GROUP_MEMORY_STORES, GROUP_NODES
 
 
 class AgentRootNode:
@@ -1286,7 +1287,7 @@ async def test_runtime_tool_shim_uses_the_idempotency_key_contract() -> None:
     """§17.6: attached tools execute only through the ToolRuntime, keyed
     `"{run_id}:{turn}:{tool_call_id}"`."""
     from tamtree_ai.harness import _TurnClock, runtime_tool
-    from tamtree_sdk.tools import ToolResult, ToolSpec
+    from tamtree_plugin_sdk.tools import ToolResult, ToolSpec
 
     class SpyRuntime:
         def __init__(self) -> None:
@@ -1328,7 +1329,7 @@ async def test_runtime_tool_advertises_the_catalog_schema_to_the_provider() -> N
     is on the rebuilt schema: the tool's real field names must survive it, and
     `tool_call_id` must not appear in what the model is asked to fill in."""
     from tamtree_ai.harness import _TurnClock, runtime_tool
-    from tamtree_sdk.tools import ToolSpec
+    from tamtree_plugin_sdk.tools import ToolSpec
 
     schema = {
         "type": "object",
@@ -1360,7 +1361,7 @@ async def test_runtime_tool_without_a_synced_schema_stays_open() -> None:
     """A `native` tool declares no schema anywhere, so the envelope stays an
     open object -- the pre-1.33 behavior, unchanged."""
     from tamtree_ai.harness import _TurnClock, runtime_tool
-    from tamtree_sdk.tools import ToolSpec
+    from tamtree_plugin_sdk.tools import ToolSpec
 
     tool = runtime_tool(
         ToolSpec(id="do.thing", kind="native"),
@@ -1395,8 +1396,8 @@ async def test_runtime_tool_collects_binary_refs_from_tool(tmp_path: Any) -> Non
     lands its bytes under `ws/{ws}/binary/…` and the resulting ref is
     collected into the segment's shared `binary_sink` (refs only, §6.2)."""
     from tamtree_ai.harness import _TurnClock, runtime_tool
-    from tamtree_sdk.items import BinaryRef
-    from tamtree_sdk.tools import BinaryPutter, ToolResult, ToolSpec
+    from tamtree_plugin_sdk.items import BinaryRef
+    from tamtree_plugin_sdk.tools import BinaryPutter, ToolResult, ToolSpec
 
     store = MemoryObjectStore()
 
@@ -1453,7 +1454,7 @@ class _BinaryToolRuntime:
         limits: Any,
         binary_store: Any = None,
     ) -> Any:
-        from tamtree_sdk.tools import ToolResult
+        from tamtree_plugin_sdk.tools import ToolResult
 
         assert binary_store is not None
         ref = await binary_store.put_binary(b"PNGDATA", "image/png", "poster.png")
@@ -1517,7 +1518,7 @@ async def test_legacy_tool_runtime_without_binary_store_still_runs() -> None:
             idempotency_key: str | None,
             limits: Any,
         ) -> Any:
-            from tamtree_sdk.tools import ToolResult
+            from tamtree_plugin_sdk.tools import ToolResult
 
             self.executions.append(tool.id)
             return ToolResult(ok=True, output={"ok": True}, error=None, duration_ms=1)
@@ -1559,7 +1560,7 @@ class RecordingToolRuntime:
         limits: Any,
         binary_store: Any = None,
     ) -> Any:
-        from tamtree_sdk.tools import ToolResult
+        from tamtree_plugin_sdk.tools import ToolResult
 
         deduplicated = idempotency_key in self._keys
         if not deduplicated:
@@ -2094,7 +2095,7 @@ class _ChunkReturningRuntime:
         limits: Any,
         binary_store: Any = None,
     ) -> Any:
-        from tamtree_sdk.tools import ToolResult
+        from tamtree_plugin_sdk.tools import ToolResult
 
         self.specs.append(tool)
         self.inputs.append(dict(input))
@@ -2551,7 +2552,7 @@ async def test_simulated_runtime_mocks_side_effecting_and_delegates_reads() -> N
     return the deterministic mock document; read-only tools delegate; every
     call is recorded either way."""
     from tamtree_ai.tool_runtime import SimulatedToolRuntime
-    from tamtree_sdk.tools import ToolLimits, ToolSpec
+    from tamtree_plugin_sdk.tools import ToolLimits, ToolSpec
 
     inner = RecordingToolRuntime()
     simulated = SimulatedToolRuntime(inner=inner)

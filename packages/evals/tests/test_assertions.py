@@ -15,7 +15,7 @@ from tamtree_evals import (
     parse_assertions,
     suite_score,
 )
-from tamtree_sdk import DetectorVerdict, JudgeScore
+from tamtree_plugin_sdk import DetectorVerdict, JudgeScore
 
 
 class StubJudge:

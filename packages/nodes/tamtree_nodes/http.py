@@ -20,8 +20,8 @@ in run history."""
 
 from typing import Any, ClassVar
 
-from tamtree_sdk import ExecutionContext, Item, NodeManifest
-from tamtree_sdk.http_client import credential_auth_headers
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk.http_client import credential_auth_headers
 
 from tamtree_nodes.utility import _manifest
 

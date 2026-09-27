@@ -14,10 +14,10 @@ from typing import Any
 import pytest
 from tamtree_ai import nodes as ai_nodes
 from tamtree_ai.nodes import AgentStepNode
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 from tamtree_sdk.events import ActEvent, ObserveEvent
-from tamtree_sdk.testing import FakeExecutionContext
-from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk.testing import FakeRunContext
 
 READ_TOOL = {"id": "tool-read", "kind": "native", "side_effecting": False}
 WRITE_TOOL = {"id": "tool-write", "kind": "native", "side_effecting": True}
@@ -156,9 +156,9 @@ def _ctx(
     tools: list[dict[str, Any]] | None = None,
     tool_runtime: Any = None,
     params: dict[str, Any] | None = None,
-) -> FakeExecutionContext:
+) -> FakeRunContext:
     profile = _fake_profile()
-    return FakeExecutionContext(
+    return FakeRunContext(
         params={"agent_id": "a1", "prompt": "What is in the knowledge base?", **(params or {})},
         inputs={"main": [Item()]},
         model_profiles={profile["name"]: profile},

@@ -1,5 +1,5 @@
 import pytest
-from tamtree_sdk import (
+from tamtree_plugin_sdk import (
     ManifestWarning,
     PluginManifest,
     PluginManifestError,

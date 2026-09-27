@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.tools import ToolSpec
+from tamtree_plugin_sdk.tools import ToolSpec
 from tamtree_server.agentresolver import PostgresAgentResolver
 
 

@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from tamtree_sdk.groups import (
+from tamtree_plugin_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
     GROUP_CURATED_BACKENDS,
@@ -29,7 +29,7 @@ from tamtree_sdk.groups import (
     GROUP_TOOLS,
     GROUP_VECTOR_STORES,
 )
-from tamtree_sdk.licensing import warn_if_not_spdx
+from tamtree_plugin_sdk.licensing import warn_if_not_spdx
 
 # `database` (D-G3) gates `HostServices.db()`, the one host service that can
 # defeat FORCE RLS — a superuser connection ignores it. Like the other three it

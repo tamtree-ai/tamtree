@@ -5,7 +5,8 @@ applied-action mapping, and the fail-open/fail-closed error policy."""
 import asyncio
 from typing import Any, ClassVar, Literal
 
-from tamtree_sdk import DetectorVerdict, GuardrailContext, GuardrailRule, GuardrailRunner
+from tamtree_plugin_sdk import DetectorVerdict, GuardrailContext
+from tamtree_sdk import GuardrailRule, GuardrailRunner
 
 
 def _ctx(direction: str = "in", **kwargs: Any) -> GuardrailContext:

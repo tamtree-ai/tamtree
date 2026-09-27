@@ -5,8 +5,8 @@ from importlib.metadata import EntryPoint
 from pathlib import Path
 
 import pytest
+from tamtree_plugin_sdk.groups import GROUP_NODES
 from tamtree_sdk import PluginRefusedError, PluginRegistry
-from tamtree_sdk.groups import GROUP_NODES
 
 DATA = Path(__file__).parent / "data"
 

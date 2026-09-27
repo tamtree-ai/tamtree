@@ -5,7 +5,7 @@ The WS4 assertion catalog plus the default LLM-as-judge, registered through
 built-in set, loaded like any community plugin (§17.8).
 """
 
-from tamtree_sdk import EvalJudge
+from tamtree_plugin_sdk import EvalJudge
 
 from tamtree_evals.assertions import (
     AnyAssertion,

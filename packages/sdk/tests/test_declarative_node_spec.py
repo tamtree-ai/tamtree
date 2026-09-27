@@ -9,17 +9,17 @@ from typing import Any, get_args
 
 import pytest
 from pydantic import ValidationError
-from tamtree_sdk.declarative_node_spec import NODE_TYPE_PREFIX, DeclarativeNodeSpec
-from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
-from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
-from tamtree_sdk.resources import ResourceEnvelope, ResourceKind
-from tamtree_sdk.templating import (
+from tamtree_plugin_sdk.templating import (
     DEFAULT_NAMESPACES,
     KNOWN_NAMESPACES,
     TemplateError,
     placeholders,
     render_template,
 )
+from tamtree_sdk.declarative_node_spec import NODE_TYPE_PREFIX, DeclarativeNodeSpec
+from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
+from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
+from tamtree_sdk.resources import ResourceEnvelope, ResourceKind
 
 SPEC: dict[str, Any] = {
     "kind": "custom.acme-tickets",

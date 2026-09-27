@@ -4,11 +4,12 @@ from importlib.metadata import EntryPoint
 from pathlib import Path
 
 import pytest
-from tamtree_sdk import CredentialFieldSpec, CredentialTypeSpec, PluginRefusedError, PluginRegistry
-from tamtree_sdk.groups import ENTRY_POINT_GROUPS, GROUP_CREDENTIAL_TYPES
-from tamtree_sdk.plugin_manifest import KIND_BY_GROUP
+from tamtree_plugin_sdk import CredentialFieldSpec, CredentialTypeSpec
+from tamtree_plugin_sdk.groups import ENTRY_POINT_GROUPS, GROUP_CREDENTIAL_TYPES
+from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP
+from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
+from tamtree_sdk import PluginRefusedError, PluginRegistry
 from tamtree_sdk.resources import TemplateManifest
-from tamtree_sdk.tiers import SUPPORTED_TIERS
 
 DATA = Path(__file__).parent / "data"
 

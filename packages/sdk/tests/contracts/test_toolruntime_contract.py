@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from tamtree_sdk import BinaryPutter, ToolLimits, ToolResult, ToolRuntime, ToolSpec
-from tamtree_sdk.testing import ToolRuntimeContract
+from tamtree_plugin_sdk import BinaryPutter, ToolLimits, ToolResult, ToolRuntime, ToolSpec
+from tamtree_plugin_sdk.testing import ToolRuntimeContract
 from tamtree_sdk.tools import accepts_binary_store
 
 

@@ -8,7 +8,8 @@ import warnings
 
 import pytest
 from pydantic import ValidationError
-from tamtree_sdk import ManifestWarning, TemplateManifest, TemplateRequires
+from tamtree_plugin_sdk import ManifestWarning
+from tamtree_sdk import TemplateManifest, TemplateRequires
 
 
 def _manifest(**meta: object) -> TemplateManifest:

@@ -17,8 +17,9 @@ has both matrix halves *and* a way to be mis-wired.
 
 from typing import Any
 
-from tamtree_sdk import FlowDefinition, NodeManifest
-from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+from tamtree_plugin_sdk import NodeManifest
+from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk import FlowDefinition
 
 from tamtree_ai.composer import ComposerDraft, OpResult
 

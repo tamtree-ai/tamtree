@@ -2,7 +2,7 @@
 
 from typing import ClassVar
 
-from tamtree_sdk import ExecutionContext, Item, NodeManifest, PortSpec, ProgrammaticNode
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest, PortSpec, ProgrammaticNode
 
 
 class _ConcreteConnector(ProgrammaticNode):
@@ -24,7 +24,7 @@ class _ConcreteConnector(ProgrammaticNode):
 def test_programmatic_node_execute_roundtrip() -> None:
     import asyncio
 
-    from tamtree_sdk.testing import FakeExecutionContext
+    from tamtree_plugin_sdk.testing import FakeExecutionContext
 
     async def _run() -> None:
         outputs = await _ConcreteConnector().execute(

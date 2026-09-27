@@ -10,7 +10,8 @@ the delegation-trace `run_steps` writes.
 from datetime import UTC, datetime
 from typing import Any
 
-from tamtree_sdk import FlowDefinition, Item
+from tamtree_plugin_sdk import Item
+from tamtree_sdk import FlowDefinition
 from tamtree_sdk.errors import TamtreeRunError
 from tamtree_sdk.events import AwaitingHumanEvent
 from temporalio import activity

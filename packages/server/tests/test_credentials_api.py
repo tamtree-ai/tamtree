@@ -166,8 +166,8 @@ async def test_a_contributed_credential_type_is_listed_and_usable(
 ) -> None:
     """D-G6 end to end: a plugin's credential type reaches the picker and can
     hold a secret, with no core commit adding it to `CREDENTIAL_TYPES`."""
-    from tamtree_sdk import CredentialFieldSpec, CredentialTypeSpec
-    from tamtree_sdk.groups import GROUP_CREDENTIAL_TYPES
+    from tamtree_plugin_sdk import CredentialFieldSpec, CredentialTypeSpec
+    from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_TYPES
 
     configure_credentials(engine=app_engine, crypto=crypto)
     registry = PluginRegistry()

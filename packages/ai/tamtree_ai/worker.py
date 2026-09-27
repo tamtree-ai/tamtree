@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 from tamtree_sdk import PluginRegistry
 
 if TYPE_CHECKING:
-    from tamtree_sdk.tools import ToolRuntime
+    from tamtree_plugin_sdk.tools import ToolRuntime
 
     from tamtree_ai.composer_runner import ComposerRunner
     from tamtree_ai.harness import (

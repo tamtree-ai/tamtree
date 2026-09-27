@@ -16,7 +16,8 @@ from tamtree_engine import (
     validate_flow,
 )
 from tamtree_engine.graph import coerce_variable, coerce_variable_updates
-from tamtree_sdk import FlowDefinition, Item, NodeManifest, VariableSpec
+from tamtree_plugin_sdk import Item, NodeManifest
+from tamtree_sdk import FlowDefinition, VariableSpec
 from tamtree_sdk.errors import ErrorCategory
 
 GRAPHS_DIR = Path(__file__).parent / "data" / "graphs"

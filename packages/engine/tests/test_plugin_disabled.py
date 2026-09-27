@@ -18,8 +18,9 @@ from tamtree_engine import (
     RunInput,
     RuntimeContext,
 )
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
-from tamtree_sdk.groups import GROUP_NODES
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk.groups import GROUP_NODES
+from tamtree_sdk import FlowDefinition, PluginRegistry
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 

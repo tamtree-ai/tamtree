@@ -11,7 +11,7 @@ also behaves sanely outside a workflow.
 import json
 from typing import Any, ClassVar
 
-from tamtree_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
 
 __all__ = [
     "RESPONSE_CONTENT_TYPES",

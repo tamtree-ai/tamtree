@@ -11,9 +11,9 @@ weakened Protocol.
 from typing import Any
 
 import pytest
-from tamtree_sdk import IngestContext, SourceDocument
-from tamtree_sdk.http_client import SafeHttpClient
-from tamtree_sdk.testing import FakeIngestContext
+from tamtree_plugin_sdk import IngestContext, SourceDocument
+from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.testing import FakeIngestContext
 
 
 class _V1Context:

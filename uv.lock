@@ -3990,21 +3990,24 @@ requires-dist = [
 
 [[package]]
 name = "tamtree-plugin-sdk"
-version = "0.1.0.dev0"
 source = { editable = "packages/plugin-sdk" }
 dependencies = [
-    { name = "tamtree-sdk" },
+    { name = "httpx" },
+    { name = "pydantic" },
 ]
 
 [package.optional-dependencies]
 testing = [
-    { name = "tamtree-sdk", extra = ["testing"] },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "tamtree-sdk", editable = "packages/sdk" },
-    { name = "tamtree-sdk", extras = ["testing"], marker = "extra == 'testing'", editable = "packages/sdk" },
+    { name = "httpx" },
+    { name = "pydantic", specifier = ">=2" },
+    { name = "pytest", marker = "extra == 'testing'" },
+    { name = "pytest-asyncio", marker = "extra == 'testing'" },
 ]
 provides-extras = ["testing"]
 
@@ -4035,6 +4038,7 @@ wheels = [
 
 [[package]]
 name = "tamtree-sdk"
+version = "0.1.0.dev0"
 source = { editable = "packages/sdk" }
 dependencies = [
     { name = "defusedxml" },
@@ -4042,6 +4046,7 @@ dependencies = [
     { name = "httpx" },
     { name = "pydantic" },
     { name = "tamtree-exec" },
+    { name = "tamtree-plugin-sdk" },
 ]
 
 [package.optional-dependencies]
@@ -4064,9 +4069,10 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'testing'" },
     { name = "pytest-asyncio", marker = "extra == 'testing'" },
     { name = "tamtree-exec", editable = "packages/exec" },
+    { name = "tamtree-plugin-sdk", editable = "packages/plugin-sdk" },
     { name = "tamtree-runtime-proto", marker = "extra == 'runtime-client'", specifier = ">=0.1,<1", index = "https://test.pypi.org/simple/" },
 ]
-provides-extras = ["runtime-client", "testing"]
+provides-extras = ["testing", "runtime-client"]
 
 [[package]]
 name = "tamtree-server"

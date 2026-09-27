@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
-from tamtree_sdk import NodeManifest, ParamField, ParamOption, PortSpec
+from tamtree_plugin_sdk import NodeManifest, ParamField, ParamOption, PortSpec
 
 
 def slack_manifest(**overrides: Any) -> NodeManifest:

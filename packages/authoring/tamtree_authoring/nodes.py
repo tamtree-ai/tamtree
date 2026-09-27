@@ -21,7 +21,7 @@ from tamtree_sdk import PluginRegistry
 from tamtree_authoring.builders import NodeSpec, node
 
 if TYPE_CHECKING:
-    from tamtree_sdk import NodeManifest
+    from tamtree_plugin_sdk import NodeManifest
 
 __all__ = ["NodeFactory", "NodeNamespace", "nodes"]
 

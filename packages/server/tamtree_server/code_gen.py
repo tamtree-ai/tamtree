@@ -127,7 +127,7 @@ async def apply_redactor(sample: str | None, redactor: Redactor | None, workspac
         return ""
     # Late import: the guardrail context type lives in the sdk, and this path
     # only runs when a detector is actually wired.
-    from tamtree_sdk.extensions import GuardrailContext
+    from tamtree_plugin_sdk.extensions import GuardrailContext
 
     verdict = await redactor.check(
         sample, GuardrailContext(workspace_id=workspace_id, direction="out")

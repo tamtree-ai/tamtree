@@ -33,7 +33,13 @@ built; do not re-add it.
 
 from typing import Any, ClassVar
 
-from tamtree_sdk import ExecutionContext, IndexItem, Item, NodeConfigurationError, NodeManifest
+from tamtree_plugin_sdk import (
+    ExecutionContext,
+    IndexItem,
+    Item,
+    NodeConfigurationError,
+    NodeManifest,
+)
 
 __all__ = ["KnowledgeChunkNode", "KnowledgeSearchNode", "KnowledgeUpsertNode"]
 

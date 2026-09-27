@@ -9,7 +9,8 @@ registers with no URL puts a broken adapter in the inventory.
 
 from typing import Any
 
-from tamtree_plugin_sdk import GROUP_VECTOR_STORES, ExtensionManifest, PluginRegistry
+from tamtree_plugin_sdk import GROUP_VECTOR_STORES, ExtensionManifest
+from tamtree_sdk import PluginRegistry
 from tamtree_vectorstore_qdrant import PLUGIN_NAME, QdrantAdapter, register
 
 

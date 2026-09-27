@@ -1,7 +1,8 @@
-"""Contract-test bases and fakes (§20.5).
+"""Kernel contract-test bases and fakes (D17).
 
-Shipped inside `tamtree_sdk` (not the repo `tests/` tree) so that
-`tamtree-plugin-sdk` (P9.8) can re-export them without a monorepo checkout.
+The plugin-family bases, `NodeTestKit` and the plugin fakes are in
+`tamtree_plugin_sdk.testing`. What is here covers what only the application
+implements (S7, C3) and the engine's own context (C1).
 Requires the `testing` extra (`pip install tamtree-sdk[testing]`).
 """
 
@@ -9,57 +10,18 @@ from tamtree_sdk.testing.contracts import (
     AssetStoreContract,
     AuditSinkContract,
     AuthProviderContract,
-    CredentialProviderContract,
-    CuratedBackendContract,
-    EmbeddingProviderContract,
     EntitlementGateContract,
-    EvalJudgeContract,
-    GuardrailDetectorContract,
     IdempotencyStoreContract,
-    KnowledgeSourceContract,
-    MemoryStoreContract,
-    NodeContract,
-    RerankerContract,
-    SkillSourceContract,
-    TelemetryExporterContract,
-    ToolRuntimeContract,
-    VectorStoreAdapterContract,
     WorkspaceResolverContract,
 )
-from tamtree_sdk.testing.fakes import (
-    FakeExecutionContext,
-    FakeIndexer,
-    FakeIngestContext,
-    FakeRetriever,
-)
-from tamtree_sdk.testing.node_test_kit import Cassette, FakeContext, NodeTestKit, RecordingTransport
+from tamtree_sdk.testing.fakes import FakeRunContext
 
 __all__ = [
     "AssetStoreContract",
     "AuditSinkContract",
     "AuthProviderContract",
-    "Cassette",
-    "CredentialProviderContract",
-    "CuratedBackendContract",
-    "EmbeddingProviderContract",
     "EntitlementGateContract",
-    "EvalJudgeContract",
-    "FakeContext",
-    "FakeExecutionContext",
-    "FakeIndexer",
-    "FakeIngestContext",
-    "FakeRetriever",
-    "GuardrailDetectorContract",
+    "FakeRunContext",
     "IdempotencyStoreContract",
-    "KnowledgeSourceContract",
-    "MemoryStoreContract",
-    "NodeContract",
-    "NodeTestKit",
-    "RecordingTransport",
-    "RerankerContract",
-    "SkillSourceContract",
-    "TelemetryExporterContract",
-    "ToolRuntimeContract",
-    "VectorStoreAdapterContract",
     "WorkspaceResolverContract",
 ]

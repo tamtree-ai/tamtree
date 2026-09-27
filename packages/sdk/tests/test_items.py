@@ -1,6 +1,6 @@
 import pytest
 from pydantic import ValidationError
-from tamtree_sdk import BinaryRef, Item
+from tamtree_plugin_sdk import BinaryRef, Item
 
 
 def test_item_defaults_to_empty_json() -> None:

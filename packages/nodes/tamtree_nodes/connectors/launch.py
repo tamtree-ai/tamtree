@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 
 import boto3  # type: ignore[import-untyped]
 import psycopg
-from tamtree_sdk import ExecutionContext, Item, ProgrammaticNode
+from tamtree_plugin_sdk import ExecutionContext, Item, ProgrammaticNode
 
 from tamtree_nodes.connectors._helpers import (
     bearer_token,

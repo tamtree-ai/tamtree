@@ -14,13 +14,13 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Literal, cast
 
-from tamtree_sdk._version import CONTRACTS_VERSION
-from tamtree_sdk.context import Node
-from tamtree_sdk.credential_types import CredentialTypeSpec
-from tamtree_sdk.curated import CuratedBackend
-from tamtree_sdk.embeddings import EmbeddingProvider
-from tamtree_sdk.extension_manifest import extension_manifest_of
-from tamtree_sdk.extensions import (
+from tamtree_plugin_sdk._version import CONTRACTS_VERSION
+from tamtree_plugin_sdk.context import Node
+from tamtree_plugin_sdk.credential_types import CredentialTypeSpec
+from tamtree_plugin_sdk.curated import CuratedBackend
+from tamtree_plugin_sdk.embeddings import EmbeddingProvider
+from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
+from tamtree_plugin_sdk.extensions import (
     CredentialProvider,
     EvalJudge,
     GuardrailDetector,
@@ -29,7 +29,7 @@ from tamtree_sdk.extensions import (
     SkillSource,
     TelemetryExporter,
 )
-from tamtree_sdk.groups import (
+from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
@@ -48,18 +48,15 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
+from tamtree_plugin_sdk.host import HostServices
+from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP, PluginManifest, PluginManifestError
+from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
+from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
+
 from tamtree_sdk.hooks import AuditSink, AuthProvider, EntitlementGate, WorkspaceResolver
-from tamtree_sdk.host import HostServices
-from tamtree_sdk.plugin_manifest import (
-    KIND_BY_GROUP,
-    PluginManifest,
-    PluginManifestError,
-)
-from tamtree_sdk.reranker import Reranker
 from tamtree_sdk.semver import satisfies
 from tamtree_sdk.svg_icon import IconAsset, IconRejected, validate_icon
-from tamtree_sdk.tiers import SUPPORTED_TIERS
-from tamtree_sdk.vectorstore import VectorStoreAdapter
 
 HookName = Literal["auth_provider", "workspace_resolver", "entitlement_gate", "audit_sink"]
 

@@ -27,7 +27,7 @@ from tamtree_sdk import (
 )
 
 if TYPE_CHECKING:
-    from tamtree_sdk import NodeManifest
+    from tamtree_plugin_sdk import NodeManifest
 
     from tamtree_authoring.builders import NodeSpec, _Edge, _FlowBuilder
 

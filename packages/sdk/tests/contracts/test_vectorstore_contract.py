@@ -2,8 +2,8 @@
 
 from typing import Any
 
-from tamtree_sdk import Chunk, ScoredChunk, VectorStoreAdapterBase
-from tamtree_sdk.testing import VectorStoreAdapterContract
+from tamtree_plugin_sdk import Chunk, ScoredChunk, VectorStoreAdapterBase
+from tamtree_plugin_sdk.testing import VectorStoreAdapterContract
 
 
 class InMemoryVectorStore(VectorStoreAdapterBase):

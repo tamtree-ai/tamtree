@@ -23,8 +23,8 @@ import os
 # because `deno_binary` raises it and now lives there — a second definition
 # would mean a caller catching one and missing the other.
 from tamtree_exec.code_execution import MissingRuntime
-from tamtree_sdk import ExecutionContext
-from tamtree_sdk.items import BinaryRef
+from tamtree_plugin_sdk import ExecutionContext
+from tamtree_plugin_sdk.items import BinaryRef
 
 __all__ = ["CtxBinaryStore", "MissingRuntime", "is_hosted_profile"]
 

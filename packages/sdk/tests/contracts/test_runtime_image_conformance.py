@@ -34,8 +34,8 @@ from typing import Any
 
 import pytest
 from tamtree_exec.code_execution import ExecLimits, run_code
-from tamtree_sdk import ToolLimits, ToolSpec
-from tamtree_sdk.testing import ToolRuntimeContract
+from tamtree_plugin_sdk import ToolLimits, ToolSpec
+from tamtree_plugin_sdk.testing import ToolRuntimeContract
 from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime, StaticEndpointResolver
 
 IMAGE = os.environ.get("TAMTREE_CONFORMANCE_IMAGE", "")

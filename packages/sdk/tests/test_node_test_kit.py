@@ -5,9 +5,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from tamtree_sdk import ExecutionContext, Item, NodeManifest, PortSpec
-from tamtree_sdk.nodes import ProgrammaticNode
-from tamtree_sdk.testing import Cassette, FakeContext, NodeTestKit, RecordingTransport
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest, PortSpec
+from tamtree_plugin_sdk.nodes import ProgrammaticNode
+from tamtree_plugin_sdk.testing import Cassette, FakeContext, NodeTestKit, RecordingTransport
 
 
 class EchoUrlNode(ProgrammaticNode):

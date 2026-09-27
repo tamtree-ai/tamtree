@@ -9,7 +9,7 @@ from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
-from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.http_client import SafeHttpClient
 
 
 class GuardrailContext(BaseModel):
@@ -279,12 +279,3 @@ class CredentialProvider(Protocol):
     async def put(self, workspace_id: str, credential_id: str, data: dict[str, str]) -> None: ...
 
     async def delete(self, workspace_id: str, credential_id: str) -> None: ...
-
-
-@runtime_checkable
-class IdempotencyStore(Protocol):
-    # v1 default: Postgres (idempotency_keys table, §10.2 — RLS'd; TD2/A2).
-    # Redis is permitted only as a read-through cache in front of it.
-    async def get(self, key: str) -> dict[str, Any] | None: ...
-
-    async def put(self, key: str, result: dict[str, Any], ttl_s: int) -> None: ...

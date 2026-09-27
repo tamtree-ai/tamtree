@@ -39,8 +39,8 @@ from tamtree_exec.sandbox import (
     run_sandboxed,
     safe_workdir_path,
 )
-from tamtree_sdk import BinaryPutter, BinaryStore, ToolLimits, ToolResult, ToolSpec
-from tamtree_sdk.curated import (
+from tamtree_plugin_sdk import BinaryPutter, BinaryStore, ToolLimits, ToolResult, ToolSpec
+from tamtree_plugin_sdk.curated import (
     CompiledCommand,
     CuratedBackend,
     CuratedCompileError,
@@ -48,7 +48,7 @@ from tamtree_sdk.curated import (
     Preset,
     PresetOutput,
 )
-from tamtree_sdk.items import BinaryRef
+from tamtree_plugin_sdk.items import BinaryRef
 
 from tamtree_nodes.runtime_base import MissingRuntime, is_hosted_profile
 

@@ -14,8 +14,13 @@ from typing import Any
 
 import pytest
 import tamtree_vectorstore_opensearch as plugin
-from tamtree_plugin_sdk import Chunk, ExtensionManifest, PluginRegistry
-from tamtree_sdk.vectorstore import ChunkFetchable, ConnectionConfigurable, NeighborSearchable
+from tamtree_plugin_sdk import Chunk, ExtensionManifest
+from tamtree_plugin_sdk.vectorstore import (
+    ChunkFetchable,
+    ConnectionConfigurable,
+    NeighborSearchable,
+)
+from tamtree_sdk import PluginRegistry
 from tamtree_vectorstore_opensearch import (
     AUTH_MODES,
     PLUGIN_NAME,

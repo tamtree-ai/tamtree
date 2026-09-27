@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_sdk import GuardrailContext
+from tamtree_plugin_sdk import GuardrailContext
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
 

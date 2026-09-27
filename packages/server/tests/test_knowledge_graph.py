@@ -21,8 +21,8 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_plugin_sdk.indexing import IndexItem
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.indexing import IndexItem
 from tamtree_server.knowledge_indexing import KnowledgeIndexService
 from tamtree_server.pgvector_adapter import configure as configure_pgvector
 

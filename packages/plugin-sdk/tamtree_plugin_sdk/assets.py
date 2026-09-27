@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Protocol, runtime_checkable
 
-from tamtree_sdk.items import BinaryRef
+from tamtree_plugin_sdk.items import BinaryRef
 
 AssetSource = Literal["uploaded", "generated"]
 

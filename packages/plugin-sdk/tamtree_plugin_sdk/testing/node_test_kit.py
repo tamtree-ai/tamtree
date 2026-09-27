@@ -14,9 +14,9 @@ from typing import Any, Self
 
 import httpx
 
-from tamtree_sdk import Item
-from tamtree_sdk.context import Node
-from tamtree_sdk.testing.fakes import FakeExecutionContext
+from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk.context import Node
+from tamtree_plugin_sdk.testing.fakes import FakeExecutionContext
 
 __all__ = ["Cassette", "FakeContext", "NodeTestKit", "RecordingTransport"]
 

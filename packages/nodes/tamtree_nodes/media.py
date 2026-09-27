@@ -23,7 +23,7 @@ from __future__ import annotations
 import os
 from typing import Any, ClassVar
 
-from tamtree_sdk import ExecutionContext, Item, NodeManifest, ToolLimits, ToolSpec
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest, ToolLimits, ToolSpec
 
 from tamtree_nodes.curated import CuratedCliToolRuntime, WorkspaceConcurrencyGate
 from tamtree_nodes.ffmpeg import FfmpegBackend

@@ -25,7 +25,7 @@ entirely.
 
 from typing import Any, ClassVar
 
-from tamtree_sdk import (
+from tamtree_plugin_sdk import (
     ExecutionContext,
     Item,
     NodeConfigurationError,

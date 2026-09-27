@@ -27,9 +27,9 @@ from collections.abc import AsyncIterator, Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import quote, quote_plus, urlsplit, urlunsplit
 
-from tamtree_sdk.http_client import SafeHttpClient, credential_auth_headers
-from tamtree_sdk.manifest import HttpOperationSpec, HttpPaginationSpec
-from tamtree_sdk.templating import (
+from tamtree_plugin_sdk.http_client import SafeHttpClient, credential_auth_headers
+from tamtree_plugin_sdk.manifest import HttpOperationSpec, HttpPaginationSpec
+from tamtree_plugin_sdk.templating import (
     DEFAULT_NAMESPACES,
     NAMESPACE_ITEM,
     TemplateError,

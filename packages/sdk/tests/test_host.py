@@ -6,9 +6,9 @@ here is that the contract is reachable, optional, and structural.
 
 from typing import Any
 
+from tamtree_plugin_sdk.host import HostServices, ObjectStoreHandle, UsageEntry
+from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.host import HostServices, ObjectStoreHandle, UsageEntry
-from tamtree_sdk.http_client import SafeHttpClient
 
 
 class FakeHost:

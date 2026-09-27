@@ -32,10 +32,10 @@ from __future__ import annotations
 import pprint
 from typing import Any
 
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
+from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
 from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
-from tamtree_sdk.tiers import SUPPORTED_TIERS
 
 from tamtree_server.scaffold import ScaffoldError, slug_to_package
 from tamtree_server.scaffold_extension import family_group, render_plugin_scaffold
@@ -383,7 +383,7 @@ change `fetch` deliberately and this is what tells you it moved.
 from typing import Any
 
 import httpx
-from tamtree_sdk.testing import FakeIngestContext
+from tamtree_plugin_sdk.testing import FakeIngestContext
 
 from __PKG__ import __CLASS__
 
@@ -438,8 +438,8 @@ change `execute` deliberately and this is what tells you it moved.
 from typing import Any
 
 import httpx
-from tamtree_sdk import Item
-from tamtree_sdk.testing import FakeExecutionContext
+from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk.testing import FakeExecutionContext
 
 from __PKG__ import __CLASS__
 

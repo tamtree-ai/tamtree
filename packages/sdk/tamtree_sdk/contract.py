@@ -44,6 +44,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
+from tamtree_plugin_sdk.contract import MAX_DEPTH
 
 SchemaProvenance = Literal["declared", "authored", "inferred", "observed"]
 
@@ -63,15 +64,6 @@ PROVENANCE_ORDER: Final[tuple[SchemaProvenance, ...]] = (
     "observed",
 )
 
-#: The JSON Schema `type` values this dialect admits.
-SCHEMA_TYPES: Final = frozenset(
-    {"string", "number", "integer", "boolean", "object", "array", "null"}
-)
-
-#: How deep inference and validation walk. Deeper than this and the editor is
-#: rendering a tree nobody maps by hand; the walk stops rather than refusing,
-#: so a deep payload yields a usable shallow contract instead of an error.
-MAX_DEPTH: Final = 6
 #: How many array elements inference merges before it trusts what it has seen.
 MAX_ARRAY_SAMPLE: Final = 20
 #: Ceiling on flattened rows, so one pathological payload cannot hand the
@@ -83,61 +75,6 @@ MAX_DRIFT: Final = 50
 #: Sample values are a hint, not the data: long ones are truncated here rather
 #: than in each renderer.
 SAMPLE_CHARS: Final = 120
-
-
-# -- validation -----------------------------------------------------------------
-
-
-def validate_schema(schema: Any, *, where: str) -> dict[str, Any]:
-    """Refuse anything outside the dialect above, at parse time.
-
-    Returns the schema unchanged when it is admissible. `where` names the field
-    being validated so a manifest author reads "outputs[0].output_schema", not
-    "value is not a valid dict".
-    """
-    _validate(schema, where=where, depth=0)
-    return dict(schema)
-
-
-def _validate(schema: Any, *, where: str, depth: int) -> None:
-    if not isinstance(schema, dict):
-        raise ValueError(f"{where}: a schema has to be a JSON object, got {type(schema).__name__}")
-    if depth >= MAX_DEPTH:
-        return
-    for unsupported in ("$ref", "oneOf", "anyOf", "allOf", "not"):
-        if unsupported in schema:
-            raise ValueError(
-                f"{where}: {unsupported!r} is not supported. This dialect is "
-                "type/properties/items/required — enough to render as typed fields, "
-                "which is the point"
-            )
-    kind = schema.get("type")
-    if kind is not None:
-        names = kind if isinstance(kind, list) else [kind]
-        for name in names:
-            if not isinstance(name, str) or name not in SCHEMA_TYPES:
-                raise ValueError(
-                    f"{where}: unknown type {name!r}, expected one of "
-                    f"{', '.join(sorted(SCHEMA_TYPES))}"
-                )
-    properties = schema.get("properties")
-    if properties is not None:
-        if not isinstance(properties, dict):
-            raise ValueError(f"{where}.properties: has to be an object of field → schema")
-        for name, child in properties.items():
-            if not isinstance(name, str):
-                raise ValueError(f"{where}.properties: field names have to be strings")
-            _validate(child, where=f"{where}.properties[{name!r}]", depth=depth + 1)
-    items = schema.get("items")
-    if items is not None:
-        # A tuple-typed array (`items: [...]`) is out of dialect for the reason
-        # `oneOf` is: the row editor has one type per row.
-        _validate(items, where=f"{where}.items", depth=depth + 1)
-    required = schema.get("required")
-    if required is not None and (
-        not isinstance(required, list) or not all(isinstance(name, str) for name in required)
-    ):
-        raise ValueError(f"{where}.required: has to be a list of field names")
 
 
 # -- inference ------------------------------------------------------------------

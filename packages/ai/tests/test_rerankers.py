@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 import pytest
 from tamtree_ai.rerankers import LiteLlmReranker, LlmReranker, _parse_scores
-from tamtree_sdk.testing.contracts import RerankerContract
-from tamtree_sdk.vectorstore import Chunk, ScoredChunk
+from tamtree_plugin_sdk.testing.contracts import RerankerContract
+from tamtree_plugin_sdk.vectorstore import Chunk, ScoredChunk
 
 _CHAT_PROFILE: dict[str, Any] = {
     "id": "11111111-1111-1111-1111-111111111111",

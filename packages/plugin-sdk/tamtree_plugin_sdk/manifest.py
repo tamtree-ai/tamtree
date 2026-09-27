@@ -4,14 +4,14 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from tamtree_sdk.contract import validate_schema
-from tamtree_sdk.templating import (
+from tamtree_plugin_sdk.contract import validate_schema
+from tamtree_plugin_sdk.templating import (
     KNOWN_NAMESPACES,
     NAMESPACE_CREDENTIAL,
     placeholders,
     validate_template,
 )
-from tamtree_sdk.tiers import ExtensionTier
+from tamtree_plugin_sdk.tiers import ExtensionTier
 
 # Server-enforced ceiling on a declarative operation's page walk. A spec is free
 # to ask for fewer; asking for more is refused at parse time (§17.3).

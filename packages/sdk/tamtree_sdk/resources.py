@@ -18,9 +18,8 @@ import re
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-
-from tamtree_sdk.credential_types import CredentialTypeSpec
-from tamtree_sdk.licensing import warn_if_not_spdx
+from tamtree_plugin_sdk.credential_types import CredentialTypeSpec
+from tamtree_plugin_sdk.licensing import warn_if_not_spdx
 
 RESOURCE_API_VERSION: Final = "tamtree.dev/v1"
 

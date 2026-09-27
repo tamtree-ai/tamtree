@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import urlsplit, urlunsplit
 
-from tamtree_sdk.extensions import SkillDocument
+from tamtree_plugin_sdk.extensions import SkillDocument
 from tamtree_sdk.git_auth import (
     GitAuthError,
     auth_failure_message,

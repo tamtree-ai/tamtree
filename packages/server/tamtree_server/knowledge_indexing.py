@@ -34,10 +34,10 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
+from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
+from tamtree_plugin_sdk.vectorstore import Chunk, VectorStoreAdapter
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.indexing import IndexedItem, IndexItem, IndexResult
-from tamtree_sdk.vectorstore import Chunk, VectorStoreAdapter
 
 from tamtree_server.knowledge_graph import GraphChunk, GraphWriter
 from tamtree_server.knowledge_retrieval import KnowledgeBaseNotFoundError
@@ -141,7 +141,7 @@ def _detector_redactor(detector: Any, workspace_id: str) -> Any:
     guardrail tier, which is a different decision from "clean this before we
     store it".
     """
-    from tamtree_sdk.extensions import GuardrailContext
+    from tamtree_plugin_sdk.extensions import GuardrailContext
 
     async def redact_one(text_in: str) -> str:
         verdict = await detector.check(

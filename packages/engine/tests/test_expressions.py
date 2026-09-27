@@ -15,7 +15,7 @@ from tamtree_engine.expressions import (
     resolve,
     resolve_string,
 )
-from tamtree_sdk import BinaryRef, Item
+from tamtree_plugin_sdk import BinaryRef, Item
 
 NOW = datetime(2026, 7, 5, 12, 30, 0, tzinfo=UTC)
 

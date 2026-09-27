@@ -35,7 +35,9 @@ import contextlib
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
-from tamtree_sdk import FlowDefinition, NodeManifest
+from tamtree_plugin_sdk import NodeManifest
+from tamtree_plugin_sdk.contract import validate_schema
+from tamtree_sdk import FlowDefinition
 from tamtree_sdk.contract import (
     PROVENANCE_ORDER,
     ContractField,
@@ -44,7 +46,6 @@ from tamtree_sdk.contract import (
     contract_fields,
     detect_drift,
     infer_schema_from_items,
-    validate_schema,
 )
 from tamtree_sdk.flowdef import NodeInstance
 

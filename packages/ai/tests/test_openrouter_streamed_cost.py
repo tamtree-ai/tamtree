@@ -29,7 +29,7 @@ from typing import Any
 import pytest
 from tamtree_ai.models import ModelProfile, build_router
 from tamtree_ai.nodes import LlmChatNode
-from tamtree_sdk.testing import FakeExecutionContext
+from tamtree_sdk.testing import FakeRunContext
 
 _TEXT_FRAME = {
     "id": "gen-1",
@@ -114,7 +114,7 @@ def openrouter(request: pytest.FixtureRequest) -> Any:
 
 
 async def _chat(profile: dict[str, Any]) -> dict[str, Any]:
-    ctx = FakeExecutionContext(params={"prompt": "ping"}, model_profiles={profile["name"]: profile})
+    ctx = FakeRunContext(params={"prompt": "ping"}, model_profiles={profile["name"]: profile})
     await LlmChatNode().execute(ctx)
     [record] = ctx.usage
     return record

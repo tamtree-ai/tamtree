@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from tamtree_nodes import AppNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import (
+from tamtree_plugin_sdk import (
     Item,
     NodeConfigurationError,
     StepExecutionError,

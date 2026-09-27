@@ -11,8 +11,8 @@ and it is deliberately out of scope here.
 """
 
 import pytest
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 from tamtree_sdk import PluginRefusedError, PluginRegistry
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 from tamtree_sdk.hooks import AuditSink
 from tamtree_sdk.registry import _missing_members
 

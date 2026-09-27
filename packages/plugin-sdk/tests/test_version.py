@@ -1,6 +1,6 @@
 """The one number this package publishes under.
 
-`tamtree-sdk` is versioned by `CONTRACTS_VERSION` and by nothing else: the
+`tamtree-plugin-sdk` is versioned by `CONTRACTS_VERSION` and by nothing else: the
 wheel metadata reads it out of `_version.py` (`[tool.hatch.version]`), and
 `__version__` is the same constant. These assertions are what stops the two
 from being allowed to drift back apart — a hand-written version in either
@@ -11,7 +11,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from tamtree_sdk import CONTRACTS_VERSION, __version__
+from tamtree_plugin_sdk import CONTRACTS_VERSION, __version__
 
 _PYPROJECT = Path(__file__).resolve().parents[1] / "pyproject.toml"
 
@@ -27,7 +27,7 @@ def test_the_wheel_reads_the_same_constant() -> None:
         "package; the wheel's version comes from CONTRACTS_VERSION"
     )
     source = project["tool"]["hatch"]["version"]
-    assert source["path"] == "tamtree_sdk/_version.py"
+    assert source["path"] == "tamtree_plugin_sdk/_version.py"
     resolved = re.search(
         source["pattern"],
         (_PYPROJECT.parent / source["path"]).read_text(encoding="utf-8"),

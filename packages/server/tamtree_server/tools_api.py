@@ -16,9 +16,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.mcp_client import assert_https_mcp_url
 from tamtree_ai.mcp_sync import sync_mcp_server
+from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 from tamtree_sdk.hooks import WorkspaceContext
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.credential_types import merged_credential_types

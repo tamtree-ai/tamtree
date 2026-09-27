@@ -14,7 +14,7 @@ badge on someone's canvas three releases later.
 
 from typing import Any
 
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
 from tamtree_sdk.contract import detect_drift, infer_schema_from_items
 
 

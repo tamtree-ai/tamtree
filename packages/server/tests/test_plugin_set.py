@@ -23,8 +23,8 @@ from argon2 import PasswordHasher
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_plugin_sdk.plugin_manifest import PluginContracts, PluginManifest
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.plugin_manifest import PluginContracts, PluginManifest
 from tamtree_sdk.registry import LoadedPlugin
 from tamtree_server import cli
 from tamtree_server.app import create_app

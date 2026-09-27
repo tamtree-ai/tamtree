@@ -34,8 +34,8 @@ from tamtree_engine import (
 from tamtree_evals import CaseResult, EvalContext, RunResult, ToolCall, suite_score
 from tamtree_evals import evaluate_case as evals_evaluate_case
 from tamtree_evals import parse_assertions as evals_parse_assertions
+from tamtree_plugin_sdk.extensions import DetectorVerdict, GuardrailContext
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extensions import DetectorVerdict, GuardrailContext
 from tamtree_sdk.ids import uuid7
 
 from tamtree_server.concurrency import concurrency_exceeded

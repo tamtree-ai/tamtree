@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tamtree_plugin_sdk.host import HostServices
 from tamtree_sdk import PluginRefusedError, PluginRegistry
-from tamtree_sdk.host import HostServices
 from tamtree_server.host_services import SETTING_ALLOWLIST, ServerHostServices
 from tamtree_server.settings import Settings
 

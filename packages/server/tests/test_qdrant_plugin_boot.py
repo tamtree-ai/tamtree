@@ -21,9 +21,9 @@ import importlib.metadata
 from typing import Any
 
 import pytest
+from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
+from tamtree_plugin_sdk.groups import GROUP_VECTOR_STORES
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extension_manifest import extension_manifest_of
-from tamtree_sdk.groups import GROUP_VECTOR_STORES
 from tamtree_server.host_services import ServerHostServices
 from tamtree_server.pgvector_adapter import configure as configure_pgvector
 from tamtree_server.settings import Settings

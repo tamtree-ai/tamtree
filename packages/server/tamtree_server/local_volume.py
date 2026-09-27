@@ -19,8 +19,8 @@ nowhere to inject the roots or to decline.
 
 import logging
 
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 
 from tamtree_server.settings import Settings
 

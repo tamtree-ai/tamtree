@@ -14,7 +14,7 @@ import pytest
 from tamtree_nodes.curated import WorkspaceConcurrencyGate
 from tamtree_nodes.media import MediaNode
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
 
 _FFMPEG = shutil.which("ffmpeg")
 needs_ffmpeg = pytest.mark.skipif(_FFMPEG is None, reason="Media roundtrip needs ffmpeg on PATH")

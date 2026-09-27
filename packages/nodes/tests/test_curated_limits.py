@@ -18,10 +18,10 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel, ConfigDict
 from tamtree_nodes.curated import CuratedCliToolRuntime
-from tamtree_sdk import ToolLimits, ToolSpec
-from tamtree_sdk.curated import CompiledCommand, MediaLimits, Preset, PresetOutput
-from tamtree_sdk.items import BinaryRef
-from tamtree_sdk.testing.fakes import FakeBinaryStore
+from tamtree_plugin_sdk import ToolLimits, ToolSpec
+from tamtree_plugin_sdk.curated import CompiledCommand, MediaLimits, Preset, PresetOutput
+from tamtree_plugin_sdk.items import BinaryRef
+from tamtree_plugin_sdk.testing.fakes import FakeBinaryStore
 
 
 class _Params(BaseModel):

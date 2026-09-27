@@ -33,16 +33,16 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
+from tamtree_plugin_sdk.extensions import IngestContext, SourceDocument
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
+from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.manifest import HttpOperationSpec, NodeManifest
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec, DeclarativeTriggerSpec
 from tamtree_sdk.declarative_spec import DeclarativeExtensionSpec
-from tamtree_sdk.extension_manifest import extension_manifest_of
-from tamtree_sdk.extensions import IngestContext, SourceDocument
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
-from tamtree_sdk.http_client import SafeHttpClient
 from tamtree_sdk.ids import uuid7
 from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
-from tamtree_sdk.manifest import HttpOperationSpec, NodeManifest
 
 if TYPE_CHECKING:
     from tamtree_nodes.chunking import FieldMap

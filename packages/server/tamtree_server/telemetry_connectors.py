@@ -50,7 +50,7 @@ from urllib.parse import urlparse
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.http_client import EgressPolicyError, check_egress_host
+from tamtree_plugin_sdk.http_client import EgressPolicyError, check_egress_host
 
 from tamtree_server.observability_presets import PRESETS, build_headers
 from tamtree_server.telemetry import ExportRecorder, endpoint_host

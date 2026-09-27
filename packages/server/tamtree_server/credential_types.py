@@ -9,8 +9,8 @@ rather than contracts.
 
 from collections.abc import Iterable
 
+from tamtree_plugin_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
 
 __all__ = [
     "AWS_SIGV4_RUNTIME_KEYS",

@@ -28,6 +28,7 @@ import socket
 from enum import StrEnum
 
 from pydantic import BaseModel, Field
+from tamtree_plugin_sdk.http_client import EgressPolicyError, ResponseTooLargeError
 
 from tamtree_sdk.ids import uuid7
 
@@ -318,16 +319,18 @@ _NETWORK_MODULES = ("httpx", "aiohttp", "httpcore", "urllib3", "requests")
 #: an answer we did not like (a 4xx is not transient).
 _NETWORK_TRANSIENT_MARKERS = ("Timeout", "Connect", "Network", "Disconnect", "Proxy", "Read")
 
-#: `SafeHttpClient`'s own refusals (SEC-C1/C2), matched by name for the reason
-#: in this module's docstring — importing `http_client` here would drag httpx
-#: into the taxonomy. These are the *tenant's* fault, not ours: the workflow
+#: `SafeHttpClient`'s own refusals (SEC-C1/C2), matched by *class*: they are
+#: the plugin contract's own types, a dependency rather than a third-party
+#: driver, so the docstring's by-name rule does not apply. They were once
+#: matched by module-root string, which a move of `http_client` silently broke
+#: (D17 T0.3 R1). These are the *tenant's* fault, not ours: the workflow
 #: pointed at a scheme we don't speak, a host off the egress allowlist, a
 #: private address, or a response past the size cap. Their messages name the
 #: host, scheme or byte cap and never a URL, query string or header, so
 #: `workflow` category showing the sentence verbatim leaks nothing.
-_EGRESS_REFUSAL_CODES = {
-    "EgressPolicyError": "workflow.egress_blocked",
-    "ResponseTooLargeError": "workflow.response_too_large",
+_EGRESS_REFUSAL_CODES: dict[type[BaseException], str] = {
+    EgressPolicyError: "workflow.egress_blocked",
+    ResponseTooLargeError: "workflow.response_too_large",
 }
 
 
@@ -378,8 +381,8 @@ def _code_for(exc: BaseException, *, hint: str | None) -> str | None:
     # when the refusal is the innermost link: `_resolve_host` chains a real
     # `gaierror` underneath, and innermost-wins keeps an unresolvable host
     # `transient.network`, where a retry can genuinely help.
-    if module == "tamtree_sdk" and name in _EGRESS_REFUSAL_CODES:
-        return _EGRESS_REFUSAL_CODES[name]
+    if type(exc) in _EGRESS_REFUSAL_CODES:
+        return _EGRESS_REFUSAL_CODES[type(exc)]
 
     # Real pydantic ValidationErrors are raised from the Rust core, so their
     # `__module__` is `pydantic_core._pydantic_core`, not `pydantic`.

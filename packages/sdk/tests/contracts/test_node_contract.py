@@ -3,8 +3,8 @@
 from typing import ClassVar
 
 import pytest
-from tamtree_sdk import ExecutionContext, Item, Node, NodeManifest, PortSpec
-from tamtree_sdk.testing import FakeExecutionContext, NodeContract
+from tamtree_plugin_sdk import ExecutionContext, Item, Node, NodeManifest, PortSpec
+from tamtree_plugin_sdk.testing import FakeExecutionContext, NodeContract
 
 
 class EchoNode:

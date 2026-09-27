@@ -28,8 +28,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_ai.skillscan import ScanFinding, scan_skill_markdown
 from tamtree_engine import SkillScanResult
+from tamtree_plugin_sdk.extensions import GuardrailContext
 from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extensions import GuardrailContext
 
 __all__ = ["PgSkillScanGateway"]
 

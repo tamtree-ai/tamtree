@@ -10,8 +10,7 @@ models — never a parallel format.
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-from tamtree_sdk.items import Item
+from tamtree_plugin_sdk.items import Item
 
 
 class NodeSettings(BaseModel):

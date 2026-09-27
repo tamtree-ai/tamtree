@@ -10,17 +10,15 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_chec
 
 import httpx
 
-from tamtree_sdk.assets import AssetStore
-from tamtree_sdk.indexing import Indexer
-from tamtree_sdk.items import BinaryRef, Item
-from tamtree_sdk.manifest import NodeManifest
-from tamtree_sdk.retrieval import Retriever
-from tamtree_sdk.tools import ToolResult, ToolSpec
+from tamtree_plugin_sdk.assets import AssetStore
+from tamtree_plugin_sdk.indexing import Indexer
+from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.manifest import NodeManifest
+from tamtree_plugin_sdk.retrieval import Retriever
+from tamtree_plugin_sdk.tools import ToolResult, ToolSpec
 
 if TYPE_CHECKING:
     from decimal import Decimal
-
-    from tamtree_sdk.events import RunEvent
 
 
 @runtime_checkable
@@ -77,8 +75,6 @@ class ExecutionContext(Protocol):
     # an embedding model or addressing a vector store, so what a workflow writes
     # and what a search reads cannot disagree about the vector space.
 
-    async def emit_event(self, event: "RunEvent") -> None: ...
-
     def report_usage(
         self,
         *,
@@ -92,7 +88,8 @@ class ExecutionContext(Protocol):
     # P4.9 cost capture: nodes that call an LLM report token counts (and the
     # provider/model that priced them) so the engine writes the step's
     # `usage_ledger` row — usage must reach the ledger even when the event
-    # stream is disabled, so it never rides `emit_event`.
+    # stream is disabled, so it never rides the run-event stream (the kernel's
+    # `RunContext.emit_event`).
     #
     # T6: `cost_usd` is what the provider itself says the call cost, when it
     # says. It is per call and already carries caching, BYOK and routing

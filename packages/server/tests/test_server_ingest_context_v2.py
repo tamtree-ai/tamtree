@@ -13,9 +13,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_sdk import IngestContext, PluginRegistry, SourceDocument
-from tamtree_sdk.groups import GROUP_CREDENTIAL_PROVIDERS, GROUP_KNOWLEDGE_SOURCES
-from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk import IngestContext, SourceDocument
+from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_PROVIDERS, GROUP_KNOWLEDGE_SOURCES
+from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_sdk import PluginRegistry
 from tamtree_sdk.ids import uuid7
 from tamtree_server.credentials import EnvelopeEncryptionProvider
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad

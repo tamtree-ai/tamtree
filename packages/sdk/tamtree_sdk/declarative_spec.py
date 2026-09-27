@@ -22,8 +22,7 @@ grammar on families that do not share one.
 """
 
 from pydantic import BaseModel, ConfigDict, Field
-
-from tamtree_sdk.extension_manifest import ExtensionManifest
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
 
 __all__ = ["DeclarativeExtensionSpec"]
 

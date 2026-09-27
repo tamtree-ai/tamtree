@@ -3,7 +3,8 @@ sanitization (MC-8/ST-8) and Input Data resolution (MC-3/ST-3). The HTTP
 endpoint's gates + execution are covered in test_studio_code.py."""
 
 import pytest
-from tamtree_sdk import FlowDefinition, Item, VariableSpec
+from tamtree_plugin_sdk import Item
+from tamtree_sdk import FlowDefinition, VariableSpec
 from tamtree_server.code_run import (
     build_editor_scope,
     resolve_inputs,

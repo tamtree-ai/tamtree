@@ -7,7 +7,7 @@ one applied here, down to the asymmetry authors get wrong (envelopes in, bare
 dicts out) and the refusals the App pod would have produced.
 
 That parity is structural rather than asserted: the shim comes from
-`tamtree_sdk.app_calling`, which is the module the agent's `app_exec` adapts,
+`tamtree_exec.app_calling`, which is the module the agent's `app_exec` adapts,
 so a test here that passed against a *copy* of the convention would be worth
 nothing. What is left to check is the wiring around it — the tree that gets
 laid out, the arguments that get passed, and the three differences from a

@@ -17,6 +17,7 @@ members = [
     "tamtree-embeddings-fastembed",
     "tamtree-engine",
     "tamtree-evals",
+    "tamtree-exec",
     "tamtree-guardrails",
     "tamtree-nodes",
     "tamtree-plugin-sdk",
@@ -3943,6 +3944,11 @@ requires-dist = [
 ]
 
 [[package]]
+name = "tamtree-exec"
+version = "0.1.0.dev0"
+source = { editable = "packages/exec" }
+
+[[package]]
 name = "tamtree-guardrails"
 version = "0.1.0.dev0"
 source = { editable = "packages/guardrails" }
@@ -3967,6 +3973,7 @@ dependencies = [
     { name = "httpx" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pypdf" },
+    { name = "tamtree-exec" },
     { name = "tamtree-sdk" },
 ]
 
@@ -3977,6 +3984,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.28" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
     { name = "pypdf", specifier = ">=5.1" },
+    { name = "tamtree-exec", editable = "packages/exec" },
     { name = "tamtree-sdk", editable = "packages/sdk" },
 ]
 
@@ -4033,6 +4041,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
+    { name = "tamtree-exec" },
 ]
 
 [package.optional-dependencies]
@@ -4054,6 +4063,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2" },
     { name = "pytest", marker = "extra == 'testing'" },
     { name = "pytest-asyncio", marker = "extra == 'testing'" },
+    { name = "tamtree-exec", editable = "packages/exec" },
     { name = "tamtree-runtime-proto", marker = "extra == 'runtime-client'", specifier = ">=0.1,<1", index = "https://test.pypi.org/simple/" },
 ]
 provides-extras = ["runtime-client", "testing"]
@@ -4081,6 +4091,7 @@ dependencies = [
     { name = "redis" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "tamtree-engine" },
+    { name = "tamtree-exec" },
     { name = "tamtree-sdk" },
     { name = "uvicorn" },
 ]
@@ -4125,6 +4136,7 @@ requires-dist = [
     { name = "tamtree-connector-minio", marker = "extra == 'minio'", editable = "plugins/tamtree-connector-minio" },
     { name = "tamtree-embeddings-fastembed", marker = "extra == 'fastembed'", editable = "plugins/tamtree-embeddings-fastembed" },
     { name = "tamtree-engine", editable = "packages/engine" },
+    { name = "tamtree-exec", editable = "packages/exec" },
     { name = "tamtree-sdk", editable = "packages/sdk" },
     { name = "tamtree-vectorstore-opensearch", marker = "extra == 'opensearch'", editable = "plugins/tamtree-vectorstore-opensearch" },
     { name = "tamtree-vectorstore-qdrant", marker = "extra == 'qdrant'", editable = "plugins/tamtree-vectorstore-qdrant" },

@@ -1731,7 +1731,7 @@ def _app_run(args: "argparse.Namespace") -> int:
     The point of the command is parity, so almost nothing here is its own
     behaviour: the tree is collected by the collector a publish uses, laid out
     the way an App image lays it out, called through the shim
-    `tamtree_sdk.app_calling` generates for the App pod, and run by the same
+    `tamtree_exec.app_calling` generates for the App pod, and run by the same
     `run_code` under the same SEC-D1 confinement. What comes back is wrapped
     into items by the rule the Code node applies (`code.py`), so what this
     prints is what the step downstream would receive.
@@ -1756,10 +1756,9 @@ def _app_run(args: "argparse.Namespace") -> int:
     import tempfile
     from pathlib import Path
 
+    from tamtree_exec.app_calling import SOURCE_DIR, app_paths, render_call
+    from tamtree_exec.code_execution import ExecLimits, run_code
     from tamtree_sdk import Item
-    from tamtree_sdk.app_calling import SOURCE_DIR, app_paths, render_call
-    from tamtree_sdk.code_execution import run_code
-    from tamtree_sdk.tools import ToolLimits
 
     root = Path(args.directory).expanduser()
     files = _app_collect(root)
@@ -1821,7 +1820,7 @@ def _app_run(args: "argparse.Namespace") -> int:
                 items=items,
                 inputs=inputs,
                 variables=variables,
-                limits=ToolLimits(
+                limits=ExecLimits(
                     timeout_s=int(args.timeout or manifest.get("timeout_s") or 60),
                     memory_mb=int(manifest.get("memory_mb") or 512),
                     network="off" if args.no_network else "full",

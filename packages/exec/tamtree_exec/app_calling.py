@@ -46,7 +46,7 @@ generated code the author has never seen.
 
 from __future__ import annotations
 
-from tamtree_sdk.code_execution import PackagePaths
+from tamtree_exec.code_execution import PackagePaths
 
 __all__ = ["ENTRY_MODULE", "app_paths", "render_call"]
 

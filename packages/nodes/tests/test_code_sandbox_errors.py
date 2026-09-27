@@ -1,7 +1,7 @@
 """What the Code node *reports* when a SEC-D1 control fires.
 
 The controls themselves — and their mechanism tests — live in
-`tamtree_sdk.sandbox` and `packages/sdk/tests/test_sandbox.py` since the
+`tamtree_exec.sandbox` and `packages/exec/tests/test_sandbox.py` since the
 external-runtime move (D16): the isolation logic is SDK surface, so the App
 Runtime agent in `tamtree-runtime` installs the wheel instead of forking it.
 What stayed here is the half that is genuinely about the node — that a refused

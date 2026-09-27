@@ -19,7 +19,7 @@ stdin/stdout protocol and see the same `items`/`inputs`/`variables` bindings.
 
 The SEC-D1 confinement underneath — UID drop, cleared environment, per-invocation
 temp CWD, the five rlimits, process-group kill, 10 MB payload caps, network
-namespace — is `tamtree_sdk.sandbox`, and is applied by `run_code` here so a
+namespace — is `tamtree_exec.sandbox`, and is applied by `run_code` here so a
 caller cannot assemble a weaker one by accident.
 
 What is deliberately *not* here: the hosted-profile gate (SEC-D3 belongs to the
@@ -38,9 +38,9 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
-from tamtree_sdk.sandbox import (
+from tamtree_exec.sandbox import (
     DEFAULT_FSIZE_BYTES,
     MAX_PAYLOAD_BYTES,
     PayloadTooLarge,
@@ -48,7 +48,32 @@ from tamtree_sdk.sandbox import (
     UnsafeWorkdirPath,
     run_sandboxed,
 )
-from tamtree_sdk.tools import ToolLimits
+
+NetworkLevel = Literal["off", "allowlist", "full"]
+
+
+@dataclass(frozen=True)
+class ExecLimits:
+    """The limits one execution runs under — what `run_code` enforces.
+
+    Its own type rather than the kernel's `ToolLimits` because this package
+    imports no other Tamtree package (import-linter Rule 9): the runtime agent
+    installs it alone, and the product converts at the one seam where a
+    `ToolLimits` becomes an execution. Same four fields and defaults, so the
+    conversion is a copy, never a decision.
+    """
+
+    timeout_s: int = 60
+    memory_mb: int = 512
+    network: NetworkLevel = "off"
+    #: Hosts reachable at `network="allowlist"`; ignored at the other levels.
+    egress_allowlist: tuple[str, ...] = ()
+
+    @property
+    def allow_network(self) -> bool:
+        """Whether any egress is permitted at all."""
+        return self.network != "off"
+
 
 __all__ = [
     "DENO_BIN_ENV",
@@ -415,7 +440,7 @@ def deno_binary() -> str:
     return binary
 
 
-def spawn_plan(language: str, limits: ToolLimits, paths: PackagePaths) -> SpawnPlan:
+def spawn_plan(language: str, limits: ExecLimits, paths: PackagePaths) -> SpawnPlan:
     if language == "python":
         # The launcher puts the cache on sys.path itself (it is in the payload),
         # so nothing leaks through the environment.
@@ -515,7 +540,7 @@ async def run_code(
     items: list[Any],
     inputs: dict[str, Any] | None = None,
     variables: dict[str, Any] | None = None,
-    limits: ToolLimits,
+    limits: ExecLimits,
     paths: PackagePaths = NO_PACKAGES,
     binary_files: dict[str, bytes] | None = None,
     collect: Callable[[str, SandboxResult], dict[str, bytes]] | None = None,

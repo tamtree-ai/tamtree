@@ -45,7 +45,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Sequence
 
-from tamtree_sdk._sandbox_shim import (
+from tamtree_exec._sandbox_shim import (
     PROBE_LOOPBACK,
     PROBE_NETNS,
     STATUS_DENIED,
@@ -81,7 +81,7 @@ _RLIMIT_NOFILE = 256
 _KILL_GRACE_S = 2.0
 
 #: The post-exec shim, run by *path*: the child has `PYTHONPATH` cleared and no
-#: site-packages, so it must not have to import `tamtree_sdk` to be found.
+#: site-packages, so it must not have to import `tamtree_exec` to be found.
 _SHIM_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_sandbox_shim.py")
 
 #: `-I` isolates the shim (no `PYTHONPATH`, no user site, its directory off

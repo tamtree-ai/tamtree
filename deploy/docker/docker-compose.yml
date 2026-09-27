@@ -332,7 +332,7 @@ services:
   # subprocess *inside the worker*: fine for a single-tenant install, which is
   # what self-host is, and refused outright on hosted multi-tenant (SEC-D3).
   # With it, code leaves the worker and runs in a container of its own — the
-  # same execution (`tamtree_sdk.code_execution`, byte for byte) behind a
+  # same execution (`tamtree_exec.code_execution`, byte for byte) behind a
   # process and image boundary instead of a `fork` in the worker.
   #
   #   docker compose --profile app-runtime up -d

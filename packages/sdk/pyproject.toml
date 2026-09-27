@@ -30,6 +30,10 @@ dependencies = [
     "httpx",
     "fastapi",
     "defusedxml>=0.7",
+    # The execution core (D17, S1). The kernel reads one constant from it —
+    # the sandbox's payload cap, which `workspace_runtime` applies on the wire —
+    # and depends on it, never the other way round (import-linter Rule 9).
+    "tamtree-exec",
 ]
 
 [project.entry-points."tamtree.plugins"]
@@ -64,6 +68,7 @@ runtime-client = [
 # to a real index while it is here.
 [tool.uv.sources]
 tamtree-runtime-proto = { index = "testpypi" }
+tamtree-exec = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

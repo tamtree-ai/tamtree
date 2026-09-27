@@ -29,6 +29,7 @@ dependencies = [
     "sqlalchemy[asyncio]>=2.0.51",
     "tamtree-engine",
     "tamtree-sdk",
+    "tamtree-exec",
     "uvicorn>=0.50.0",
 ]
 
@@ -70,6 +71,7 @@ server-local-volume = "tamtree_server.local_volume:register"
 
 [tool.uv.sources]
 tamtree-sdk = { workspace = true }
+tamtree-exec = { workspace = true }
 tamtree-engine = { workspace = true }
 tamtree-embeddings-fastembed = { workspace = true }
 tamtree-vectorstore-qdrant = { workspace = true }

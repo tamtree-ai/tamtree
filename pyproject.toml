@@ -30,6 +30,7 @@ package = false
 members = [
     "packages/engine",
     "packages/sdk",
+    "packages/exec",
     "packages/server",
     "packages/ai",
     "packages/guardrails",
@@ -50,6 +51,7 @@ members = [
 [tool.uv.sources]
 tamtree-engine = { workspace = true }
 tamtree-sdk = { workspace = true }
+tamtree-exec = { workspace = true }
 tamtree-server = { workspace = true }
 tamtree-ai = { workspace = true }
 tamtree-guardrails = { workspace = true }
@@ -133,6 +135,7 @@ files = ["packages", "plugins"]
 mypy_path = [
     "packages/engine",
     "packages/sdk",
+    "packages/exec",
     "packages/server",
     "packages/ai",
     "packages/guardrails",
@@ -191,6 +194,7 @@ ignore_missing_imports = true
 [tool.importlinter]
 root_packages = [
     "tamtree_sdk",
+    "tamtree_exec",
     "tamtree_engine",
     "tamtree_server",
     "tamtree_ai",
@@ -207,12 +211,15 @@ root_packages = [
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
-name = "Rule 1: dependency direction server -> engine|ai|nodes|guardrails|evals|runner -> sdk"
+name = "Rule 1: dependency direction server -> engine|ai|nodes|guardrails|evals|runner -> sdk -> exec"
 type = "layers"
 layers = [
     "tamtree_server",
     "tamtree_engine | tamtree_ai | tamtree_nodes | tamtree_guardrails | tamtree_evals | tamtree_runner",
     "tamtree_sdk",
+    # The published execution leaf (D17, S1): everything may stand on it, it
+    # stands on nothing — Rule 9 says the second half outright.
+    "tamtree_exec",
 ]
 
 [[tool.importlinter.contracts]]
@@ -258,7 +265,10 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Rule 5: sdk imports no other Tamtree package"
+name = "Rule 5: sdk imports no other Tamtree package but the exec leaf beneath it (D17)"
+# `tamtree_exec` is the one exception, and Rule 1 puts it *below* the kernel, so
+# the kernel standing on it is direction, not a cycle. P4 of the SDK separation
+# rewrites this rule for the plugin SDK, which will stand on nothing at all.
 type = "forbidden"
 source_modules = ["tamtree_sdk"]
 forbidden_modules = [
@@ -320,6 +330,35 @@ forbidden_modules = [
     "tamtree_vectorstore_opensearch",
     "tamtree_connector_minio",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Rule 9: exec imports no other Tamtree package (D17)"
+# `tamtree_exec` is published and installed *alone* by the App Runtime agent, so
+# a single import of any other Tamtree package would drag that package into the
+# tenant-code image, or break it. It is the SEC-D1 boundary: one implementation,
+# depended on by both drivers, depending on nothing. Its distribution declares
+# `dependencies = []` and `packages/exec/tests/test_standalone.py` proves an
+# import loads nothing outside the standard library — this rule is the part of
+# that claim a linter can check before a test runs. (Rule 8 lands with P4.)
+type = "forbidden"
+source_modules = ["tamtree_exec"]
+forbidden_modules = [
+    "tamtree_sdk",
+    "tamtree_engine",
+    "tamtree_server",
+    "tamtree_ai",
+    "tamtree_guardrails",
+    "tamtree_evals",
+    "tamtree_nodes",
+    "tamtree_runner",
+    "tamtree_authoring",
+    "tamtree_plugin_sdk",
+    "tamtree_embeddings_fastembed",
+    "tamtree_vectorstore_qdrant",
+    "tamtree_vectorstore_opensearch",
+    "tamtree_connector_minio",
+]
+ignore_uninstalled = true
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "plugins"]

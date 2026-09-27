@@ -29,7 +29,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, ClassVar, Final, Protocol, runtime_checkable
 
-from tamtree_sdk.sandbox import MAX_PAYLOAD_BYTES
+from tamtree_exec.sandbox import MAX_PAYLOAD_BYTES
+
 from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = [

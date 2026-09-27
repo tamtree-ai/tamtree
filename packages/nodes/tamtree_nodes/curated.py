@@ -43,7 +43,7 @@ from tamtree_sdk.curated import (
     PresetOutput,
 )
 from tamtree_sdk.items import BinaryRef
-from tamtree_sdk.sandbox import (
+from tamtree_exec.sandbox import (
     PayloadTooLarge,
     SandboxResult,
     run_sandboxed,

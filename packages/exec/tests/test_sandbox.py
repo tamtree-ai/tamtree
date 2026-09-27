@@ -1,4 +1,4 @@
-"""T2.1 acceptance: the SEC-D1 controls in `tamtree_sdk.sandbox`.
+"""T2.1 acceptance: the SEC-D1 controls in `tamtree_exec.sandbox`.
 
 Mechanism tests — that each control is applied and that its failure mode is a
 clean node error. The hostile-payload escape attempts (fork bomb, worker-path
@@ -8,8 +8,9 @@ Linux-only behaviour is skipped on macOS dev but still runs on CI, per SEC-D1's
 "logged warning where the platform doesn't support it".
 
 These live beside the module rather than beside the Code node since the
-external-runtime move (D16): the sandbox is SDK surface now, and the App
-Runtime agent — another repo — installs this wheel to get the same controls.
+external-runtime move (D16), and moved with it into `tamtree_exec` (D17): the
+App Runtime agent — another repo — installs that wheel to get the same
+controls, and it is the only package that ships them.
 The three node-level assertions about the *message* a Code node reports stayed
 with the node, in `packages/nodes/tests/test_code_sandbox_errors.py`.
 """
@@ -24,8 +25,8 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from tamtree_sdk import sandbox
-from tamtree_sdk.sandbox import (
+from tamtree_exec import sandbox
+from tamtree_exec.sandbox import (
     MAX_PAYLOAD_BYTES,
     PayloadTooLarge,
     SandboxResult,
@@ -455,7 +456,7 @@ async def test_no_atfork_handler_runs_when_a_step_is_spawned(tmp_path: Path) -> 
     marker = tmp_path / "handler-ran"
     helper = (
         "import asyncio, ctypes, os, sys\n"
-        "from tamtree_sdk.sandbox import run_sandboxed\n"
+        "from tamtree_exec.sandbox import run_sandboxed\n"
         "libc = ctypes.CDLL('libc.so.6', use_errno=True)\n"
         "CB = ctypes.CFUNCTYPE(None)\n"
         "def _on_fork_child():\n"
@@ -481,7 +482,7 @@ async def test_a_control_that_cannot_be_applied_is_not_a_failed_run(
 ) -> None:
     # Dropping to a UID this (non-root) process cannot reach must stop the run
     # before the command exists, not run the code as the worker's own user.
-    monkeypatch.setattr("tamtree_sdk.sandbox._sandbox_uid", lambda: (65533, 65533))
+    monkeypatch.setattr("tamtree_exec.sandbox._sandbox_uid", lambda: (65533, 65533))
     with pytest.raises(SandboxSetupError) as excinfo:
         await _python("import sys; sys.stdout.write('ran')")
     assert "65533" in str(excinfo.value)
@@ -503,7 +504,7 @@ async def test_a_missing_command_still_raises_filenotfounderror() -> None:
 async def test_a_missing_shim_refuses_to_run_the_code(monkeypatch: pytest.MonkeyPatch) -> None:
     # Fail closed: there is no install so broken that the answer is "run it
     # unsandboxed".
-    monkeypatch.setattr("tamtree_sdk.sandbox._SHIM_PATH", "/nonexistent/_sandbox_shim.py")
+    monkeypatch.setattr("tamtree_exec.sandbox._SHIM_PATH", "/nonexistent/_sandbox_shim.py")
     with pytest.raises(SandboxSetupError):
         await _python("pass")
 

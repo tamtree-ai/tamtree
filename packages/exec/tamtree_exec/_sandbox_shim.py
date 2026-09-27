@@ -24,7 +24,7 @@ here could, and with no window in which the child shares the worker's group.
 
 Run by *path* (`python -I -S <this file>`), never imported by the child: it has
 `PYTHONPATH` cleared and no site-packages, so it must work whether or not
-`tamtree_sdk` is importable from wherever the parent installed it. Stdlib-only
+`tamtree_exec` is importable from wherever the parent installed it. Stdlib-only
 and deliberately small — everything that can log, probe, or decide is resolved
 in the parent and arrives as already-decided values.
 """

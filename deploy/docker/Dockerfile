@@ -43,6 +43,7 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 COPY pyproject.toml uv.lock ./
 COPY packages/engine/pyproject.toml packages/engine/
 COPY packages/sdk/pyproject.toml packages/sdk/
+COPY packages/exec/pyproject.toml packages/exec/
 COPY packages/server/pyproject.toml packages/server/
 COPY packages/ai/pyproject.toml packages/ai/
 COPY packages/guardrails/pyproject.toml packages/guardrails/
@@ -63,6 +64,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --no-install-workspace
 COPY packages/engine packages/engine
 COPY packages/sdk packages/sdk
+COPY packages/exec packages/exec
 COPY packages/server packages/server
 COPY packages/ai packages/ai
 COPY packages/guardrails packages/guardrails

@@ -3,10 +3,10 @@
 What is left here is the *driver*: the hosted-profile refusal (SEC-D3), package
 resolution on this worker, binary materialization, the idempotency ledger, and
 the node itself. The execution — both launchers, the JSON protocol, the payload,
-the error copy — moved to `tamtree_sdk.code_execution` when the App Runtime
+the error copy — moved to `tamtree_exec.code_execution` when the App Runtime
 gained a second driver (D16), so that what runs on a self-hosted worker and what
 runs inside a workspace pod are one implementation rather than two that agree
-for now. The SEC-D1 confinement underneath is `tamtree_sdk.sandbox`, on the same
+for now. The SEC-D1 confinement underneath is `tamtree_exec.sandbox`, on the same
 principle and for the same reason.
 """
 
@@ -15,6 +15,21 @@ import os
 import time
 from typing import Any, ClassVar
 
+from tamtree_exec.code_execution import (
+    EMPTY_CODE_MESSAGE,
+    LANGUAGES,
+    ExecLimits,
+    MissingRuntime,
+    PackagePaths,
+    explain_error,
+    run_code,
+    unsupported_language,
+)
+from tamtree_exec.sandbox import (
+    DEFAULT_FSIZE_BYTES,
+    SandboxResult,
+    safe_workdir_path,
+)
 from tamtree_sdk import (
     BinaryPutter,
     BinaryStore,
@@ -28,21 +43,7 @@ from tamtree_sdk import (
     ToolRuntime,
     ToolSpec,
 )
-from tamtree_sdk.code_execution import (
-    EMPTY_CODE_MESSAGE,
-    LANGUAGES,
-    MissingRuntime,
-    PackagePaths,
-    explain_error,
-    run_code,
-    unsupported_language,
-)
 from tamtree_sdk.items import BinaryRef
-from tamtree_sdk.sandbox import (
-    DEFAULT_FSIZE_BYTES,
-    SandboxResult,
-    safe_workdir_path,
-)
 from tamtree_sdk.tools import NetworkLevel
 from tamtree_sdk.workspace_runtime import (
     NO_APP_RUNTIME_CONFIGURED,
@@ -424,7 +425,15 @@ class SubprocessToolRuntime:
                 items=items,
                 inputs=input.get("inputs", {}),
                 variables=input.get("variables") or {},
-                limits=limits,
+                # The seam where a runtime's `ToolLimits` becomes an execution's
+                # `ExecLimits` (D17): `tamtree_exec` imports nothing of ours, so
+                # the copy happens here, field for field.
+                limits=ExecLimits(
+                    timeout_s=limits.timeout_s,
+                    memory_mb=limits.memory_mb,
+                    network=limits.network,
+                    egress_allowlist=tuple(limits.egress_allowlist),
+                ),
                 paths=paths,
                 binary_files=binary_files or None,
                 collect=(lambda wd, res: _collect_declared_outputs(wd, res, fsize))

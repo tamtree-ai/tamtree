@@ -1893,7 +1893,7 @@ def capped_variables(variables: Mapping[str, Any] | None) -> dict[str, Any] | No
 
 
 # D16 (F): the storage cap on a step's captured output. `cap_logs` in
-# `tamtree_sdk.code_execution` already trims what a *Code launcher* produces to
+# `tamtree_exec.code_execution` already trims what a *Code launcher* produces to
 # the same shape — but that is the producer's cap, applied inside one node's
 # runtime, and `report_logs` is open to any node. This is the store's own floor,
 # so the numbers agreeing with the launcher's is a convenience rather than a

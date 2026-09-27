@@ -1,0 +1,31 @@
+[project]
+name = "tamtree-exec"
+version = "0.1.0.dev0"
+description = "Tamtree code execution core: run_code and the SEC-D1 sandbox (stdlib only)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["tamtree", "sandbox", "code-execution"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.12",
+    "Typing :: Typed",
+]
+# Empty, and a test keeps it that way (`tests/test_standalone.py`). This is what
+# the App Runtime agent installs on its own, and every dependency here would be
+# one more thing inside the tenant-code boundary.
+dependencies = []
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tamtree_exec"]
+
+[tool.hatch.build.targets.sdist]
+include = ["tamtree_exec/", "tests/", "README.md", "LICENSE"]

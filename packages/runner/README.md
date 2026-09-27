@@ -8,7 +8,7 @@ string. No CLI, no classes, no logic.
 
 **Don't confuse this with the real sandboxed-execution code**, which already
 ships and lives elsewhere: `packages/nodes/tamtree_nodes/code.py`
-(`SubprocessToolRuntime`) and `packages/sdk/tamtree_sdk/sandbox.py` (UID drop,
+(`SubprocessToolRuntime`) and `packages/exec/tamtree_exec/sandbox.py` (UID drop,
 rlimits, network-namespace isolation, per §SEC-D1 — moved into the SDK by D16 so
 the out-of-repo App Runtime agent installs the same controls rather than forking
 them). Anything you came here looking for — Code-node execution, tool

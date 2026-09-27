@@ -2055,6 +2055,33 @@ contract does not mention it, and a string path feeding a number param gets a
 hint. All hints, never blocks — a descriptive contract must not be able to
 refuse an author's expression.
 
+### 17.13 Cloud functions and step suspension (in progress, not yet normative)
+
+> **Status: specified, not built.** This section exists on `feat/cloud-functions` so the spec can be
+> reviewed next to the code that will implement it. Each batch replaces the part it builds with
+> normative text here and in §6.5, §6.6, §7.1, §11.2, §17.3, §17.4 and §17.8. Until then, the
+> contract is the planning repository's `2026-09-28-cloud-functions` subproject: `02-spec.md`
+> (node, envelope v1, `FunctionProvider`, step suspension, resume route) and `03-oidc-issuer.md`
+> (identity and threat model).
+
+What this section will specify, in brief:
+
+- **`tamtree.cloud_function`**: one node that calls a function in the *user's own* cloud account
+  (AWS Lambda and generic HTTPS first, then Google Cloud Run and Azure Functions). Calls are sync
+  (capped at 300 s), callback, polling, or fire-and-forget. The provider owns the isolation
+  boundary, so the node does not go through `ToolRuntime`.
+- **`FunctionProvider`**, a new plugin Protocol under the entry-point group
+  `tamtree.function_providers` (`CONTRACTS_VERSION` 2.1.0, additive). Its declarative-tier answer is
+  the generic HTTPS provider.
+- **Step suspension**, a generic engine capability. A node prepares a single-use resume token and
+  suspends. The workflow waits on a durable condition, or runs a poll loop of durable timers, and
+  the public route `POST /webhook/resume/{token}` signals it. Async activity completion was
+  considered and rejected: node steps heartbeat every 30 s, and the Wait node is a workflow timer.
+- **The Wait node** gains "until a webhook is called", on the same machinery, and
+  `$execution.resume_url`.
+- **A per-workspace OIDC issuer** gives keyless access to AWS, GCP and Azure. Until it ships, AWS
+  uses AssumeRole with a per-connection ExternalId.
+
 ---
 
 ## 18. Configuration Reference

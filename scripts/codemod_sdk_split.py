@@ -19,6 +19,7 @@ the kernel, so a branch cut before either change converges in one run. Run
 `ruff check --select I --fix` and `ruff format` on what it prints afterwards.
 
     uv run python scripts/codemod_sdk_split.py [--check] [paths...]
+    uv run python scripts/codemod_sdk_split.py ~/src/my-plugin   # an out-of-tree plugin
 
 `--check` rewrites nothing and exits 1 if anything would change.
 """
@@ -274,11 +275,31 @@ def rewrite_strings(table: Table, source: str) -> str:
     return source
 
 
+def _outside(path: str) -> Path | None:
+    """A directory outside this repo (an out-of-tree plugin), or None."""
+    resolved = Path(path).expanduser().resolve()
+    if resolved.is_dir() and not resolved.is_relative_to(ROOT):
+        return resolved
+    return None
+
+
 def _tracked_python(paths: Iterable[str]) -> list[Path]:
-    cmd = ["git", "ls-files", "--", *(paths or ["."])]
+    paths = list(paths)
+    outside = [d for d in map(_outside, paths) if d is not None]
+    inside = [p for p in paths if _outside(p) is None]
+    found = [
+        py
+        for directory in outside
+        for py in sorted(directory.rglob("*.py"))
+        if not {".venv", "venv", "build", "dist", "site-packages"} & set(py.parts)
+    ]
+    if outside and not inside:
+        return found
+    cmd = ["git", "ls-files", "--", *(inside or ["."])]
     files = subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True, text=True).stdout
     skip = ("site/", "clients/", "scripts/codemod_sdk_split.py")
-    return [ROOT / f for f in files.split() if f.endswith(".py") and not f.startswith(skip)]
+    tracked = [ROOT / f for f in files.split() if f.endswith(".py") and not f.startswith(skip)]
+    return tracked + found
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -294,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
         source = path.read_text()
         if not any(pkg in source for pkg in (KERNEL, LEGACY_KERNEL, PLUGIN)):
             continue
-        rel = str(path.relative_to(ROOT))
+        rel = str(path.relative_to(ROOT)) if path.is_relative_to(ROOT) else str(path)
         try:
             new = rewrite_strings(table, rewrite_imports(table, source, rel))
         except Unresolved as exc:
@@ -304,6 +325,14 @@ def main(argv: list[str] | None = None) -> int:
             changed.append(rel)
             if not args.check:
                 path.write_text(new)
+        if not path.is_relative_to(ROOT):
+            # An out-of-tree plugin cannot import the kernel: it is never
+            # published. What lands here is what the migration guide covers by
+            # hand (`PluginRegistry` -> `PluginRegistrar`, application hooks).
+            for number, line in enumerate(new.splitlines(), 1):
+                if f"from {KERNEL}" in line or f"import {KERNEL}" in line:
+                    where = f"{rel}:{number}"
+                    print(f"warning: {where}: a plugin cannot import the kernel: {line.strip()}")
     for line in failed:
         print(f"error: {line}", file=sys.stderr)
     print("\n".join(changed))

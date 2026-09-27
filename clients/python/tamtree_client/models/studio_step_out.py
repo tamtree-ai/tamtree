@@ -6,6 +6,8 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..types import UNSET, Unset
+
 if TYPE_CHECKING:
     from ..models.studio_step_out_error_type_0 import StudioStepOutErrorType0
     from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
@@ -30,9 +32,11 @@ class StudioStepOut:
       is over, so `updated_at` *is* the finish). The start is that finish minus
       the duration, and is `None` when the duration is — a bar whose width was
       never measured must not be drawn.
-    * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
-      writes it; `usage_ledger` is the row that actually carries both, keyed by
-      the same `(run_id, node_id)`.
+    * **`model`/`provider`** — read from `usage_ledger`, keyed by the same
+      `(run_id, node_id)`. It is the only row that carries *both*: `run_steps`
+      has a `model` column (written since the Router-poisoning fix; NULL on
+      every row recorded before it) and no `provider` column at all. Reading
+      the ledger for the pair keeps old runs rendering exactly as they did.
 
     S1/S2 add the four fields the run tree is built from. Each is optional, for
     one reason: a run recorded before they shipped has no value to give, and the
@@ -49,7 +53,8 @@ class StudioStepOut:
     second fetch to make.
 
         Attributes:
-            cost_usd (float):
+            cost_source (Union[None, str]):
+            cost_usd (Union[None, float]):
             duration_ms (Union[None, int]):
             error (Union['StudioStepOutErrorType0', None]):
             finished_at (Union[None, datetime.datetime]):
@@ -69,9 +74,11 @@ class StudioStepOut:
             tokens_in (int):
             tokens_out (int):
             variables (Union['StudioStepOutVariablesType0', None]):
+            origin (Union[Unset, str]):  Default: 'executed'.
     """
 
-    cost_usd: float
+    cost_source: Union[None, str]
+    cost_usd: Union[None, float]
     duration_ms: Union[None, int]
     error: Union["StudioStepOutErrorType0", None]
     finished_at: Union[None, datetime.datetime]
@@ -91,6 +98,7 @@ class StudioStepOut:
     tokens_in: int
     tokens_out: int
     variables: Union["StudioStepOutVariablesType0", None]
+    origin: Union[Unset, str] = "executed"
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -98,6 +106,10 @@ class StudioStepOut:
         from ..models.studio_step_out_ports_type_0 import StudioStepOutPortsType0
         from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
+        cost_source: Union[None, str]
+        cost_source = self.cost_source
+
+        cost_usd: Union[None, float]
         cost_usd = self.cost_usd
 
         duration_ms: Union[None, int]
@@ -171,10 +183,13 @@ class StudioStepOut:
         else:
             variables = self.variables
 
+        origin = self.origin
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "cost_source": cost_source,
                 "cost_usd": cost_usd,
                 "duration_ms": duration_ms,
                 "error": error,
@@ -197,6 +212,8 @@ class StudioStepOut:
                 "variables": variables,
             }
         )
+        if origin is not UNSET:
+            field_dict["origin"] = origin
 
         return field_dict
 
@@ -207,7 +224,20 @@ class StudioStepOut:
         from ..models.studio_step_out_variables_type_0 import StudioStepOutVariablesType0
 
         d = dict(src_dict)
-        cost_usd = d.pop("cost_usd")
+
+        def _parse_cost_source(data: object) -> Union[None, str]:
+            if data is None:
+                return data
+            return cast(Union[None, str], data)
+
+        cost_source = _parse_cost_source(d.pop("cost_source"))
+
+        def _parse_cost_usd(data: object) -> Union[None, float]:
+            if data is None:
+                return data
+            return cast(Union[None, float], data)
+
+        cost_usd = _parse_cost_usd(d.pop("cost_usd"))
 
         def _parse_duration_ms(data: object) -> Union[None, int]:
             if data is None:
@@ -365,7 +395,10 @@ class StudioStepOut:
 
         variables = _parse_variables(d.pop("variables"))
 
+        origin = d.pop("origin", UNSET)
+
         studio_step_out = cls(
+            cost_source=cost_source,
             cost_usd=cost_usd,
             duration_ms=duration_ms,
             error=error,
@@ -386,6 +419,7 @@ class StudioStepOut:
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             variables=variables,
+            origin=origin,
         )
 
         studio_step_out.additional_properties = d

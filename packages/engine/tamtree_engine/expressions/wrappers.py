@@ -175,14 +175,19 @@ class ItemView:
 
 
 class NodeProxy:
-    """`$node("Name")` → `.json` (first output item's json, or `None` when
-    the node emitted nothing) and `.items` (all output items)."""
+    """`$node("Name")` / `$node("Name", "port")` → `.json` (first output item's
+    json, or `None` when that port emitted nothing) and `.items` (all of them).
+
+    The port is carried only so `repr` can say which one this is; everything
+    below it is the same list it always was.
+    """
 
     _expr_attrs: ClassVar[frozenset[str]] = frozenset({"json", "items"})
 
-    def __init__(self, name: str, items: Sequence[Item]) -> None:
+    def __init__(self, name: str, items: Sequence[Item], port: str = "main") -> None:
         self._name = name
         self._items = list(items)
+        self._port = port
 
     @property
     def json(self) -> SafeDict | None:
@@ -193,7 +198,9 @@ class NodeProxy:
         return SafeList([ItemView(item) for item in self._items])
 
     def __repr__(self) -> str:
-        return f"$node({self._name!r})"
+        if self._port == "main":
+            return f"$node({self._name!r})"
+        return f"$node({self._name!r}, {self._port!r})"
 
 
 @dataclass(frozen=True)
@@ -216,19 +223,52 @@ class ExecutionInfo:
 
 
 class NodeAccessor:
-    """`$node` — callable only: `$node("Name")` resolves upstream output."""
+    """`$node` — callable only: `$node("Name")` resolves an upstream node's
+    `main` output, and `$node("Name", "port")` one of its other outputs.
+
+    **Ports, not If.** The second argument is not a branch feature; it is the
+    address of one of the outputs the node's *manifest* declares. An If happens
+    to declare `true`/`false`, a Switch declares `"0".."N"`, and everything else
+    declares `main` — one rule, and the kernel still imports no concrete node
+    package (§20.2 rule 4).
+
+    **Three errors, and the reason each is an error.** An unknown node and an
+    undeclared port are typos, and both name what *is* available. A node with no
+    `main` output, addressed without a port, is the interesting one: before
+    this, `$node("if_1")` quietly resolved to nothing, which is the failure mode
+    D-V7 exists to prevent — a run that works today and silently reads empty at
+    3am. It now says which branches the step actually has.
+
+    The one thing that is **not** an error is a *declared* port that received
+    nothing: that resolves to `[]`, because a node routing items drops its empty
+    ports from the output doc, so for a declared port "absent" means "zero".
+    Telling the two apart is why the scope is seeded from the manifest rather
+    than built from the stored doc alone.
+    """
 
     _expr_attrs: ClassVar[frozenset[str]] = frozenset()
 
-    def __init__(self, items_by_node: Mapping[str, Sequence[Item]]) -> None:
-        self._items_by_node = dict(items_by_node)
+    def __init__(self, items_by_node: Mapping[str, Mapping[str, Sequence[Item]]]) -> None:
+        self._items_by_node = {node: dict(ports) for node, ports in items_by_node.items()}
 
-    def __call__(self, name: Any) -> NodeProxy:
+    def __call__(self, name: Any, port: Any = None) -> NodeProxy:
         if not isinstance(name, str):
             raise ExpressionError("$node() takes a node name string")
         if name not in self._items_by_node:
             raise ExpressionError(f"unknown node {name!r}")
-        return NodeProxy(name, self._items_by_node[name])
+        ports = self._items_by_node[name]
+        if port is None:
+            if "main" not in ports:
+                declared = sorted(ports)
+                hint = f" — name a branch: $node({name!r}, {declared[0]!r})" if declared else ""
+                raise ExpressionError(f"node {name!r} has no 'main' output{hint}")
+            port = "main"
+        elif not isinstance(port, str):
+            raise ExpressionError("$node() takes a port name string")
+        elif port not in ports:
+            known = ", ".join(sorted(ports)) or "none"
+            raise ExpressionError(f"node {name!r} has no {port!r} output (outputs: {known})")
+        return NodeProxy(name, ports[port], port)
 
     def __repr__(self) -> str:
         return "$node"

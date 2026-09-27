@@ -49,6 +49,7 @@ runtime and works on Cloud.
 | `tamtree.credential_providers` | `CredentialProvider` | `delete`, `get`, `put` | code only | the entry-point name | `CredentialProviderContract` |
 | `tamtree.tools` | `ToolRuntime` | `execute` | code only | the entry-point name | `ToolRuntimeContract` |
 | `tamtree.telemetry_exporters` | `TelemetryExporter` | `build`, `name` | code only | `name` (a Protocol member) | `TelemetryExporterContract` |
+| `tamtree.curated_backends` | `CuratedBackend` | `id`, `limits`, `presets`, `resolve_binary` | code only | the entry-point name, which must equal `id` | `CuratedBackendContract` |
 | `tamtree.credential_types` | *(none — data)* | — | declarative + code | `spec.type`, which must equal it | *(none)* |
 
 Two groups carry no extension family and are not in the table:

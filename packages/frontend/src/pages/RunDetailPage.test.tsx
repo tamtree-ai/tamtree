@@ -19,6 +19,7 @@ const step = (overrides: Partial<StepOut>): StepOut => ({
   tokens_in: 0,
   tokens_out: 0,
   cost_usd: 0,
+  cost_source: null,
   model: null,
   provider: null,
   started_at: null,

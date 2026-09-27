@@ -234,6 +234,33 @@ async def test_sync_run_returns_terminal_result_with_steps(api: httpx.AsyncClien
     assert len(step_page["items"]) == 2
 
 
+async def test_a_finished_run_reports_its_rollup_and_output(api: httpx.AsyncClient) -> None:
+    """Engine API A1/A2 against a real run: `record_run_status` writes the
+    rollup and output pointer on the terminal transition, and `/v1` serves
+    them — the seeded suite (`test_v1_app_surface.py`) cannot prove the two
+    actually meet."""
+    flow = await _create_flow(api)
+    response = await api.post(f"/v1/flows/{flow['id']}/run")
+    assert response.status_code == 200, response.text
+    run_id = response.json()["run"]["id"]
+
+    run = (await api.get(f"/v1/runs/{run_id}")).json()
+    assert run["status"] == "succeeded"
+    assert run["trigger_type"] == "api"
+    assert run["output_ref"]
+    # A Set node spends nothing: a measured zero, not a missing field.
+    assert (run["tokens_in"], run["tokens_out"], run["total_cost_usd"]) == (0, 0, 0.0)
+
+    output = (await api.get(f"/v1/runs/{run_id}/output")).json()
+    assert output["output_ref"] == run["output_ref"]
+    items = [item for port in output["ports"].values() for item in port]
+    assert any(item["json"].get("greeting") == "hello" for item in items), output
+
+    events = (await api.get(f"/v1/runs/{run_id}/events")).json()["items"]
+    seqs = [event["seq"] for event in events]
+    assert seqs == sorted(seqs) and len(seqs) == len(set(seqs))
+
+
 async def test_run_endpoint_rejects_crew_flow(api: httpx.AsyncClient) -> None:
     """Crews run through conversations; the pipeline run path refuses them with
     a clear 409 instead of dispatching the crew root down the pipeline (which

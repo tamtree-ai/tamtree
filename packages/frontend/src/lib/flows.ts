@@ -6,6 +6,7 @@
 
 import type { FlowDefinition } from '../editor/types';
 import { api } from './api';
+import type { CostSource } from './format';
 
 export interface StudioFlow {
   id: string;
@@ -28,6 +29,12 @@ export interface StudioFlow {
    *  one) so `/flows` nests a Loop added minutes ago and not yet published.
    *  May contain the id of a deleted flow; consumers tolerate it. */
   sub_workflow_ids: string[];
+  /** The template install that created this flow, when it came from a package.
+   *  Sibling flows that share this id nest together on `/flows`. Absent on
+   *  hand-built drafts and on installs that predate provenance. */
+  template_install_id?: string | null;
+  /** Display name of that package, for the "from ‹package›" chip. */
+  template_package_name?: string | null;
   /** P9.3 organization: the flow's folder, or `null` when unfiled. */
   folder_id: string | null;
   /** `EntityCard`'s description slot; `null`/empty omits the slot entirely
@@ -111,7 +118,19 @@ export interface StepOut {
   /** OB-T5 usage chips. Zero for a step that spent nothing. */
   tokens_in: number;
   tokens_out: number;
-  cost_usd: number;
+  /**
+   * T9: `null` is *not priced* — the step spent tokens and nothing could put a
+   * number on them. `0` is a genuinely free call. Render with `formatUsd`,
+   * which knows the difference; never `?? 0`.
+   */
+  cost_usd: number | null;
+  /** Which rung of the pricing ladder produced `cost_usd`. */
+  cost_source: CostSource;
+  /**
+   * `pinned`: the step replayed pinned data and never ran, so a zero cost is
+   * "not re-run", not "free". Absent on a server that predates the field.
+   */
+  origin?: 'executed' | 'pinned';
   /** From `usage_ledger` — null for steps that never called a model. */
   model: string | null;
   provider: string | null;
@@ -209,6 +228,15 @@ export interface StudioRun extends RunOut {
   tokens_in: number;
   tokens_out: number;
   total_cost_usd: number;
+  /**
+   * Why `total_cost_usd` is what it is. A zero with `pinned_steps` replayed
+   * work paid for elsewhere; a zero with no `metered_steps` ran nothing that
+   * reports usage; `unpriced_steps` made calls nobody could price, so the total
+   * is a floor. Optional: absent on a server that predates them.
+   */
+  pinned_steps?: number;
+  metered_steps?: number;
+  unpriced_steps?: number;
   /**
    * OB2-T8: the worst thing the guardrails did to this run —
    * `clean | flagged | redacted | regenerated | escalated | blocked`, worst

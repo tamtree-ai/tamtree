@@ -12,6 +12,7 @@ from tamtree_sdk.testing import AuditSinkContract as AuditSinkContract
 from tamtree_sdk.testing import AuthProviderContract as AuthProviderContract
 from tamtree_sdk.testing import Cassette as Cassette
 from tamtree_sdk.testing import CredentialProviderContract as CredentialProviderContract
+from tamtree_sdk.testing import CuratedBackendContract as CuratedBackendContract
 from tamtree_sdk.testing import EmbeddingProviderContract as EmbeddingProviderContract
 from tamtree_sdk.testing import EntitlementGateContract as EntitlementGateContract
 from tamtree_sdk.testing import EvalJudgeContract as EvalJudgeContract
@@ -40,6 +41,7 @@ __all__ = [
     "AuthProviderContract",
     "Cassette",
     "CredentialProviderContract",
+    "CuratedBackendContract",
     "EmbeddingProviderContract",
     "EntitlementGateContract",
     "EvalJudgeContract",

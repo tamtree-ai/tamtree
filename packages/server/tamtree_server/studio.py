@@ -32,7 +32,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -43,13 +42,16 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_engine import (
     TERMINAL_STATUSES,
     TQ_CREW,
     TQ_DEFAULT,
+    ObjectStoreTenantError,
     PipelineWorkflow,
     RunInput,
+    WorkspaceObjectStore,
     draft_definition_key,
     partial_run_nodes,
     run_options_key,
@@ -66,8 +68,10 @@ from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.app_runtime import evaluate_lift
+from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
+from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
 from tamtree_server.code_gen import (
     CodeGenIn,
     CodeGenOut,
@@ -103,8 +107,12 @@ from tamtree_server.step_contract import (
 from tamtree_server.telemetry import run_trace_id_hex
 from tamtree_server.triggers import deregister_flow_triggers, register_flow_triggers
 from tamtree_server.trust import TRUST_STATUSES
+from tamtree_server.usage_ledger import NS_CODEGEN, NS_SCHEMA_INFER, record_usage
+from tamtree_server.usage_ledger import node_id as node_id_for
 from tamtree_server.v1 import (
     DEFAULT_PAGE_LIMIT,
+    EVENTS_DEFAULT_LIMIT,
+    EVENTS_MAX_LIMIT,
     ApiError,
     ConversationCreate,
     ConversationOut,
@@ -112,7 +120,9 @@ from tamtree_server.v1 import (
     MessageAccepted,
     MessageIn,
     RunDecisionIn,
+    RunEventOut,
     RunOut,
+    RunOutputOut,
     StepOut,
     V1Deps,
     _check_skill_attachments,
@@ -125,6 +135,9 @@ from tamtree_server.v1 import (
     create_conversation,
     post_conversation_message,
     post_run_decision,
+    read_run_events,
+    read_run_output,
+    run_list_predicates,
     validate_definition_for_workspace,
 )
 from tamtree_server.webhook_capture import (
@@ -221,6 +234,11 @@ class StudioFlowOut(BaseModel):
     # `_SUB_WORKFLOW_IDS`. Ids of deleted flows are not filtered out here; the
     # listing tolerates a dangling id rather than paying for a join.
     sub_workflow_ids: list[str] = []
+    # Origin of an installed template flow (A3). None for hand-built drafts
+    # and for imports that predate `template_installs`. Sibling flows that
+    # share `template_install_id` nest together on `/flows`.
+    template_install_id: str | None = None
+    template_package_name: str | None = None
     folder_id: str | None = None  # flow organization (P9.3)
     description: str | None = None  # EntityCard's description slot (listing conformance)
     tags: list[FlowTagOut] = []
@@ -382,9 +400,11 @@ class StudioStepOut(StepOut):
       is over, so `updated_at` *is* the finish). The start is that finish minus
       the duration, and is `None` when the duration is — a bar whose width was
       never measured must not be drawn.
-    * **`model`/`provider`** — `run_steps.model` exists but `record_step` never
-      writes it; `usage_ledger` is the row that actually carries both, keyed by
-      the same `(run_id, node_id)`.
+    * **`model`/`provider`** — read from `usage_ledger`, keyed by the same
+      `(run_id, node_id)`. It is the only row that carries *both*: `run_steps`
+      has a `model` column (written since the Router-poisoning fix; NULL on
+      every row recorded before it) and no `provider` column at all. Reading
+      the ledger for the pair keeps old runs rendering exactly as they did.
 
     S1/S2 add the four fields the run tree is built from. Each is optional, for
     one reason: a run recorded before they shipped has no value to give, and the
@@ -403,7 +423,15 @@ class StudioStepOut(StepOut):
 
     tokens_in: int
     tokens_out: int
-    cost_usd: float
+    #: T9: `None` is *not priced* — the step spent tokens and no rung of the
+    #: ladder could put a number on them. It is not the same as `0.0`, which
+    #: since T5 means a genuinely free call, and coercing the first to the
+    #: second here is the bug this subproject exists to kill, one layer out.
+    cost_usd: float | None
+    #: Which rung priced it — `billed`, `listed`, `free`, `catalog`,
+    #: `unpriced`, or `None` for a row written before T8. The UI renders a
+    #: catalog price as `~$0.0134` and an unpriced one as `—`.
+    cost_source: str | None
     model: str | None
     provider: str | None
     started_at: datetime | None
@@ -424,24 +452,13 @@ class StudioStepOut(StepOut):
     # opening `running` state, or a node with no authored code to print), `[]`
     # is a measured nothing, and the pane renders those differently.
     logs: list[str] | None
+    #: `executed`, or `pinned` when the step replayed pinned data and never
+    #: ran — its zero cost then means "not re-run in this run", not "free".
+    origin: str = "executed"
 
 
 class StudioStepPage(BaseModel):
     items: list[StudioStepOut]
-
-
-class RunEventOut(BaseModel):
-    """One persisted §17.4 trace event (OB-T1). `payload` is the whole stored
-    event exactly as it went out on the live stream, so the trace panel renders
-    a replayed run and a live one through the same code."""
-
-    seq: int
-    event: str
-    member: str | None
-    iteration: int | None
-    step_id: str | None
-    created_at: datetime
-    payload: dict[str, Any]
 
 
 class RunEventPage(BaseModel):
@@ -495,29 +512,32 @@ class StudioRunOut(RunOut):
     """
 
     flow_name: str
+    # Redeclared from `RunOut` as *required*: `/v1` defaults them so pre-A1
+    # clients keep parsing, while the studio has always been guaranteed them.
     trigger_type: str
     step_count: int
     tokens_in: int
     tokens_out: int
     total_cost_usd: float
+    # `pinned_steps` / `metered_steps` / `unpriced_steps` (why a zero cost is
+    # zero) moved onto `RunOut` in engine API batch B: an app reading
+    # `total_cost_usd == 0` faces the same ambiguity the studio did.
     # OB2-T8: the worst thing the guardrails did to this run. On the Studio
-    # model, not `RunOut` — the /v1 run contract is frozen, and this is a
-    # trust-surface field, not part of what an API client was promised.
+    # model, not `RunOut`: `/v1` is append-only (ADR "/v1 is append-only, not
+    # frozen"), so anything added there is a promise kept forever — and this
+    # is guardrail-internals vocabulary that will still churn.
     trust_status: str
     # OB2-T14: the run's OTel trace id, so a vendor deep link can be built
     # without the browser re-deriving sha256(run_id) — one implementation of
-    # the id scheme, on the server that mints it. Studio-only for the same
-    # reason as `trust_status`: /v1 is frozen.
+    # the id scheme, on the server that mints it. Studio-only on its own
+    # merits: an OTel id is nothing a tenant's integration can act on.
     trace_id: str
     # D-E8: null everywhere but the run-detail read of a deployment that set
     # `TAMTREE_SHOW_ERROR_DETAILS`. The executions list never fills it — a
     # traceback per row is not triage, and the list is not where anyone reads
-    # one.
+    # one. Never on `/v1`: it is a deployment-local debugging affordance, not
+    # an integration surface.
     error_details: ErrorDetailsOut | None = None
-    # Run-level output assembly (was deferred, never built — see runstore's
-    # `transition_run`). Studio-only, same reasoning as `trust_status`/
-    # `trace_id`: the /v1 `RunOut` contract is frozen.
-    output_ref: str | None = None
 
 
 class StudioRunPage(BaseModel):
@@ -560,16 +580,6 @@ class RunDefinitionOut(BaseModel):
     #: The published version number, or 0 for a draft test-run's snapshot.
     flow_version: int
     definition: FlowDefinition
-
-
-class RunOutputOut(BaseModel):
-    """The run's own assembled output (`runs.output_ref`) — the explicit
-    `respond_to_webhook` step if the flow has one, else the last step that
-    wrote a doc. `None`/empty ports on a run with no such step (still
-    correct: not every flow produces one)."""
-
-    output_ref: str | None
-    ports: dict[str, list[dict[str, Any]]]
 
 
 # P9.2/§WS2: a flow is callable as a sub-workflow (Run Sub-workflow's target,
@@ -638,10 +648,19 @@ _FLOW_SELECT = (
     "  ORDER BY lv.version DESC LIMIT 1) AS latest_status,"
     f"{_HAS_SUBWORKFLOW_TRIGGER}"
     f"{_SUB_WORKFLOW_IDS}"
+    " origin.template_install_id, origin.template_package_name,"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t.id, 'name', t.name)"
     "   ORDER BY t.name), '[]'::jsonb) FROM flow_tags ft JOIN tags t ON t.id = ft.tag_id"
     "  WHERE ft.flow_id = f.id) AS tags, f.managed_by"
     " FROM flows f LEFT JOIN flow_versions v ON v.id = f.active_version_id"
+    " LEFT JOIN LATERAL ("
+    "  SELECT ti.id AS template_install_id, ti.package_name AS template_package_name"
+    "  FROM template_install_resources tir"
+    "  JOIN template_installs ti ON ti.id = tir.install_id"
+    "  WHERE tir.resource_id = f.id AND tir.kind = 'Flow'"
+    "    AND tir.workspace_id = f.workspace_id"
+    "  ORDER BY tir.created_at DESC LIMIT 1"
+    ") origin ON true"
 )
 
 
@@ -673,6 +692,12 @@ def _flow_out(row: Any) -> StudioFlowOut:
         publish_status=_publish_status(getattr(row, "latest_status", None)),
         has_subworkflow_trigger=bool(row.has_subworkflow_trigger),
         sub_workflow_ids=[str(child) for child in (row.sub_workflow_ids or [])],
+        template_install_id=(
+            str(row.template_install_id)
+            if getattr(row, "template_install_id", None) is not None
+            else None
+        ),
+        template_package_name=getattr(row, "template_package_name", None),
         folder_id=str(row.folder_id) if row.folder_id is not None else None,
         description=row.description,
         tags=[FlowTagOut(id=str(t["id"]), name=t["name"]) for t in row.tags],
@@ -698,23 +723,32 @@ _STUDIO_RUN_SELECT = (
     "SELECT r.id, r.flow_id, r.flow_version, r.status, r.error, r.trigger_type,"
     " r.created_at, r.started_at, r.completed_at, r.tokens_in, r.tokens_out,"
     " r.total_cost_usd, r.trust_status, r.output_ref, f.name AS flow_name,"
-    " (SELECT count(*) FROM run_steps s WHERE s.run_id = r.id) AS step_count"
+    " r.metadata, COALESCE(r.end_user_id,"
+    " (SELECT c.end_user_id FROM conversations c WHERE c.id = r.conversation_id))"
+    " AS end_user_id,"
+    " sc.step_count, sc.pinned_steps, sc.metered_steps, sc.unpriced_steps"
     " FROM runs r JOIN flows f ON f.id = r.flow_id"
+    # One pass over the run's steps for every count the list needs. The three
+    # cost counts are what let a zero total say *why* it is zero — pinned,
+    # nothing metered, or genuinely free — instead of always printing `free`.
+    " CROSS JOIN LATERAL (SELECT count(*) AS step_count,"
+    " count(*) FILTER (WHERE s.origin = 'pinned') AS pinned_steps,"
+    " count(*) FILTER (WHERE s.cost_source IS NOT NULL) AS metered_steps,"
+    " count(*) FILTER (WHERE s.cost_source = 'unpriced') AS unpriced_steps"
+    " FROM run_steps s WHERE s.run_id = r.id) sc"
 )
 
 
 def _studio_run_out(row: Any) -> StudioRunOut:
     return StudioRunOut(
+        # `_run_out` fills the usage rollup, `trigger_type`, `output_ref` (A1),
+        # the step cost counts, metadata and end user (batch B); only studio
+        # chrome is added here.
         **_run_out(row).model_dump(),
         flow_name=row.flow_name,
-        trigger_type=row.trigger_type,
         step_count=row.step_count,
-        tokens_in=int(row.tokens_in or 0),
-        tokens_out=int(row.tokens_out or 0),
-        total_cost_usd=float(row.total_cost_usd or 0),
         trust_status=str(row.trust_status),
         trace_id=run_trace_id_hex(str(row.id)),
-        output_ref=str(row.output_ref) if row.output_ref else None,
     )
 
 
@@ -742,23 +776,32 @@ async def create_flow(body: StudioFlowCreate, ctx: WorkspaceDep, deps: DepsDep) 
     flow_id = str(uuid7())
     async with _tx(deps, ctx.workspace_id) as conn:
         await _check_skill_attachments(conn, body.definition, deps.registry)
-        await conn.execute(
-            text(
-                "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
-                " draft_definition, description)"
-                " VALUES (:id, :ws, :name, :flow_type, :task_queue,"
-                " CAST(:definition AS jsonb), :description)"
-            ),
-            {
-                "id": flow_id,
-                "ws": ctx.workspace_id,
-                "name": body.name,
-                "flow_type": flow_type,
-                "task_queue": task_queue,
-                "definition": json.dumps(body.definition.model_dump(mode="json", by_alias=True)),
-                "description": body.description,
-            },
-        )
+        try:
+            await conn.execute(
+                text(
+                    "INSERT INTO flows (id, workspace_id, name, flow_type, task_queue,"
+                    " draft_definition, description)"
+                    " VALUES (:id, :ws, :name, :flow_type, :task_queue,"
+                    " CAST(:definition AS jsonb), :description)"
+                ),
+                {
+                    "id": flow_id,
+                    "ws": ctx.workspace_id,
+                    "name": body.name,
+                    "flow_type": flow_type,
+                    "task_queue": task_queue,
+                    "definition": json.dumps(
+                        body.definition.model_dump(mode="json", by_alias=True)
+                    ),
+                    "description": body.description,
+                },
+            )
+        except IntegrityError as error:
+            raise ApiError(
+                409,
+                "conflict",
+                f"a workflow named {body.name!r} already exists in this workspace",
+            ) from error
         # CN6/T3.1: package sets are ensured after the definition is written, so
         # a save that fails validation never leaves a set behind.
         await sync_code_packages(conn, ctx, body.definition, deps=deps)
@@ -1020,10 +1063,17 @@ async def update_flow(
         if body.definition is not None:
             await _check_skill_attachments(conn, body.definition, deps.registry)
         if body.name is not None:
-            await conn.execute(
-                text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
-                {"name": body.name, "id": flow_id},
-            )
+            try:
+                await conn.execute(
+                    text("UPDATE flows SET name = :name, updated_at = now() WHERE id = :id"),
+                    {"name": body.name, "id": flow_id},
+                )
+            except IntegrityError as error:
+                raise ApiError(
+                    409,
+                    "conflict",
+                    f"a workflow named {body.name!r} already exists in this workspace",
+                ) from error
         if body.description is not None:
             await conn.execute(
                 text(
@@ -1068,8 +1118,8 @@ async def delete_flow(flow_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Respons
 
 def _duplicate_name(original: str, taken: set[str]) -> str:
     """`"<name> (copy)"`, then `"<name> (copy 2)"`, `"(copy 3)"`… until free.
-    Names aren't unique-constrained, but a predictable free name keeps the
-    flows list readable after repeated duplication."""
+    Names are unique per workspace; a predictable free name keeps duplicate
+    from 409ing and the listing readable after repeated copies."""
     candidate = f"{original} (copy)"
     if candidate not in taken:
         return candidate
@@ -1626,14 +1676,15 @@ async def rollback_flow_version(
 
 def _check_partial_run(
     definition: FlowDefinition, registry: PluginRegistry, start_node_id: str
-) -> None:
+) -> set[str]:
     """Run-from-node preflight (P3.4): the start node must exist, and every
     upstream step feeding the partial subgraph must have pinned output —
-    those steps will not execute, so their data can only come from pins."""
+    those steps will not execute, so their data can only come from pins.
+    Returns the ids of the steps that will execute."""
     if all(node.id != start_node_id for node in definition.nodes):
         raise ApiError(422, "validation_error", f"step {start_node_id!r} is not in this workflow")
     manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
-    _, boundary = partial_run_nodes(definition, manifests, start_node_id)
+    included, boundary = partial_run_nodes(definition, manifests, start_node_id)
     unpinned = sorted(node_id for node_id in boundary if not definition.pinned_data.get(node_id))
     if unpinned:
         raise ApiError(
@@ -1642,6 +1693,34 @@ def _check_partial_run(
             "pin the output of every step feeding this one before running from here",
             detail=[f"step {node_id!r} has no pinned output" for node_id in unpinned],
         )
+    return set(included)
+
+
+async def _refuse_unpublished_children(
+    conn: AsyncConnection,
+    definition: FlowDefinition,
+    *,
+    start_node_id: str | None = None,
+    executes: set[str] | None = None,
+) -> None:
+    """Issues batch 2 #1: refuse a test-run whose Crew / Sub-workflow / Loop
+    steps name a child flow with no published version, before a run row
+    exists. Only the steps that will execute count: a pinned step is
+    precompleted and a "run from here" plans its downstream alone — the same
+    cut `load_execution_plan` makes."""
+    if executes is None:
+        executes = {node.id for node in definition.nodes}
+    planned = definition.model_dump(mode="json")
+    planned["nodes"] = [
+        node
+        for node in planned["nodes"]
+        if node["id"] in executes
+        and (node["id"] == start_node_id or not definition.pinned_data.get(node["id"]))
+    ]
+    missing = await unpublished_child_flows(conn, planned)
+    if missing:
+        message, detail = unpublished_children_message(missing)
+        raise ApiError(409, "conflict", message, detail=detail)
 
 
 @studio_flows_router.post("/flows/{flow_id}/test-run", status_code=202)
@@ -1680,8 +1759,13 @@ async def test_run(
     # gate Code nodes here too (OSS default allows all).
     await check_compute_entitlements(deps.db, ctx, registry=deps.registry, definition=definition)
     start_node_id = body.start_node_id if body is not None else None
+    executes: set[str] | None = None
     if start_node_id is not None:
-        _check_partial_run(definition, deps.registry, start_node_id)
+        executes = _check_partial_run(definition, deps.registry, start_node_id)
+    async with _tx(deps, ctx.workspace_id) as conn:
+        await _refuse_unpublished_children(
+            conn, definition, start_node_id=start_node_id, executes=executes
+        )
 
     run_id = str(uuid7())
     snapshot_key = draft_definition_key(ctx.workspace_id, run_id)
@@ -1767,32 +1851,139 @@ async def _check_code_run_rate(request: Request, workspace_id: str) -> None:
         raise ApiError(429, error.code, error.message, detail=detail) from error
 
 
+async def _run_node_outputs(
+    deps: V1Deps, workspace_id: str, run_id: str | None
+) -> dict[str, dict[str, Any]]:
+    """One run's stored step outputs, `node_id -> {port: [raw item, …]}`.
+
+    The same documents `_load_node_items` (`activities/pipeline.py`) reads to
+    build a real run's `$node()` scope, fetched the way every other editor read
+    of a step output does it: the ref out of `run_steps` inside the transaction,
+    the document out of the object store outside it.
+
+    Workspace-scoped in the query itself, so a `run_id` belonging to another
+    workspace selects nothing and resolves like a run that does not exist. No
+    new reachability either way: these are the outputs the editor's own run
+    viewer already renders for this run.
+    """
+    if not run_id or deps.object_store is None:
+        return {}
+    async with _tx(deps, workspace_id) as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT node_id, output_ref FROM run_steps"
+                    " WHERE workspace_id = :ws AND run_id = :run"
+                    " AND output_ref IS NOT NULL"
+                ),
+                {"ws": workspace_id, "run": run_id},
+            )
+        ).fetchall()
+    docs: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        stored = await deps.object_store.get_json(str(row.output_ref))
+        if isinstance(stored, dict):
+            docs[str(row.node_id)] = stored
+    return docs
+
+
 async def _code_run_scope(
     deps: V1Deps,
     workspace_id: str,
     flow_id: str,
     node_id: str,
     override: list[dict[str, Any]] | None,
-) -> tuple[dict[str, list[Item]], list[dict[str, Any]], dict[str, Any]]:
+    run_id: str | None = None,
+) -> tuple[dict[str, dict[str, list[Item]]], list[dict[str, Any]], dict[str, Any]]:
     """Assemble the editor's sample scope from the draft's pinned data (P3.4):
-    `node_items` (id → items, for `{{ }}` upstream refs), the sample fed to
+    `node_items` (id → port → items, for `{{ }}` upstream refs), the sample fed to
     the code — the caller's `sample_items`, else the node's pinned upstream
     output, else a single empty item — and §6.7's `$vars` as the flow declares
-    them (P1), which is what the first step of a real run would see."""
+    them (P1), which is what the first step of a real run would see.
+
+    **Every node the flow declares, not only the pinned ones.** This used to
+    iterate `pinned_data`, so a step with no pin was not in the scope at all and
+    `$node("if_1", "true")` came back as `unknown node 'if_1'` — a typo's error
+    for a reference the picker itself had just written and a run resolves fine.
+    (The port half of that was fixed first, in `2fb7b6b0`; the node half is
+    this, and until it landed the gap had only moved up a level and changed its
+    wording.) Now every node in the definition is seeded with every port its
+    manifest declares, which is what `_load_node_items` does for a run, so the
+    editor and the run agree about what counts as a typo: a declared port that
+    received nothing resolves to `[]`, a step that is not in the flow is still
+    an error. A pin left behind by a deleted step is dropped rather than
+    resolved, for the same reason — the run cannot see it either.
+
+    **Three sources for a node's items, in order.** The open run's stored
+    output for that step, then its pinned data, then nothing:
+
+    * **The run** (`run_id`) is the answer whenever the editor has one loaded.
+      Testing a step against anything but the run on screen is a surprise every
+      time — "I ran the flow, I can see the 3 and the 2, the Code step cannot"
+      was the reported failure, and it was exactly true: the endpoint took no
+      run id at all. These are read per port, as the run wrote them, so a
+      branch here holds what that branch actually routed.
+    * **A pin** stands in for a step the run did not reach. `pinned_data` is
+      stored per *node* and cannot say which branch its items came out of, so
+      its items are seeded under **every** port the manifest declares. An
+      approximation, and an honest one: an If *routes* items rather than
+      reshaping them, so every branch carries the same fields and only the split
+      between them is missing — precisely what a pin does not record.
+    * **Neither** leaves the declared ports empty, which reads as "this step has
+      not produced anything", not as "no such step".
+
+    Seeding a declared port empty is worse than seeding it wrong only when the
+    alternative is silence; it is better than an error that reads like a typo on
+    a reference that is correct."""
     async with _tx(deps, workspace_id) as conn:
         flow = await _fetch_flow(conn, workspace_id, flow_id)
-    node_items: dict[str, list[Item]] = {}
+    node_items: dict[str, dict[str, list[Item]]] = {}
     upstream_sample: list[dict[str, Any]] = []
     definition: FlowDefinition | None = None
     if flow.draft_definition:
         with contextlib.suppress(Exception):
             definition = FlowDefinition.model_validate(flow.draft_definition)
     pinned = (definition.pinned_data if definition else None) or {}
-    for nid, items in pinned.items():
-        node_items[nid] = list(items)
+    from tamtree_server.declarative_extensions import resolve_node_manifests
+
+    manifests = await resolve_node_manifests(
+        deps.registry, workspace_id=workspace_id, engine=deps.db
+    )
+    run_docs = await _run_node_outputs(deps, workspace_id, run_id)
+    for node in definition.nodes if definition else []:
+        # The step under test has no output of its own yet, in a run or here.
+        if node.id == node_id:
+            continue
+        manifest = manifests.get(node.type)
+        # A node whose manifest is not resolvable — an uninstalled plugin, a
+        # step from an extension that failed to load — falls back to `main`,
+        # which is what `$node("x")` has always meant and what this built before.
+        ports = [port.name for port in manifest.outputs] if manifest else []
+        seeded: dict[str, list[Item]] = {port: [] for port in (ports or ["main"])}
+        doc = run_docs.get(node.id)
+        if doc is not None:
+            # Per port, as the run wrote them: a branch holds what it routed.
+            for port_name, raw_items in doc.items():
+                if isinstance(raw_items, list):
+                    seeded[port_name] = [Item.model_validate(raw) for raw in raw_items]
+        elif pinned.get(node.id):
+            seeded = {port: list(pinned[node.id]) for port in seeded}
+        node_items[node.id] = seeded
     if definition is not None:
-        upstream = [c.from_node for c in definition.connections if c.to_node == node_id]
-        for up in upstream:
+        upstream = [
+            (c.from_node, c.from_port) for c in definition.connections if c.to_node == node_id
+        ]
+        for up, from_port in upstream:
+            # Run before pin, the same order the scope above uses, so the items
+            # the code is handed and the items `$node("up")` resolves to cannot
+            # come from two different places. Read from the port that actually
+            # feeds this step: a Code node wired to an If's `true` branch tests
+            # against what went down `true`, not down `false`.
+            doc = run_docs.get(up) or {}
+            routed = doc.get(from_port or "main")
+            if isinstance(routed, list) and routed:
+                upstream_sample = [item for item in routed if isinstance(item, dict)]
+                break
             if pinned.get(up):
                 upstream_sample = [it.model_dump(mode="json", by_alias=True) for it in pinned[up]]
                 break
@@ -2163,7 +2354,7 @@ async def test_code(
     await _check_code_run_rate(request, ctx.workspace_id)  # TI-6: 429 at the cap
 
     node_items, sample_items, variables = await _code_run_scope(
-        deps, ctx.workspace_id, flow_id, node_id, body.sample_items
+        deps, ctx.workspace_id, flow_id, node_id, body.sample_items, body.run_id
     )
     try:
         inputs = resolve_inputs(
@@ -2174,6 +2365,13 @@ async def test_code(
         )
     except ValueError as error:  # bad expression / row — plain-language, no leak
         message = sanitize_error(str(error))
+        # `logs` stays **absent**, and that is the signal, not an oversight: the
+        # sandbox was never created, so there is nothing that could have been
+        # printed. The executed paths below always send a list (empty when the
+        # code printed nothing), which lets the pane tell "ran and printed
+        # nothing" from "never ran" and stop answering the second with "add
+        # print() to your code" — advice an author whose print is on line 1 can
+        # only read as the product not listening.
         return CodeTestOut(ok=False, error=message, detail=message, variables=variables)
 
     runtime = await _studio_tool_runtime(request, deps)
@@ -2230,10 +2428,18 @@ async def test_code(
 
     if not result.ok:
         message = sanitize_error(result.error or "code failed")
+        failed_logs = (result.output or {}).get("logs", []) or []
         return CodeTestOut(
             ok=False,
             error=message,
             detail=message,
+            # Whatever the code printed before it failed. The runtime recovers
+            # these from the launcher's stderr; this branch used to send none at
+            # all, so the Logs pane offered "Nothing logged. Add print() to your
+            # code" to an author whose prints had run and been discarded — the
+            # one instruction guaranteed not to help. Same MC-8 treatment as the
+            # success path: control-stripped before it reaches the browser.
+            logs=[strip_control(str(line)) for line in failed_logs],
             duration_ms=result.duration_ms,
             variables=variables,
             # §G2: reported on a failure too. "What did `inputs['x']` actually
@@ -2360,7 +2566,7 @@ async def generate_code(
     )
     messages = build_messages(body, input_names=input_names, packages=packages, sample=sample)
 
-    from tamtree_ai.models import ModelProfile, build_router
+    from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
 
     profile = ModelProfile.model_validate(raw)
     try:
@@ -2382,6 +2588,24 @@ async def generate_code(
         "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
         "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
     }
+    # T3: these counts used to go only into the audit-log metadata below —
+    # measured, recorded somewhere useless for cost, and never billed to
+    # anyone. `code.generate` is authoring spend, so it ledgers with a NULL
+    # `run_id` like knowledge ingest; the flow node is what makes the row
+    # dedupe and what makes it explicable to a user reading their bill.
+    await record_usage(
+        deps.db,
+        workspace_id=ctx.workspace_id,
+        node_id=node_id_for(NS_CODEGEN, flow_id, node_id),
+        provider=profile.provider,
+        model=profile.model,
+        tokens_in=usage["tokens_in"],
+        tokens_out=usage["tokens_out"],
+        # T3: the provider's own figure, off the same response the token counts
+        # came from. Without it this row fell through to the estimated
+        # `catalog` rung for spend the provider had already priced.
+        cost_usd=billed_cost_of_response(response),
+    )
 
     async with _tx(deps, ctx.workspace_id) as conn:
         await record_audit(
@@ -2465,7 +2689,7 @@ async def infer_output_schema(
         body.code, language=body.language, input_names=input_names, sample=sample
     )
 
-    from tamtree_ai.models import ModelProfile, build_router
+    from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
 
     profile = ModelProfile.model_validate(raw)
     try:
@@ -2486,6 +2710,23 @@ async def infer_output_schema(
         "tokens_in": int(getattr(raw_usage, "prompt_tokens", 0) or 0),
         "tokens_out": int(getattr(raw_usage, "completion_tokens", 0) or 0),
     }
+    # T3: these counts used to go only into the audit-log metadata below —
+    # measured, recorded somewhere useless for cost, and never billed to
+    # anyone. `schema.infer` is authoring spend, so it ledgers with a NULL
+    # `run_id` like knowledge ingest; the flow node is what makes the row
+    # dedupe and what makes it explicable to a user reading their bill.
+    await record_usage(
+        deps.db,
+        workspace_id=ctx.workspace_id,
+        node_id=node_id_for(NS_SCHEMA_INFER, flow_id, node_id),
+        provider=profile.provider,
+        model=profile.model,
+        tokens_in=usage["tokens_in"],
+        tokens_out=usage["tokens_out"],
+        # T3: as in `code.generate` above — the billed figure is on the
+        # response, and dropping it estimated spend that was already priced.
+        cost_usd=billed_cost_of_response(response),
+    )
 
     async with _tx(deps, ctx.workspace_id) as conn:
         await record_audit(
@@ -2517,15 +2758,7 @@ async def infer_output_schema(
 
 # OB-T1 trace reads: a page the panel can render at once, and a ceiling that
 # keeps one request from pulling a whole chatty crew run into memory.
-_EVENTS_DEFAULT_LIMIT = 200
-_EVENTS_MAX_LIMIT = 500
 
-# OB-T7 explorer filters. The `run_status` enum's members — a value outside
-# this set would fail the cast anyway; checking here turns a 500 into a 422
-# that names the typo.
-_RUN_STATUSES = frozenset(
-    {"queued", "running", "succeeded", "failed", "cancelled", "awaiting_human"}
-)
 _MAX_FILTER_DAYS = 3650
 
 
@@ -2563,24 +2796,12 @@ async def list_runs(
     requirement here, unlike `run_events`.)
     """
     limit, cursor = _page_query(limit, cursor)
-    if flow_id is not None:
-        try:
-            uuid.UUID(flow_id)
-        except ValueError as error:
-            raise ApiError(422, "validation_error", "invalid flow_id") from error
-    where = ["r.workspace_id = :ws"]
-    params: dict[str, Any] = {"ws": ctx.workspace_id, "limit": limit}
-    if flow_id is not None:
-        where.append("r.flow_id = :flow_id")
-        params["flow_id"] = flow_id
-    if status is not None:
-        wanted = [value.strip() for value in status.split(",") if value.strip()]
-        unknown = sorted(set(wanted) - _RUN_STATUSES)
-        if unknown:
-            raise ApiError(422, "validation_error", f"unknown status: {', '.join(unknown)}")
-        if wanted:
-            where.append("r.status = ANY(CAST(:statuses AS run_status[]))")
-            params["statuses"] = wanted
+    # `flow_id` and `status` are the predicates `/v1` shares (engine API B3).
+    shared, params = run_list_predicates(
+        "r", flow_id=flow_id, statuses=status.split(",") if status is not None else []
+    )
+    where = ["r.workspace_id = :ws", *shared]
+    params |= {"ws": ctx.workspace_id, "limit": limit}
     if trust_status is not None:
         # OB2-T8: same comma-list shape as `status` — "show me every run the
         # guardrails acted on" is `blocked,escalated,regenerated,redacted,flagged`,
@@ -2677,7 +2898,9 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                 text(
                     "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
+                    " s.cost_source,"
                     " s.iteration, s.items_in, s.items_out, s.ports, s.variables, s.logs,"
+                    " s.origin,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
                     "   ON u.run_id = s.run_id AND u.node_id = s.node_id"
@@ -2702,7 +2925,9 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         error=row.error,
         tokens_in=int(row.tokens_in or 0),
         tokens_out=int(row.tokens_out or 0),
-        cost_usd=float(row.cost_usd or 0),
+        # Not `or 0`: see `StudioStepOut.cost_usd`.
+        cost_usd=None if row.cost_usd is None else float(row.cost_usd),
+        cost_source=row.cost_source,
         model=row.model,
         provider=row.provider,
         iteration=row.iteration,
@@ -2714,6 +2939,7 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         ports=row.ports,
         variables=row.variables,
         logs=row.logs,
+        origin=row.origin,
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(
             finished_at - timedelta(milliseconds=duration_ms)
@@ -2731,50 +2957,18 @@ async def get_run_events(
     deps: DepsDep,
     after_seq: int = 0,
     types: str | None = None,
-    limit: int = _EVENTS_DEFAULT_LIMIT,
+    limit: int = EVENTS_DEFAULT_LIMIT,
 ) -> RunEventPage:
-    """OB-T1: the run's persisted trace, in `seq` order.
-
-    This is what makes a finished run's story survive — the live Redis stream
-    (`…/stream`) expires 24 h after the run ends, this does not (until the
-    workspace's retention window). `types` is a comma-separated filter over the
-    §17.4 discriminator; `after_seq` is the cursor.
-
-    Every query carries the `created_at >=` bound partition pruning needs: the
-    run's own `created_at`, minus a day of slack for a run that crossed
-    midnight on a month boundary.
-    """
-    limit = max(1, min(limit, _EVENTS_MAX_LIMIT))
-    wanted = [kind for kind in (types or "").split(",") if kind.strip()]
-    params: dict[str, Any] = {
-        "id": run_id,
-        "ws": ctx.workspace_id,
-        "after_seq": after_seq,
-        "limit": limit,
-    }
-    where = [
-        "run_id = :id",
-        "workspace_id = :ws",
-        "created_at >= :floor",
-        "seq > :after_seq",
-    ]
-    if wanted:
-        where.append("event = ANY(:types)")
-        params["types"] = [kind.strip() for kind in wanted]
-    async with _tx(deps, ctx.workspace_id) as conn:
-        run = await _fetch_run(conn, ctx.workspace_id, run_id)
-        params["floor"] = run.created_at - timedelta(days=1)
-        rows = (
-            await conn.execute(
-                text(
-                    "SELECT seq, event, member, iteration, step_id, created_at, payload"
-                    f" FROM run_events WHERE {' AND '.join(where)}"
-                    " ORDER BY seq LIMIT :limit"
-                ),
-                params,
-            )
-        ).all()
-    items = [RunEventOut(**dict(row._mapping)) for row in rows]
+    """OB-T1: the run's persisted trace, in `seq` order. The query is shared
+    with `/v1/runs/{id}/events` — see `v1.read_run_events`."""
+    limit = max(1, min(limit, EVENTS_MAX_LIMIT))
+    items = await read_run_events(
+        _studio_deps(deps, ctx.workspace_id),
+        run_id,
+        after_seq=after_seq,
+        types=types,
+        limit=limit,
+    )
     return RunEventPage(
         items=items,
         next_after_seq=items[-1].seq if len(items) == limit else None,
@@ -2835,6 +3029,87 @@ async def get_run_event_payload(
         messages=document.get("messages") or [],
         completion=document.get("completion") or {},
     )
+
+
+@studio_flows_router.get("/runs/{run_id}/approval-attachments/{binary_id}")
+async def get_approval_attachment(
+    run_id: str, binary_id: str, ctx: WorkspaceDep, deps: DepsDep
+) -> Response:
+    """V4.3: the bytes of one attachment an approval gate showed its reviewer.
+
+    Addressed by `(run_id, binary_id)` and resolved through the run's own
+    `awaiting_human` events — the same rule as `…/events/{seq}/payload`: the
+    stored event names the key, never the client. A binary the gate did not
+    list is a 404 even when it exists, so this route cannot become a way to
+    fetch arbitrary run data; `WorkspaceObjectStore` refuses a key outside the
+    caller's workspace on top of RLS scoping the event lookup.
+
+    Every past gate of the run is searched, not just the latest, so a
+    decision's audit row stays inspectable after the run has moved on.
+    Attachment-only (SEC-E5): `<video>`/`<audio>`/`<img>` ignore
+    `Content-Disposition` and play inline; a navigation downloads.
+    """
+    if deps.object_store is None:
+        raise ApiError(500, "internal", "object store is unavailable")
+    async with _tx(deps, ctx.workspace_id) as conn:
+        run = await _fetch_run(conn, ctx.workspace_id, run_id)
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT payload FROM run_events"
+                    " WHERE run_id = :id AND workspace_id = :ws AND event = 'awaiting_human'"
+                    " AND created_at >= :floor ORDER BY seq DESC"
+                ),
+                {
+                    "id": run_id,
+                    "ws": ctx.workspace_id,
+                    "floor": run.created_at - timedelta(days=1),
+                },
+            )
+        ).all()
+    entry = _listed_attachment([row.payload for row in rows], binary_id)
+    if entry is None:
+        raise ApiError(404, "not_found", f"run {run_id} showed no attachment {binary_id}")
+    store = WorkspaceObjectStore(deps.object_store, ctx.workspace_id)
+    try:
+        stream = store.stream_bytes(str(entry["storage_key"])).__aiter__()
+        first_chunk = await stream.__anext__()
+    except (StopAsyncIteration, ObjectStoreTenantError):
+        raise ApiError(404, "not_found", f"attachment {binary_id} has no stored content") from None
+
+    async def _body() -> AsyncIterator[bytes]:
+        yield first_chunk
+        async for chunk in stream:
+            yield chunk
+
+    return StreamingResponse(
+        _body(),
+        media_type=str(entry.get("mime_type") or "application/octet-stream"),
+        headers={
+            "Content-Disposition": _content_disposition(
+                str(entry.get("file_name") or entry.get("attachment") or binary_id)
+            )
+        },
+    )
+
+
+def _listed_attachment(payloads: list[Any], binary_id: str) -> dict[str, Any] | None:
+    """The attachment entry with `binary_id` from any of the run's approval
+    parks, or None. Accepts the stored event whether its detail sits under
+    `payload` (the §17.4 envelope) or at the top level."""
+    for payload in payloads:
+        if not isinstance(payload, dict):
+            continue
+        detail = payload.get("payload")
+        detail = detail if isinstance(detail, dict) else payload
+        for entry in detail.get("attachments") or []:
+            if (
+                isinstance(entry, dict)
+                and entry.get("binary_id") == binary_id
+                and isinstance(entry.get("storage_key"), str)
+            ):
+                return entry
+    return None
 
 
 @studio_flows_router.get("/runs/{run_id}/nodes/{node_id}/output")
@@ -2937,24 +3212,9 @@ async def get_run_definition(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> R
 @studio_flows_router.get("/runs/{run_id}/output")
 async def get_run_output(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> RunOutputOut:
     """The run detail's Output section: the run's own assembled output
-    (`runs.output_ref`, populated on a `succeeded` terminal transition)."""
-    if deps.object_store is None:
-        raise ApiError(500, "internal", "object store is unavailable")
-    async with _tx(deps, ctx.workspace_id) as conn:
-        row = (
-            await conn.execute(
-                text("SELECT output_ref FROM runs WHERE id = :run AND workspace_id = :ws"),
-                {"run": run_id, "ws": ctx.workspace_id},
-            )
-        ).first()
-    if row is None:
-        raise ApiError(404, "not_found", f"run {run_id} not found")
-    ports: dict[str, list[dict[str, Any]]] = {}
-    if row.output_ref:
-        payload = await deps.object_store.get_json(str(row.output_ref))
-        if isinstance(payload, dict):
-            ports = payload
-    return RunOutputOut(output_ref=row.output_ref, ports=ports)
+    (`runs.output_ref`, populated on a `succeeded` terminal transition).
+    Shared with `/v1/runs/{id}/output` — see `v1.read_run_output`."""
+    return await read_run_output(_studio_deps(deps, ctx.workspace_id), run_id)
 
 
 # -- SSE ------------------------------------------------------------------------

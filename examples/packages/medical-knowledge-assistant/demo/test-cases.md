@@ -9,6 +9,15 @@ platform issue" for why the excerpt is 36 pages rather than the full 4,114),
 plus a 6th case exercising the `request_human_input(choices=...)` scope
 confirmation (see README "Scope confirmation" section).
 
+**Since this pass, the widget's `config.transparency` is `grounded`** (see
+README "Try it on the widget"). That is a display-only change, not
+re-verified live here: expect a one-line "Using knowledge_search…" status in
+place of the plain typing dots while cases 1–5 search the manual. It does not
+change any of the results below, and it does not add a visible signal for the
+async `policy_compliance` finding — that violation graded as `action: block`,
+not `retract-and-regenerate`/`flag`, so the guardrail note this tier adds
+still would not have fired for it (see that finding's own note).
+
 ## Results
 
 | # | Question | Result |

@@ -17,10 +17,11 @@ import {
   type WidgetChatMessage,
   type WidgetChatState,
   type WidgetInterrupt,
+  type WidgetStep,
 } from './chat';
 import { renderMarkdown } from './markdown';
 import { followRun, type RunFollower } from './stream';
-import type { AttachmentRef, WidgetConfig, WidgetMode } from './types';
+import type { AttachmentRef, WidgetConfig, WidgetMode, WidgetTransparency } from './types';
 import { loadVisitorId, saveVisitorId } from './visitor';
 
 interface WidgetProps {
@@ -45,6 +46,10 @@ export function Widget({ config, apiBase }: WidgetProps) {
   const title = config.config.title || config.name;
   const greeting = config.config.greeting || 'How can we help?';
   const placeholder = config.config.placeholder || 'Type a message…';
+  // T3.4: the only reader of `transparency` (declared since T0.1, unused
+  // until Phase 3). Phases 1-2 stay unconditional at both tiers — only the
+  // Phase 3 pieces (StepIndicator, GuardrailNotice) gate on this.
+  const transparency: WidgetTransparency = config.config.transparency ?? 'minimal';
 
   const [open, setOpen] = useState(inline);
   const [expanded, setExpanded] = useState(false);
@@ -191,7 +196,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
           {
             onEvent: (data) => {
               if (chatEpochRef.current !== epoch) return;
-              setChat((current) => applyWidgetEvent(current, data));
+              setChat((current) => applyWidgetEvent(current, data, transparency));
             },
           },
         );
@@ -204,7 +209,7 @@ export function Widget({ config, apiBase }: WidgetProps) {
         if (chatEpochRef.current === epoch) setSending(false);
       }
     },
-    [apiBase, widgetId, ensureSession, sending],
+    [apiBase, widgetId, ensureSession, sending, transparency],
   );
 
   // Upload one file for the next turn (P8.7): mint/reuse the session, then hand
@@ -264,6 +269,9 @@ export function Widget({ config, apiBase }: WidgetProps) {
         placeholder={placeholder}
         messages={chat.messages}
         showTyping={showTyping}
+        transparency={transparency}
+        step={chat.step}
+        notice={chat.notice}
         error={sessionError ?? chat.error}
         sending={sending}
         onSend={send}
@@ -291,6 +299,9 @@ export function Widget({ config, apiBase }: WidgetProps) {
           placeholder={placeholder}
           messages={chat.messages}
           showTyping={showTyping}
+          transparency={transparency}
+          step={chat.step}
+          notice={chat.notice}
           error={sessionError ?? chat.error}
           sending={sending}
           onSend={send}
@@ -330,6 +341,9 @@ interface PanelProps {
   placeholder: string;
   messages: WidgetChatMessage[];
   showTyping: boolean;
+  transparency: WidgetTransparency;
+  step: WidgetStep | null;
+  notice: string | null;
   error: string | null;
   sending: boolean;
   onSend: (content: string, attachments: AttachmentRef[]) => void;
@@ -355,7 +369,7 @@ function Panel(props: PanelProps) {
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [props.messages, props.showTyping]);
+  }, [props.messages, props.showTyping, props.step, props.notice]);
 
   return (
     <div class={panelClass} role="dialog" aria-label={props.title}>
@@ -409,6 +423,9 @@ function Panel(props: PanelProps) {
             )}
           </div>
         )}
+        {props.transparency === 'grounded' && props.notice && (
+          <GuardrailNotice text={props.notice} />
+        )}
         {props.interrupt && (
           <InterruptView
             interrupt={props.interrupt}
@@ -417,7 +434,12 @@ function Panel(props: PanelProps) {
             cancelling={props.cancelling}
           />
         )}
-        {props.showTyping && <TypingIndicator />}
+        {props.showTyping &&
+          (props.transparency === 'grounded' && props.step ? (
+            <StepIndicator step={props.step} />
+          ) : (
+            <TypingIndicator />
+          ))}
         {props.error && <p class="tt-error">{props.error}</p>}
       </div>
       <Composer
@@ -489,6 +511,35 @@ function TypingIndicator() {
       <span></span>
       <span></span>
       <span></span>
+    </div>
+  );
+}
+
+/** T3.1, `'grounded'` tier only: replaces `TypingIndicator` with the crew's
+ *  current step. Not a trace log — one line, current presence only. The
+ *  `key` forces Preact to remount the label on every change so its entrance
+ *  animation (`tt-step-label`'s `tt-msg-in`, the same CSS-only pattern every
+ *  other "something happened" affordance uses) replays as a crossfade
+ *  between successive steps rather than a jump-cut — no JS animation. */
+function StepIndicator({ step }: { step: WidgetStep }) {
+  return (
+    <div class="tt-step" role="status" aria-label={step.label}>
+      <span class="tt-step-dot"></span>
+      <span key={step.label} class="tt-step-label">
+        {step.label}
+      </span>
+    </div>
+  );
+}
+
+/** T3.2, `'grounded'` tier only: the async-guardrail swap made visible,
+ *  one non-alarming line, using the same entrance pattern as the approval
+ *  banner (`tt-notice`'s `tt-msg-in`) for consistency across every
+ *  "something happened" affordance. */
+function GuardrailNotice({ text }: { text: string }) {
+  return (
+    <div class="tt-guardrail-notice" role="status">
+      {text}
     </div>
   );
 }

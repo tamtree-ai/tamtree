@@ -64,6 +64,39 @@ describe('WidgetNewPage', () => {
     expect(screen.getByLabelText('Allowed origins')).toBeInTheDocument();
   });
 
+  /* T4.1: the transparency toggle, unblocked by Phase 3 landing a reader for
+     it. Defaults to Minimal — every existing widget is unaffected until a
+     builder deliberately opts in. */
+  it('offers the transparency toggle, defaulted to Minimal, and posts the chosen tier', async () => {
+    const fetchMock = stubApi();
+    mount();
+    await screen.findByLabelText('Name');
+
+    expect(screen.getByText('Transparency')).toBeInTheDocument();
+    const minimal = screen.getByRole('radio', { name: /Minimal/ });
+    const grounded = screen.getByRole('radio', { name: /Grounded/ });
+    expect(minimal).toHaveAttribute('aria-checked', 'true');
+    expect(grounded).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(grounded);
+    expect(grounded).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Sales' } });
+    fireEvent.click(screen.getByLabelText('Crew workflow'));
+    fireEvent.click(await screen.findByRole('option', { name: 'Support crew' }));
+    fireEvent.click(createButton());
+
+    const call = await vi.waitFor(() => {
+      const found = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit)?.method === 'POST',
+      );
+      expect(found).toBeTruthy();
+      return found!;
+    });
+    const posted = JSON.parse(String((call[1] as RequestInit).body));
+    expect(posted.config.transparency).toBe('grounded');
+  });
+
   /* Zone 1 + `detail-shell-header`: the shell bar is a breadcrumb, so the
      page's own hero title is the only <h1>. */
   it('renders exactly one <h1>, with the shell bar as a breadcrumb', async () => {

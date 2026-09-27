@@ -1,14 +1,52 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { CatalogEntry } from '../lib/templates';
 import { TemplatesPage } from './TemplatesPage';
 
-const GALLERY = {
+function entry(overrides: Partial<CatalogEntry> = {}): CatalogEntry {
+  return {
+    id: 'official/support-crew',
+    name: 'support-crew',
+    version: '0.1.0',
+    title: 'Support crew',
+    description: 'A friendly support crew.',
+    summary: '',
+    category: 'customer-support',
+    integrations: ['slack'],
+    primitives: ['crew'],
+    tags: [],
+    author: { name: 'Tamtree', url: null },
+    license: null,
+    homepage: null,
+    trust: 'official',
+    requires: { credentials: [], models: [], plugins: [], mcp: [], knowledge: [] },
+    readiness: 'ready',
+    missing: [],
+    shape: null,
+    setup_minutes: 5,
+    package_url: 'support-crew',
+    stats: null,
+    ...overrides,
+  };
+}
+
+const CATALOG = {
   items: [
-    { name: 'support-crew', version: '0.1.0', description: 'A friendly support crew.' },
-    { name: 'data-stamper', version: '0.1.0', description: 'Stamps documents.' },
+    entry(),
+    entry({
+      id: 'official/data-stamper',
+      name: 'data-stamper',
+      title: 'Data stamper',
+      description: 'Stamps documents.',
+      category: 'operations',
+      integrations: ['s3'],
+      readiness: 'needs-setup',
+      missing: [{ kind: 'credentials', detail: "needs an 'aws_s3' credential" }],
+      setup_minutes: 8,
+    }),
   ],
 };
 
@@ -116,7 +154,7 @@ const PROFILES = {
 
 function stubTemplatesApi(
   overrides: Partial<
-    Record<'gallery' | 'inspect' | 'import' | 'installs' | 'installDetail', () => Response>
+    Record<'catalog' | 'inspect' | 'import' | 'installs' | 'installDetail', () => Response>
   > = {},
 ) {
   const json = (body: unknown, status = 200) =>
@@ -126,8 +164,8 @@ function stubTemplatesApi(
     });
   const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split('?')[0];
-    if (path.endsWith('/api/templates/gallery'))
-      return Promise.resolve(overrides.gallery ? overrides.gallery() : json(GALLERY));
+    if (path.endsWith('/api/templates/catalog'))
+      return Promise.resolve(overrides.catalog ? overrides.catalog() : json(CATALOG));
     if (path.endsWith('/api/templates/inspect') && init?.method === 'POST')
       return Promise.resolve(overrides.inspect ? overrides.inspect() : json(INSPECTION));
     if (path.endsWith('/api/templates/import') && init?.method === 'POST')
@@ -159,7 +197,7 @@ function renderPage() {
   );
 }
 
-describe('TemplatesPage gallery', () => {
+describe('TemplatesPage catalog', () => {
   /* The header flip, at runtime. The source rule in `page-conformance.test.ts`
      says this page renders its own `PageHeader` and never calls `usePageHeader`;
      this says what that buys — the shell bar is left showing a breadcrumb, so
@@ -167,32 +205,68 @@ describe('TemplatesPage gallery', () => {
   it('renders exactly one <h1> — the shell bar keeps its breadcrumb', async () => {
     stubTemplatesApi();
     renderPage();
-    await screen.findByText('support-crew');
+    await screen.findByText('Support crew');
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
   });
 
-
-  it('lists the packaged examples with an Install action each', async () => {
+  it('lists catalog entries by their human title, never the slug, with an Install action each', async () => {
     stubTemplatesApi();
     renderPage();
 
-    expect(await screen.findByText('support-crew')).toBeTruthy();
-    expect(screen.getByText('data-stamper')).toBeTruthy();
+    expect(await screen.findByText('Support crew')).toBeTruthy();
+    expect(screen.getByText('Data stamper')).toBeTruthy();
     expect(screen.getByText('A friendly support crew.')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Install' })).toHaveLength(2);
   });
 
-  it('shows the empty state when the instance ships no examples', async () => {
-    stubTemplatesApi({
-      gallery: () =>
-        new Response(JSON.stringify({ items: [] }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        }),
-    });
+  it('shows the readiness line in words, not colour alone', async () => {
+    stubTemplatesApi();
     renderPage();
 
-    expect(await screen.findByText(/No packaged templates on this instance yet/)).toBeTruthy();
+    await screen.findByText('Support crew');
+    // "Ready to install" also names the stat tile — the card's own footer
+    // line is the second occurrence.
+    expect(screen.getAllByText('Ready to install')).toHaveLength(2);
+    expect(screen.getByText(/Needs setup — needs an 'aws_s3' credential/)).toBeTruthy();
+  });
+
+  it('shows the empty-workspace state when the instance ships no templates', async () => {
+    stubTemplatesApi({ catalog: () => new Response(JSON.stringify({ items: [] }), { status: 200 }) });
+    renderPage();
+
+    expect(await screen.findByText('No templates on this instance yet.')).toBeTruthy();
+  });
+
+  it('shows a distinct empty-filter state, with Clear filters, when search matches nothing', async () => {
+    stubTemplatesApi();
+    renderPage();
+    await screen.findByText('Support crew');
+
+    fireEvent.change(screen.getByLabelText('Search templates'), {
+      target: { value: 'nothing matches this' },
+    });
+
+    expect(
+      await screen.findByText('No templates match “nothing matches this” in All.'),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('Support crew')).toBeTruthy();
+  });
+
+  it('narrows the grid by the readiness filter', async () => {
+    stubTemplatesApi();
+    renderPage();
+    await screen.findByText('Support crew');
+
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Readiness' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Needs setup' }));
+
+    await waitFor(() => expect(screen.queryByText('Support crew')).not.toBeInTheDocument());
+    expect(screen.getByText('Data stamper')).toBeTruthy();
   });
 });
 
@@ -383,18 +457,21 @@ describe('TemplatesPage install-time consent (H9)', () => {
     });
     await openWizard();
 
-    await screen.findByText(/Support crew/);
+    // Wait for the wizard's own report content, not the catalog card behind
+    // it — the card's title is "Support crew" too, and would resolve this
+    // `findByText` before the inspect query does.
+    await screen.findByText('Flow: Support crew');
     expect(screen.queryByRole('checkbox', { name: /I understand/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Install as drafts' })).toBeEnabled();
   });
 });
 
-describe('TemplatesPage installed packages (A5)', () => {
+describe('TemplatesPage installed packages', () => {
   it('renders nothing when the workspace has no installs', async () => {
     stubTemplatesApi();
     renderPage();
 
-    await screen.findByText('support-crew'); // wait for the page to settle
+    await screen.findByText('Support crew'); // wait for the page to settle
     expect(screen.queryByText('Installed packages')).not.toBeInTheDocument();
   });
 
@@ -425,12 +502,16 @@ describe('TemplatesPage installed packages (A5)', () => {
     });
     renderPage();
 
-    fireEvent.click(await screen.findByRole('button', { expanded: false }));
+    const installedSection = (await screen.findByText('Installed packages')).closest('div')!;
+    fireEvent.click(within(installedSection).getByRole('button', { expanded: false }));
 
-    const flowLink = await screen.findByRole('link', { name: 'Support crew' });
+    // Scoped to the installed section — the catalog card behind it links to
+    // the same "Support crew" text (its own title), and would otherwise
+    // resolve this query before the install's own resource list loads.
+    const flowLink = await within(installedSection).findByRole('link', { name: 'Support crew' });
     expect(flowLink.getAttribute('href')).toBe('/flows/flow-9/edit');
 
-    const deleted = screen.getByText('escalation-basics');
+    const deleted = within(installedSection).getByText('escalation-basics');
     expect(deleted.className).toContain('line-through');
     expect(screen.getByText('deleted')).toBeTruthy();
   });
@@ -463,6 +544,422 @@ describe('TemplatesPage installed packages (A5)', () => {
 
     // the wizard is gone and the install's resources are already expanded
     expect(screen.queryByText('Template installed')).not.toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'Support crew' })).toBeTruthy();
+    const installedSection = (await screen.findByText('Installed packages')).closest('div')!;
+    expect(await within(installedSection).findByRole('link', { name: 'Support crew' })).toBeTruthy();
+  });
+});
+
+/* B3 — the workspace tier. The tab and its count came with A5 and B1; what is
+   new here is that an entry in it is installable (its package is in the object
+   store, not in `examples/templates/`), that `Manage` reaches exactly its
+   publisher and admins, and that an empty tab says where to publish rather
+   than offering to clear filters that are not set. */
+
+const WORKSPACE_ENTRY = entry({
+  id: 'workspace/front-line-support',
+  name: 'front-line-support',
+  title: 'Front-line support',
+  description: 'Published from this workspace.',
+  trust: 'workspace',
+  package_url: 'front-line-support',
+  published_by: 'user-me',
+  template_id: 'tpl-1',
+});
+
+const ME = { id: 'user-me', email: 'me@example.com', name: 'Me', workspace_id: 'ws-1', workspace_name: 'Acme', role: 'editor' };
+
+function stubWorkspaceTier({
+  items = [entry(), WORKSPACE_ENTRY],
+  me = ME,
+  unpublish,
+}: {
+  items?: CatalogEntry[];
+  me?: Record<string, unknown>;
+  unpublish?: () => Response;
+} = {}) {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0];
+    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(me));
+    if (path.endsWith('/api/templates/catalog')) return Promise.resolve(json({ items }));
+    if (/\/api\/templates\/workspace\/[^/]+$/.test(path) && init?.method === 'DELETE')
+      return Promise.resolve(unpublish ? unpublish() : json({ ...WORKSPACE_ENTRY, id: 'tpl-1' }));
+    if (path.endsWith('/api/templates/inspect') && init?.method === 'POST')
+      return Promise.resolve(json(INSPECTION));
+    return Promise.resolve(json({ items: [] }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+/** Radix's `TabsTrigger` switches on `mousedown`, not on `click` — a plain
+ *  `fireEvent.click` leaves the Official tab selected and the assertions
+ *  looking at the wrong grid. */
+async function openWorkspaceTab() {
+  fireEvent.mouseDown(await screen.findByRole('tab', { name: /your workspace/i }));
+}
+
+describe('TemplatesPage workspace tier (B3)', () => {
+  it('installs a workspace entry through its published slug, not the gallery', async () => {
+    const fetchMock = stubWorkspaceTier();
+    renderPage();
+    await openWorkspaceTab();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Install' }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith('/api/templates/inspect') &&
+          (init as RequestInit | undefined)?.method === 'POST',
+      );
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String((call![1] as RequestInit).body)) as Record<string, unknown>;
+      expect(body.workspace).toBe('front-line-support');
+      expect(body.gallery).toBeUndefined();
+    });
+  });
+
+  it('offers Manage to the publisher, and unpublish says installed copies are unaffected', async () => {
+    const fetchMock = stubWorkspaceTier();
+    renderPage();
+    await openWorkspaceTab();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Manage' }));
+
+    await screen.findByText('Unpublish Front-line support?');
+    expect(screen.getByText('Anything already installed from it keeps working.')).toBeTruthy();
+    expect(screen.getByText(/An install is a copy, not a link/)).toBeTruthy();
+    // v1 is unpublish-only: no bump-version control, not even a disabled one.
+    expect(screen.queryByText(/bump version/i)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Unpublish' }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([, init]) => (init as RequestInit | undefined)?.method === 'DELETE',
+      );
+      expect(String(call?.[0])).toContain('/api/templates/workspace/tpl-1');
+    });
+  });
+
+  it('hides Manage from an editor who did not publish it', async () => {
+    stubWorkspaceTier({ me: { ...ME, id: 'user-someone-else' } });
+    renderPage();
+    await openWorkspaceTab();
+
+    await screen.findByText('Front-line support');
+    expect(screen.queryByRole('button', { name: 'Manage' })).toBeNull();
+  });
+
+  it('offers Manage to an admin who did not publish it', async () => {
+    stubWorkspaceTier({ me: { ...ME, id: 'user-someone-else', role: 'admin' } });
+    renderPage();
+    await openWorkspaceTab();
+
+    expect(await screen.findByRole('button', { name: 'Manage' })).toBeTruthy();
+  });
+
+  /* C3 sharpened this one. It used to lean on the page opening on the bundled
+     tab, so "no Manage anywhere" and "no Manage on a bundled card" were the
+     same assertion; the All tab puts both tiers on screen at once and pulls
+     them apart. The bundled card is the claim — and an owner is the hardest
+     case, since role alone would be enough to offer Manage if `trust` were not
+     also checked. */
+  it('never offers Manage on the bundled tier, even beside a workspace card', async () => {
+    stubWorkspaceTier({ me: { ...ME, role: 'owner' } });
+    renderPage();
+
+    const bundled = (await screen.findByText('Support crew')).closest('div.group')!;
+    const published = screen.getByText('Front-line support').closest('div.group')!;
+    expect(within(bundled).queryByRole('button', { name: 'Manage' })).toBeNull();
+    expect(within(published).getByRole('button', { name: 'Manage' })).toBeTruthy();
+  });
+
+  /* C3 moved this state. §01 §2.2 disables a structurally empty tab and gives
+     it a one-line reason, so the "go and publish one" sentence now sits under
+     the tab strip rather than inside a panel nobody can open. The information
+     is the same; what changed is that it is readable without first clicking a
+     tab that has nothing behind it. */
+  it('disables an empty workspace tab and says where to publish instead', async () => {
+    stubWorkspaceTier({ items: [entry()] });
+    renderPage();
+
+    await screen.findByText('Support crew');
+    expect(await screen.findByRole('tab', { name: /your workspace/i })).toHaveProperty(
+      'disabled',
+      true,
+    );
+    expect(
+      screen.getByText(/Nobody here has published a template yet/),
+    ).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+  });
+});
+
+/* C3 — the federated tiers. What is new here is that the tab strip is §01
+   §2.2's five tabs with live counts, that every §01 §2.7 degraded state is a
+   value the page switches on rather than something it infers from an empty
+   list, and that a vendor or community entry installs by its index id with the
+   server checking the digest — never by URL. */
+
+const VENDOR_ENTRY = entry({
+  id: 'acme/invoice-chaser',
+  name: 'invoice-chaser',
+  title: 'Invoice chaser',
+  description: 'Finds overdue invoices.',
+  category: 'finance',
+  integrations: ['stripe'],
+  trust: 'vendor',
+  author: { name: 'Acme Automations', url: 'https://acme.com', verified_domain: 'acme.com' },
+  package_url: 'https://registry.tamtree.dev/p/acme/invoice-chaser/1.2.0.zip',
+  stats: {
+    downloads: 4210,
+    downloads_90d: 890,
+    votes: 63,
+    vote_score: 0.87,
+    measured_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+  },
+  published_at: '2026-03-02T00:00:00Z',
+});
+
+const COMMUNITY_ENTRY = entry({
+  id: 'jan/tiny-helper',
+  name: 'tiny-helper',
+  title: 'Tiny helper',
+  description: 'A small thing someone published.',
+  trust: 'community',
+  author: { name: 'Jan', url: null, verified_domain: null },
+  package_url: 'https://registry.tamtree.dev/p/jan/tiny-helper/0.1.0.zip',
+  stats: { downloads: 3, downloads_90d: 3, votes: 0, vote_score: 0, measured_at: null },
+  published_at: '2020-01-01T00:00:00Z',
+});
+
+const FEDERATION_ON = {
+  enabled: true,
+  state: 'ok' as const,
+  age_seconds: null,
+  generated_at: '2026-09-16T09:00:00Z',
+};
+
+const FEDERATION_OFF = {
+  enabled: false,
+  state: 'disabled' as const,
+  age_seconds: null,
+  generated_at: null,
+};
+
+function stubFederated({
+  items = [entry(), VENDOR_ENTRY, COMMUNITY_ENTRY],
+  federation = FEDERATION_ON,
+  me = { ...ME, role: 'admin' },
+}: {
+  items?: CatalogEntry[];
+  federation?: Record<string, unknown>;
+  me?: Record<string, unknown>;
+} = {}) {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const fetchMock = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0];
+    if (path.endsWith('/api/auth/me')) return Promise.resolve(json(me));
+    if (path.endsWith('/api/templates/catalog'))
+      return Promise.resolve(json({ items, federation }));
+    if (path.endsWith('/api/templates/inspect') && init?.method === 'POST')
+      return Promise.resolve(json(INSPECTION));
+    return Promise.resolve(json({ items: [] }));
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+async function openTab(name: RegExp) {
+  fireEvent.mouseDown(await screen.findByRole('tab', { name }));
+}
+
+describe('TemplatesPage federated tiers (C3)', () => {
+  it('renders §2.2’s five tabs in order, with counts live against the search', async () => {
+    stubFederated();
+    renderPage();
+    await screen.findByText('Invoice chaser');
+
+    const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent);
+    expect(tabs).toEqual([
+      'All 3',
+      'By Tamtree 1',
+      'From your workspace 0',
+      'Verified vendors 1',
+      'Community 1',
+    ]);
+
+    // The counts move with the query — a zero tab is visibly zero rather than
+    // a dead end, which is the whole point of counting after the filter.
+    fireEvent.change(screen.getByLabelText('Search templates'), { target: { value: 'invoice' } });
+    await waitFor(() =>
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+        'All 1',
+        'By Tamtree 0',
+        'From your workspace 0',
+        'Verified vendors 1',
+        'Community 0',
+      ]),
+    );
+  });
+
+  it('finds an entry by its publisher, not just its title (§2.6)', async () => {
+    stubFederated();
+    renderPage();
+    await screen.findByText('Invoice chaser');
+
+    fireEvent.change(screen.getByLabelText('Search templates'), { target: { value: 'acme' } });
+    await waitFor(() => expect(screen.queryByText('Tiny helper')).not.toBeInTheDocument());
+    expect(screen.getByText('Invoice chaser')).toBeTruthy();
+  });
+
+  it('shows downloads with their age, and suppresses a number under 50', async () => {
+    stubFederated();
+    renderPage();
+    await screen.findByText('Invoice chaser');
+
+    // §02 §7: the label is "Downloads", never "installs" or "used by".
+    expect(screen.getByText(/Acme Automations · 4,210 downloads/)).toBeTruthy();
+    expect(screen.getByText('(as of 2 hours ago)')).toBeTruthy();
+    // 3 downloads is noise. Published in 2020, so not "New" either — the line
+    // carries the publisher alone rather than inviting a comparison.
+    expect(screen.getByText('Jan')).toBeTruthy();
+    expect(screen.queryByText(/3 downloads/)).toBeNull();
+    expect(screen.queryByText(/installs|used by/i)).toBeNull();
+  });
+
+  it('installs a vendor entry by its index id — never by its package URL', async () => {
+    const fetchMock = stubFederated();
+    renderPage();
+    await openTab(/Verified vendors/);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Install' }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input).endsWith('/api/templates/inspect') &&
+          (init as RequestInit | undefined)?.method === 'POST',
+      );
+      expect(call).toBeTruthy();
+      const body = JSON.parse(String((call![1] as RequestInit).body)) as Record<string, unknown>;
+      // The id is what lets the server resolve the entry in the index it
+      // verified itself and check the bytes against that index's digest. A
+      // URL would be an unattested fetch wearing a catalog badge.
+      expect(body.registry).toBe('acme/invoice-chaser');
+      expect(body.url).toBeUndefined();
+      expect(body.gallery).toBeUndefined();
+    });
+  });
+
+  it('tells an admin how to turn federation on, and disables both tabs meanwhile', async () => {
+    stubFederated({ items: [entry()], federation: FEDERATION_OFF });
+    renderPage();
+    await screen.findByText('Support crew');
+
+    expect(screen.getByRole('tab', { name: /Verified vendors/ })).toHaveProperty('disabled', true);
+    expect(screen.getByRole('tab', { name: /Community/ })).toHaveProperty('disabled', true);
+    expect(
+      screen.getByText(/Turn on the community catalog in Settings to browse templates/),
+    ).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open Settings' }).getAttribute('href')).toBe(
+      '/settings/catalog',
+    );
+  });
+
+  it('tells a non-admin who to ask, and offers them no link', async () => {
+    stubFederated({
+      items: [entry()],
+      federation: FEDERATION_OFF,
+      me: { ...ME, role: 'editor' },
+    });
+    renderPage();
+    await screen.findByText('Support crew');
+
+    expect(
+      screen.getByText(/Ask an owner or admin to turn on the community catalog in Settings/),
+    ).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'Open Settings' })).toBeNull();
+  });
+
+  it('keeps the local tiers working when the registry is unreachable', async () => {
+    stubFederated({
+      items: [entry()],
+      federation: { enabled: true, state: 'unreachable', age_seconds: null, generated_at: null },
+    });
+    renderPage();
+
+    // Inline, never a full-page error: the bundled wall is still right there.
+    expect(await screen.findByText('Support crew')).toBeTruthy();
+    expect(screen.getByText('Can’t reach the community catalog right now.')).toBeTruthy();
+    expect(screen.getByText('Showing the templates on this instance.')).toBeTruthy();
+  });
+
+  it('says a failed signature showed nothing and installed nothing', async () => {
+    stubFederated({
+      items: [entry()],
+      federation: { enabled: true, state: 'unverified', age_seconds: null, generated_at: null },
+    });
+    renderPage();
+
+    await screen.findByText('Support crew');
+    expect(
+      screen.getByText(/didn’t pass its signature check, so we’re not showing it/),
+    ).toBeTruthy();
+    // The sentence a reader needs second, and needs to be true: §02 §4 forbids
+    // falling back to unverified content, so no entry from that index rendered.
+    expect(screen.getByText('Nothing was installed.')).toBeTruthy();
+    expect(screen.queryByText('Invoice chaser')).toBeNull();
+  });
+
+  it('stamps the tab strip with the cache’s age when the index is stale', async () => {
+    stubFederated({
+      federation: {
+        enabled: true,
+        state: 'stale',
+        age_seconds: 2 * 86_400,
+        generated_at: '2026-09-14T09:00:00Z',
+      },
+    });
+    renderPage();
+
+    await screen.findByText('Invoice chaser');
+    expect(screen.getByText('Community catalog as of 2 days ago')).toBeTruthy();
+  });
+
+  it('offers "Search all tiers" from a tier that matched nothing, keeping the query', async () => {
+    stubFederated();
+    renderPage();
+    await openTab(/Verified vendors/);
+    await screen.findByText('Invoice chaser');
+
+    fireEvent.change(screen.getByLabelText('Search templates'), { target: { value: 'tiny' } });
+    expect(await screen.findByText('No templates match “tiny” in Verified vendors.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Search all tiers' }));
+    // Same query, different tab — the answer to "is it anywhere?".
+    expect(await screen.findByText('Tiny helper')).toBeTruthy();
+    expect(screen.getByLabelText('Search templates')).toHaveProperty('value', 'tiny');
+  });
+
+  it('offers only integrations some entry actually carries (D-C2)', async () => {
+    stubFederated();
+    renderPage();
+    await screen.findByText('Invoice chaser');
+
+    fireEvent.click(screen.getByRole('button', { name: /Filters/ }));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Integration' }), {
+      button: 0,
+      pointerType: 'mouse',
+    });
+
+    const options = (await screen.findAllByRole('menuitem')).map((item) => item.textContent);
+    expect(options).toEqual(['Any integration', 'slack', 'stripe']);
+    // §02 §2.2 lists many more; the ones nothing declares stay out of the rail
+    // rather than sitting there as selectable dead ends.
+    expect(options).not.toContain('gmail');
   });
 });

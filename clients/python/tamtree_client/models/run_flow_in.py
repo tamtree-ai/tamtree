@@ -7,6 +7,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.run_flow_in_input_type_0 import RunFlowInInputType0
+    from ..models.run_flow_in_metadata_type_0 import RunFlowInMetadataType0
 
 
 T = TypeVar("T", bound="RunFlowIn")
@@ -25,13 +26,24 @@ class RunFlowIn:
     the body was read by nobody at all.
 
         Attributes:
+            end_user_ref (Union[None, Unset, str]):
             input_ (Union['RunFlowInInputType0', None, Unset]):
+            metadata (Union['RunFlowInMetadataType0', None, Unset]):
     """
 
+    end_user_ref: Union[None, Unset, str] = UNSET
     input_: Union["RunFlowInInputType0", None, Unset] = UNSET
+    metadata: Union["RunFlowInMetadataType0", None, Unset] = UNSET
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.run_flow_in_input_type_0 import RunFlowInInputType0
+        from ..models.run_flow_in_metadata_type_0 import RunFlowInMetadataType0
+
+        end_user_ref: Union[None, Unset, str]
+        if isinstance(self.end_user_ref, Unset):
+            end_user_ref = UNSET
+        else:
+            end_user_ref = self.end_user_ref
 
         input_: Union[None, Unset, dict[str, Any]]
         if isinstance(self.input_, Unset):
@@ -41,19 +53,41 @@ class RunFlowIn:
         else:
             input_ = self.input_
 
+        metadata: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.metadata, Unset):
+            metadata = UNSET
+        elif isinstance(self.metadata, RunFlowInMetadataType0):
+            metadata = self.metadata.to_dict()
+        else:
+            metadata = self.metadata
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
+        if end_user_ref is not UNSET:
+            field_dict["end_user_ref"] = end_user_ref
         if input_ is not UNSET:
             field_dict["input"] = input_
+        if metadata is not UNSET:
+            field_dict["metadata"] = metadata
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.run_flow_in_input_type_0 import RunFlowInInputType0
+        from ..models.run_flow_in_metadata_type_0 import RunFlowInMetadataType0
 
         d = dict(src_dict)
+
+        def _parse_end_user_ref(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        end_user_ref = _parse_end_user_ref(d.pop("end_user_ref", UNSET))
 
         def _parse_input_(data: object) -> Union["RunFlowInInputType0", None, Unset]:
             if data is None:
@@ -72,8 +106,27 @@ class RunFlowIn:
 
         input_ = _parse_input_(d.pop("input", UNSET))
 
+        def _parse_metadata(data: object) -> Union["RunFlowInMetadataType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                metadata_type_0 = RunFlowInMetadataType0.from_dict(data)
+
+                return metadata_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["RunFlowInMetadataType0", None, Unset], data)
+
+        metadata = _parse_metadata(d.pop("metadata", UNSET))
+
         run_flow_in = cls(
+            end_user_ref=end_user_ref,
             input_=input_,
+            metadata=metadata,
         )
 
         return run_flow_in

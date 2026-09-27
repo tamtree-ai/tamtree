@@ -15,10 +15,14 @@ class BudgetPut:
     Attributes:
         monthly_limit_usd (Union[float, str]):
         enabled (Union[Unset, bool]):  Default: True.
+        unpriced_block_count (Union[None, Unset, int]):
+        warn_threshold_pct (Union[None, Unset, int]):
     """
 
     monthly_limit_usd: Union[float, str]
     enabled: Union[Unset, bool] = True
+    unpriced_block_count: Union[None, Unset, int] = UNSET
+    warn_threshold_pct: Union[None, Unset, int] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -26,6 +30,18 @@ class BudgetPut:
         monthly_limit_usd = self.monthly_limit_usd
 
         enabled = self.enabled
+
+        unpriced_block_count: Union[None, Unset, int]
+        if isinstance(self.unpriced_block_count, Unset):
+            unpriced_block_count = UNSET
+        else:
+            unpriced_block_count = self.unpriced_block_count
+
+        warn_threshold_pct: Union[None, Unset, int]
+        if isinstance(self.warn_threshold_pct, Unset):
+            warn_threshold_pct = UNSET
+        else:
+            warn_threshold_pct = self.warn_threshold_pct
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -36,6 +52,10 @@ class BudgetPut:
         )
         if enabled is not UNSET:
             field_dict["enabled"] = enabled
+        if unpriced_block_count is not UNSET:
+            field_dict["unpriced_block_count"] = unpriced_block_count
+        if warn_threshold_pct is not UNSET:
+            field_dict["warn_threshold_pct"] = warn_threshold_pct
 
         return field_dict
 
@@ -50,9 +70,29 @@ class BudgetPut:
 
         enabled = d.pop("enabled", UNSET)
 
+        def _parse_unpriced_block_count(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        unpriced_block_count = _parse_unpriced_block_count(d.pop("unpriced_block_count", UNSET))
+
+        def _parse_warn_threshold_pct(data: object) -> Union[None, Unset, int]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, int], data)
+
+        warn_threshold_pct = _parse_warn_threshold_pct(d.pop("warn_threshold_pct", UNSET))
+
         budget_put = cls(
             monthly_limit_usd=monthly_limit_usd,
             enabled=enabled,
+            unpriced_block_count=unpriced_block_count,
+            warn_threshold_pct=warn_threshold_pct,
         )
 
         budget_put.additional_properties = d

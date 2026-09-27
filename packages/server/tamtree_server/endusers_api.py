@@ -7,8 +7,8 @@ user id, an email — so later work (widgets P8, channel adapters post-v1) maps 
 raw channel id to a durable identity through `resolve_end_user`.
 
 The merge endpoint folds two identities into one: it re-points every FK that
-references the source (`conversations`, `end_user_identities`, scope=user
-`agent_memories`) onto the target and deletes the source, so a person first
+references the source (`conversations`, `runs`, `end_user_identities`,
+scope=user `agent_memories`) onto the target and deletes the source, so a person first
 seen as an anonymous widget visitor and later as a signed-in email becomes one
 memory subject.
 """
@@ -115,7 +115,9 @@ async def resolve_end_user(
     The caller must already have set `app.workspace_id` on `conn`. The UNIQUE
     (workspace_id, channel, external_id) constraint serializes concurrent
     creates: a racing insert raises `IntegrityError`, and we re-select the row
-    the winner wrote.
+    the winner wrote. The inserts run in a savepoint so that the failed one
+    rolls back alone. Without it the re-select would run in an aborted
+    transaction and fail, which made the race a 500 instead of an adoption.
     """
     select_identity = text(
         "SELECT end_user_id FROM end_user_identities"
@@ -128,27 +130,15 @@ async def resolve_end_user(
 
     end_user_id = str(uuid7())
     try:
-        await conn.execute(
-            text(
-                "INSERT INTO end_users (id, workspace_id, display_name)"
-                " VALUES (:id, :workspace_id, :display_name)"
-            ),
-            {"id": end_user_id, "workspace_id": workspace_id, "display_name": display_name},
-        )
-        await conn.execute(
-            text(
-                "INSERT INTO end_user_identities"
-                " (id, workspace_id, end_user_id, channel, external_id)"
-                " VALUES (:id, :workspace_id, :end_user_id, :channel, :external_id)"
-            ),
-            {
-                "id": str(uuid7()),
-                "workspace_id": workspace_id,
-                "end_user_id": end_user_id,
-                "channel": channel,
-                "external_id": external_id,
-            },
-        )
+        async with conn.begin_nested():
+            await _insert_identity(
+                conn,
+                workspace_id,
+                end_user_id,
+                channel=channel,
+                external_id=external_id,
+                display_name=display_name,
+            )
     except IntegrityError:
         # A concurrent resolver won the UNIQUE race — adopt its identity.
         winner = (await conn.execute(select_identity, params)).first()
@@ -156,6 +146,38 @@ async def resolve_end_user(
             raise
         return str(winner.end_user_id)
     return end_user_id
+
+
+async def _insert_identity(
+    conn: AsyncConnection,
+    workspace_id: str,
+    end_user_id: str,
+    *,
+    channel: str,
+    external_id: str,
+    display_name: str,
+) -> None:
+    await conn.execute(
+        text(
+            "INSERT INTO end_users (id, workspace_id, display_name)"
+            " VALUES (:id, :workspace_id, :display_name)"
+        ),
+        {"id": end_user_id, "workspace_id": workspace_id, "display_name": display_name},
+    )
+    await conn.execute(
+        text(
+            "INSERT INTO end_user_identities"
+            " (id, workspace_id, end_user_id, channel, external_id)"
+            " VALUES (:id, :workspace_id, :end_user_id, :channel, :external_id)"
+        ),
+        {
+            "id": str(uuid7()),
+            "workspace_id": workspace_id,
+            "end_user_id": end_user_id,
+            "channel": channel,
+            "external_id": external_id,
+        },
+    )
 
 
 @endusers_router.get("")
@@ -204,6 +226,11 @@ async def merge_end_users(
         await conn.execute(
             text("UPDATE conversations SET end_user_id = :target WHERE end_user_id = :source"),
             args,
+        )
+        # Engine API B1: an API-triggered run carries its own end user. Left
+        # behind, the source's DELETE below would null it (ON DELETE SET NULL).
+        await conn.execute(
+            text("UPDATE runs SET end_user_id = :target WHERE end_user_id = :source"), args
         )
         await conn.execute(
             text(

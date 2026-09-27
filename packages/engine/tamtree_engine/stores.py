@@ -66,6 +66,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "AgentSource",
+    "CallbackDirectory",
     "CodePackageGateway",
     "ErrorReporter",
     "EvalGateway",
@@ -235,6 +236,15 @@ class OutputDeliverer(Protocol):
     at-least-once delivery attempts collapse to one send."""
 
     async def deliver(self, run_id: str, idempotency_key: str, payload: Any) -> None: ...
+
+
+@runtime_checkable
+class CallbackDirectory(Protocol):
+    """Engine API E1: does this flow have somewhere to deliver to? Asked once
+    per run, at plan load, so a run nobody listens to starts no delivery
+    workflow. Server-side: `flow_callbacks`, read under RLS."""
+
+    async def has_callback(self, workspace_id: str, flow_id: str) -> bool: ...
 
 
 @runtime_checkable
@@ -669,9 +679,16 @@ class GuardrailGateway(Protocol):
         self, workspace_id: str, *, agent_version_id: str | None = None
     ) -> list["GuardrailRule"]: ...
 
-    async def judge(self, workspace_id: str) -> Callable[[str, str], Awaitable[str]] | None:
+    async def judge(
+        self, workspace_id: str, *, run_id: str | None = None, step_id: str | None = None
+    ) -> Callable[[str, str], Awaitable[str]] | None:
         """An async `(system_prompt, user_prompt) -> completion_text` bound
-        to the workspace's guardrail model profile, or None when unset."""
+        to the workspace's guardrail model profile, or None when unset.
+
+        `run_id`/`step_id` attribute the judge's own spend to the step that
+        provoked it. Optional: the API preview endpoints call a judge with no
+        run behind them, and their spend ledgers unattributed rather than not
+        at all."""
         ...
 
     async def record_event(self, record: "GuardrailEventRecord") -> None: ...

@@ -7,13 +7,20 @@
  */
 
 import type { CodeLanguage } from '../CodeEditor';
+import { makePathRef } from '../expression-pills';
 import { segmentFor, stepSource } from '../pill-types';
 import { inputAccessor, itemAccessor, itemLoopSnippet } from '../steppanel/code-accessors';
+import type { InputArg } from '../steppanel/code-data';
+import { resolveInputName } from '../steppanel/code-input-rows';
 import type { CatalogField, CatalogStep } from './catalog';
 
 /** What an indirect pick (D-CN1 option 2) does besides inserting text: an
  *  Input Data row appears, visibly, carrying an expression that reaches the
- *  step the picker cannot read directly. */
+ *  step the picker cannot read directly.
+ *
+ *  Absent when the pick lands on a row that already exists — see
+ *  `codeInsertStrategy` below. "No side effect" is the whole of "reuse": the
+ *  text points at the row that is there and no param is touched. */
 export interface InsertSideEffect {
   kind: 'add-input-row';
   /** The new row's key — also the name the inserted text reads via
@@ -52,24 +59,42 @@ export interface InsertStrategy {
   /** What lands in the target for this field of this step. */
   spell(field: CatalogField, step: CatalogStep): string;
   /** Offered when a step is not directly readable (D-CN1 option 2). Returning
-   *  null means the row is shown disabled with `reason`. */
+   *  null means the row is shown disabled with `reason`; returning a result
+   *  with no `sideEffect` means the read it spells already has an Input Data
+   *  row and nothing needs creating. */
   spellIndirect?(
     field: CatalogField,
     step: CatalogStep,
-  ): { text: string; sideEffect: InsertSideEffect } | null;
+  ): { text: string; sideEffect?: InsertSideEffect } | null;
   /** Header microcopy — "Tap, drag, or press ⏎ to drop a field into your code". */
   verb: string;
 }
 
 /** `$node("id").json` plus the field's own subscript chain — the flow
- *  expression mini-language, not a code read. There is no shared speller for
- *  this the way `code-accessors.ts` is one for Python/JS, because until
- *  D-CN1 nothing in the product wrote a cross-step `$node()` reference from a
- *  picker; this is the first caller. Bracket form throughout, same reason
- *  `code-accessors.ts` gives for its own bracket form: an author-supplied
- *  step id or field name is never guaranteed to survive dot access. */
-function nodeFieldExpression(stepId: string, chain: string): string {
-  return `{{ $node(${JSON.stringify(stepId)}).json${chain} }}`;
+ *  expression mini-language, not a code read.
+ *
+ *  It used to spell the reference itself, on the argument that nothing in the
+ *  product wrote a cross-step `$node()` from a picker before D-CN1 and so
+ *  there was no shared speller to compose. `makePathRef` is now that speller:
+ *  it is where the *port* rule lives ("written only when it is not `main`"),
+ *  and a second copy of that rule here is how an Input Data row would end up
+ *  bridging to the wrong output of an If. The string is unchanged for an
+ *  ordinary step — `JSON.stringify` and `escapeLiteral` agree on every id. */
+function nodeFieldExpression(stepId: string, chain: string, port?: string): string {
+  return makePathRef(stepId, chain, port).raw;
+}
+
+/** Which step, and which of its outputs, a catalogue group reads from. A
+ *  group with no explicit `source` is the step with its own id on `main` —
+ *  what Code's catalogue has always meant. When there *is* one, it is read
+ *  rather than `step.id`, because a step that declares several outputs
+ *  contributes one group per port and those groups need distinct ids while
+ *  naming the same node. */
+function stepAddress(step: CatalogStep): { nodeId: string; port?: string } {
+  if (step.source?.kind === 'step') {
+    return { nodeId: step.source.nodeId, port: step.source.port };
+  }
+  return { nodeId: step.id };
 }
 
 /**
@@ -84,20 +109,29 @@ function nodeFieldExpression(stepId: string, chain: string): string {
 // (`itemAccessor`/`inputAccessor` return the same bracket form in Python and
 // JS). `loopSnippet`, just below, is the one thing in this module that *is*
 // language-specific, and it stays its own function for exactly that reason.
-export function codeInsertStrategy(): InsertStrategy {
+// `existing` is the Input Data rows already on the step, and it is what stops
+// the picker writing a flow that cannot run. An indirect pick used to spell
+// both halves from `field.label` with nothing consulting the card, so picking
+// one field twice, or picking `text` on two different steps, produced two rows
+// sharing a name — which `build_inputs` refuses outright, one run later, inside
+// a node that never executed. `resolveInputName` decides the name once and both
+// halves read it off that decision; the caller defaults it to `[]` only in the
+// sense that a step with no rows yet has none.
+export function codeInsertStrategy(existing: readonly InputArg[] = []): InsertStrategy {
   return {
     verb: 'Tap, drag, or press ⏎ to drop a field into your code',
     spell(field) {
       return itemAccessor(field.path);
     },
     spellIndirect(field, step) {
+      const { nodeId, port } = stepAddress(step);
+      const expression = nodeFieldExpression(nodeId, field.path, port);
+      const { name, reused } = resolveInputName(existing, field.label, expression);
       return {
-        text: inputAccessor(field.label),
-        sideEffect: {
-          kind: 'add-input-row',
-          name: field.label,
-          expression: nodeFieldExpression(step.id, field.path),
-        },
+        text: inputAccessor(name),
+        // A reused row needs nothing created, so the pick carries no side
+        // effect at all — the one state that must not append.
+        sideEffect: reused ? undefined : { kind: 'add-input-row', name, expression },
       };
     },
   };

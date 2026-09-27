@@ -135,11 +135,14 @@ async def api(stack: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
 
 
 async def _activate(
-    api: httpx.AsyncClient, definition: dict[str, Any]
+    api: httpx.AsyncClient, definition: dict[str, Any], name: str = "poll flow"
 ) -> tuple[httpx.Response, str]:
-    """Create → publish → activate; returns the activate response and flow id."""
+    """Create → publish → activate; returns the activate response and flow id.
+    `name` defaults to a shared literal — fine for the tests that call this
+    once, but a workspace's flow names are unique now (migration `0092`), so a
+    test that activates two flows in the same workspace must pass two."""
     created = await api.post(
-        "/api/flows", json={"name": "poll flow", "definition": definition}, headers=CSRF
+        "/api/flows", json={"name": name, "definition": definition}, headers=CSRF
     )
     assert created.status_code == 201, created.text
     flow_id = str(created.json()["id"])
@@ -275,9 +278,9 @@ async def test_per_workspace_cap_blocks_activation(
     api: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("TAMTREE_MAX_POLLING_TRIGGERS_PER_WORKSPACE", "1")
-    first, _ = await _activate(api, _definition())
+    first, _ = await _activate(api, _definition(), name="poll flow 1")
     assert first.status_code == 200, first.text
-    second, _ = await _activate(api, _definition())
+    second, _ = await _activate(api, _definition(), name="poll flow 2")
     assert second.status_code == 422
     assert second.json()["error"]["code"] == "validation_error"
 
@@ -395,7 +398,7 @@ async def test_trigger_attention_lists_errored_triggers_by_flow(
     in error, named by its flow, so the Runs page can warn an owner a workflow
     stopped triggering — a healthy trigger never appears."""
     _, bad_flow = await _activate(api, _definition())
-    _, good_flow = await _activate(api, _definition())
+    _, good_flow = await _activate(api, _definition(), name="poll flow (healthy)")
     bad_row = await _poll_trigger_row(admin_engine, bad_flow)
     good_row = await _poll_trigger_row(admin_engine, good_flow)
     assert bad_row is not None and good_row is not None

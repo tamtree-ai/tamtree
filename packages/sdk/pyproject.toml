@@ -7,7 +7,7 @@ name = "tamtree-sdk"
 # plugins already pin (`[contracts] sdk = "^1.x"`, §17.8/§20.3) and it is
 # maintained with real discipline — every bump carries the reasoning for why it
 # is additive. A second version line on the same artifact would be a number
-# nobody maintains and everybody reads: `tamtree-sdk>=1.40,<2` means "speaks
+# nobody maintains and everybody reads: `tamtree-sdk>=1.45,<2` means "speaks
 # contracts 1.x", which is the only thing a consumer wants from this pin. The
 # App Runtime agent's floor is exactly that expression, one repo away.
 dynamic = ["version"]

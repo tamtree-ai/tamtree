@@ -472,6 +472,29 @@ class ApprovalNode:
                 ),
             },
             {
+                "name": "subject",
+                "label": "What exactly is approved",
+                "type": "string",
+                "default": "",
+                "description": (
+                    "A short identifier for the thing being decided — an invoice number, a "
+                    "content digest — shown to the reviewer and recorded with the decision, "
+                    "so the audit says what was approved and not only that something was. "
+                    "Expressions resolve against the first input item."
+                ),
+            },
+            {
+                "name": "preview",
+                "label": "Attachment to preview",
+                "type": "string",
+                "default": "",
+                "description": (
+                    "The attachment the reviewer should watch, hear or see before deciding, "
+                    "e.g. video. Leave blank to offer every video, audio or image attachment "
+                    "the step is holding (up to six)."
+                ),
+            },
+            {
                 "name": "timeout_s",
                 "label": "Wait for",
                 "type": "number",

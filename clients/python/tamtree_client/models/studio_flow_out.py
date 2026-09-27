@@ -44,6 +44,8 @@ class StudioFlowOut:
             publish_status (Union[Unset, StudioFlowOutPublishStatus]):  Default: StudioFlowOutPublishStatus.IDLE.
             sub_workflow_ids (Union[Unset, list[str]]):
             tags (Union[Unset, list['FlowTagOut']]):
+            template_install_id (Union[None, Unset, str]):
+            template_package_name (Union[None, Unset, str]):
     """
 
     created_at: datetime.datetime
@@ -61,6 +63,8 @@ class StudioFlowOut:
     publish_status: Union[Unset, StudioFlowOutPublishStatus] = StudioFlowOutPublishStatus.IDLE
     sub_workflow_ids: Union[Unset, list[str]] = UNSET
     tags: Union[Unset, list["FlowTagOut"]] = UNSET
+    template_install_id: Union[None, Unset, str] = UNSET
+    template_package_name: Union[None, Unset, str] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -121,6 +125,18 @@ class StudioFlowOut:
                 tags_item = tags_item_data.to_dict()
                 tags.append(tags_item)
 
+        template_install_id: Union[None, Unset, str]
+        if isinstance(self.template_install_id, Unset):
+            template_install_id = UNSET
+        else:
+            template_install_id = self.template_install_id
+
+        template_package_name: Union[None, Unset, str]
+        if isinstance(self.template_package_name, Unset):
+            template_package_name = UNSET
+        else:
+            template_package_name = self.template_package_name
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -149,6 +165,10 @@ class StudioFlowOut:
             field_dict["sub_workflow_ids"] = sub_workflow_ids
         if tags is not UNSET:
             field_dict["tags"] = tags
+        if template_install_id is not UNSET:
+            field_dict["template_install_id"] = template_install_id
+        if template_package_name is not UNSET:
+            field_dict["template_package_name"] = template_package_name
 
         return field_dict
 
@@ -236,6 +256,24 @@ class StudioFlowOut:
 
             tags.append(tags_item)
 
+        def _parse_template_install_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        template_install_id = _parse_template_install_id(d.pop("template_install_id", UNSET))
+
+        def _parse_template_package_name(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        template_package_name = _parse_template_package_name(d.pop("template_package_name", UNSET))
+
         studio_flow_out = cls(
             created_at=created_at,
             definition=definition,
@@ -252,6 +290,8 @@ class StudioFlowOut:
             publish_status=publish_status,
             sub_workflow_ids=sub_workflow_ids,
             tags=tags,
+            template_install_id=template_install_id,
+            template_package_name=template_package_name,
         )
 
         studio_flow_out.additional_properties = d

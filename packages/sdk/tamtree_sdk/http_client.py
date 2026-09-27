@@ -18,11 +18,13 @@ from urllib.parse import urlparse, urlunparse
 import httpx
 
 __all__ = [
+    "DEFAULT_MAX_RESPONSE_BYTES",
     "EgressPolicyError",
     "ResponseTooLargeError",
     "SafeHttpClient",
     "check_egress_host",
     "credential_auth_headers",
+    "get_bounded",
 ]
 
 
@@ -79,6 +81,10 @@ def credential_auth_headers(
 
 _DEFAULT_TIMEOUT = 30.0
 _DEFAULT_MAX_BYTES = 25 * 1024 * 1024
+
+#: The cap a client carries unless its constructor was told otherwise. Public
+#: so a caller raising it for one request can say what it is raising it from.
+DEFAULT_MAX_RESPONSE_BYTES = _DEFAULT_MAX_BYTES
 _MAX_REDIRECTS = 5
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 
@@ -207,14 +213,35 @@ class SafeHttpClient:
     async def __aexit__(self, *args: object) -> None:
         await self.aclose()
 
-    async def request(self, method: str, url: str | httpx.URL, **kwargs: Any) -> httpx.Response:
+    async def request(
+        self,
+        method: str,
+        url: str | httpx.URL,
+        *,
+        max_response_bytes: int | None = None,
+        **kwargs: Any,
+    ) -> httpx.Response:
+        """One request, with every SSRF control applied to every hop.
+
+        `max_response_bytes` raises or lowers the size cap **for this call
+        only** and is the sole thing it changes: the scheme allowlist, the
+        egress allowlist, DNS resolution pinning, private-range denial, SNI
+        and per-hop redirect re-validation all live in `_pin_request`, which
+        this does not touch and which still runs on every redirect. It exists
+        because a client is built once per node context with one cap, and a
+        node that must fetch one large artifact — a generated video, say — had
+        otherwise no way to ask for it short of reaching around this class,
+        which is the hole SEC-C1 closes. Prefer `get_bounded`, which is typed
+        for the `httpx.AsyncClient` a node is handed.
+        """
+        limit = self._max_bytes if max_response_bytes is None else max_response_bytes
         current = httpx.URL(str(url))
         for hop in range(_MAX_REDIRECTS + 1):
             pinned = await self._pin_request(method, current, **kwargs)
             stream_response = await self._client.send(pinned, stream=True)
             redirect_codes = (301, 302, 303, 307, 308)
             if stream_response.status_code not in redirect_codes or hop == _MAX_REDIRECTS:
-                body = await _read_bounded(stream_response, self._max_bytes)
+                body = await _read_bounded(stream_response, limit)
                 return httpx.Response(
                     status_code=stream_response.status_code,
                     headers=stream_response.headers,
@@ -272,3 +299,54 @@ class SafeHttpClient:
         extensions = dict(kwargs.pop("extensions", {}) or {})
         extensions.setdefault("sni_hostname", host)
         return httpx.Request(method, pinned_url, headers=headers, extensions=extensions, **kwargs)
+
+
+async def get_bounded(
+    client: httpx.AsyncClient,
+    url: str | httpx.URL,
+    *,
+    max_bytes: int,
+    **kwargs: Any,
+) -> httpx.Response:
+    """GET one resource under an explicit size cap, streaming as it reads.
+
+    **Why this exists.** `ctx.http()` hands a node a client built once, with
+    one `max_response_bytes` for every call it will ever make — and the
+    constructor is the only place that value can be set, so a node has no
+    override to reach for. That is right for the ordinary case and wrong for
+    the one where a step's whole job is to fetch a large artifact that a
+    provider will stop serving shortly: a generated video, a rendered export.
+    Without a seam the only ways out are to raise the cap for every request a
+    node makes, or to reach around `SafeHttpClient` entirely — and the second
+    is exactly the hole SEC-C1 exists to close, so it is not a way out at all.
+
+    **What it does not relax.** Only the size cap. On a `SafeHttpClient` the
+    request goes through the same `request()` path as every other call, so the
+    scheme allowlist, egress allowlist, DNS pinning, private-range denial, SNI
+    and per-hop redirect re-validation are unchanged and still apply to every
+    redirect. `max_bytes` is required and has no default, so no caller raises
+    the cap by accident.
+
+    **The bound is enforced while reading, not after.** Both branches stream
+    and stop at the limit, so an over-size body is abandoned mid-transfer
+    rather than buffered and then rejected — a cap that allocated the response
+    before refusing it would be a memory limit that raises memory use. A plain
+    `httpx.AsyncClient` (a test fake, a `MockTransport`) takes the second
+    branch and gets the same bound, and whatever egress controls it carries,
+    which for a fake is none — the controls come from the client the runtime
+    handed over, exactly as they do for every other call a node makes.
+
+    Raises `ResponseTooLargeError` when the body exceeds `max_bytes`.
+    """
+    if max_bytes <= 0:
+        raise ValueError("max_bytes must be positive")
+    if isinstance(client, SafeHttpClient):
+        return await client.request("GET", url, max_response_bytes=max_bytes, **kwargs)
+    async with client.stream("GET", str(url), **kwargs) as streamed:
+        body = await _read_bounded(streamed, max_bytes)
+        return httpx.Response(
+            status_code=streamed.status_code,
+            headers=streamed.headers,
+            content=body,
+            request=streamed.request,
+        )

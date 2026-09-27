@@ -1,3 +1,4 @@
+import datetime
 from http import HTTPStatus
 from typing import Any, Optional, Union
 
@@ -14,6 +15,12 @@ def _get_kwargs(
     *,
     limit: Union[Unset, int] = 50,
     cursor: Union[None, Unset, str] = UNSET,
+    flow_id: Union[None, Unset, str] = UNSET,
+    status: Union[None, Unset, list[str]] = UNSET,
+    since: Union[None, Unset, datetime.datetime] = UNSET,
+    until: Union[None, Unset, datetime.datetime] = UNSET,
+    end_user_id: Union[None, Unset, str] = UNSET,
+    end_user_ref: Union[None, Unset, str] = UNSET,
 ) -> dict[str, Any]:
     params: dict[str, Any] = {}
 
@@ -25,6 +32,55 @@ def _get_kwargs(
     else:
         json_cursor = cursor
     params["cursor"] = json_cursor
+
+    json_flow_id: Union[None, Unset, str]
+    if isinstance(flow_id, Unset):
+        json_flow_id = UNSET
+    else:
+        json_flow_id = flow_id
+    params["flow_id"] = json_flow_id
+
+    json_status: Union[None, Unset, list[str]]
+    if isinstance(status, Unset):
+        json_status = UNSET
+    elif isinstance(status, list):
+        json_status = status
+
+    else:
+        json_status = status
+    params["status"] = json_status
+
+    json_since: Union[None, Unset, str]
+    if isinstance(since, Unset):
+        json_since = UNSET
+    elif isinstance(since, datetime.datetime):
+        json_since = since.isoformat()
+    else:
+        json_since = since
+    params["since"] = json_since
+
+    json_until: Union[None, Unset, str]
+    if isinstance(until, Unset):
+        json_until = UNSET
+    elif isinstance(until, datetime.datetime):
+        json_until = until.isoformat()
+    else:
+        json_until = until
+    params["until"] = json_until
+
+    json_end_user_id: Union[None, Unset, str]
+    if isinstance(end_user_id, Unset):
+        json_end_user_id = UNSET
+    else:
+        json_end_user_id = end_user_id
+    params["end_user_id"] = json_end_user_id
+
+    json_end_user_ref: Union[None, Unset, str]
+    if isinstance(end_user_ref, Unset):
+        json_end_user_ref = UNSET
+    else:
+        json_end_user_ref = end_user_ref
+    params["end_user_ref"] = json_end_user_ref
 
     params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
@@ -70,12 +126,34 @@ def sync_detailed(
     client: Union[AuthenticatedClient, Client],
     limit: Union[Unset, int] = 50,
     cursor: Union[None, Unset, str] = UNSET,
+    flow_id: Union[None, Unset, str] = UNSET,
+    status: Union[None, Unset, list[str]] = UNSET,
+    since: Union[None, Unset, datetime.datetime] = UNSET,
+    until: Union[None, Unset, datetime.datetime] = UNSET,
+    end_user_id: Union[None, Unset, str] = UNSET,
+    end_user_ref: Union[None, Unset, str] = UNSET,
 ) -> Response[Union[HTTPValidationError, RunPage]]:
     """List Runs
+
+     The workspace's runs, oldest first, cursor-paged (never offsets: the
+    list grows under you, and a uuid7 cursor stays stable across an insert).
+
+    Engine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`
+    (repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,
+    inclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`
+    (exact match on what `POST …/run` stored); and `end_user_id`, or the
+    app's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,
+    not a 404.
 
     Args:
         limit (Union[Unset, int]):  Default: 50.
         cursor (Union[None, Unset, str]):
+        flow_id (Union[None, Unset, str]):
+        status (Union[None, Unset, list[str]]):
+        since (Union[None, Unset, datetime.datetime]):
+        until (Union[None, Unset, datetime.datetime]):
+        end_user_id (Union[None, Unset, str]):
+        end_user_ref (Union[None, Unset, str]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -88,6 +166,12 @@ def sync_detailed(
     kwargs = _get_kwargs(
         limit=limit,
         cursor=cursor,
+        flow_id=flow_id,
+        status=status,
+        since=since,
+        until=until,
+        end_user_id=end_user_id,
+        end_user_ref=end_user_ref,
     )
 
     response = client.get_httpx_client().request(
@@ -102,12 +186,34 @@ def sync(
     client: Union[AuthenticatedClient, Client],
     limit: Union[Unset, int] = 50,
     cursor: Union[None, Unset, str] = UNSET,
+    flow_id: Union[None, Unset, str] = UNSET,
+    status: Union[None, Unset, list[str]] = UNSET,
+    since: Union[None, Unset, datetime.datetime] = UNSET,
+    until: Union[None, Unset, datetime.datetime] = UNSET,
+    end_user_id: Union[None, Unset, str] = UNSET,
+    end_user_ref: Union[None, Unset, str] = UNSET,
 ) -> Optional[Union[HTTPValidationError, RunPage]]:
     """List Runs
+
+     The workspace's runs, oldest first, cursor-paged (never offsets: the
+    list grows under you, and a uuid7 cursor stays stable across an insert).
+
+    Engine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`
+    (repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,
+    inclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`
+    (exact match on what `POST …/run` stored); and `end_user_id`, or the
+    app's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,
+    not a 404.
 
     Args:
         limit (Union[Unset, int]):  Default: 50.
         cursor (Union[None, Unset, str]):
+        flow_id (Union[None, Unset, str]):
+        status (Union[None, Unset, list[str]]):
+        since (Union[None, Unset, datetime.datetime]):
+        until (Union[None, Unset, datetime.datetime]):
+        end_user_id (Union[None, Unset, str]):
+        end_user_ref (Union[None, Unset, str]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -121,6 +227,12 @@ def sync(
         client=client,
         limit=limit,
         cursor=cursor,
+        flow_id=flow_id,
+        status=status,
+        since=since,
+        until=until,
+        end_user_id=end_user_id,
+        end_user_ref=end_user_ref,
     ).parsed
 
 
@@ -129,12 +241,34 @@ async def asyncio_detailed(
     client: Union[AuthenticatedClient, Client],
     limit: Union[Unset, int] = 50,
     cursor: Union[None, Unset, str] = UNSET,
+    flow_id: Union[None, Unset, str] = UNSET,
+    status: Union[None, Unset, list[str]] = UNSET,
+    since: Union[None, Unset, datetime.datetime] = UNSET,
+    until: Union[None, Unset, datetime.datetime] = UNSET,
+    end_user_id: Union[None, Unset, str] = UNSET,
+    end_user_ref: Union[None, Unset, str] = UNSET,
 ) -> Response[Union[HTTPValidationError, RunPage]]:
     """List Runs
+
+     The workspace's runs, oldest first, cursor-paged (never offsets: the
+    list grows under you, and a uuid7 cursor stays stable across an insert).
+
+    Engine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`
+    (repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,
+    inclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`
+    (exact match on what `POST …/run` stored); and `end_user_id`, or the
+    app's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,
+    not a 404.
 
     Args:
         limit (Union[Unset, int]):  Default: 50.
         cursor (Union[None, Unset, str]):
+        flow_id (Union[None, Unset, str]):
+        status (Union[None, Unset, list[str]]):
+        since (Union[None, Unset, datetime.datetime]):
+        until (Union[None, Unset, datetime.datetime]):
+        end_user_id (Union[None, Unset, str]):
+        end_user_ref (Union[None, Unset, str]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -147,6 +281,12 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         limit=limit,
         cursor=cursor,
+        flow_id=flow_id,
+        status=status,
+        since=since,
+        until=until,
+        end_user_id=end_user_id,
+        end_user_ref=end_user_ref,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -159,12 +299,34 @@ async def asyncio(
     client: Union[AuthenticatedClient, Client],
     limit: Union[Unset, int] = 50,
     cursor: Union[None, Unset, str] = UNSET,
+    flow_id: Union[None, Unset, str] = UNSET,
+    status: Union[None, Unset, list[str]] = UNSET,
+    since: Union[None, Unset, datetime.datetime] = UNSET,
+    until: Union[None, Unset, datetime.datetime] = UNSET,
+    end_user_id: Union[None, Unset, str] = UNSET,
+    end_user_ref: Union[None, Unset, str] = UNSET,
 ) -> Optional[Union[HTTPValidationError, RunPage]]:
     """List Runs
+
+     The workspace's runs, oldest first, cursor-paged (never offsets: the
+    list grows under you, and a uuid7 cursor stays stable across an insert).
+
+    Engine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`
+    (repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,
+    inclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`
+    (exact match on what `POST …/run` stored); and `end_user_id`, or the
+    app's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,
+    not a 404.
 
     Args:
         limit (Union[Unset, int]):  Default: 50.
         cursor (Union[None, Unset, str]):
+        flow_id (Union[None, Unset, str]):
+        status (Union[None, Unset, list[str]]):
+        since (Union[None, Unset, datetime.datetime]):
+        until (Union[None, Unset, datetime.datetime]):
+        end_user_id (Union[None, Unset, str]):
+        end_user_ref (Union[None, Unset, str]):
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -179,5 +341,11 @@ async def asyncio(
             client=client,
             limit=limit,
             cursor=cursor,
+            flow_id=flow_id,
+            status=status,
+            since=since,
+            until=until,
+            end_user_id=end_user_id,
+            end_user_ref=end_user_ref,
         )
     ).parsed

@@ -335,7 +335,111 @@ from typing import Final
 # longer a candidate for that fallback, so a body whose steps all emitted
 # nothing now returns nothing instead of the pass's own input echoed back as
 # though it were output. `^1.x` pins load unchanged.
-# 1.32.0 (external-runtime batch 1, D16): additive — a new `tamtree_sdk.sandbox`
+# 1.32.0 (agent-step autonomy): behaviour change on `ExecutionContext.run_tool`
+# — a `side_effecting` ToolSpec is no longer refused outright. It executes when
+# the spec carries `allow_autonomous` (SEC-F3/§6.8's per-tool, audit-logged
+# opt-out from the approval gate, already on `ToolSpec` and already honored by
+# the crew harness); without the flag it is refused exactly as before, because a
+# pipeline step still has no §6.8 seam to park on. No signature changed and no
+# field was added, so a node written against 1.31.0 compiles and runs unchanged
+# — but it may now be handed a side-effecting tool where the seam previously
+# guaranteed it could not be, which is why this is recorded rather than silent.
+# The engine also now mints the §17.6 idempotency key for such calls
+# (`{run_id}:{node_id}:{ordinal}:{input digest}`) instead of passing None, so an
+# activity retry dedups an identical call rather than acting twice. `^1.x` pins
+# load unchanged.
+# 1.33.0 (tool advertisement): additive — `ToolSpec.description` and
+# `ToolSpec.input_schema`, plus `advertised_description()` /
+# `advertised_input_schema()` which derive what the model is shown from them.
+# Both fields default empty and the accessors then return exactly the pre-1.33
+# advertisement (`"Execute the {id} tool."` and an open `input` object), so a
+# plugin that constructs a `ToolSpec` positionally or omits them is unaffected
+# and `^1.x` pins load unchanged.
+# Why it was needed: the catalog has synced every MCP tool's description and
+# JSON Schema since the servers feature shipped, but nothing carried them from
+# the `tools` row to the model. Every agent — crew and pipeline step alike — was
+# offered `input: object` with no fields named, so any tool with required
+# arguments was uncallable in practice: the model guessed, the server rejected
+# the call on validation, and the agent gave up. The resolver now projects both
+# columns on the agent-version *and* the crew-member path, so the same tool is
+# advertised identically wherever it is attached.
+# 1.34.0 (bounded download): additive — `tamtree_sdk.http_client.get_bounded`,
+# a new importable surface, `ResponseTooLargeError` promoted to the package
+# root and to `tamtree_plugin_sdk` (a caller that can raise the cap has to
+# be able to catch it hitting one), plus an optional keyword-only
+# `max_response_bytes` on `SafeHttpClient.request` that overrides the size
+# cap for one call. Nothing else is relaxed: the scheme allowlist, egress
+# allowlist, DNS pinning, private-range denial, SNI and per-hop redirect
+# re-validation all live in `_pin_request`, which is untouched and still
+# runs on every hop. No signature lost a parameter and no default changed,
+# so a plugin written against 1.33.0 compiles and behaves identically, and
+# `^1.x` pins load unchanged.
+#
+# Why it was needed: a client is built once per node context with one
+# `max_response_bytes`, and the constructor is the only place that value
+# can be set — `ExecutionContext.http()` builds it with `block_private` and
+# `egress_allowlist` alone. A node whose whole job is fetching one large
+# artifact from a URL that expires shortly (a generated video) therefore
+# had two options: raise the cap for every request the node ever makes, or
+# reach around `SafeHttpClient` with raw httpx — and the second is exactly
+# the hole SEC-C1 exists to close. `max_bytes` is required on `get_bounded`
+# and has no default, so no caller raises the cap by accident.
+## 1.35.0 (video-generation V3.2): additive — the curated-tool contract becomes
+# reachable from outside the monorepo. A new `tamtree_sdk.curated` module holds
+# `CuratedBackend` / `Preset` and their payloads (`MediaLimits`, `PresetOutput`,
+# `CompiledCommand`, `CuratedCompileError`), all six re-exported from the
+# package root and from `tamtree_plugin_sdk`; and a new entry-point group
+# `tamtree.curated_backends` (kind `curated_backend`) registers one, with
+# `registry.curated_backends()` to read them back.
+#
+# Why it was needed: D11 already asserted that `CuratedBackend`/`Preset` were
+# "structural Protocols registered into a shared registry", and none of that was
+# true — the three names lived in `packages/nodes`, the plugin SDK exported no
+# curated symbol, and no group existed. A plugin adding a curated tool had to
+# import `tamtree_nodes.curated` directly, coupling a published distribution to
+# an unversioned internal module. The objects themselves are not new and the
+# in-tree ffmpeg backend is unchanged; `tamtree_nodes.curated` re-exports every
+# moved name under its old spelling, so no existing import changes.
+#
+# What deliberately did **not** move is the point of the split:
+# `CuratedCliToolRuntime`, the SEC-D3 hosted gate and the SEC-D1 sandbox stay
+# server-side. The group contributes a *backend* — a binary path, a preset
+# vocabulary and a fixed argv — never a runtime, so a plugin cannot reach
+# isolation internals or weaken them. No Protocol gained a member and no
+# signature changed; `^1.x` pins load unchanged.
+
+## 1.36.0 (video-generation V3.2): additive — `MediaLimits` gains
+# `limit_address_space: bool = True`, and `CuratedCliToolRuntime` passes it to
+# `run_sandboxed`. Existing backends are unaffected by construction: the
+# default is the behaviour they already had, and the field is keyword-optional
+# on a frozen dataclass, so every current `MediaLimits(...)` call still
+# type-checks and still gets `RLIMIT_AS`.
+#
+# Why it was needed: `RLIMIT_AS` caps *virtual* address space, and a browser
+# reserves an enormous amount of it at startup — measured ~6 TB of VmSize
+# against ~890 MB of RSS. The V0.3 spike drove the shipped `run_sandboxed`
+# with the exact parameters `CuratedCliToolRuntime` passes today and the child
+# was dead in 0.2s, inside Node's own startup, before any tool code ran:
+# `WebAssembly.instantiate(): Out of memory`. `run_sandboxed` has had the
+# `limit_address_space=False` escape hatch since T2.1 and documents it for
+# precisely this case — but the curated runtime never passed it, so a curated
+# backend could not reach it. This closes that gap and nothing else.
+#
+# The asymmetry is deliberate: it is a **backend**-declared property, not a
+# node param and not a `ToolLimits` field. Whether a tool's memory use is
+# measurable by address space is a fact about the tool, and a workspace author
+# must not be able to switch off a resource control. A backend that declines it
+# owes a replacement ceiling and the docstring says so.
+
+#
+# ── Merge note (2026-09-27, S6 of the SDK separation) ─────────────────────────
+# `main` and the external-runtime branch both numbered their changes from 1.31.0
+# while apart, so 1.32.0 to 1.36.0 meant two different things. On merge, `main`'s
+# entries above kept their numbers and the branch's below moved up by five:
+# its 1.32.0 to 1.40.0 are now 1.37.0 to 1.45.0. The `tamtree-sdk 1.40.0` once
+# rehearsed on TestPyPI (deleted 2026-09-27) is this file's 1.45.0. Planning notes
+# written on the branch before this date use the old numbers.
+# 1.37.0 (external-runtime batch 1, D16): additive — a new `tamtree_sdk.sandbox`
 # module. The SEC-D1 primitives (`run_sandboxed`, `sandbox_env`,
 # `safe_workdir_path`, `SandboxResult`, `PayloadTooLarge`, `UnsafeWorkdirPath`,
 # `netns_isolation_available`, `MAX_PAYLOAD_BYTES`, `DEFAULT_FSIZE_BYTES`) move
@@ -354,7 +458,7 @@ from typing import Final
 # the SEC-D1 machinery itself, and a second importable name for the security
 # boundary is the one thing this move exists to prevent. An out-of-tree importer
 # (there is no known one) updates the import path. `^1.x` pins load unchanged.
-# 1.33.0 (external-runtime batch 1, D16): additive — `ToolSpec.kind` gains
+# 1.38.0 (external-runtime batch 1, D16): additive — `ToolSpec.kind` gains
 # `"app"`, a published versioned App executed in the workspace's own runtime pod
 # through `GrpcWorkspaceRuntime`, and `tamtree_sdk.workspace_runtime` is the new
 # module holding that driver. The kind is the same widening as 1.4.0's
@@ -366,7 +470,7 @@ from typing import Final
 # without the extra fails with a message that names it. The App *node* is batch
 # 6; the kind lands here early because a driver branch no ToolSpec can reach is
 # dead code, and dead code is not testable. `^1.x` pins load unchanged.
-# 1.34.0 (external-runtime batch 6, D16): additive — `tamtree_sdk.workspace_runtime`
+# 1.39.0 (external-runtime batch 6, D16): additive — `tamtree_sdk.workspace_runtime`
 # names its three configuration refusals (`CLIENT_NOT_INSTALLED`,
 # `NO_WORKSPACE_RUNTIME`, `NO_APP_RUNTIME_CONFIGURED`) and exports
 # `is_runtime_configuration_refusal()` so a node can tell "this deployment cannot
@@ -376,7 +480,7 @@ from typing import Final
 # the second is unchanged. Constants and one predicate only — no Protocol gained
 # a member, and a driver that ignores all four behaves exactly as before, so
 # `^1.x` pins load unchanged.
-# 1.35.0 (external-runtime batch 7, D16): additive — `tamtree_sdk.sandbox`
+# 1.40.0 (external-runtime batch 7, D16): additive — `tamtree_sdk.sandbox`
 # gains `SandboxSetupError`, raised when a SEC-D1 control could not be applied
 # and the command therefore never ran. It exists because the controls moved out
 # of a `preexec_fn` and into a post-exec shim (`_sandbox_shim`, private), which
@@ -393,7 +497,7 @@ from typing import Final
 # no longer be confused with the code exiting non-zero. Everything else — the
 # rlimits, the netns, the workdir, the caps, the exit codes, `FileNotFoundError`
 # for a command that does not exist — is unchanged. `^1.x` pins load unchanged.
-# 1.36.0 (external-runtime batch 8, D16): `EndpointResolver.resolve()` takes the
+# 1.41.0 (external-runtime batch 8, D16): `EndpointResolver.resolve()` takes the
 # tool `kind` being dispatched (`resolve(workspace_id, *, kind="code")`), and
 # `GrpcWorkspaceRuntime` passes it. Widening a Protocol method, so it is not
 # purely additive: an out-of-tree resolver (there is no known one) must accept
@@ -411,7 +515,7 @@ from typing import Final
 # may not. Which kinds the floor gates is the control plane's policy, so the
 # kind travels to the resolver rather than the policy travelling to the driver.
 # `^1.x` pins load unchanged.
-# 1.37.0 (external-runtime batch 8, D16): additive — `APP_WAKE_BUDGET_S` and
+# 1.42.0 (external-runtime batch 8, D16): additive — `APP_WAKE_BUDGET_S` and
 # `GrpcWorkspaceRuntime(wake_budget_s=…)`. An App step's client deadline is
 # widened by the budget so the *agent* can wait out a pod that is not serving
 # yet; a Code step's is unchanged. D-RT10 (a) gives a pinned App version a
@@ -421,7 +525,7 @@ from typing import Final
 # only process with a route to that pod; the grant belongs here because the
 # deadline does. Keyword-only with a default, and no Protocol gained a member,
 # so `^1.x` pins load unchanged.
-# 1.38.0 (external-runtime batch 9, D16): `ExecutionContext.report_logs(lines)`
+# 1.43.0 (external-runtime batch 9, D16): `ExecutionContext.report_logs(lines)`
 # — the seam that carries a step's captured stdout out of the worker log and
 # onto its `run_steps` row, where the run view can show it to the tenant who
 # wrote the code. Not purely additive: it is a new member on a
@@ -435,18 +539,18 @@ from typing import Final
 # returned it with the result, and then dropped it into `ctx.logger` — the
 # platform's log, an operator's view. The author of the code had no way to read
 # their own output back, which `docs/extend/apps.md` said in as many words.
-# 1.39.0 (external-runtime batch 10, D16/D-RT9): additive — `tamtree_sdk.
+# 1.44.0 (external-runtime batch 10, D16/D-RT9): additive — `tamtree_sdk.
 # app_calling`, the App calling convention as code. `render_call` and
 # `app_paths` were the App pod agent's, in the proprietary runtime repo; they
 # are here because `tamtree app run` has to reproduce a hosted App call exactly
 # and lives in this repo, which cannot import that one. Same argument as
-# `tamtree_sdk.sandbox` in 1.32.0: a security- or contract-shaped rule with two
+# `tamtree_sdk.sandbox` in 1.37.0: a security- or contract-shaped rule with two
 # implementations is two implementations that agree until the first fix lands
 # in one of them. The agent's `app_exec` is now an adapter over this module,
 # and the generated launcher text is unchanged — a byte of drift there is a
 # behaviour change for every published App. New module, nothing existing
 # altered, so `^1.x` pins load unchanged.
-# 1.40.0 (external-runtime, twelfth session): additive — `StepExecutionError`,
+# 1.45.0 (external-runtime, twelfth session): additive — `StepExecutionError`,
 # the mirror of `NodeConfigurationError` for a step that *ran* and went wrong,
 # plus the `workflow.step_failed` code the engine classifies it as. A node
 # raising it gets a retryable step failure whose banner carries `str(error)`
@@ -459,4 +563,4 @@ from typing import Final
 # new code in an append-only table, nothing existing altered, so `^1.x` pins
 # load unchanged — and a node that keeps raising `RuntimeError` keeps exactly
 # the behaviour it has today.
-CONTRACTS_VERSION: Final = "1.40.0"
+CONTRACTS_VERSION: Final = "1.45.0"

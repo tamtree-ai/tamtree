@@ -33,6 +33,18 @@ export function flowStatus(flow: StudioFlow): FlowStatus {
   return { label: 'Draft', tone: 'neutral' };
 }
 
+export type FlowStatusKey = 'draft' | 'published' | 'pending_gate' | 'blocked';
+
+/** The same four buckets `flowStatus` badges, as a stable key the `/flows`
+ *  Status filter can hold in state — the label is display copy and would tie
+ *  the filter's URL/state vocabulary to wording that is free to change. */
+export function flowStatusKey(flow: StudioFlow): FlowStatusKey {
+  if (flow.publish_status === 'blocked') return 'blocked';
+  if (flow.publish_status === 'pending_gate') return 'pending_gate';
+  if (flow.published_version > 0) return 'published';
+  return 'draft';
+}
+
 export interface FlowChip {
   count: number | string;
   label: string;

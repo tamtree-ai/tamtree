@@ -19,6 +19,7 @@ const step = (overrides: Partial<StepOut>): StepOut => ({
   tokens_in: 0,
   tokens_out: 0,
   cost_usd: 0,
+  cost_source: null,
   model: null,
   provider: null,
   started_at: null,
@@ -47,6 +48,12 @@ describe('runUsage', () => {
     expect(runUsage(run({ tokens_in: 120, tokens_out: 45, total_cost_usd: 0.31 }), steps)).toEqual({
       tokens: 165,
       cost: 0.31,
+      // The run row stores a total and not the sources behind it, so there is
+      // nothing honest to say about provenance here.
+      source: null,
+      unpricedSteps: 0,
+      meteredSteps: 0,
+      pinnedSteps: 0,
     });
   });
 
@@ -57,11 +64,98 @@ describe('runUsage', () => {
       step({ tokens_in: 100, tokens_out: 20, cost_usd: 0.02 }),
       step({ step_index: 1, node_id: 'b', tokens_in: 30, tokens_out: 10, cost_usd: 0.01 }),
     ];
-    expect(runUsage(run({ status: 'running' }), steps)).toEqual({ tokens: 160, cost: 0.03 });
+    expect(runUsage(run({ status: 'running' }), steps)).toEqual({
+      tokens: 160,
+      cost: 0.03,
+      source: null,
+      unpricedSteps: 0,
+      meteredSteps: 0,
+      pinnedSteps: 0,
+    });
   });
 
   it('falls back to the steps when a finished run never rolled up', () => {
     const steps = [step({ tokens_in: 5, tokens_out: 5, cost_usd: 0.1 })];
-    expect(runUsage(run(), steps)).toEqual({ tokens: 10, cost: 0.1 });
+    expect(runUsage(run(), steps)).toEqual({
+      tokens: 10,
+      cost: 0.1,
+      source: null,
+      unpricedSteps: 0,
+      meteredSteps: 0,
+      pinnedSteps: 0,
+    });
+  });
+
+  it('reports the weakest source in a summed run, not the best one', () => {
+    const steps = [
+      step({ tokens_in: 100, tokens_out: 20, cost_usd: 0.02, cost_source: 'billed' }),
+      step({
+        step_index: 1,
+        node_id: 'b',
+        tokens_in: 30,
+        tokens_out: 10,
+        cost_usd: 0.01,
+        cost_source: 'catalog',
+      }),
+    ];
+    expect(runUsage(run({ status: 'running' }), steps)).toMatchObject({
+      cost: 0.03,
+      source: 'catalog',
+      unpricedSteps: 0,
+      meteredSteps: 2,
+      pinnedSteps: 0,
+    });
+  });
+
+  it('counts the steps whose spend is in no total at all', () => {
+    // The unpriced step's tokens are real and its cost is null. Summing it as
+    // zero and saying nothing is the original bug; the count is the "saying".
+    const steps = [
+      step({ tokens_in: 100, tokens_out: 20, cost_usd: 0.02, cost_source: 'billed' }),
+      step({
+        step_index: 1,
+        node_id: 'b',
+        tokens_in: 900,
+        tokens_out: 400,
+        cost_usd: null,
+        cost_source: 'unpriced',
+      }),
+    ];
+    expect(runUsage(run({ status: 'running' }), steps)).toEqual({
+      tokens: 1420,
+      cost: 0.02,
+      source: 'unpriced',
+      unpricedSteps: 1,
+      meteredSteps: 2,
+      pinnedSteps: 0,
+    });
+  });
+
+  it('counts pinned steps, and keeps counting after the run has rolled up', () => {
+    // Run 01a0d34d: eight steps replayed pins and nothing metered ran. The run
+    // row's total is zero, so the steps are the only place the reason lives.
+    const steps = [
+      step({ node_id: 'script', origin: 'pinned' }),
+      step({ step_index: 1, node_id: 'narrate', origin: 'pinned' }),
+      step({ step_index: 2, node_id: 'draft', origin: 'executed' }),
+    ];
+    expect(runUsage(run(), steps)).toMatchObject({
+      cost: 0,
+      meteredSteps: 0,
+      pinnedSteps: 2,
+    });
+  });
+
+  it('still reports an unpriced step beside a finished run total', () => {
+    // Run 01a0d310: $2.88 on the run row, narration unpriced on its step.
+    const steps = [
+      step({ node_id: 'clip', cost_usd: 2.88, cost_source: 'billed' }),
+      step({ step_index: 1, node_id: 'narrate', cost_usd: null, cost_source: 'unpriced' }),
+    ];
+    expect(runUsage(run({ total_cost_usd: 2.88 }), steps)).toMatchObject({
+      cost: 2.88,
+      unpricedSteps: 1,
+      meteredSteps: 2,
+    });
   });
 });

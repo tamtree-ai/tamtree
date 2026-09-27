@@ -71,9 +71,9 @@ properties follow, and they are worth relying on:
   login. The plaintext link is returned exactly once; there is no "show me that
   invite again".
 - **API keys are separate from membership.** A key carries scopes
-  (`run:flow`, `read:runs`, `write:flows`, `read:apps`, `publish:app`, `admin`),
-  not a role, and is bound to a workspace. See
-  [API reference](api.md#authentication).
+  (`run:flow`, `read:runs`, `write:flows`, `read:usage`, `read:assets`,
+  `read:apps`, `publish:app`, `admin`), not a role, and is bound to a workspace.
+  See [API reference](api.md#authentication).
 
 ## The endpoints
 

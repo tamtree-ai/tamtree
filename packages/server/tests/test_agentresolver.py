@@ -4,11 +4,14 @@ content joined through their active versions, skills/tools in attach order.
 (SQL correctness; the agents-table worker grant is proven in test_agent_attach.)
 """
 
+import json
 import uuid
+from typing import Any
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_sdk.tools import ToolSpec
 from tamtree_server.agentresolver import PostgresAgentResolver
 
 
@@ -83,15 +86,31 @@ async def _seed_skill(engine: AsyncEngine, ws: str) -> str:
     return version_id
 
 
-async def _seed_tool(engine: AsyncEngine, ws: str, *, side_effecting: bool = False) -> str:
+async def _seed_tool(
+    engine: AsyncEngine,
+    ws: str,
+    *,
+    side_effecting: bool = False,
+    description: str = "",
+    input_schema: dict[str, Any] | None = None,
+) -> str:
     tool_id = str(uuid.uuid4())
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "INSERT INTO tools (id, workspace_id, name, kind, side_effecting, entrypoint)"
-                " VALUES (:id, :ws, :n, CAST('native' AS tool_kind), :se, 'do.thing')"
+                "INSERT INTO tools (id, workspace_id, name, kind, side_effecting, entrypoint,"
+                " description, input_schema)"
+                " VALUES (:id, :ws, :n, CAST('native' AS tool_kind), :se, 'do.thing',"
+                " :desc, CAST(:schema AS jsonb))"
             ),
-            {"id": tool_id, "ws": ws, "n": f"tool-{tool_id[:8]}", "se": side_effecting},
+            {
+                "id": tool_id,
+                "ws": ws,
+                "n": f"tool-{tool_id[:8]}",
+                "se": side_effecting,
+                "desc": description,
+                "schema": json.dumps(input_schema or {}),
+            },
         )
     return tool_id
 
@@ -185,6 +204,10 @@ async def test_resolve_agent_full(admin_engine: AsyncEngine) -> None:
             "endpoint": None,
             "entrypoint": "do.thing",
             "mcp_server_id": None,
+            # Contracts 1.33.0: projected even when empty, which is the case for
+            # every `native` tool -- `advertised_input_schema` falls back.
+            "description": "",
+            "input_schema": {},
         }
     ]
 
@@ -338,7 +361,44 @@ async def test_resolve_tools_returns_specs_in_the_given_id_order(
         "endpoint": None,
         "entrypoint": "do.thing",
         "mcp_server_id": None,
+        "description": "",
+        "input_schema": {},
     }
+
+
+async def test_both_projections_carry_the_advertisement_columns(
+    admin_engine: AsyncEngine,
+) -> None:
+    """Contracts 1.33.0. The catalog has stored every MCP tool's description and
+    JSON Schema since servers shipped; nothing carried them to the model, so an
+    agent was offered `input: object` with no fields named and a required-field
+    tool was uncallable. Both SQL paths must project them, or the same tool
+    would be advertised differently depending on whether it reached the model
+    through an agent's own attachment or through a crew member's `tool_ids`."""
+    ws = await _seed_workspace(admin_engine)
+    schema = {"type": "object", "properties": {"to": {"type": "string"}}, "required": ["to"]}
+    tool = await _seed_tool(admin_engine, ws, description="Send an email.", input_schema=schema)
+    agent_id = await _seed_agent(
+        admin_engine,
+        ws,
+        persona_id=None,
+        policy_ids=[],
+        skill_version_ids=[],
+        tool_ids=[tool],
+    )
+    resolver = PostgresAgentResolver(admin_engine)
+
+    resolved = await resolver.resolve_agent(ws, agent_id)
+    assert resolved is not None
+    by_agent = resolved["tools"][0]
+    by_id = (await resolver.resolve_tools(ws, [tool]))[0]
+
+    for spec in (by_agent, by_id):
+        assert spec["description"] == "Send an email."
+        assert spec["input_schema"] == schema
+    # ...and the model sees the same declaration either way.
+    assert ToolSpec.model_validate(by_agent).advertised_input_schema() == schema
+    assert ToolSpec.model_validate(by_id).advertised_description() == "Send an email."
 
 
 async def test_resolve_tools_reads_side_effecting_live(admin_engine: AsyncEngine) -> None:
@@ -560,23 +620,30 @@ async def test_attached_knowledge_becomes_a_search_tool(admin_engine: AsyncEngin
 
     resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
     assert resolved is not None
-    assert resolved["tools"] == [
-        {
-            "id": "knowledge_search",
-            "kind": "native",
-            "side_effecting": False,
-            "endpoint": None,
-            "entrypoint": "knowledge.search",
-            "mcp_server_id": None,
-            "config": {
-                "kb_ids": [docs, specs],  # attach order preserved
-                "kbs": [
-                    {"id": docs, "name": "Support docs", "description": "Refund policy."},
-                    {"id": specs, "name": "Product specs", "description": ""},
-                ],
-            },
-        }
-    ]
+    assert len(resolved["tools"]) == 1
+    spec = resolved["tools"][0]
+    # The binding, which the model must not see.
+    assert {k: v for k, v in spec.items() if k not in ("description", "input_schema")} == {
+        "id": "knowledge_search",
+        "kind": "native",
+        "side_effecting": False,
+        "endpoint": None,
+        "entrypoint": "knowledge.search",
+        "mcp_server_id": None,
+        "config": {
+            "kb_ids": [docs, specs],  # attach order preserved
+            "kbs": [
+                {"id": docs, "name": "Support docs", "description": "Refund policy."},
+                {"id": specs, "name": "Product specs", "description": ""},
+            ],
+        },
+    }
+    # Contracts 1.33.0: and the advertisement, which it must. `kb_id`/`query`
+    # are what the runtime refuses the call without, and the enum restates the
+    # allowlist where the model can read it rather than guess a base.
+    assert spec["description"]
+    assert spec["input_schema"]["required"] == ["kb_id", "query"]
+    assert spec["input_schema"]["properties"]["kb_id"]["enum"] == [docs, specs]
     # The addendum names what it may search; the author's own instructions stay
     # first, because this is a capability note rather than a directive.
     assert resolved["instructions"].startswith("Be helpful.")
@@ -612,4 +679,7 @@ async def test_a_deleted_knowledge_base_cannot_widen_the_allowlist(
     resolved = await PostgresAgentResolver(admin_engine).resolve_agent(ws, agent_id)
     assert resolved is not None
     assert resolved["tools"][0]["config"]["kb_ids"] == [kept]
+    # The advertised enum is the same list, or the model would be offered a base
+    # the runtime is about to refuse.
+    assert resolved["tools"][0]["input_schema"]["properties"]["kb_id"]["enum"] == [kept]
     assert "Doomed" not in resolved["instructions"]

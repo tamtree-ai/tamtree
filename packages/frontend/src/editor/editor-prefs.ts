@@ -20,6 +20,10 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+/* Type-only, and so erased at compile time: `crew-layout.ts` imports the two
+   functions below, and a value import back would be a real cycle. */
+import type { CrewLayout } from './crew-layout';
+
 const DOCK_KEY = 'tamtree.editor.dock';
 const FOCUS_PREFIX = 'tamtree.editor.focus.';
 const RECENT_KEY = 'tamtree.editor.recent-steps';
@@ -27,6 +31,7 @@ const DRAWER_HEIGHT_KEY = 'tamtree.editor.drawer-h';
 const CODE_HEIGHT_KEY = 'tamtree.editor.code-h';
 const CODE_SPLIT_KEY = 'tamtree.editor.code-split';
 const INSPECTOR_WIDTH_KEY = 'tamtree.editor.inspector-w';
+const CREW_LAYOUT_PREFIX = 'tamtree.editor.crew-layout.';
 
 /**
  * The keys **Reset layout** clears (E6) — the docks' sizes and open states, and
@@ -252,17 +257,22 @@ export const writeInspectorWidth = (width: number) => writeNumber(INSPECTOR_WIDT
 export const clearInspectorWidth = () => clearNumber(INSPECTOR_WIDTH_KEY);
 
 /**
- * The step types this author reached for last, most recent first (T4.3).
+ * What this author reached for last in one catalogue, most recent first (T4.3).
  *
- * Per user rather than per flow: "the six nodes I actually use" is a fact about
- * how someone builds, and the shortcut is worth most on a workflow they have
- * not opened before. Stored as type names, never manifests — a name that no
- * longer resolves (a plugin uninstalled since) is dropped at render time rather
- * than pinned here, so the list cannot outlive what is installed.
+ * Per user rather than per flow: "the six things I actually use" is a fact
+ * about how someone builds, and the shortcut is worth most on a workflow they
+ * have not opened before. Stored as opaque keys, never objects — a key that no
+ * longer resolves (a plugin uninstalled since, an agent deleted) is dropped at
+ * render time rather than pinned here, so the list cannot outlive what exists.
+ *
+ * **Keyed per catalogue**, which is why this takes a `key` rather than owning
+ * one. A pipeline's habits and a crew's are different habits: six agents at the
+ * top of the step picker would be six rows of noise, and the reverse is worse.
+ * `CataloguePicker` passes its adapter's key straight through.
  */
-export function readRecentSteps(): string[] {
+export function readRecent(key: string): string[] {
   try {
-    const raw = localStorage.getItem(RECENT_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -275,17 +285,72 @@ export function readRecentSteps(): string[] {
 
 /** Records a pick. Moves an existing entry to the front rather than duplicating
  *  it, and never grows past `RECENT_STEPS_MAX`. */
-export function pushRecentStep(typeName: string): string[] {
-  const next = [typeName, ...readRecentSteps().filter((name) => name !== typeName)].slice(
-    0,
-    RECENT_STEPS_MAX,
-  );
+export function pushRecent(key: string, id: string): string[] {
+  const next = [id, ...readRecent(key).filter((entry) => entry !== id)].slice(0, RECENT_STEPS_MAX);
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+    localStorage.setItem(key, JSON.stringify(next));
   } catch {
     // storage unavailable: the pick still lands, it just is not remembered
   }
   return next;
+}
+
+/** The step picker's own recents key, and the crew picker's. Named here beside
+ *  every other storage key rather than in the dialogs, so one file still
+ *  answers "what does the editor write to `localStorage`". */
+export const RECENT_STEPS_KEY = RECENT_KEY;
+export const RECENT_CREW_KEY = 'tamtree.editor.recent-crew';
+
+/** The step catalogue's own recents, as the two calls its tests make. Thin
+ *  wrappers rather than a second implementation: `RECENT_STEPS_KEY` is the only
+ *  thing that distinguishes them from the crew's. */
+export const readRecentSteps = () => readRecent(RECENT_STEPS_KEY);
+export const pushRecentStep = (typeName: string) => pushRecent(RECENT_STEPS_KEY, typeName);
+
+/**
+ * Where this flow's crew members have been dragged (CF5) — offsets from the
+ * lead, keyed by synthetic member id. Per user per flow, like focus mode, and
+ * for a harder reason than taste: `crew-layout.ts` explains why the document
+ * itself cannot carry a member's position.
+ *
+ * The parse is defensive to the point of paranoia because this is the one
+ * preference read straight into geometry: a hand-edited or half-written value
+ * that got through as `NaN` would put a member at `translate(NaN, NaN)` and
+ * take it off the canvas with no way back. Anything that is not a finite
+ * `{dx, dy}` pair is dropped, entry by entry — one bad key never costs you the
+ * others.
+ */
+export function readCrewLayout(flowId: string): CrewLayout {
+  try {
+    const raw = localStorage.getItem(`${CREW_LAYOUT_PREFIX}${flowId}`);
+    if (raw === null) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const layout: CrewLayout = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (value === null || typeof value !== 'object') continue;
+      const { dx, dy } = value as { dx?: unknown; dy?: unknown };
+      if (typeof dx !== 'number' || typeof dy !== 'number') continue;
+      if (!Number.isFinite(dx) || !Number.isFinite(dy)) continue;
+      layout[id] = { dx, dy };
+    }
+    return layout;
+  } catch {
+    return {};
+  }
+}
+
+/** Remember the arrangement. An empty layout removes the key rather than
+ *  writing `{}` — "nothing has been dragged" is the absence of a preference,
+ *  and a flow deleted tomorrow should not leave a record behind. */
+export function writeCrewLayout(flowId: string, layout: CrewLayout): void {
+  const key = `${CREW_LAYOUT_PREFIX}${flowId}`;
+  try {
+    if (Object.keys(layout).length === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(layout));
+  } catch {
+    // storage unavailable: the arrangement still holds for this editor session
+  }
 }
 
 /** Whether this flow opens in focus mode. */

@@ -7,13 +7,14 @@ deterministic per-(run, node) keys so retries stay idempotent.
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 import httpx
 import jsonschema
@@ -28,7 +29,7 @@ from tamtree_sdk import (
     NodeManifest,
     StepExecutionError,
 )
-from tamtree_sdk.errors import RunError
+from tamtree_sdk.errors import RunError, TamtreeRunError
 from tamtree_sdk.events import (
     AwaitingHumanEvent,
     RunCompleteEvent,
@@ -46,7 +47,7 @@ from tamtree_sdk.http_client import (
     credential_auth_headers,
 )
 from tamtree_sdk.ids import uuid7
-from tamtree_sdk.pricing import step_cost_usd
+from tamtree_sdk.pricing import CostSource, PriceRow, resolve_cost, weakest_source
 from tamtree_sdk.tools import (
     ToolLimits,
     ToolResult,
@@ -76,6 +77,7 @@ from tamtree_engine.models import (
     BinaryGcInput,
     BinaryGcResult,
     CollectLoopIterationInput,
+    DeliveryRequest,
     EmitOutputInput,
     ErrorRunInput,
     EvaluateLoopConditionInput,
@@ -96,11 +98,13 @@ from tamtree_engine.models import (
     PolledRunSpec,
     PolledTrigger,
     PollFireInput,
+    PublishedFlow,
     RecordPollErrorInput,
     ResumeFromApprovalInput,
     RunInput,
     RunOutput,
     ScheduleFireInput,
+    StageCrewInput,
     StageLoopIterationInput,
     StageSubflowInput,
     StepRecord,
@@ -154,6 +158,7 @@ __all__ = [
 WAIT_NODE_TYPES = frozenset({"tamtree.wait"})
 CREW_NODE_TYPES = frozenset({"tamtree.crew"})
 SUBFLOW_NODE_TYPES = frozenset({"tamtree.subworkflow"})
+
 # §WS2 Loop: the same child-pipeline machinery, run once per pass. Reserved for
 # the same reason — the workflow, not an activity, decides how many times.
 LOOP_NODE_TYPES = frozenset({"tamtree.loop"})
@@ -173,6 +178,22 @@ MAX_LOOP_BATCH_SIZE = 1000
 # The trigger a callable sub-workflow must carry (P9.2): it receives the
 # parent's staged items and declares the `input_schema` contract.
 SUBWORKFLOW_TRIGGER_TYPES = frozenset({"tamtree.subworkflow_trigger"})
+
+
+#: SEC-F3/§6.8 refusal, one wording for both ends. `tamtree_ai`'s `nodes.py`
+#: raises the same sentence from the Agent step's own tool partition, which
+#: fires before any model call; this copy is `ctx.run_tool`'s second line of
+#: defence. Duplicated rather than shared because `packages/engine` does not
+#: depend on `packages/ai` (§20.2) — if you edit one, edit the other.
+def _autonomy_refusal(tool_ids: list[str]) -> str:
+    listed = ", ".join(tool_ids)
+    return (
+        f"tool {listed} changes things outside this run and needs approval,"
+        ' and a pipeline agent step has no way to ask — turn on "Runs without'
+        ' asking" for it on the agent, or use a crew for approval-gated work'
+    )
+
+
 # The envelope a `tamtree.return` step stamps on its items, which is how a body
 # declares what it produced instead of having it guessed at. Spelled out here
 # rather than imported: the engine does not depend on `tamtree_nodes` (rule 7,
@@ -216,6 +237,12 @@ _POLL_CONFIG_KEYS = frozenset(
 # its 30 s and duration is bounded by `timeout_s` alone.
 _STEP_HEARTBEAT_S = 10.0
 
+# V4.3: an approval gate lists at most this many attachments for its reviewer
+# to inspect, and a `subject` line at most this long — both ride the
+# `awaiting_human` event and the decision's audit row, so both are bounded.
+_APPROVAL_PREVIEW_LIMIT = 6
+_APPROVAL_SUBJECT_MAX = 300
+
 
 @contextlib.asynccontextmanager
 async def _heartbeating(interval_s: float) -> AsyncIterator[None]:
@@ -236,6 +263,24 @@ async def _heartbeating(interval_s: float) -> AsyncIterator[None]:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+
+def _attempt() -> int:
+    """Decision 5: which try of this step is running, from Temporal itself.
+
+    A node's retry budget is an activity retry policy
+    (`workflows._retry_policy_for`), so `activity.info().attempt` is already
+    exactly the node attempt — 1-based, and incremented for an attempt lost to a
+    worker crash as well as for one that raised, which is right: those tokens
+    were spent either way.
+
+    Stamped in `_record_step` rather than at the ten `StepRecord(...)` call
+    sites: one funnel means no site can be added later that forgets, and the
+    record stays a plain value object the tests can build without a Temporal
+    context. Outside an activity — a direct store call in a test, a store used
+    from the server — there is no attempt to read and 1 is the honest answer.
+    """
+    return activity.info().attempt if activity.in_activity() else 1
 
 
 def _node_role(node: NodeInstance, manifest: NodeManifest) -> NodeRole:
@@ -625,16 +670,31 @@ def _step_complete_event(
     )
 
 
+class _ListedPrice(NamedTuple):
+    """A `model_pricing` row as the ladder needs it: the rates, and what the row
+    *is* (T16). Carried together because reading the rates without the source is
+    exactly how a refreshed catalog estimate would come to be labelled exact."""
+
+    rates: PriceRow
+    source: CostSource
+
+
 class _StepUsage:
     """P4.9: one step's usage as `_execute_step` prices it — the summed
-    `report_usage` records with the (single) provider/model that priced them."""
+    `report_usage` records with the (last) provider/model that priced them.
 
-    __slots__ = ("cost_usd", "model", "provider", "tokens_in", "tokens_out")
+    T7: `cost_usd` is the sum over *records*, not one price applied to a token
+    total, and it is `None` when nothing in the step could be priced at all.
+    `cost_source` is the weakest rung any record landed on, so a step that
+    priced four calls exactly and one not at all is never presented as exact."""
+
+    __slots__ = ("cost_source", "cost_usd", "model", "provider", "tokens_in", "tokens_out")
 
     def __init__(self) -> None:
         self.tokens_in = 0
         self.tokens_out = 0
-        self.cost_usd = Decimal(0)
+        self.cost_usd: Decimal | None = None
+        self.cost_source: CostSource | None = None
         self.provider = ""
         self.model = ""
 
@@ -791,7 +851,7 @@ class PipelineActivities:
 
     async def _record_step(self, record: StepRecord) -> None:
         if self._ctx.runs is not None:
-            await self._ctx.runs.record_step(record)
+            await self._ctx.runs.record_step(record.model_copy(update={"attempt": _attempt()}))
 
     async def _budget_exceeded(self, workspace_id: str) -> bool:
         """P4.9 kill-switch check at the step boundary — piggybacks on the
@@ -821,25 +881,92 @@ class PipelineActivities:
         )
 
     async def _price_usage(self, records: list[dict[str, Any]]) -> "_StepUsage":
-        """Sum the step's `report_usage` records and price them against the
-        `model_pricing` book (§10.2). An unpriced model still counts tokens —
-        the ledger row lands with cost 0 rather than dropping the usage."""
+        """Price the step's `report_usage` records **one by one** and sum the
+        results (T7), through `resolve_cost`'s ladder (§10.2).
+
+        This used to sum the tokens first and price the total once against a
+        single `(provider, model)` pair. Two things broke that:
+
+        - **A billed cost is per call and cannot be multiplied.** It is what the
+          provider charged for one request, discounts already applied; there is
+          no rate in it to scale.
+        - **A step is not one model.** A failover route can legitimately land on
+          two providers inside one step, and an agent loop takes several turns.
+          Pricing the token total against whichever `(provider, model)` happened
+          to be reported last charged every turn at the last turn's rate.
+
+        The step's `cost_source` is therefore the **weakest** rung any record
+        landed on, and `cost_usd` is `None` only when *nothing* in the step
+        could be priced — a partially-priced step reports what it does know,
+        labelled `unpriced` so nobody reads it as the whole bill.
+        """
         usage = _StepUsage()
+        listed_by_model: dict[tuple[str, str], _ListedPrice | None] = {}
+        costs: list[Decimal] = []
+        sources: list[CostSource] = []
         for record in records:
-            usage.tokens_in += int(record["tokens_in"])
-            usage.tokens_out += int(record["tokens_out"])
-            usage.provider = record["provider"] or usage.provider
-            usage.model = record["model"] or usage.model
-        if (usage.tokens_in or usage.tokens_out) and self._ctx.models is not None:
-            pricing = await self._ctx.models.resolve_pricing(usage.provider, usage.model)
-            if pricing is not None:
-                usage.cost_usd = step_cost_usd(
-                    usage.tokens_in,
-                    usage.tokens_out,
-                    input_per_1k=pricing["input_per_1k"],
-                    output_per_1k=pricing["output_per_1k"],
-                )
+            tokens_in, tokens_out = int(record["tokens_in"]), int(record["tokens_out"])
+            billed = record.get("cost_usd")
+            usage.tokens_in += tokens_in
+            usage.tokens_out += tokens_out
+            provider = str(record["provider"] or "")
+            model = str(record["model"] or "")
+            usage.provider = provider or usage.provider
+            usage.model = model or usage.model
+            # Every record is a call the node made, so every record is priced —
+            # including one with no tokens and no billed figure. That shape is
+            # what a speech, video or image generation reports when the
+            # provider's price lookup has not answered, and it used to be
+            # skipped here as "no spend": no ledger row, no `unpriced` label,
+            # and `free` on the run (`changes/2026-09-25-metered-spend-contract`).
+            # `resolve_cost` prices it `unpriced`, or `free` for a local provider.
+            key = (provider, model)
+            if key not in listed_by_model:
+                # One price-book read per distinct model, not per record: an
+                # agent loop reports a record per turn and they are all the
+                # same model.
+                listed_by_model[key] = await self._listed_price(provider, model)
+            row = listed_by_model[key]
+            cost, source = resolve_cost(
+                tokens_in=tokens_in,
+                tokens_out=tokens_out,
+                provider=provider,
+                model=model,
+                billed_usd=billed if isinstance(billed, Decimal) else None,
+                listed=None if row is None else row.rates,
+                # T16: a refreshed catalog rate lives in the same table as an
+                # operator's own, and must not be promoted to `listed` by
+                # having been found there.
+                listed_source="listed" if row is None else row.source,
+            )
+            sources.append(source)
+            if cost is not None:
+                costs.append(cost)
+        if sources:
+            usage.cost_source = weakest_source(sources)
+            usage.cost_usd = sum(costs, Decimal(0)) if costs else None
         return usage
+
+    async def _listed_price(self, provider: str, model: str) -> "_ListedPrice | None":
+        """The workspace's `model_pricing` row, or None when there is no models
+        seam at all — the ladder then falls through to `free`/`catalog`, which
+        is a better answer than the zero this used to produce.
+
+        `source` defaults to `listed` when the seam does not report one: a
+        models seam written before T16 only ever served rates a person typed."""
+        if self._ctx.models is None:
+            return None
+        row = await self._ctx.models.resolve_pricing(provider, model)
+        if row is None:
+            return None
+        source = row.get("source")
+        return _ListedPrice(
+            rates={
+                "input_per_1k": row["input_per_1k"],
+                "output_per_1k": row["output_per_1k"],
+            },
+            source="catalog" if source == "catalog" else "listed",
+        )
 
     async def _publish(self, event: "RunEvent", *, workspace_id: str) -> None:
         """§6.10 delivery split: token deltas ride the best-effort channel,
@@ -910,6 +1037,9 @@ class PipelineActivities:
                 duration_ms=0,
                 items_out=len(items),
                 ports=ports,
+                # Its zero cost means "not re-run", not "free": whatever these
+                # items cost was paid by the run they were pinned from.
+                origin="pinned",
             )
         )
         await self._publish(
@@ -945,7 +1075,15 @@ class PipelineActivities:
         a start node (partial execution) narrows the plan to that node and
         its downstream; every boundary source must be pinned. The explicit
         start node always executes, pin or not — that is what was asked for.
+
+        The run goes `queued -> running` *first*, before anything here can
+        fail. §6.2 has no `queued -> failed` edge, so a plan that refused (an
+        unpublished child flow, a broken definition) used to leave the row
+        `queued`: `finalize_run` hit an illegal transition, the workflow failed
+        on top of the real error, and the run sat queued forever.
         """
+        if self._ctx.runs is not None:  # queued -> running; a retry is a no-op
+            await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
         definition = await self._definition(run)
         manifests = await self._manifests(run.workspace_id)
         plan = ExecutionPlan(definition, manifests)  # validates per §17.10
@@ -953,18 +1091,21 @@ class PipelineActivities:
         included = {node.id for node in definition.nodes}
         if start_node_id is not None:
             if start_node_id not in included:
-                raise ApplicationError(
-                    f"start node {start_node_id!r} is not in the flow", non_retryable=True
+                raise TamtreeRunError.of(
+                    "workflow.invalid_definition",
+                    f"start node {start_node_id!r} is not in the flow",
+                    node_id=start_node_id,
                 )
             included, boundary = partial_run_nodes(definition, manifests, start_node_id)
             unpinned = sorted(
                 node_id for node_id in boundary if not definition.pinned_data.get(node_id)
             )
             if unpinned:
-                raise ApplicationError(
+                raise TamtreeRunError.of(
+                    "workflow.invalid_definition",
                     f"cannot run from {start_node_id!r}: upstream steps {unpinned} have no"
                     " pinned output",
-                    non_retryable=True,
+                    node_id=start_node_id,
                 )
             included = included | boundary
 
@@ -1011,8 +1152,6 @@ class PipelineActivities:
             )
             for edge in data_edges(definition, manifests)
         ]
-        if self._ctx.runs is not None:  # queued -> running; a retry is a no-op
-            await self._ctx.runs.transition_run(run.workspace_id, run.run_id, "running")
         return WorkflowPlan(
             task_queue=TQ_DEFAULT,
             nodes=nodes,
@@ -1025,7 +1164,46 @@ class PipelineActivities:
             # without a default starts as None, which is what an unwritten
             # variable reads as anyway.
             variable_defaults={spec.name: spec.default for spec in definition.variables},
+            callbacks=await self._has_callback(run),
         )
+
+    async def _has_callback(self, run: RunInput) -> bool:
+        """Engine API E1: whether this run's edges are delivered anywhere. A
+        nested run shares its parent's row and never delivers on its own."""
+        if run.nested or self._ctx.callbacks is None or self._ctx.deliverer is None:
+            return False
+        return await self._ctx.callbacks.has_callback(run.workspace_id, run.flow_id)
+
+    async def _resolve_child_flow(
+        self, run: RunInput, node: NodeInstance, param: str, what: str, kind: str
+    ) -> tuple[str, PublishedFlow]:
+        """The published version a Crew / Sub-workflow / Loop step will run.
+
+        Both refusals are the *tenant's* to fix, so they are raised classified
+        (`workflow.invalid_definition`, `resource.flow_unpublished`) and anchored
+        to the step. A bare `ApplicationError` here read as `platform.unexpected`:
+        the author got "an internal error occurred" instead of "publish the
+        child", and the workflow failed as though the fault were ours."""
+        ref = node.params.get(param)
+        if not ref:
+            raise TamtreeRunError.of(
+                "workflow.invalid_definition",
+                f"{what} {node.id!r} has no {param} param — pick the flow it runs",
+                node_id=node.id,
+                field=param,
+            )
+        published = await self._flows().resolve_published(run.workspace_id, str(ref))
+        if published is None:
+            raise TamtreeRunError.of(
+                "resource.flow_unpublished",
+                f"{what} {node.id!r} runs {kind} {ref!r}, which has no published"
+                " version — open it and publish it, then run this flow again. A"
+                " template installs its sub-flows as drafts, so a freshly installed"
+                " template needs each one published once",
+                node_id=node.id,
+                field=param,
+            )
+        return str(ref), published
 
     async def _plan_node(
         self, run: RunInput, node: NodeInstance, manifest: NodeManifest
@@ -1044,62 +1222,32 @@ class PipelineActivities:
         # `kind == "ai_root"` — LLM Chat/Classify/Extract/Embed and the Agent step
         # are all `ai_root` and stay legal in a pipeline.
         if role == "agent" and node.type in DEFAULT_CREW_LEAD_TYPES:
-            raise ApplicationError(
+            raise TamtreeRunError.of(
+                "workflow.invalid_definition",
                 f"step {node.id!r} is a crew lead Agent, which only runs inside a crew"
                 " workflow. In a pipeline, use the Agent step node for a single agent"
                 " call, or the Crew step to run a whole crew.",
-                non_retryable=True,
+                node_id=node.id,
             )
         crew_flow_id = crew_flow_version = crew_task_queue = None
         subflow_flow_id = subflow_flow_version = subflow_task_queue = None
         loop_flow_id = loop_flow_version = loop_task_queue = None
         if role == "crew":
-            ref = node.params.get("crew_flow_id")
-            if not ref:
-                raise ApplicationError(
-                    f"crew node {node.id!r} has no crew_flow_id param", non_retryable=True
-                )
-            published = await self._flows().resolve_published(run.workspace_id, str(ref))
-            if published is None:
-                raise ApplicationError(
-                    f"crew node {node.id!r} references crew flow {ref!r}, which has no"
-                    " published version",
-                    non_retryable=True,
-                )
-            crew_flow_id = str(ref)
+            crew_flow_id, published = await self._resolve_child_flow(
+                run, node, "crew_flow_id", "crew node", "crew flow"
+            )
             crew_flow_version = published.version
             crew_task_queue = published.task_queue
         if role == "subflow":
-            ref = node.params.get("flow_id")
-            if not ref:
-                raise ApplicationError(
-                    f"sub-workflow node {node.id!r} has no flow_id param", non_retryable=True
-                )
-            published = await self._flows().resolve_published(run.workspace_id, str(ref))
-            if published is None:
-                raise ApplicationError(
-                    f"sub-workflow node {node.id!r} references flow {ref!r}, which has no"
-                    " published version",
-                    non_retryable=True,
-                )
-            subflow_flow_id = str(ref)
+            subflow_flow_id, published = await self._resolve_child_flow(
+                run, node, "flow_id", "sub-workflow node", "flow"
+            )
             subflow_flow_version = published.version
             subflow_task_queue = published.task_queue
         if role == "loop":
-            ref = node.params.get("flow_id")
-            if not ref:
-                raise ApplicationError(
-                    f"loop node {node.id!r} has no flow_id param — pick the flow to run each pass",
-                    non_retryable=True,
-                )
-            published = await self._flows().resolve_published(run.workspace_id, str(ref))
-            if published is None:
-                raise ApplicationError(
-                    f"loop node {node.id!r} references flow {ref!r}, which has no"
-                    " published version",
-                    non_retryable=True,
-                )
-            loop_flow_id = str(ref)
+            loop_flow_id, published = await self._resolve_child_flow(
+                run, node, "flow_id", "loop node", "flow"
+            )
             loop_flow_version = published.version
             loop_task_queue = published.task_queue
         return PlanNode(
@@ -1206,7 +1354,7 @@ class PipelineActivities:
                     inputs.setdefault(port, []).extend(
                         Item.model_validate(raw) for raw in raw_items
                     )
-        node_items = await self._load_node_items(inp.run, definition, inp.node_id)
+        node_items = await self._load_node_items(inp.run, definition, manifests, inp.node_id)
         # Phase 0 (assets): the node sees a workspace-bound store handle, so
         # `put_binary` writes under `ws/{ws}/…` and `get_binary` rejects a
         # forged cross-tenant `storage_key` before dereference (§10.3-style
@@ -1224,8 +1372,8 @@ class PipelineActivities:
             # runs on, bound below to this run's workspace.
             agents=self._ctx.agents,
             skills=self._ctx.skills,
-            # §17.6 `ctx.run_tool`: the Agent step's read-only tool loop runs on
-            # the same runtime the crew harness does.
+            # §17.6 `ctx.run_tool`: the Agent step's tool loop runs on the same
+            # runtime the crew harness does.
             tool_runtime=self._ctx.tool_runtime,
             publish=self._run_publisher(inp.run),
             credential_provider=self._credential_provider(),
@@ -1354,6 +1502,7 @@ class PipelineActivities:
                     tokens_in=usage.tokens_in,
                     tokens_out=usage.tokens_out,
                     cost_usd=usage.cost_usd,
+                    cost_source=usage.cost_source,
                     provider=usage.provider,
                     model=usage.model,
                 )
@@ -1367,7 +1516,7 @@ class PipelineActivities:
                     output_ref=None,
                     tokens_in=usage.tokens_in,
                     tokens_out=usage.tokens_out,
-                    cost_usd=float(usage.cost_usd),
+                    cost_usd=float(usage.cost_usd or 0),
                     step_path=step_path,
                     items_in=items_in,
                     items_out=0,
@@ -1448,6 +1597,7 @@ class PipelineActivities:
                 tokens_in=usage.tokens_in,
                 tokens_out=usage.tokens_out,
                 cost_usd=usage.cost_usd,
+                cost_source=usage.cost_source,
                 provider=usage.provider,
                 model=usage.model,
                 items_in=items_in,
@@ -1466,7 +1616,7 @@ class PipelineActivities:
                 output_ref=ref,
                 tokens_in=usage.tokens_in,
                 tokens_out=usage.tokens_out,
-                cost_usd=float(usage.cost_usd),
+                cost_usd=float(usage.cost_usd or 0),
                 step_path=step_path,
                 items_in=items_in,
                 items_out=items_out,
@@ -1481,7 +1631,7 @@ class PipelineActivities:
             output_ref=ref,
             items_count=sum(len(items) for items in outputs.values()),
             tokens=usage.tokens_in + usage.tokens_out,
-            cost_usd=float(usage.cost_usd),
+            cost_usd=float(usage.cost_usd or 0),
             emitted_ports=sorted(port for port, items in outputs.items() if items),
             budget_exceeded=await self._budget_exceeded(inp.run.workspace_id),
             # §6.7 `$vars`: only a succeeded step reports its writes. Every
@@ -1867,6 +2017,53 @@ class PipelineActivities:
 
     @activity.defn
     @run_error_boundary
+    async def stage_crew_input(self, inp: StageCrewInput) -> None:
+        """P4.10b: stage a crew node's upstream items as the child crew's
+        trigger doc, so the crew opens on the data the pipeline computed for
+        it instead of an empty conversation.
+
+        The crew branch of `_run_crew_child` had no counterpart to
+        `stage_subflow_input`: it started the child from run coordinates
+        alone. An agent told (by its own instructions) to expect an input item
+        got none, so its only moves were to hallucinate a source or call
+        `request_human_input` — which in a pipeline parks the run somewhere
+        nobody can answer it.
+
+        Written under the node's step prefix, the same namespacing every other
+        nested child uses, so at-least-once retries overwrite one doc and
+        sibling crew nodes never collide.
+        """
+        definition = await self._definition(inp.run)
+        manifests = await self._manifests(inp.run.workspace_id)
+        items = (await self._load_inputs(inp.run, definition, manifests, inp.node_id)).get(
+            "main", []
+        )
+        prefix = f"{inp.run.step_prefix}{inp.node_id}."
+        await self._store().put_json(
+            nested_trigger_input_key(inp.run.workspace_id, inp.run.run_id, prefix),
+            {"main": [item.model_dump(mode="json", by_alias=True) for item in items]},
+        )
+        # Open the node's step row here too. A crew node wrote nothing until it
+        # *finished*, so for its whole (often long) life the run tree simply
+        # stopped at the step before it — the run looked stalled at exactly the
+        # moment the crew was the only thing working. This is also the only
+        # place that knows the node's real `step_index`: the child crew carries
+        # the crew flow's coordinates, not the parent pipeline's ordering.
+        node = next(n for n in definition.nodes if n.id == inp.node_id)
+        await self._record_step(
+            StepRecord(
+                run_id=inp.run.run_id,
+                workspace_id=inp.run.workspace_id,
+                node_id=self._step_id(inp.run, inp.node_id),
+                node_type=node.type,
+                step_index=definition.nodes_in_order.index(inp.node_id),
+                status="running",
+                items_in=len(items),
+            )
+        )
+
+    @activity.defn
+    @run_error_boundary
     async def stage_subflow_input(self, inp: StageSubflowInput) -> SubflowStage:
         """P9.2: validate + stage one Execute Sub-workflow step. Assembles the
         node's input items, enforces the child trigger's `input_schema`
@@ -2239,6 +2436,44 @@ class PipelineActivities:
             ) from error
         return "" if resolved is None else str(resolved)
 
+    @staticmethod
+    def _approval_attachments(items: list[Item], only: str) -> list[dict[str, Any]]:
+        """The attachments a reviewer can look at before deciding (V4.3).
+
+        Media only — video, audio and raster images — because those are what a
+        browser plays inline and what a person can actually judge; SVG is left
+        out since it is a document that can carry script, not a picture
+        (SEC-E5). Bounded, so a gate over four hundred items does not publish
+        four hundred refs: the first `_APPROVAL_PREVIEW_LIMIT`, in item order.
+        `only` narrows it to one attachment name — the gate's `preview` param —
+        for a step whose items also carry their sources (a render's clips).
+
+        The server serves exactly these refs to the run's reviewers and records
+        their ids on the decision, so what is listed here is also what the
+        audit says was shown."""
+        found: list[dict[str, Any]] = []
+        for index, item in enumerate(items):
+            for name, ref in (item.binary or {}).items():
+                if only and name != only:
+                    continue
+                mime = (ref.mime_type or "").lower()
+                if not mime.startswith(("video/", "audio/", "image/")) or "svg" in mime:
+                    continue
+                found.append(
+                    {
+                        "binary_id": ref.id,
+                        "attachment": name,
+                        "item_index": index,
+                        "mime_type": ref.mime_type,
+                        "size_bytes": ref.size_bytes,
+                        "file_name": ref.file_name,
+                        "storage_key": ref.storage_key,
+                    }
+                )
+                if len(found) >= _APPROVAL_PREVIEW_LIMIT:
+                    return found
+        return found
+
     @activity.defn
     @run_error_boundary
     async def park_for_approval(self, inp: ParkForApprovalInput) -> ApprovalPark:
@@ -2275,6 +2510,10 @@ class PipelineActivities:
         )
         title = self._approval_text(node, "title", "Approval needed", scope)
         message = self._approval_text(node, "message", "", scope)
+        subject = self._approval_text(node, "subject", "", scope)[:_APPROVAL_SUBJECT_MAX]
+        attachments = self._approval_attachments(
+            items, self._approval_text(node, "preview", "", scope).strip()
+        )
         if self._ctx.runs is not None:
             await self._ctx.runs.transition_run(
                 inp.run.workspace_id, inp.run.run_id, "awaiting_human"
@@ -2306,6 +2545,16 @@ class PipelineActivities:
                     "message": message,
                     "workflow_id": inp.workflow_id,
                     "items_count": len(items),
+                    # V4.3: what is being approved, in the reviewer's words
+                    # (a digest, an amount), and the media they can inspect.
+                    # Both are recorded on the decision's audit row.
+                    "subject": subject,
+                    "attachments": attachments,
+                    # Engine API C1: when silence decides, and which way. The
+                    # approvals inbox reads these from the park instead of
+                    # re-deriving the node's params (0 = waits forever).
+                    "timeout_s": _approval_timeout_s(node),
+                    "on_timeout": _approval_on_timeout(node),
                 },
             ),
             workspace_id=inp.run.workspace_id,
@@ -2406,13 +2655,22 @@ class PipelineActivities:
     @activity.defn
     @run_error_boundary
     async def emit_output(self, inp: EmitOutputInput) -> None:
-        """Deliver to the run's destination (§6.5). No configured deliverer
-        (editor test runs, CLI) is a no-op; webhook/API destinations land at
-        P1.8+."""
+        """Deliver one run edge to the flow's callback (§6.5; engine API E1/E3).
+        No configured deliverer (editor test runs, CLI) is a no-op.
+
+        Runs inside `CallbackDeliveryWorkflow`, never inside the run's own
+        workflow, so a slow receiver cannot hold the run up. The deliverer
+        raises typed `ApplicationError`s: a refused destination is final, and
+        a receiver that did not answer 2xx is retried."""
         if self._ctx.deliverer is None:
             return
-        payload = await self._store().get_json(inp.output_ref) if inp.output_ref else None
-        await self._ctx.deliverer.deliver(inp.run.run_id, inp.idempotency_key, payload)
+        await self._ctx.deliverer.deliver(
+            inp.run.run_id,
+            inp.idempotency_key,
+            DeliveryRequest(
+                event=inp.event, workspace_id=inp.run.workspace_id, flow_id=inp.run.flow_id
+            ),
+        )
 
     @activity.defn
     @run_error_boundary
@@ -2545,17 +2803,41 @@ class PipelineActivities:
         return incoming
 
     async def _load_node_items(
-        self, run: RunInput, definition: FlowDefinition, node_id: str
-    ) -> dict[str, list[Item]]:
-        """`$node("Name")` sources (§6.7): every other node's "main" output
-        that exists so far, keyed by node id."""
-        node_items: dict[str, list[Item]] = {}
+        self,
+        run: RunInput,
+        definition: FlowDefinition,
+        manifests: dict[str, NodeManifest],
+        node_id: str,
+    ) -> dict[str, dict[str, list[Item]]]:
+        """`$node("Name")` / `$node("Name", "port")` sources (§6.7): every other
+        node's output that exists so far, keyed by node id and then by port.
+
+        This reads *less* than it used to, not more: the stored doc has always
+        been keyed by port, and the old version read the whole thing and then
+        threw everything but `main` away. Still one `get_json` per node.
+
+        Every port the node's manifest declares is seeded empty before the doc
+        fills it, and that seeding is the whole point. A node that routes items
+        drops its empty ports from the doc it writes, so from the doc alone a
+        branch that received nothing and a branch that does not exist look
+        identical — and they must not: the first resolves to `[]` and the second
+        is a typo worth an error (`NodeAccessor`).
+        """
+        node_items: dict[str, dict[str, list[Item]]] = {}
         for node in definition.nodes:
             if node.id == node_id:
                 continue
-            items = await self._load_output_items(run, node.id, "main")
-            if items is not None:
-                node_items[node.id] = items
+            doc = await self._store().get_json(self._output_key(run, node.id))
+            if doc is None:
+                continue  # skipped, pruned or not yet run: the node is not there
+            manifest = manifests.get(node.type)
+            ports: dict[str, list[Item]] = {
+                port.name: [] for port in (manifest.outputs if manifest else [])
+            }
+            for port_name, raw_items in doc.items():
+                if isinstance(raw_items, list):
+                    ports[port_name] = [Item.model_validate(raw) for raw in raw_items]
+            node_items[node.id] = ports
         return node_items
 
 
@@ -2629,7 +2911,7 @@ class _NodeExecutionContext:
         run: RunInput,
         node: NodeInstance,
         inputs: dict[str, list[Item]],
-        node_items: dict[str, list[Item]],
+        node_items: dict[str, dict[str, list[Item]]],
         store: ObjectStore,
         models: ModelResolver | None = None,
         agents: AgentSource | None = None,
@@ -2680,6 +2962,10 @@ class _NodeExecutionContext:
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._http: SafeHttpClient | None = None
+        # Monotonic across this node's whole batch, so two identical
+        # side-effecting calls the agent genuinely meant to make both run
+        # (see `_tool_idempotency_key`).
+        self._tool_calls = 0
         # WS4: the detectors a `Check` node names. They arrive through
         # `RuntimeContext.registry` only — this module knows no detector names
         # (§6.5). The read side of knowledge is `self._retriever`, bound above.
@@ -2821,17 +3107,28 @@ class _NodeExecutionContext:
             await self._publish(event)
 
     def report_usage(
-        self, *, tokens_in: int, tokens_out: int, provider: str = "", model: str = ""
+        self,
+        *,
+        tokens_in: int,
+        tokens_out: int,
+        provider: str = "",
+        model: str = "",
+        cost_usd: Decimal | None = None,
     ) -> None:
         """§17.3 (P4.9): buffer the node's token counts; `_execute_step`
         prices them and writes the step's `usage_ledger` row — deliberately
-        not the event stream, which may be disabled."""
+        not the event stream, which may be disabled.
+
+        One record per model call, not per step: `cost_usd` (T6) is what the
+        provider says *that call* cost, and a per-call figure cannot be
+        multiplied out of a step's token total."""
         self.usage.append(
             {
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
                 "provider": provider,
                 "model": model,
+                "cost_usd": cost_usd,
             }
         )
 
@@ -3025,7 +3322,9 @@ class _NodeExecutionContext:
         if self._guardrails is None:
             return None
         if not self._judge_resolved:
-            self._judge_fn = await self._guardrails.judge(self.workspace_id)
+            self._judge_fn = await self._guardrails.judge(
+                self.workspace_id, run_id=self.run_id, step_id=self.node_id
+            )
             self._judge_resolved = True
         return self._judge_fn
 
@@ -3073,17 +3372,17 @@ class _NodeExecutionContext:
         that returns bytes stores refs, never inline payloads) and the
         idempotency-key policy are decided once, here.
 
-        D2: a side-effecting tool is refused outright. A pipeline step has no
-        §6.8 parking seam, so approval could never be sought — and the §17.6
-        contract only requires an idempotency key for side-effecting tools,
-        which is why passing None below is correct rather than a shortcut. The
-        node partitions its agent's tools and refuses first; this is the second
-        line of defence, and the one that holds if a node forgets."""
-        if tool.side_effecting:
+        D2: a side-effecting tool runs here only when its attachment carries
+        `allow_autonomous` (SEC-F3/§6.8) — the explicit, audit-logged per-tool
+        opt-out from the approval gate, the same flag the crew harness honors in
+        `_approval_gate`. Without it the call would have to seek approval, and a
+        pipeline step has no §6.8 seam to park on, so it is refused rather than
+        run unapproved. The node partitions its agent's tools and refuses first;
+        this is the second line of defence, and the one that holds if a node
+        forgets."""
+        if tool.side_effecting and not tool.allow_autonomous:
             raise ApplicationError(
-                f"tool {tool.id} changes things outside this run and needs approval"
-                " — pipeline agent steps run read-only tools; use a crew for"
-                " approval-gated work",
+                _autonomy_refusal([tool.id]),
                 non_retryable=True,
             )
         if self._tool_runtime is None:
@@ -3095,7 +3394,37 @@ class _NodeExecutionContext:
             tool,
             input,
             workspace_id=self.workspace_id,
-            idempotency_key=None,
+            # §17.6 requires a key for a side-effecting tool and forbids nothing
+            # for a read-only one, where a key would only cost a store round-trip.
+            idempotency_key=(
+                self._tool_idempotency_key(tool, input) if tool.side_effecting else None
+            ),
             limits=ToolLimits(),
             **extra,
         )
+
+    def _tool_idempotency_key(self, tool: ToolSpec, input: dict[str, Any]) -> str:
+        """The dedup key for one side-effecting call (§17.6, TD2/A2).
+
+        The window this exists for: the tool executed, the checkpoint write
+        failed, Temporal retries the activity, and the node re-runs its whole
+        tool loop from the top. A retry must not send the email twice.
+
+        Four parts, each earning its place. `run_id`/`node_id` scope the key to
+        this step. The **ordinal** makes two calls the agent genuinely meant to
+        repeat into two sends, matching the crew's `{run_id}:{turn}:{tool_call_id}`
+        — a key of tool+input alone would silently collapse them into one and
+        report `deduplicated`. The **input digest** covers the case the ordinal
+        cannot: a retry re-runs the *model*, which is nondeterministic, so call
+        #2 on the retry may be a different call than call #2 was. Without the
+        digest that divergence would return the first attempt's result for a
+        call that never ran — the agent told "emailed Bob" when it asked to
+        email Carol. With it, a diverging call misses the cache and executes,
+        while an identical replay hits it and dedups.
+
+        `default=str` keeps the digest total over inputs holding dates or
+        Decimals; `sort_keys` keeps it stable across dict ordering."""
+        self._tool_calls += 1
+        payload = json.dumps({"tool": tool.id, "input": input}, sort_keys=True, default=str)
+        digest = hashlib.sha256(payload.encode()).hexdigest()[:16]
+        return f"{self.run_id}:{self.node_id}:{self._tool_calls}:{digest}"

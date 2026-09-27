@@ -29,6 +29,7 @@ import { Link } from 'react-router';
 
 import { AgentConfigSections } from '../components/attachments/AgentConfigSections';
 import { revealAgentAnchor, type AgentFacet } from '../components/attachments/agent-anchors';
+import { scrollWithin } from './inspector-focus';
 import { useAgentEditor } from '../components/attachments/useAgentEditor';
 import { useAttachmentCatalogs } from '../components/attachments/useAttachmentCatalogs';
 import { Button } from '../components/ui';
@@ -53,18 +54,30 @@ export function AgentConfigDrawer({ agentId, facet, onClose }: AgentConfigDrawer
   const anchor = facetAnchorId(facet);
   useEffect(() => {
     if (!anchor || !form || !body.current) return;
-    // The section lives inside the panel's own scroll container, so scrolling
-    // it into view moves the panel, not the canvas behind it. `model` and
-    // `memory` now sit inside the Advanced-settings disclosure, so the anchor
-    // must be revealed (its ancestor `<details>` opened) before it can scroll.
-    revealAgentAnchor(body.current, anchor)?.scrollIntoView({ block: 'start' });
+    // `model` and `memory` sit inside the Advanced-settings disclosure, so the
+    // anchor must be revealed (its ancestor `<details>` opened) before it can
+    // be scrolled to.
+    const target = revealAgentAnchor(body.current, anchor);
+    // Scroll the panel's own container, never `scrollIntoView`. That default
+    // is `inline: 'nearest'`, which walks *every* scrollable ancestor — and
+    // the editor grid above is `overflow-hidden`, so the moment this panel
+    // overflowed by a pixel the reveal dragged the whole editor sideways and
+    // took the left column off-screen with it. Setting `scrollTop` on the
+    // container reaches exactly one element, the one that owns the scrollbar.
+    if (target) scrollWithin(body.current, target);
   }, [anchor, form]);
 
   const agent = agentQuery.data;
   const close = guardedClose(dirty && !save.isPending, onClose);
 
   return (
-    <div className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] border-l border-line bg-surface">
+    /* `min-w-0` alongside `min-h-0`: a grid item defaults to `min-width:auto`
+       and so refuses to shrink under its content — the non-shrinking "Save
+       changes" footer sets a ~150px min-content width, which is what let this
+       drawer overflow its track and slide the whole editor sideways. The track
+       is sized correctly now (`RIGHT_DOCK_TRACK`); this is the belt to that
+       braces, so no future track width can blow the panel out again. */
+    <div className="grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] border-l border-line bg-surface">
       <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
         <div className="min-w-0">
           <h2 className="truncate text-lg font-semibold text-ink">{agent?.name ?? 'Agent'}</h2>

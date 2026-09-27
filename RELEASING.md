@@ -62,7 +62,7 @@ wheel is how the two-repo split stays a versioned dependency rather than a fork.
 
 **The version is `CONTRACTS_VERSION`**, read out of
 `packages/sdk/tamtree_sdk/_version.py` by `[tool.hatch.version]`. There is no
-second version line to bump: `tamtree-sdk>=1.40,<2` means "speaks contracts
+second version line to bump: `tamtree-sdk>=1.45,<2` means "speaks contracts
 1.x", which is the only thing a consumer wants from this pin, and it is the same
 number plugins already pin as `[contracts] sdk = "^1.x"`. Publishing therefore
 does not need a version bump — it needs `CONTRACTS_VERSION` to have moved since

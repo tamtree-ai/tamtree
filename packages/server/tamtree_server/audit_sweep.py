@@ -89,6 +89,11 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
         ("DELETE", "/api/observability/connectors/{connector_id}"),
         ("POST", "/api/policies"),
         ("POST", "/api/templates/import"),
+        # B1: both handlers record the template's name and version in the same
+        # transaction as the row they write. The sweep's generic row carries
+        # neither and would count each publish twice.
+        ("POST", "/api/templates/publish"),
+        ("DELETE", "/api/templates/workspace/{template_id}"),
         ("POST", "/api/workspaces/invites"),
         ("POST", "/api/workspaces/members"),
         ("PUT", "/api/guardrails/{detector}"),

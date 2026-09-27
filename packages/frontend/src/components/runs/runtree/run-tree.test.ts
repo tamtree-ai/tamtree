@@ -27,6 +27,7 @@ function step(node_id: string, overrides: Partial<StepOut> = {}): StepOut {
     tokens_in: 0,
     tokens_out: 0,
     cost_usd: 0,
+    cost_source: null,
     model: null,
     provider: null,
     started_at: null,
@@ -329,6 +330,38 @@ describe('what a row spent', () => {
     expect(enrich?.costUsd).toBeCloseTo(0.003, 6);
     // And the run's own row is the whole run's bill.
     expect(tree.costUsd).toBeCloseTo(0.003, 6);
+  });
+
+  it('rolls a group’s cost source up to the weakest rung under it', () => {
+    // Unlike the model name, disagreement here has an answer worth reporting:
+    // a sub-flow that priced one call from the provider's own bill and one
+    // from a public rate card is not an exactly-priced sub-flow.
+    const tree = buildRunTree(
+      [
+        step('enrich.one', { cost_usd: 0.001, cost_source: 'billed' }),
+        step('enrich.two', { cost_usd: 0.002, cost_source: 'catalog' }),
+        step('enrich', { step_index: 1 }),
+      ],
+      FLOW,
+    );
+    expect(tree.children?.find((child) => child.id === 'enrich')?.costSource).toBe('catalog');
+  });
+
+  it('keeps an unpriced step out of the sum while still flagging the group', () => {
+    // The pair of facts the reader needs: the total is short by whatever that
+    // step cost, and the group is marked so nobody reads the total as final.
+    const tree = buildRunTree(
+      [
+        step('enrich.one', { tokens_in: 100, cost_usd: 0.001, cost_source: 'billed' }),
+        step('enrich.two', { tokens_in: 900, cost_usd: null, cost_source: 'unpriced' }),
+        step('enrich', { step_index: 1 }),
+      ],
+      FLOW,
+    );
+    const enrich = tree.children?.find((child) => child.id === 'enrich');
+    expect(enrich?.costUsd).toBeCloseTo(0.001, 6);
+    expect(enrich?.costSource).toBe('unpriced');
+    expect(enrich?.tokensIn).toBe(1000);
   });
 
   it('names a group’s model only where its whole subtree agrees', () => {

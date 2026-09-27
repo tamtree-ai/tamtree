@@ -32,6 +32,7 @@
  */
 
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP, type StepOut } from '../../../lib/flows';
+import { weakestCostSource, type CostSource } from '../../../lib/format';
 import type { RunStatus } from '../../../editor/types';
 
 /**
@@ -137,6 +138,22 @@ export interface RunNode {
   tokensIn?: number;
   tokensOut?: number;
   costUsd?: number;
+  /**
+   * Which rung of the pricing ladder produced `costUsd` — and on a group, the
+   * **weakest** rung anywhere in its subtree.
+   *
+   * Unlike `model`, disagreement here has an answer worth reporting: a group
+   * that priced four calls exactly and one not at all is not an exact figure,
+   * and the weakest source is what says so. `undefined`/`null` is a row that
+   * predates cost sourcing.
+   *
+   * Note that an `unpriced` row has no `costUsd` at all — it spent tokens
+   * nothing could price — so it drops out of the sum while still dragging the
+   * group's source down, which is exactly the pair of facts the reader needs.
+   */
+  costSource?: CostSource;
+  /** The step replayed pinned data and never ran (`StepOut.origin`). */
+  pinned?: boolean;
   /**
    * The model and provider behind the row — and on a group, **only when its
    * whole subtree agrees**.
@@ -607,7 +624,12 @@ function fillFromStep(
      numbers here, never nulls, and a row that spent nothing sends zeros. */
   node.tokensIn = step.tokens_in;
   node.tokensOut = step.tokens_out;
-  node.costUsd = step.cost_usd;
+  /* `cost_usd` *is* nullable, unlike the counts above: since T5 a step whose
+     model nothing could price reports no cost rather than a zero. `undefined`
+     keeps it out of the sums; `costSource` is what carries the reason. */
+  node.costUsd = step.cost_usd ?? undefined;
+  node.costSource = step.cost_source;
+  if (step.origin === 'pinned') node.pinned = true;
   if (step.model !== null) node.model = step.model;
   if (step.provider !== null) node.provider = step.provider;
   if (step.started_at !== null) node.startedAt = step.started_at;
@@ -675,6 +697,10 @@ function finalize(building: Building): Building {
   building.node.costUsd = sumDefined([
     building.node.costUsd,
     ...children.map((child) => child.node.costUsd),
+  ]);
+  building.node.costSource = weakestCostSource([
+    building.node.costSource ?? null,
+    ...children.map((child) => child.node.costSource ?? null),
   ]);
   building.node.model = unanimous([
     building.node.model,

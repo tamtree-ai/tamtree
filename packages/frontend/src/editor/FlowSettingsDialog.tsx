@@ -17,6 +17,8 @@ import { useState } from 'react';
 import { Button, Input, Label, Modal, fieldClass } from '../components/ui';
 import { listFlows } from '../lib/flows';
 import { oppositeKind, type ConversionEligibility } from './conversion';
+// §6.7's name rule lives with the other mirrors of the server's flow checks.
+import { VARIABLE_NAME, VARIABLE_TYPES } from './flow-lint';
 import type { FlowSettings, VariableSpec } from './types';
 
 type FlowKind = 'pipeline' | 'crew';
@@ -117,11 +119,6 @@ export function FlowSettingsDialog({
   );
 }
 
-/** §6.7: a variable name must be identifier-shaped (the expression language
- *  addresses it by that name) and unique. Mirrors `VariableSpec`'s own pattern
- *  and `validate_flow`'s duplicate check, so the editor says it first. */
-const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-
 export function variableProblem(
   row: VariableSpec,
   rows: readonly VariableSpec[],
@@ -134,8 +131,6 @@ export function variableProblem(
     return 'Another variable already has this name';
   return null;
 }
-
-const VARIABLE_TYPES: VariableSpec['type'][] = ['string', 'number', 'boolean', 'json'];
 
 function VariablesSection({
   rows,

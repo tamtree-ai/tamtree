@@ -80,13 +80,27 @@ def sync_detailed(
     tell the caller so rather than accepting a decision that changed nothing.
     Two reviewers racing is the expected case, not an edge case.
 
+    Engine API C2: the run row stays `awaiting_human` until the engine has
+    processed the signal, so the status check alone let two racing reviewers
+    both get a 202. Decisions on one run are now serialized by an advisory
+    lock, and the first one's audit row claims the park (`park_seq`): a second
+    decision on the same park is a 409 even before the engine catches up.
+
     Args:
         run_id (str):
-        body (RunDecisionIn): One answer to a run parked on a §6.8 approval gate. `node_id` names
-            the
-            gate being answered — carried so a client that raced a resume is answering
-            something it can still identify, and so the audit row says *what* was
-            approved rather than only that something was.
+        body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
+            being
+            answered — carried so a client that raced a resume is answering something
+            it can still identify, and so the audit row says *what* was approved rather
+            than only that something was.
+
+            Both fields are optional because a run parks for two different reasons. A
+            §6.8 approval gate wants a verdict, and `node_id` identifies which gate. A
+            crew node's `request_human_input` (P4.10b) wants prose — the agent asked a
+            question — and forcing an approve/reject onto it would hand the harness a
+            decision dict where it is waiting for a reply string, which resumes the
+            agent with nonsense. Omitting `decision` sends `message` through as a plain
+            reply; the park's own event supplies the node id.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -129,13 +143,27 @@ def sync(
     tell the caller so rather than accepting a decision that changed nothing.
     Two reviewers racing is the expected case, not an edge case.
 
+    Engine API C2: the run row stays `awaiting_human` until the engine has
+    processed the signal, so the status check alone let two racing reviewers
+    both get a 202. Decisions on one run are now serialized by an advisory
+    lock, and the first one's audit row claims the park (`park_seq`): a second
+    decision on the same park is a 409 even before the engine catches up.
+
     Args:
         run_id (str):
-        body (RunDecisionIn): One answer to a run parked on a §6.8 approval gate. `node_id` names
-            the
-            gate being answered — carried so a client that raced a resume is answering
-            something it can still identify, and so the audit row says *what* was
-            approved rather than only that something was.
+        body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
+            being
+            answered — carried so a client that raced a resume is answering something
+            it can still identify, and so the audit row says *what* was approved rather
+            than only that something was.
+
+            Both fields are optional because a run parks for two different reasons. A
+            §6.8 approval gate wants a verdict, and `node_id` identifies which gate. A
+            crew node's `request_human_input` (P4.10b) wants prose — the agent asked a
+            question — and forcing an approve/reject onto it would hand the harness a
+            decision dict where it is waiting for a reply string, which resumes the
+            agent with nonsense. Omitting `decision` sends `message` through as a plain
+            reply; the park's own event supplies the node id.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -173,13 +201,27 @@ async def asyncio_detailed(
     tell the caller so rather than accepting a decision that changed nothing.
     Two reviewers racing is the expected case, not an edge case.
 
+    Engine API C2: the run row stays `awaiting_human` until the engine has
+    processed the signal, so the status check alone let two racing reviewers
+    both get a 202. Decisions on one run are now serialized by an advisory
+    lock, and the first one's audit row claims the park (`park_seq`): a second
+    decision on the same park is a 409 even before the engine catches up.
+
     Args:
         run_id (str):
-        body (RunDecisionIn): One answer to a run parked on a §6.8 approval gate. `node_id` names
-            the
-            gate being answered — carried so a client that raced a resume is answering
-            something it can still identify, and so the audit row says *what* was
-            approved rather than only that something was.
+        body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
+            being
+            answered — carried so a client that raced a resume is answering something
+            it can still identify, and so the audit row says *what* was approved rather
+            than only that something was.
+
+            Both fields are optional because a run parks for two different reasons. A
+            §6.8 approval gate wants a verdict, and `node_id` identifies which gate. A
+            crew node's `request_human_input` (P4.10b) wants prose — the agent asked a
+            question — and forcing an approve/reject onto it would hand the harness a
+            decision dict where it is waiting for a reply string, which resumes the
+            agent with nonsense. Omitting `decision` sends `message` through as a plain
+            reply; the park's own event supplies the node id.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -220,13 +262,27 @@ async def asyncio(
     tell the caller so rather than accepting a decision that changed nothing.
     Two reviewers racing is the expected case, not an edge case.
 
+    Engine API C2: the run row stays `awaiting_human` until the engine has
+    processed the signal, so the status check alone let two racing reviewers
+    both get a 202. Decisions on one run are now serialized by an advisory
+    lock, and the first one's audit row claims the park (`park_seq`): a second
+    decision on the same park is a 409 even before the engine catches up.
+
     Args:
         run_id (str):
-        body (RunDecisionIn): One answer to a run parked on a §6.8 approval gate. `node_id` names
-            the
-            gate being answered — carried so a client that raced a resume is answering
-            something it can still identify, and so the audit row says *what* was
-            approved rather than only that something was.
+        body (RunDecisionIn): One answer to a run parked for a person. `node_id` names the gate
+            being
+            answered — carried so a client that raced a resume is answering something
+            it can still identify, and so the audit row says *what* was approved rather
+            than only that something was.
+
+            Both fields are optional because a run parks for two different reasons. A
+            §6.8 approval gate wants a verdict, and `node_id` identifies which gate. A
+            crew node's `request_human_input` (P4.10b) wants prose — the agent asked a
+            question — and forcing an approve/reject onto it would hand the harness a
+            decision dict where it is waiting for a reply string, which resumes the
+            agent with nonsense. Omitting `decision` sends `message` through as a plain
+            reply; the park's own event supplies the node id.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

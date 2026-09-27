@@ -2024,6 +2024,175 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_12" id="__nav_5_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decision records
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decision records
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0001-v1-append-only/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0001 /v1 is append-only
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0002-app-identity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0002 App identity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-protocol-choice/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Protocol choice
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2668,6 +2837,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
@@ -2960,13 +3157,19 @@
 <td><code>TAMTREE_APP_RUNTIME_NAMESPACE</code></td>
 <td><code>str</code></td>
 <td><code>tamtree-runtimes</code></td>
-<td>How the reconciler actuates the cluster. Empty <code>chart</code> means it does not: it still probes and records observed state, which is the self-host and dev shape where something else (Compose, a human, an operator) owns the pod's lifecycle. Hosted sets all of these.</td>
+<td>How the reconciler actuates the cluster. Empty <code>chart</code> means it does not: it still probes and records observed state, which is the self-host and dev shape where something else (Compose, a human, an operator) owns the pod's lifecycle. Hosted sets all of these.  A deployment that installs no chart derives no address either, so in that shape the pod's address is registered by an operator — <code>tamtree app-runtime register --workspace &lt;id&gt; --endpoint &lt;target&gt;</code> — and the reconciler probes what it is given. Operator-side, not a tenant route: where a workspace's code executes is the deployment's answer, the same way <code>TAMTREE_APP_RUNTIME_ENDPOINT</code> is for the single-tenant shape.</td>
 </tr>
 <tr>
 <td><code>TAMTREE_APP_RUNTIME_PROVISION_TIMEOUT_S</code></td>
 <td><code>int</code></td>
 <td><code>600</code></td>
 <td>How long a runtime may sit in <code>provisioning</code> before the reconciler calls it <code>failed</code> and stops retrying. Long enough for an image pull on a cold node, short enough that a workspace is not told "starting…" for an hour.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_APP_RUNTIME_RUNTIME_CLASS</code></td>
+<td><code>str</code></td>
+<td><code>gvisor</code></td>
+<td>The kernel boundary both runtime charts are installed with — the workspace runtime's pod and every App pod, from one value, because two settings for one boundary is how the two come to disagree about it.  <code>gvisor</code> is the default and the hosted shape: SEC-D3's isolation floor is met, <code>code_node</code> lifts for an entitled workspace, and a cluster without a <code>gvisor</code> RuntimeClass refuses to create the pods at all — loudly, at admission, which is the right way to find out.  Empty is an operator's declaration that this cluster is single-tenant. Both charts then omit <code>runtimeClassName</code>, the pods run on the host kernel, the agents report <code>runtime_class: ""</code> and <code>isolation_shortfall()</code> refuses the <code>code_node</code> lift on every workspace — so a Code step is refused exactly as before, while a published App, deployed by an admin into a pod with the very same posture, runs. On a genuinely multi-tenant deployment this removes the kernel boundary <em>between tenants' App pods</em>, which is why it is a deliberate setting with a safe default rather than a fallback.</td>
 </tr>
 <tr>
 <td><code>TAMTREE_APP_RUNTIME_WAKE_TIMEOUT_S</code></td>
@@ -3165,6 +3368,18 @@
 <td><code>str</code></td>
 <td><code>redis://localhost:6379/0</code></td>
 <td></td>
+</tr>
+<tr>
+<td><code>TAMTREE_REGISTRY_PUBLIC_KEY</code></td>
+<td><code>str</code></td>
+<td>—</td>
+<td>The pinned Tamtree release public key the catalog index is verified against (catalog spec §02 §4) — raw Ed25519, base64. <strong>Empty by default, and an empty key is a hard verification failure, not a bypass</strong>: an instance that cannot verify shows nothing from the index and says why, because falling back to unverified catalog content is the one thing §02 §4 forbids. Set it to point at a mirror signed by a different key.</td>
+</tr>
+<tr>
+<td><code>TAMTREE_REGISTRY_URL</code></td>
+<td><code>str</code></td>
+<td><code>https://registry.tamtree.dev/catalog-index.json</code></td>
+<td>Wave C (catalog federation): the instance default for the public catalog index. This is only a <em>default</em> — the feature is gated by the workspace setting <code>community_catalog_enabled</code>, never by the presence of this URL, so shipping a real default here turns nothing on. A workspace may point at its own mirror (<code>community_catalog_url</code>), which is how an air-gapped org gets a private catalog without us building one (catalog spec §01 §6).</td>
 </tr>
 <tr>
 <td><code>TAMTREE_ROOT_KEY</code></td>

@@ -221,6 +221,93 @@ describe('ModelDetailPage', () => {
     expect(screen.getByText('768')).toBeTruthy();
   });
 
+  /* The probe runs on a worker against the *stored* credential — the resolver
+     re-reads the row and decrypts what `credential_id` points at — so a key
+     typed into the form reaches the provider only once it is persisted. Until
+     it is, Test connection probes the *previous* key and reports its failure as
+     if it were the new key's, which is how an exhausted OpenRouter key kept
+     failing a freshly pasted one. */
+  it('saves a typed key before it probes, and says so on the button', async () => {
+    const fetchMock = stubApi([profile({
+        id: 'p1',
+        name: 'Router',
+        provider: 'openrouter',
+        model: 'anthropic/claude-sonnet-4.5',
+        params: {},
+      })]);
+    mount();
+    fireEvent.change(await screen.findByLabelText('API key'), {
+      target: { value: 'sk-or-v1-new' },
+    });
+
+    // The button admits it will commit the form rather than doing it silently.
+    fireEvent.click(screen.getByRole('button', { name: /Save & test/ }));
+
+    const put = await putBody(fetchMock);
+    expect(put.body.api_key).toBe('sk-or-v1-new');
+    expect(await screen.findByText('42 ms')).toBeTruthy();
+
+    // Order is the whole point: persist, then probe.
+    const calls = fetchMock.mock.calls.map(
+      ([input, init]) => `${(init as RequestInit)?.method ?? 'GET'} ${String(input)}`,
+    );
+    const saved = calls.findIndex((call) => call.startsWith('PUT'));
+    const probed = calls.findIndex((call) => call.endsWith('/test'));
+    expect(saved).toBeGreaterThanOrEqual(0);
+    expect(probed).toBeGreaterThan(saved);
+  });
+
+  it('probes straight away, with no PUT, when nothing is unsaved', async () => {
+    const fetchMock = stubApi();
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /Test connection|Testing/ }));
+
+    expect(await screen.findByText('42 ms')).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([, init]) => (init as RequestInit)?.method === 'PUT')).toBe(
+      false,
+    );
+  });
+
+  /* Probing anyway would test the stored key and call it a pass — the exact
+     confusion this change exists to remove. */
+  it('does not probe when the save it needed first failed', async () => {
+    const fetchMock = stubApi([profile({
+        id: 'p1',
+        name: 'Router',
+        provider: 'openrouter',
+        model: 'anthropic/claude-sonnet-4.5',
+        params: {},
+      })]);
+    fetchMock.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'PUT') return Promise.resolve(body({ detail: 'nope' }, 500));
+      if (String(input).endsWith('/test')) {
+        return Promise.resolve(body({ ok: true, message: 'connected', latency_ms: 42, dim: null }));
+      }
+      // Same reason `stubApi` splits these out: the catch-all answers with
+      // model *profiles*, and a collection with no `members` is not a shape
+      // the API can return.
+      if (String(input).startsWith('/api/agents')) return Promise.resolve(body({ items: [] }));
+      if (String(input).startsWith('/api/model-collections')) {
+        return Promise.resolve(body({ items: [] }));
+      }
+      return Promise.resolve(body({ items: [profile({
+        id: 'p1',
+        name: 'Router',
+        provider: 'openrouter',
+        model: 'anthropic/claude-sonnet-4.5',
+        params: {},
+      })] }));
+    });
+    mount();
+    fireEvent.change(await screen.findByLabelText('API key'), {
+      target: { value: 'sk-or-v1-new' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Save & test/ }));
+
+    expect(await screen.findByText('Could not save this model.')).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/test'))).toBe(false);
+  });
+
   it('commits the workspace default on the click, not on Save', async () => {
     const fetchMock = stubApi();
     mount();

@@ -11,9 +11,14 @@ const summary = (overrides: Partial<UsageSummary> = {}): UsageSummary => ({
   tokens_in: 1500,
   tokens_out: 900,
   cost_usd: '12.500000',
+  cost_exact: '12.500000',
+  cost_estimated: '0',
+  unpriced_calls: 0,
   budget: {
     monthly_limit_usd: '100.00',
     enabled: true,
+    warn_threshold_pct: 80,
+    unpriced_block_count: 0,
     created_at: '2026-07-01T10:00:00',
     updated_at: '2026-07-07T10:00:00',
   },
@@ -33,12 +38,19 @@ function stubApi(initial: UsageSummary) {
       );
     }
     if (url.endsWith('/api/budgets') && init?.method === 'PUT') {
-      const payload = JSON.parse(String(init.body)) as { monthly_limit_usd: string; enabled: boolean };
+      const payload = JSON.parse(String(init.body)) as {
+        monthly_limit_usd: string;
+        enabled: boolean;
+        warn_threshold_pct?: number;
+        unpriced_block_count?: number;
+      };
       body = {
         ...body,
         budget: {
           monthly_limit_usd: payload.monthly_limit_usd,
           enabled: payload.enabled,
+          warn_threshold_pct: payload.warn_threshold_pct ?? 80,
+          unpriced_block_count: payload.unpriced_block_count ?? 0,
           created_at: '2026-07-01T10:00:00',
           updated_at: '2026-07-07T12:00:00',
         },
@@ -131,6 +143,8 @@ describe('BudgetsPage', () => {
     expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({
       monthly_limit_usd: '250',
       enabled: true,
+      warn_threshold_pct: 80,
+      unpriced_block_count: 0,
     });
   });
 
@@ -144,5 +158,104 @@ describe('BudgetsPage', () => {
       ([url, init]) => String(url).endsWith('/api/budgets') && init?.method === 'DELETE',
     );
     expect(del).toBeTruthy();
+  });
+
+  /* Decision 2, wired: `warn_threshold_pct` was a column nothing read, and this
+     meter had a hardcoded 0.85 instead. Both are gone — the workspace's own
+     threshold is what colours the bar and what the copy quotes. */
+  it('warns at the workspace threshold, below the hard stop', async () => {
+    stubApi(
+      summary({
+        cost_usd: '61.000000',
+        cost_exact: '61.000000',
+        budget: {
+          monthly_limit_usd: '100.00',
+          enabled: true,
+          warn_threshold_pct: 60,
+          unpriced_block_count: 0,
+          created_at: '2026-07-01T10:00:00',
+          updated_at: '2026-07-07T10:00:00',
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByText(/past 60% of the monthly budget/)).toBeTruthy();
+    expect(screen.getByText(/\$39\.00 left/)).toBeTruthy();
+    // Warned, not stopped — the hard-stop copy must not appear yet.
+    expect(screen.queryByText(/new runs are paused until you raise the limit/)).toBeNull();
+  });
+
+  it('says nothing about the warn tier below the threshold', async () => {
+    stubApi(summary());
+    mount();
+    await screen.findByText('$12.50 of $100.00');
+    expect(screen.queryByText(/of the monthly budget/)).toBeNull();
+  });
+
+  /* Decision 1: unpriced calls cost the budget nothing, so above the allowance
+     admission stops. The page has to explain that with the allowance, not with
+     the cap — raising the cap does not clear this. */
+  it('explains the unpriced block when the month is over the allowance', async () => {
+    stubApi(
+      summary({
+        unpriced_calls: 12,
+        budget: {
+          monthly_limit_usd: '100.00',
+          enabled: true,
+          warn_threshold_pct: 80,
+          unpriced_block_count: 10,
+          created_at: '2026-07-01T10:00:00',
+          updated_at: '2026-07-07T10:00:00',
+        },
+      }),
+    );
+    mount();
+
+    expect(await screen.findByText(/12 calls this month couldn't be priced/)).toBeTruthy();
+    expect(screen.getByText(/allowance of 10/)).toBeTruthy();
+  });
+
+  it('does not block on unpriced calls when the allowance is 0', async () => {
+    stubApi(summary({ unpriced_calls: 40 }));
+    mount();
+    await screen.findByText('$12.50 of $100.00');
+    expect(screen.queryByText(/couldn't be priced/)).toBeNull();
+  });
+
+  it('sends the warn tier and the unpriced allowance the operator typed', async () => {
+    const fetchMock = stubApi(summary({ budget: null }));
+    mount();
+
+    fireEvent.change(await screen.findByLabelText('Monthly budget (USD)'), {
+      target: { value: '250' },
+    });
+    fireEvent.change(screen.getByLabelText('Warn at (% of budget)'), { target: { value: '65' } });
+    fireEvent.change(screen.getByLabelText('Unpriced calls allowed'), { target: { value: '25' } });
+    fireEvent.click(screen.getByText('Save budget'));
+    await screen.findByText('Edit budget');
+
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => String(url).endsWith('/api/budgets') && init?.method === 'PUT',
+    );
+    expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({
+      monthly_limit_usd: '250',
+      enabled: true,
+      warn_threshold_pct: 65,
+      unpriced_block_count: 25,
+    });
+  });
+
+  it('refuses to save a warn tier outside 1-100', async () => {
+    stubApi(summary({ budget: null }));
+    mount();
+
+    fireEvent.change(await screen.findByLabelText('Monthly budget (USD)'), {
+      target: { value: '250' },
+    });
+    fireEvent.change(screen.getByLabelText('Warn at (% of budget)'), { target: { value: '140' } });
+
+    expect(screen.getByText('Enter a whole number from 1 to 100.')).toBeTruthy();
+    expect((screen.getByText('Save budget') as HTMLButtonElement).disabled).toBe(true);
   });
 });

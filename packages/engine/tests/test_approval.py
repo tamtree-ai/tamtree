@@ -25,11 +25,19 @@ from tamtree_engine import (
     UsageTotals,
     step_output_key,
 )
+from tamtree_engine.activities.pipeline import PipelineActivities
 from tamtree_engine.lifecycle import RunLifecycleStatus, validate_transition
 from tamtree_engine.models import HumanMessage
 from tamtree_engine.temporal import create_worker
 from tamtree_nodes.utility import ApprovalNode, SubworkflowNode, SubworkflowTriggerNode
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk import (
+    BinaryRef,
+    ExecutionContext,
+    FlowDefinition,
+    Item,
+    NodeManifest,
+    PluginRegistry,
+)
 from tamtree_sdk.events import RunEvent
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
@@ -482,6 +490,90 @@ async def test_the_park_publishes_what_the_reviewer_needs(client: Client) -> Non
     assert parked.payload["message"] == "Approved refunds go out tonight."
     assert parked.payload["workflow_id"] == "run-ap-event"
     assert parked.payload["items_count"] == 2
+    # Engine API C1: the park names its own deadline, so the approvals inbox
+    # can say when silence decides and which way (defaults: a day, reject).
+    assert parked.payload["timeout_s"] == 86400.0
+    assert parked.payload["on_timeout"] == "reject"
+
+
+async def test_the_park_names_what_is_being_approved(client: Client) -> None:
+    """V4.3: `subject` resolves like the message and rides the frame, so the
+    reviewer sees — and the audit row records — exactly what was decided."""
+    _, doubles = await _decide(
+        client,
+        {("flow-1", 1): _flow(subject="refund #{{ $json['amount'] }}")},
+        run_id="ap-subject",
+        messages=[HumanMessage(decision="approve")],
+    )
+    (parked,) = [event for event in doubles.events.published if event.event == "awaiting_human"]
+    assert parked.payload is not None
+    assert parked.payload["subject"] == "refund #40"
+    # The source's items carry no media, so nothing is offered for preview.
+    assert parked.payload["attachments"] == []
+
+
+def _ref(ref_id: str, mime: str) -> BinaryRef:
+    return BinaryRef(
+        id=ref_id,
+        file_name=f"{ref_id}.bin",
+        mime_type=mime,
+        size_bytes=10,
+        storage_key=f"ws/ws-1/binary/{ref_id}",
+    )
+
+
+def test_the_preview_offers_media_and_nothing_else() -> None:
+    items = [
+        Item.model_validate(
+            {
+                "json": {},
+                "binary": {
+                    "video": _ref("v1", "video/mp4"),
+                    "sheet": _ref("x1", "application/pdf"),
+                    # A document that can carry script, not a picture (SEC-E5).
+                    "logo": _ref("s1", "image/svg+xml"),
+                    "poster": _ref("p1", "image/png"),
+                },
+            }
+        ),
+        Item.model_validate({"json": {}, "binary": {"voice": _ref("a1", "audio/wav")}}),
+    ]
+    listed = PipelineActivities._approval_attachments(items, "")
+
+    assert [(e["binary_id"], e["attachment"], e["item_index"]) for e in listed] == [
+        ("v1", "video", 0),
+        ("p1", "poster", 0),
+        ("a1", "voice", 1),
+    ]
+    # The server serves bytes by this key, so it must come from the engine.
+    assert listed[0]["storage_key"] == "ws/ws-1/binary/v1"
+
+
+def test_the_preview_can_be_narrowed_to_one_attachment() -> None:
+    """A render's item also carries its sources — the gate names the one to
+    watch rather than offering every clip."""
+    item = Item.model_validate(
+        {
+            "json": {},
+            "binary": {
+                "clip-01": _ref("c1", "video/mp4"),
+                "narration": _ref("n1", "audio/wav"),
+                "video": _ref("d1", "video/mp4"),
+            },
+        }
+    )
+    listed = PipelineActivities._approval_attachments([item], "video")
+
+    assert [e["binary_id"] for e in listed] == ["d1"]
+
+
+def test_the_preview_is_bounded() -> None:
+    items = [
+        Item.model_validate({"json": {}, "binary": {"img": _ref(f"i{n}", "image/jpeg")}})
+        for n in range(50)
+    ]
+
+    assert len(PipelineActivities._approval_attachments(items, "")) == 6
 
 
 async def test_an_unreadable_message_fails_the_run_before_it_parks(client: Client) -> None:

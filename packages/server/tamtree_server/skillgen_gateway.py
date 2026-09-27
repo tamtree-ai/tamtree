@@ -45,6 +45,7 @@ from tamtree_sdk.ids import uuid7
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.ratelimit import KeyLimits, RateLimited
 from tamtree_server.settings import Settings
+from tamtree_server.usage_ledger import NS_SKILLGEN, node_id, record_usage
 from tamtree_server.v1 import ApiError, V1Deps, check_budget
 
 __all__ = [
@@ -294,10 +295,17 @@ class SkillGenerator:
             )
         return candidates[0]
 
-    async def _complete(self, raw_profile: dict[str, Any], messages: list[dict[str, str]]) -> str:
+    async def _complete(
+        self,
+        raw_profile: dict[str, Any],
+        messages: list[dict[str, str]],
+        *,
+        workspace_id: str,
+        scope: str,
+    ) -> str:
         # Lazy, and only ever `tamtree_ai.models`: litellm lives behind that
         # module and langchain is banned outside `packages/ai` (IS4).
-        from tamtree_ai.models import ModelProfile, build_router
+        from tamtree_ai.models import ModelProfile, billed_cost_of_response, build_router
 
         profile = ModelProfile.model_validate(raw_profile)
         try:
@@ -309,6 +317,26 @@ class SkillGenerator:
             raise ApiError(
                 502, "upstream_error", "The model couldn't be reached. Try again in a moment."
             ) from error
+        # T3: authoring spend, so a NULL `run_id` like the studio's assists.
+        # The node id ends in a fresh uuid rather than something derived from
+        # the request, because unlike an activity this path has no
+        # at-least-once retry to deduplicate — two attempts of the same
+        # generation are two real model calls and must ledger as two rows.
+        # A "stable" key here would silently drop the retry's cost.
+        usage = getattr(response, "usage", None)
+        await record_usage(
+            self._deps.db,
+            workspace_id=workspace_id,
+            node_id=node_id(NS_SKILLGEN, scope, str(uuid7())),
+            provider=profile.provider,
+            model=profile.model,
+            tokens_in=int(getattr(usage, "prompt_tokens", 0) or 0),
+            tokens_out=int(getattr(usage, "completion_tokens", 0) or 0),
+            # T3: what the provider says it charged, off the same response.
+            # `None` when it offers no figure, which drops the row back onto
+            # `record_usage`'s ladder exactly as before.
+            cost_usd=billed_cost_of_response(response),
+        )
         return str(response.choices[0].message.content or "")
 
     # -- generate --------------------------------------------------------------
@@ -336,7 +364,11 @@ class SkillGenerator:
             {"role": "user", "content": body.prompt},
         ]
         for attempt in range(2):
-            candidate = _unwrap(await self._complete(raw_profile, messages))
+            candidate = _unwrap(
+                await self._complete(
+                    raw_profile, messages, workspace_id=workspace_id, scope="generate"
+                )
+            )
             problem = _validate(candidate)
             if problem is None:
                 return _Generated(
@@ -543,7 +575,9 @@ class SkillGenerator:
         )
 
         for attempt in range(2):
-            reply = await self._complete(raw_profile, messages)
+            reply = await self._complete(
+                raw_profile, messages, workspace_id=workspace_id, scope="refine"
+            )
             match = _REFINE_PATTERN.search(reply)
             problem: str | None
             if match is None:

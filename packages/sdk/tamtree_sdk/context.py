@@ -18,6 +18,8 @@ from tamtree_sdk.retrieval import Retriever
 from tamtree_sdk.tools import ToolResult, ToolSpec
 
 if TYPE_CHECKING:
+    from decimal import Decimal
+
     from tamtree_sdk.events import RunEvent
 
 
@@ -78,13 +80,25 @@ class ExecutionContext(Protocol):
     async def emit_event(self, event: "RunEvent") -> None: ...
 
     def report_usage(
-        self, *, tokens_in: int, tokens_out: int, provider: str = "", model: str = ""
+        self,
+        *,
+        tokens_in: int,
+        tokens_out: int,
+        provider: str = "",
+        model: str = "",
+        cost_usd: "Decimal | None" = None,
     ) -> None: ...
 
     # P4.9 cost capture: nodes that call an LLM report token counts (and the
     # provider/model that priced them) so the engine writes the step's
     # `usage_ledger` row — usage must reach the ledger even when the event
     # stream is disabled, so it never rides `emit_event`.
+    #
+    # T6: `cost_usd` is what the provider itself says the call cost, when it
+    # says. It is per call and already carries caching, BYOK and routing
+    # discounts, so the engine sums it record by record rather than pricing a
+    # step's token total once (`resolve_cost`, `tamtree_sdk.pricing`). `None`
+    # is the normal case — a provider that offers no figure.
 
     def report_logs(self, lines: list[str]) -> None: ...
 
@@ -151,9 +165,10 @@ class ExecutionContext(Protocol):
     # runtime's *result*, not the runtime itself — the engine keeps the choke
     # point, so workspace scoping, this run's binary store (§6.2: a tool that
     # returns bytes stores refs) and the idempotency-key policy are decided in
-    # one place rather than per node. Read-only tools only: a `side_effecting`
-    # spec is refused here, because a pipeline step has no §6.8 approval seam
-    # to park on. Raises when the worker was booted without a tool runtime.
+    # one place rather than per node. A `side_effecting` spec runs only when it
+    # carries `allow_autonomous` (SEC-F3/§6.8); without that flag it is refused
+    # here, because a pipeline step has no §6.8 approval seam to park on.
+    # Raises when the worker was booted without a tool runtime.
 
     async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]: ...
 

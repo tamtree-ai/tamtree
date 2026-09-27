@@ -1,475 +1,248 @@
 /**
- * /templates — P9.4 template gallery + import wizard (WS7/WS9,
- * demo/v2.0/templates.html). The gallery lists the packaged examples shipped
- * with the instance; "Import from file/URL" takes any §17.9 package. Both
- * paths run the same wizard: inspect (validation + security summary) →
- * mapping (bind credential/model slots to your own) → install as drafts.
+ * /templates — the template catalog + import wizard (WS7/WS9, catalog spec
+ * `changes/2026-07-20-templates-page/02-catalog-metadata-spec.md`). `A5`: the
+ * page shell converged onto `.claude/skills/listing-page`'s benchmark shape
+ * — `StatStrip` → `ListToolbar` (search, category + readiness filters per
+ * `08`'s R1) → `Tabs` (tier) → `CardGrid` → `Pagination`. Import-from-file/URL
+ * takes any §17.9 package and runs the same wizard as a catalog install:
+ * inspect (validation + security summary) → mapping (bind credential/model
+ * slots to your own) → install as drafts.
  */
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, SlidersHorizontal } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
-import { Button, Checkbox, Field, Input, LIST_PAGE_FRAME, Modal, PageHeader, TableSkeleton, fieldClass } from '../components/ui';
-import { ApiError } from '../lib/api';
-import { listCredentials } from '../lib/credentials';
-import { relativeTime } from '../lib/format';
-import { buildModelChoices } from '../lib/model-choices';
-import { listModelProfiles } from '../lib/models';
 import {
-  fileToBase64,
+  Button,
+  CardGrid,
+  EmptyState,
+  EntityCardSkeleton,
+  FilterChip,
+  LIST_PAGE_FRAME,
+  ListToolbar,
+  PageHeader,
+  Notice,
+  Pagination,
+  Skeleton,
+  StatStrip,
+  StatTile,
+  TabCount,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  TableSkeleton,
+} from '../components/ui';
+import { ImportSourceDialog } from '../components/templates/ImportSourceDialog';
+import { ImportWizard } from '../components/templates/ImportWizard';
+import { TemplateCard } from '../components/templates/TemplateCard';
+import { UnpublishTemplateDialog } from '../components/templates/UnpublishTemplateDialog';
+import { relativeTime } from '../lib/format';
+import { useSession } from '../lib/session';
+import { clampPage, pageCountOf, pageSlice } from '../lib/pagination';
+import { categoryLabel, coarseAge, TIER_LABEL } from '../lib/template-card';
+import {
   getInstall,
-  grantsAreEmpty,
-  importTemplate,
-  inspectTemplate,
-  listGallery,
+  installSourceFor,
+  listCatalog,
   listInstalls,
-  type TemplateGrants,
-  type TemplateImportResult,
-  type TemplateInspection,
+  type CatalogEntry,
+  type CatalogFederation,
+  type CatalogReadiness,
   type TemplateInstallResource,
   type TemplateInstallSummary,
   type TemplateSource,
 } from '../lib/templates';
 
-function errorMessage(cause: unknown, fallback: string): string {
-  if (cause instanceof ApiError && cause.status !== 500) {
-    const detail = Array.isArray(cause.detail) ? ` ${cause.detail.join('; ')}` : '';
-    return `${cause.message}.${detail}`;
-  }
-  return fallback;
+/* ---------- module constants ------------------------------------------- */
+
+/** §01 §2.2's fixed tab order. `all` is a view over the other four rather than
+ *  a fifth `trust` value — no entry is ever labelled "all".
+ *
+ *  C3 corrected the set: Wave A guessed at `community` + `registry`, and the
+ *  four tiers §02 §4 actually derives are official / workspace / vendor /
+ *  community. `vendor` and `community` are one federated fetch apart, not two
+ *  different registries. */
+const TIERS = ['all', 'official', 'workspace', 'vendor', 'community'] as const;
+
+type Tier = (typeof TIERS)[number];
+
+/** The two federated tabs, which share every structural empty state. */
+const FEDERATED_TIERS: Tier[] = ['vendor', 'community'];
+
+const ANY_CATEGORY = '';
+const ANY_READINESS = '';
+const ANY_INTEGRATION = '';
+
+const READINESS_OPTIONS: { value: CatalogReadiness | ''; label: string }[] = [
+  { value: ANY_READINESS, label: 'Any readiness' },
+  { value: 'ready', label: 'Ready to install' },
+  { value: 'needs-setup', label: 'Needs setup' },
+  { value: 'blocked', label: 'Blocked' },
+];
+
+type SortKey = 'recommended' | 'name' | 'setup-time';
+
+const DEFAULT_SORT: SortKey = 'recommended';
+
+const SORT_OPTIONS: { value: SortKey; label: string }[] = [
+  { value: 'recommended', label: 'Recommended' },
+  { value: 'name', label: 'Name' },
+  { value: 'setup-time', label: 'Quickest setup' },
+];
+
+const PAGE_SIZE = 12;
+const LOADING_CARD_COUNT = 6;
+
+const nf = new Intl.NumberFormat('en-US');
+
+/* ---------- filter predicates: pure, so they stay testable -------------- */
+
+/** §2.6: `title`, `description`, `summary`, `tags`, `integrations` and the
+ *  publisher's name. The publisher matters most on the tiers C3 added — "acme"
+ *  should find everything Acme published, and before C3 it found nothing. */
+function matchesSearch(entry: CatalogEntry, needle: string): boolean {
+  if (!needle) return true;
+  const haystack = [
+    entry.title,
+    entry.description,
+    entry.summary,
+    entry.author.name,
+    ...entry.tags,
+    ...entry.integrations,
+  ]
+    .join(' ')
+    .toLowerCase();
+  return haystack.includes(needle);
 }
 
-function SecurityNotes({ inspection }: { inspection: TemplateInspection }) {
-  const { security } = inspection;
-  const notes: string[] = [];
-  if (security.skills_scanned_async.length > 0) {
-    notes.push(
-      `Skills (${security.skills_scanned_async.join(', ')}) are security-scanned after install and quarantined if anything looks off.`,
-    );
+/* ---------- C3: §01 §2.7's degraded states -------------------------------- */
+
+/**
+ * The one-line reason a structurally-empty tab carries (§01 §2.2).
+ *
+ * "Structurally" is the load-bearing word: a tab emptied by the *filters* is
+ * not this — it gets the "no templates match" state with a way back, because
+ * telling someone to publish a template when they have simply typed a word
+ * that matches nothing would be nonsense. Returns `null` when the tab has a
+ * real reason to be enabled.
+ */
+export function emptyTierReason(
+  tier: Tier,
+  federation: CatalogFederation,
+  isAdmin: boolean,
+): string | null {
+  if (tier === 'workspace') {
+    return 'Nobody here has published a template yet. Open any workflow and choose Publish as template to share it with your team.';
   }
-  if (security.code_nodes.length > 0) {
-    notes.push(
-      `Contains code steps (${security.code_nodes.join(', ')}) — review them before publishing.`,
-    );
+  if (FEDERATED_TIERS.includes(tier) && !federation.enabled) {
+    return isAdmin
+      ? 'Turn on the community catalog in Settings to browse templates published by vendors and the community.'
+      : 'Ask an owner or admin to turn on the community catalog in Settings.';
   }
-  if (security.tools_expected.length > 0) {
-    notes.push(
-      `The original used tools (${security.tools_expected.join(', ')}); reconnect equivalents from Tools & MCP.`,
-    );
-  }
-  if (security.policies_installed_as_advisory.length > 0) {
-    notes.push(
-      `Policies (${security.policies_installed_as_advisory.join(', ')}) install as advisory — promoting them is your call.`,
-    );
-  }
-  if (notes.length === 0) return null;
-  return (
-    <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
-      <p className="text-sm font-semibold text-ink">Before you install</p>
-      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-ink-2">
-        {notes.map((note) => (
-          <li key={note}>{note}</li>
-        ))}
-      </ul>
-    </div>
-  );
+  return null;
 }
 
 /**
- * H9/D-H7: what this package will be able to do, derived server-side from its
- * specs. Endpoints first — where a package sends your data is *the* trust
- * decision, and the rest is detail beside it.
+ * §01 §2.7's three federated notices, as one component so the copy lives in a
+ * single place. Each is *inline* and scoped to the federated tabs — never a
+ * full-page error, because the official and workspace tiers are still working
+ * and a page-level failure would hide them.
  */
-function GrantsPanel({ grants }: { grants: TemplateGrants }) {
-  return (
-    <div className="rounded border border-warn bg-warn-soft px-3.5 py-3">
-      <p className="text-sm font-semibold text-ink">Once installed, this package can</p>
-      <ul className="mt-1.5 space-y-1.5 pl-0 text-sm text-ink-2">
-        {grants.endpoints.map((endpoint) => (
-          <li key={endpoint.host}>
-            <span className="font-medium text-ink">Send data to {endpoint.host}</span>
-            {endpoint.user_supplied && (
-              <span className="text-ink-3"> — an address you supply during setup</span>
-            )}
-            <span className="block text-ink-3">for {endpoint.resources.join(', ')}</span>
-          </li>
-        ))}
-        {grants.credentials.map((credential) => (
-          <li key={credential.type}>
-            <span className="font-medium text-ink">Use your {credential.type} credential</span>
-            <span className="block text-ink-3">for {credential.resources.join(', ')}</span>
-          </li>
-        ))}
-        {grants.adds.map((addition) => (
-          <li key={`${addition.kind}/${addition.name}`}>
-            <span className="font-medium text-ink">
-              Add the {addition.kind} “{addition.name}”
-            </span>
-            <span className="text-ink-3"> (v{addition.version})</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function ImportWizard({
-  source,
-  onClose,
-  onViewPackage,
-}: {
-  source: TemplateSource;
-  onClose: () => void;
-  /** A5: closes the wizard and expands the new entry in the Installed
-   *  packages section below, since there is no separate package-detail
-   *  route to link to. */
-  onViewPackage: (installId: string) => void;
-}) {
-  const [credentialMap, setCredentialMap] = useState<Record<string, string>>({});
-  const [modelMap, setModelMap] = useState<Record<string, string>>({});
-  const [installed, setInstalled] = useState<TemplateImportResult | null>(null);
-  // H9: an explicit confirm, not a modal someone can dismiss past. Only asked
-  // for when there is something to confirm.
-  const [acknowledged, setAcknowledged] = useState(false);
-
-  const inspection = useQuery({
-    queryKey: ['template-inspect', source],
-    queryFn: () => inspectTemplate(source),
-    retry: false,
-  });
-  const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
-  const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
-  const modelOptions = buildModelChoices({
-    profiles: profiles.data?.items,
-    collections: undefined,
-    modality: 'chat',
-    allowCollections: false,
-    allowExpression: false,
-    allowDefault: false,
-  });
-  const queryClient = useQueryClient();
-
-  const install = useMutation({
-    mutationFn: () =>
-      importTemplate(source, { credentials: credentialMap, models: modelMap }, acknowledged),
-    onSuccess: (result) => {
-      setInstalled(result);
-      void queryClient.invalidateQueries({ queryKey: ['template-installs'] });
-    },
-  });
-
-  const report = inspection.data;
-  const needsAcknowledgement = report !== undefined && !grantsAreEmpty(report.grants);
-  const allBound =
-    report !== undefined &&
-    report.credentials.every((slot) => credentialMap[slot.slot]) &&
-    report.models.every((slot) => modelMap[slot.slot]) &&
-    (!needsAcknowledgement || acknowledged);
-
-  if (installed) {
-    const flows = Object.entries(installed.flows);
-    const counts = [
-      [flows.length, 'workflow'],
-      [Object.keys(installed.agents).length, 'agent'],
-      [Object.keys(installed.skills).length, 'skill'],
-      [Object.keys(installed.personas).length, 'persona'],
-      [Object.keys(installed.knowledge_bases).length, 'knowledge base'],
-    ]
-      .filter(([count]) => (count as number) > 0)
-      .map(([count, label]) => `${count} ${label}${(count as number) === 1 ? '' : 's'}`)
-      .join(', ');
+function FederationNotice({ federation }: { federation: CatalogFederation }) {
+  if (!federation.enabled) return null;
+  if (federation.state === 'unreachable') {
     return (
-      <Modal
-        isOpen
-        onClose={onClose}
-        title="Template installed"
-        // R2-F-011/R3-F-007: a pipeline test-runs as a draft — publish gates
-        // triggers and production chat, not test runs.
-        description="Everything arrived as drafts — you can test them right away. Publish to turn on triggers and production chat."
-        footer={
-          <>
-            <Button variant="ghost" size="sm" onClick={() => onViewPackage(installed.install_id)}>
-              View package
-            </Button>
-            <Button size="sm" onClick={onClose}>
-              Done
-            </Button>
-          </>
-        }
+      <Notice
+        className="mt-4"
+        tone="warn"
+        title="Can’t reach the community catalog right now."
       >
-        <div className="space-y-4">
-          <p className="text-sm text-ink-2">Installed {counts}.</p>
-          <ul className="space-y-1.5">
-            {flows.map(([slug, id]) => (
-              <li key={id}>
-                <Link
-                  className="text-sm font-medium text-brand-ink underline-offset-2 hover:underline"
-                  to={`/flows/${id}/edit`}
-                >
-                  Open “{slug}” on the canvas
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </Modal>
+        Showing the templates on this instance.
+      </Notice>
     );
   }
+  if (federation.state === 'unverified') {
+    /* §02 §4: a failed signature shows nothing from that index and says why.
+       The second sentence is the one that matters to a reader who has just
+       been told something failed a security check — it answers "did anything
+       reach my workspace?" before they have to ask. */
+    return (
+      <Notice
+        className="mt-4"
+        tone="error"
+        title="The community catalog didn’t pass its signature check, so we’re not showing it."
+      >
+        Nothing was installed.
+      </Notice>
+    );
+  }
+  return null;
+}
 
+/** §2.7's stale row: "Community catalog as of 2 days ago", in the tab strip.
+ *  Rendered beside the tabs rather than as a notice — stale content is still
+ *  content, and interrupting the page for it would overstate the problem. */
+function StaleStamp({ federation }: { federation: CatalogFederation }) {
+  if (!federation.enabled || federation.state !== 'stale' || federation.age_seconds === null) {
+    return null;
+  }
+  const asOf = coarseAge(new Date(Date.now() - federation.age_seconds * 1000).toISOString());
   return (
-    <Modal
-      isOpen
-      onClose={onClose}
-      title="Import template"
-      description="Review what's inside, connect it to your own credentials and models, then install."
-      footer={
-        <>
-          {install.isError && (
-            <p className="mr-auto self-center text-sm text-danger-ink">
-              {errorMessage(install.error, 'Could not install the template.')}
-            </p>
-          )}
-          {needsAcknowledgement && (
-            <Checkbox
-              className="mr-auto"
-              label="I understand what this package can do"
-              checked={acknowledged}
-              onChange={(event) => setAcknowledged(event.target.checked)}
-            />
-          )}
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            disabled={!report || !allBound || install.isPending}
-            onClick={() => install.mutate()}
-          >
-            {install.isPending ? 'Installing…' : 'Install as drafts'}
-          </Button>
-        </>
-      }
-    >
-      <div className="max-h-[60vh] space-y-4 overflow-y-auto">
-        {inspection.isLoading && <p className="text-sm text-ink-3">Checking the package…</p>}
-        {inspection.isError && (
-          <p className="text-sm text-danger-ink">
-            {errorMessage(inspection.error, 'This package could not be read.')}
-          </p>
-        )}
-        {report && (
-          <>
-            <div>
-              <p className="text-base font-semibold text-ink">
-                {report.name}{' '}
-                <span className="font-normal text-ink-3">v{report.version}</span>
-              </p>
-              {report.description && (
-                <p className="mt-0.5 text-sm text-ink-3">{report.description}</p>
-              )}
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {report.resources.map((resource) => (
-                  <span
-                    key={`${resource.kind}/${resource.name}`}
-                    className="rounded-full bg-surface-2 px-2 py-0.5 text-sm text-ink-2"
-                  >
-                    {resource.kind}: {resource.display_name}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {needsAcknowledgement && report.grants && <GrantsPanel grants={report.grants} />}
-
-            <SecurityNotes inspection={report} />
-
-            {report.credentials.length > 0 && (
-              <div>
-                <p className="text-sm font-semibold text-ink">Connect credentials</p>
-                {report.credentials.map((slot) => {
-                  const matching = (credentials.data?.items ?? []).filter(
-                    (credential) => credential.type === slot.type,
-                  );
-                  return (
-                    <Field
-                      key={slot.slot}
-                      className="mt-2"
-                      htmlFor={`cred-${slot.slot}`}
-                      label={
-                        <>
-                          {slot.slot} <span className="text-ink-3">({slot.type})</span>
-                        </>
-                      }
-                      hint={
-                        matching.length === 0
-                          ? `No ${slot.type} credential yet — add one under Credentials first.`
-                          : undefined
-                      }
-                    >
-                      {/* A native `<select>`, which is what `fieldClass` is
-                          exported for. Radix `Select` is the richer control but
-                          it is not a drop-in for every one of these — see the
-                          class's own docstring. */}
-                      {(field) => (
-                        <select
-                          {...field}
-                          className={fieldClass}
-                          value={credentialMap[slot.slot] ?? ''}
-                          onChange={(event) =>
-                            setCredentialMap((current) => ({
-                              ...current,
-                              [slot.slot]: event.target.value,
-                            }))
-                          }
-                        >
-                          <option value="">Choose a credential…</option>
-                          {matching.map((credential) => (
-                            <option key={credential.id} value={credential.id}>
-                              {credential.name}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </Field>
-                  );
-                })}
-              </div>
-            )}
-
-            {report.models.length > 0 && (
-              <div>
-                <p className="text-sm font-semibold text-ink">Choose models</p>
-                {report.models.map((slot) => (
-                  <Field
-                    key={slot.slot}
-                    className="mt-2"
-                    htmlFor={`model-${slot.slot}`}
-                    label={
-                      <>
-                        {slot.slot} <span className="text-ink-3">({slot.capability})</span>
-                      </>
-                    }
-                  >
-                    {(field) => (
-                      <select
-                        {...field}
-                        className={fieldClass}
-                        value={modelMap[slot.slot] ?? ''}
-                        onChange={(event) =>
-                          setModelMap((current) => ({
-                            ...current,
-                            [slot.slot]: event.target.value,
-                          }))
-                        }
-                      >
-                        {/* Chat only. Every slot's capability is `chat` or
-                            `chat+tools` (`template_io._model_slot`), and this
-                            list was every modality — so an import could be
-                            wired to an embedding profile and would fail on its
-                            first run with a provider error nobody could trace
-                            back to this dropdown. Kept a native `<select>` and
-                            keyed by id, which is what `importTemplate` sends;
-                            `buildModelChoices` is here for the filter and the
-                            ordering, not the rendering. */}
-                        <option value="">Choose a model profile…</option>
-                        {modelOptions.map((option) => (
-                          <option key={option.value} value={option.profileId}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </Field>
-                ))}
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    </Modal>
+    <span className="ml-auto self-center whitespace-nowrap pr-1 text-xs text-ink-3">
+      Community catalog {asOf === 'just now' ? 'just refreshed' : `as of ${asOf}`}
+    </span>
   );
 }
 
-function ImportSourceDialog({
-  onPick,
-  onClose,
+/* ---------- zone 4: stat strip ------------------------------------------ */
+
+function TemplatesStatStrip({
+  items,
+  installedCount,
 }: {
-  onPick: (source: TemplateSource) => void;
-  onClose: () => void;
+  items: CatalogEntry[] | undefined;
+  installedCount: number | undefined;
 }) {
-  const fileInput = useRef<HTMLInputElement>(null);
-  const [url, setUrl] = useState('');
-  const [readError, setReadError] = useState(false);
-
-  const pickFile = async (file: File) => {
-    setReadError(false);
-    try {
-      onPick({ data_base64: await fileToBase64(file) });
-    } catch {
-      setReadError(true);
-    }
-  };
-
+  if (!items) {
+    return (
+      <>
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="flex flex-col rounded border border-line bg-surface px-4 py-3.5">
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="mt-2 h-6 w-12" />
+          </div>
+        ))}
+      </>
+    );
+  }
+  const ready = items.filter((e) => e.readiness === 'ready').length;
+  const needsSetup = items.filter((e) => e.readiness === 'needs-setup').length;
   return (
-    <Modal
-      isOpen
-      onClose={onClose}
-      title="Import a template"
-      description="From a package file someone shared, or a link to one."
-    >
-      <div className="space-y-4">
-        <div>
-          <Button
-            type="button"
-            variant="secondary"
-            onClick={() => fileInput.current?.click()}
-          >
-            Choose a .zip file…
-          </Button>
-          <input
-            ref={fileInput}
-            type="file"
-            accept=".zip,application/zip"
-            className="hidden"
-            aria-label="Template package file"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              if (file) void pickFile(file);
-            }}
-          />
-          {readError && (
-            <p className="mt-1.5 text-sm text-danger-ink">
-              Couldn’t read that file — is it a template zip?
-            </p>
-          )}
-        </div>
-        <form
-          className="flex items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (url.trim()) onPick({ url: url.trim() });
-          }}
-        >
-          <Field className="flex-1" htmlFor="template-url" label="Or import from a URL">
-            {(field) => (
-              <Input
-                {...field}
-                placeholder="https://example.com/support-crew-template.zip"
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-              />
-            )}
-          </Field>
-          <Button type="submit" variant="ghost" disabled={!url.trim()}>
-            Fetch
-          </Button>
-        </form>
-      </div>
-    </Modal>
+    <>
+      <StatTile label="Templates available" value={nf.format(items.length)} detail="In this instance's catalog" />
+      <StatTile
+        label="Ready to install"
+        value={nf.format(ready)}
+        detail="Every credential and model slot already satisfied"
+      />
+      <StatTile
+        label="Needs setup"
+        value={nf.format(needsSetup)}
+        detail="A credential or model you can bind during install"
+        tone={needsSetup > 0 ? 'alert' : undefined}
+      />
+      <StatTile
+        label="Installed here"
+        value={installedCount === undefined ? '—' : nf.format(installedCount)}
+        detail={installedCount === undefined ? 'Not measured' : 'Packages imported into this workspace'}
+      />
+    </>
   );
 }
+
+/* ---------- installed packages (unchanged from A3) ---------------------- */
 
 /** A5: the package a resource kind links to — `null` for a kind with no
  *  detail page of its own yet (a persona has only its list page; the two
@@ -499,19 +272,14 @@ function InstallResourceRow({ resource }: { resource: TemplateInstallResource })
     <li className="flex items-center gap-2 py-1 text-xs">
       <span className="w-28 shrink-0 text-ink-3">{resource.kind}</span>
       {linkTo ? (
-        <Link
-          to={linkTo}
-          className="text-brand-ink underline-offset-2 hover:underline"
-        >
+        <Link to={linkTo} className="text-brand-ink underline-offset-2 hover:underline">
           {label}
         </Link>
       ) : (
         <span className={resource.exists ? 'text-ink-2' : 'text-ink-3 line-through'}>{label}</span>
       )}
       {!resource.exists && (
-        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-xs text-ink-3">
-          deleted
-        </span>
+        <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-xs text-ink-3">deleted</span>
       )}
     </li>
   );
@@ -541,8 +309,7 @@ function InstallRow({
         className="flex w-full items-center gap-3 px-4.5 py-3 text-left hover:bg-surface-2"
       >
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-          {install.package_name}{' '}
-          <span className="font-normal text-ink-3">v{install.package_version}</span>
+          {install.package_name} <span className="font-normal text-ink-3">v{install.package_version}</span>
         </span>
         <span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-xs text-ink-2">
           {sourceBadgeLabel(install.source_kind)}
@@ -564,11 +331,7 @@ function InstallRow({
       {expanded && (
         <div className="border-t border-line bg-surface-2 px-4.5 py-3">
           {detail.isLoading && <TableSkeleton rows={2} columns={3} />}
-          {detail.isError && (
-            <p className="text-xs text-danger-ink">
-              Couldn’t load this package’s resources.
-            </p>
-          )}
+          {detail.isError && <p className="text-xs text-danger-ink">Couldn’t load this package’s resources.</p>}
           {detail.data && (
             <ul>
               {detail.data.resources.map((resource) => (
@@ -582,25 +345,16 @@ function InstallRow({
   );
 }
 
-/** A5: what each import created — above the gallery, since what you already
- *  have reads before what you could add. Renders nothing on a workspace with
- *  no installs, so a fresh workspace sees today's page unchanged. */
-function InstalledPackages({
-  highlightInstallId,
-}: {
-  /** Set right after an install, to land it pre-expanded — see the wizard's
-   *  "View package" action, which is the only way to reach this without
-   *  reading the whole list. */
-  highlightInstallId: string | null;
-}) {
+/** What each import created — above the catalog, since what you already have
+ *  reads before what you could add. Renders nothing on a workspace with no
+ *  installs, so a fresh workspace sees the catalog unchanged. */
+function InstalledPackages({ highlightInstallId }: { highlightInstallId: string | null }) {
   const installs = useQuery({ queryKey: ['template-installs'], queryFn: listInstalls });
   const [expandedId, setExpandedId] = useState<string | null>(highlightInstallId);
   useEffect(() => {
     if (highlightInstallId) setExpandedId(highlightInstallId);
   }, [highlightInstallId]);
 
-  // A failed fetch must not read as "no installs" — that's a fact worth
-  // showing, distinct from staying silent for a genuinely empty workspace.
   if (installs.isError) {
     return (
       <div className="mb-8">
@@ -632,11 +386,167 @@ function InstalledPackages({
   );
 }
 
+/* ---------- the page ------------------------------------------------------ */
+
 export function TemplatesPage() {
-  const gallery = useQuery({ queryKey: ['template-gallery'], queryFn: listGallery });
+  const queryClient = useQueryClient();
+  const catalog = useQuery({ queryKey: ['template-catalog'], queryFn: listCatalog });
+  const installs = useQuery({ queryKey: ['template-installs'], queryFn: listInstalls });
+
+  const session = useSession();
+  /* B3: `Manage` belongs to the entry's publisher and to admins — the same
+     rule `delete_workspace_template` enforces, mirrored here so the button
+     is absent rather than present-and-refused. An admin is who you escalate
+     to when the publisher has left. */
+  const isAdmin = session.data?.role === 'admin' || session.data?.role === 'owner';
+  const canManage = (entry: CatalogEntry) =>
+    entry.trust === 'workspace' &&
+    entry.template_id != null &&
+    (isAdmin || (session.data != null && entry.published_by === session.data.id));
+
   const [picking, setPicking] = useState(false);
   const [source, setSource] = useState<TemplateSource | null>(null);
   const [highlightInstallId, setHighlightInstallId] = useState<string | null>(null);
+  const [managing, setManaging] = useState<CatalogEntry | null>(null);
+
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState(ANY_CATEGORY);
+  const [readiness, setReadiness] = useState<CatalogReadiness | ''>(ANY_READINESS);
+  const [integration, setIntegration] = useState(ANY_INTEGRATION);
+  /* §2.2 leads with All, and C3 gave the page four populated tiers to lead
+     over. Landing on `official` made the other three feel like somewhere else
+     to go rather than part of one catalog. */
+  const [tier, setTier] = useState<Tier>('all');
+  const [sort, setSort] = useState<SortKey>(DEFAULT_SORT);
+  const [page, setPage] = useState(1);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const allEntries = useMemo(() => catalog.data?.items ?? [], [catalog.data]);
+  const federation: CatalogFederation = catalog.data?.federation ?? {
+    enabled: false,
+    state: 'disabled',
+    age_seconds: null,
+    generated_at: null,
+  };
+
+  // Options come from the data, not a hardcoded list — a filter offering a
+  // value no template has is a dead end you can select.
+  const categoryOptions = useMemo(
+    () =>
+      [...new Set(allEntries.map((e) => e.category))]
+        .sort()
+        .map((value) => ({ value, label: categoryLabel(value) })),
+    [allEntries],
+  );
+
+  /* D-C2 (2026-09-16): the integration facet renders **only populated
+     values** — an integration appears when some entry carries it, and the 13
+     slugs §02 §2.2 lists but nothing declares simply do not appear. Same rule
+     on every tier, so there is one behaviour to explain. */
+  const integrationOptions = useMemo(
+    () =>
+      [...new Set(allEntries.flatMap((e) => e.integrations))]
+        .sort()
+        .map((value) => ({ value, label: value })),
+    [allEntries],
+  );
+
+  const activeFilters =
+    (category === ANY_CATEGORY ? 0 : 1) +
+    (readiness === ANY_READINESS ? 0 : 1) +
+    (integration === ANY_INTEGRATION ? 0 : 1);
+  const needle = search.trim().toLowerCase();
+
+  /* Everything the current search and facets admit, *across* tiers. §2.2's
+     counts are live against this rather than against the raw catalog, so a
+     zero on a tab means "nothing here matches what you typed" — which is the
+     question the tab strip is being asked once a search is running. */
+  const matching = useMemo(
+    () =>
+      allEntries.filter(
+        (entry) =>
+          matchesSearch(entry, needle) &&
+          (category === ANY_CATEGORY || entry.category === category) &&
+          (readiness === ANY_READINESS || entry.readiness === readiness) &&
+          (integration === ANY_INTEGRATION || entry.integrations.includes(integration)),
+      ),
+    [allEntries, needle, category, readiness, integration],
+  );
+
+  const tierCounts = useMemo(
+    () =>
+      Object.fromEntries(
+        TIERS.map((key) => [
+          key,
+          key === 'all' ? matching.length : matching.filter((e) => e.trust === key).length,
+        ]),
+      ) as Record<Tier, number>,
+    [matching],
+  );
+
+  /** How many entries a tier holds ignoring the filters — what decides whether
+   *  a tab is structurally empty (disabled, with a reason) or merely filtered
+   *  to nothing (enabled, with a way back). */
+  const tierTotals = useMemo(
+    () =>
+      Object.fromEntries(
+        TIERS.map((key) => [
+          key,
+          key === 'all' ? allEntries.length : allEntries.filter((e) => e.trust === key).length,
+        ]),
+      ) as Record<Tier, number>,
+    [allEntries],
+  );
+
+  const visible = useMemo(() => {
+    const filtered = tier === 'all' ? matching : matching.filter((entry) => entry.trust === tier);
+    const compare = (a: CatalogEntry, b: CatalogEntry) => {
+      switch (sort) {
+        case 'name':
+          return a.title.localeCompare(b.title);
+        case 'setup-time':
+          return a.setup_minutes - b.setup_minutes;
+        case 'recommended':
+          return 0; // the catalog's own order
+      }
+    };
+    return [...filtered].sort(compare);
+  }, [matching, tier, sort]);
+
+  const pageCount = pageCountOf(visible.length, PAGE_SIZE);
+  const current = clampPage(page, pageCount);
+  const pageRows = pageSlice(visible, current, PAGE_SIZE);
+
+  /** Leaves `sort` and `tier` alone — an ordering or tier choice never causes
+   *  an empty result by itself the way search/category/readiness do. */
+  function clearFilters() {
+    setSearch('');
+    setCategory(ANY_CATEGORY);
+    setReadiness(ANY_READINESS);
+    setIntegration(ANY_INTEGRATION);
+    setPage(1);
+  }
+
+  /* One entry per *distinct* reason, carrying every tab it explains. */
+  const tierReasons = useMemo(() => {
+    const groups: { keys: Tier[]; reason: string }[] = [];
+    for (const key of TIERS) {
+      if (tierTotals[key] !== 0) continue;
+      const reason = emptyTierReason(key, federation, isAdmin);
+      if (!reason) continue;
+      const existing = groups.find((group) => group.reason === reason);
+      if (existing) existing.keys.push(key);
+      else groups.push({ keys: [key], reason });
+    }
+    return groups;
+  }, [tierTotals, federation, isAdmin]);
+
+  /** §2.7's second escape hatch: switch to All and **keep the query**. The
+   *  point is to answer "is it anywhere?" without retyping. */
+  function searchAllTiers() {
+    setTier('all');
+    setPage(1);
+  }
 
   return (
     <div className={LIST_PAGE_FRAME}>
@@ -650,41 +560,275 @@ export function TemplatesPage() {
 
       <InstalledPackages highlightInstallId={highlightInstallId} />
 
-      {gallery.isLoading && <TableSkeleton className="mt-6" rows={4} columns={3} />}
-      {gallery.isError && (
-        <p className="mt-6 text-sm text-danger-ink">Couldn’t load the gallery.</p>
+      {catalog.isLoading && (
+        <>
+          <StatStrip className="mt-6">
+            <TemplatesStatStrip items={undefined} installedCount={undefined} />
+          </StatStrip>
+          <CardGrid className="mt-6">
+            {Array.from({ length: LOADING_CARD_COUNT }, (_, i) => (
+              <EntityCardSkeleton key={i} />
+            ))}
+          </CardGrid>
+        </>
       )}
-      {gallery.data && gallery.data.items.length === 0 && (
-        <p className="mt-6 text-sm text-ink-3">
-          No packaged templates on this instance yet — import one from a file or URL.
-        </p>
+
+      {catalog.isError && (
+        <p className="mt-6 text-sm text-danger-ink">Couldn’t load the template catalog — refresh to try again.</p>
       )}
-      {gallery.data && gallery.data.items.length > 0 && (
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {gallery.data.items.map((entry) => (
-            <div
-              key={entry.name}
-              className="flex flex-col rounded border border-line bg-surface p-5"
-            >
-              <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-lg font-semibold text-ink">{entry.name}</h2>
-                <span className="text-sm text-ink-3">v{entry.version}</span>
-              </div>
-              <p className="mt-1.5 flex-1 text-sm text-ink-2">{entry.description}</p>
-              <div className="mt-4">
+
+      {catalog.data && allEntries.length === 0 && (
+        <EmptyState
+          className="mt-6"
+          title="No templates on this instance yet."
+          detail="A template is a ready-made pipeline, crew, or knowledge base you install as drafts and make your own. Import one from a file or URL to get started."
+          action={
+            <Button variant="secondary" onClick={() => setPicking(true)}>
+              Import from file or URL
+            </Button>
+          }
+        />
+      )}
+
+      {catalog.data && allEntries.length > 0 && (
+        <>
+          <StatStrip className="mt-6">
+            <TemplatesStatStrip items={allEntries} installedCount={installs.data?.items.length} />
+          </StatStrip>
+
+          <ListToolbar
+            className="mt-6"
+            search={{
+              value: search,
+              onChange: (value) => {
+                setSearch(value);
+                setPage(1);
+              },
+              placeholder: 'Search templates…',
+              label: 'Search templates',
+            }}
+            trailing={
+              <>
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setSource({ gallery: entry.name })}
+                  icon={<SlidersHorizontal className="h-4 w-4" aria-hidden />}
+                  aria-expanded={filtersOpen}
+                  aria-controls="template-filters"
+                  onClick={() => setFiltersOpen((open) => !open)}
                 >
-                  Install
+                  Filters
+                  {activeFilters > 0 && (
+                    <span className="ml-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-brand-soft px-1 text-xs font-semibold text-brand-ink tabular-nums">
+                      {activeFilters}
+                    </span>
+                  )}
                 </Button>
-              </div>
+                <FilterChip
+                  label={`Sort: ${SORT_OPTIONS.find((o) => o.value === sort)?.label}`}
+                  options={SORT_OPTIONS}
+                  selected={sort}
+                  defaultValue={DEFAULT_SORT}
+                  onSelect={(value) => setSort(value as SortKey)}
+                />
+              </>
+            }
+          />
+
+          {filtersOpen && (
+            <div
+              id="template-filters"
+              className="mt-3 flex flex-wrap items-center gap-2 rounded border border-line bg-nested px-3 py-2.5"
+            >
+              <span className="text-xs font-semibold tracking-[0.06em] text-ink-3 uppercase">Filter by</span>
+              <FilterChip
+                label="Category"
+                options={[{ value: ANY_CATEGORY, label: 'Any category' }, ...categoryOptions]}
+                selected={category || undefined}
+                onSelect={(value) => {
+                  setCategory(value);
+                  setPage(1);
+                }}
+              />
+              <FilterChip
+                label="Readiness"
+                options={READINESS_OPTIONS}
+                selected={readiness || undefined}
+                onSelect={(value) => {
+                  setReadiness(value as CatalogReadiness | '');
+                  setPage(1);
+                }}
+              />
+              {/* D-C2: rendered only when some entry actually carries an
+                  integration, so the rail never offers a dead value. */}
+              {integrationOptions.length > 0 && (
+                <FilterChip
+                  label="Integration"
+                  options={[
+                    { value: ANY_INTEGRATION, label: 'Any integration' },
+                    ...integrationOptions,
+                  ]}
+                  selected={integration || undefined}
+                  onSelect={(value) => {
+                    setIntegration(value);
+                    setPage(1);
+                  }}
+                />
+              )}
+              {activeFilters > 0 && (
+                <Button size="sm" variant="ghost" className="ml-auto" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              )}
             </div>
+          )}
+
+          <Tabs
+            className="mt-3"
+            value={tier}
+            onValueChange={(value) => {
+              setTier(value as Tier);
+              setPage(1);
+            }}
+          >
+            <TabsList aria-label="Template source" variant="underline">
+              {TIERS.map((key) => {
+                /* §2.2: a zero-count tab "stays visible and disabled with a
+                   one-line reason" — but only where the emptiness is
+                   structural. A tab the current search emptied stays live, or
+                   the filters would lock people out of the tier they are
+                   searching for. */
+                const reason =
+                  tierTotals[key] === 0 ? emptyTierReason(key, federation, isAdmin) : null;
+                const describedBy = tierReasons.find((group) => group.keys.includes(key));
+                return (
+                  <TabsTrigger
+                    key={key}
+                    value={key}
+                    disabled={reason !== null}
+                    aria-describedby={
+                      describedBy ? `tier-reason-${describedBy.keys[0]}` : undefined
+                    }
+                    className="disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    {TIER_LABEL[key]} <TabCount count={tierCounts[key]} active={tier === key} />
+                  </TabsTrigger>
+                );
+              })}
+              <StaleStamp federation={federation} />
+            </TabsList>
+          </Tabs>
+
+          {/* The disabled tabs' reasons. They live under the strip rather than
+              in a tooltip because a disabled tab cannot be focused, and a
+              reason nobody using a keyboard can reach is not a reason.
+
+              The two federated tabs share one line when federation is off:
+              the reason is identical and printing it twice reads as a stutter
+              rather than as two facts. Each disabled tab still points at its
+              own copy through `aria-describedby`. */}
+          {tierReasons.map(({ keys, reason }) => (
+            <p
+              key={keys.join('-')}
+              id={`tier-reason-${keys[0]}`}
+              className="mt-2 text-xs text-ink-3"
+            >
+              <span className="font-medium text-ink-2">
+                {keys.map((key) => TIER_LABEL[key]).join(' and ')}
+              </span>{' '}
+              — {reason}
+              {keys.some((key) => FEDERATED_TIERS.includes(key)) && isAdmin && (
+                <>
+                  {' '}
+                  <Link
+                    to="/settings/catalog"
+                    className="text-brand-ink underline-offset-2 hover:underline"
+                  >
+                    Open Settings
+                  </Link>
+                </>
+              )}
+            </p>
           ))}
-        </div>
+
+          <FederationNotice federation={federation} />
+
+          {visible.length === 0 && tier === 'workspace' && tierTotals.workspace === 0 ? (
+            /* B3: an empty workspace tab is not a failed filter. Nothing has
+               been published here yet, and the way to change that is in a
+               workflow's own editor rather than on this page — so this state
+               says where to go instead of offering a Clear filters button
+               that would change nothing. */
+            <EmptyState
+              className="mt-6"
+              title="Nothing published from this workspace yet."
+              detail="Open a workflow, then ⋯ → Publish as template. It joins this tab, and anyone here can install a copy of it."
+            />
+          ) : visible.length === 0 ? (
+            /* §2.7: name the query and the tab it failed in, then offer the
+               two highest-value ways out. "Search all tiers" keeps the query
+               and switches the tab, which is the answer to the question the
+               person is actually asking — is it anywhere? */
+            <EmptyState
+              className="mt-6"
+              variant="results"
+              title={
+                needle
+                  ? `No templates match “${search.trim()}” in ${TIER_LABEL[tier]}.`
+                  : `No templates match these filters in ${TIER_LABEL[tier]}.`
+              }
+              detail="Try a different search, tab, or filter."
+              action={
+                <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                  <Button variant="secondary" onClick={clearFilters}>
+                    Clear filters
+                  </Button>
+                  {tier !== 'all' && (
+                    <Button variant="ghost" onClick={searchAllTiers}>
+                      Search all tiers
+                    </Button>
+                  )}
+                </div>
+              }
+            />
+          ) : (
+            <>
+              <CardGrid className="mt-4">
+                {pageRows.map((entry) => (
+                  <TemplateCard
+                    key={entry.id}
+                    entry={entry}
+                    /* B3: a workspace entry's package lives in the object
+                       store, not in `examples/templates/` — `gallery:` would
+                       404 on it. `package_url` is the catalog spec's internal
+                       reference, which for this tier is the published slug. */
+                    onInstall={() => setSource(installSourceFor(entry))}
+                    onManage={canManage(entry) ? () => setManaging(entry) : undefined}
+                  />
+                ))}
+              </CardGrid>
+              <div className="mt-4 overflow-hidden rounded border border-line bg-surface">
+                <Pagination
+                  page={current}
+                  pageCount={pageCount}
+                  onPageChange={setPage}
+                  total={visible.length}
+                  pageSize={PAGE_SIZE}
+                />
+              </div>
+            </>
+          )}
+        </>
       )}
 
+      {managing && managing.template_id && (
+        <UnpublishTemplateDialog
+          entry={managing}
+          templateId={managing.template_id}
+          onClose={() => setManaging(null)}
+          onUnpublished={() => setManaging(null)}
+        />
+      )}
       {picking && (
         <ImportSourceDialog
           onClose={() => setPicking(false)}
@@ -701,6 +845,7 @@ export function TemplatesPage() {
           onViewPackage={(installId) => {
             setHighlightInstallId(installId);
             setSource(null);
+            void queryClient.invalidateQueries({ queryKey: ['template-catalog'] });
           }}
         />
       )}

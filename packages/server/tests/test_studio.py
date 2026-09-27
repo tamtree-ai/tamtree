@@ -1114,6 +1114,51 @@ async def test_test_run_on_unknown_flow_is_404(api: httpx.AsyncClient) -> None:
     assert response.status_code == 404
 
 
+async def test_test_run_refuses_an_unpublished_sub_workflow(api: httpx.AsyncClient) -> None:
+    """Issues batch 2 #1: a draft that runs a never-published child is refused
+    with a warning naming it — and *no run is created*. It used to start, fail
+    in the engine's planner, and leave the run `queued` with the worker
+    logging errors in the background."""
+    created = await api.post(
+        "/api/flows", json={"name": "beat", "definition": SUBFLOW_DEFINITION}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    child = created.json()
+    parent_definition = dict(
+        DRAFT_DEFINITION,
+        nodes=[
+            DRAFT_DEFINITION["nodes"][0],
+            {
+                "id": "per_beat",
+                "type": "tamtree.subworkflow",
+                "position": [1.0, 0.0],
+                "params": {"flow_id": child["id"]},
+            },
+        ],
+        connections=[{"from_node": "start", "to_node": "per_beat"}],
+        nodes_in_order=["start", "per_beat"],
+    )
+    created = await api.post(
+        "/api/flows", json={"name": "parent", "definition": parent_definition}, headers=CSRF
+    )
+    assert created.status_code == 201, created.text
+    parent = created.json()
+    runs_before = (await api.get("/api/runs")).json()["items"]
+
+    refused = await api.post(f"/api/flows/{parent['id']}/test-run", headers=CSRF)
+    assert refused.status_code == 409, refused.text
+    error = refused.json()["error"]
+    assert "“beat”" in error["message"]
+    assert "not published" in error["message"]
+    assert error["detail"] == ["step 'per_beat' runs “beat”, which has no published version"]
+    assert (await api.get("/api/runs")).json()["items"] == runs_before
+
+    published = await api.post(f"/api/flows/{child['id']}/publish", headers=CSRF)
+    assert published.status_code == 200, published.text
+    started = await api.post(f"/api/flows/{parent['id']}/test-run", headers=CSRF)
+    assert started.status_code == 202, started.text
+
+
 # -- resolved output contract (T3.3) ---------------------------------------------
 
 
@@ -1358,6 +1403,12 @@ async def test_run_from_node_uses_pinned_upstream(api: httpx.AsyncClient) -> Non
     assert set(by_node) == {"start", "greet"}
     assert by_node["start"]["status"] == "succeeded"  # pre-completed from the pin
     assert by_node["start"]["duration_ms"] == 0
+    # Metered-spend contract: the replayed step says it never ran, so its zero
+    # reads "pinned, not re-run" rather than "free".
+    assert by_node["start"]["origin"] == "pinned"
+    assert by_node["greet"]["origin"] == "executed"
+    run = (await api.get(f"/api/runs/{finished['id']}")).json()
+    assert (run["pinned_steps"], run["metered_steps"], run["unpriced_steps"]) == (1, 0, 0)
 
     output = (await api.get(f"/api/runs/{finished['id']}/nodes/greet/output")).json()
     item = output["ports"]["main"][0]["json"]
@@ -1395,8 +1446,10 @@ async def test_steps_carry_the_usage_and_timings_the_timeline_draws(
     `run_steps` stores neither a start nor a finish — `record_step` writes the
     row once, when the step is already over — so the server derives the pair
     from `updated_at` and `duration_ms` rather than making every client repeat
-    the trick. `model`/`provider` are not on `run_steps` either (the column is
-    never written); `usage_ledger` is where they actually live.
+    the trick. `model`/`provider` come off `usage_ledger`, which is the only
+    row carrying both — `run_steps` gained a written `model` with the
+    Router-poisoning fix but has no `provider` column, and a run recorded
+    before that fix has a NULL one.
     """
     flow = await _create_flow(api)
     started = (await api.post(f"/api/flows/{flow['id']}/test-run", headers=CSRF)).json()

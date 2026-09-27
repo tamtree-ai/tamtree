@@ -51,11 +51,14 @@ import { ExpressionModeField } from './ExpressionModeField';
 import { shortFieldHint, partitionSettingsFields } from './field-hints';
 import { ModelPickerControl } from './ModelPickerControl';
 import { PanelField } from './PanelField';
-import type { UpstreamRef } from './upstream-ref';
+import { refKey } from './pill-types';
+import { upstreamPorts, type UpstreamRef } from './upstream-ref';
 import { useEscapeLayer } from './keyboard';
 import { StepPanelHeader } from './StepPanelHeader';
 import { StepPanelShell } from './StepPanelShell';
+import { VARIABLE_ASSIGNMENTS_PARAM, VARIABLE_WRITER_TYPES } from './flow-lint';
 import { BranchesCard } from './steppanel/BranchesCard';
+import { UndeclaredVariablesNotice } from './steppanel/UndeclaredVariablesNotice';
 import { planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane, CodeRunButton } from './steppanel/CodePane';
 import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
@@ -70,6 +73,7 @@ import { ProposedEditCard } from './steppanel/ProposedEditCard';
 import type { NodeEdit } from './composer/proposal';
 import { StepPanelFooter } from './steppanel/StepPanelFooter';
 import { StepPanelNav } from './steppanel/StepPanelNav';
+import { PinnedOutputStrip } from './steppanel/PinnedOutputStrip';
 import { StepRunBanner } from './steppanel/StepRunBanner';
 import { stepNeighbours } from './steppanel/step-order';
 import { tileFor } from './tiles';
@@ -1425,6 +1429,11 @@ export interface ParamPanelProps {
   variables?: readonly VariableSpec[];
   /** P2c: open Flow settings, from the variables group's empty state. */
   onEditVariables?: () => void;
+  /** Declare a variable from the step that writes it, without the round trip
+   *  through Flow settings — a plain draft edit, the same one the settings
+   *  dialog makes (`UndeclaredVariablesNotice`). Absent for a caller with no
+   *  draft to edit, and then the notice offers settings as before. */
+  onDeclareVariable?: (spec: VariableSpec) => void;
   /** Last test run id, if any — the fallback data source for pills. */
   runId?: string;
   /** Draft pinned outputs (P3.4) — the preferred pill data source. */
@@ -1551,6 +1560,7 @@ export function ParamPanel({
   runFinished,
   variables,
   onEditVariables,
+  onDeclareVariable,
   onDuplicate,
   onDelete,
   onRename,
@@ -1608,10 +1618,18 @@ export function ParamPanel({
      than fetched separately so it shares the one `useStepContracts` call and
      the same laziness: nothing is requested until the author reaches for data. */
   const wantsPayload = manifest?.kind === 'trigger';
+  /* Multi-output step references: the ancestry walk answers "which steps",
+     and this answers "which of each step's outputs" — an If contributes its
+     `true` and its `false`, a Switch one row per case, everything else the
+     single `main` it always did. Both the contract fetch below and the
+     picker's groups are per *port*, because `$node("if_1", "true")` and
+     `$node("if_1", "false")` are two reads with two contracts. */
+  const upstreamReads = useMemo(() => upstreamPorts(upstreamSteps), [upstreamSteps]);
   const contractQueries = useStepContracts([
-    ...upstreamSteps.map((step) => ({
+    ...upstreamReads.map((step) => ({
       flowId,
       nodeId: step.id,
+      port: step.port,
       runId,
       enabled: wantsContracts || needsValidation,
     })),
@@ -1622,19 +1640,22 @@ export function ParamPanel({
       enabled: wantsPayload && (wantsContracts || needsValidation),
     },
   ]);
+  /* Keyed by `refKey` (`pill-types.ts`), which is the bare node id for a
+     `main` read — so every consumer that has always looked a contract up by
+     node id, `code-adapter.ts` included, finds exactly what it used to. */
   const contracts = useMemo(() => {
-    const byNode: Record<string, StepContract | undefined> = {};
-    upstreamSteps.forEach((step, index) => {
-      byNode[step.id] = contractQueries[index]?.data;
+    const byRead: Record<string, StepContract | undefined> = {};
+    upstreamReads.forEach((step, index) => {
+      byRead[refKey(step.id, step.port)] = contractQueries[index]?.data;
     });
-    return byNode;
-  }, [upstreamSteps, contractQueries]);
+    return byRead;
+  }, [upstreamReads, contractQueries]);
   /** The trigger's payload contract — the last query, and only when this step
    *  is one. Not "the first step": a non-trigger with nothing upstream is still
    *  not what starts the flow, and reads its input through `$node("upstream")`
    *  like any other step, which the step groups already offer. */
   const payloadContract = wantsPayload
-    ? contractQueries[upstreamSteps.length]?.data
+    ? contractQueries[upstreamReads.length]?.data
     : undefined;
   /* `isFetching && !isError`: a query that has already failed keeps *fetching*
      while it retries, so `some(isFetching)` alone reports "still loading"
@@ -1684,7 +1705,7 @@ export function ParamPanel({
   // CN3 Run Code: declared before the early return so hook order stays
   // unconditional. Inert for every node but the Code node — it only calls the
   // endpoint when `run` fires.
-  const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {});
+  const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {}, runId);
 
   /* B3 — what this step's code can see, as one answer for three consumers: the
      `@` popup, the editor's data picker, and the workspace's panes. Computed
@@ -1703,7 +1724,11 @@ export function ParamPanel({
     // The nearest ancestor's contract — the same step `useStepInput` reads
     // items from, so the declared shape and the observed one describe the one
     // thing that actually arrives. Lazy: `undefined` until the picker asks.
-    contract: contracts[upstreamSteps[0]?.id ?? ''],
+    // Its *first* declared port, which matters only when the nearest ancestor
+    // is a routing step: it has no `main` to ask for, and a branch's contract
+    // is the right answer because an If routes items rather than reshaping
+    // them — every branch of one carries the same fields.
+    contract: contracts[refKey(upstreamReads[0]?.id ?? '', upstreamReads[0]?.port)],
     inputData: instance?.params?.input_data,
     variables,
   });
@@ -1747,11 +1772,17 @@ export function ParamPanel({
      under the editor. */
   const handleIndirectInsert = useCallback<NonNullable<InsertPickerProps['onIndirectInsert']>>(
     ({ sideEffect }) => {
-      const rows = instance?.params?.input_data;
-      onChange('input_data', [
-        ...(Array.isArray(rows) ? rows : []),
-        { key: sideEffect.name, value: sideEffect.expression },
-      ]);
+      const rows = Array.isArray(instance?.params?.input_data)
+        ? (instance.params.input_data as { key?: unknown }[])
+        : [];
+      // `resolveInputName` (`code-input-rows.ts`) has already decided this name
+      // against these same rows, so a fresh one cannot collide. The guard is
+      // for the one case that resolution cannot see: two picks committing
+      // inside a single render, before `data.args` has caught up. Appending a
+      // name that is already present is the failure this whole change exists to
+      // end, so it is refused here too rather than trusted upstream.
+      if (rows.some((row) => row?.key === sideEffect.name)) return;
+      onChange('input_data', [...rows, { key: sideEffect.name, value: sideEffect.expression }]);
       // The row is created — D-CN1 still holds — but the section stays shut.
       // Opening it would steal the caret the insert just put in the editor,
       // which is the surface the author is looking at. The closed summary
@@ -2064,7 +2095,7 @@ export function ParamPanel({
                     isCodeNode && field.name === 'input_data' ? directRead : undefined
                   }
                   nodeNames={nodeNames}
-                  upstreamSteps={upstreamSteps}
+                  upstreamSteps={upstreamReads}
                   upstreamNames={upstreamNames}
                   contracts={contracts}
                   contractsLoading={contractsLoading}
@@ -2077,6 +2108,22 @@ export function ParamPanel({
                   onDockOpenChange={onInsertDockOpenChange}
                 />
                 </CodeInputsFrame>
+                {/* The undeclared-write lint, on the rows that caused it. It
+                    sits under the editor rather than beside a row because the
+                    sentence names the flow's whole declared set, which is a
+                    fact about the flow and not about one row. */}
+                {VARIABLE_WRITER_TYPES.has(manifest.name) &&
+                  field.name === VARIABLE_ASSIGNMENTS_PARAM && (
+                    <div className="mt-2">
+                      <UndeclaredVariablesNotice
+                        params={values}
+                        declared={variables}
+                        onDeclare={onDeclareVariable}
+                        onRename={(next) => onChange(VARIABLE_ASSIGNMENTS_PARAM, next)}
+                        onEditVariables={onEditVariables}
+                      />
+                    </div>
+                  )}
               </div>
             ) : (
               <FieldRow
@@ -2085,7 +2132,7 @@ export function ParamPanel({
                 value={values[field.name] ?? field.default ?? null}
                 upstreamNames={upstreamNames}
                 nodeNames={nodeNames}
-                upstreamSteps={upstreamSteps}
+                upstreamSteps={upstreamReads}
                 runId={runId}
                 flowId={flowId}
                 pinnedData={pinnedData}
@@ -2126,7 +2173,7 @@ export function ParamPanel({
       value={values[field.name] ?? field.default ?? null}
       upstreamNames={upstreamNames}
       nodeNames={nodeNames}
-      upstreamSteps={upstreamSteps}
+      upstreamSteps={upstreamReads}
       onChange={(value) =>
         (COMMITS_ON_CHANGE.has(field.type) ? onChange : (onInput ?? onChange))(field.name, value)
       }
@@ -2202,6 +2249,21 @@ export function ParamPanel({
             otherRunningStep={otherRunningStep}
             onStopAndRun={onStopAndRun}
           />
+
+          {/* Beside the banner because it is about the same run, and above the
+              fields because a pinned step is not running the prompt you are
+              about to edit. Triggers are excluded: their pin is the run's
+              *input*, and `DataStrip` below already owns it. */}
+          {!isTrigger && (
+            <PinnedOutputStrip
+              nodeId={instance.id}
+              pinnedItems={pinnedData?.[instance.id]}
+              runId={runId}
+              runState={runState}
+              callsModel={hasModelPicker}
+              onPinnedChange={onPinnedChange}
+            />
+          )}
 
           {/* B2 — what the Composer would change here. Above the fields it is
               about, and above the input card: a proposal is a question being

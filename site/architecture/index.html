@@ -3219,6 +3219,175 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_12" id="__nav_5_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decision records
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decision records
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0001-v1-append-only/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0001 /v1 is append-only
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0002-app-identity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0002 App identity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../adr/0003-protocol-choice/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Protocol choice
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -3772,6 +3941,34 @@
     
   
     What it costs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
   
 
     
@@ -5473,7 +5670,7 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <td>⑦</td>
 <td><code>engine-workers</code> → <strong>workspace runtime pod</strong> (App Runtime, D16)</td>
 <td>mTLS gRPC: unary <code>Execute</code>; <code>Submit</code>/<code>Watch</code>/<code>Cancel</code> for long jobs (post-v1)</td>
-<td>sync, deadline = the node's <code>timeout_s</code></td>
+<td>sync, deadline = the node's <code>timeout_s</code> + a 2 s grace, plus a wake budget on App steps (§17.6)</td>
 <td>the call is the <em>body of an activity</em>, so failure is activity failure — Temporal retries, the idempotency key (§17.6) absorbs the duplicate; unreachable or unhealthy runtime ⇒ node error, <strong>never</strong> a silent fallback to the subprocess runtime (SEC-D3)</td>
 </tr>
 </tbody>
@@ -5948,7 +6145,7 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 </tr>
 <tr>
 <td><code>emit_output(OutputInput) -&gt; None</code></td>
-<td>Deliver to API response/webhook destination (idempotency header)</td>
+<td>Deliver one run edge (<code>run.completed</code> / <code>run.awaiting_human</code>) to the flow's callback, signed, deduped on <code>X-Tamtree-Delivery</code> (engine API E1–E3). Runs in its own <code>CallbackDeliveryWorkflow</code>, abandoned by the run, and only for a flow whose plan says it has a callback</td>
 <td>60 s</td>
 <td>—</td>
 <td>5×</td>
@@ -5986,7 +6183,7 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <h3 id="67-expression-language-normative-spec">6.7 Expression language (normative spec)<a class="headerlink" href="#67-expression-language-normative-spec" title="Permanent link">&para;</a></h3>
 <ul>
 <li><strong>Syntax:</strong> <code>{{ expr }}</code> inside any string parameter. If the entire parameter is a single expression, the result keeps its native type (list/dict/number/bool); otherwise results are stringified and interpolated.</li>
-<li><strong>Variables:</strong> <code>$json</code> (current item's json), <code>$binary</code> (current item's binary refs), <code>$item</code> (0-based index), <code>$node("Name")</code> → object with <code>.json</code> (first output item of that node) and <code>.items</code> (all), <code>$now</code> (timezone-aware UTC datetime), <code>$today</code> (date), <code>$env("KEY")</code> (only keys allowlisted via <code>TAMTREE_EXPR_ENV_ALLOWLIST</code>), <code>$workflow</code> (<code>.id</code>, <code>.name</code>), <code>$execution</code> (<code>.id</code>), <code>$params</code> (this node's already-resolved params), <code>$vars</code> (the run's workflow variables — declared on <code>FlowDefinition.variables</code>, seeded from their defaults at run start, updated by <code>Set Variable</code>).</li>
+<li><strong>Variables:</strong> <code>$json</code> (current item's json), <code>$binary</code> (current item's binary refs), <code>$item</code> (0-based index), <code>$node("Name"[, "port"])</code> → object with <code>.json</code> (first output item of that node's port) and <code>.items</code> (all); the port defaults to <code>main</code> and names one of the outputs the node's manifest declares, so an If is read as <code>$node("Check", "true")</code> and a Switch as <code>$node("Route", "0")</code>. A declared port that received nothing is <code>[]</code>; a node with no <code>main</code> output addressed without a port, or a port the manifest does not declare, is an error naming the ports that exist, <code>$now</code> (timezone-aware UTC datetime), <code>$today</code> (date), <code>$env("KEY")</code> (only keys allowlisted via <code>TAMTREE_EXPR_ENV_ALLOWLIST</code>), <code>$workflow</code> (<code>.id</code>, <code>.name</code>), <code>$execution</code> (<code>.id</code>), <code>$params</code> (this node's already-resolved params), <code>$vars</code> (the run's workflow variables — declared on <code>FlowDefinition.variables</code>, seeded from their defaults at run start, updated by <code>Set Variable</code>).</li>
 <li><strong><code>$vars</code> access is subscript</strong>, like every other mapping in this language: <code>{{ $vars["draft_ready"] }}</code>, never <code>{{ $vars.draft_ready }}</code> (attribute access on a wrapped mapping reaches only its whitelisted methods, so the dotted form raises).</li>
 <li><strong><code>$vars</code> scope and lifetime (normative):</strong> one pipeline run. The snapshot an activity resolves against is fixed when that activity is <strong>dispatched</strong>, so a retried attempt sees exactly what the first attempt saw and <code>{{ $vars['n'] + 1 }}</code> is idempotent. A write becomes visible to the <strong>next</strong> node — never to the node that wrote it, nor to any node already run. A step that fails writes nothing. Children (<code>Run Sub-workflow</code>, <code>Crew</code>, and every pass of a <code>Loop</code> body) get their <strong>own</strong> scope from their own declarations, and neither inherit nor write back — which is why a loop's stop signal must travel on the loop-carried item, not in a variable. <code>$vars</code> is read-only in expressions by construction: the allowlist has no assignment form.</li>
 <li><strong>Allowed AST nodes:</strong> constants, names (whitelist above), attribute access <strong>on wrapper objects only</strong>, subscripts, unary/binary arithmetic (<code>+ - * / // % **</code>), comparisons, boolean ops, conditional expressions (<code>a if c else b</code>), calls to whitelisted functions/methods.</li>
@@ -6000,6 +6197,8 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <p>LangGraph <code>interrupt()</code> = the in-graph suspend point (mid-reasoning questions, tool-approval gates before side-effecting calls, edit-state). Temporal Signal + parked workflow = the durable wait. Guardrail <code>escalate_to_human</code> reuses the same path. Approval payloads carry <code>kind: "input" | "approval"</code>, the pending tool call (if any), and are rendered by the chat panel / API as <code>awaiting_human</code>.</p>
 <p><strong>Channel trust levels gate side effects (SEC-F3, normative):</strong> runs originating from <code>chat</code>/<code>webhook</code> triggers with an <code>end_users</code> identity are <strong>untrusted-channel</strong> runs. Default: side-effecting tools on untrusted-channel runs require HiL approval (this section's path) unless the flow author sets <code>allow_autonomous: true</code> on that specific agent-tool attachment — an explicit, audit-logged opt-out per tool, never global. Editor test-runs and API-key-authenticated runs are trusted-channel and execute directly.
 <em>Validation:</em> widget-originated crew calling a <code>side_effecting</code> tool parks on <code>awaiting_human</code>; the same flow from an editor test-run executes directly; flipping the opt-out flag changes the behavior and writes an audit entry.</p>
+<p><strong>A pipeline Agent step has no parking seam (normative).</strong> <code>tamtree.agent_step</code> is one activity inside a step envelope, not a graph that can suspend, so it cannot reach the approval path above on <em>any</em> channel. A side-effecting tool therefore runs in an Agent step only when its attachment carries <code>allow_autonomous</code>; without it the step fails before its first model call, non-retryably, naming the tool. This is stricter than channel trust on purpose — a trusted-channel crew executes a gated tool directly, but an Agent step cannot fall back to asking if the author later attaches it to an untrusted-channel flow, so the opt-out is required up front rather than inferred from where the run came from. The engine mints the §17.6 idempotency key for these calls (<code>{run_id}:{node_id}:{ordinal}:{input digest}</code>), so an activity retry that re-runs the tool loop dedups an identical call instead of acting twice, while a call that diverges on the retry still executes.
+<em>Validation:</em> an Agent step whose agent carries a gated side-effecting tool fails before any model call; the same agent with <code>allow_autonomous</code> on that tool runs it; a retried step re-issuing the same call dedups, and one re-issuing a different call does not.</p>
 <h3 id="69-conversation-routing-normative-algorithm">6.9 Conversation routing (normative algorithm)<a class="headerlink" href="#69-conversation-routing-normative-algorithm" title="Permanent link">&para;</a></h3>
 <p><div class="highlight"><pre><span></span><code>POST /v1/conversations/{cid}/message:
   1. BEGIN; SELECT * FROM conversations WHERE id=:cid FOR UPDATE;   -- serializes racing messages
@@ -6146,9 +6345,9 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 <tbody>
 <tr>
 <td><code>workflow</code></td>
-<td>tenant-authored definition is wrong</td>
-<td><code>invalid_definition</code>, <code>missing_agent_root</code>, <code>invalid_expression</code></td>
-<td>never</td>
+<td>tenant-authored definition is wrong, or their step failed on its own terms</td>
+<td><code>invalid_definition</code>, <code>missing_agent_root</code>, <code>invalid_expression</code>, <code>step_failed</code></td>
+<td>never (<code>step_failed</code>: see below)</td>
 <td>the worker's own domain sentence</td>
 </tr>
 <tr>
@@ -6175,6 +6374,9 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 </tbody>
 </table>
 <p>Unclassified exceptions map to <code>platform.unexpected</code>, <strong>non-retryable</strong> — an unknown fault is ours by default, and repeating an operation nobody understands is how one bad deploy becomes an outage.</p>
+<p><strong><code>workflow.step_failed</code> is the one code that is classified without being made non-retryable</strong> (added 2026-08-31, D16). It is what a node raises — as <code>StepExecutionError</code>, the mirror of <code>NodeConfigurationError</code> — when the step <em>ran</em> and went wrong on the tenant's own terms: a <code>KeyError</code> in a Code step, a raise inside a published App, an App returning something that is not a list of items. Blame and retryability are separate questions, and this is where they come apart. Blame is the tenant's, so the banner carries the node's sentence verbatim instead of the platform apology. Retryability is unchanged from what such a step has always had: the flow author's <code>retry_on_fail</code>/<code>max_retries</code> budget still applies, because the step boundary decides that from the exception type (<code>NodeConfigurationError | ExpressionError</code>) and <code>StepExecutionError</code> is deliberately not in that list. The taxonomy's own <code>retryable</code> flag stays <code>false</code> — only <code>transient</code> is ever true — exactly as it was when these failures classified as <code>platform.unexpected</code>.</p>
+<p>It carries a second consequence, and it is the invariant three bullets below rather than a new rule: <strong>tenant faults complete the workflow; only ours fail it.</strong> These failures were <code>platform</code> and therefore re-raised, so every <code>KeyError</code> in a tenant's Code step counted toward the failed-workflow metric an operator alerts on. Classified as <code>workflow</code>, the workflow completes and says the run failed. The run row, the banner and the retry budget are unchanged; what changes is that the metric goes back to meaning what §6.14 says it means.</p>
+<p>It exists because they did classify that way. A code-family node signalled "this ran and failed" with a bare <code>RuntimeError</code>, which the boundary cannot tell from a fault of ours, so it sanitized — and the run banner told the author <em>"An internal error occurred while running this workflow. This is not caused by your workflow configuration"</em> about a line they had written. The sentence the node wrote for them survived on the step row and nowhere else. A bare <code>RuntimeError</code> still means exactly that: a fault with no owner declared, sanitized, with an <code>ERR-</code> ref. Declaring the owner is the node's job.</p>
 <p>The normative invariants, each with a test that fails if it stops holding:</p>
 <ul>
 <li><strong>No raw exception crosses an activity edge.</strong> Every <code>@activity.defn</code> is wrapped by the <code>run_error_boundary</code>, enforced by a reflection test over the worker's own registration list. The boundary classifies, records, sanitizes, then re-raises as an <code>ApplicationError</code> carrying the taxonomy code — so <code>maximum_attempts</code> on a retry policy now means "how many times to repeat a <code>transient.*</code>", which is what those numbers always meant to say (§6.5).</li>
@@ -6303,14 +6505,16 @@ visual editor → <code>{{ }}</code> expressions → code nodes (sandboxed Pytho
 </ul>
 <h4 id="71d-sandbox-container-hardening">7.1.D Sandbox &amp; container hardening<a class="headerlink" href="#71d-sandbox-container-hardening" title="Permanent link">&para;</a></h4>
 <ul>
-<li><strong>SEC-D1 — <code>SubprocessToolRuntime</code> exact spec</strong> (tightens §17.6/§6.6): execute as a dedicated non-root UID; environment cleared to <code>PATH</code> plus explicitly passed vars only; CWD = fresh per-invocation temp dir, deleted after; rlimits — <code>RLIMIT_AS</code> = <code>memory_mb</code>, <code>RLIMIT_CPU</code> = <code>timeout_s</code>, <code>RLIMIT_NPROC</code> = 64, <code>RLIMIT_FSIZE</code> = 64 MB, <code>RLIMIT_NOFILE</code> = 256; own process group, killed as a group at <code>timeout_s</code>+2 s grace; stdin/stdout JSON capped at 10 MB each (over-cap = node error, not truncation); network off via <code>unshare(CLONE_NEWNET)</code> where the platform supports it (Linux), with a logged warning where it doesn't (macOS dev).
+<li><strong>SEC-D1 — <code>SubprocessToolRuntime</code> exact spec</strong> (tightens §17.6/§6.6): execute as a dedicated non-root UID; environment cleared to <code>PATH</code> plus explicitly passed vars only; CWD = fresh per-invocation temp dir, deleted after; rlimits — <code>RLIMIT_AS</code> = <code>memory_mb</code>, <code>RLIMIT_CPU</code> = <code>timeout_s</code>, <code>RLIMIT_NPROC</code> = 64, <code>RLIMIT_FSIZE</code> = 64 MB, <code>RLIMIT_NOFILE</code> = 256; own process group, killed as a group at <code>timeout_s</code>+2 s grace; stdin/stdout JSON capped at 10 MB each (over-cap = node error, not truncation); network off via <code>unshare(CLONE_NEWNET)</code> where the platform supports it (Linux), with a logged warning where it doesn't (macOS dev) — <code>lo</code> brought <strong>up</strong> inside that namespace, so a tool may reach itself over <code>127.0.0.1</code> and nothing else; all of it applied <strong>after <code>exec</code> by a shim, never in a <code>preexec_fn</code></strong> — the fork one of those forces aborts the child in any process holding gRPC channels (§7.1.D).
   <em>Accept:</em> fork-bomb, 2× memory balloon, <code>socket.connect</code> with network off, and 100 MB stdout each fail cleanly with the mapped node error; temp dir absent post-run.</li>
 <li><strong>SEC-D2 — Container posture.</strong> Helm <code>securityContext</code> on every Tamtree pod: <code>runAsNonRoot: true</code>, <code>readOnlyRootFilesystem: true</code> (writable <code>emptyDir</code> mounts for <code>/tmp</code> and the sandbox work dir), <code>allowPrivilegeEscalation: false</code>, <code>capabilities.drop: [ALL]</code>. Compose images: <code>USER tamtree</code> non-root. Trivy already gates images (WS8) — add a CI check that the Helm chart renders these fields (schema test, not review).
   <em>Accept:</em> <code>helm template</code> snapshot test asserts the securityContext on all Deployments; container starts and runs a flow as non-root.</li>
 <li><strong>SEC-D3 — Trust-boundary gate (normative).</strong> The subprocess sandbox is defense-in-depth <em>within</em> a workspace trust boundary, not hostile-tenant isolation. Rule: <strong>a hosted multi-tenant offering must not enable Code nodes or <code>allow_network</code> tools on <code>SubprocessToolRuntime</code></strong> — those require the K8s per-tool pod profile (gVisor + default-deny NetworkPolicy, §17.6). Wired into <code>EntitlementGate</code> (§17.7) so the SaaS control plane enforces it as config, not memory: <code>check_compute_entitlements</code> consults the gate at every admission that reaches the shared runtime — <code>stage_publish</code> (covers all published-version runs) and the studio draft test-run (the one path that bypasses publish) — checking <code>code_node</code> for any Code node and <code>network_egress</code> for a network-enabled one.
   <strong>Lift condition (normative, D16 — added v1.7).</strong> The prohibition binds the <strong>driver</strong>, not the tier: it is a statement about <code>SubprocessToolRuntime</code>, and it lifts for a hosted multi-tenant workspace when — and only when — all three hold: (a) the workspace's <code>app_runtime</code> entitlement is on; (b) a <code>GrpcWorkspaceRuntime</code> is provisioned for it and its health check reports a <code>contract_version</code> the client knows (§17.6); (c) that runtime meets the isolation floor — gVisor <code>runtimeClass</code>, default-deny ingress <strong>and</strong> egress NetworkPolicy, per-workspace scoped Secret, no platform credentials in the pod. The check is <strong>per workspace and re-evaluated at admission</strong>, never cached per deployment: a workspace whose runtime goes unhealthy loses <code>code_node</code>/<code>network_egress</code> again and its runs fail closed — <strong>the one outcome that is never permitted is a silent fall back to <code>SubprocessToolRuntime</code></strong>, which is the entire point of the control. Self-host is unchanged: without a provisioned runtime SEC-D1 remains the boundary, and the admin surface must state which tier is active.
   <em>Accept:</em> with a stub gate forbidding <code>code_node</code>, publishing or test-running a flow with a Code node is refused (<code>403 entitlement_denied</code>) and leaves an <code>entitlement.denied</code> audit row; the same flow succeeds under the OSS <code>AllowAllEntitlementGate</code>; a network-enabled Code node gates independently on <code>network_egress</code>.
-  <em>Accept (lift):</em> a workspace with <code>app_runtime</code> on but no healthy runtime is refused <code>code_node</code> and dispatches to no driver at all (assert <code>SubprocessToolRuntime.execute</code> is never called); with the runtime healthy the same flow admits and dispatches through <code>GrpcWorkspaceRuntime</code>; marking the runtime unhealthy refuses the next admission without touching in-flight work.</li>
+  <em>Accept (lift):</em> a workspace with <code>app_runtime</code> on but no healthy runtime is refused <code>code_node</code> and dispatches to no driver at all (assert <code>SubprocessToolRuntime.execute</code> is never called); with the runtime healthy the same flow admits and dispatches through <code>GrpcWorkspaceRuntime</code>; marking the runtime unhealthy refuses the next admission without touching in-flight work.
+  <strong>The floor is an entitlement condition, not a health condition (normative, added 2026-08-30).</strong> A runtime below the floor is <em>not</em> unhealthy: on a cluster whose operator has declared it single-tenant it is precisely the runtime they asked for. <code>TAMTREE_APP_RUNTIME_RUNTIME_CLASS</code> (default <code>gvisor</code>) is installed into <strong>both</strong> the workspace-runtime chart and every App chart, from one value — two settings for one kernel boundary is how the two halves come to disagree about it — and emptying it makes both omit <code>runtimeClassName</code>. The consequences are then fixed and automatic: the agents report <code>runtime_class: ""</code>, condition (c) fails, and <strong>every</strong> workspace on that deployment is refused <code>code_node</code> and <code>network_egress</code>, permanently and visibly, with the reason naming the shortfall. What the reconciler still treats as <em>unhealthy</em> is a pod reporting a posture <strong>other than the one this deployment installed</strong> — a deployment that asked for <code>gvisor</code> and got a pod on the host kernel has had its boundary removed by the cluster, which is the failure this tier exists to notice. Consequently a below-floor deployment may still run <strong>published Apps</strong>: an App is admin-deployed, scanned and digest-pinned into a pod installed from that same setting, so it can never have a weaker posture than the workspace runtime beside it — <strong>and that is verified on the hop rather than assumed</strong> (normative, added 2026-08-30): before forwarding an execution the workspace pod reads the App pod's <code>IsolationReport</code> and refuses one weaker than its own, so a cluster that dropped the RuntimeClass under a pod costs that App its steps rather than its boundary. The comparison is one-directional — a <em>more</em> confined App pod is not a fault — and it does not re-impose a kernel floor on a deployment that has emptied the setting, only the three elements no operator can override. The same deployment already runs Code nodes on the host kernel through <code>SubprocessToolRuntime</code> — refusing the App while permitting that would be a boundary drawn in the wrong place. On a genuinely multi-tenant deployment emptying the setting removes the kernel boundary <em>between tenants' App pods</em>, which is why it is a deliberate operator declaration with a safe default and never a fallback the platform reaches for on its own.
+  <em>Accept (floor vs health):</em> with <code>TAMTREE_APP_RUNTIME_RUNTIME_CLASS=""</code> a runtime whose agent reports <code>runtime_class: ""</code> reaches <code>ready</code>, its App steps dispatch, and <code>evaluate_lift</code> still refuses <code>code_node</code> naming the runtimeClass; with the setting at <code>gvisor</code> the same report is <code>unhealthy</code> and nothing dispatches; the <code>app_runtime.code_admitted</code> audit row is written for neither.</li>
 </ul>
 <h4 id="71e-ingress-widgets-and-content-safety">7.1.E Ingress, widgets, and content safety<a class="headerlink" href="#71e-ingress-widgets-and-content-safety" title="Permanent link">&para;</a></h4>
 <ul>
@@ -6986,8 +7190,8 @@ Case passes iff all assertions pass; suite score = pass-rate (per-case weights d
 <ul>
 <li><strong>Auth:</strong> <code>/api/*</code> = session cookie <code>tamtree_session</code> (HttpOnly JWT, 24 h, claims <code>{sub, ws, role, tv}</code>; <code>alg</code> pinned to HS256, <code>tv</code> checked against <code>users.token_version</code> on every request — SEC-A3; cookie flags and prod boot-refusal per SEC-A3); <code>/v1/*</code> = <code>Authorization: Bearer tk_&lt;key&gt;</code> (API key: <code>tk_</code> + 32 random bytes base62; stored as SHA-256, compared via <code>hmac.compare_digest</code>; <code>prefix</code> column enables lookup — SEC-A5; <code>/v1</code> handlers ignore cookies entirely); widget endpoints = <code>Authorization: Bearer vt_&lt;visitor JWT&gt;</code> (claims + origin re-validation per SEC-E4).</li>
 <li><strong>CSRF (SEC-A4):</strong> state-changing <code>/api/*</code> requests require header <code>X-Tamtree-Client: studio</code>; CORS on <code>/api</code> allows only the <code>TAMTREE_PUBLIC_URL</code> origin.</li>
-<li><strong>API-key scopes:</strong> <code>run:flow</code>, <code>read:runs</code>, <code>write:flows</code>, <code>admin</code> (superset). Every <code>/v1</code> route declares its required scope in its decorator; a CI collection test fails on any undeclared route (default-deny, SEC-A5).</li>
-<li><strong>Errors:</strong> always <code>{"error": {"code": string, "message": string, "detail": object|null}}</code>. Codes: <code>validation_error 422 · unauthorized 401 · forbidden 403 · not_found 404 · conflict 409 · rate_limited 429 · quota_exceeded 429 · budget_exceeded 402 · internal 500</code>.</li>
+<li><strong>API-key scopes:</strong> <code>run:flow</code>, <code>read:runs</code>, <code>write:flows</code>, <code>read:usage</code> (opt-in; engine API A5), <code>read:assets</code> (opt-in; engine API D1), <code>admin</code> (superset). Every <code>/v1</code> route declares its required scope in its decorator; a CI collection test fails on any undeclared route (default-deny, SEC-A5).</li>
+<li><strong>Errors:</strong> always <code>{"error": {"code": string, "message": string, "detail": object|null}}</code>. Codes: <code>validation_error 422 · unauthorized 401 · forbidden 403 · not_found 404 · conflict 409 · rate_limited 429 · quota_exceeded 429 · budget_exceeded 402 · unpriced_spend_blocked 402 · internal 500</code>.</li>
 <li><strong>Pagination:</strong> cursor-based — <code>?limit=50&amp;cursor=…</code> → <code>{"items": [...], "next_cursor": string|null}</code>.</li>
 <li><strong>Idempotency:</strong> <code>Idempotency-Key</code> header honored on <code>POST /v1/flows/{id}/run</code> (maps to <code>runs.idempotency_key</code>; replay returns the original run).</li>
 <li><strong>OpenAPI:</strong> FastAPI-generated at <code>/v1/openapi.json</code> and <code>/api/openapi.json</code>; the <code>/v1</code> schema snapshot is committed and diffed in CI (breaking-change detection).</li>
@@ -6995,8 +7199,14 @@ Case passes iff all assertions pass; suite score = pass-rate (per-case weights d
 <h3 id="112-endpoints-representative">11.2 Endpoints (representative)<a class="headerlink" href="#112-endpoints-representative" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code># Execution (/v1, API-key auth)
 POST /v1/flows/{id}/run[/stream]      sync≤timeout | 202 | SSE (token+step)
+GET  /v1/runs?flow_id&amp;status&amp;since&amp;until&amp;metadata.&lt;k&gt;&amp;end_user_id|end_user_ref   filtered run list (cursor)
 GET  /v1/runs/{id}[/steps|/stream]    status/trace/re-attach (Last-Event-ID)
+GET  /v1/runs/{id}/{output|events}    assembled output · persisted trace (after_seq/types)
+GET  /v1/approvals                    parked runs + what each gate asks (same filters as /v1/runs)
 POST /v1/runs/{id}/{message|cancel|retry|feedback}
+GET  /v1/usage/summary                 month-to-date spend in three cost bands + budget (read:usage)
+GET  /v1/runs/{id}/assets · /v1/assets/{id}/content   files a run saved; attachment-only bytes (read:assets)
+PUT|GET|DELETE /v1/flows/{id}/callback · POST …/callback/rotate   signed run.completed / run.awaiting_human POSTs (write:flows)
 POST /v1/flows/{id}/conversations     GET/POST /v1/conversations/{cid}[/message|/stream]
 POST /v1/widgets/{id}/session         origin-checked → visitor token (vt_…)
 GET  /v1/mcp                          MCP server (published flows as tools)
@@ -7383,6 +7593,7 @@ file the plugin's own package or template carries.</p>
 <li><strong>No signature change.</strong> <code>ToolRuntime.execute()</code> is unchanged — a driver is swappable precisely because the protocol above it is not. Both drivers pass the same <code>ToolRuntimeContract</code> (<code>packages/sdk/tamtree_sdk/testing/contracts.py</code>); the parity matrix is a recorded CI artifact, not a claim.</li>
 <li><strong>Version handshake.</strong> The agent advertises <code>contract_version</code> in its gRPC health response; the client <strong>refuses to dispatch</strong> to an agent whose major version it does not know. The proto is additive-only within v1 and consumed as a published package (<code>tamtree-runtime-proto</code>), so either repo can release without the other.</li>
 <li><strong>Two nodes, one path.</strong> The Code node (inline snippet) and the App node (<code>tamtree.app</code>, <code>app@version#entrypoint</code>, D16 batch 6) compile to the same <code>execute()</code> call through the same driver, entitlement, limits, idempotency key and audit record. Node types are an authoring surface; execution paths are a security surface — spend the first freely, the second never. The two differ at exactly one point, <strong>admission</strong>: a Code step <em>can</em> run in the worker's subprocess sandbox and is gated on whether it may (<code>code_node</code>, with the SEC-D3 lift), while an App step runs an image Pipeline B built for this workspace's runtime and has nowhere else to go — so it is gated on <code>app_runtime</code> alone, there is no lift to evaluate, and a denial is the tier's upgrade prompt rather than a security refusal.</li>
+<li><strong>An App step's deadline carries a wake budget</strong> (D-RT10 (a), <code>APP_WAKE_BUDGET_S</code>, contracts 1.37.0). A pinned App version's pod exists because something pins it, so the first step to name a freshly pinned version arrives while that pod is still rolling out — and <code>retry_on_fail</code> is off by default, which made a pod seconds from ready a failed run. The client widens an <strong>App</strong> step's gRPC deadline by the budget (30 s) and the <em>agent</em> spends it, waiting out <code>UNAVAILABLE</code> on the App pod's <code>Health</code> before it forwards; a Code step's deadline is unchanged, because the pod it runs in was just woken and probed by the resolver. Two properties are normative. The wait comes out of <strong>slack, never out of <code>timeout_s</code></strong> — an agent that finds no slack makes one attempt, which is what an older client gets. And it is spent on <strong><code>Health</code>, never on <code>Execute</code></strong>: a retry around the execution would re-run a tenant's App after a pod died mid-call, so only the probe that is free to repeat is repeated. Exhausting the budget still fails with <em>this App's runtime is not running yet</em>, which is the one forwarding failure worth retrying.</li>
 <li><strong>The selection point has to reach the node.</strong> Both nodes are registered as <em>instances</em> built at import (§20 plugin discovery), each carrying the only runtime its own package can construct, so the driver <code>build_code_runtime()</code> chose has to be handed to them: <code>bind_code_runtime()</code> does it at boot for <code>tamtree.code</code> and <code>tamtree.app</code>, the same seam and the same call site that already attaches the package cache. Without it the decision is real but unreachable — the shape of a setting that silently does nothing, which is how an operator comes to believe it did something.</li>
 <li><strong>A published version's bytes are in the object store, and the row says where</strong> (D16 batch 6, migration <code>1788123860</code>). Every publish route writes the tree to <code>ws/{workspace}/apps/{app}/{content_hash}.tar.gz</code> as a <strong>deterministic</strong> gzipped tar (sorted paths, zeroed mtime/uid/gid, zeroed gzip header) and records the key in <code>app_versions.context_uri</code> — part of the authored half, so it is covered by the same "no UPDATE at all" grant and is deliberately <strong>not</strong> in the engine's column-scoped UPDATE: Pipeline B reads where an App's source is, it does not get to move it. Determinism is load-bearing rather than tidy, because the key is the content hash: a timestamp in the archive would put two different objects at one key and "are these the bytes v3 was built from" would stop having an answer. Nullable, for an instance booted without an object store; the refusal belongs to the builder that needs the bytes, not to every publish.</li>
 <li><strong>Three publish routes, one door, and the third fetches</strong> (D-RT9). <code>tamtree publish</code> and <code>tamtree/publish-action</code> post a tree; the <strong>git-sync kind</strong> (<code>apps.source_kind='git'</code> plus the binding columns) is the one where Tamtree fetches it — <code>POST /api/apps/{id}/sync</code> shallow-clones the bound <code>https://</code> repository at its ref, reads <code>tamtree.yaml</code> from the App's path, and lands on the same <code>publish_version()</code>, so an unchanged tree is the version that already carries it and the route is safe to call after every merge. The credential reaches git through <code>GIT_CONFIG_*</code> in the environment and never <code>argv</code> (<code>/proc/*/cmdline</code> is world-readable), behind the same host allowlist the skill importer uses; symlinks are skipped rather than followed, and <code>.git</code> is never part of a build context. Push-triggered publishing (a webhook on the binding) is the remaining half and needs a stored binding rather than a caller-supplied credential.</li>
@@ -7392,7 +7603,7 @@ file the plugin's own package or template carries.</p>
 <li><strong>An App node's pin is checked at admission</strong> (D-RT8). <code>app_id</code> + <code>version</code> + <code>entrypoint</code> must resolve, in the caller's workspace scope, to a published version whose <code>entrypoints</code> contains the name; a <code>failed</code> build is refused, while <code>pending</code>/<code>building</code> pass, because publish-App-then-wire-the-node is the ordinary order of work and Pipeline B takes a minute. A node stores <code>app_id</code>, never the slug: a slug can be renamed and a pin must not break when it is.</li>
 <li><strong>Payload discipline.</strong> gRPC messages stay under the 10 MB inline cap; anything larger travels as an object-store ref with a short-lived presigned URL — the §6.11/§19.4 payload rule applied to the wire.</li>
 </ul>
-<p><strong><code>SubprocessToolRuntime</code> exact spec (SEC-D1, normative — no security judgment left to the implementer):</strong> dedicated non-root UID; environment cleared to <code>PATH</code> + explicitly passed vars only; CWD = fresh per-invocation temp dir, deleted after; rlimits <code>RLIMIT_AS=memory_mb</code>, <code>RLIMIT_CPU=timeout_s</code>, <code>RLIMIT_NPROC=64</code>, <code>RLIMIT_FSIZE=64 MB</code>, <code>RLIMIT_NOFILE=256</code>; own process group, killed as a group at <code>timeout_s</code>+2 s grace; stdin/stdout JSON capped at 10 MB each (over-cap = node error, not truncation); network off via <code>unshare(CLONE_NEWNET)</code> on Linux, logged warning where unsupported (macOS dev). Trust boundary: defense-in-depth <em>within</em> a workspace, never hostile-tenant isolation (SEC-D3 — hosted multi-tenant requires the App Runtime driver above for Code nodes / <code>allow_network</code>).
+<p><strong><code>SubprocessToolRuntime</code> exact spec (SEC-D1, normative — no security judgment left to the implementer):</strong> dedicated non-root UID; environment cleared to <code>PATH</code> + explicitly passed vars only; CWD = fresh per-invocation temp dir, deleted after; rlimits <code>RLIMIT_AS=memory_mb</code>, <code>RLIMIT_CPU=timeout_s</code>, <code>RLIMIT_NPROC=64</code>, <code>RLIMIT_FSIZE=64 MB</code>, <code>RLIMIT_NOFILE=256</code>; own process group, killed as a group at <code>timeout_s</code>+2 s grace; stdin/stdout JSON capped at 10 MB each (over-cap = node error, not truncation); network off via <code>unshare(CLONE_NEWNET)</code> on Linux, logged warning where unsupported (macOS dev), with <code>lo</code> brought <strong>up</strong> inside the new namespace — an empty netns leaves loopback down, which denies no capability an attacker wants and breaks every tool that serves its own content to its own child (a browser renderer above all). The two steps need different grants: <code>unshare</code> needs <code>CAP_SYS_ADMIN</code>, and bringing <code>lo</code> up needs <code>CAP_NET_ADMIN</code> on the worker (no user namespace is created, so creating the netns does not confer it). A worker with only the first still isolates, logs a warning naming <code>CAP_NET_ADMIN</code>, and loopback-using tools fail with <code>ENETUNREACH</code>. <code>RLIMIT_AS</code> is the one rlimit a <strong>curated backend</strong> may decline (<code>MediaLimits.limit_address_space</code>, contracts 1.36.0): it caps virtual address space, which a browser reserves by the terabyte against a sub-gigabyte working set, so the cap kills such a child at startup rather than bounding it. A backend that declines it owes a declared replacement ceiling. <strong>The controls are applied after <code>exec</code>, never in a <code>preexec_fn</code>:</strong> the runtime spawns a shim in the command's place, which applies them and <code>exec</code>s the real command, so they land in a fresh process image with no inherited state. This is normative rather than stylistic — a <code>preexec_fn</code> is what makes CPython <code>fork()</code> instead of <code>vfork()</code>, and a <code>fork()</code> in a process holding gRPC channels (every hosted engine worker, and the App Runtime agent) runs gRPC's <code>pthread_atfork</code> handler in a child that never touches gRPC: measured on a cluster at a fatal <code>CHECK</code> failure in ~33 % of forks and a step-killing SIGSEGV in ~4 %. The process group comes from <code>start_new_session</code> at spawn, so it exists before any child code runs. A control that cannot be applied stops the run before the command exists (<code>SandboxSetupError</code>) and is never reported as code that ran and failed. Trust boundary: defense-in-depth <em>within</em> a workspace, never hostile-tenant isolation (SEC-D3 — hosted multi-tenant requires the App Runtime driver above for Code nodes / <code>allow_network</code>).
 <em>Accept:</em> fork-bomb, 2× memory balloon, <code>socket.connect</code> with network off, and 100 MB stdout each fail cleanly with the mapped node error; temp dir absent post-run.</p>
 <p><strong>Idempotency (TD2/A2):</strong> side-effecting tools require a key; the runtime deduplicates via the <code>IdempotencyStore</code> (§17.8; <strong>v1 default: Postgres</strong> — table <code>idempotency_keys(workspace_id, key, result_ref, expires_at)</code> with RLS, §10.2; TTL 24 h enforced by <code>expires_at</code> + the §10.4 sweep; Redis usable as an optional read-through cache only) and returns the stored result with <code>deduplicated=True</code> on replay. The dedup key matters precisely in the ugly window — tool executed, checkpoint write failed, activity retries — and the infrastructure incident that causes the retry is exactly the incident that empties a cache-grade store, so the write goes to Postgres: one small row per side-effecting call, OLTP-trivial next to the <code>run_steps</code> write that already happens per step. The runtime refuses <code>side_effecting=True</code> without a key.</p>
 <h3 id="177-ee-hook-interfaces">17.7 <code>ee/</code> hook interfaces<a class="headerlink" href="#177-ee-hook-interfaces" title="Permanent link">&para;</a></h3>
@@ -7498,6 +7709,12 @@ file the plugin's own package or template carries.</p>
 <td>❌ code-only</td>
 <td>✅ <code>tamtree.telemetry_exporters</code></td>
 <td>the declarative form of "send spans somewhere" is not an extension at all — it is <code>OTEL_TRACES_EXPORTER=otlp</code> plus the standard <code>OTEL_*</code> variables, which core ships in-tree and every OTLP platform accepts (OB-D3). The group exists only for what OTLP cannot express: a proprietary wire format, an in-process collector</td>
+</tr>
+<tr>
+<td>Curated tool backend</td>
+<td>❌ <strong>code-only</strong></td>
+<td>✅ <code>tamtree.curated_backends</code></td>
+<td>the contribution <em>is</em> an argv: a preset compiles validated params into a fixed argument list, and a spec that built one would be a string-building DSL for subprocess arguments — precisely what the family exists to make impossible (D11)</td>
 </tr>
 <tr>
 <td>Chat model provider</td>
@@ -7654,6 +7871,12 @@ tamtree.rerankers              Reranker implementations — same split, plus a p
                                position (over-fetch -&gt; rerank -&gt; cut to k) that the platform
                                has to invoke rather than configure
 tamtree.credential_providers   CredentialProvider implementations
+tamtree.curated_backends       CuratedBackend implementations — the per-tool half of a
+                               curated CLI tool (binary, presets, limits). The RUNTIME is
+                               deliberately not extensible through it: isolation, the SEC-D3
+                               hosted gate, materialization and the SEC-D1 sandbox stay
+                               server-side in CuratedCliToolRuntime, and a backend
+                               contributes only the fixed argv it wants run (D11)
 tamtree.telemetry_exporters    TelemetryExporter implementations — span exporters selected by
                                OTEL_TRACES_EXPORTER. Core&#39;s `console` and `otlp` are in-tree,
                                NOT entry points: generic OTLP already reaches Langfuse,

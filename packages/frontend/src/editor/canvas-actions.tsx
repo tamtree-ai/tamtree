@@ -19,6 +19,18 @@ export interface CanvasActions {
    *  does. The same select-then-reopen pair the canvas uses everywhere else, so
    *  there stays one way in. */
   onEditNode?: (nodeId: string) => void;
+  /** Commit an inline rename of `nodeId`. Routed to the same body the panel's
+   *  rename box uses — a step's id *is* its name, so this is a refactor, and
+   *  two implementations of it is how one of them misses a reference. */
+  onRenameNode?: (nodeId: string, nextId: string) => void;
+  /** CF1.4: open the crew catalogue from the dashed ghost that stands where a
+   *  crew's first member will. The pill in the corner does the same thing —
+   *  this is the ghost's own click, and it is here rather than in node data
+   *  for the reason at the top of this file. */
+  onAddCrewMember?: () => void;
+  /** Why a proposed inline name is refused, or null. The tile shows the same
+   *  sentence the panel does rather than inventing its own. */
+  renameProblem?: (nodeId: string, nextId: string) => string | null;
 }
 
 const CanvasActionsContext = createContext<CanvasActions>({});

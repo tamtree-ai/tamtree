@@ -3,6 +3,7 @@
 from .agent_create import AgentCreate
 from .agent_create_memory_mode import AgentCreateMemoryMode
 from .agent_create_tool_options_type_0 import AgentCreateToolOptionsType0
+from .agent_delta_out import AgentDeltaOut
 from .agent_insights import AgentInsights
 from .agent_knowledge_summary import AgentKnowledgeSummary
 from .agent_model_usage import AgentModelUsage
@@ -28,6 +29,10 @@ from .app_runtime_channel_in import AppRuntimeChannelIn
 from .app_runtime_out import AppRuntimeOut
 from .app_runtime_out_isolation import AppRuntimeOutIsolation
 from .apply_proposal import ApplyProposal
+from .approval_out import ApprovalOut
+from .approval_out_metadata_type_0 import ApprovalOutMetadataType0
+from .approval_out_pending_tool_type_0 import ApprovalOutPendingToolType0
+from .approval_page import ApprovalPage
 from .asset_out import AssetOut
 from .asset_out_metadata import AssetOutMetadata
 from .asset_out_source import AssetOutSource
@@ -43,6 +48,15 @@ from .body_upload_asset_api_assets_post import BodyUploadAssetApiAssetsPost
 from .budget_envelope import BudgetEnvelope
 from .budget_out import BudgetOut
 from .budget_put import BudgetPut
+from .callback_in import CallbackIn
+from .callback_out import CallbackOut
+from .catalog_author_out import CatalogAuthorOut
+from .catalog_entry import CatalogEntry
+from .catalog_federation_out import CatalogFederationOut
+from .catalog_page import CatalogPage
+from .catalog_prefill_out import CatalogPrefillOut
+from .catalog_requires_out import CatalogRequiresOut
+from .catalog_stats_out import CatalogStatsOut
 from .change_proposal_create import ChangeProposalCreate
 from .change_proposal_out import ChangeProposalOut
 from .change_proposal_page import ChangeProposalPage
@@ -56,6 +70,7 @@ from .code_test_out import CodeTestOut
 from .code_test_out_inputs import CodeTestOutInputs
 from .code_test_out_items_type_0_item import CodeTestOutItemsType0Item
 from .code_test_out_variables import CodeTestOutVariables
+from .collision_out import CollisionOut
 from .component_state_out import ComponentStateOut
 from .composer_chat_turn import ComposerChatTurn
 from .composer_chat_turn_role import ComposerChatTurnRole
@@ -91,6 +106,7 @@ from .credential_type_spec import CredentialTypeSpec
 from .credential_update import CredentialUpdate
 from .credential_update_data_type_0 import CredentialUpdateDataType0
 from .daily_point import DailyPoint
+from .disposition_in import DispositionIn
 from .document_create import DocumentCreate
 from .document_create_config import DocumentCreateConfig
 from .document_out import DocumentOut
@@ -199,6 +215,7 @@ from .http_validation_error import HTTPValidationError
 from .identity_out import IdentityOut
 from .import_request import ImportRequest
 from .import_request_credentials import ImportRequestCredentials
+from .import_request_dispositions import ImportRequestDispositions
 from .import_request_models import ImportRequestModels
 from .import_response import ImportResponse
 from .import_response_agents import ImportResponseAgents
@@ -245,6 +262,7 @@ from .key_create import KeyCreate
 from .key_created import KeyCreated
 from .key_list import KeyList
 from .key_out import KeyOut
+from .knowledge_slot_out import KnowledgeSlotOut
 from .left_workspace import LeftWorkspace
 from .load_options_spec import LoadOptionsSpec
 from .login_body import LoginBody
@@ -260,6 +278,7 @@ from .mcp_server_rollup_item import McpServerRollupItem
 from .mcp_server_rollup_totals import McpServerRollupTotals
 from .mcp_server_usage_agent import McpServerUsageAgent
 from .mcp_server_usage_page import McpServerUsagePage
+from .mcp_slot_out import McpSlotOut
 from .me_capabilities import MeCapabilities
 from .me_out import MeOut
 from .member_add import MemberAdd
@@ -280,12 +299,14 @@ from .message_in_decision_type_0 import MessageInDecisionType0
 from .message_in_edited_args_type_0 import MessageInEditedArgsType0
 from .metadata_key_out import MetadataKeyOut
 from .metadata_keys_out import MetadataKeysOut
+from .missing_out import MissingOut
 from .model_collection_create import ModelCollectionCreate
 from .model_collection_member_out import ModelCollectionMemberOut
 from .model_collection_members_in import ModelCollectionMembersIn
 from .model_collection_out import ModelCollectionOut
 from .model_collection_page import ModelCollectionPage
 from .model_collection_update import ModelCollectionUpdate
+from .model_pricing_create import ModelPricingCreate
 from .model_pricing_out import ModelPricingOut
 from .model_pricing_page import ModelPricingPage
 from .model_pricing_update import ModelPricingUpdate
@@ -372,15 +393,23 @@ from .promotion_gate_page import PromotionGatePage
 from .publish_in import PublishIn
 from .publish_in_files import PublishInFiles
 from .publish_in_manifest import PublishInManifest
+from .publish_preview_out import PublishPreviewOut
+from .publish_request import PublishRequest
+from .publish_request_catalog_type_0 import PublishRequestCatalogType0
 from .publish_status_out import PublishStatusOut
 from .publish_status_out_status import PublishStatusOutStatus
+from .published_entry_out import PublishedEntryOut
 from .quality_row import QualityRow
 from .register_body import RegisterBody
+from .registry_config_in import RegistryConfigIn
+from .registry_config_out import RegistryConfigOut
 from .replay_in import ReplayIn
 from .resource_summary import ResourceSummary
 from .rollout_out import RolloutOut
+from .run_asset_out import RunAssetOut
+from .run_asset_page import RunAssetPage
 from .run_decision_in import RunDecisionIn
-from .run_decision_in_decision import RunDecisionInDecision
+from .run_decision_in_decision_type_0 import RunDecisionInDecisionType0
 from .run_definition_out import RunDefinitionOut
 from .run_definition_out_source import RunDefinitionOutSource
 from .run_detail import RunDetail
@@ -390,10 +419,13 @@ from .run_event_page import RunEventPage
 from .run_event_payload_out import RunEventPayloadOut
 from .run_event_payload_out_completion import RunEventPayloadOutCompletion
 from .run_event_payload_out_messages_item import RunEventPayloadOutMessagesItem
+from .run_event_v1_page import RunEventV1Page
 from .run_flow_in import RunFlowIn
 from .run_flow_in_input_type_0 import RunFlowInInputType0
+from .run_flow_in_metadata_type_0 import RunFlowInMetadataType0
 from .run_out import RunOut
 from .run_out_error_type_0 import RunOutErrorType0
+from .run_out_metadata_type_0 import RunOutMetadataType0
 from .run_output_out import RunOutputOut
 from .run_output_out_ports import RunOutputOutPorts
 from .run_output_out_ports_additional_property_item import RunOutputOutPortsAdditionalPropertyItem
@@ -415,6 +447,8 @@ from .seed_from_run import SeedFromRun
 from .seeded_case_out import SeededCaseOut
 from .session_in import SessionIn
 from .session_out import SessionOut
+from .shape_node_out import ShapeNodeOut
+from .shape_out import ShapeOut
 from .skill_create import SkillCreate
 from .skill_generate_in import SkillGenerateIn
 from .skill_generate_out import SkillGenerateOut
@@ -439,6 +473,7 @@ from .step_out import StepOut
 from .step_out_error_type_0 import StepOutErrorType0
 from .step_out_variables_type_0 import StepOutVariablesType0
 from .step_page import StepPage
+from .stripped_out import StrippedOut
 from .studio_flow_create import StudioFlowCreate
 from .studio_flow_create_flow_type import StudioFlowCreateFlowType
 from .studio_flow_out import StudioFlowOut
@@ -448,6 +483,7 @@ from .studio_flow_page import StudioFlowPage
 from .studio_flow_update import StudioFlowUpdate
 from .studio_run_out import StudioRunOut
 from .studio_run_out_error_type_0 import StudioRunOutErrorType0
+from .studio_run_out_metadata_type_0 import StudioRunOutMetadataType0
 from .studio_run_page import StudioRunPage
 from .studio_step_out import StudioStepOut
 from .studio_step_out_error_type_0 import StudioStepOutErrorType0
@@ -466,6 +502,7 @@ from .sync_result import SyncResult
 from .tag_in import TagIn
 from .tag_list import TagList
 from .tag_out import TagOut
+from .template_detail_out import TemplateDetailOut
 from .test_connection_result import TestConnectionResult
 from .test_connector_result import TestConnectorResult
 from .test_data_source import TestDataSource
@@ -479,6 +516,7 @@ from .tool_page import ToolPage
 from .tool_patch import ToolPatch
 from .tool_spec import ToolSpec
 from .tool_spec_config import ToolSpecConfig
+from .tool_spec_input_schema import ToolSpecInputSchema
 from .tool_spec_kind import ToolSpecKind
 from .tool_test_request import ToolTestRequest
 from .tool_test_request_input import ToolTestRequestInput
@@ -493,6 +531,8 @@ from .trigger_attention_out import TriggerAttentionOut
 from .trigger_attention_page import TriggerAttentionPage
 from .trigger_health_out import TriggerHealthOut
 from .trigger_health_page import TriggerHealthPage
+from .unpriced_model import UnpricedModel
+from .unpriced_model_page import UnpricedModelPage
 from .update_import_out import UpdateImportOut
 from .update_preview_out import UpdatePreviewOut
 from .upstream_check_in import UpstreamCheckIn
@@ -526,11 +566,13 @@ from .workspace_membership_list import WorkspaceMembershipList
 from .workspace_membership_out import WorkspaceMembershipOut
 from .workspace_out import WorkspaceOut
 from .workspace_patch import WorkspacePatch
+from .workspace_template_out import WorkspaceTemplateOut
 
 __all__ = (
     "AgentCreate",
     "AgentCreateMemoryMode",
     "AgentCreateToolOptionsType0",
+    "AgentDeltaOut",
     "AgentInsights",
     "AgentKnowledgeSummary",
     "AgentModelUsage",
@@ -553,6 +595,10 @@ __all__ = (
     "AppIn",
     "ApplyProposal",
     "AppOut",
+    "ApprovalOut",
+    "ApprovalOutMetadataType0",
+    "ApprovalOutPendingToolType0",
+    "ApprovalPage",
     "AppRuntimeChannelIn",
     "AppRuntimeOut",
     "AppRuntimeOutIsolation",
@@ -571,6 +617,15 @@ __all__ = (
     "BudgetEnvelope",
     "BudgetOut",
     "BudgetPut",
+    "CallbackIn",
+    "CallbackOut",
+    "CatalogAuthorOut",
+    "CatalogEntry",
+    "CatalogFederationOut",
+    "CatalogPage",
+    "CatalogPrefillOut",
+    "CatalogRequiresOut",
+    "CatalogStatsOut",
     "ChangeProposalCreate",
     "ChangeProposalOut",
     "ChangeProposalPage",
@@ -584,6 +639,7 @@ __all__ = (
     "CodeTestOutInputs",
     "CodeTestOutItemsType0Item",
     "CodeTestOutVariables",
+    "CollisionOut",
     "ComponentStateOut",
     "ComposerChatTurn",
     "ComposerChatTurnRole",
@@ -619,6 +675,7 @@ __all__ = (
     "CredentialUpdate",
     "CredentialUpdateDataType0",
     "DailyPoint",
+    "DispositionIn",
     "DocumentCreate",
     "DocumentCreateConfig",
     "DocumentOut",
@@ -727,6 +784,7 @@ __all__ = (
     "IdentityOut",
     "ImportRequest",
     "ImportRequestCredentials",
+    "ImportRequestDispositions",
     "ImportRequestModels",
     "ImportResponse",
     "ImportResponseAgents",
@@ -773,6 +831,7 @@ __all__ = (
     "KeyCreated",
     "KeyList",
     "KeyOut",
+    "KnowledgeSlotOut",
     "LeftWorkspace",
     "LoadOptionsSpec",
     "LoginBody",
@@ -788,6 +847,7 @@ __all__ = (
     "McpServerRollupTotals",
     "McpServerUsageAgent",
     "McpServerUsagePage",
+    "McpSlotOut",
     "MeCapabilities",
     "MemberAdd",
     "MemberAddRole",
@@ -808,12 +868,14 @@ __all__ = (
     "MessageInEditedArgsType0",
     "MetadataKeyOut",
     "MetadataKeysOut",
+    "MissingOut",
     "ModelCollectionCreate",
     "ModelCollectionMemberOut",
     "ModelCollectionMembersIn",
     "ModelCollectionOut",
     "ModelCollectionPage",
     "ModelCollectionUpdate",
+    "ModelPricingCreate",
     "ModelPricingOut",
     "ModelPricingPage",
     "ModelPricingUpdate",
@@ -897,18 +959,26 @@ __all__ = (
     "PromotionGateIn",
     "PromotionGateOut",
     "PromotionGatePage",
+    "PublishedEntryOut",
     "PublishIn",
     "PublishInFiles",
     "PublishInManifest",
+    "PublishPreviewOut",
+    "PublishRequest",
+    "PublishRequestCatalogType0",
     "PublishStatusOut",
     "PublishStatusOutStatus",
     "QualityRow",
     "RegisterBody",
+    "RegistryConfigIn",
+    "RegistryConfigOut",
     "ReplayIn",
     "ResourceSummary",
     "RolloutOut",
+    "RunAssetOut",
+    "RunAssetPage",
     "RunDecisionIn",
-    "RunDecisionInDecision",
+    "RunDecisionInDecisionType0",
     "RunDefinitionOut",
     "RunDefinitionOutSource",
     "RunDetail",
@@ -918,10 +988,13 @@ __all__ = (
     "RunEventPayloadOut",
     "RunEventPayloadOutCompletion",
     "RunEventPayloadOutMessagesItem",
+    "RunEventV1Page",
     "RunFlowIn",
     "RunFlowInInputType0",
+    "RunFlowInMetadataType0",
     "RunOut",
     "RunOutErrorType0",
+    "RunOutMetadataType0",
     "RunOutputOut",
     "RunOutputOutPorts",
     "RunOutputOutPortsAdditionalPropertyItem",
@@ -943,6 +1016,8 @@ __all__ = (
     "SeedFromRun",
     "SessionIn",
     "SessionOut",
+    "ShapeNodeOut",
+    "ShapeOut",
     "SkillCreate",
     "SkillGenerateIn",
     "SkillGenerateOut",
@@ -967,6 +1042,7 @@ __all__ = (
     "StepOutErrorType0",
     "StepOutVariablesType0",
     "StepPage",
+    "StrippedOut",
     "StudioFlowCreate",
     "StudioFlowCreateFlowType",
     "StudioFlowOut",
@@ -976,6 +1052,7 @@ __all__ = (
     "StudioFlowUpdate",
     "StudioRunOut",
     "StudioRunOutErrorType0",
+    "StudioRunOutMetadataType0",
     "StudioRunPage",
     "StudioStepOut",
     "StudioStepOutErrorType0",
@@ -994,6 +1071,7 @@ __all__ = (
     "TagIn",
     "TagList",
     "TagOut",
+    "TemplateDetailOut",
     "TestConnectionResult",
     "TestConnectorResult",
     "TestDataSource",
@@ -1007,6 +1085,7 @@ __all__ = (
     "ToolPatch",
     "ToolSpec",
     "ToolSpecConfig",
+    "ToolSpecInputSchema",
     "ToolSpecKind",
     "ToolTestRequest",
     "ToolTestRequestInput",
@@ -1021,6 +1100,8 @@ __all__ = (
     "TriggerAttentionPage",
     "TriggerHealthOut",
     "TriggerHealthPage",
+    "UnpricedModel",
+    "UnpricedModelPage",
     "UpdateImportOut",
     "UpdatePreviewOut",
     "UpstreamCheckIn",
@@ -1054,4 +1135,5 @@ __all__ = (
     "WorkspaceMembershipOut",
     "WorkspaceOut",
     "WorkspacePatch",
+    "WorkspaceTemplateOut",
 )

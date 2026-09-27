@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CODE_INPUT_LINT_COPY,
+  codeInputLint,
   agentReferenceLint,
   agentToolLint,
+  agentsNeedingApproval,
   blockingLint,
   CREW_LINT_COPY,
   crewLeadAgentLint,
@@ -16,8 +19,11 @@ import {
   MEMBER_LINT_COPY,
   pipelineLint,
   PIPELINE_LINT_COPY,
+  portReferenceLint,
+  PORT_LINT_COPY,
   respondLint,
   requiredParamLint,
+  subflowReferenceLint,
   REQUIRED_PARAM_LINT_COPY,
   RESPOND_LINT_COPY,
   variableLint,
@@ -170,6 +176,40 @@ describe('agentReferenceLint (a pipeline step pointing at an unpublished agent)'
   });
 });
 
+describe('agentsNeedingApproval (which agents the rule flags)', () => {
+  const tool = (side_effecting: boolean, allow_autonomous = false) => ({
+    side_effecting,
+    allow_autonomous,
+  });
+
+  it('flags an agent carrying a gated side-effecting tool', () => {
+    expect(agentsNeedingApproval([{ id: 'ag-write', tools: [tool(true)] }])).toEqual(['ag-write']);
+  });
+
+  it('does not flag one whose side-effecting tools all run without asking', () => {
+    // SEC-F3/§6.8: the per-tool opt-out the node and the crew harness both
+    // honor, so this step runs fine and the canvas must stay quiet.
+    expect(agentsNeedingApproval([{ id: 'ag-auto', tools: [tool(true, true)] }])).toEqual([]);
+  });
+
+  it('still flags when only some of the side-effecting tools are opted out', () => {
+    // The partition is per tool: one opted-out tool does not excuse its
+    // gated neighbour, matching `_step_tools` on the node side.
+    expect(
+      agentsNeedingApproval([{ id: 'ag-mixed', tools: [tool(true, true), tool(true)] }]),
+    ).toEqual(['ag-mixed']);
+  });
+
+  it('ignores the opt-out on a read-only tool, which was never gated', () => {
+    expect(agentsNeedingApproval([{ id: 'ag-read', tools: [tool(false, true)] }])).toEqual([]);
+  });
+
+  it('passes the not-loaded signal straight through', () => {
+    expect(agentsNeedingApproval(null)).toBeNull();
+    expect(agentsNeedingApproval(undefined)).toBeNull();
+  });
+});
+
 describe('agentToolLint (a pipeline step whose agent needs approval)', () => {
   const step = (id: string, agentId?: unknown): LintNode => ({
     id,
@@ -220,6 +260,84 @@ describe('agentToolLint (a pipeline step whose agent needs approval)', () => {
 
   it('a crew is out of scope — its tools park on approval rather than refuse', () => {
     expect(agentToolLint('crew', [step('a', 'ag-write')], ['ag-write'])).toEqual([]);
+  });
+});
+
+describe('subflowReferenceLint (a Sub-workflow step or a Loop body, P12)', () => {
+  const step = (id: string, type: string, flowId: unknown = undefined): LintNode => ({
+    id,
+    type,
+    kind: 'action',
+    params: { flow_id: flowId },
+  });
+  const sub = (id: string, flowId?: unknown) => step(id, 'tamtree.subworkflow', flowId);
+  const loop = (id: string, flowId?: unknown) => step(id, 'tamtree.loop', flowId);
+  const FLOWS = [
+    { id: 'flow-live', published: true },
+    { id: 'flow-draft', published: false },
+  ];
+
+  it('is clean when the step points at a published flow', () => {
+    expect(subflowReferenceLint([sub('a', 'flow-live')], FLOWS)).toEqual([]);
+    expect(subflowReferenceLint([loop('a', 'flow-live')], FLOWS)).toEqual([]);
+  });
+
+  it('warns on a sub-workflow whose child has never been published', () => {
+    // The P12 case: a template installs its sub-flows as drafts, so this is
+    // what a freshly installed template looks like before the author runs it.
+    expect(subflowReferenceLint([sub('a', 'flow-draft')], FLOWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.subflowUnpublished, severity: 'warning' },
+    ]);
+  });
+
+  it('warns on a loop body that has never been published, in the loop\'s own words', () => {
+    expect(subflowReferenceLint([loop('a', 'flow-draft')], FLOWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.loopBodyUnpublished, severity: 'warning' },
+    ]);
+  });
+
+  it('warns on a flow the workspace no longer has', () => {
+    expect(subflowReferenceLint([sub('a', 'flow-gone')], FLOWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.subflowMissing, severity: 'warning' },
+    ]);
+    expect(subflowReferenceLint([loop('a', 'flow-gone')], FLOWS)).toEqual([
+      { nodeId: 'a', message: PIPELINE_LINT_COPY.loopBodyMissing, severity: 'warning' },
+    ]);
+  });
+
+  it('leaves an unset flow_id to requiredParamLint — one chip per mistake', () => {
+    for (const unset of [undefined, '', '   ', null]) {
+      expect(subflowReferenceLint([sub('a', unset)], FLOWS)).toEqual([]);
+      expect(subflowReferenceLint([loop('a', unset)], FLOWS)).toEqual([]);
+    }
+  });
+
+  it('lints nothing until the catalog has loaded', () => {
+    expect(subflowReferenceLint([sub('a', 'flow-draft')], null)).toEqual([]);
+    expect(subflowReferenceLint([sub('a', 'flow-draft')], undefined)).toEqual([]);
+  });
+
+  it('ignores nodes whose manifest the editor does not know', () => {
+    expect(
+      subflowReferenceLint([{ id: 'a', type: 'tamtree.subworkflow', kind: undefined }], FLOWS),
+    ).toEqual([]);
+  });
+
+  it('never blocks Publish — the parent may legitimately ship before the child', () => {
+    const issues = subflowReferenceLint(
+      [sub('a', 'flow-draft'), loop('b', 'flow-gone')],
+      FLOWS,
+    );
+    expect(issues).toHaveLength(2);
+    expect(blockingLint(issues)).toEqual([]);
+  });
+
+  it('compares ids case-insensitively', () => {
+    expect(subflowReferenceLint([sub('a', 'FLOW-LIVE')], FLOWS)).toEqual([]);
+  });
+
+  it('ignores node types that do not run another flow', () => {
+    expect(subflowReferenceLint([step('a', 'tamtree.set', 'flow-draft')], FLOWS)).toEqual([]);
   });
 });
 
@@ -589,6 +707,67 @@ describe('variableLint (§6.7)', () => {
       ),
     ).toEqual([]);
   });
+
+  it('errors on a write to something undeclared, chipping the writer', () => {
+    const issues = variableLint([], [setVar('w', { test_var: 'YES' })]);
+    expect(issues).toEqual([
+      { nodeId: 'w', message: VARIABLE_LINT_COPY.undeclaredWrite('test_var', []) },
+    ]);
+    // No `severity` means error (the field's own doc), and an error blocks.
+    expect(issues[0].severity).toBeUndefined();
+    expect(blockingLint(issues)).toEqual(issues);
+  });
+
+  it('reaches a flow that declares nothing at all — the reported case', () => {
+    // The early return asks whether the flow ever *asked* for variables, and a
+    // writer counts even with an empty declared list. Without that, the flow
+    // this rule exists for (no variables, one Set Variable step) would be the
+    // one flow it never looked at.
+    expect(variableLint(undefined, [setVar('w', { test_var: 'YES' })])).toHaveLength(1);
+  });
+
+  it('names the declared set in the sentence, sorted, and says so when empty', () => {
+    expect(VARIABLE_LINT_COPY.undeclaredWrite('x', [])).toContain('(declared: none yet)');
+    expect(VARIABLE_LINT_COPY.undeclaredWrite('x', ['beta', 'alpha'])).toContain(
+      '(declared: alpha, beta)',
+    );
+  });
+
+  it('says exactly what graph.py says — parity is by convention, so pin it', () => {
+    /* `_check_variables` (graph.py), with `{name!r}` rendered: `VariableSpec`
+       constrains a name to an identifier, so the Python repr is only ever
+       single-quoted and there is no input on which the two can diverge. */
+    expect(VARIABLE_LINT_COPY.undeclaredWrite('test_var', [])).toBe(
+      "variable 'test_var' is not declared on this flow (declared: none yet)" +
+        " — add it in the flow's variables",
+    );
+    expect(VARIABLE_LINT_COPY.undeclaredWrite('b', ['a'])).toBe(
+      "variable 'b' is not declared on this flow (declared: a) — add it in the flow's variables",
+    );
+  });
+
+  it('chips the write, not the read, when one step does both', () => {
+    // `lintByNode` keeps the first issue per node, and the error is the one
+    // that blocks the save — so it has to come first.
+    const issues = variableLint(
+      [],
+      [
+        {
+          id: 'w',
+          type: 'tamtree.set_variable',
+          kind: 'action',
+          params: { assignments: { out: "{{ $vars['ghost'] }}" } },
+        },
+      ],
+    );
+    expect(issues.map((issue) => issue.severity)).toEqual([undefined, 'warning']);
+  });
+
+  it('says nothing about a declared write', () => {
+    expect(
+      variableLint([{ name: 'test_var', type: 'string', default: 'x' }], [setVar('w', { test_var: 'YES' })]),
+    ).toEqual([]);
+  });
 });
 
 describe('loopLint (§WS2 Loop)', () => {
@@ -699,6 +878,261 @@ describe('ifBranchLint (R3-F-010 / R3-F-002)', () => {
     expect(issues).toEqual([
       { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('true'), severity: 'warning' },
     ]);
+  });
+
+  /* Multi-output step references: a wire stopped being the only way to consume
+     a branch, so "goes nowhere" had to stop being decided on edges alone. */
+  describe('a branch consumed by expression is not unused', () => {
+    const reader = (value: string): LintNode => ({
+      id: 'set',
+      type: 'tamtree.set',
+      kind: 'action',
+      params: { fields: { note: value } },
+    });
+
+    it('says nothing about a branch a reference reads, even with no wire at all', () => {
+      const issues = ifBranchLint(
+        [IF(), reader('{{ $node("if", "false").json["x"] }}')],
+        [edge('if', 'out-true')],
+      );
+      expect(issues).toEqual([]);
+    });
+
+    it('still warns about the branch nothing reaches either way', () => {
+      const issues = ifBranchLint([IF(), reader('{{ $node("if", "true").json["x"] }}')], []);
+      expect(issues).toEqual([
+        { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('false'), severity: 'warning' },
+      ]);
+    });
+
+    it('reads a reference nested inside a param, and a single-quoted one', () => {
+      const issues = ifBranchLint(
+        [
+          IF(),
+          {
+            id: 'code',
+            type: 'tamtree.code',
+            kind: 'action',
+            params: {
+              input_data: [
+                { key: 'a', value: '{{ $node("if", "true").json["x"] }}' },
+                { key: 'b', value: "{{ $node('if', 'false').json['y'] }}" },
+              ],
+            },
+          },
+        ],
+        [],
+      );
+      expect(issues).toEqual([]);
+    });
+
+    it('is not fooled by a reference to another step, or a portless one', () => {
+      const issues = ifBranchLint(
+        [IF(), reader('{{ $node("other", "true").json["x"] }} {{ $node("if").json["y"] }}')],
+        [],
+      );
+      expect(issues).toEqual([
+        { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('true'), severity: 'warning' },
+        { nodeId: 'if', message: IF_LINT_COPY.unusedBranch('false'), severity: 'warning' },
+      ]);
+    });
+  });
+});
+
+describe('codeInputLint (duplicate Input Data names)', () => {
+  const code = (id: string, rows: { key: string; value: string }[]): LintNode => ({
+    id,
+    type: 'tamtree.code',
+    kind: 'action',
+    params: { input_data: rows },
+  });
+
+  it('says nothing when every row has its own name', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: 'full_data', value: '{{ $node("if_1", "true").json }}' },
+          { key: 'text', value: '{{ $node("if_1", "true").json["text"] }}' },
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('errors on two rows sharing a name — the reported flow', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: 'text', value: '{{ $node("if_1", "true").json["text"] }}' },
+          { key: 'text', value: '{{ $node("code_2").json["text"] }}' },
+        ]),
+      ]),
+    ).toEqual([{ nodeId: 'code_3', message: CODE_INPUT_LINT_COPY.duplicateName('text') }]);
+  });
+
+  it('is an error, not a warning — the run refuses this outright', () => {
+    const issues = codeInputLint([
+      code('code_3', [
+        { key: 'text', value: 'a' },
+        { key: 'text', value: 'b' },
+      ]),
+    ]);
+    expect(issues[0].severity).toBeUndefined(); // absent means error (see FlowLintIssue)
+    expect(blockingLint(issues)).toHaveLength(1);
+  });
+
+  it('says one thing per duplicated name, not one per extra row', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: 'text', value: 'a' },
+          { key: 'text', value: 'b' },
+          { key: 'text', value: 'c' },
+        ]),
+      ]),
+    ).toHaveLength(1);
+  });
+
+  it('reports each duplicated name separately', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: 'text', value: 'a' },
+          { key: 'rating', value: 'b' },
+          { key: 'text', value: 'c' },
+          { key: 'rating', value: 'd' },
+        ]),
+      ]).map((issue) => issue.message),
+    ).toEqual([
+      CODE_INPUT_LINT_COPY.duplicateName('text'),
+      CODE_INPUT_LINT_COPY.duplicateName('rating'),
+    ]);
+  });
+
+  it('does not collide two half-typed rows with no name yet', () => {
+    expect(
+      codeInputLint([
+        code('code_3', [
+          { key: '', value: 'a' },
+          { key: '  ', value: 'b' },
+        ]),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('ignores a node that carries no Input Data, and every other node type', () => {
+    expect(codeInputLint([code('code_1', [])])).toEqual([]);
+    expect(
+      codeInputLint([
+        {
+          id: 'set_1',
+          type: 'tamtree.set',
+          kind: 'action',
+          params: { input_data: [{ key: 'x', value: 'a' }, { key: 'x', value: 'b' }] },
+        },
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe('portReferenceLint (multi-output step references)', () => {
+  const withPorts = (id: string, outputs: string[] | undefined, params = {}): LintNode => ({
+    id,
+    type: 'tamtree.if',
+    kind: 'action',
+    params,
+    outputs,
+  });
+  const reads = (value: string): LintNode => ({
+    id: 'set',
+    type: 'tamtree.set',
+    kind: 'action',
+    params: { fields: { note: value } },
+    outputs: ['main'],
+  });
+
+  it('says nothing about a flow with no references in it', () => {
+    expect(portReferenceLint([withPorts('if_1', ['true', 'false'])])).toEqual([]);
+  });
+
+  it('says nothing about a reference to a port the step declares', () => {
+    expect(
+      portReferenceLint([
+        withPorts('if_1', ['true', 'false']),
+        reads('{{ $node("if_1", "true").json["x"] }}'),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('warns on a port the step does not have, naming the ones it does', () => {
+    expect(
+      portReferenceLint([
+        withPorts('if_1', ['true', 'false']),
+        reads('{{ $node("if_1", "maybe").json["x"] }}'),
+      ]),
+    ).toEqual([
+      {
+        nodeId: 'set',
+        message: PORT_LINT_COPY.unknownPort('if_1', 'maybe', ['true', 'false']),
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it('warns on a bare reference to a step that has no main output', () => {
+    // The reported failure, said early: `$node("if_1")` used to resolve to
+    // nothing in silence, and the engine now raises on it at run time.
+    expect(
+      portReferenceLint([
+        withPorts('if_1', ['true', 'false']),
+        reads('{{ $node("if_1").json["x"] }}'),
+      ]),
+    ).toEqual([
+      {
+        nodeId: 'set',
+        message: PORT_LINT_COPY.missingMain('if_1', ['true', 'false']),
+        severity: 'warning',
+      },
+    ]);
+  });
+
+  it('says nothing about a bare reference to an ordinary step', () => {
+    expect(
+      portReferenceLint([withPorts('http', ['main']), reads('{{ $node("http").json["x"] }}')]),
+    ).toEqual([]);
+  });
+
+  it('stays silent when the target step is not in this flow', () => {
+    // A reference to a step that is not here is the server's unknown-node
+    // issue; a second chip saying something different would be noise.
+    expect(portReferenceLint([reads('{{ $node("ghost", "true").json["x"] }}')])).toEqual([]);
+  });
+
+  it('stays silent when the manifest has not arrived', () => {
+    // "We don't know this step's ports" must not render as "it has no such
+    // port" — the chip would be wrong for as long as the fetch is in flight.
+    expect(
+      portReferenceLint([
+        withPorts('if_1', undefined),
+        reads('{{ $node("if_1", "maybe").json["x"] }}'),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('chips a repeated reference once, not once per mention', () => {
+    const twice = reads(
+      '{{ $node("if_1", "maybe").json["x"] }} and {{ $node("if_1", "maybe").json["y"] }}',
+    );
+    expect(portReferenceLint([withPorts('if_1', ['true', 'false']), twice])).toHaveLength(1);
+  });
+
+  it('is a warning, so it never blocks a save mid-rewire', () => {
+    // D-V7's read/write asymmetry: a write that means nothing is refused, a
+    // read must stay saveable while the flow is half-rewired.
+    const issues = portReferenceLint([
+      withPorts('if_1', ['true', 'false']),
+      reads('{{ $node("if_1", "maybe").json["x"] }}'),
+    ]);
+    expect(blockingLint(issues)).toEqual([]);
   });
 });
 

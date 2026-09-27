@@ -37,12 +37,21 @@ import {
 import { Link } from 'react-router';
 
 import { cn } from '../../lib/utils';
-import { formatTimestamp, formatTokens, formatUsd } from '../../lib/format';
+import {
+  costSourceNote,
+  formatTimestamp,
+  formatTokens,
+  formatRunCost,
+  formatUsd,
+  weakestCostSource,
+  type CostSource,
+} from '../../lib/format';
 import { runDurationLabel } from './runtree/run-detail';
 import { startedByLabel } from './RunStatusBadge';
 import { TrustStatusBadge, trustStatusLabel } from '../../trust/TrustStatusBadge';
 import type { StepOut, StudioRun } from '../../lib/flows';
 import type { RunTraceLink } from '../../lib/observability';
+import type { RunUsage } from './run-usage';
 
 /**
  * What each guardrail verdict *did*, in a sentence.
@@ -66,7 +75,7 @@ export interface RunDetailsFoldProps {
   run: StudioRun;
   steps: readonly StepOut[];
   /** The run's rollup, already computed by the page (`runUsage`). */
-  usage: { tokens: number; cost: number };
+  usage: RunUsage;
   traceLinks: readonly RunTraceLink[];
   className?: string;
 }
@@ -126,19 +135,49 @@ export function RunDetailsFold({
           and was drawing one. */}
       <div className="grid grid-cols-1 gap-px bg-line @[520px]/detail:grid-cols-2 @[860px]/detail:grid-cols-3">
         <Widget icon={DollarSign} label="What it cost" note="this run">
-          {usage.cost === 0 && usage.tokens === 0 ? (
+          {/* Keyed on metered steps, not on a zero cost and zero tokens: a
+              speech or video call nobody could price has both, and is exactly
+              the step this panel must not describe as costing nothing. */}
+          {usage.meteredSteps === 0 ? (
             <Note>
-              {run.status === 'succeeded' || run.status === 'failed' || run.status === 'cancelled'
-                ? 'This run called no model, so it cost nothing.'
-                : 'Nothing totalled yet — the cost is written when the run ends.'}
+              {usage.pinnedSteps > 0
+                ? `No spend in this run: ${usage.pinnedSteps} ${usage.pinnedSteps === 1 ? 'step' : 'steps'} replayed pinned data and did not re-run. What that data cost was paid by the run it was pinned from.`
+                : run.status === 'succeeded' || run.status === 'failed' || run.status === 'cancelled'
+                  ? 'Nothing in this run reports usage, so it spent nothing.'
+                  : 'Nothing totalled yet — the cost is written when the run ends.'}
             </Note>
           ) : (
             <>
-              <Row k="Total" v={formatUsd(usage.cost)} />
+              <Row k="Total" v={formatRunCost(usage.cost, usage, usage.source)} />
               <Row k="Tokens" v={formatTokens(usage.tokens)} />
-              {modelSpend(steps).map(([model, cost]) => (
-                <Row key={model} k={model} mono v={formatUsd(cost)} />
+              {modelSpend(steps).map((entry) => (
+                <Row
+                  key={entry.model}
+                  k={entry.model}
+                  mono
+                  v={
+                    <span title={costSourceNote(entry.source)}>
+                      {formatUsd(entry.cost, entry.source)}
+                    </span>
+                  }
+                />
               ))}
+              {/* T10: money that is in no total on this page, or anywhere. A
+                  step whose model has no price spent tokens the ladder could
+                  not put a number on, and a total that quietly omits it is the
+                  bug this whole subproject is about. */}
+              {usage.unpricedSteps > 0 && (
+                <Row
+                  k="Not priced"
+                  v={`${usage.unpricedSteps} ${usage.unpricedSteps === 1 ? 'step' : 'steps'}`}
+                />
+              )}
+              {usage.pinnedSteps > 0 && (
+                <Row
+                  k="Pinned, not re-run"
+                  v={`${usage.pinnedSteps} ${usage.pinnedSteps === 1 ? 'step' : 'steps'}`}
+                />
+              )}
             </>
           )}
         </Widget>
@@ -279,15 +318,35 @@ function Timing({ run }: { run: StudioRun }) {
   );
 }
 
+interface ModelSpend {
+  model: string;
+  cost: number;
+  source: CostSource;
+}
+
 /** What each model cost across the run, biggest first — the breakdown a total
- *  cannot give. Steps that called no model contribute nothing. */
-function modelSpend(steps: readonly StepOut[]): [string, number][] {
-  const byModel = new Map<string, number>();
+ *  cannot give. Steps that called no model contribute nothing.
+ *
+ *  A model whose calls could not be priced still gets a line (T9): it is the
+ *  one place the reader can see *which* model is missing a price, and it is
+ *  what makes the "add a price" affordance actionable rather than a scold. */
+function modelSpend(steps: readonly StepOut[]): ModelSpend[] {
+  const byModel = new Map<string, { cost: number; sources: CostSource[] }>();
   for (const step of steps) {
-    if (!step.model || step.cost_usd === 0) continue;
-    byModel.set(step.model, (byModel.get(step.model) ?? 0) + step.cost_usd);
+    if (!step.model) continue;
+    if (step.cost_usd === 0 && step.cost_source !== 'unpriced') continue;
+    const entry = byModel.get(step.model) ?? { cost: 0, sources: [] };
+    entry.cost += step.cost_usd ?? 0;
+    entry.sources.push(step.cost_source);
+    byModel.set(step.model, entry);
   }
-  return [...byModel.entries()].sort((a, b) => b[1] - a[1]);
+  return [...byModel.entries()]
+    .map(([model, { cost, sources }]) => ({
+      model,
+      cost,
+      source: weakestCostSource(sources),
+    }))
+    .sort((a, b) => b.cost - a.cost);
 }
 
 function Widget({

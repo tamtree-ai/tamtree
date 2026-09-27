@@ -29,12 +29,19 @@ import asyncio
 import contextlib
 import os
 import time
-from collections.abc import AsyncIterator, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, ClassVar, Protocol, runtime_checkable
+from collections.abc import AsyncIterator, Mapping
+from typing import Any, ClassVar
 
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 from tamtree_sdk import BinaryPutter, BinaryStore, ToolLimits, ToolResult, ToolSpec
+from tamtree_sdk.curated import (
+    CompiledCommand,
+    CuratedBackend,
+    CuratedCompileError,
+    MediaLimits,
+    Preset,
+    PresetOutput,
+)
 from tamtree_sdk.items import BinaryRef
 from tamtree_sdk.sandbox import (
     PayloadTooLarge,
@@ -56,6 +63,13 @@ __all__ = [
     "WorkspaceConcurrencyGate",
 ]
 
+# `MediaLimits`, `PresetOutput`, `CompiledCommand`, `CuratedCompileError`,
+# `Preset` and `CuratedBackend` moved to `tamtree_sdk.curated` (contracts
+# 1.35.0) so an out-of-tree author can name what they implement; they are
+# re-exported here unchanged, so every existing `from tamtree_nodes.curated
+# import …` still resolves to the same objects. What stayed is the half a
+# plugin must not reach: the runtime, the SEC-D3 gate and the SEC-D1 sandbox.
+
 # A curated tool is first-party, not customer code — but ffmpeg (and any media
 # decoder) parses attacker-controlled bytes, so on shared multi-tenant hosting
 # the subprocess boundary is not enough (SEC-D3). v1 disables curated tools on
@@ -66,70 +80,6 @@ _HOSTED_REFUSAL = (
     "self-hosted installations (SEC-D3); hosted multi-tenant requires the "
     "per-tool pod runtime."
 )
-
-
-@dataclass(frozen=True)
-class MediaLimits:
-    """Per-backend resource ceilings for a curated render (decision E: media
-    limits are the tool's own, independent of the code node's config). A node
-    may request a *lower* timeout, never a higher one — a platform ceiling must
-    not be undercut."""
-
-    fsize_bytes: int
-    timeout_s: int
-    memory_mb: int
-
-
-@dataclass(frozen=True)
-class PresetOutput:
-    """Where a preset writes its single output inside the sandbox workdir, and
-    how the result should surface. `rel_path` stays at the workdir root so the
-    sandbox never has to create a nested output directory."""
-
-    attachment: str  # attachment name the ref is returned under
-    rel_path: str  # e.g. "output.mp4" — workdir-relative, no subdirectory
-    mime: str
-
-
-@dataclass(frozen=True)
-class CompiledCommand:
-    """A preset's fixed plan: the exact argv to exec and the file to collect."""
-
-    argv: list[str]
-    output: PresetOutput
-
-
-class CuratedCompileError(Exception):
-    """A preset cannot build a command for the given (already type-valid) params
-    — e.g. too few inputs for the operation. A node error, never a silent skip."""
-
-
-@runtime_checkable
-class Preset(Protocol):
-    """One curated operation. `params_model` is the security boundary: it
-    validates every knob to a bounded numeric/enum value, so `compile` only ever
-    sees typed values and can build a fixed argv with no user string in it."""
-
-    name: str
-    params_model: type[BaseModel]
-
-    def compile(self, *, binary: str, inputs: Sequence[str], params: BaseModel) -> CompiledCommand:
-        """Return the fixed argv + output plan. `inputs` are workdir-relative
-        paths of the materialized input files, in order. Pure — no I/O."""
-        ...
-
-
-@runtime_checkable
-class CuratedBackend(Protocol):
-    """Everything that varies per curated tool, and nothing else."""
-
-    id: str  # matches `ToolSpec.entrypoint`, e.g. "ffmpeg"
-    limits: MediaLimits
-    presets: Mapping[str, Preset]
-
-    def resolve_binary(self) -> str:
-        """The tool's executable path, or raise `MissingRuntime` if absent."""
-        ...
 
 
 class WorkspaceConcurrencyGate:
@@ -183,12 +133,43 @@ class CuratedCliToolRuntime:
     `SubprocessToolRuntime`; shares nothing with it but the SEC-D1 sandbox and
     the SEC-D3 gate, both defined once elsewhere."""
 
+    #: The `tamtree.tools` name this runtime registers under, so the host can
+    #: resolve it out of the registry rather than importing this module (§20.2).
     name: ClassVar[str] = "curated"
 
-    def __init__(self, registry: Mapping[str, CuratedBackend]) -> None:
+    def __init__(self, registry: Mapping[str, CuratedBackend] | None = None) -> None:
         #: backend id -> backend. A new curated tool adds an entry here; the
-        #: execute() path below never changes.
-        self._registry: dict[str, CuratedBackend] = dict(registry)
+        #: execute() path below never changes. Empty is the entry-point case:
+        #: the host constructs the runtime at boot and attaches the backends it
+        #: discovered through `register_backends`.
+        self._registry: dict[str, CuratedBackend] = dict(registry or {})
+
+    def register_backends(self, backends: Mapping[str, CuratedBackend]) -> None:
+        """Merge discovered backends (D11) into this runtime's map.
+
+        A clash is refused rather than resolved. Two backends answering to one
+        id is not a precedence question — neither is more authoritative, and
+        silently picking one would hand a workspace a different renderer than
+        the tool it thinks it is calling. Same posture as a credential-type
+        clash (D-G6).
+
+        The key is the backend's own `id`, and a mapping whose key disagrees
+        with it is refused too: `id` is what every error message names, so a
+        backend reachable as `x` while calling itself `y` produces refusals
+        nobody can act on."""
+        for key, backend in backends.items():
+            if backend.id != key:
+                raise ValueError(
+                    f"curated backend registered as {key!r} calls itself {backend.id!r} — "
+                    "the registered name and the backend's id must agree"
+                )
+            existing = self._registry.get(key)
+            if existing is not None and existing is not backend:
+                raise ValueError(
+                    f"two curated backends claim the id {key!r} — refusing rather than "
+                    "picking one; rename the contributed backend"
+                )
+            self._registry[key] = backend
 
     async def execute(
         self,
@@ -241,10 +222,18 @@ class CuratedCliToolRuntime:
         except ValidationError as error:
             return fail(f"invalid parameters for preset {preset.name!r}: {error}")
 
+        # `MissingRuntime` is the in-tree spelling of "not installed here". A
+        # contributed backend (D11) cannot import it — it lives in this package,
+        # not the SDK — so any exception from resolution is reported as the tool
+        # being unavailable on this worker rather than escaping as a traceback
+        # through the engine. Resolution is a `which`, so there is no other
+        # failure it could be hiding.
         try:
             binary = backend.resolve_binary()
         except MissingRuntime as error:
             return fail(str(error))
+        except Exception as error:  # a contributed backend's own error, not ours
+            return fail(f"{backend.id} is not available on this worker: {error}")
 
         refs = input.get("inputs") or []
         if not refs:
@@ -293,6 +282,14 @@ class CuratedCliToolRuntime:
                 binary_files=binary_files,
                 collect=collect,
                 fsize_limit_bytes=backend.limits.fsize_bytes,
+                # Contracts 1.36.0: a backend may decline the `RLIMIT_AS`
+                # ceiling. Only a backend knows whether its tool allocates
+                # roughly what it uses (ffmpeg) or reserves terabytes of
+                # address space at startup (a browser), and the second kind
+                # cannot boot under any cap a worker could survive. Declining
+                # it is a declared property of the backend, not a per-call
+                # knob — a node cannot reach this.
+                limit_address_space=backend.limits.limit_address_space,
             )
         except PayloadTooLarge as error:
             return fail(f"curated render exceeded the {error.channel} size cap")

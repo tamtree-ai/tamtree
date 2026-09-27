@@ -1,24 +1,23 @@
 /**
  * The toolbar's save slot (phase-4 T4.6).
  *
- * Autosave for workflows is coming, and when it lands the Save button stops
- * being a button — you do not press it, you *read* it. That is a different
- * control with different weight (ghost text, not a filled slot in the action
- * cluster), so the slot is built now and the flag decides which half is live:
+ * `AUTOSAVE_ENABLED = true`: the canvas persists itself on a debounce after
+ * every edit (`FlowEditorPage`'s `onDefinitionChange`), and this label is what
+ * tells the author it actually happened — "Saving…" while the debounced PUT is
+ * in flight, then "Saved · Ns ago", ageing as `agoLabel` describes.
  *
- * - `AUTOSAVE_ENABLED = false` — today. The Save button stays, moved into the
- *   Publish cluster where the other commit-shaped actions are, and this label
- *   renders nothing on its own except while a save is actually in flight or has
- *   just failed. Nothing about the author's habits changes.
- * - `AUTOSAVE_ENABLED = true` — the day the mutation fires on a debounce. The
- *   button goes, this label is the whole slot, and it is the only thing telling
- *   the author their work is safe.
+ * The Save button in the Publish cluster **stays**, deliberately — it did not
+ * "go" the way the original two-state design here once described. It is now
+ * an explicit flush rather than the only way to persist: useful the moment
+ * before Publish or a test Run, and the control several e2e specs still click.
+ * A code-managed flow never autosaves at all (B4) — its override is a
+ * confirmed, deliberate act — so for that flow the button is the only path in.
  *
- * That second point is why the label is deliberately *not* hidden in focus mode
- * (T4.7): "Saving…" / "Saved" is the trust autosave trades on, and chrome you
- * have to summon cannot carry it. The I6 analysis called this out as the main
- * cost of a canvas-only default; floating the cluster rather than hiding it is
- * the answer.
+ * The label is deliberately *not* hidden in focus mode (T4.7): "Saving…" /
+ * "Saved" is the trust autosave trades on, and chrome you have to summon
+ * cannot carry it. The I6 analysis called this out as the main cost of a
+ * canvas-only default; floating the cluster rather than hiding it is the
+ * answer.
  *
  * The label is a pure function of state + two timestamps so the wording is
  * testable without a clock or a mounted component.
@@ -26,9 +25,16 @@
 
 import { useEffect, useState } from 'react';
 
-/** Flip when the editor saves on its own. Until then the Save button is real
- *  and this is a progress indicator, not a status. */
-export const AUTOSAVE_ENABLED = false;
+/** The editor saves on its own now, on a debounce after each edit
+ *  (`FlowEditorPage`'s `onDefinitionChange`). Save stays on screen as an
+ *  explicit flush — this label is what tells the author the debounce
+ *  actually landed. */
+export const AUTOSAVE_ENABLED = true;
+
+/** How long the canvas sits quiet before an edit autosaves. Short enough
+ *  that a reload seconds after typing rarely loses anything, long enough
+ *  that a burst of drags/param edits coalesces into one PUT. */
+export const AUTOSAVE_DEBOUNCE_MS = 1200;
 
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 

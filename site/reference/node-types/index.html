@@ -11,7 +11,7 @@
       
       
       
-        <link rel="prev" href="../../internals/releasing/">
+        <link rel="prev" href="../../adr/0003-protocol-choice/">
       
       
         <link rel="next" href="../expression-scope/">
@@ -2024,6 +2024,175 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_12" id="__nav_5_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decision records
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decision records
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0001-v1-append-only/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0001 /v1 is append-only
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0002-app-identity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0002 App identity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-protocol-choice/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Protocol choice
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -3382,6 +3551,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
@@ -4368,7 +4565,7 @@
 <td><code>number</code></td>
 <td>no</td>
 <td><code>8</code></td>
-<td>How many read-only tool calls this step may make before it has to answer. The agent's side-effecting tools never run here — use a Crew for approval-gated work.</td>
+<td>How many tool calls this step may make before it has to answer. A tool that changes things outside the run needs "Runs without asking" switched on for it on the agent; without that, use a Crew for approval-gated work.</td>
 </tr>
 <tr>
 <td><code>model_tier</code></td>
@@ -5807,6 +6004,20 @@
 <td>no</td>
 <td>—</td>
 <td>What they need in order to decide. Expressions resolve here against this step's first input item, e.g. {{ $json['amount'] }}.</td>
+</tr>
+<tr>
+<td><code>subject</code></td>
+<td><code>string</code></td>
+<td>no</td>
+<td>—</td>
+<td>A short identifier for the thing being decided — an invoice number, a content digest — shown to the reviewer and recorded with the decision, so the audit says what was approved and not only that something was. Expressions resolve against the first input item.</td>
+</tr>
+<tr>
+<td><code>preview</code></td>
+<td><code>string</code></td>
+<td>no</td>
+<td>—</td>
+<td>The attachment the reviewer should watch, hear or see before deciding, e.g. video. Leave blank to offer every video, audio or image attachment the step is holding (up to six).</td>
 </tr>
 <tr>
 <td><code>timeout_s</code></td>

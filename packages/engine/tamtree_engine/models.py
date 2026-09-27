@@ -21,6 +21,7 @@ __all__ = [
     "ApprovalPark",
     "AsyncGuardrailInput",
     "AttachmentRef",
+    "CallbackEvent",
     "CodePackageResolveFail",
     "CodePackageResolveInput",
     "CodePackageResolveResult",
@@ -32,6 +33,7 @@ __all__ = [
     "CrewRunInput",
     "CrewSegmentInput",
     "CrewSpec",
+    "DeliveryRequest",
     "EmitOutputInput",
     "ErrorReport",
     "ErrorRunInput",
@@ -462,6 +464,22 @@ class PersistCrewNodeOutputInput(BaseModel):
     binary: dict[str, BinaryRef] = Field(default_factory=dict)
 
 
+class StageCrewInput(BaseModel):
+    """Stage one crew-as-node step's input (P4.10b). The crew node used to
+    hand over control but no data: `CrewRunInput` carries run coordinates
+    only, so the crew opened on an empty conversation and had to guess at
+    (or ask a human for) what the pipeline had already computed upstream.
+
+    This is `StageSubflowInput`'s counterpart for the crew branch — it writes
+    the node's `main` items as the child's trigger doc under the node's step
+    prefix, which `_initial_message` reads to open the conversation. There is
+    no `input_schema` contract to enforce: a crew has no Sub-workflow Trigger
+    to declare one, so the items go over as-is."""
+
+    run: RunInput
+    node_id: str
+
+
 class StageSubflowInput(BaseModel):
     """P9.2: validate + stage one Execute Sub-workflow step. The activity
     assembles the node's input items, checks them against the child trigger's
@@ -622,6 +640,37 @@ class FinalizeLoopOutputInput(BaseModel):
     passes: list[LoopPassRecord] = Field(default_factory=list)
 
 
+class ParkCrewForHumanInput(BaseModel):
+    """P4.10b: make a crew's `request_human_input` wait legible and
+    answerable when that crew is running as a pipeline node.
+
+    `CrewWorkflow` parked on `wait_condition` and left everything else alone:
+    the run row stayed `running`, no step row was written for the crew node,
+    and the only `awaiting_human` event came from the harness with an empty
+    payload. So the run read as "Running" with the crew node absent from the
+    tree, and `POST /runs/{id}/human` — which requires `awaiting_human` and
+    signals `run-{run_id}` — could neither pass its status check nor reach the
+    child execution.
+
+    `workflow_id` is this crew execution's own id (`run-{run_id}-{prefix}`),
+    which is what a reply must be signalled to; `node_id` is the crew node in
+    the parent pipeline, derived from the step prefix."""
+
+    run: CrewRunInput
+    workflow_id: str
+    kind: HumanKind
+    prompt: str
+    pending_tool: dict[str, Any] | None = None
+
+
+class ResumeCrewFromHumanInput(BaseModel):
+    """P4.10b: the reply (or the timeout default) landed — put the shared run
+    row back to `running` and close the crew node's step row."""
+
+    run: CrewRunInput
+    timed_out: bool = False
+
+
 class ParkForApprovalInput(BaseModel):
     """Phase 4 approval gate: park the run at `node_id` and tell anyone
     watching. The activity transitions the run to `awaiting_human` through the
@@ -753,10 +802,29 @@ class PublishedFlow(BaseModel):
     task_queue: str
 
 
+#: Engine API E3: the two run edges an app is told about.
+CallbackEvent = Literal["run.completed", "run.awaiting_human"]
+
+
 class EmitOutputInput(BaseModel):
     run: RunInput
     output_ref: str | None
     idempotency_key: str
+    #: Engine API E3: which edge fired. Defaulted, so a history written before
+    #: callbacks existed still decodes.
+    event: CallbackEvent = "run.completed"
+
+
+class DeliveryRequest(BaseModel):
+    """What `emit_output` hands an `OutputDeliverer` as its `payload` (engine
+    API E1). The Protocol's signature is unchanged; this is the shape its
+    `payload: Any` carries. The engine sends coordinates, not a body: the
+    deliverer reads the run itself, so what it sends is what `/v1` would show
+    at that moment."""
+
+    event: CallbackEvent
+    workspace_id: str
+    flow_id: str
 
 
 class FinalizeRunInput(BaseModel):
@@ -816,21 +884,37 @@ class StepRecord(BaseModel):
 
     P4.9: token/cost fields feed the `usage_ledger` — the store writes the
     ledger row in the same transaction as the step upsert, exactly once per
-    (run_id, node_id). `cost_usd` is Decimal (activity-side only, never
-    through workflow history) so numeric(12,6) round-trips without drift."""
+    (run_id, node_id, attempt). `cost_usd` is Decimal (activity-side only, never
+    through workflow history) so numeric(18,10) round-trips without drift."""
 
     run_id: str
     workspace_id: str
     node_id: str
     node_type: str
     step_index: int
+    # Decision 5: which try this is, from Temporal's own `activity.info()`.
+    # A node retry *is* an activity retry, so the counter is already the thing
+    # being counted. It is what lets the ledger's dedupe guard tell a
+    # redelivered attempt (collapse onto the row it already wrote) from a
+    # genuine second run of the node (new spend, new row) — those were
+    # indistinguishable while the key was `(run_id, node_id)` alone, and every
+    # attempt after the first was dropped. `1` for every caller outside an
+    # activity, which is every non-step ledger writer and every test fake.
+    attempt: int = 1
     status: Literal["running", "succeeded", "failed", "skipped"]
     output_ref: str | None = None
     duration_ms: int | None = None
     error: dict[str, str] | None = None
     tokens_in: int = 0
     tokens_out: int = 0
-    cost_usd: Decimal = Decimal(0)
+    # T8: `None`, not `Decimal(0)`. A step whose model has no price anywhere on
+    # the ladder is *unpriced*, and a zero cannot be told from a free call once
+    # it is inside a SUM — which is the bug this whole subproject is about.
+    cost_usd: Decimal | None = None
+    # Which rung of `tamtree_sdk.pricing.resolve_cost` produced `cost_usd`:
+    # billed | listed | free | catalog | unpriced. `None` means no model spend
+    # was recorded on this write (the opening `running` upsert, a non-AI step).
+    cost_source: str | None = None
     provider: str = ""
     model: str = ""
     # S2: how many items the step received and emitted, and the per-port
@@ -868,6 +952,10 @@ class StepRecord(BaseModel):
     # cap exists: this is written per step, so an untrimmed dump is that dump on
     # every step of every run.
     logs: list[str] | None = None
+    # `pinned`: the step replayed pinned data and never executed, so its zero
+    # cost is "not re-run", not "free". Written on insert only — a step's origin
+    # is fixed by the write that creates its row.
+    origin: Literal["executed", "pinned"] = "executed"
 
 
 class UsageTotals(BaseModel):
@@ -962,6 +1050,11 @@ class WorkflowPlan(BaseModel):
     # workflow seeds the run's state without a second load. A dict, not the
     # specs: the workflow only ever needs the starting values.
     variable_defaults: dict[str, Any] = Field(default_factory=dict)
+    # Engine API E1: this flow has a callback configured, read once at plan
+    # load, so a run that nobody is listening to starts no delivery workflow.
+    # A callback therefore applies to runs started after it was set. Default
+    # False: a replayed history without it never delivers.
+    callbacks: bool = False
 
     def should_run(self, node_id: str, results: Mapping[str, StepResult]) -> bool:
         """A node runs when any incoming data edge's source emitted items on

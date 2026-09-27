@@ -279,6 +279,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # export walks prompts/skills across the closure — an editor concern, not
     # read-only browsing (P9.4)
     ("GET", "/api/flows/{flow_id}/export"): _EDITOR,
+    # B2: read-only, but editor-gated like the export it previews — a viewer
+    # cannot publish, so previewing a publish tells them nothing they can act on.
+    ("GET", "/api/flows/{flow_id}/publish-preview"): _EDITOR,
     ("GET", "/api/flows/{flow_id}/versions"): _VIEWER,
     ("GET", "/api/flows/{flow_id}/versions/{version}"): _VIEWER,
     ("POST", "/api/flows/{flow_id}/versions/{version}/rollback"): _EDITOR,
@@ -390,7 +393,13 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/models"): _VIEWER,
     ("POST", "/api/models"): _ADMIN,
     ("GET", "/api/models/pricing"): _VIEWER,
+    # T15: which models this workspace ran that nothing could price. Viewer,
+    # like the spend figures it explains — a reader who can see "6 calls could
+    # not be priced" can see which six.
+    ("GET", "/api/models/pricing/unpriced"): _VIEWER,
+    ("POST", "/api/models/pricing"): _ADMIN,
     ("PUT", "/api/models/pricing/{pricing_id}"): _ADMIN,
+    ("DELETE", "/api/models/pricing/{pricing_id}"): _ADMIN,
     ("DELETE", "/api/models/{profile_id}"): _ADMIN,
     ("PUT", "/api/models/{profile_id}"): _ADMIN,
     ("POST", "/api/models/{profile_id}/test"): _ADMIN,
@@ -447,6 +456,9 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     # OB-T2/OB-D2: prompt visibility equals step-output visibility.
     ("GET", "/api/runs/{run_id}/events/{seq}/payload"): _VIEWER,
     ("GET", "/api/runs/{run_id}/nodes/{node_id}/output"): _VIEWER,
+    # V4.3: what an approval gate showed its reviewer is a step's output by
+    # another name — the same visibility, even though deciding needs an editor.
+    ("GET", "/api/runs/{run_id}/approval-attachments/{binary_id}"): _VIEWER,
     ("GET", "/api/runs/{run_id}/definition"): _VIEWER,
     ("GET", "/api/runs/{run_id}/output"): _VIEWER,
     # Approving is an operational act on a run, not a config change: the same
@@ -484,10 +496,25 @@ STUDIO_AUTHZ_MATRIX: dict[tuple[str, str], str] = {
     ("GET", "/api/templates/gallery"): _VIEWER,
     ("POST", "/api/templates/import"): _EDITOR,
     ("POST", "/api/templates/inspect"): _EDITOR,
+    # -- catalog (templates-page A3) — read-only, so viewer like the gallery --
+    ("GET", "/api/templates/catalog"): _VIEWER,
+    ("GET", "/api/templates/{source}/{name}"): _VIEWER,
     # -- template provenance (A1-A4) — read-only, so viewer like every other GET
+    # -- workspace catalog (templates-page B1) — publishing is an editor act,
+    #    and the row-level "publisher or admin" rule is enforced in-handler ---
+    ("POST", "/api/templates/publish"): _EDITOR,
+    ("DELETE", "/api/templates/workspace/{template_id}"): _EDITOR,
     ("GET", "/api/templates/installs"): _VIEWER,
     ("GET", "/api/templates/installs/{install_id}"): _VIEWER,
     ("GET", "/api/templates/origin/{kind}/{resource_id}"): _VIEWER,
+    # -- community catalog (templates-page C1) — the read is viewer because the
+    #    catalog page renders a different empty state when the tiers are off
+    #    than when they are merely empty, so every member must be able to ask.
+    #    The write is `admin` per §01 §6: turning it on is what decides this
+    #    workspace talks to a third party at all, and the URL override decides
+    #    *which* third party. Audited on both outcomes.
+    ("GET", "/api/templates/registry"): _VIEWER,
+    ("PUT", "/api/templates/registry"): _ADMIN,
     # -- tools (P5.5) — `side_effecting`/egress flips are admin (SEC-F4) -------
     ("GET", "/api/tools"): _VIEWER,
     ("PATCH", "/api/tools/{tool_id}"): _ADMIN,

@@ -15,9 +15,10 @@ T = TypeVar("T", bound="RunEventOut")
 
 @_attrs_define
 class RunEventOut:
-    """One persisted §17.4 trace event (OB-T1). `payload` is the whole stored
-    event exactly as it went out on the live stream, so the trace panel renders
-    a replayed run and a live one through the same code.
+    """One persisted §17.4 trace event (OB-T1). `payload` is the stored event
+    as it went out on the live stream, so a replayed run and a live one render
+    through the same code. The event union is append-only: a client must
+    ignore an `event` it does not recognise rather than fail on it.
 
         Attributes:
             created_at (datetime.datetime):

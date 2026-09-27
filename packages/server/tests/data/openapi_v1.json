@@ -125,6 +125,39 @@
         "title": "AgentCreate",
         "type": "object"
       },
+      "AgentDeltaOut": {
+        "description": "`07 \u00a72.3` \u2014 what reusing this agent would not bring with it.",
+        "properties": {
+          "missing_policies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Policies",
+            "type": "array"
+          },
+          "missing_skills": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Skills",
+            "type": "array"
+          },
+          "persona_conflict": {
+            "default": false,
+            "title": "Persona Conflict",
+            "type": "boolean"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "AgentDeltaOut",
+        "type": "object"
+      },
       "AgentInsights": {
         "properties": {
           "avg_cost_per_run_usd": {
@@ -172,12 +205,27 @@
             ],
             "title": "Avg Tokens Out Per Turn"
           },
+          "cost_estimated": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Estimated",
+            "type": "string"
+          },
+          "cost_exact": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Exact",
+            "type": "string"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/AgentModelUsage"
             },
             "title": "Models",
             "type": "array"
+          },
+          "own_cost_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Own Cost Usd",
+            "type": "string"
           },
           "runs": {
             "title": "Runs",
@@ -199,6 +247,14 @@
           },
           "total_tokens_out": {
             "title": "Total Tokens Out",
+            "type": "integer"
+          },
+          "unattributed_runs": {
+            "title": "Unattributed Runs",
+            "type": "integer"
+          },
+          "unpriced_calls": {
+            "title": "Unpriced Calls",
             "type": "integer"
           },
           "used_by": {
@@ -224,6 +280,11 @@
           "total_tokens_in",
           "total_tokens_out",
           "total_cost_usd",
+          "cost_exact",
+          "cost_estimated",
+          "unpriced_calls",
+          "own_cost_usd",
+          "unattributed_runs",
           "spend_today_usd",
           "models"
         ],
@@ -505,6 +566,11 @@
             ],
             "title": "Last Run At"
           },
+          "own_spend_usd": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Own Spend Usd",
+            "type": "string"
+          },
           "referenced_by_flows": {
             "title": "Referenced By Flows",
             "type": "integer"
@@ -524,6 +590,10 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Spend Usd",
             "type": "string"
+          },
+          "unattributed_runs": {
+            "title": "Unattributed Runs",
+            "type": "integer"
           }
         },
         "required": [
@@ -532,7 +602,9 @@
           "runs",
           "runs_by_day",
           "last_run_at",
-          "spend_usd"
+          "spend_usd",
+          "own_spend_usd",
+          "unattributed_runs"
         ],
         "title": "AgentRollupEntry",
         "type": "object"
@@ -1644,6 +1716,208 @@
         "title": "ApplyProposal",
         "type": "object"
       },
+      "ApprovalOut": {
+        "description": "One run waiting on a person (engine API C1): what it asks, where it\nasks it, and what silence will do. Read from the run's latest\n`awaiting_human` park. There is no approvals table, so the queue cannot\ndrift from the runs it describes.",
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "flow_name": {
+            "title": "Flow Name",
+            "type": "string"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "human_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human Kind"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id"
+          },
+          "on_timeout": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Timeout"
+          },
+          "parked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parked At"
+          },
+          "pending_tool": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Tool"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          }
+        },
+        "required": [
+          "run_id",
+          "flow_id",
+          "flow_name",
+          "node_id",
+          "human_kind",
+          "headline",
+          "context",
+          "subject",
+          "pending_tool",
+          "parked_at",
+          "expires_at",
+          "on_timeout",
+          "metadata",
+          "end_user_id",
+          "conversation_id"
+        ],
+        "title": "ApprovalOut",
+        "type": "object"
+      },
+      "ApprovalPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ApprovalOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ApprovalPage",
+        "type": "object"
+      },
       "AssetOut": {
         "properties": {
           "content_hash": {
@@ -2059,15 +2333,25 @@
             "title": "Monthly Limit Usd",
             "type": "string"
           },
+          "unpriced_block_count": {
+            "title": "Unpriced Block Count",
+            "type": "integer"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "warn_threshold_pct": {
+            "title": "Warn Threshold Pct",
+            "type": "integer"
           }
         },
         "required": [
           "monthly_limit_usd",
           "enabled",
+          "warn_threshold_pct",
+          "unpriced_block_count",
           "created_at",
           "updated_at"
         ],
@@ -2092,12 +2376,569 @@
               }
             ],
             "title": "Monthly Limit Usd"
+          },
+          "unpriced_block_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced Block Count"
+          },
+          "warn_threshold_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Warn Threshold Pct"
           }
         },
         "required": [
           "monthly_limit_usd"
         ],
         "title": "BudgetPut",
+        "type": "object"
+      },
+      "CallbackIn": {
+        "properties": {
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "CallbackIn",
+        "type": "object"
+      },
+      "CallbackOut": {
+        "description": "A flow's callback. `secret` is filled in only by the call that made\nit (the first `PUT`, or `\u2026/rotate`): it is shown once and is not\nreadable afterwards.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "secret": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id",
+          "url",
+          "enabled",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "CallbackOut",
+        "type": "object"
+      },
+      "CatalogAuthorOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "verified_domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified Domain"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "CatalogAuthorOut",
+        "type": "object"
+      },
+      "CatalogEntry": {
+        "description": "Catalog spec \u00a76's entry shape, projected from a local (bundled)\nsource \u2014 `trust` is always `official` and `stats` always `None` for\nWave A; the registry (Wave C) fills the same shape from a signed index.",
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/CatalogAuthorOut"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "integrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package_url": {
+            "title": "Package Url",
+            "type": "string"
+          },
+          "primitives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primitives",
+            "type": "array"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "readiness": {
+            "title": "Readiness",
+            "type": "string"
+          },
+          "requires": {
+            "$ref": "#/components/schemas/CatalogRequiresOut"
+          },
+          "setup_minutes": {
+            "title": "Setup Minutes",
+            "type": "integer"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShapeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogStatsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trust": {
+            "title": "Trust",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "vote_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote Url"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "title",
+          "description",
+          "summary",
+          "category",
+          "integrations",
+          "primitives",
+          "tags",
+          "author",
+          "license",
+          "homepage",
+          "trust",
+          "requires",
+          "readiness",
+          "missing",
+          "shape",
+          "setup_minutes",
+          "package_url"
+        ],
+        "title": "CatalogEntry",
+        "type": "object"
+      },
+      "CatalogFederationOut": {
+        "description": "\u00a701 \u00a72.7's degraded states as a value the frontend switches on, rather\nthan something it infers from an empty list. \"Off\" and \"empty\" are\ndifferent pages and the user is owed the difference.",
+        "properties": {
+          "age_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Seconds"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "state"
+        ],
+        "title": "CatalogFederationOut",
+        "type": "object"
+      },
+      "CatalogPage": {
+        "properties": {
+          "federation": {
+            "$ref": "#/components/schemas/CatalogFederationOut",
+            "default": {
+              "enabled": false,
+              "state": "disabled"
+            }
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "CatalogPage",
+        "type": "object"
+      },
+      "CatalogPrefillOut": {
+        "description": "A2's derivation, handed over as the modal's starting form values. Every\nfield is editable there, and what comes back is `PublishRequest.catalog`.",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "integrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "primitives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primitives",
+            "type": "array"
+          },
+          "setup_minutes": {
+            "title": "Setup Minutes",
+            "type": "integer"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "category",
+          "summary",
+          "integrations",
+          "primitives",
+          "tags",
+          "setup_minutes"
+        ],
+        "title": "CatalogPrefillOut",
+        "type": "object"
+      },
+      "CatalogRequiresOut": {
+        "description": "Mirrors `TemplateRequires` (catalog spec \u00a76 `requires`) \u2014 drives\nreadiness locally; `tools` is informational and never blocks (\u00a78).",
+        "properties": {
+          "credentials": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialSlotOut"
+            },
+            "title": "Credentials",
+            "type": "array"
+          },
+          "knowledge": {
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeSlotOut"
+            },
+            "title": "Knowledge",
+            "type": "array"
+          },
+          "mcp": {
+            "items": {
+              "$ref": "#/components/schemas/McpSlotOut"
+            },
+            "title": "Mcp",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelSlotOut"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "plugins": {
+            "items": {
+              "$ref": "#/components/schemas/PluginRequirementOut"
+            },
+            "title": "Plugins",
+            "type": "array"
+          }
+        },
+        "required": [
+          "credentials",
+          "models",
+          "plugins",
+          "mcp",
+          "knowledge"
+        ],
+        "title": "CatalogRequiresOut",
+        "type": "object"
+      },
+      "CatalogStatsOut": {
+        "description": "\u00a702 \u00a77. Registry tiers only \u2014 a bundled or workspace template has no\ndownloads to report, and `None` is how the card knows to render nothing\nrather than a zero.",
+        "properties": {
+          "downloads": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloads"
+          },
+          "downloads_90d": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloads 90D"
+          },
+          "measured_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured At"
+          },
+          "vote_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote Score"
+          },
+          "votes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Votes"
+          }
+        },
+        "title": "CatalogStatsOut",
         "type": "object"
       },
       "ChangeProposalCreate": {
@@ -2411,6 +3252,17 @@
             "title": "Network Hosts",
             "type": "array"
           },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
           "sample_items": {
             "anyOf": [
               {
@@ -2517,6 +3369,71 @@
           "ok"
         ],
         "title": "CodeTestOut",
+        "type": "object"
+      },
+      "CollisionOut": {
+        "description": "One package resource whose name is already taken here (`07 \u00a72.4`).",
+        "properties": {
+          "delta": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentDeltaOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "existing_id": {
+            "title": "Existing Id",
+            "type": "string"
+          },
+          "existing_name": {
+            "title": "Existing Name",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "match": {
+            "title": "Match",
+            "type": "string"
+          },
+          "package_name": {
+            "title": "Package Name",
+            "type": "string"
+          },
+          "reuse": {
+            "title": "Reuse",
+            "type": "string"
+          },
+          "reuse_blocked_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reuse Blocked Reason"
+          },
+          "suggested_name": {
+            "title": "Suggested Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "package_name",
+          "existing_id",
+          "existing_name",
+          "match",
+          "reuse",
+          "suggested_name"
+        ],
+        "title": "CollisionOut",
         "type": "object"
       },
       "ComponentStateOut": {
@@ -3584,6 +4501,45 @@
           "avg_duration_ms"
         ],
         "title": "DailyPoint",
+        "type": "object"
+      },
+      "DispositionIn": {
+        "description": "A12: what to do about one collision `inspect` reported (`07 \u00a72.4`).",
+        "properties": {
+          "action": {
+            "default": "rename",
+            "title": "Action",
+            "type": "string"
+          },
+          "apply_delta": {
+            "default": false,
+            "title": "Apply Delta",
+            "type": "boolean"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "target_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Id"
+          }
+        },
+        "title": "DispositionIn",
         "type": "object"
       },
       "DocumentCreate": {
@@ -6801,6 +7757,13 @@
             ],
             "title": "Data Base64"
           },
+          "dispositions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DispositionIn"
+            },
+            "title": "Dispositions",
+            "type": "object"
+          },
           "gallery": {
             "anyOf": [
               {
@@ -6819,6 +7782,17 @@
             "title": "Models",
             "type": "object"
           },
+          "registry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry"
+          },
           "url": {
             "anyOf": [
               {
@@ -6829,6 +7803,17 @@
               }
             ],
             "title": "Url"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace"
           }
         },
         "title": "ImportRequest",
@@ -7041,6 +8026,17 @@
             ],
             "title": "Gallery"
           },
+          "registry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registry"
+          },
           "url": {
             "anyOf": [
               {
@@ -7051,6 +8047,17 @@
               }
             ],
             "title": "Url"
+          },
+          "workspace": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace"
           }
         },
         "title": "InspectRequest",
@@ -7058,6 +8065,14 @@
       },
       "InspectResponse": {
         "properties": {
+          "collisions": {
+            "description": "A12: package resources whose names are already taken in this workspace. Empty for the common case, which is why the wizard's Names step is skipped entirely when it is.",
+            "items": {
+              "$ref": "#/components/schemas/CollisionOut"
+            },
+            "title": "Collisions",
+            "type": "array"
+          },
           "credentials": {
             "items": {
               "$ref": "#/components/schemas/CredentialSlotOut"
@@ -8685,6 +9700,36 @@
         "title": "KeyOut",
         "type": "object"
       },
+      "KnowledgeSlotOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "embedder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedder"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "description",
+          "embedder"
+        ],
+        "title": "KnowledgeSlotOut",
+        "type": "object"
+      },
       "LeftWorkspace": {
         "properties": {
           "workspaces_remaining": {
@@ -9104,6 +10149,32 @@
         "title": "McpServerUsagePage",
         "type": "object"
       },
+      "McpSlotOut": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "slot": {
+            "title": "Slot",
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slot",
+          "description",
+          "tools"
+        ],
+        "title": "McpSlotOut",
+        "type": "object"
+      },
       "MeCapabilities": {
         "properties": {
           "can_create_workspace": {
@@ -9456,6 +10527,24 @@
         "title": "MetadataKeysOut",
         "type": "object"
       },
+      "MissingOut": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "MissingOut",
+        "type": "object"
+      },
       "ModelCollectionCreate": {
         "description": "No `slug`: it is derived from `name` and then frozen (D6).",
         "properties": {
@@ -9658,6 +10747,59 @@
         "title": "ModelCollectionUpdate",
         "type": "object"
       },
+      "ModelPricingCreate": {
+        "description": "T14. `(provider, model)` is the book's key and cannot be edited after the\nfact \u2014 a row that names the wrong model is deleted and re-added, because\nrenaming one silently re-prices every future call for both names.",
+        "properties": {
+          "input_per_1k": {
+            "anyOf": [
+              {
+                "maximum": 999999.999999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Input Per 1K"
+          },
+          "model": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          },
+          "output_per_1k": {
+            "anyOf": [
+              {
+                "maximum": 999999.999999,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              }
+            ],
+            "title": "Output Per 1K"
+          },
+          "provider": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input_per_1k",
+          "output_per_1k",
+          "provider",
+          "model"
+        ],
+        "title": "ModelPricingCreate",
+        "type": "object"
+      },
       "ModelPricingOut": {
         "properties": {
           "id": {
@@ -9682,6 +10824,10 @@
             "title": "Provider",
             "type": "string"
           },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -9694,6 +10840,7 @@
           "model",
           "input_per_1k",
           "output_per_1k",
+          "source",
           "updated_at"
         ],
         "title": "ModelPricingOut",
@@ -11697,6 +12844,103 @@
         "title": "PublishIn",
         "type": "object"
       },
+      "PublishPreviewOut": {
+        "description": "Everything the publish modal needs, in one read-only call.\n\nIt exists because none of the three things the modal shows can be reached\nfrom a flow id with the endpoints Wave A left: `POST /templates/inspect`\nparses a package the caller already holds (`data_base64`/`url`/`gallery`),\nand neither the derived catalog nor the cover's shape is computable in the\nbrowser \u2014 both are A2 server code. Round-tripping the zip out through\n`GET /flows/{id}/export` and back in as base64 would still answer only the\nfirst of the three.",
+        "properties": {
+          "catalog": {
+            "$ref": "#/components/schemas/CatalogPrefillOut"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublishedEntryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceSummary"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShapeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "stripped": {
+            "items": {
+              "$ref": "#/components/schemas/StrippedOut"
+            },
+            "title": "Stripped",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id",
+          "name",
+          "slug",
+          "version",
+          "resources",
+          "stripped",
+          "catalog",
+          "shape",
+          "published"
+        ],
+        "title": "PublishPreviewOut",
+        "type": "object"
+      },
+      "PublishRequest": {
+        "description": "`03` \u00a75: publish a flow and its dependency closure into this\nworkspace's catalog tier. `catalog` is the modal's edited metadata (B2);\nomitted entirely, the server derives the whole block.",
+        "properties": {
+          "catalog": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog"
+          },
+          "flow_id": {
+            "title": "Flow Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "flow_id"
+        ],
+        "title": "PublishRequest",
+        "type": "object"
+      },
       "PublishStatusOut": {
         "description": "Detailed gate status of a flow's latest version (P7.5): drives the\neditor's publish banner while a gate runs and after it passes/blocks.",
         "properties": {
@@ -11740,6 +12984,48 @@
           "status"
         ],
         "title": "PublishStatusOut",
+        "type": "object"
+      },
+      "PublishedEntryOut": {
+        "description": "The row a republish would overwrite, when this name is already\npublished. `None` for a first publish.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "published_by",
+          "published_at"
+        ],
+        "title": "PublishedEntryOut",
         "type": "object"
       },
       "QualityRow": {
@@ -11819,6 +13105,60 @@
         "title": "RegisterBody",
         "type": "object"
       },
+      "RegistryConfigIn": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "RegistryConfigIn",
+        "type": "object"
+      },
+      "RegistryConfigOut": {
+        "description": "C1's read shape. `default_url` travels so the settings form can show what\nclearing the override would fall back to, without a second request.",
+        "properties": {
+          "default_url": {
+            "title": "Default Url",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "url_is_override": {
+            "title": "Url Is Override",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "url",
+          "url_is_override",
+          "default_url"
+        ],
+        "title": "RegistryConfigOut",
+        "type": "object"
+      },
       "ReplayIn": {
         "description": "Replay a run from one node: `from_step` is the node id to re-execute.",
         "properties": {
@@ -11893,16 +13233,96 @@
         "title": "RolloutOut",
         "type": "object"
       },
+      "RunAssetOut": {
+        "description": "An asset as `/v1` shows it: what an app needs to label and fetch it.\n`run_id` is the run it was listed under \u2014 a deduped asset is listed under\nevery run that saved it, not only the one that first wrote the bytes.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime_type": {
+            "title": "Mime Type",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "mime_type",
+          "size_bytes",
+          "created_at",
+          "run_id"
+        ],
+        "title": "RunAssetOut",
+        "type": "object"
+      },
+      "RunAssetPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunAssetOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "RunAssetPage",
+        "type": "object"
+      },
       "RunDecisionIn": {
-        "description": "One answer to a run parked on a \u00a76.8 approval gate. `node_id` names the\ngate being answered \u2014 carried so a client that raced a resume is answering\nsomething it can still identify, and so the audit row says *what* was\napproved rather than only that something was.",
+        "description": "One answer to a run parked for a person. `node_id` names the gate being\nanswered \u2014 carried so a client that raced a resume is answering something\nit can still identify, and so the audit row says *what* was approved rather\nthan only that something was.\n\nBoth fields are optional because a run parks for two different reasons. A\n\u00a76.8 approval gate wants a verdict, and `node_id` identifies which gate. A\ncrew node's `request_human_input` (P4.10b) wants prose \u2014 the agent asked a\nquestion \u2014 and forcing an approve/reject onto it would hand the harness a\ndecision dict where it is waiting for a reply string, which resumes the\nagent with nonsense. Omitting `decision` sends `message` through as a plain\nreply; the park's own event supplies the node id.",
         "properties": {
           "decision": {
-            "enum": [
-              "approve",
-              "reject"
+            "anyOf": [
+              {
+                "enum": [
+                  "approve",
+                  "reject"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Decision",
-            "type": "string"
+            "title": "Decision"
           },
           "message": {
             "default": "",
@@ -11910,14 +13330,11 @@
             "type": "string"
           },
           "node_id": {
+            "default": "",
             "title": "Node Id",
             "type": "string"
           }
         },
-        "required": [
-          "node_id",
-          "decision"
-        ],
         "title": "RunDecisionIn",
         "type": "object"
       },
@@ -11969,7 +13386,7 @@
         "type": "object"
       },
       "RunEventOut": {
-        "description": "One persisted \u00a717.4 trace event (OB-T1). `payload` is the whole stored\nevent exactly as it went out on the live stream, so the trace panel renders\na replayed run and a live one through the same code.",
+        "description": "One persisted \u00a717.4 trace event (OB-T1). `payload` is the stored event\nas it went out on the live stream, so a replayed run and a live one render\nthrough the same code. The event union is append-only: a client must\nignore an `event` it does not recognise rather than fail on it.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -12107,10 +13524,51 @@
         "title": "RunEventPayloadOut",
         "type": "object"
       },
+      "RunEventV1Page": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunEventOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "RunEventV1Page",
+        "type": "object"
+      },
       "RunFlowIn": {
         "additionalProperties": false,
         "description": "Optional run body: `input` is the payload the flow's trigger node\nreceives, exactly as the webhook ingress and the MCP `run_flow` tool stage\ntheirs (\u00a717.1 \u2014 one item on `main`, the object as its `json`).\n\nWrapped rather than posted bare so the body has somewhere to grow, and\n`extra=\"forbid\"` so a caller who posts their payload *unwrapped* is told to\nwrap it. Ignoring the extra keys instead would start the run with an empty\ntrigger and report success, which is the failure this endpoint had before:\nthe body was read by nobody at all.",
         "properties": {
+          "end_user_ref": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Ref"
+          },
           "input": {
             "anyOf": [
               {
@@ -12122,6 +13580,20 @@
               }
             ],
             "title": "Input"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
           }
         },
         "title": "RunFlowIn",
@@ -12145,6 +13617,17 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
           },
           "error": {
             "anyOf": [
@@ -12170,6 +13653,41 @@
             "title": "Id",
             "type": "string"
           },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
+          "output_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Ref"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -12185,6 +13703,37 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "tokens_in": {
+            "default": 0,
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "default": 0,
+            "title": "Tokens Out",
+            "type": "integer"
+          },
+          "total_cost_usd": {
+            "default": 0.0,
+            "title": "Total Cost Usd",
+            "type": "number"
+          },
+          "trigger_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Type"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
+            "type": "integer"
           }
         },
         "required": [
@@ -12201,7 +13750,7 @@
         "type": "object"
       },
       "RunOutputOut": {
-        "description": "The run's own assembled output (`runs.output_ref`) \u2014 the explicit\n`respond_to_webhook` step if the flow has one, else the last step that\nwrote a doc. `None`/empty ports on a run with no such step (still\ncorrect: not every flow produces one).",
+        "description": "The run's own assembled output (`runs.output_ref`) \u2014 the explicit\n`respond_to_webhook` step if the flow has one, else the last step that\nwrote a doc. `None`/empty ports on a run with no such step (still\ncorrect: not every flow produces one, and a run still going has none yet).\nAbsence of output is not absence of a run, so this is never a 404.",
         "properties": {
           "output_ref": {
             "anyOf": [
@@ -12716,6 +14265,80 @@
           "expires_in"
         ],
         "title": "SessionOut",
+        "type": "object"
+      },
+      "ShapeNodeOut": {
+        "properties": {
+          "g": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "G"
+          },
+          "i": {
+            "title": "I",
+            "type": "integer"
+          },
+          "k": {
+            "title": "K",
+            "type": "string"
+          }
+        },
+        "required": [
+          "i",
+          "k",
+          "g"
+        ],
+        "title": "ShapeNodeOut",
+        "type": "object"
+      },
+      "ShapeOut": {
+        "properties": {
+          "edges": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/ShapeNodeOut"
+            },
+            "title": "Nodes",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "title": "ShapeOut",
         "type": "object"
       },
       "SkillCreate": {
@@ -13409,6 +15032,25 @@
         "title": "StepPage",
         "type": "object"
       },
+      "StrippedOut": {
+        "description": "One line of the modal's \"what will be stripped\" list (`01` \u00a75). `kind`\ngroups the lines under a heading; `detail` is the sentence shown.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "StrippedOut",
+        "type": "object"
+      },
       "StudioFlowCreate": {
         "properties": {
           "definition": {
@@ -13551,6 +15193,28 @@
             "title": "Tags",
             "type": "array"
           },
+          "template_install_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Install Id"
+          },
+          "template_package_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Package Name"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -13649,6 +15313,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "end_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End User Id"
+          },
           "error": {
             "anyOf": [
               {
@@ -13687,6 +15362,25 @@
             "title": "Id",
             "type": "string"
           },
+          "metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metadata"
+          },
+          "metered_steps": {
+            "default": 0,
+            "title": "Metered Steps",
+            "type": "integer"
+          },
           "output_ref": {
             "anyOf": [
               {
@@ -13697,6 +15391,11 @@
               }
             ],
             "title": "Output Ref"
+          },
+          "pinned_steps": {
+            "default": 0,
+            "title": "Pinned Steps",
+            "type": "integer"
           },
           "started_at": {
             "anyOf": [
@@ -13741,6 +15440,11 @@
           "trust_status": {
             "title": "Trust Status",
             "type": "string"
+          },
+          "unpriced_steps": {
+            "default": 0,
+            "title": "Unpriced Steps",
+            "type": "integer"
           }
         },
         "required": [
@@ -13752,12 +15456,12 @@
           "created_at",
           "started_at",
           "completed_at",
-          "flow_name",
-          "trigger_type",
-          "step_count",
           "tokens_in",
           "tokens_out",
           "total_cost_usd",
+          "trigger_type",
+          "flow_name",
+          "step_count",
           "trust_status",
           "trace_id"
         ],
@@ -13793,11 +15497,29 @@
         "type": "object"
       },
       "StudioStepOut": {
-        "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 `run_steps.model` exists but `record_step` never\n  writes it; `usage_ledger` is the row that actually carries both, keyed by\n  the same `(run_id, node_id)`.\n\nS1/S2 add the four fields the run tree is built from. Each is optional, for\none reason: a run recorded before they shipped has no value to give, and the\ntree must render it degraded rather than refuse to render it or invent a\nzero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a\nmeasured nothing, and the tree draws `\u2014` and `0` differently.\n\nNote what is deliberately **not** here: a child-run id. A sub-flow, a\ncrew-as-node and each loop pass share their parent's `run_id` and namespace\ntheir rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so\n`node_id` on those rows is already the qualified path \u2014 `enrich.format`,\n`batch:3.send`. A whole run tree, nesting and all, therefore arrives in one\nresponse from this one endpoint; there is nothing to link out to and no\nsecond fetch to make.",
+        "description": "A step as the run-detail timeline needs it (OB-T5).\n\nExtends the `/v1` `StepOut` rather than widening it: the public contract is\nfrozen, and everything added here is studio chrome.\n\nTwo of these fields are derived, because `run_steps` does not store what the\nUI wants:\n\n* **`started_at`/`finished_at`** \u2014 the table keeps `duration_ms` and no\n  timestamps of its own (`record_step` writes the row once, after the step\n  is over, so `updated_at` *is* the finish). The start is that finish minus\n  the duration, and is `None` when the duration is \u2014 a bar whose width was\n  never measured must not be drawn.\n* **`model`/`provider`** \u2014 read from `usage_ledger`, keyed by the same\n  `(run_id, node_id)`. It is the only row that carries *both*: `run_steps`\n  has a `model` column (written since the Router-poisoning fix; NULL on\n  every row recorded before it) and no `provider` column at all. Reading\n  the ledger for the pair keeps old runs rendering exactly as they did.\n\nS1/S2 add the four fields the run tree is built from. Each is optional, for\none reason: a run recorded before they shipped has no value to give, and the\ntree must render it degraded rather than refuse to render it or invent a\nzero. `items_in`/`items_out` are `None` for *unmeasured* and `0` for a\nmeasured nothing, and the tree draws `\u2014` and `0` differently.\n\nNote what is deliberately **not** here: a child-run id. A sub-flow, a\ncrew-as-node and each loop pass share their parent's `run_id` and namespace\ntheir rows with a dot-terminated prefix (`RunInput.step_prefix`, P4.10), so\n`node_id` on those rows is already the qualified path \u2014 `enrich.format`,\n`batch:3.send`. A whole run tree, nesting and all, therefore arrives in one\nresponse from this one endpoint; there is nothing to link out to and no\nsecond fetch to make.",
         "properties": {
+          "cost_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Source"
+          },
           "cost_usd": {
-            "title": "Cost Usd",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
           },
           "duration_ms": {
             "anyOf": [
@@ -13907,6 +15629,11 @@
             "title": "Node Type",
             "type": "string"
           },
+          "origin": {
+            "default": "executed",
+            "title": "Origin",
+            "type": "string"
+          },
           "output_ref": {
             "anyOf": [
               {
@@ -13997,6 +15724,7 @@
           "tokens_in",
           "tokens_out",
           "cost_usd",
+          "cost_source",
           "model",
           "provider",
           "started_at",
@@ -14228,6 +15956,222 @@
           "created_at"
         ],
         "title": "TagOut",
+        "type": "object"
+      },
+      "TemplateDetailOut": {
+        "properties": {
+          "author": {
+            "$ref": "#/components/schemas/CatalogAuthorOut"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "homepage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Homepage"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "integrations": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Integrations",
+            "type": "array"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingOut"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "package_url": {
+            "title": "Package Url",
+            "type": "string"
+          },
+          "primitives": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Primitives",
+            "type": "array"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "readiness": {
+            "title": "Readiness",
+            "type": "string"
+          },
+          "readme": {
+            "title": "Readme",
+            "type": "string"
+          },
+          "requires": {
+            "$ref": "#/components/schemas/CatalogRequiresOut"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/ResourceSummary"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "setup_minutes": {
+            "title": "Setup Minutes",
+            "type": "integer"
+          },
+          "shape": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShapeOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogStatsOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "template_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Id"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "trust": {
+            "title": "Trust",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "vote_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vote Url"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "version",
+          "title",
+          "description",
+          "summary",
+          "category",
+          "integrations",
+          "primitives",
+          "tags",
+          "author",
+          "license",
+          "homepage",
+          "trust",
+          "requires",
+          "readiness",
+          "missing",
+          "shape",
+          "setup_minutes",
+          "package_url",
+          "resources",
+          "readme"
+        ],
+        "title": "TemplateDetailOut",
         "type": "object"
       },
       "TestConnectorResult": {
@@ -14540,6 +16484,11 @@
             "title": "Config",
             "type": "object"
           },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
           "endpoint": {
             "anyOf": [
               {
@@ -14565,6 +16514,11 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "input_schema": {
+            "additionalProperties": true,
+            "title": "Input Schema",
+            "type": "object"
           },
           "kind": {
             "enum": [
@@ -14719,6 +16673,14 @@
             "title": "Cancelled",
             "type": "integer"
           },
+          "cost_estimated": {
+            "title": "Cost Estimated",
+            "type": "number"
+          },
+          "cost_exact": {
+            "title": "Cost Exact",
+            "type": "number"
+          },
           "cost_usd": {
             "title": "Cost Usd",
             "type": "number"
@@ -14742,6 +16704,10 @@
           "tokens_out": {
             "title": "Tokens Out",
             "type": "integer"
+          },
+          "unpriced_calls": {
+            "title": "Unpriced Calls",
+            "type": "integer"
           }
         },
         "required": [
@@ -14751,6 +16717,9 @@
           "cancelled",
           "active_flows",
           "cost_usd",
+          "cost_exact",
+          "cost_estimated",
+          "unpriced_calls",
           "tokens_in",
           "tokens_out"
         ],
@@ -15072,6 +17041,67 @@
         "title": "TriggerHealthPage",
         "type": "object"
       },
+      "UnpricedModel": {
+        "description": "T15: a `(provider, model)` pair that spent tokens nothing could price.\n\nNot a `model_pricing` row \u2014 the opposite, a hole in the book, read back off\n`usage_ledger`. It is what turns \"add a price row\" from advice into a list.",
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "title": "Last Seen At",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "tokens_in": {
+            "title": "Tokens In",
+            "type": "integer"
+          },
+          "tokens_out": {
+            "title": "Tokens Out",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "provider",
+          "model",
+          "calls",
+          "tokens_in",
+          "tokens_out",
+          "last_seen_at"
+        ],
+        "title": "UnpricedModel",
+        "type": "object"
+      },
+      "UnpricedModelPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnpricedModel"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "window_days": {
+            "title": "Window Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "window_days"
+        ],
+        "title": "UnpricedModelPage",
+        "type": "object"
+      },
       "UpdateImportOut": {
         "properties": {
           "skill": {
@@ -15198,6 +17228,16 @@
               }
             ]
           },
+          "cost_estimated": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Estimated",
+            "type": "string"
+          },
+          "cost_exact": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Cost Exact",
+            "type": "string"
+          },
           "cost_usd": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Cost Usd",
@@ -15218,6 +17258,10 @@
           "tokens_out": {
             "title": "Tokens Out",
             "type": "integer"
+          },
+          "unpriced_calls": {
+            "title": "Unpriced Calls",
+            "type": "integer"
           }
         },
         "required": [
@@ -15225,6 +17269,9 @@
           "tokens_in",
           "tokens_out",
           "cost_usd",
+          "cost_exact",
+          "cost_estimated",
+          "unpriced_calls",
           "storage_bytes",
           "budget"
         ],
@@ -16041,6 +18088,58 @@
         "title": "WorkspacePatch",
         "type": "object"
       },
+      "WorkspaceTemplateOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "published_at": {
+            "format": "date-time",
+            "title": "Published At",
+            "type": "string"
+          },
+          "published_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "version",
+          "published_by",
+          "published_at",
+          "updated_at"
+        ],
+        "title": "WorkspaceTemplateOut",
+        "type": "object"
+      },
       "tamtree_ai__models__TestConnectionResult": {
         "properties": {
           "dim": {
@@ -16106,6 +18205,111 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/approvals": {
+      "get": {
+        "description": "Every run waiting on a person, oldest first, cursor-paged (engine API\nC1/C2). The same set as `GET /v1/runs?status=awaiting_human` with the\nsame filters (`flow_id`, `metadata.<key>=<value>`, `end_user_id` or\n`end_user_ref`); each item adds what its gate asks.\n\nAnswer with `POST /v1/runs/{run_id}/human`. **A 409 there is information,\nnot a transient failure**: someone answered first, or the deadline\npassed. Refetch this list; never retry the decision.",
+        "operationId": "list_approvals_v1_approvals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "flow_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flow Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Approvals"
+      }
+    },
     "/v1/apps": {
       "get": {
         "description": "Every App in this workspace, newest first. See `list_apps`.",
@@ -16268,6 +18472,39 @@
         "tags": [
           "apps"
         ]
+      }
+    },
+    "/v1/assets/{asset_id}/content": {
+      "get": {
+        "description": "An asset's bytes, always as an attachment. Readable only when some run\nin this workspace saved it; an asset that exists but no run reaches (an\nuploaded brand asset, say) is a 404 exactly like one that does not exist,\nso the status never confirms an id is real.",
+        "operationId": "download_run_asset_v1_assets__asset_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "asset_id",
+            "required": true,
+            "schema": {
+              "title": "Asset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Run Asset"
       }
     },
     "/v1/conversations": {
@@ -16765,6 +19002,163 @@
         "summary": "Update Flow"
       }
     },
+    "/v1/flows/{flow_id}/callback": {
+      "delete": {
+        "operationId": "delete_callback_v1_flows__flow_id__callback_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Callback"
+      },
+      "get": {
+        "operationId": "get_callback_v1_flows__flow_id__callback_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallbackOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Callback"
+      },
+      "put": {
+        "description": "Set where this flow's runs report. The first call creates the callback\nand returns its signing `secret`, once. Later calls change `url` or\n`enabled` and keep the secret. Applies to runs started afterwards.",
+        "operationId": "put_callback_v1_flows__flow_id__callback_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CallbackIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallbackOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Callback"
+      }
+    },
+    "/v1/flows/{flow_id}/callback/rotate": {
+      "post": {
+        "description": "A new signing secret, returned once. The old one stops working at\nonce, so deploy the new secret to the receiver straight after.",
+        "operationId": "rotate_callback_secret_v1_flows__flow_id__callback_rotate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "flow_id",
+            "required": true,
+            "schema": {
+              "title": "Flow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallbackOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rotate Callback Secret"
+      }
+    },
     "/v1/flows/{flow_id}/publish": {
       "post": {
         "description": "Publish the draft as an immutable new version through the promotion\ngate (P9.1, shared core with the studio publish). `published` means the\nversion is live; `pending_gate` means its gate evals are running \u2014 poll\n`GET /flows/{id}` until `version` reflects the candidate (or it stays put\nbecause the gate blocked).",
@@ -16883,6 +19277,7 @@
     },
     "/v1/runs": {
       "get": {
+        "description": "The workspace's runs, oldest first, cursor-paged (never offsets: the\nlist grows under you, and a uuid7 cursor stays stable across an insert).\n\nEngine API B3 filters, all ANDed and all narrowing: `flow_id`; `status`\n(repeat it, or comma-separate, to OR values); `since`/`until` (ISO-8601,\ninclusive, on `created_at`; no offset means UTC); `metadata.<key>=<value>`\n(exact match on what `POST \u2026/run` stored); and `end_user_id`, or the\napp's own `end_user_ref`. An `end_user_ref` never seen gives an empty page,\nnot a 404.",
         "operationId": "list_runs_v1_runs_get",
         "parameters": [
           {
@@ -16909,6 +19304,107 @@
                 }
               ],
               "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "flow_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Flow Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Until"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "end_user_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "End User Ref"
             }
           }
         ],
@@ -16976,6 +19472,204 @@
         "summary": "Get Run"
       }
     },
+    "/v1/runs/{run_id}/assets": {
+      "get": {
+        "description": "The assets a run saved (`Save Asset`), cursor-paged on the asset id.\nAn empty page when the run saved nothing; 404 when the run is not this\nworkspace's. Uploaded library assets never appear: `/v1` reads only what a\nrun the caller can see produced.",
+        "operationId": "list_run_assets_v1_runs__run_id__assets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunAssetPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Run Assets"
+      }
+    },
+    "/v1/runs/{run_id}/cancel": {
+      "post": {
+        "description": "A person asking a run to stop (P0 gap: the engine has modelled\n`cancelled` since P4.9 \u2014 the budget kill-switch, an approval gate's own\ntimeout \u2014 but nothing let a *person* ask for it; a runaway or simply\nwrong run had no way to be killed).\n\nRequests Temporal's own workflow cancellation; the workflow's T2.1\ncatch-all (`PipelineWorkflow`/`CrewWorkflow`'s outer `except\nCancelledError`) finalizes the run row once cancellation is delivered \u2014\nthis call does not wait for that, the same async contract `/human`\nalready has. A parked run cancels too and ends `cancelled`, not \"still\nwaiting\". Shared by the studio Stop button and the `/v1` route (engine\nAPI A4 \u2014 \u00a711.2 had listed it all along); the body is `/human`'s\n`{run_id}` ack, so both async-accept routes answer alike.",
+        "operationId": "cancel_run_v1_runs__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Run"
+      }
+    },
+    "/v1/runs/{run_id}/events": {
+      "get": {
+        "description": "Engine API A3: the persisted twin of `\u2026/stream` \u2014 how an app rebuilds a\nfinished run's trace, `awaiting_human` payload included, without having\nheld a stream open. `cursor` (a previous page's `next_cursor`) wins over\n`after_seq`; `types` is a comma-separated event filter.\n\n`token` events are absent (never persisted, \u00a76.10). Captured LLM\nprompt/response bodies are unreachable from `/v1` at any `seq`: they live\nbehind the studio's capture setting, and the object key that points at\none (`payload_ref`) is stripped here rather than handed to a client that\nhas no route to resolve it.",
+        "operationId": "get_run_events_v1_runs__run_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_seq",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "After Seq",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "types",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Types"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunEventV1Page"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Events"
+      }
+    },
     "/v1/runs/{run_id}/feedback": {
       "post": {
         "operationId": "create_feedback_v1_runs__run_id__feedback_post",
@@ -17027,7 +19721,7 @@
     },
     "/v1/runs/{run_id}/human": {
       "post": {
-        "description": "Answer a pipeline run parked on an approval gate.\n\nThe crew path for this is `POST /v1/conversations/{id}/message` \u2014 a\npipeline has no conversation to hang a reply off, so the decision is\naddressed to the run itself. Everything below it is the same mechanism:\nthe same `human_input` signal, the same `HumanMessage` payload, so the\ncross-run approval inbox (\u00a716, post-v1) has one thing to build on.\n\n409, never a silent no-op, when the run is not parked: an approval that\narrives after someone else answered, or after the gate timed out, must\ntell the caller so rather than accepting a decision that changed nothing.\nTwo reviewers racing is the expected case, not an edge case.",
+        "description": "Answer a pipeline run parked on an approval gate.\n\nThe crew path for this is `POST /v1/conversations/{id}/message` \u2014 a\npipeline has no conversation to hang a reply off, so the decision is\naddressed to the run itself. Everything below it is the same mechanism:\nthe same `human_input` signal, the same `HumanMessage` payload, so the\ncross-run approval inbox (\u00a716, post-v1) has one thing to build on.\n\n409, never a silent no-op, when the run is not parked: an approval that\narrives after someone else answered, or after the gate timed out, must\ntell the caller so rather than accepting a decision that changed nothing.\nTwo reviewers racing is the expected case, not an edge case.\n\nEngine API C2: the run row stays `awaiting_human` until the engine has\nprocessed the signal, so the status check alone let two racing reviewers\nboth get a 202. Decisions on one run are now serialized by an advisory\nlock, and the first one's audit row claims the park (`park_seq`): a second\ndecision on the same park is a 409 even before the engine catches up.",
         "operationId": "post_run_decision_v1_runs__run_id__human_post",
         "parameters": [
           {
@@ -17073,6 +19767,46 @@
           }
         },
         "summary": "Post Run Decision"
+      }
+    },
+    "/v1/runs/{run_id}/output": {
+      "get": {
+        "description": "Engine API A2: the run's assembled output, `{output_ref, ports}`.\n`{\"output_ref\": null, \"ports\": {}}` (200) while the run is going, when it\nfailed, or when it wrote nothing \u2014 absence of output is not absence of a\nrun.",
+        "operationId": "get_run_output_v1_runs__run_id__output_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunOutputOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Output"
       }
     },
     "/v1/runs/{run_id}/replay": {
@@ -17251,6 +19985,25 @@
           }
         },
         "summary": "Sync Import"
+      }
+    },
+    "/v1/usage/summary": {
+      "get": {
+        "description": "Engine API A5: what this workspace has spent this month. A1's run\nrollup answers \"what did this run cost\"; this answers \"what has this\ncustomer spent\", the question a portal that bills or throttles asks.",
+        "operationId": "usage_summary_v1_v1_usage_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageSummaryOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Usage Summary V1"
       }
     },
     "/v1/widgets/{widget_id}/cancel": {

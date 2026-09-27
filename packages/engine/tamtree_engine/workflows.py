@@ -63,6 +63,7 @@ with workflow.unsafe.imports_passed_through():
         AsyncGuardrailInput,
         BinaryGcInput,
         BinaryGcResult,
+        CallbackEvent,
         CodePackageResolveFail,
         CodePackageResolveInput,
         CodePackageResolveResult,
@@ -74,6 +75,7 @@ with workflow.unsafe.imports_passed_through():
         CrewRunInput,
         CrewSegmentInput,
         EgressGatewayResult,
+        EmitOutputInput,
         ErrorRunInput,
         EvalCaseOutcome,
         EvalCaseRunInput,
@@ -106,6 +108,7 @@ with workflow.unsafe.imports_passed_through():
         OnlineRollupInput,
         OnlineSampleRun,
         OnlineSampleRunsInput,
+        ParkCrewForHumanInput,
         ParkForApprovalInput,
         PartitionMaintenanceInput,
         PartitionMaintenanceResult,
@@ -121,6 +124,7 @@ with workflow.unsafe.imports_passed_through():
         PromotionInput,
         PromotionOutcome,
         RecordPollErrorInput,
+        ResumeCrewFromHumanInput,
         ResumeFromApprovalInput,
         RunInput,
         RunOutput,
@@ -135,6 +139,7 @@ with workflow.unsafe.imports_passed_through():
         SkillScanFail,
         SkillScanInput,
         SkillScanResult,
+        StageCrewInput,
         StageLoopIterationInput,
         StageSubflowInput,
         StepResult,
@@ -153,6 +158,7 @@ __all__ = [
     "AppBuildSweepWorkflow",
     "AppImageGcWorkflow",
     "BinaryGcWorkflow",
+    "CallbackDeliveryWorkflow",
     "CodePackageResolveWorkflow",
     "CrewWorkflow",
     "EvalRunWorkflow",
@@ -250,6 +256,14 @@ _ASYNC_GUARDRAIL_RETRY = RetryPolicy(maximum_attempts=3)
 _COMPOSER_TIMEOUT = timedelta(minutes=10)
 _COMPOSER_HEARTBEAT = timedelta(seconds=90)
 _COMPOSER_RETRY = RetryPolicy(maximum_attempts=1)
+
+# Engine API E1: 60 s x 5, the §6.5 activity-catalog row for `emit_output`.
+# Backoff is Temporal's default (1 s, doubling), so five tries span about
+# 15 s of waiting plus the attempts themselves.
+_EMIT_TIMEOUT = timedelta(seconds=60)
+_EMIT_RETRY = RetryPolicy(maximum_attempts=5)
+# Engine API E1: marks the histories that may start a delivery workflow.
+_CALLBACKS_PATCH = "engine-api-callbacks"
 
 
 async def _run_async_guardrails(inp: AsyncGuardrailInput) -> None:
@@ -583,6 +597,29 @@ class PollFireWorkflow:
 
 
 @workflow.defn
+class CallbackDeliveryWorkflow:
+    """One outbound callback (engine API E1): run `emit_output` under the
+    §6.5 retry policy, then end. Started, and abandoned, by the run it
+    reports on, with the delivery id as its workflow id.
+
+    A receiver that is still failing after five attempts is the customer's
+    to fix, not an operator signal, so the workflow completes with a warning
+    rather than failing (D-E9's line between their fault and ours)."""
+
+    @workflow.run
+    async def run(self, inp: EmitOutputInput) -> None:
+        try:
+            await workflow.execute_activity_method(
+                PipelineActivities.emit_output,
+                inp,
+                start_to_close_timeout=_EMIT_TIMEOUT,
+                retry_policy=_EMIT_RETRY,
+            )
+        except ActivityError:
+            workflow.logger.warning("callback %s not delivered", inp.idempotency_key, exc_info=True)
+
+
+@workflow.defn
 class PipelineWorkflow:
     def __init__(self) -> None:
         # Phase 4 approval gate: the same inbox and the same signal name a
@@ -594,6 +631,9 @@ class PipelineWorkflow:
         # status? The outer catch-all uses it so a path that failed *after*
         # finalizing does not finalize twice.
         self._finalized = False
+        # Engine API E1: from the plan. False until it loads, so a run that
+        # fails before it has a plan delivers nothing.
+        self._callbacks = False
 
     @workflow.signal
     def human_input(self, msg: HumanMessage) -> None:
@@ -610,7 +650,25 @@ class PipelineWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         self._finalized = True
+        await self._emit(fin.run, "run.completed", key=f"{fin.run.run_id}:completed")
         return output
+
+    async def _emit(self, inp: RunInput, event: CallbackEvent, *, key: str) -> None:
+        """Engine API E1/E3: start the callback for one edge of this run, then
+        move on. Delivery is its own workflow, abandoned on close, so a slow
+        or dead receiver holds up neither this run nor anything awaiting its
+        result (an MCP tool call, a parent run). `key` is the delivery id the
+        receiver dedups on, and the child's workflow id, so a replayed start
+        collapses to the one already running."""
+        if not self._callbacks or inp.nested or not workflow.patched(_CALLBACKS_PATCH):
+            return
+        with contextlib.suppress(WorkflowAlreadyStartedError):
+            await workflow.start_child_workflow(
+                CallbackDeliveryWorkflow.run,
+                EmitOutputInput(run=inp, output_ref=None, idempotency_key=key, event=event),
+                id=f"callback-{key}",
+                parent_close_policy=workflow.ParentClosePolicy.ABANDON,
+            )
 
     @workflow.run
     async def run(self, inp: RunInput) -> RunOutput:
@@ -634,15 +692,8 @@ class PipelineWorkflow:
             # A nested child shares the parent's run row and must not
             # finalize it — the parent's own cancel does that.
             if not inp.nested and not self._finalized:
-                await asyncio.shield(
-                    workflow.execute_activity_method(
-                        PipelineActivities.finalize_run,
-                        FinalizeRunInput(run=inp, status="cancelled"),
-                        start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                        retry_policy=_HOUSEKEEPING_RETRY,
-                    )
-                )
-                self._finalized = True
+                # Through `_finalize`, so a cancelled run is delivered too.
+                await asyncio.shield(self._finalize(FinalizeRunInput(run=inp, status="cancelled")))
             raise  # Temporal's own control flow, never a tenant fault
         except Exception as error:
             return await self._fail_terminally(inp, error)
@@ -688,6 +739,7 @@ class PipelineWorkflow:
             start_to_close_timeout=timedelta(seconds=30),
             retry_policy=_TRANSIENT_RETRY,  # a plan load is a DB read
         )
+        self._callbacks = plan.callbacks
         # Pinned upstream outputs arrive pre-completed (P3.4): their docs are
         # already persisted, so downstream nodes read them like any other.
         results: dict[str, StepResult] = {result.step_id: result for result in plan.precompleted}
@@ -967,6 +1019,18 @@ class PipelineWorkflow:
                 error=f"max nesting depth {MAX_NESTING_DEPTH} exceeded at crew node {node.id!r}",
             )
         prefix = f"{inp.step_prefix}{node.id}."
+        # Hand over the data, not just control. Without this the crew opens on
+        # an empty conversation and has to invent its own input — see
+        # `stage_crew_input`. Mirrors the `stage_subflow_input` call below.
+        try:
+            await workflow.execute_activity_method(
+                PipelineActivities.stage_crew_input,
+                StageCrewInput(run=inp, node_id=node.id),
+                start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+        except ActivityError as error:
+            return RunOutput(run_id=inp.run_id, status="failed", error=_error_message(error))
         try:
             return await workflow.execute_child_workflow(
                 CrewWorkflow.run,
@@ -1068,6 +1132,11 @@ class PipelineWorkflow:
             start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
             retry_policy=_HOUSEKEEPING_RETRY,
         )
+        # Engine API E3: tell the app a person is needed, so it can notify one
+        # without polling. After the park, so the gate is readable when it asks.
+        await self._emit(
+            inp, "run.awaiting_human", key=f"{inp.run_id}:awaiting_human:{inp.step_prefix}{node.id}"
+        )
         timed_out = False
         try:
             await workflow.wait_condition(
@@ -1089,15 +1158,7 @@ class PipelineWorkflow:
             # waiting for you" on every surface. `awaiting_human → cancelled` is
             # an allowed §6.2 transition; the shield is what lets the finalize
             # activity run at all once cancellation has been delivered.
-            await asyncio.shield(
-                workflow.execute_activity_method(
-                    PipelineActivities.finalize_run,
-                    FinalizeRunInput(run=inp, status="cancelled"),
-                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
-                    retry_policy=_HOUSEKEEPING_RETRY,
-                )
-            )
-            self._finalized = True
+            await asyncio.shield(self._finalize(FinalizeRunInput(run=inp, status="cancelled")))
             raise
         if timed_out:
             decision = node.approval_on_timeout
@@ -1661,6 +1722,22 @@ class CrewWorkflow:
                     workflow.continue_as_new(inp.next_segment(turns, resume, binary))
                 continue
             if seg.kind == "awaiting_human":
+                # P4.10b: a crew running as a pipeline node has no conversation
+                # to answer on, so the wait has to be made legible on the run
+                # itself — `awaiting_human` status and an event naming *this*
+                # execution. A no-op for a top-level (chat) crew.
+                await workflow.execute_activity_method(
+                    CrewActivities.park_crew_for_human,
+                    ParkCrewForHumanInput(
+                        run=inp,
+                        workflow_id=workflow.info().workflow_id,
+                        kind=seg.human_kind or "input",
+                        prompt=seg.prompt or "",
+                        pending_tool=seg.pending_tool,
+                    ),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
                 try:
                     # Parked: zero compute until the signal or the timeout.
                     await workflow.wait_condition(
@@ -1670,6 +1747,12 @@ class CrewWorkflow:
                     got = True
                 except TimeoutError:
                     got = False
+                await workflow.execute_activity_method(
+                    CrewActivities.resume_crew_from_human,
+                    ResumeCrewFromHumanInput(run=inp, timed_out=not got),
+                    start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+                    retry_policy=_HOUSEKEEPING_RETRY,
+                )
                 if got:
                     resume = self._inbox.pop(0).resume_payload()
                 elif seg.human_kind == "approval":

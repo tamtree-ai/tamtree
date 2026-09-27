@@ -98,6 +98,13 @@ export interface ModelPricing {
   model: string;
   input_per_1k: string;
   output_per_1k: string;
+  /**
+   * T16: `operator` for a rate somebody typed or negotiated, `catalog` for a
+   * public rate written by `tamtree pricing refresh`. A catalog row is
+   * rewritten by the next refresh and prices as an *estimate*; editing one
+   * claims it as the operator's and stops both.
+   */
+  source: 'operator' | 'catalog';
   updated_at: string;
 }
 
@@ -128,4 +135,46 @@ export const deleteModelProfile = (id: string) =>
 export const testModelProfile = (id: string) =>
   api<TestConnectionResult>(`/api/models/${id}/test`, { method: 'POST' });
 
+/**
+ * T15: a `(provider, model)` pair this workspace ran and nothing could price.
+ *
+ * The inverse of the price book — a hole in it, read back off `usage_ledger`
+ * with the same predicate the spend rollups count with, so the dashboard's
+ * "N calls could not be priced" and this list can never disagree.
+ */
+export interface UnpricedModel {
+  provider: string;
+  model: string;
+  calls: number;
+  tokens_in: number;
+  tokens_out: number;
+  last_seen_at: string;
+}
+
+export interface ModelPricingWrite {
+  /** `Decimal` on the server — sent as a string so a rate never round-trips
+   *  through a float on its way to a money column. */
+  input_per_1k: string;
+  output_per_1k: string;
+}
+
+export interface ModelPricingCreate extends ModelPricingWrite {
+  provider: string;
+  model: string;
+}
+
 export const listModelPricing = () => api<{ items: ModelPricing[] }>('/api/models/pricing');
+
+export const listUnpricedModels = (days = 30) =>
+  api<{ items: UnpricedModel[]; window_days: number }>(
+    `/api/models/pricing/unpriced?days=${days}`,
+  );
+
+export const createModelPricing = (body: ModelPricingCreate) =>
+  api<ModelPricing>('/api/models/pricing', { method: 'POST', body });
+
+export const updateModelPricing = (id: string, body: ModelPricingWrite) =>
+  api<ModelPricing>(`/api/models/pricing/${id}`, { method: 'PUT', body });
+
+export const deleteModelPricing = (id: string) =>
+  api<void>(`/api/models/pricing/${id}`, { method: 'DELETE' });

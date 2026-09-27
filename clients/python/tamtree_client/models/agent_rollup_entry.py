@@ -15,18 +15,22 @@ class AgentRollupEntry:
     Attributes:
         agent_id (str):
         last_run_at (Union[None, datetime.datetime]):
+        own_spend_usd (str):
         referenced_by_flows (int):
         runs (int):
         runs_by_day (list[int]):
         spend_usd (str):
+        unattributed_runs (int):
     """
 
     agent_id: str
     last_run_at: Union[None, datetime.datetime]
+    own_spend_usd: str
     referenced_by_flows: int
     runs: int
     runs_by_day: list[int]
     spend_usd: str
+    unattributed_runs: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -38,6 +42,8 @@ class AgentRollupEntry:
         else:
             last_run_at = self.last_run_at
 
+        own_spend_usd = self.own_spend_usd
+
         referenced_by_flows = self.referenced_by_flows
 
         runs = self.runs
@@ -46,16 +52,20 @@ class AgentRollupEntry:
 
         spend_usd = self.spend_usd
 
+        unattributed_runs = self.unattributed_runs
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "agent_id": agent_id,
                 "last_run_at": last_run_at,
+                "own_spend_usd": own_spend_usd,
                 "referenced_by_flows": referenced_by_flows,
                 "runs": runs,
                 "runs_by_day": runs_by_day,
                 "spend_usd": spend_usd,
+                "unattributed_runs": unattributed_runs,
             }
         )
 
@@ -81,6 +91,8 @@ class AgentRollupEntry:
 
         last_run_at = _parse_last_run_at(d.pop("last_run_at"))
 
+        own_spend_usd = d.pop("own_spend_usd")
+
         referenced_by_flows = d.pop("referenced_by_flows")
 
         runs = d.pop("runs")
@@ -89,13 +101,17 @@ class AgentRollupEntry:
 
         spend_usd = d.pop("spend_usd")
 
+        unattributed_runs = d.pop("unattributed_runs")
+
         agent_rollup_entry = cls(
             agent_id=agent_id,
             last_run_at=last_run_at,
+            own_spend_usd=own_spend_usd,
             referenced_by_flows=referenced_by_flows,
             runs=runs,
             runs_by_day=runs_by_day,
             spend_usd=spend_usd,
+            unattributed_runs=unattributed_runs,
         )
 
         agent_rollup_entry.additional_properties = d

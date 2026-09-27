@@ -69,6 +69,24 @@ async def test_javascript_console_output_is_captured_not_leaked() -> None:
 
 
 @needs_deno
+async def test_javascript_console_output_survives_a_throw() -> None:
+    """The Python arm's contract, on the other launcher: what the code logged
+    before it threw comes back beside the error, not instead of it."""
+    code = "console.log('before');\nthrow new Error('boom');"
+    result = await SubprocessToolRuntime().execute(
+        ToolSpec(id="code:x", kind="code"),
+        {"language": "javascript", "code": code, "items": [], "inputs": {}},
+        workspace_id="ws",
+        idempotency_key=None,
+        limits=ToolLimits(),
+    )
+    assert result.ok is False
+    assert result.output is not None
+    assert result.output["logs"] == ["before"]
+    assert result.error == "Error: boom"
+
+
+@needs_deno
 async def test_javascript_blocks_network_by_default() -> None:
     code = "await fetch('http://example.com/');"
     with pytest.raises(RuntimeError, match="network access is disabled"):

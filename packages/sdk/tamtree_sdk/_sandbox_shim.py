@@ -45,6 +45,9 @@ EXIT_NOT_FOUND = 127
 #: `argv[1]` when the parent is probing whether this host can unshare a netns
 #: (`netns_isolation_available`) rather than running a command.
 PROBE_NETNS = "--probe-netns"
+#: ... and whether `lo` can then be brought up inside it
+#: (`loopback_in_netns_available`) — a separate capability, `CAP_NET_ADMIN`.
+PROBE_LOOPBACK = "--probe-loopback"
 
 #: Status-pipe message kinds. The pipe exists so the parent can tell a sandbox
 #: that never started from user code that ran and failed — an exit code and a
@@ -91,6 +94,44 @@ def unshare_netns() -> None:
         raise OSError(ctypes.get_errno(), "unshare(CLONE_NEWNET) failed")
 
 
+def bring_up_loopback() -> None:
+    """Bring `lo` up inside the *new* network namespace.
+
+    A fresh netns arrives with a loopback interface that exists and is **down**,
+    so a process in it cannot even talk to itself. That is more isolation than
+    SEC-D1 asks for, and it breaks a whole class of legitimate tool: anything
+    that serves its own content to its own child over `127.0.0.1` — a browser
+    renderer serving a bundle, a language server, a local test harness — dies
+    with `ENETUNREACH` rather than being contained.
+
+    Bringing it up weakens nothing. The namespace still has no route, no address
+    and no interface to the outside world; `lo` reaches this process tree and
+    nothing else — not the host, not another tenant, not another sandboxed step.
+
+    Runs here, after `unshare` and while still privileged. `SIOCSIFFLAGS` needs
+    `CAP_NET_ADMIN` over the namespace, and because no user namespace is created
+    the new netns is owned by the *initial* one — so `CAP_NET_ADMIN` on the
+    worker itself. Creating the netns does **not** confer it: a container granted
+    only `SYS_ADMIN` gets EPERM here and a namespace with `lo` down. The caller
+    suppresses that so the step still runs isolated, and the parent's
+    `loopback_in_netns_available` probe (`--probe-loopback`) turns it into a
+    warning naming the missing capability (V3.5 acceptance, short-video
+    renderer; ported into the shim when the `preexec_fn` path went away).
+    """
+    import fcntl
+    import socket
+    import struct
+
+    siocgifflags, siocsifflags, iff_up = 0x8913, 0x8914, 0x1
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        request = struct.pack("16sh", b"lo", 0)
+        flags = struct.unpack("16sh", fcntl.ioctl(sock.fileno(), siocgifflags, request))[1]
+        fcntl.ioctl(sock.fileno(), siocsifflags, struct.pack("16sh", b"lo", flags | iff_up))
+    finally:
+        sock.close()
+
+
 def _apply(spec: dict[str, Any]) -> None:
     """Apply the SEC-D1 controls, in the order the old `preexec_fn` applied them."""
     if spec.get("netns"):
@@ -100,6 +141,10 @@ def _apply(spec: dict[str, Any]) -> None:
         # and the operator has been warned once.
         with contextlib.suppress(OSError):
             unshare_netns()
+            # Only inside a namespace we actually created: if `unshare` failed,
+            # this line is never reached, and `lo` is the *host's* — which this
+            # must never touch.
+            bring_up_loopback()
 
     import resource
 
@@ -142,9 +187,11 @@ def _report(status_fd: int, kind: str, detail: str) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if argv and argv[0] == PROBE_NETNS:
+    if argv and argv[0] in (PROBE_NETNS, PROBE_LOOPBACK):
         try:
             unshare_netns()
+            if argv[0] == PROBE_LOOPBACK:
+                bring_up_loopback()
         except OSError:
             return 1
         return 0

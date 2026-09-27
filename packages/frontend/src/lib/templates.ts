@@ -6,6 +6,7 @@
  */
 
 import { api, ApiError, type ApiErrorBody } from './api';
+import type { StepKind } from '../components/TemplateCover';
 
 export interface TemplateResource {
   kind: string;
@@ -39,6 +40,52 @@ export const grantsAreEmpty = (grants: TemplateGrants | undefined): boolean =>
     grants.adds.length === 0 &&
     grants.settings.length === 0);
 
+/** A12/`07 §2.3`: what the workspace's own agent is missing relative to the
+ *  package's. Agents only — `null` for every other kind. */
+export interface TemplateAgentDelta {
+  missing_skills?: string[];
+  missing_policies?: string[];
+  persona_conflict: boolean;
+  /** `empty` | `additive` | `conflicting`. */
+  verdict: string;
+}
+
+/** A12/`07 §2.4`: one package resource whose name is already taken here.
+ *  `kind` is the snake_case wire spelling (`agent`, `knowledge_base`), which
+ *  is also the first half of the `dispositions` key. */
+export interface TemplateCollision {
+  kind: string;
+  package_name: string;
+  existing_id: string;
+  existing_name: string;
+  /** `exact` | `normalized`. */
+  match: string;
+  /** `preferred` | `offered` | `gated` | `blocked` | `unavailable` — the last
+   *  two mean reuse must not be offered at all. */
+  reuse: string;
+  reuse_blocked_reason?: string | null;
+  delta?: TemplateAgentDelta | null;
+  suggested_name: string;
+}
+
+/** A13: the wizard's answer for one collision. An *absent* key means
+ *  rename-with-`_duplicate_name`, so sending the full map is equivalent to
+ *  sending only the touched entries. */
+export interface TemplateDisposition {
+  /** `rename` | `reuse`. */
+  action: string;
+  /** For `rename`. */
+  name?: string | null;
+  /** For `reuse` — the existing resource's id. */
+  target_id?: string | null;
+  /** `07 §2.3`: mutates a resource the user owns, so never a default. */
+  apply_delta?: boolean;
+}
+
+/** The `dispositions` map key — `"{kind}:{package_name}"` (`07 §2.4`). */
+export const collisionKey = (collision: TemplateCollision): string =>
+  `${collision.kind}:${collision.package_name}`;
+
 export interface TemplateInspection {
   name: string;
   version: string;
@@ -49,13 +96,22 @@ export interface TemplateInspection {
   plugins: { name: string; contracts: Record<string, string> }[];
   security: TemplateSecurity;
   grants?: TemplateGrants;
+  /** A12: absent or empty in the common case, which is what keeps the
+   *  two-click install two clicks. */
+  collisions?: TemplateCollision[];
 }
 
-/** Exactly one of the three source fields identifies the package. */
+/** Exactly one of these source fields identifies the package. `workspace` is
+ *  B3's: a template this workspace published, by its catalog slug. `registry`
+ *  is C3's: an entry in the signed index, by its immutable id — never a URL,
+ *  because the server resolves the id in the index it verified itself and
+ *  checks the downloaded bytes against that index's digest (§02 §4). */
 export interface TemplateSource {
   data_base64?: string;
   url?: string;
   gallery?: string;
+  workspace?: string;
+  registry?: string;
 }
 
 export interface TemplateImportResult {
@@ -73,7 +129,7 @@ export interface TemplateInstallSummary {
   id: string;
   package_name: string;
   package_version: string;
-  source_kind: 'gallery' | 'url' | 'file';
+  source_kind: 'gallery' | 'url' | 'file' | 'workspace' | 'registry';
   source_ref: string | null;
   /** The importer's display name, already resolved server-side — `null` for
    *  an api-key import or a since-deleted user. */
@@ -103,6 +159,152 @@ export interface GalleryEntry {
 }
 
 export const listGallery = () => api<{ items: GalleryEntry[] }>('/api/templates/gallery');
+
+/** A3/catalog spec §6: the enriched gallery, with readiness computed against
+ *  this workspace. `source` + `name` together are `id`'s two halves
+ *  (`"official/support-crew"`). */
+export interface CatalogAuthor {
+  name: string;
+  url: string | null;
+  /** C3/§02 §4: set only where the signed index attests a domain-verified
+   *  publisher — `null` on every local tier and on every community entry. */
+  verified_domain?: string | null;
+}
+
+/** §02 §7's measurements. Registry tiers only; `null` on official and
+ *  workspace, which is how the card knows to render a publisher line instead
+ *  of a downloads count. Read `statsLine` in `lib/template-card` before
+ *  rendering any of these — the suppression rules are normative. */
+export interface CatalogStats {
+  downloads: number | null;
+  downloads_90d: number | null;
+  votes: number | null;
+  vote_score: number | null;
+  measured_at: string | null;
+}
+
+/** §01 §2.7's degraded states as a value, not an inference. `disabled` and an
+ *  empty vendor tier are different pages and the user is owed the difference. */
+export type FederationState = 'ok' | 'stale' | 'unreachable' | 'unverified' | 'disabled';
+
+export interface CatalogFederation {
+  enabled: boolean;
+  state: FederationState;
+  /** Only on `stale` — how old the cache being rendered is. */
+  age_seconds: number | null;
+  generated_at: string | null;
+}
+
+export interface CatalogMissing {
+  kind: 'credentials' | 'models' | 'plugins' | 'mcp' | 'knowledge';
+  detail: string;
+}
+
+export interface CatalogRequires {
+  credentials: { slot: string; type: string }[];
+  models: { slot: string; capability: string }[];
+  plugins: { name: string; contracts: Record<string, string> }[];
+  mcp: { slot: string; description: string; tools: string[] }[];
+  knowledge: { slot: string; description: string; embedder: string | null }[];
+}
+
+export type CatalogReadiness = 'ready' | 'needs-setup' | 'blocked';
+
+/** §3: unlabelled, on the wire — the compact shape `TemplateCover` draws. */
+export interface CatalogShape {
+  kind: 'pipeline' | 'crew';
+  nodes: { i: number; k: StepKind; g: string | null }[];
+  edges: [number, number][];
+  truncated: boolean;
+}
+
+export interface CatalogEntry {
+  id: string; // "official/<name>" — source-scoped, matches the detail route
+  name: string;
+  version: string;
+  title: string;
+  description: string;
+  summary: string;
+  category: string;
+  integrations: string[];
+  primitives: string[];
+  tags: string[];
+  author: CatalogAuthor;
+  license: string | null;
+  homepage: string | null;
+  trust: string;
+  requires: CatalogRequires;
+  readiness: CatalogReadiness;
+  missing: CatalogMissing[];
+  shape: CatalogShape | null;
+  setup_minutes: number;
+  package_url: string;
+  /** §7: local tiers never carry stats; registry tiers do. */
+  stats: CatalogStats | null;
+  /** B3, workspace tier only; `null` elsewhere. `published_by` gates the
+   *  card's `Manage` action, and `template_id` is the row the unpublish route
+   *  takes — `id` above is the display form (`workspace/<slug>`) the detail
+   *  route uses, and the two are not interchangeable. */
+  published_by?: string | null;
+  template_id?: string | null;
+  /** C3. `published_at` drives §7's "New" rule and the workspace tier's
+   *  "Published by Priya · 3 weeks ago"; `updated_at` is the detail hero's
+   *  "updated 9 days ago". Both `null` on the bundled tier. */
+  published_at?: string | null;
+  updated_at?: string | null;
+  /** Where "Vote on tamtree.dev" points, when the index publishes it. */
+  vote_url?: string | null;
+}
+
+/** §2.2's five tabs are a view over one list — `trust` is the entry's own,
+ *  and `all` is not a trust value. */
+export type CatalogTrust = 'official' | 'workspace' | 'vendor' | 'community';
+
+export interface TemplateDetail extends CatalogEntry {
+  resources: TemplateResource[];
+  readme: string;
+}
+
+/**
+ * Which `TemplateSource` installs a given catalog entry — one function, because
+ * the card and the detail page were each deriving it and the detail page's copy
+ * was still sending every tier through `gallery`, which 404s on anything the
+ * release image does not ship.
+ *
+ * The tiers are genuinely different acquisition paths, not one path with a
+ * label: `gallery` reads the release image, `workspace` reads this workspace's
+ * object store, and `registry` resolves the id against the signed index and
+ * checks the downloaded bytes against its digest (§02 §4).
+ */
+export function installSourceFor(entry: CatalogEntry): TemplateSource {
+  if (entry.trust === 'workspace') return { workspace: entry.package_url };
+  if (entry.trust === 'vendor' || entry.trust === 'community') return { registry: entry.id };
+  return { gallery: entry.name };
+}
+
+export interface CatalogPage {
+  items: CatalogEntry[];
+  federation: CatalogFederation;
+}
+
+export const listCatalog = () => api<CatalogPage>('/api/templates/catalog');
+
+/** C1's community-catalog configuration. Readable by any member — the catalog
+ *  page has to tell "off" from "empty" — and writable by owner/admin only. */
+export interface RegistryConfig {
+  enabled: boolean;
+  url: string;
+  url_is_override: boolean;
+  default_url: string;
+}
+
+export const getRegistryConfig = () => api<RegistryConfig>('/api/templates/registry');
+
+export const putRegistryConfig = (body: { enabled: boolean; url?: string | null }) =>
+  api<RegistryConfig>('/api/templates/registry', { method: 'PUT', body });
+
+export const getCatalogEntry = (source: string, name: string) =>
+  api<TemplateDetail>(`/api/templates/${source}/${name}`);
 
 /** A3: "what did package X give me" — every install in this workspace,
  *  newest first. */
@@ -135,11 +337,89 @@ export const importTemplate = (
    *  The server refuses (422 `grants_not_acknowledged`) without it whenever the
    *  summary is non-empty, so this is a real gate rather than a UI courtesy. */
   acknowledgedGrants = false,
+  /** A13: the Names step's answers, keyed `"{kind}:{package_name}"`. Omitted
+   *  from the body when empty, so the no-collision path sends exactly what it
+   *  sent before. */
+  dispositions: Record<string, TemplateDisposition> = {},
 ) =>
   api<TemplateImportResult>('/api/templates/import', {
     method: 'POST',
-    body: { ...source, ...mappings, acknowledged_grants: acknowledgedGrants },
+    body: {
+      ...source,
+      ...mappings,
+      acknowledged_grants: acknowledgedGrants,
+      ...(Object.keys(dispositions).length > 0 ? { dispositions } : {}),
+    },
   });
+
+/* -- B2: publishing a flow into the workspace catalog ---------------------- */
+
+/** One line of the modal's "what will be stripped" list (`01` §5), grouped by
+ *  `kind`. The sentences are the server's — §17.9's export rules read back off
+ *  the package it just built, so the list cannot claim a strip the exporter
+ *  did not perform. */
+export interface PublishStripped {
+  kind: 'credentials' | 'knowledge' | 'triggers';
+  detail: string;
+}
+
+/** A2's derivation, as the modal's starting form values. */
+export interface PublishCatalogPrefill {
+  title: string;
+  category: string;
+  summary: string;
+  integrations: string[];
+  primitives: string[];
+  tags: string[];
+  setup_minutes: number;
+}
+
+export interface PublishedTemplate {
+  id: string;
+  name: string;
+  slug: string;
+  version: string;
+  published_by: string | null;
+  published_at: string;
+  updated_at: string;
+}
+
+export interface PublishPreview {
+  flow_id: string;
+  /** The package name and the catalog id it derives to — both fixed by the
+   *  flow's name, neither editable here, and both what a slug collision is
+   *  refused on. */
+  name: string;
+  slug: string;
+  version: string;
+  resources: TemplateResource[];
+  stripped: PublishStripped[];
+  catalog: PublishCatalogPrefill;
+  shape: CatalogShape | null;
+  /** The entry a republish would overwrite; `null` on a first publish. */
+  published: Pick<PublishedTemplate, 'id' | 'name' | 'version' | 'published_by'> & {
+    published_at: string;
+  } | null;
+}
+
+/** What publishing this flow would carry, strip and be filed under. Read-only
+ *  — it writes nothing and hands back no package bytes. */
+export const getPublishPreview = (flowId: string) =>
+  api<PublishPreview>(`/api/flows/${flowId}/publish-preview`);
+
+/** Publish into the workspace tier. `catalog` carries only the fields the
+ *  person actually edited: the server merges them over A2's derivation, so a
+ *  field sent as `undefined` keeps its derived value rather than blanking it. */
+export const publishTemplate = (flowId: string, catalog: Partial<PublishCatalogPrefill>) =>
+  api<PublishedTemplate>('/api/templates/publish', {
+    method: 'POST',
+    body: { flow_id: flowId, ...(Object.keys(catalog).length > 0 ? { catalog } : {}) },
+  });
+
+/** B3's `Manage` action. Installed copies are unaffected — an install is a
+ *  copy, not a link. */
+export const unpublishTemplate = (templateId: string) =>
+  api<PublishedTemplate>(`/api/templates/workspace/${templateId}`, { method: 'DELETE' });
 
 /** The export download URL for a flow (same-origin; cookies ride along). */
 export const flowExportUrl = (flowId: string) => `/api/flows/${flowId}/export`;

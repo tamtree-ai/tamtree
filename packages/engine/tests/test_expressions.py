@@ -42,11 +42,19 @@ BASE_SCOPE = ExpressionScope(
     ),
     item_index=2,
     node_items={
-        "Fetch": [
-            Item.model_validate({"json": {"id": 1, "ok": True}}),
-            Item.model_validate({"json": {"id": 2, "ok": False}}),
-        ],
-        "Empty": [],
+        "Fetch": {
+            "main": [
+                Item.model_validate({"json": {"id": 1, "ok": True}}),
+                Item.model_validate({"json": {"id": 2, "ok": False}}),
+            ]
+        },
+        "Empty": {"main": []},
+        # A step with named outputs and no `main` at all — an If, a Switch, any
+        # node whose manifest declares its own ports.
+        "Gate": {
+            "true": [Item.model_validate({"json": {"id": 3}})],
+            "false": [],
+        },
     },
     workflow_id="wf-1",
     workflow_name="My Flow",
@@ -219,6 +227,37 @@ class TestVariables:
 
     def test_node_unknown_raises(self) -> None:
         raises_expr_error('$node("Nope").json')
+
+    def test_node_port_resolves_a_named_output(self) -> None:
+        assert evaluate('$node("Gate", "true").json["id"]', scope()) == 3
+        assert evaluate('len($node("Gate", "true").items)', scope()) == 1
+
+    def test_declared_port_that_received_nothing_is_empty_not_an_error(self) -> None:
+        # A routing node drops its empty ports from the doc it writes, so for a
+        # *declared* port "absent" means "zero". Only an undeclared one raises.
+        assert evaluate('$node("Gate", "false").json', scope()) is None
+        assert evaluate('len($node("Gate", "false").items)', scope()) == 0
+
+    def test_undeclared_port_names_the_ones_that_exist(self) -> None:
+        with pytest.raises(ExpressionError) as error:
+            evaluate('$node("Gate", "yes").json', scope())
+        assert "no 'yes' output" in str(error.value)
+        assert "false, true" in str(error.value)
+
+    def test_no_main_output_says_so_rather_than_resolving_to_nothing(self) -> None:
+        # The whole point: this used to be an empty proxy and a run that quietly
+        # did nothing. It now names the branches the step actually has.
+        with pytest.raises(ExpressionError) as error:
+            evaluate('$node("Gate").json', scope())
+        assert "has no 'main' output" in str(error.value)
+        assert "$node('Gate', 'false')" in str(error.value)
+
+    def test_a_main_only_node_is_byte_identical_without_a_port(self) -> None:
+        assert evaluate('$node("Fetch").json["id"]', scope()) == 1
+        assert evaluate('$node("Fetch", "main").json["id"]', scope()) == 1
+
+    def test_port_must_be_a_string(self) -> None:
+        raises_expr_error('$node("Fetch", 0).json')
 
     def test_now_and_today(self) -> None:
         assert evaluate("$now", scope()) == NOW

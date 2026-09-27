@@ -1303,6 +1303,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#runs-your-app-starts-for-its-users" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runs your app starts for its users
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#turning-the-tool-call-gate-off-per-tool" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2184,6 +2195,175 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_12" id="__nav_5_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decision records
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decision records
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0001-v1-append-only/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0001 /v1 is append-only
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0002-app-identity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0002 App identity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-protocol-choice/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Protocol choice
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2757,6 +2937,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
@@ -2924,6 +3132,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#runs-your-app-starts-for-its-users" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Runs your app starts for its users
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#turning-the-tool-call-gate-off-per-tool" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3061,6 +3280,20 @@ nothing.</p>
 <p><code>202</code> accepted. <code>404</code> if the run is not yours. <code>409</code> if the run is not waiting
 for anyone — because someone answered first, or the deadline passed. A <code>409</code> is
 information, not a transient failure: refetch the run rather than retrying.</p>
+<p>Only one decision lands per gate. If two people answer at once, one gets <code>202</code>
+and the other <code>409</code>, even if the run has not moved on yet.</p>
+<p><strong>Finding what is waiting.</strong> <code>GET /v1/approvals</code> lists every run waiting on a
+person, oldest first. Each item gives the gate's <code>node_id</code>, <code>headline</code>,
+<code>context</code> and <code>subject</code>, the tool call awaiting sign-off (<code>pending_tool</code>), when
+it parked, and <strong>when silence decides and which way</strong> (<code>expires_at</code>,
+<code>on_timeout</code>). A portal can narrow it to one customer with the same filters as
+the run list: <code>flow_id</code>, <code>metadata.&lt;key&gt;=&lt;value&gt;</code>, <code>end_user_id</code> or
+<code>end_user_ref</code>. See the <a href="../api/#approvals-waiting-on-a-person">API reference</a>.</p>
+<p><strong>Being told instead of asking.</strong> A flow with a callback URL gets a
+<code>run.awaiting_human</code> POST as soon as a run parks. The body carries the same item
+<code>GET /v1/approvals</code> returns, so your app can notify a reviewer without a poll
+loop. A gate answered before the POST goes out is dropped, not sent late. See
+<a href="../api/#being-told-when-a-run-finishes-callbacks">callbacks</a>.</p>
 <h2 id="two-limits-worth-knowing">Two limits worth knowing<a class="headerlink" href="#two-limits-worth-knowing" title="Permanent link">&para;</a></h2>
 <p><strong>A gate belongs in the flow the run starts from.</strong> A decision is addressed to
 the run, and a sub-workflow or loop body is a separate execution underneath it
@@ -3076,6 +3309,15 @@ agent decided to do, and the Approval step protects what a workflow was built
 to do.</p>
 <p>Both park on the same signal and carry the same payload, which is what will let
 a single cross-run approval inbox serve them together later.</p>
+<h3 id="runs-your-app-starts-for-its-users">Runs your app starts for its users<a class="headerlink" href="#runs-your-app-starts-for-its-users" title="Permanent link">&para;</a></h3>
+<p>A run started over the API with an API key is a <strong>trusted channel</strong>, even when
+it names the person it is for with <code>end_user_ref</code>. Side-effecting tools run
+without parking, the same as for any other key-started run. Your app
+authenticated the request, so Tamtree trusts it and does not second-guess
+your users.</p>
+<p>If a person must confirm something before it happens, <strong>put an Approval step in
+the flow</strong> in front of it. Naming an end user attributes the run to that person
+but does not change what the run is allowed to do.</p>
 <h3 id="turning-the-tool-call-gate-off-per-tool">Turning the tool-call gate off, per tool<a class="headerlink" href="#turning-the-tool-call-gate-off-per-tool" title="Permanent link">&para;</a></h3>
 <p>The agent-side gate is not all-or-nothing. Each tool attached to an agent
 carries <strong><code>allow_autonomous</code></strong>, off by default: switch "run without asking" on

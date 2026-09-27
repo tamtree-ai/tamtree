@@ -284,34 +284,60 @@ export const CHAT_DOCK_CREW_PX = 380;
  *  dock's width and not by a hair more. */
 export const CHAT_RAIL_PX = 52;
 
-/** The crew node palette, between the Composer and the canvas. It stays canvas-
- *  adjacent when the Composer arrives on its left: the palette is a thing you
- *  drag *onto* the graph, and putting the transcript between the two would make
- *  the shortest gesture in the editor the longest. */
-export const PALETTE_PX = 240;
+/* `PALETTE_PX = 240` stood here — the crew node palette's own track, between
+   the Composer and the canvas. CF1.3 deleted the column: a crew adds from the
+   same catalogue dialog a pipeline does, so there is nothing to drag *onto* the
+   graph and nothing to reserve 240px for. The canvas is that much wider at
+   every width. */
 
-/** The crew right dock — member inspector and agent config facet. */
-export const RIGHT_DOCK_PX = 380;
+/** The track the crew right dock takes — member inspector and agent config
+ *  facet — as the CSS width, not a number: it is `--inspector-w`, the very
+ *  property the floating step panel is drawn at.
+ *
+ *  It used to be a flat `380px`, and before E7 it was picked from `dockOpen`
+ *  alone, which is what made a collapsed Composer squeeze the agent-config
+ *  drawer into a 40px track it then overflowed. E7 broke the tie to the dock;
+ *  this breaks the last of it. **These panels are inspectors, not the dock**,
+ *  and the dock's open/collapsed preference has no business sizing them: the
+ *  question "how wide does a column of labelled fields read at" already has an
+ *  answer in this file, and 380px was a second, quieter copy of it that
+ *  happened to sit 4px *under* the 384px floor the clamp itself defines.
+ *
+ *  Accepted consequence: with the Composer open these panels widen from 380px
+ *  to `--inspector-w` (~540px at 1800px). That is the width the step panel
+ *  beside them has always had — the two are the same kind of object, and CF3
+ *  makes them the same drawing.
+ *
+ *  A `var()` rather than a literal for the same reason `INSPECTOR_WIDTH_CLASS`
+ *  is: a width the reader has dragged lives on that property, so a track that
+ *  names it follows the drag without this function hearing about it. */
+export const RIGHT_DOCK_TRACK = 'var(--inspector-w)';
 
 export interface EditorGridState {
   /** The Composer dock is open rather than collapsed to B5's rail. */
   chatDockOpen: boolean;
-  /** A crew: the tabbed dock, and the node palette between it and the canvas. */
+  /** A crew — which now decides one thing only: the Composer dock carries the
+   *  Build | Test tab strip and full agent turns, so it is wider. It used to
+   *  add a whole palette track as well; see the note above `CHAT_DOCK_PX`'s
+   *  neighbourhood. */
   crew: boolean;
   /** An occupant that takes a real track down the right — see `hasRightDock`. */
   rightDock: boolean;
 }
 
 /**
- * The editor grid's columns, left to right: Composer, (crew palette,) canvas,
- * (right dock).
+ * The editor grid's columns, left to right: Composer, canvas, (right dock).
  *
  * Built as a string rather than as a ladder of `grid-cols-[…]` classes. Three
- * independent booleans is eight arms, every one of them a literal that has to
+ * independent inputs is eight arms, every one of them a literal that has to
  * stay in step with the constants above and with the collapsed rail's own
  * width — and Tailwind cannot compile an arbitrary value it does not see
  * spelled out, so the ladder could never have been generated anyway. One
  * function with one unit test is the honest shape of an eight-way answer.
+ *
+ * It is a *three*-track grid now, not four: CF1.3 deleted the crew palette,
+ * which is the only thing `crew` ever added a column for. What `crew` still
+ * decides is how wide the Composer's own track is.
  *
  * The canvas track is `minmax(0,1fr)`, never bare `1fr`: a grid item defaults
  * to `min-width:auto` and so refuses to shrink under its content, which is how
@@ -319,9 +345,7 @@ export interface EditorGridState {
  */
 export function editorGridColumns(state: EditorGridState): string {
   const chat = state.chatDockOpen ? (state.crew ? CHAT_DOCK_CREW_PX : CHAT_DOCK_PX) : CHAT_RAIL_PX;
-  const columns = [`${chat}px`];
-  if (state.crew) columns.push(`${PALETTE_PX}px`);
-  columns.push('minmax(0,1fr)');
-  if (state.rightDock) columns.push(`${RIGHT_DOCK_PX}px`);
+  const columns = [`${chat}px`, 'minmax(0,1fr)'];
+  if (state.rightDock) columns.push(RIGHT_DOCK_TRACK);
   return columns.join(' ');
 }

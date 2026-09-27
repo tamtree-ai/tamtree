@@ -52,6 +52,8 @@ COLUMN_UPDATE_GRANTS = (
     ("conversations", "last_active_at"),
     ("conversations", "updated_at"),
     ("conversations", "end_user_id"),
+    # Engine API B1: the end-user merge re-points it, as for conversations.
+    ("runs", "end_user_id"),
     ("flows", "name"),
     ("flows", "folder_id"),
     ("flows", "is_active"),
@@ -69,6 +71,8 @@ COLUMN_UPDATE_GRANTS = (
 DENIED_COLUMN_UPDATES = (
     ("runs", "status"),
     ("runs", "workspace_id"),
+    # Engine API B1: what the caller said when it started the run; set once.
+    ("runs", "metadata"),
     ("run_steps", "status"),
     ("flow_versions", "definition"),
     ("flow_versions", "status"),
@@ -370,4 +374,54 @@ async def test_app_role_cannot_drive_a_run_through_its_lifecycle(
                     " VALUES (:run, :ws, 0, 'set', 'succeeded')"
                 ),
                 {"run": run_id, "ws": ws_id},
+            )
+
+
+async def test_app_role_admits_a_correlated_run_that_other_tenants_cannot_see(
+    admin_engine: AsyncEngine, app_engine: AsyncEngine
+) -> None:
+    """Engine API B1: `metadata` and `end_user_id` are written at admission by
+    the app role, and RLS still hides the correlated run from another tenant —
+    even one probing for it by the same metadata."""
+    ws_id, other_ws = await _seed_workspace(admin_engine), await _seed_workspace(admin_engine)
+    factory = create_session_factory(app_engine)
+    flow_id, end_user_id, run_id = (str(uuid.uuid4()) for _ in range(3))
+
+    async with workspace_session(factory, ws_id) as session:
+        await session.execute(
+            text("INSERT INTO flows (id, workspace_id, name) VALUES (:id, :ws, 'correlated')"),
+            {"id": flow_id, "ws": ws_id},
+        )
+        await session.execute(
+            text("INSERT INTO end_users (id, workspace_id) VALUES (:id, :ws)"),
+            {"id": end_user_id, "ws": ws_id},
+        )
+        await session.execute(
+            text(
+                "INSERT INTO runs (id, workspace_id, flow_id, trigger_type, metadata, end_user_id)"
+                " VALUES (:id, :ws, :flow, 'api', CAST(:metadata AS jsonb), :eu)"
+            ),
+            {
+                "id": run_id,
+                "ws": ws_id,
+                "flow": flow_id,
+                "metadata": json.dumps({"customer_id": "c_42"}),
+                "eu": end_user_id,
+            },
+        )
+
+    probe = text("SELECT metadata, end_user_id FROM runs WHERE metadata @> CAST(:match AS jsonb)")
+    match = {"match": json.dumps({"customer_id": "c_42"})}
+    async with workspace_session(factory, ws_id) as session:
+        row = (await session.execute(probe, match)).one()
+    assert row.metadata == {"customer_id": "c_42"}
+    assert str(row.end_user_id) == end_user_id
+
+    async with workspace_session(factory, other_ws) as session:
+        assert (await session.execute(probe, match)).first() is None
+
+    with pytest.raises(ProgrammingError, match="permission denied"):
+        async with workspace_session(factory, ws_id) as session:
+            await session.execute(
+                text("UPDATE runs SET metadata = '{}'::jsonb WHERE id = :id"), {"id": run_id}
             )

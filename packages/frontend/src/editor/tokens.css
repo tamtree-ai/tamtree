@@ -154,6 +154,16 @@
   --node-knowledge: #247d75;
   --node-files: #ad7432;
   --node-flow: #2a7c90;
+  /* The crew member's own ink (CF5). Not one of the nine category hues: a
+     member has no category — it is a projection of the lead's `params.members`,
+     not a node type — and it was borrowing `KIND_TILE.ai_sub`'s grey, which is
+     the colour this app uses for "we don't know what this is". A crew canvas
+     holds exactly two species, so the pair is the whole palette: the lead keeps
+     the brand orange (`--node-ai`), and its delegates take the violet across
+     the wheel from it, near enough to Logic's and Connectors' family to belong
+     to the same set and far enough from both to never be confused with them —
+     neither can appear on a crew canvas anyway. */
+  --node-member: #7857f0;
 
   /* The capability strip's per-facet icon inks (`mock/agent-rail-footer`
      option 1a, agent-orchestrator repo), lifted from the mock's own three
@@ -192,6 +202,7 @@
     --node-knowledge: #35ccb9;
     --node-files: #cc9434;
     --node-flow: #41bccf;
+    --node-member: #a996fb;
     --facet-model: #a78bfa;
     --facet-tools: #60a5fa;
     --facet-memory: #34d399;
@@ -212,6 +223,7 @@
   --node-knowledge: #35ccb9;
   --node-files: #cc9434;
   --node-flow: #41bccf;
+  --node-member: #a996fb;
   --facet-model: #a78bfa;
   --facet-tools: #60a5fa;
   --facet-memory: #34d399;

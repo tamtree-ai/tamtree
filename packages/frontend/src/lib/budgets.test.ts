@@ -22,6 +22,8 @@ describe('budgets', () => {
       budget: {
         monthly_limit_usd: '100.00',
         enabled: true,
+        warn_threshold_pct: 80,
+        unpriced_block_count: 0,
         created_at: '2026-07-07T10:00:00',
         updated_at: '2026-07-07T10:00:00',
       },
@@ -29,8 +31,13 @@ describe('budgets', () => {
     const result = await getBudget();
     expect(result.budget?.monthly_limit_usd).toBe('100.00');
     expect(result.budget?.enabled).toBe(true);
+    expect(result.budget?.warn_threshold_pct).toBe(80);
+    expect(result.budget?.unpriced_block_count).toBe(0);
   });
 
+  /* Omitting the two newer fields must send *nothing* for them: the server
+     reads absence as "leave as it is", so a client that puts a default here
+     would silently reset a threshold the operator had tuned. */
   it('PUT /api/budgets sends monthly_limit_usd and enabled', async () => {
     const spy = mockFetch(200, {
       budget: {

@@ -79,10 +79,44 @@ export interface MembersProjection {
 export const MEMBERS_PARAM = 'members';
 export const DELEGATE_EDGE_LABEL = 'delegates to' as const;
 
-/** Auto-layout spacing: members fan out to the right of the lead, vertically
- *  centered on it (demo-style column). */
-const MEMBER_OFFSET_X = 320;
-const MEMBER_SPACING_Y = 140;
+/**
+ * Auto-layout: members fan out to the right of the lead, vertically centred on
+ * it. Re-pitched in CF2.2, because a member stopped being a 180px card and
+ * became a `TILE_SIZE` tile with a two-line label under it.
+ *
+ * **320 → 220 across.** The old gap had to clear a 180px-wide card. What has to
+ * clear now is the *label*, which is the widest thing either node draws:
+ * `NODE_LABEL_MAX_CLASS` is 150px, centred on a 60px tile, so a name reaches
+ * 45px past each edge. The lead's label ends at `+105` and a member's begins at
+ * `offset − 45`, which puts the collision at 150 — 220 leaves 70px of clear
+ * ground and still enough edge for the "delegates to" chip to sit on.
+ *
+ * **140 → 120 down.** A member's drawn height is the tile plus its label stack:
+ * 60 + 10 + a name and one meta line ≈ 100px. 120 is that plus a gap; 140 was
+ * pitched against a card whose height varied with its description.
+ */
+const MEMBER_OFFSET_X = 220;
+const MEMBER_SPACING_Y = 120;
+
+/**
+ * Where the member at `index` of `total` sits, given the lead's position.
+ *
+ * Exported because two callers need the same answer and neither can be the
+ * other's: `projectMembers` places the real members, and `crewMemberGraph`
+ * places the CF1.4 ghost at the slot the *first* member will take — the whole
+ * point of the ghost being that the member then appears exactly where it stood.
+ * Two copies of this arithmetic is two chances for it to be one pitch out.
+ */
+export function memberSlot(
+  [ax, ay]: readonly [number, number],
+  index: number,
+  total: number,
+): { x: number; y: number } {
+  return {
+    x: ax + MEMBER_OFFSET_X,
+    y: ay + (index - (total - 1) / 2) * MEMBER_SPACING_Y,
+  };
+}
 
 export function memberNodeId(agentNodeId: string, index: number): string {
   return `member:${agentNodeId}:${index}`;
@@ -129,10 +163,7 @@ export function projectMembers(agentNode: NodeInstance): MembersProjection {
     id: memberNodeId(agentNode.id, index),
     agentNodeId: agentNode.id,
     index,
-    position: {
-      x: ax + MEMBER_OFFSET_X,
-      y: ay + (index - (members.length - 1) / 2) * MEMBER_SPACING_Y,
-    },
+    position: memberSlot([ax, ay], index, members.length),
     name: asString(member?.name),
     description: asString(member?.description),
     toolCount: memberToolCount(asRecord(member)),
@@ -193,6 +224,30 @@ function asEditableBase(entry: MemberRecord): MemberRecord {
  * new key appends (standard object-spread order — the same rule the raw-JSON
  * editor would follow by hand). Every OTHER member keeps its reference, so only
  * this entry's JSON changes. Throws on an out-of-range or foreign id.
+ *
+ * ## CF6: a patch value of `undefined` DELETES the key
+ *
+ * Overlaying was the only thing this could do, and that made one edit
+ * inexpressible: putting a field back under the base agent's control. The
+ * runtime decides inheritance on **key presence** (`model_fields_set`, see
+ * `_resolve_member_agents`), so a member that has ever been given its own
+ * instructions could never go back to reading the agent's — the closest the
+ * panel could get was writing `''`, which the runtime reads as "the author
+ * deliberately blanked this" and is the opposite of what was asked for. The
+ * same trap is why `addMember` may not seed `instructions: ''`; the warning on
+ * that function is the same fact from the other side.
+ *
+ * So `undefined` means *unset*, not "write undefined": the key is removed and
+ * the field inherits again. It is spelled this way rather than as a second
+ * `unset: string[]` argument because a patch is already the vocabulary every
+ * caller speaks, and one call must be able to both set and unset (picking a
+ * persona sets `persona_id` and unsets the inherited-blocking `persona` in the
+ * same commit, which is one undo step).
+ *
+ * `JSON.stringify` would have dropped an `undefined` value anyway; deleting it
+ * here means the *in-memory* record agrees with what will be serialized, so
+ * `'instructions' in member` — which is what every inheritance read asks — is
+ * true only when the key really is there.
  */
 export function applyMemberEdit(
   agentNode: NodeInstance,
@@ -205,7 +260,11 @@ export function applyMemberEdit(
     throw new Error(`member index ${index} out of range (${members.length} members)`);
   }
   const next = members.slice();
-  next[index] = { ...asEditableBase(members[index]), ...patch };
+  const edited: MemberRecord = { ...asEditableBase(members[index]), ...patch };
+  for (const key of Object.keys(patch)) {
+    if (patch[key] === undefined) delete edited[key];
+  }
+  next[index] = edited;
   return withMembers(agentNode, next);
 }
 
@@ -227,8 +286,19 @@ export function applyMemberEdit(
  * and clearing the textarea by hand still writes the key, so a *deliberate*
  * blank keeps working exactly as designed.
  */
-export function addMember(agentNode: NodeInstance, name: string): NodeInstance {
-  const blank: MemberRecord = { name, description: '' };
+export function addMember(
+  agentNode: NodeInstance,
+  name: string,
+  /** CF1.1: what "From your agents" carries over — the agent's own description,
+   *  and the reference itself. `agent_id` is the one *extra* key a seeded
+   *  member may hold, and it is safe for the reason the warning above is a
+   *  warning: presence of `agent_id` is what turns inheritance **on**, where
+   *  presence of `instructions` is what turns part of it off. A seeded member
+   *  is therefore "this agent, in this crew", never a copy of it. */
+  seed?: { description?: string; agentId?: string | null },
+): NodeInstance {
+  const blank: MemberRecord = { name, description: seed?.description ?? '' };
+  if (seed?.agentId) blank.agent_id = seed.agentId;
   return withMembers(agentNode, [...readMembers(agentNode), blank]);
 }
 

@@ -33,17 +33,26 @@ test('the run drawer docks under the canvas, expands on F, and restores on Esc',
   const trigger = page.locator('.react-flow__node', { hasText: 'manual_trigger_1' });
   await expect(trigger).toBeVisible();
 
-  /* B1 changed what an editor with no run looks like, deliberately. The
-     drawer used to be absent until you ran something; it is now this flow's
-     run list from the moment the editor opens, which is where a run you did
-     not start in this tab is waiting for you. What is absent is the *run* —
-     `?run=` is empty, so nothing on screen claims to be showing an execution.
+  /* B1 changed what an editor with no run looks like: the drawer used to be
+     absent until you ran something; it is now this flow's run list from the
+     moment the editor opens, which is where a run you did not start in this
+     tab is waiting for you. What is absent is the *run* — `?run=` is empty,
+     so nothing on screen claims to be showing an execution.
 
      Named exactly, because `name` matches as a substring: `'Run'` alone finds
      the list region too, and the difference between the two is the subject of
      this assertion. */
-  await expect(page.getByRole('region', { name: 'Runs', exact: true })).toBeVisible();
+  const runsRegion = page.getByRole('region', { name: 'Runs', exact: true });
+  await expect(runsRegion).toBeVisible();
   await expect(page.getByRole('region', { name: 'Run', exact: true })).toHaveCount(0);
+
+  // It opens collapsed, though — a header bar, not the list itself. Both flow
+  // types start on the canvas rather than on run history; showing the list
+  // is a click away, not the first thing on screen.
+  await expect(page.getByRole('button', { name: 'Show run drawer' })).toBeVisible();
+  await expect(page.getByText('No runs yet.')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Show run drawer' }).click();
   await expect(page.getByText('No runs yet.')).toBeVisible();
 
   await page.getByRole('button', { name: 'Save' }).click();

@@ -461,7 +461,7 @@ async def test_run_tool_executes_a_read_only_spec_through_the_runtime() -> None:
     assert call["binary_store"] is exec_ctx
 
 
-async def test_run_tool_refuses_a_side_effecting_spec() -> None:
+async def test_run_tool_refuses_a_side_effecting_spec_without_the_opt_out() -> None:
     """D2, second line of defence: the node partitions its agent's tools and
     refuses first, but the context refuses too, so a node that forgets cannot
     reach the §6.8 approval gate a pipeline step has no seam to park on.
@@ -474,8 +474,72 @@ async def test_run_tool_refuses_a_side_effecting_spec() -> None:
         await exec_ctx.run_tool(_read_tool(side_effecting=True), {"amount": 120})
 
     assert caught.value.non_retryable is True
-    assert "use a crew for approval-gated work" in str(caught.value)
+    assert "Runs without asking" in str(caught.value)
     assert runtime.calls == []  # refused before the runtime is reached
+
+
+async def test_run_tool_runs_an_autonomous_spec_with_an_idempotency_key() -> None:
+    """SEC-F3/§6.8: `allow_autonomous` is the author's per-tool opt-out from the
+    approval gate, so the call goes through — and §17.6 requires a key for any
+    side-effecting call, which the engine mints rather than the node."""
+    runtime = SpyToolRuntime()
+    exec_ctx = _tool_context(runtime)
+
+    result = await exec_ctx.run_tool(
+        _read_tool(side_effecting=True, allow_autonomous=True), {"amount": 120}
+    )
+
+    assert result.ok is True
+    (call,) = runtime.calls
+    key = call["idempotency_key"]
+    assert key is not None
+    assert key.startswith(f"{RUN.run_id}:{AGENT_FLOW.nodes[1].id}:1:")
+
+
+async def test_two_identical_autonomous_calls_get_distinct_keys() -> None:
+    """The ordinal is what keeps a deliberate repeat a repeat. Keyed on tool and
+    input alone, a second identical send would come back `deduplicated` and the
+    email would never go out — the crew's `{run_id}:{turn}:{tool_call_id}` has
+    the same property."""
+    runtime = SpyToolRuntime()
+    exec_ctx = _tool_context(runtime)
+    tool = _read_tool(side_effecting=True, allow_autonomous=True)
+
+    await exec_ctx.run_tool(tool, {"amount": 120})
+    await exec_ctx.run_tool(tool, {"amount": 120})
+
+    first, second = (call["idempotency_key"] for call in runtime.calls)
+    assert first != second
+    assert first.rsplit(":", 1)[1] == second.rsplit(":", 1)[1]  # same input digest
+
+
+async def test_a_diverging_retry_does_not_collide_with_the_first_attempt() -> None:
+    """The digest covers what the ordinal cannot. A retry re-runs the *model*,
+    which is nondeterministic, so call #1 on the retry may be a different call.
+    Without the digest it would hit the first attempt's cached result and the
+    agent would be told it emailed someone it never emailed."""
+    tool = _read_tool(side_effecting=True, allow_autonomous=True)
+
+    first_attempt = SpyToolRuntime()
+    await _tool_context(first_attempt).run_tool(tool, {"to": "bob@example.com"})
+    retry = SpyToolRuntime()
+    await _tool_context(retry).run_tool(tool, {"to": "carol@example.com"})
+
+    assert first_attempt.calls[0]["idempotency_key"] != retry.calls[0]["idempotency_key"]
+
+
+async def test_an_identical_replay_reuses_the_key_so_the_send_dedups() -> None:
+    """The other half: a retry that re-runs the same call must produce the same
+    key, which is what makes the §17.6 store return the stored result instead of
+    sending twice. Fresh context per attempt, exactly as a retried activity gets."""
+    tool = _read_tool(side_effecting=True, allow_autonomous=True)
+
+    first_attempt = SpyToolRuntime()
+    await _tool_context(first_attempt).run_tool(tool, {"to": "bob@example.com"})
+    retry = SpyToolRuntime()
+    await _tool_context(retry).run_tool(tool, {"to": "bob@example.com"})
+
+    assert first_attempt.calls[0]["idempotency_key"] == retry.calls[0]["idempotency_key"]
 
 
 async def test_a_misconfigured_node_fails_non_retryably(client: Client) -> None:

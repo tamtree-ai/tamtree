@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatDuration, formatTimestamp, relativeTime, runDurationMs } from './format';
+import {
+  costSourceNote,
+  formatDuration,
+  formatRunCost,
+  formatTimestamp,
+  formatUsd,
+  relativeTime,
+  runCostNote,
+  runDurationMs,
+  weakestCostSource,
+} from './format';
 
 const NOW = new Date('2026-07-06T18:00:00');
 
@@ -41,5 +51,107 @@ describe('runDurationMs', () => {
     expect(
       runDurationMs({ started_at: '2026-07-06T17:59:00', completed_at: null }, NOW.getTime()),
     ).toBe(60_000);
+  });
+});
+
+describe('formatUsd — T9, the three zeros', () => {
+  it('tells a free call apart from one nothing could price', () => {
+    // The bug in one assertion: before T5 both of these were `0` in the
+    // database and both rendered `free`, which is how 464,710 real tokens came
+    // to be reported as costing nothing.
+    expect(formatUsd(0, 'free')).toBe('free');
+    expect(formatUsd(null, 'unpriced')).toBe('—');
+  });
+
+  it('marks an estimate as one, and never rounds a fraction of a cent to zero', () => {
+    // A fraction of a cent keeps four decimals — the pre-T9 rule, unchanged;
+    // the source only decides the `~`. (`02-fix-plan.md` T9 illustrates this
+    // with `$0.0134`, which is 1.34 *cents* and formats at two decimals like
+    // any other above-a-cent figure. The rule it was reaching for is this one.)
+    expect(formatUsd(0.00134, 'catalog')).toBe('~$0.0013');
+    expect(formatUsd(0.00134, 'billed')).toBe('$0.0013');
+    expect(formatUsd(0.00134, 'listed')).toBe('$0.0013');
+    expect(formatUsd(0.0134, 'catalog')).toBe('~$0.01');
+    // Not `$0.0000`: the money columns hold ten decimals, and a rounded-down
+    // zero is the exact claim this subproject exists to stop making.
+    expect(formatUsd(0.0000041, 'billed')).toBe('<$0.0001');
+    expect(formatUsd(0.0000041, 'catalog')).toBe('<~$0.0001');
+    expect(formatUsd(12.5, 'billed')).toBe('$12.50');
+  });
+
+  it('keeps its pre-T9 behaviour where no source is known', () => {
+    expect(formatUsd(null)).toBe('—');
+    expect(formatUsd(undefined)).toBe('—');
+    expect(formatUsd(0)).toBe('free');
+    expect(formatUsd(0.42)).toBe('$0.42');
+  });
+
+  it('says "—" for an unpriced row even if some cost came with it', () => {
+    // Defensive: `unpriced` should always arrive with a null cost, and a
+    // partial figure presented as the total is the failure mode being avoided.
+    expect(formatUsd(0.5, 'unpriced')).toBe('—');
+  });
+
+  it('does not call a rolled-up total free just because a free call is in it', () => {
+    // `free` is the weakest source in {billed, free}, and the total is real
+    // money. Keying the word on the amount rather than the source is what
+    // keeps the two facts from contradicting each other.
+    expect(formatUsd(0.42, 'free')).toBe('$0.42');
+  });
+});
+
+describe('weakestCostSource', () => {
+  it('reports the least trustworthy rung present, not the ladder order', () => {
+    expect(weakestCostSource(['billed', 'catalog'])).toBe('catalog');
+    expect(weakestCostSource(['billed', 'listed', 'unpriced'])).toBe('unpriced');
+    // `free` is an exact zero, so it sits beside `billed` and never drags a
+    // mixed total down to a caveat it does not deserve.
+    expect(weakestCostSource(['billed', 'free'])).toBe('free');
+    expect(weakestCostSource(['listed', 'free'])).toBe('listed');
+  });
+
+  it('is null when nobody said — an unknown total is not an exact one', () => {
+    expect(weakestCostSource([])).toBeNull();
+    expect(weakestCostSource([null, null])).toBeNull();
+    expect(weakestCostSource([null, 'catalog'])).toBe('catalog');
+  });
+});
+
+describe('costSourceNote', () => {
+  it('explains only the sources a reader needs explained', () => {
+    expect(costSourceNote('catalog')).toMatch(/public price list/);
+    expect(costSourceNote('unpriced')).toMatch(/not counted/);
+    expect(costSourceNote(null)).toBeUndefined();
+  });
+});
+
+describe('formatRunCost', () => {
+  const basis = (over: Partial<Parameters<typeof formatRunCost>[1]> = {}) => ({
+    meteredSteps: 1,
+    pinnedSteps: 0,
+    unpricedSteps: 0,
+    ...over,
+  });
+
+  it('never says free for a run where nothing metered ran, pinned or not', () => {
+    // Run 01a0d34d replayed eight pinned steps and read `free`.
+    expect(formatRunCost(0, basis({ meteredSteps: 0, pinnedSteps: 8 }))).toBe('No spend');
+    expect(formatRunCost(0, basis({ meteredSteps: 0 }))).toBe('No spend');
+  });
+
+  it('says free only for a metered run a provider charged nothing for', () => {
+    expect(formatRunCost(0, basis(), 'free')).toBe('free');
+  });
+
+  it('marks a total with unpriced calls beside it as a floor, and a bare one as unknown', () => {
+    expect(formatRunCost(2.88, basis({ meteredSteps: 8, unpricedSteps: 1 }))).toBe('$2.88+');
+    expect(formatRunCost(0, basis({ unpricedSteps: 1 }))).toBe('—');
+  });
+
+  it('explains pinned and unpriced steps in one line', () => {
+    expect(runCostNote(basis({ meteredSteps: 0, pinnedSteps: 8 }))).toBe(
+      '8 steps replayed pinned data and did not re-run',
+    );
+    expect(runCostNote(basis())).toBeUndefined();
   });
 });

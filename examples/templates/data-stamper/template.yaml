@@ -5,6 +5,17 @@ metadata:
   version: 1.0.0
   description: A minimal pipeline — manual trigger, then two Set steps that
     stamp and label the incoming items. A good first look at the canvas.
+  catalog:
+    title: Data stamper
+    category: engineering
+    integrations: []
+    primitives: [pipeline]
+    tags: [tutorial, quickstart]
+    summary: >-
+      A minimal pipeline — manual trigger, then two Set steps that stamp and
+      label the incoming items. A good first look at the canvas, with
+      nothing to configure before you press Run.
+    setup_minutes: 3
 spec:
   requires:
     plugins:

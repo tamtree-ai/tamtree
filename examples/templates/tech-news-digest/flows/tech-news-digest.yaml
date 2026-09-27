@@ -1,0 +1,105 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: tech-news-digest
+  display_name: Daily Tech News Digest
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # Installs inactive, like every trigger in a template — the schedule is
+    # only created when you publish the flow and enable the trigger.
+    - id: trigger
+      type: tamtree.schedule_trigger
+      position: [60.0, 220.0]
+      params:
+        cron: "0 8 * * *"   # 08:00 daily; five fields, minute hour dom month dow
+        timezone: UTC
+        overlap: skip
+        catchup_minutes: 0
+
+    - id: fetch_verge
+      type: tamtree.http_request
+      position: [320.0, 100.0]
+      params:
+        method: GET
+        url: https://www.theverge.com/rss/index.xml
+        response_format: auto
+
+    - id: fetch_techcrunch
+      type: tamtree.http_request
+      position: [320.0, 340.0]
+      params:
+        method: GET
+        url: https://techcrunch.com/feed/
+        response_format: auto
+
+    # A node's default `main` input does NOT merge multiple incoming
+    # connections — the second would clobber the first. This is the node built
+    # for combining two branches: fetch_verge lands on `main`, fetch_techcrunch
+    # on `secondary`, and `append` keeps both.
+    - id: merge_feeds
+      type: tamtree.merge
+      position: [560.0, 220.0]
+      params:
+        mode: append
+
+    # Both feeds into one item, so the agent sees the whole cross-site picture
+    # in a single pass and sends a single email. This is not parsing — it is
+    # the structural bit that decides "one digest", not "one digest per site".
+    - id: collect
+      type: tamtree.aggregate
+      position: [800.0, 220.0]
+      params:
+        mode: all_items
+        output_field: feeds
+        include_items: true
+
+    # Recipients live here, right before the send step, so re-running the fetch
+    # steps above can never lose them. Edit this list after install.
+    - id: config
+      type: tamtree.set
+      position: [1040.0, 220.0]
+      params:
+        fields:
+          recipients:
+            - you@example.com
+        keep_only_set: false
+
+    # Everything from here is the agent's job, not the pipeline's: reading the
+    # raw feeds, picking the interesting AI/Space/IT stories, writing the
+    # crunchable summaries, composing an artistic email, and sending it via the
+    # Resend MCP tool. See flows/digest-composer-crew.yaml and
+    # agents/digest-composer.yaml.
+    - id: send
+      type: tamtree.crew
+      position: [1280.0, 220.0]
+      params:
+        crew_flow_id: digest-composer-crew
+
+  connections:
+    - from_node: trigger
+      to_node: fetch_verge
+    - from_node: trigger
+      to_node: fetch_techcrunch
+    - from_node: fetch_verge
+      to_node: merge_feeds
+      to_port: main
+    - from_node: fetch_techcrunch
+      to_node: merge_feeds
+      to_port: secondary
+    - from_node: merge_feeds
+      to_node: collect
+    - from_node: collect
+      to_node: config
+    - from_node: config
+      to_node: send
+
+  nodes_in_order:
+    - trigger
+    - fetch_verge
+    - fetch_techcrunch
+    - merge_feeds
+    - collect
+    - config
+    - send

@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.error_details_out import ErrorDetailsOut
     from ..models.studio_run_out_error_type_0 import StudioRunOutErrorType0
+    from ..models.studio_run_out_metadata_type_0 import StudioRunOutMetadataType0
 
 
 T = TypeVar("T", bound="StudioRunOut")
@@ -44,8 +45,13 @@ class StudioRunOut:
             trace_id (str):
             trigger_type (str):
             trust_status (str):
+            end_user_id (Union[None, Unset, str]):
             error_details (Union['ErrorDetailsOut', None, Unset]):
+            metadata (Union['StudioRunOutMetadataType0', None, Unset]):
+            metered_steps (Union[Unset, int]):  Default: 0.
             output_ref (Union[None, Unset, str]):
+            pinned_steps (Union[Unset, int]):  Default: 0.
+            unpriced_steps (Union[Unset, int]):  Default: 0.
     """
 
     completed_at: Union[None, datetime.datetime]
@@ -64,13 +70,19 @@ class StudioRunOut:
     trace_id: str
     trigger_type: str
     trust_status: str
+    end_user_id: Union[None, Unset, str] = UNSET
     error_details: Union["ErrorDetailsOut", None, Unset] = UNSET
+    metadata: Union["StudioRunOutMetadataType0", None, Unset] = UNSET
+    metered_steps: Union[Unset, int] = 0
     output_ref: Union[None, Unset, str] = UNSET
+    pinned_steps: Union[Unset, int] = 0
+    unpriced_steps: Union[Unset, int] = 0
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         from ..models.error_details_out import ErrorDetailsOut
         from ..models.studio_run_out_error_type_0 import StudioRunOutErrorType0
+        from ..models.studio_run_out_metadata_type_0 import StudioRunOutMetadataType0
 
         completed_at: Union[None, str]
         if isinstance(self.completed_at, datetime.datetime):
@@ -116,6 +128,12 @@ class StudioRunOut:
 
         trust_status = self.trust_status
 
+        end_user_id: Union[None, Unset, str]
+        if isinstance(self.end_user_id, Unset):
+            end_user_id = UNSET
+        else:
+            end_user_id = self.end_user_id
+
         error_details: Union[None, Unset, dict[str, Any]]
         if isinstance(self.error_details, Unset):
             error_details = UNSET
@@ -124,11 +142,25 @@ class StudioRunOut:
         else:
             error_details = self.error_details
 
+        metadata: Union[None, Unset, dict[str, Any]]
+        if isinstance(self.metadata, Unset):
+            metadata = UNSET
+        elif isinstance(self.metadata, StudioRunOutMetadataType0):
+            metadata = self.metadata.to_dict()
+        else:
+            metadata = self.metadata
+
+        metered_steps = self.metered_steps
+
         output_ref: Union[None, Unset, str]
         if isinstance(self.output_ref, Unset):
             output_ref = UNSET
         else:
             output_ref = self.output_ref
+
+        pinned_steps = self.pinned_steps
+
+        unpriced_steps = self.unpriced_steps
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -152,10 +184,20 @@ class StudioRunOut:
                 "trust_status": trust_status,
             }
         )
+        if end_user_id is not UNSET:
+            field_dict["end_user_id"] = end_user_id
         if error_details is not UNSET:
             field_dict["error_details"] = error_details
+        if metadata is not UNSET:
+            field_dict["metadata"] = metadata
+        if metered_steps is not UNSET:
+            field_dict["metered_steps"] = metered_steps
         if output_ref is not UNSET:
             field_dict["output_ref"] = output_ref
+        if pinned_steps is not UNSET:
+            field_dict["pinned_steps"] = pinned_steps
+        if unpriced_steps is not UNSET:
+            field_dict["unpriced_steps"] = unpriced_steps
 
         return field_dict
 
@@ -163,6 +205,7 @@ class StudioRunOut:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.error_details_out import ErrorDetailsOut
         from ..models.studio_run_out_error_type_0 import StudioRunOutErrorType0
+        from ..models.studio_run_out_metadata_type_0 import StudioRunOutMetadataType0
 
         d = dict(src_dict)
 
@@ -237,6 +280,15 @@ class StudioRunOut:
 
         trust_status = d.pop("trust_status")
 
+        def _parse_end_user_id(data: object) -> Union[None, Unset, str]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, str], data)
+
+        end_user_id = _parse_end_user_id(d.pop("end_user_id", UNSET))
+
         def _parse_error_details(data: object) -> Union["ErrorDetailsOut", None, Unset]:
             if data is None:
                 return data
@@ -254,6 +306,25 @@ class StudioRunOut:
 
         error_details = _parse_error_details(d.pop("error_details", UNSET))
 
+        def _parse_metadata(data: object) -> Union["StudioRunOutMetadataType0", None, Unset]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                metadata_type_0 = StudioRunOutMetadataType0.from_dict(data)
+
+                return metadata_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union["StudioRunOutMetadataType0", None, Unset], data)
+
+        metadata = _parse_metadata(d.pop("metadata", UNSET))
+
+        metered_steps = d.pop("metered_steps", UNSET)
+
         def _parse_output_ref(data: object) -> Union[None, Unset, str]:
             if data is None:
                 return data
@@ -262,6 +333,10 @@ class StudioRunOut:
             return cast(Union[None, Unset, str], data)
 
         output_ref = _parse_output_ref(d.pop("output_ref", UNSET))
+
+        pinned_steps = d.pop("pinned_steps", UNSET)
+
+        unpriced_steps = d.pop("unpriced_steps", UNSET)
 
         studio_run_out = cls(
             completed_at=completed_at,
@@ -280,8 +355,13 @@ class StudioRunOut:
             trace_id=trace_id,
             trigger_type=trigger_type,
             trust_status=trust_status,
+            end_user_id=end_user_id,
             error_details=error_details,
+            metadata=metadata,
+            metered_steps=metered_steps,
             output_ref=output_ref,
+            pinned_steps=pinned_steps,
+            unpriced_steps=unpriced_steps,
         )
 
         studio_run_out.additional_properties = d

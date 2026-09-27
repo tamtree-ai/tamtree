@@ -3,7 +3,8 @@
  * (Task 1.1, DoD-2). A pipeline offers "Run" (POST …/test-run); a crew
  * has no test run — the backend 409s (studio.py) because crews execute through
  * conversations — so its control is "Test chat", which focuses the always-mounted
- * crew chat panel instead of firing a run.
+ * crew chat panel instead of firing a run. The label is plain text: the icon is the
+ * page's to render (lucide, like the pipeline's Play), never an emoji in the string.
  *
  * Pure so the branch is unit-testable without the page: the whole point is that
  * a crew editor can never reach `startTestRun` from a visible control.
@@ -38,7 +39,7 @@ export function runAffordance(
   state: RunAffordanceState = {},
 ): RunAffordance {
   if (flowType === 'crew') {
-    return { kind: 'test_chat', enabled: true, label: '💬 Test chat' };
+    return { kind: 'test_chat', enabled: true, label: 'Test chat' };
   }
   const busy = Boolean(state.running || state.pending);
   return { kind: 'test_run', enabled: !busy, label: 'Run' };

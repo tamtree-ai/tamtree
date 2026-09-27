@@ -25,7 +25,7 @@ from tamtree_engine.activities.pipeline import (
     _wait_until,
 )
 from tamtree_engine.expressions import ExpressionError
-from tamtree_engine.models import EmitOutputInput, FinalizeRunInput
+from tamtree_engine.models import DeliveryRequest, EmitOutputInput, FinalizeRunInput
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
 from tamtree_engine.workflows import _run_error
 from tamtree_sdk import (
@@ -41,7 +41,7 @@ from tamtree_sdk.flowdef import NodeInstance
 from tamtree_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
-from temporalio.exceptions import ActivityError, ApplicationError, ApplicationErrorCategory
+from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer
 
@@ -81,6 +81,27 @@ class TemplateNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         return {"main": [Item.model_validate({"json": {"text": ctx.param("text")}})]}
+
+
+class ForkNode:
+    """A step with named outputs and no `main` — an If's shape, without importing
+    one (the kernel knows no concrete node package, §20.2 rule 4).
+
+    It emits on `true` only, so `false` never reaches the stored output doc.
+    That absence is the case `_load_node_items` seeds the declared ports for:
+    from the doc alone, a branch that received nothing and a branch that does
+    not exist are indistinguishable, and they must resolve differently.
+    """
+
+    manifest: ClassVar[NodeManifest] = _manifest(
+        name="test.fork",
+        kind="trigger",
+        inputs=[],
+        outputs=[{"name": "true"}, {"name": "false"}],
+    )
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        return {"true": [Item.model_validate({"json": {"value": "Ada"}})]}
 
 
 class BigNode:
@@ -255,6 +276,7 @@ def _runtime(definition: FlowDefinition) -> tuple[RuntimeContext, InMemoryObject
     for impl in (
         EmitNode(),
         TemplateNode(),
+        ForkNode(),
         BigNode(),
         FailNode(),
         CaptureNode(),
@@ -338,6 +360,41 @@ async def test_linear_flow_resolves_expressions_and_passes_items_by_ref(client: 
     assert [item.json_ for item in captured] == [{"text": "Hello Ada (Ada)"}]
     doc = await store.get_json(step_output_key("ws-1", "run-linear", "template"))
     assert doc == {"main": [{"json": {"text": "Hello Ada (Ada)"}, "binary": None}]}
+
+
+BRANCH_FLOW = _flow(
+    nodes=[
+        {"id": "fork", "type": "test.fork", "params": {}},
+        {
+            "id": "template",
+            "type": "test.template",
+            "params": {
+                "text": "{{ $node('fork', 'true').json['value'] }}"
+                " took {{ len($node('fork', 'false').items) }}"
+            },
+        },
+    ],
+    connections=[{"from_node": "fork", "from_port": "true", "to_node": "template"}],
+    order=["fork", "template"],
+)
+
+
+async def test_a_branch_is_readable_by_name_and_an_empty_one_is_empty(client: Client) -> None:
+    """`$node("fork", "true")` reaches the branch, and `"false"` — declared,
+    never written — is `[]` rather than an error. The step reading them hangs
+    off `true`, which is deliberate: `$node()` reaches every ancestor's output
+    regardless of wiring, and that is as true per-port as it is per-node."""
+    ctx, store = _runtime(BRANCH_FLOW)
+    async with create_worker(client, ctx, TQ_DEFAULT):
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-branch"),
+            id="wf-run-branch",
+            task_queue=TQ_DEFAULT,
+        )
+    assert result == RunOutput(run_id="run-branch", status="succeeded")
+    doc = await store.get_json(step_output_key("ws-1", "run-branch", "template"))
+    assert doc == {"main": [{"json": {"text": "Ada took 0"}, "binary": None}]}
 
 
 async def test_replay_recorded_history_is_deterministic(client: Client) -> None:
@@ -807,16 +864,18 @@ async def test_crew_node_without_flow_ref_fails_at_plan(client: Client) -> None:
     )
     ctx, _ = _runtime(flow)
     async with create_worker(client, ctx, TQ_DEFAULT):
-        with pytest.raises(WorkflowFailureError) as excinfo:
-            await client.execute_workflow(
-                PipelineWorkflow.run,
-                _run_input("run-crew"),
-                id="wf-run-crew",
-                task_queue=TQ_DEFAULT,
-            )
-    # ApplicationError ("... has no crew_flow_id param") under the ActivityError.
-    activity_error = excinfo.value.cause
-    assert "crew_flow_id" in str(getattr(activity_error, "cause", activity_error))
+        result = await client.execute_workflow(
+            PipelineWorkflow.run,
+            _run_input("run-crew"),
+            id="wf-run-crew",
+            task_queue=TQ_DEFAULT,
+        )
+    # The author's defect, so a failed *run* (D-E9) — not a failed workflow —
+    # and the sentence names the missing param rather than "internal error".
+    assert result.status == "failed"
+    assert result.run_error is not None
+    assert result.run_error.code == "workflow.invalid_definition"
+    assert "crew_flow_id" in (result.error or "")
 
 
 async def test_crew_lead_in_pipeline_is_refused_at_plan_time() -> None:
@@ -872,8 +931,14 @@ async def test_emit_output_delivers_via_seam_with_idempotency_key() -> None:
             run=_run_input("run-emit"), output_ref=ref, idempotency_key="run-emit:final"
         )
     )
+    # Engine API E1: the engine sends coordinates, not the output body — the
+    # deliverer reads the run itself, so it posts what `/v1` would show.
     assert deliverer.calls == [
-        ("run-emit", "run-emit:final", {"main": [{"json": {"ok": True}, "binary": None}]})
+        (
+            "run-emit",
+            "run-emit:final",
+            DeliveryRequest(event="run.completed", workspace_id="ws-1", flow_id="flow-1"),
+        )
     ]
 
 
@@ -1058,13 +1123,15 @@ async def test_partial_run_requires_pinned_boundary(client: Client) -> None:
     ctx, store = _runtime(LINEAR_FLOW)
     run = await _start_draft_run(store, LINEAR_FLOW, "run-nopin", "capture")
     async with create_worker(client, ctx, TQ_DEFAULT):
-        with pytest.raises(WorkflowFailureError) as excinfo:
-            await client.execute_workflow(
-                PipelineWorkflow.run, run, id="wf-run-nopin", task_queue=TQ_DEFAULT
-            )
-    cause = excinfo.value.cause  # ActivityError wrapping the ApplicationError
-    assert isinstance(cause, ActivityError)
-    assert "pinned" in str(cause.cause).lower()
+        result = await client.execute_workflow(
+            PipelineWorkflow.run, run, id="wf-run-nopin", task_queue=TQ_DEFAULT
+        )
+    # The author's to fix (pin the upstream step), so a failed run — not a
+    # failed workflow — classified and naming the missing pin.
+    assert result.status == "failed"
+    assert result.run_error is not None
+    assert result.run_error.code == "workflow.invalid_definition"
+    assert "pinned" in (result.error or "").lower()
     assert CaptureNode.received == {}
 
 

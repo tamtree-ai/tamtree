@@ -393,13 +393,13 @@ const ALLOW: Record<string, string[]> = {
     'src/components/knowledge/ExtensionConfigForm.tsx',
     'src/components/knowledge/SearchPlayground.tsx',
     'src/components/skills/SkillImportDialog.tsx',
+    'src/components/templates/ImportSourceDialog.tsx',
     'src/components/upload/Dropzone.tsx',
     'src/editor/CommandPalette.tsx',
     'src/editor/CrewChatPanel.tsx',
     'src/editor/MemberInspector.tsx',
-    'src/editor/AddStepDialog.tsx',
+    'src/editor/CataloguePicker.tsx',
     'src/editor/ModelPickerControl.tsx',
-    'src/editor/NodePalette.tsx',
     'src/editor/NodeSettingsSection.tsx',
     'src/editor/ParamPanel.tsx',
     'src/editor/chat/ChatBubbles.tsx',
@@ -407,17 +407,22 @@ const ALLOW: Record<string, string[]> = {
     'src/pages/FlowEditorPage.tsx',
     'src/pages/KnowledgeDetailPage.tsx',
     'src/pages/McpServerDetailPage.tsx',
-    'src/pages/TemplatesPage.tsx',
     'src/pages/ToolDetailDrawer.tsx',
   ],
   'field-class': [
     'src/pages/AssetsPage.tsx',
+    'src/components/templates/ImportWizard.tsx',
     'src/editor/FlowSettingsDialog.tsx',
+    /* The same control as the line above it: the variable-type picker, over
+       the same `VARIABLE_TYPES`, offered inline on the lint notice instead of
+       in the dialog. A 104px, h-7 native select inside a step panel — the case
+       the note above says `fieldClass` is exported for — and one that has to
+       look like the dialog's, since they declare the same thing. */
+    'src/editor/steppanel/UndeclaredVariablesNotice.tsx',
     'src/editor/VersionHistoryDialog.tsx',
     'src/pages/FlowsPage.tsx',
     'src/pages/RunDetailPage.tsx',
     'src/pages/SettingsPage.tsx',
-    'src/pages/TemplatesPage.tsx',
   ],
   /* Empty and staying that way: the D7 scale is six steps and only six. */
   'arbitrary-type': [],

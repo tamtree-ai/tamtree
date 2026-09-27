@@ -18,17 +18,20 @@ import asyncio
 import glob
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 import pytest
+from tamtree_sdk import sandbox
 from tamtree_sdk.sandbox import (
     MAX_PAYLOAD_BYTES,
     PayloadTooLarge,
     SandboxResult,
     SandboxSetupError,
     UnsafeWorkdirPath,
+    loopback_in_netns_available,
     netns_isolation_available,
     run_sandboxed,
     safe_workdir_path,
@@ -211,6 +214,79 @@ def test_netns_isolation_is_probed_not_assumed() -> None:
 def test_netns_isolation_is_unavailable_off_linux() -> None:
     if sys.platform != "linux":
         assert netns_isolation_available() is False
+
+
+def test_loopback_is_never_reported_up_without_a_netns() -> None:
+    """On the fallback path there is no namespace to bring `lo` up in, so the
+    probe must not claim one — whatever the host."""
+    if not netns_isolation_available():
+        assert loopback_in_netns_available() is False
+
+
+def test_a_netns_without_loopback_is_warned_about_by_capability(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """V3.5: with CAP_SYS_ADMIN but not CAP_NET_ADMIN the netns is created,
+    `lo` stays down, and the EPERM is suppressed — so every loopback-using tool
+    reported ENETUNREACH as its *own* failure. The operator has to be told which
+    grant is missing. Faked probes, so this holds on every host, macOS included."""
+    monkeypatch.setattr(sandbox, "netns_isolation_available", lambda: True)
+    monkeypatch.setattr(sandbox, "loopback_in_netns_available", lambda: False)
+    with caplog.at_level("WARNING", logger=sandbox.logger.name):
+        sandbox._warn_missing_controls(network_off=True)
+    assert "CAP_NET_ADMIN" in caplog.text
+    assert "ENETUNREACH" in caplog.text
+
+
+def test_a_fully_capable_host_gets_no_loopback_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(sandbox, "netns_isolation_available", lambda: True)
+    monkeypatch.setattr(sandbox, "loopback_in_netns_available", lambda: True)
+    with caplog.at_level("WARNING", logger=sandbox.logger.name):
+        sandbox._warn_missing_controls(network_off=True)
+    assert "CAP_NET_ADMIN" not in caplog.text
+
+
+def test_network_on_never_asks_about_loopback(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A step with network on gets no netns, so a loopback warning would be
+    noise on every networked step."""
+    monkeypatch.setattr(sandbox, "netns_isolation_available", lambda: True)
+    monkeypatch.setattr(sandbox, "loopback_in_netns_available", lambda: False)
+    with caplog.at_level("WARNING", logger=sandbox.logger.name):
+        sandbox._warn_missing_controls(network_off=False)
+    assert "CAP_NET_ADMIN" not in caplog.text
+
+
+def test_the_loopback_probe_spawns_the_shim_and_never_forks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The merge guard. `loopback_in_netns_available` arrived from `main` as a
+    `fork()` of the worker, the one thing the post-exec shim exists to avoid (a
+    fork runs gRPC's atfork handlers, which abort the child and would report the
+    host as unable to bring `lo` up). It must ask the shim, like the netns probe."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0)
+
+    def no_fork() -> int:
+        raise AssertionError("the probe forked the worker")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sandbox, "netns_isolation_available", lambda: True)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(os, "fork", no_fork)
+    sandbox.loopback_in_netns_available.cache_clear()
+    try:
+        assert sandbox.loopback_in_netns_available() is True
+    finally:
+        sandbox.loopback_in_netns_available.cache_clear()
+    assert len(calls) == 1
+    assert calls[0][-2].endswith("_sandbox_shim.py") and calls[0][-1] == "--probe-loopback"
 
 
 # --- P14 T7 materialize seams (binary_files / collect / fsize / path safety) --
@@ -430,3 +506,53 @@ async def test_a_missing_shim_refuses_to_run_the_code(monkeypatch: pytest.Monkey
     monkeypatch.setattr("tamtree_sdk.sandbox._SHIM_PATH", "/nonexistent/_sandbox_shim.py")
     with pytest.raises(SandboxSetupError):
         await _python("pass")
+
+
+@linux_only
+async def test_loopback_is_up_inside_the_namespace() -> None:
+    """A fresh netns arrives with `lo` down, which breaks every tool that serves
+    its own content to its own child over 127.0.0.1 — a browser renderer above
+    all (V0.3: `connect ENETUNREACH 127.0.0.1`). SEC-D1 brings it up, and this
+    asserts the interface is actually usable rather than merely present."""
+    if not netns_isolation_available():
+        pytest.skip("this host cannot unshare(CLONE_NEWNET) — nothing to assert about a netns")
+    if not loopback_in_netns_available():
+        # Not a pass: the warning test below is what holds this case. A worker
+        # with SYS_ADMIN but no NET_ADMIN gets an isolated netns with `lo` down.
+        pytest.skip("this host can unshare but lacks CAP_NET_ADMIN — `lo` cannot come up")
+
+    # Bind and connect inside one process: with `lo` down both fail; with it up
+    # both succeed and reach nothing outside this namespace.
+    probe = (
+        "import socket, json\n"
+        "server = socket.socket(); server.bind(('127.0.0.1', 0)); server.listen(1)\n"
+        "client = socket.socket(); client.connect(server.getsockname())\n"
+        "conn, _ = server.accept(); conn.sendall(b'ok')\n"
+        "print(json.dumps({'reply': client.recv(2).decode()}))\n"
+    )
+    result = await run_sandboxed(
+        [sys.executable, "-c", probe], b"", memory_mb=256, timeout_s=20, network_off=True
+    )
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert json.loads(result.stdout)["reply"] == "ok"
+
+
+@linux_only
+async def test_loopback_reaches_nothing_outside_the_namespace() -> None:
+    """The other half of the claim: `lo` up is not a hole. The namespace still
+    has no route off the host, so an outbound connection fails as before."""
+    if not netns_isolation_available():
+        pytest.skip("this host cannot unshare(CLONE_NEWNET) — nothing to assert about a netns")
+
+    probe = (
+        "import socket\n"
+        "try:\n"
+        "    socket.create_connection(('1.1.1.1', 53), timeout=3)\n"
+        "    print('REACHED')\n"
+        "except OSError:\n"
+        "    print('denied')\n"
+    )
+    result = await run_sandboxed(
+        [sys.executable, "-c", probe], b"", memory_mb=256, timeout_s=20, network_off=True
+    )
+    assert result.stdout.decode().strip() == "denied"

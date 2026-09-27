@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ContractField, StepContract } from '../../lib/flows';
-import { segmentFor, stepSource } from '../pill-types';
-import type { NodeManifest, VariableSpec } from '../types';
-import type { UpstreamRef } from '../upstream-ref';
+import { refKey, segmentFor, stepSource } from '../pill-types';
+import type { VariableSpec } from '../types';
+import { upstreamPorts, type UpstreamRef } from '../upstream-ref';
 import {
   buildExpressionCatalog,
   PAYLOAD_GROUP_ID,
@@ -42,10 +42,13 @@ function contract(partial: Partial<StepContract> & { node_id: string }): StepCon
   };
 }
 
-const HTTP_MANIFEST: Pick<NodeManifest, 'category' | 'kind' | 'display_name'> = {
+const MAIN_ONLY = [{ name: 'main', type: 'main' as const, required: false }];
+
+const HTTP_MANIFEST: UpstreamRef['manifest'] = {
   category: 'Connectors',
   kind: 'action',
   display_name: 'HTTP',
+  outputs: MAIN_ONLY,
 };
 
 const STEPS: UpstreamRef[] = [
@@ -67,6 +70,83 @@ const CONTRACTS = {
     ],
   }),
 };
+
+const IF_STEP: UpstreamRef = {
+  id: 'if_1',
+  name: 'if_1',
+  manifest: {
+    category: 'Flow',
+    kind: 'action',
+    display_name: 'If',
+    outputs: [
+      { name: 'true', type: 'main', required: false },
+      { name: 'false', type: 'main', required: false },
+    ],
+  },
+};
+
+describe('buildExpressionCatalog — a step with several outputs', () => {
+  // `upstreamPorts` has already split the step in two by the time the
+  // catalogue sees it; these are the two rows it produces.
+  const branches = upstreamPorts([IF_STEP]);
+
+  it('makes one group per branch, each with an id of its own', () => {
+    const catalog = buildExpressionCatalog({ upstreamSteps: branches, contracts: {} });
+    expect(catalog.steps.map((step) => step.id)).toEqual(['if_1"true', 'if_1"false']);
+  });
+
+  it('names a branch the way BranchesCard does, so one word means one thing', () => {
+    const catalog = buildExpressionCatalog({ upstreamSteps: branches, contracts: {} });
+    expect(catalog.steps.map((step) => step.name)).toEqual(['if_1 · true', 'if_1 · false']);
+  });
+
+  it('spells a pick from each branch as that branch, not as main', () => {
+    const catalog = buildExpressionCatalog({ upstreamSteps: branches, contracts: {} });
+    expect(segmentFor(catalog.steps[0].source!, '["email"]').raw).toBe(
+      '{{ $node("if_1", "true").json["email"] }}',
+    );
+    expect(segmentFor(catalog.steps[1].source!, '["email"]').raw).toBe(
+      '{{ $node("if_1", "false").json["email"] }}',
+    );
+  });
+
+  it('reads each branch its own contract', () => {
+    const catalog = buildExpressionCatalog({
+      upstreamSteps: branches,
+      contracts: {
+        [refKey('if_1', 'true')]: contract({
+          node_id: 'if_1',
+          sample_source: 'run',
+          fields: [contractField({ path: 'paid' })],
+        }),
+      },
+    });
+    expect(catalog.steps[0].fields.map((f) => f.label)).toEqual(['paid']);
+    expect(catalog.steps[0].live).toBe(true);
+    // Warn, don't hide: the branch whose contract has not arrived is still a
+    // group, it just has no rows yet.
+    expect(catalog.steps[1].fields).toEqual([]);
+    expect(catalog.steps[1].live).toBe(false);
+  });
+
+  it('takes the colour and kind pill from the step, since both branches are one step', () => {
+    const catalog = buildExpressionCatalog({ upstreamSteps: branches, contracts: {} });
+    expect(catalog.steps.map((step) => step.kindLabel)).toEqual(['If', 'If']);
+  });
+
+  it('leaves a single-main step keyed on its bare node id', () => {
+    const catalog = buildExpressionCatalog({
+      upstreamSteps: upstreamPorts(STEPS),
+      contracts: CONTRACTS,
+    });
+    expect(catalog.steps.map((step) => step.id)).toEqual(['fetch_user', 'trigger_1']);
+    expect(catalog.steps[0].fields.map((f) => f.label)).toEqual([
+      'email',
+      'metadata',
+      'metadata.login_count',
+    ]);
+  });
+});
 
 describe('buildExpressionCatalog', () => {
   it('makes one group per upstream step, nearest first', () => {

@@ -626,7 +626,10 @@ async def _seed_handler_flow(
     published: bool = True,
 ) -> str:
     """A handler flow for `create_error_run` (P9.2): optionally published
-    (flow_versions row + active_version_id, per the 0031 invariants)."""
+    (flow_versions row + active_version_id, per the 0031 invariants). The
+    name carries the flow id's own suffix — flow names are unique per
+    workspace now, and a test seeding several handlers in one workspace
+    (unpublished vs. crew vs. pipeline) needs each to get its own."""
     flow_id, version_id = str(uuid.uuid4()), str(uuid.uuid4())
     definition = (
         f'{{"api_version": "tamtree.dev/v1", "flow_type": "{flow_type}", "nodes": [],'
@@ -636,9 +639,9 @@ async def _seed_handler_flow(
         await conn.execute(
             text(
                 "INSERT INTO flows (id, workspace_id, name, flow_type)"
-                " VALUES (:id, :ws, 'handler', :ft)"
+                " VALUES (:id, :ws, :name, :ft)"
             ),
-            {"id": flow_id, "ws": ws_id, "ft": flow_type},
+            {"id": flow_id, "ws": ws_id, "name": f"handler-{flow_id[:8]}", "ft": flow_type},
         )
         if published:
             await conn.execute(
@@ -758,3 +761,52 @@ async def test_clear_conversation_is_compare_and_swap(
             )
         ).first()
     assert row is not None and row.current_workflow_id is None
+
+
+async def test_a_step_records_the_model_it_ran_on(
+    store: PostgresRunStore, seeded_run: tuple[str, str], admin_engine: AsyncEngine
+) -> None:
+    """`run_steps.model` has existed since 0002 and was written by nothing.
+
+    `StepRecord` carried the model the whole way and both statements left the
+    column out, so every step row said NULL while its ledger row named the
+    model — which is why a step could not be re-priced from itself.
+
+    The terminal write is the one that knows the model (the opening `running`
+    write happens before the call), and the opening write is the one that
+    *creates* the row, so the UPDATE path has to carry it. An INSERT-only fix
+    would have left the column NULL on every real step.
+    """
+    ws_id, run_id = seeded_run
+    opening = StepRecord(
+        run_id=run_id,
+        workspace_id=ws_id,
+        node_id="chat",
+        node_type="tamtree.llm_chat",
+        step_index=0,
+        status="running",
+    )
+    await store.record_step(opening)
+    await store.record_step(
+        opening.model_copy(
+            update={
+                "status": "succeeded",
+                "duration_ms": 11,
+                "provider": "openrouter",
+                "model": "openai/gpt-4o-mini",
+                "tokens_in": 935,
+                "tokens_out": 538,
+            }
+        )
+    )
+    # A later write that knows no model must not blank the one on the row —
+    # same COALESCE rule as the counts, and `StepRecord.model` defaults to "".
+    await store.record_step(opening.model_copy(update={"status": "succeeded", "duration_ms": 12}))
+    async with admin_engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT model FROM run_steps WHERE run_id = :r AND node_id = 'chat'"),
+                {"r": run_id},
+            )
+        ).one()
+    assert row.model == "openai/gpt-4o-mini"

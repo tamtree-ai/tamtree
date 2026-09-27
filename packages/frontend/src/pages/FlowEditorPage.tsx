@@ -15,12 +15,14 @@ import {
   History,
   LayoutDashboard,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Moon,
   MoreHorizontal,
   Play,
   Save,
   Settings,
+  Share2,
   Sun,
   Zap,
 } from 'lucide-react';
@@ -28,6 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router';
 
 import { TemplateOriginChip } from '../components/TemplateOriginChip';
+import { PublishTemplateModal } from '../components/templates/PublishTemplateModal';
 import { StopRunDialog } from '../components/runs/StopRunDialog';
 import {
   Button,
@@ -45,7 +48,7 @@ import {
 } from '../components/ui';
 import { useShellMode } from '../layouts/AppShell';
 import { useTheme } from '../lib/theme';
-import { AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
+import { AUTOSAVE_DEBOUNCE_MS, AUTOSAVE_ENABLED, SaveStatus, type SaveState } from '../editor/SaveStatus';
 import { resetEditorLayout, useFocusMode } from '../editor/editor-prefs';
 import { trailCrumbs, type DrillInState, type TrailStep } from '../editor/drill-in';
 import { FLOAT_TOP_CLASS } from '../editor/inspector-layout';
@@ -287,9 +290,76 @@ export function FlowEditorPage() {
   /* The canvas owns the live graph; the latest serializable definition is
      kept here (ref, not state — no re-render per drag) for save/run. */
   const draft = useRef<FlowDefinition | null>(null);
+  /* What the server currently holds, so edits can be told apart from the
+     canvas's own mount-time echo of the definition it was handed. That echo
+     is *not* the raw `editorDefinition` — `FlowCanvas` re-serializes through
+     `graphToFlow` on every emission (defaulted fields, an injected
+     `settings.test_data_sources`, …), so seeding this from the server
+     response directly compares apples to the canvas's oranges and reads
+     dirty from the first frame. `seededRef` instead treats the canvas's own
+     *first* emission as the clean baseline, whatever shape it normalizes to. */
+  const persistedDefinitionRef = useRef<FlowDefinition | null>(null);
+  const seededRef = useRef(false);
+  const [dirty, setDirty] = useState(false);
+
+  /* Autosave's three moving parts, all refs so `onDefinitionChange` (a `[]`
+     `useCallback`, defined once) always reads the latest value rather than
+     whatever was in scope on mount. Synced from render further down, same
+     convention as `activeRunIdRef`. */
+  const isManagedByCodeRef = useRef(false);
+  const saveMutateRef = useRef<(override: boolean) => void>(() => {});
+  const savePendingRef = useRef(false);
+  const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const onDefinitionChange = useCallback((definition: FlowDefinition) => {
     draft.current = definition;
+    if (!seededRef.current) {
+      seededRef.current = true;
+      persistedDefinitionRef.current = definition;
+      setDirty(false);
+      return;
+    }
+    const persisted = persistedDefinitionRef.current;
+    const changed = persisted !== null && JSON.stringify(definition) !== JSON.stringify(persisted);
+    setDirty(changed);
+
+    if (autosaveTimer.current) {
+      clearTimeout(autosaveTimer.current);
+      autosaveTimer.current = null;
+    }
+    /* A code-managed flow never autosaves — the override is a deliberate,
+       confirmed act (B4), not something a debounce may do on the author's
+       behalf. It still leaves via the manual Save button and its dialog. */
+    if (!changed || !AUTOSAVE_ENABLED || isManagedByCodeRef.current) return;
+    const fire = () => {
+      if (savePendingRef.current) {
+        // A save from a moment ago is still in flight; try again shortly
+        // rather than dropping this edit on the floor.
+        autosaveTimer.current = setTimeout(fire, AUTOSAVE_DEBOUNCE_MS);
+        return;
+      }
+      autosaveTimer.current = null;
+      saveMutateRef.current(false);
+    };
+    autosaveTimer.current = setTimeout(fire, AUTOSAVE_DEBOUNCE_MS);
   }, []);
+
+  // Timers don't stop themselves when the editor unmounts (e.g. navigating
+  // away before the debounce fires).
+  useEffect(() => {
+    return () => {
+      if (autosaveTimer.current) clearTimeout(autosaveTimer.current);
+    };
+  }, []);
+
+  // A closed tab or refresh bypasses the in-app "Back to workflows" guard
+  // entirely — this is the only warning a hard reload or tab close gets.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   /* D2: the drafts of every child flow edited inside this canvas that the
      server does not have yet. A ref for the same reason `draft` is one — it
@@ -383,6 +453,10 @@ export function FlowEditorPage() {
     () => new URLSearchParams(location.search).get('history') === '1',
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /* B2: publishing this flow as a workspace template. Its own state rather
+     than a route, because it is an action on the flow you are editing and
+     leaving the editor to take it would lose the draft. */
+  const [publishOpen, setPublishOpen] = useState(false);
   /* "Test chat" (crew) focuses the always-mounted chat panel input; a bump on
      this counter is the signal the panel focuses on (Task 1.1). */
   const [chatFocusSignal, setChatFocusSignal] = useState(0);
@@ -479,6 +553,7 @@ export function FlowEditorPage() {
   // already visible.
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const isManagedByCode = flowQuery.data?.managed_by === 'code';
+  isManagedByCodeRef.current = isManagedByCode;
 
   /* T4.6: when the last save landed, for the status slot. Held here rather than
      read off `save.submittedAt` because a publish and a test run persist the
@@ -486,21 +561,38 @@ export function FlowEditorPage() {
      count, and only this page can see all three. */
   const [savedAt, setSavedAt] = useState<number | null>(null);
 
+  /* Every path that persists the canvas (Save, Publish, Run) marks the draft
+     clean the same way, so the leave-guard, beforeunload warning and autosave
+     debounce below all see one true "is there unsaved work" answer rather
+     than three approximations of it.
+     Takes the definition that was *actually sent*, not `draft.current` at
+     call time — an edit made while the request was in flight has already
+     moved `draft.current` past what the server has, and marking that clean
+     would silently drop it. */
+  const markPersisted = useCallback((sent: FlowDefinition | null) => {
+    if (!sent) return;
+    persistedDefinitionRef.current = sent;
+    setDirty(JSON.stringify(draft.current) !== JSON.stringify(sent));
+  }, []);
+
   const save = useMutation({
     mutationFn: async (override: boolean) => {
       const definition = draft.current ?? flowQuery.data?.definition ?? undefined;
       const flow = await updateFlow(id, definition ? { definition, override_managed: override } : {});
       // Only once the parent is durable — see `saveChildren`.
       await saveChildren();
-      return flow;
+      return { flow, definition: definition ?? null };
     },
-    onSuccess: (flow) => {
+    onSuccess: ({ flow, definition }) => {
       setRefusal(null);
       setSavedAt(Date.now());
+      markPersisted(definition);
       onFlowChanged(flow);
     },
     onError: setRefusal,
   });
+  saveMutateRef.current = save.mutate;
+  savePendingRef.current = save.isPending;
 
   const onSave = useCallback(() => {
     if (isManagedByCode) setConfirmSaveOpen(true);
@@ -517,13 +609,36 @@ export function FlowEditorPage() {
     [flowQuery.data, save],
   );
 
+  /* Declaring a variable from the step that writes it (§6.7). Deliberately
+     *the same edit* the settings dialog makes rather than a path of its own:
+     appending a `VariableSpec` to the draft and saving is all Flow settings
+     ever did, and a second route that wrote the draft differently is how the
+     two would come to disagree about what a declaration is. Settings keeps the
+     managing — retype, default, remove; it stops being the only door in.
+
+     Re-declaring an existing name is a no-op rather than a duplicate:
+     `validate_flow` refuses a flow that declares one twice, and the notice
+     that calls this only ever names something undeclared, so an arriving
+     duplicate is a double click. */
+  const onDeclareVariable = useCallback(
+    (spec: VariableSpec) => {
+      const base = draft.current ?? flowQuery.data?.definition;
+      if (!base) return;
+      const existing = base.variables ?? [];
+      if (existing.some((row) => row.name === spec.name)) return;
+      onSaveSettings(base.settings ?? {}, [...existing, spec]);
+    },
+    [flowQuery.data, onSaveSettings],
+  );
+
   const publish = useMutation({
     mutationFn: async () => {
       // Publish what's on the canvas: persist the draft first (§WS1). A deliberate
       // publish of a code-managed flow overrides the guard (the banner is shown).
-      if (draft.current) {
+      const definitionAtPublish = draft.current;
+      if (definitionAtPublish) {
         await updateFlow(id, {
-          definition: draft.current,
+          definition: definitionAtPublish,
           override_managed: flowQuery.data?.managed_by === 'code',
         });
       }
@@ -533,10 +648,11 @@ export function FlowEditorPage() {
          while the engine runs its *published* version, which is what the frame
          header's `Draft` chip is there to say. */
       await saveChildren();
-      return publishFlow(id);
+      return { flow: await publishFlow(id), definitionAtPublish };
     },
-    onSuccess: (flow) => {
+    onSuccess: ({ flow, definitionAtPublish }) => {
       setRefusal(null);
+      markPersisted(definitionAtPublish);
       onFlowChanged(flow);
     },
     onError: setRefusal,
@@ -556,9 +672,10 @@ export function FlowEditorPage() {
     mutationFn: async (startNodeId?: string) => {
       // Test the draft as it stands: persist the canvas state first (§6.2). A
       // test-run of a code-managed flow overrides the guard (the banner is shown).
-      if (draft.current) {
+      const definitionAtRun = draft.current;
+      if (definitionAtRun) {
         await updateFlow(id, {
-          definition: draft.current,
+          definition: definitionAtRun,
           override_managed: flowQuery.data?.managed_by === 'code',
         });
       }
@@ -566,14 +683,16 @@ export function FlowEditorPage() {
          saved. It travels as the request's `input` — the same channel the API,
          the CLI, the webhook ingress and the poller already use — so a test run
          and a real one reach the first step by one path. */
-      const fixture = triggerFixture(draft.current ?? editorDefinition, manifests);
-      return startTestRun(id, startNodeId, testRunInput(fixture?.items));
+      const fixture = triggerFixture(definitionAtRun ?? editorDefinition, manifests);
+      const started = await startTestRun(id, startNodeId, testRunInput(fixture?.items));
+      return { started, definitionAtRun };
     },
-    onSuccess: (started) => {
+    onSuccess: ({ started, definitionAtRun }) => {
       // `draft.current` is only populated once the canvas has emitted a
       // change, so a run started on a freshly loaded flow would otherwise
       // report "0 steps" and leave the progress bar meaningless.
       const steps = (draft.current ?? flowQuery.data?.definition)?.nodes.length ?? 0;
+      markPersisted(definitionAtRun);
       setProgress(newRunProgress(started.id, steps));
       setActiveRunId(started.id);
       /* A2: pressing Run is the user saying which execution they mean, so it
@@ -657,6 +776,12 @@ export function FlowEditorPage() {
     },
     onSuccess: (updated) => {
       draft.current = null;
+      // The canvas re-mounts on the new flow_type (keyed below), so its next
+      // emission is a fresh mount echo — let `onDefinitionChange` reseed the
+      // baseline from *that* rather than from `updated.definition` directly
+      // (same normalization mismatch `seededRef` exists to avoid).
+      seededRef.current = false;
+      setDirty(false);
       setSettingsOpen(false);
       onFlowChanged(updated);
     },
@@ -747,11 +872,16 @@ export function FlowEditorPage() {
      header; error-severity lint blocks Publish until it is fixed (DoD-1).
      Warnings (CW-MC 1.4: a member pointing at a deleted tool) still chip the
      canvas but never gate — the run skips the dead id, so blocking would strand
-     a draft on a change made elsewhere in the workspace. */
+     a draft on a change made elsewhere in the workspace.
+
+     The reason names no rule family. It used to say "crew issues", which was
+     honest only while every error-severity rule was a crew topology one; the
+     §6.7 undeclared-write error is the first that is not, and a pipeline with
+     no crew in it being told to fix its crew is worse than saying less. */
   const flowLevelLint = lintIssues.filter((issue) => issue.nodeId === null);
   const publishBlockedReason =
     blockingLint(lintIssues).length > 0
-      ? 'Fix the crew issues on the canvas before publishing'
+      ? 'Fix the problems on the canvas before publishing'
       : null;
   /* T4.3: what the server said when it refused the last save or publish. The
      issue list is the good case; the message is the floor, so a refusal that
@@ -793,6 +923,9 @@ export function FlowEditorPage() {
         to="/flows"
         title="Back to workflows"
         className="flex shrink-0 items-center gap-1.5 rounded-sm px-1.5 py-1 text-sm font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
+        onClick={(event) => {
+          if (dirty && !window.confirm('Leave without saving your changes?')) event.preventDefault();
+        }}
       >
         <ArrowLeft className="h-4 w-4 shrink-0 text-ink-3" aria-hidden />
         <span className="max-md:sr-only">Workflows</span>
@@ -861,24 +994,23 @@ export function FlowEditorPage() {
 
   const actionCluster = (
     <>
-      {/* T4.6: the slot autosave will own. Silent today except while a save is
-          in flight or has just failed — see SaveStatus. */}
+      {/* T4.6: autosave's own receipt — "Saving…" / "Saved · Ns ago" — see
+          SaveStatus. */}
       <SaveStatus state={saveState} savedAt={savedAt} pendingChildren={childDraftCount} />
         {/* T4.2: Save sits *in* the publish cluster rather than beside the run
             control. Both are "commit what I typed"; the run control is "show me
-            what it does". It stays a visible button and does not move into a
-            menu — until autosave lands this is the most-pressed thing here. */}
-        {!AUTOSAVE_ENABLED && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onSave}
-            disabled={save.isPending}
-            icon={<Save className="h-4 w-4" aria-hidden />}
-          >
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
-        )}
+            what it does". Kept as an explicit flush even with autosave on — the
+            moment before Publish or Run, and the code-managed flow's only path
+            in, since that flow never autosaves (see SaveStatus). */}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onSave}
+          disabled={save.isPending}
+          icon={<Save className="h-4 w-4" aria-hidden />}
+        >
+          {save.isPending ? 'Saving…' : 'Save'}
+        </Button>
         <PublishControls
           publishedVersion={flow!.published_version}
           isActive={flow!.is_active}
@@ -910,7 +1042,9 @@ export function FlowEditorPage() {
             icon={
               affordance.kind === 'test_run' ? (
                 <Play className="h-4 w-4 fill-current" aria-hidden />
-              ) : undefined
+              ) : (
+                <MessageSquare className="h-4 w-4" aria-hidden />
+              )
             }
           >
             {affordance.label}
@@ -992,6 +1126,16 @@ export function FlowEditorPage() {
               onSelect={() => setSettingsOpen(true)}
             >
               Workflow settings
+            </MenuItem>
+            {/* B2 (`01` §5): the catalog's own entry point. In the overflow
+                rather than the bar for the same reason as the rest of it —
+                you publish a workflow as a template once, not once a
+                session. */}
+            <MenuItem
+              icon={<Share2 className="h-4 w-4" />}
+              onSelect={() => setPublishOpen(true)}
+            >
+              Publish as template
             </MenuItem>
             <MenuSeparator />
             {/* Both were in the app-shell header T4.1 removed. They are global,
@@ -1139,8 +1283,13 @@ export function FlowEditorPage() {
              which is what carries the new list down. */
           variables={(draft.current ?? editorDefinition)?.variables}
           onEditVariables={() => setSettingsOpen(true)}
+          onDeclareVariable={onDeclareVariable}
           manifests={manifests}
           chatFocusSignal={chatFocusSignal}
+          /* CF3.2: the member panel's "Test this member" asks for the same
+             bump the header's "Test chat" makes, so both routes into the Test
+             tab are one counter and one behaviour. */
+          onTestChat={() => setChatFocusSignal((signal) => signal + 1)}
           onDefinitionChange={onDefinitionChange}
           onLintChange={setLintIssues}
           run={progress}
@@ -1191,6 +1340,9 @@ export function FlowEditorPage() {
           onClose={() => setHistoryOpen(false)}
           onRolledBack={onRolledBack}
         />
+      )}
+      {publishOpen && (
+        <PublishTemplateModal flowId={id} onClose={() => setPublishOpen(false)} />
       )}
       {settingsOpen && (
         <FlowSettingsDialog

@@ -45,7 +45,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type DragEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react';
@@ -90,6 +89,7 @@ import type { CanvasTool } from './canvas-tool';
 import { CommandPalette, type Command } from './CommandPalette';
 import { EmptyCanvasState } from './EmptyCanvasState';
 import { AddStepDialog } from './AddStepDialog';
+import { AddMemberDialog, type CrewPick, type MemberSeed } from './AddMemberDialog';
 import { CanvasActionsProvider } from './canvas-actions';
 import { DrillInProvider, drillInTarget, type TrailStep } from './drill-in';
 import { SubflowGroupNode, SUBFLOW_HEADER_CLASS } from './SubflowGroupNode';
@@ -143,6 +143,7 @@ import {
 } from './subflow-reflow';
 import { NODE_SLOT_W, TILE_SIZE } from './tiles';
 import {
+  crewLeadCanvasNode,
   crewMemberGraph,
   edgeId,
   flowToGraph,
@@ -150,7 +151,9 @@ import {
   graphToFlow,
   newNodeInstance,
   type CanvasNode,
+  MEMBER_NODE_TYPE,
   type MemberCanvasNode,
+  type MemberGhostCanvasNode,
 } from './convert';
 import type { ContextStep } from './composer/context';
 import {
@@ -162,14 +165,18 @@ import {
 import {
   agentReferenceLint,
   agentToolLint,
+  agentsNeedingApproval,
   crewLeadAgentLint,
   crewReferenceLint,
+  subflowReferenceLint,
   crewLint,
   ifBranchLint,
   loopLint,
   memberCapabilityLint,
   pipelineLint,
   requiredParamLint,
+  codeInputLint,
+  portReferenceLint,
   respondLint,
   variableLint,
   CREW_LEAD_TYPES,
@@ -192,7 +199,7 @@ import {
   EMPTY_REGISTRY,
   type DocRegistry,
 } from './canvas-docs';
-import { isProjectedId } from './projection-ids';
+import { isCrewMemberNodeId, isProjectedId } from './projection-ids';
 import {
   addStepToChild,
   applyChildChanges,
@@ -201,11 +208,11 @@ import {
   reconnectInChild,
 } from './subflow-edit';
 import { canRedo, canUndo, docSnapshot, historyReducer, initHistory } from './history';
+import { useCrewLayout } from './crew-layout';
 import { memberToolIds } from './member-capabilities';
 import { mergeMemberDims, partitionCanvasChanges, type MemberDims } from './member-dims';
 import { addMember, applyMemberEdit, removeMember, type MemberRecord } from './members-projection';
 import { nodeIdProblem, renameRefsInParams } from './node-rename';
-import { NodePalette, PALETTE_DRAG_TYPE } from './NodePalette';
 import { AgentConfigDrawer } from './AgentConfigDrawer';
 import { AgentReadthrough } from './AgentReadthrough';
 import { ComposerChatPanel } from './ComposerChatPanel';
@@ -226,7 +233,7 @@ import {
   sidePanelOccupant,
 } from './inspector-layout';
 import { MemberInspector } from './MemberInspector';
-import { MemberNode } from './MemberNode';
+import { MemberGhostNode, MemberNode } from './MemberNode';
 import { MemberReadthrough } from './MemberReadthrough';
 import type { MemberFacet } from './member-readthrough';
 import { ParamPanel } from './ParamPanel';
@@ -236,6 +243,7 @@ import type { NodeRunState, RunProgress } from './run';
 import { RunBody } from './rundrawer/RunBody';
 import { RunDrawer } from './rundrawer/RunDrawer';
 import { RunHeadline } from './rundrawer/RunHeadline';
+import { RunsSummary } from './rundrawer/RunsSummary';
 import { RunListView } from './rundrawer/RunListView';
 import { drawerRightInset, isOverlayMode } from './rundrawer/drawer-layout';
 import { RUN_HISTORY_ENABLED, runListPageSize } from './rundrawer/run-list';
@@ -261,12 +269,8 @@ import { cn } from '../lib/utils';
 
 /** The crew canvas renders two node variants: real flow nodes and the synthetic
  *  member projection (IC1 — the latter never enters the serialized graph). */
-type DisplayNode = CanvasNode | MemberCanvasNode | SubflowGroupNodeType;
+type DisplayNode = CanvasNode | MemberCanvasNode | MemberGhostCanvasNode | SubflowGroupNodeType;
 
-/** How long a click waits to see whether it was the first half of a
- *  double-click. Browsers use ~500ms for their own `dblclick`; this only has to
- *  cover the gap React Flow's `onNodeDoubleClick` actually arrives in, and a
- *  panel that lingers half a second after you click away reads as stuck. */
 /** How long the canvas animates an expand or a collapse for. A shade past the
  *  `moderate` token the transition itself runs on, so the class outlives the
  *  motion rather than cutting it off at the last frame. */
@@ -277,7 +281,12 @@ const REFLOW_SETTLE_MS = 420;
  *  rather than a frame after it has been switched off. */
 const COLLAPSE_HOLD_MS = 340;
 
-const NODE_TYPES = { tamtree: TamtreeNode, member: MemberNode, subflowGroup: SubflowGroupNode };
+const NODE_TYPES = {
+  tamtree: TamtreeNode,
+  member: MemberNode,
+  memberGhost: MemberGhostNode,
+  subflowGroup: SubflowGroupNode,
+};
 
 /** A stable identity for "no trail", so the drill-in context's memo does not
  *  see a new array on every render. */
@@ -312,15 +321,33 @@ const FRAME_FIT = { maxZoom: 1, padding: 0.3 } as const;
  *  Was `{95, 24}` — half the old 190px card. */
 const DROP_OFFSET = { x: TILE_SIZE / 2, y: TILE_SIZE / 2 };
 
-/** The canvas toolbar cluster's rendered width (Add step/Undo/Redo/Move-into-
- *  loop, below) — measured live (Playwright `boundingBox()`), not derived from
- *  CSS: its buttons are icon-only and fixed per `flow_type`, so a documented
+/** The canvas toolbar cluster's rendered width (Add/Undo/Redo/Move-into-loop,
+ *  below) — measured live (Playwright `boundingBox()`), not derived from CSS:
+ *  its buttons are icon-only and fixed per `flow_type`, so a documented
  *  constant is the same trade `CanvasFurniture.tsx`'s own `MINIMAP_W`/
  *  `CANVAS_TOP_PAD` already make for their neighbouring floating chrome.
- *  Re-measure if a button is added/removed from the cluster. Keyed on
- *  `flow_type` because a crew has neither Add step nor Move into loop (both
- *  pipeline-only) — its cluster is just Undo/Redo, much narrower. */
-const TOOLBAR_CLUSTER_WIDTH_PX = { pipeline: 222, crew: 70 } as const;
+ *  Re-measure if a button is added/removed from the cluster.
+ *
+ *  Still keyed on `flow_type`, but for a much smaller reason than before.
+ *  `crew` was **70** — Undo and Redo alone — because a crew had no add button:
+ *  it built from a palette column. CF1.2 gives it the same standing pill a
+ *  pipeline has, so the two clusters now differ by exactly **Move into a loop**
+ *  and its divider, which are genuinely pipeline-only (a crew has no steps to
+ *  put in a loop) — and by the label, where "Add member" runs wider than
+ *  "Add step".
+ *
+ *  **Measured (CF4.1), not derived.** It was 196, arrived at by subtracting the
+ *  loop button from the pipeline's number and guessing the label delta; the
+ *  guess was 11px short, which is 11px of the read-through strip sitting under
+ *  the pill in focus mode. Chrome, both 1280 and 1920 (the cluster is fixed
+ *  width — it does not move with the viewport), rendering this file's own
+ *  cluster markup against the built stylesheet: **223.4** for a pipeline and
+ *  **206.9** for a crew. The pipeline's 222 above is the in-app measurement and
+ *  stays; that the harness read it 1.4px wider is the harness's own error bar,
+ *  so the crew number carries ≤1.5px of slack in the safe direction (too much
+ *  clearance, never too little). Re-measure if a button joins or leaves the
+ *  cluster, or if the label changes. */
+const TOOLBAR_CLUSTER_WIDTH_PX = { pipeline: 222, crew: 207 } as const;
 
 /** `CanvasFurniture`'s zoom-bar row width — the minimap sits *above* it and is
  *  narrower (148px, `MINIMAP_W`), so the bar is the one that sets how far the
@@ -433,6 +460,9 @@ export interface EditorChatDockProps {
   flowId: string;
   /** Bumped by the header's "Test chat" control to focus the chat input. */
   chatFocusSignal?: number;
+  /** CF3.2 — the member the panel's **Test this member** was last pressed for,
+   *  named in the composer's placeholder. Not a scope: see `CrewChatPanel`. */
+  testMember?: string | null;
   /** R2-F-004: the crew Test panel's badge reads this rather than hardcoding
    *  "Draft" — 0 or undefined means never published. */
   publishedVersion?: number;
@@ -535,6 +565,13 @@ export interface EditorSidePanelProps {
   /** Discrete member patch commit — a tools/skills picker toggle (CW-MC 1.3). */
   onMemberCommitPatch?: (patch: Partial<MemberRecord>) => void;
   onMemberRemove?: () => void;
+  /** CF3.2 — the member panel's **Test this member**: focus the crew's docked
+   *  test chat with this member named in it. Omitted on a canvas with no crew
+   *  chat, where the footer then carries no test verb rather than a dead one. */
+  onMemberTest?: () => void;
+  /** CF3.1 — shut the member inspector while keeping the member selected on the
+   *  canvas, mirroring the step panel's close. */
+  onMemberClose?: () => void;
   /** A member capability tile was clicked — focus that facet in the inspector
    *  (Task 3.3). */
   memberFocus?: { facet: MemberFacet; nonce: number } | null;
@@ -552,6 +589,9 @@ export interface EditorSidePanelProps {
    *  and the way to Flow settings from its empty state. */
   variables?: readonly VariableSpec[];
   onEditVariables?: () => void;
+  /** Declare a variable from the step that writes it — passed straight through
+   *  to the step panel's undeclared-write notice. */
+  onDeclareVariable?: (spec: VariableSpec) => void;
   /** C8: every id in execution order, for the inspector's `◂` / `▸` nav. */
   stepOrderIds?: string[];
   /** C8: select another step from the inspector's nav. */
@@ -598,6 +638,10 @@ export interface EditorSidePanelProps {
    *  its own (a close is a look at the workflow, not a deselection, so it
    *  cannot be derived from `selected`). */
   onPanelOpenChange?: (open: boolean) => void;
+  /** Told when the member inspector opens or closes. The right dock track is
+   *  reserved from this, not from canvas selection alone — same split as the
+   *  step panel's `onPanelOpenChange`. */
+  onMemberPanelOpenChange?: (open: boolean) => void;
   /** C7: told the width the panel has been dragged to, and `null` when it has
    *  been reset to "never dragged". Reported *up* rather than applied here
    *  because `--inspector-w` is read by the canvas furniture, the read-through
@@ -863,6 +907,7 @@ export function EditorChatDock({
   flowType = 'pipeline',
   flowId,
   chatFocusSignal,
+  testMember,
   publishedVersion,
   selectedId,
   contextSteps,
@@ -920,7 +965,12 @@ export function EditorChatDock({
     />
   );
   const crewChat = showCrewChat && (
-    <CrewChatPanel flowId={flowId} focusSignal={chatFocusSignal} publishedVersion={publishedVersion} />
+    <CrewChatPanel
+      flowId={flowId}
+      focusSignal={chatFocusSignal}
+      testMember={testMember}
+      publishedVersion={publishedVersion}
+    />
   );
 
   /* The three chat arrangements are mutually exclusive by construction
@@ -1070,6 +1120,8 @@ export function EditorSidePanel({
   onMemberModelChange,
   onMemberCommitPatch,
   onMemberRemove,
+  onMemberTest,
+  onMemberClose,
   memberFocus,
   onRunFrom,
   runFromDisabledReason,
@@ -1077,6 +1129,7 @@ export function EditorSidePanel({
   runPending,
   variables,
   onEditVariables,
+  onDeclareVariable,
   stepOrderIds,
   onSelectStep,
   otherRunningStep,
@@ -1095,6 +1148,7 @@ export function EditorSidePanel({
   reopenSignal,
   closeSignal,
   onPanelOpenChange,
+  onMemberPanelOpenChange,
   onInspectorWidthChange,
   onInsertDockOpenChange,
 }: EditorSidePanelProps) {
@@ -1128,6 +1182,10 @@ export function EditorSidePanel({
      boolean because re-asking on the step already selected changes no other
      prop, and that has to still work. */
   const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(selected));
+  /* Shut until `reopenSignal` asks — the same contract as the step panel. A
+     member used to open on selection alone, which made every pass over the crew
+     canvas throw the dock open under every click. */
+  const [memberPanelOpen, setMemberPanelOpen] = useState(false);
   /* Whether the drawer existed-open from its very first render, which is the
      only case the arrival keyframe is for. Captured once: a later open is a
      transition, not an arrival. */
@@ -1136,8 +1194,9 @@ export function EditorSidePanel({
   useEffect(() => {
     if (reopenSignal === lastReopenSignal.current) return;
     lastReopenSignal.current = reopenSignal;
-    setInspectorOpen(true);
-  }, [reopenSignal]);
+    if (selectedMember) setMemberPanelOpen(true);
+    else if (selected) setInspectorOpen(true);
+  }, [reopenSignal, selectedMember, selected]);
 
   /* And shut again when the canvas says so. Without this the panel was sticky:
      open it on one step and every later single click *showed that step's
@@ -1150,15 +1209,16 @@ export function EditorSidePanel({
     if (closeSignal === lastCloseSignal.current) return;
     lastCloseSignal.current = closeSignal;
     setInspectorOpen(false);
+    setMemberPanelOpen(false);
   }, [closeSignal]);
 
-  /* A crew member and the config facet keep opening on selection, and the
-     asymmetry is the point: neither has a double-click or a pencil to ask with,
-     and this panel is the only place either one exists at all. A step has three
-     other ways in and a canvas you want to see past. */
   useEffect(() => {
-    if (occupant === 'member' || occupant === 'config') setInspectorOpen(true);
-  }, [occupant]);
+    if (!selectedMember) setMemberPanelOpen(false);
+  }, [selectedMember]);
+
+  useEffect(() => {
+    onMemberPanelOpenChange?.(Boolean(selectedMember) && memberPanelOpen);
+  }, [selectedMember, memberPanelOpen, onMemberPanelOpenChange]);
 
   // The canvas moves with the drawer, so it has to be told. Reported from an
   // effect rather than from the close handler because the panel also opens
@@ -1186,6 +1246,12 @@ export function EditorSidePanel({
       onInput={onParamInput}
       onCommit={onParamCommit}
       onCredentialChange={onCredentialChange}
+      /* CF4.1 — crew-specific, and here is why, so the next reader does not
+         file it as drift: "Run from here" is a partial *test run*, and a crew
+         has no test run at all. Its executions are conversations (the header
+         gives a crew "Test chat" where a pipeline gets "Run", `run-affordance`),
+         and the run API 409s a crew. Suppressed rather than disabled because
+         there is no state in which it becomes available. */
       onRunFrom={
         onRunFrom && selectedId && !showCrewChat ? () => onRunFrom(selectedId) : undefined
       }
@@ -1202,6 +1268,7 @@ export function EditorSidePanel({
       onNoteCommit={onNoteCommit}
       variables={variables}
       onEditVariables={onEditVariables}
+      onDeclareVariable={onDeclareVariable}
       runState={selectedRunState}
       runFinished={selectedRunFinished}
       onDuplicate={onDuplicateNode}
@@ -1238,7 +1305,7 @@ export function EditorSidePanel({
           onClose={onCloseConfigFacet ?? (() => {})}
         />
       )}
-      {!configFacet && selectedMember && (
+      {!configFacet && selectedMember && memberPanelOpen && (
         <MemberInspector
           member={selectedMember.data.member}
           onInput={onMemberInput ?? (() => {})}
@@ -1246,9 +1313,21 @@ export function EditorSidePanel({
           onCommit={onParamCommit ?? (() => {})}
           onCommitPatch={onMemberCommitPatch}
           onRemove={onMemberRemove ?? (() => {})}
+          onTest={onMemberTest}
+          onClose={onMemberClose}
           focusFacet={memberFocus}
           readOnly={composerBusy}
         />
+      )}
+      {!configFacet && selectedMember && !memberPanelOpen && (
+        <button
+          type="button"
+          onClick={() => setMemberPanelOpen(true)}
+          className="absolute right-5 top-1/2 z-30 flex min-h-[40px] -translate-y-1/2 items-center gap-2 rounded-full border border-line-2 bg-surface px-3.5 text-sm font-[650] text-ink-2 shadow-pop hover:border-brand hover:text-brand-ink"
+        >
+          <SlidersHorizontal className="h-4 w-4" aria-hidden />
+          Configure member
+        </button>
       )}
       {stepPanel && (
         <>
@@ -1384,6 +1463,11 @@ export interface FlowCanvasProps {
   flowName?: string;
   /** Bumped by the header's "Test chat" control to focus the crew chat input. */
   chatFocusSignal?: number;
+  /** Ask for that same bump from inside the canvas (CF3.2's **Test this
+   *  member**). The counter is the page's — it owns the header control that
+   *  also bumps it — so the canvas asks rather than keeping a second one and
+   *  summing the two, which is how a signal starts arriving twice. */
+  onTestChat?: () => void;
   /** Called with the serialized draft after every graph edit (P2.6 save). */
   onDefinitionChange?: (definition: FlowDefinition) => void;
   /** D2: the drafts of every **child** flow edited in this canvas that the
@@ -1407,6 +1491,9 @@ export interface FlowCanvasProps {
    *  and the way to Flow settings from its empty state. */
   variables?: readonly VariableSpec[];
   onEditVariables?: () => void;
+  /** Declare a variable from the step that writes it — passed straight through
+   *  to the step panel's undeclared-write notice. */
+  onDeclareVariable?: (spec: VariableSpec) => void;
   /** Partial execution (P3.4): start a test run from the given step. */
   onRunFrom?: (nodeId: string) => void;
   /** Disables "Run from here" while a run is already in flight. */
@@ -1455,6 +1542,7 @@ function FlowCanvasInner({
   flowId,
   flowName,
   chatFocusSignal,
+  onTestChat,
   onDefinitionChange,
   onChildDraftsChange,
   savedChildren,
@@ -1462,6 +1550,7 @@ function FlowCanvasInner({
   run,
   variables,
   onEditVariables,
+  onDeclareVariable,
   onRunFrom,
   runPending,
   onStopAndRun,
@@ -1517,6 +1606,18 @@ function FlowCanvasInner({
      stay `visibility:hidden` forever (v12 can't retain measured dims for our
      re-projected, unmeasured node objects). Real-node changes never land here. */
   const [memberDims, setMemberDims] = useState<MemberDims>({});
+  /* CF5: where this crew's members have been dragged, per user per flow. Not in
+     the document — `crew-layout.ts` explains why a member's position cannot be —
+     so it lives beside `memberDims` rather than in `nodes` state, and it is
+     applied to the projection at display time exactly as the measured dims are. */
+  const { layout: crewLayout, place: placeMember, forget: forgetMemberLayout } =
+    useCrewLayout(flowId);
+  /* The crew lead, mirrored for `handleNodesChange`. A drop is stored as an
+     offset from the lead, and that callback is React Flow's own — rebuilding it
+     on every node edit would re-register the canvas's change handler on every
+     keystroke, which is the churn `docRegistryRef` exists to avoid. */
+  const crewLeadRef = useRef<CanvasNode | null>(null);
+  crewLeadRef.current = crewLeadCanvasNode(nodes);
   /* Task 3.2: the agent-config drawer, opened by a read-through tile. Holds the
      agent to configure and the facet whose section to scroll to — null when the
      drawer is closed, so the editor route (and the crew chat) never unmounts. */
@@ -1793,7 +1894,12 @@ function FlowCanvasInner({
          which is what `handleNodesChange` does for these nodes too — a
          projected node's `selected` is stamped from `selectedIds`/`selectedId`
          every render, so those two *are* its selection. */
-      if (parseSubflowNodeId(nodeId)) {
+      /* Projected ids (`sub:…` child steps, `member:…` crew members) are not
+         in `nodes` state, so `selectNodeById` would return without selecting
+         them — which is how a double-click on a crew member used to do
+         nothing at all. Same branch as a child step: stamp the two selection
+         flags the display graph reads, and drop any real tile that was lit. */
+      if (parseSubflowNodeId(nodeId) || isCrewMemberNodeId(nodeId)) {
         /* The mirror of the note in `selectNodeById`: this branch owns the two
            ids a projected node reads, and the parent's own tiles carry a flag
            it cannot reach. Without clearing them the step you came *from* stays
@@ -2137,12 +2243,48 @@ function FlowCanvasInner({
     void setViewport(restoreViewport);
   }, [restoreViewport, nodes.length, setViewport]);
 
+  /* A1/A3: the run this editor is showing — `?run=`, and nothing else.
+     `drawerRunId = run?.runId ?? latestRunId` used to decide this further down,
+     and that one line is what let a schedule firing (or a teammate pressing
+     Run) repaint the whole canvas from a different execution between two
+     refetches. There is no fallback now: no `?run=` is *build mode*, which
+     paints nothing (D4).
+
+     `live` is this session's stream only while it *is* the pinned run — pin an
+     older run mid-flight and the stream stops describing what is on screen, so
+     it is withheld rather than blended in.
+
+     Declared ahead of `useRunDrawer` (moved up from its A3 neighbours below)
+     because the drawer's opening mode needs the answer at mount. */
+  const editorRun = useEditorRun(run);
+  const pinnedRunId = editorRun.runId;
+  const live = editorRun.live;
+
   /* A1: the run drawer's mode and height. Owned here, not by the drawer, because
      the drawer has two mount points — a row of the canvas column when docked,
      an overlay of the whole editor grid when expanded — and a component that
      moves between them unmounts on the way. See `useRunDrawer`. Declared above
-     the key handlers because the escape chain below reads it. */
-  const runDrawer = useRunDrawer();
+     the key handlers because the escape chain below reads it. Opens docked when
+     the URL already pins a run — a deep link or "reveal the failed step" landed
+     here to show that run, not to hide it — and collapsed otherwise, for both
+     flow types, so a plain visit to the editor starts on the canvas rather than
+     the run history. */
+  const runDrawer = useRunDrawer(pinnedRunId ? 'docked' : 'collapsed');
+
+  /* Pinning a run after mount — pressing Run, stepping Newer/Older, picking a
+     row once the list is open — opens a folded drawer the same way
+     `jumpToFailure`/`showApproval` already do for a failure or a parked gate:
+     a fresh `?run=` is the reader asking to see that run, and a drawer that
+     stayed collapsed under it would answer with silence. Only the empty→set
+     edge fires, so stepping between two already-pinned runs (Newer/Older)
+     leaves a manually-collapsed drawer alone. */
+  const wasPinned = useRef(Boolean(pinnedRunId));
+  useEffect(() => {
+    if (pinnedRunId && !wasPinned.current && runDrawer.mode === 'collapsed') {
+      runDrawer.setMode('docked');
+    }
+    wasPinned.current = Boolean(pinnedRunId);
+  }, [pinnedRunId, runDrawer]);
 
   /* C3: the mount point full-editor overlays portal into — see
      `EditorSidePanelProps.overlayHost`. State rather than a ref, because the
@@ -2221,6 +2363,15 @@ function FlowCanvasInner({
      arming the canvas; the blur/visibility reset stops the class sticking when
      the tab is switched away mid-hold. */
   const [pickerOpen, setPickerOpen] = useState(false);
+  /* CF1.2: the crew's own catalogue. A separate flag rather than a mode on
+     `pickerOpen`, because the two dialogs answer different questions and only
+     one of them is ever reachable on a given canvas — `addPickerOpen` below is
+     the single "some catalogue is open" predicate every guard reads, so no
+     shortcut has to know which flow type it is on. */
+  const [memberPickerOpen, setMemberPickerOpen] = useState(false);
+  /* What `flow_type` is allowed to decide (DoD 1): the *vocabulary* — which
+     catalogue the one add gesture opens. Never where a control sits. */
+  const isCrew = definition.flow_type === 'crew';
   /* The step a `+` on a tile was pressed on, so the dialog appends after *that*
      step rather than after whatever happened to be selected. Null for every
      other route into the dialog, which keeps their behaviour unchanged. */
@@ -2236,6 +2387,26 @@ function FlowCanvasInner({
      insert mode rather than opening a second one — same surface, different
      question. */
   const [insertTarget, setInsertTarget] = useState<EdgeInsertTarget | null>(null);
+  /* CF1.2: one gesture, two vocabularies. Every standing route into "add
+     something" — the floating pill, `/`, ⌘K, the empty state — calls this and
+     the flow type decides which catalogue opens. Before it, the crew had no
+     standing route at all: `flow_type === 'pipeline'` gated the pill, commented
+     "a crew builds from its palette column, not from the catalogue", which was
+     the divergence written down. There is no palette column any more.
+     `pickerQuery` is shared because it is the same handover from ⌘K either way:
+     a word that matched no command. */
+  const openAddCatalogue = useCallback(
+    (query?: string) => {
+      setPickerQuery(query);
+      if (isCrew) setMemberPickerOpen(true);
+      else setPickerOpen(true);
+    },
+    [isCrew],
+  );
+  /* "Some catalogue is open", for the shortcut guards. They stand aside for one
+     rather than stacking a second search on top of the first, and none of them
+     needs to know which flow type it is on. */
+  const catalogueOpen = pickerOpen || memberPickerOpen || insertTarget !== null;
   /* "This step has more than one output — connect one to continue." Set by a
      splice that could only wire its upstream half; cleared as soon as the step
      has an outgoing connection, by any route. */
@@ -2332,20 +2503,6 @@ function FlowCanvasInner({
     },
     [composerBusy],
   );
-
-  /* A1/A3: the run this editor is showing — `?run=`, and nothing else.
-     `drawerRunId = run?.runId ?? latestRunId` used to decide this further down,
-     and that one line is what let a schedule firing (or a teammate pressing
-     Run) repaint the whole canvas from a different execution between two
-     refetches. There is no fallback now: no `?run=` is *build mode*, which
-     paints nothing (D4).
-
-     `live` is this session's stream only while it *is* the pinned run — pin an
-     older run mid-flight and the stream stops describing what is on screen, so
-     it is withheld rather than blended in. */
-  const editorRun = useEditorRun(run);
-  const pinnedRunId = editorRun.runId;
-  const live = editorRun.live;
 
   /* Live run progress → the tile's state layer, plus the failure reason and
      the run it belongs to (so the failed tile's chip can link to the trace).
@@ -2797,6 +2954,11 @@ function FlowCanvasInner({
               isFieldVisible(field, node.data.instance.params, node.data.manifest?.params ?? []),
           )
           .map((field) => ({ name: field.name, label: field.label })),
+        /* Which outputs this step declares, for `portReferenceLint`. Names
+           only — the rule asks "does this step have a port called that", and
+           nothing about the port's type. Absent when the manifest is not in
+           hand, which is what lets that rule stay silent rather than guess. */
+        outputs: node.data.manifest?.outputs?.map((port) => port.name),
       })),
     [nodes],
   );
@@ -2810,10 +2972,12 @@ function FlowCanvasInner({
     ];
   }, [definition.flow_type, lintNodes]);
 
-  /* §6.7 variables: a read of something undeclared, and a declared variable
-     nothing ever sets. Both warnings — the engine blocks the undeclared *write*
-     at save, but a read has a defined runtime meaning (nothing) and blocking on
-     it would make a flow unsaveable half way through renaming a variable. */
+  /* §6.7 variables, three rules on the read/write asymmetry: a read of
+     something undeclared and a declared variable nothing ever sets are
+     warnings (a read resolves to nothing, and blocking would make a flow
+     unsaveable half way through renaming a variable); an undeclared *write* is
+     an error, because `validate_flow` refuses that save outright (D-V7) and
+     the canvas is only saying so before the 422. */
   const variableIssues = useMemo(
     () => variableLint(definition.variables, lintNodes),
     [definition.variables, lintNodes],
@@ -2833,10 +2997,12 @@ function FlowCanvasInner({
     [definition.flow_type, lintNodes, agentCatalog.data],
   );
 
-  /* Phase 3 task 3.3: a pipeline step whose agent carries a side-effecting tool.
-     Those tools cannot run here — a pipeline step has no §6.8 approval seam — so
-     the node refuses the whole step at run time. Warning, not error: the
-     `side_effecting` flag lives on the tool catalog, so a tool that starts
+  /* Phase 3 task 3.3: a pipeline step whose agent carries an approval-gated tool.
+     A side-effecting tool cannot run here — a pipeline step has no §6.8 approval
+     seam — *unless* its attachment carries `allow_autonomous`, the per-tool
+     opt-out the node and the crew harness both honor; those are excluded here so
+     the canvas does not warn about a step that will run fine. Warning, not error:
+     the `side_effecting` flag lives on the tool catalog, so a tool that starts
      needing approval tomorrow must not retroactively block Publish on a draft
      that was legal when it was written. Same `['agents']` entry again — the
      resolved tool summaries ride along with the agent list (D-AI4). */
@@ -2845,9 +3011,7 @@ function FlowCanvasInner({
       agentToolLint(
         definition.flow_type,
         lintNodes,
-        agentCatalog.data?.items
-          .filter((agent) => agent.tools.some((tool) => tool.side_effecting))
-          .map((agent) => agent.id) ?? null,
+        agentsNeedingApproval(agentCatalog.data?.items),
       ),
     [definition.flow_type, lintNodes, agentCatalog.data],
   );
@@ -2868,6 +3032,25 @@ function FlowCanvasInner({
           .map((flow) => ({ id: flow.id, published: flow.published_version > 0 })) ?? null,
       ),
     [definition.flow_type, lintNodes, flowCatalog.data],
+  );
+
+  /* P12: a Sub-workflow step or a Loop body pointing at a flow that no longer
+     exists, or at one with no published version — the other two thirds of the
+     refusal `_plan_node` makes, which until now only the Crew case warned about.
+     A template installs its sub-flows as drafts (§17.9), so this is the first
+     thing an author sees instead of a run that dies naming a bare UUID. The
+     whole catalog, not the crew slice: a Sub-workflow step may point at any
+     pipeline. Same `['flows']` cache entry, so no extra fetch. */
+  const subflowRefIssues = useMemo(
+    () =>
+      subflowReferenceLint(
+        lintNodes,
+        flowCatalog.data?.items.map((flow) => ({
+          id: flow.id,
+          published: flow.published_version > 0,
+        })) ?? null,
+      ),
+    [lintNodes, flowCatalog.data],
   );
 
   /* Phase 7 task 7.5: a Loop step whose while-condition reads nothing from the
@@ -2901,6 +3084,20 @@ function FlowCanvasInner({
      Warning: the engine drops items on an unwired branch rather than
      refusing the run. */
   const ifBranchIssues = useMemo(() => ifBranchLint(lintNodes, edges), [lintNodes, edges]);
+
+  /* A reference to an output a step does not have — `$node("if_1", "maybe")`,
+     or a bare `$node("if_1")` on a step that has no `main` at all. Warning:
+     D-V7's read/write asymmetry says a *read* must stay saveable mid-edit, and
+     rewiring passes through states where a branch is briefly gone. */
+  const portRefIssues = useMemo(() => portReferenceLint(lintNodes), [lintNodes]);
+
+  /* Two Input Data rows sharing a name. Error, not warning, and deliberately
+     the opposite call from `portRefIssues` directly above: `build_inputs`
+     refuses a duplicate outright, so there is no rewiring that passes through
+     this state and no form in which the flow runs. Chipped here because the
+     insert picker used to create them — the failure otherwise surfaced a run
+     later, on a node whose code never executed. */
+  const codeInputIssues = useMemo(() => codeInputLint(lintNodes), [lintNodes]);
 
   /* The lead's own dangling-agent rule, the counterpart to the member one
      below. Error, not warning: the harness resolves the lead's agent with the
@@ -2958,12 +3155,15 @@ function FlowCanvasInner({
       ...agentRefIssues,
       ...agentToolIssues,
       ...crewRefIssues,
+      ...subflowRefIssues,
       ...crewLeadIssues,
       ...memberIssues,
       ...variableIssues,
       ...loopIssues,
       ...respondIssues,
       ...ifBranchIssues,
+      ...portRefIssues,
+      ...codeInputIssues,
       ...requiredParamIssues,
     ],
     [
@@ -2971,12 +3171,15 @@ function FlowCanvasInner({
       agentRefIssues,
       agentToolIssues,
       crewRefIssues,
+      subflowRefIssues,
       crewLeadIssues,
       memberIssues,
       variableIssues,
       loopIssues,
       respondIssues,
       ifBranchIssues,
+      portRefIssues,
+      codeInputIssues,
       requiredParamIssues,
     ],
   );
@@ -3486,9 +3689,9 @@ function FlowCanvasInner({
       {
         id: 'add-step',
         group: 'Actions',
-        label: 'Add a step',
+        label: isCrew ? 'Add to your crew' : 'Add a step',
         hint: 'browse the library',
-        run: () => setPickerOpen(true),
+        run: () => openAddCatalogue(),
       },
     ];
     if (onTestRun) {
@@ -3544,6 +3747,8 @@ function FlowCanvasInner({
     }));
     return [...actions, ...steps];
   }, [
+    isCrew,
+    openAddCatalogue,
     onTestRun,
     runPending,
     showMiniMap,
@@ -3566,13 +3771,13 @@ function FlowCanvasInner({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'k' || !(event.metaKey || event.ctrlKey)) return;
-      if (pickerOpen || insertTarget) return;
+      if (catalogueOpen) return;
       event.preventDefault();
       setPaletteOpen((value) => !value);
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [pickerOpen, insertTarget]);
+  }, [catalogueOpen]);
 
   /* T4.3: `/` opens the add-step dialog with the current selection as context —
      the keyboard's own `+`, and the shortcut every canvas tool has trained
@@ -3584,15 +3789,15 @@ function FlowCanvasInner({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (pickerOpen || insertTarget || paletteOpen) return;
+      if (catalogueOpen || paletteOpen) return;
       if (isEditableTarget(event.target)) return;
       if (composerBusy) return; // soft freeze (§20.3)
       event.preventDefault();
-      setPickerOpen(true);
+      openAddCatalogue();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [pickerOpen, insertTarget, paletteOpen, composerBusy]);
+  }, [catalogueOpen, paletteOpen, composerBusy, openAddCatalogue]);
 
   /* A1 gives the run view the whole window; **D4** (answered 2026-08-17) decides
      which key does it.
@@ -3615,13 +3820,13 @@ function FlowCanvasInner({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'f' && event.key !== 'F') return;
       if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return;
-      if (pickerOpen || insertTarget || paletteOpen) return;
+      if (catalogueOpen || paletteOpen) return;
       event.preventDefault();
       runDrawer.toggleExpand();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [pickerOpen, insertTarget, paletteOpen, runDrawer]);
+  }, [catalogueOpen, paletteOpen, runDrawer]);
 
   /* The prompt has done its job the moment the step is wired to anything, and
      it must not outlive the step itself (undo of the splice). Watching the
@@ -3651,18 +3856,6 @@ function FlowCanvasInner({
      selected. `appendAfter` already does the placement and the main→main wire;
      this only supplies a different anchor. */
 
-  /* Handed to the tiles by context — see `canvas-actions.tsx` for why not
-     through node data. */
-  const onDragOver = useCallback(
-    (event: DragEvent) => {
-      if (composerBusy) return; // soft freeze (§20.3): no drop cursor either
-      if (!event.dataTransfer.types.includes(PALETTE_DRAG_TYPE)) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = 'move';
-    },
-    [composerBusy],
-  );
-
 
   /* The expand-time reflow's two halves (`subflow-reflow.ts`), both refs for the
      same reason `frameOrigins` is one: they are inputs to a derivation, never
@@ -3688,6 +3881,7 @@ function FlowCanvasInner({
         realChanges,
         memberDims: measured,
         projectedSelection,
+        memberMoves,
         subflowChanges,
       } = partitionCanvasChanges(changes);
       /* A child's steps are edited in place now, so their changes land in that
@@ -3755,6 +3949,18 @@ function FlowCanvasInner({
       if (Object.keys(measured).length > 0) {
         setMemberDims((prev) => mergeMemberDims(prev, measured));
       }
+      /* CF5: a dragged member goes to the crew layout, which is where its
+         position lives. Every frame moves the state so the tile follows the
+         cursor; only the frame that ends the gesture (`dragging === false`) is
+         written to storage — the same one-gesture/one-commit granularity a
+         child's drag uses above. Without a lead there is nothing to measure the
+         offset from, and there is also no member on screen to have dragged. */
+      const lead = crewLeadRef.current;
+      if (lead && memberMoves.length > 0) {
+        for (const move of memberMoves) {
+          placeMember(move.id, lead.data.instance.position, move.position, !move.dragging);
+        }
+      }
       /* Owning projected selection here is what lets a member or a child's step
          be selected at all: their `selected` flags are stamped from `selectedId`
          / `selectedIds` below, so if these changes were dropped the flags could
@@ -3809,7 +4015,7 @@ function FlowCanvasInner({
         );
       }
     },
-    [onNodesChange],
+    [onNodesChange, placeMember],
   );
 
   /* Track selection for the inspector; React Flow reports the full selection,
@@ -4208,40 +4414,6 @@ function FlowCanvasInner({
     return offsets;
   }, [subflowGraph, nodes, collapsing]);
 
-  /**
-   * The open frame a flow-coordinate point falls inside, or null for the
-   * parent's own ground.
-   *
-   * The frame's box is the step node's position plus the size the projection
-   * gave it — both already in state, so no measuring. This is what decides
-   * which document a palette drop lands in, and a drop 10px either side of the
-   * edge has to land in different flows for the frame to mean anything.
-   */
-  const frameAt = useCallback(
-    (point: { x: number; y: number }): string | null => {
-      for (const [stepId, frame] of subflowGraph.frames) {
-        if (frame.kind !== 'expanded') continue;
-        const node = nodes.find((candidate) => candidate.id === stepId);
-        if (!node) continue;
-        /* Where the frame is *drawn*, which is where the pointer was: a frame
-           to the right of another open frame is itself reflowed, and hit-testing
-           its stored position would put its box a few hundred pixels left of the
-           thing the user aimed at. */
-        const origin = toDisplay(node.position, offsetOf(nodeOffsets, stepId));
-        if (
-          point.x >= origin.x &&
-          point.x <= origin.x + frame.width &&
-          point.y >= origin.y &&
-          point.y <= origin.y + frame.height
-        ) {
-          return stepId;
-        }
-      }
-      return null;
-    },
-    [subflowGraph, nodes, nodeOffsets],
-  );
-
   /** Add a step to the child `stepId`'s frame, at a point in flow coordinates,
    *  optionally wired after one of that child's own steps. */
   const addStepInFrame = useCallback(
@@ -4362,26 +4534,14 @@ function FlowCanvasInner({
     [appendAfter, composerBusy, nodes, nodeOffsets, subflowGraph, addStepInFrame],
   );
 
-  const onDrop = useCallback(
-    (event: DragEvent) => {
-      const name = event.dataTransfer.getData(PALETTE_DRAG_TYPE);
-      const manifest = manifests.get(name);
-      if (!manifest) return;
-      event.preventDefault();
-      const position = screenToFlowPosition({ x: event.clientX, y: event.clientY });
-      const centred = { x: position.x - DROP_OFFSET.x, y: position.y - DROP_OFFSET.y };
-      /* A drop inside an open frame belongs to that child. Hit-tested on the
-         *centred* point — the same one the step will sit at — so what lands
-         matches where the tile was released rather than where the cursor was. */
-      const frame = frameAt(centred);
-      if (frame) {
-        addStepInFrame(frame, manifest, centred);
-        return;
-      }
-      addNode(manifest, centred);
-    },
-    [addNode, addStepInFrame, frameAt, manifests, screenToFlowPosition],
-  );
+  /* CF1.3: a step used to arrive on the canvas by being *dragged* off the
+     palette column, and `onDragOver`/`onDrop` were how it landed —
+     `application/tamtree-node` carrying the manifest name. The pipeline lost
+     its rail in T4.3 and the crew lost its column here, so nothing produces
+     that drag type any more and both handlers are gone with it. A step is
+     added by picking it; where it lands comes from which `+` was pressed
+     (`onPaletteAdd`, `addAfterStep`, `insertIntoEdge`), which is the same
+     placement the drop was choosing by hand. */
 
   /* Which flow each open frame is showing, so a `sub:` id can be traced back to
      the document it belongs to. */
@@ -4473,8 +4633,8 @@ function FlowCanvasInner({
      ONLY into the React Flow display graph below — never into `nodes` state —
      so `graphToFlow` never sees them and IC1 holds by construction. */
   const memberGraph = useMemo(
-    () => crewMemberGraph(definition.flow_type, nodes),
-    [definition.flow_type, nodes],
+    () => crewMemberGraph(definition.flow_type, nodes, crewLayout),
+    [definition.flow_type, nodes, crewLayout],
   );
   const displayNodes = useMemo<DisplayNode[]>(() => {
     /* An expanded step becomes the frame: same node, same id, same handles,
@@ -4702,12 +4862,55 @@ function FlowCanvasInner({
         data: { ...edge.data, runState, portLabel, insertable, count, proposed, lane },
       };
     });
-    return [...decorated, ...ghostGraph.edges, ...memberGraph.edges, ...subflowGraph.edges];
-  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy, proposalView, ghostGraph]);
+    /* Projected edges (`member:…`, ghost delegate, sub-flow preview) are not in
+       `useEdgesState` and ship `selectable: false`, so React Flow never marks
+       them selected when their endpoint tile is — which is exactly when the
+       lead's delegate lines should go brand, same as a pipeline edge beside a
+       chosen step. Stamp it here from `selectedId`, the same flag the member
+       tile reads. */
+    const highlightIfConnected = (edge: Edge): Edge => {
+      if (!selectedId || (edge.source !== selectedId && edge.target !== selectedId)) return edge;
+      return edge.selected ? edge : { ...edge, selected: true };
+    };
+    return [
+      ...decorated,
+      ...ghostGraph.edges.map(highlightIfConnected),
+      ...memberGraph.edges.map(highlightIfConnected),
+      ...subflowGraph.edges.map(highlightIfConnected),
+    ];
+  }, [edges, nodes, memberGraph, subflowGraph, runGraphState, composerBusy, proposalView, ghostGraph, selectedId]);
+  /* The ghost is in `memberGraph.nodes` too and is `selectable: false`, so it
+     can never be `selectedId` — but the narrowing has to be written down
+     anyway: everything downstream reads `data.member`, which a ghost does not
+     have. Narrowed on the node *type* rather than on the shape, because that is
+     the thing that is actually true. */
   const selectedMember = useMemo(
-    () => memberGraph.nodes.find((node) => node.id === selectedId) ?? null,
+    () =>
+      memberGraph.nodes.find(
+        (node): node is MemberCanvasNode =>
+          node.type === MEMBER_NODE_TYPE && node.id === selectedId,
+      ) ?? null,
     [memberGraph, selectedId],
   );
+
+  /* CF3.2 — who the test chat was last opened *for*. The chat itself is not
+     scoped: a crew runs as one conversation, and there is no server route that
+     exercises a single member (deferred #3). So this is exactly what it says —
+     the name the composer's placeholder puts in front of you, so a message
+     typed straight after pressing the button is written to the crew *about*
+     the member you were reading. It clears with the selection, because a name
+     left in the placeholder after you have moved on is a claim about a member
+     nothing on the screen still names. */
+  const [testMember, setTestMember] = useState<string | null>(null);
+  const selectedMemberId = selectedMember?.id ?? null;
+  useEffect(() => {
+    setTestMember(null);
+  }, [selectedMemberId]);
+  const onMemberTest = useCallback(() => {
+    if (!selectedMember) return;
+    setTestMember(selectedMember.data.member.name || 'this member');
+    onTestChat?.();
+  }, [selectedMember, onTestChat]);
 
   /* Task 2.3 / W3: the read-through capability strip targets the crew lead
      (crew canvases only) or an `agent_step` (any canvas — it's an ordinary
@@ -4741,7 +4944,7 @@ function FlowCanvasInner({
     : undefined;
   const readthroughRightInset = `calc(${panelOpen ? 'var(--inspector-w)' : `${FLOAT_INSET_PX}px`} + ${FURNITURE_ROW_WIDTH_PX + READTHROUGH_NEIGHBOUR_GAP_PX}px)`;
 
-  const showCrewChat = definition.flow_type === 'crew';
+  const showCrewChat = isCrew;
 
   /* With a step selected the inspector floats over the canvas rather than
      taking a track beside it, so the grid must not reserve one — a reserved
@@ -4749,9 +4952,10 @@ function FlowCanvasInner({
      section of the app rather than a card on the workflow. Same helper the
      panel itself reads, so the two can never disagree about who holds the
      cell. */
+  const [memberPanelOpen, setMemberPanelOpen] = useState(false);
   const rightOccupant = sidePanelOccupant({
     configFacet: Boolean(configFacet),
-    selectedMember: Boolean(selectedMember),
+    selectedMember: Boolean(selectedMember) && memberPanelOpen,
     selectedNode: Boolean(selected),
   });
   /* Commit an edit to the selected member back onto its lead Agent node's
@@ -4814,33 +5018,63 @@ function FlowCanvasInner({
           : node,
       ),
     );
+    /* The ids of every member after this one shift down by one, so the layout
+       has to shift with them or a dropped position lands on the wrong member
+       (CF5). `withMemberRemoved` does both halves. */
+    forgetMemberLayout(memberId);
     pendingCommit.current = true;
     setSelectedId(null); // the member node is gone
-  }, [selectedMember, setNodes, composerBusy]);
+  }, [selectedMember, setNodes, composerBusy, forgetMemberLayout]);
 
-  /* Palette "Add member": append a blank member to the crew lead. */
-  const onAddMember = useCallback(() => {
-    if (composerBusy) return; // soft freeze (§20.3), as for the palette's steps
-    setNodes((current) => {
-      const lead = current.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
-      if (!lead) return current;
-      const existing = Array.isArray(lead.data.instance.params.members)
-        ? (lead.data.instance.params.members as unknown[]).length
-        : 0;
-      return current.map((node) =>
-        node.id === lead.id
-          ? {
-              ...node,
-              data: {
-                ...node.data,
-                instance: addMember(node.data.instance, `Member ${existing + 1}`),
-              },
-            }
-          : node,
-      );
-    });
-    pendingCommit.current = true;
-  }, [setNodes, composerBusy]);
+  /* Append a member to the crew lead — the one place a member is created, from
+     any card in the crew catalogue. The seed is the card's whole contribution:
+     "Blank member" brings nothing and falls back to `Member N`, an agent card
+     brings that agent's name, its description and the reference that makes the
+     rest of it resolve at run time (`addMember`'s own doc explains why seeding
+     the reference is safe where seeding `instructions` would not be). */
+  const addCrewMember = useCallback(
+    (seed: MemberSeed) => {
+      if (composerBusy) return; // soft freeze (§20.3), as for the catalogue's steps
+      setNodes((current) => {
+        const lead = current.find((node) => CREW_LEAD_TYPES.has(node.data.instance.type));
+        if (!lead) return current;
+        const existing = Array.isArray(lead.data.instance.params.members)
+          ? (lead.data.instance.params.members as unknown[]).length
+          : 0;
+        return current.map((node) =>
+          node.id === lead.id
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  instance: addMember(
+                    node.data.instance,
+                    /* Minted here rather than in the dialog: the catalogue can
+                       sit open while the Composer adds members, and a number
+                       chosen when the dialog rendered would collide. */
+                    seed.name.trim() || `Member ${existing + 1}`,
+                    { description: seed.description, agentId: seed.agentId },
+                  ),
+                },
+              }
+            : node,
+        );
+      });
+      pendingCommit.current = true;
+    },
+    [setNodes, composerBusy],
+  );
+
+  /* One card, picked. The lead is a real flow node and goes through the same
+     `onPaletteAdd` a step does; a member is a projection of the lead's params
+     and goes through `addCrewMember`. Two objects, one gesture. */
+  const onCrewPick = useCallback(
+    (pick: CrewPick) => {
+      if (pick.kind === 'lead') onPaletteAdd(pick.manifest);
+      else addCrewMember(pick.seed);
+    },
+    [addCrewMember, onPaletteAdd],
+  );
 
   /* C6: what is wired into each of the selected step's *inputs*, port and all.
      `upstreamSteps` below cannot answer this — it is every ancestor, flattened,
@@ -4870,7 +5104,9 @@ function FlowCanvasInner({
   // display_name to the signature alongside id/kind when `upstreamSteps`
   // grew a `manifest` field (below) for the insert picker's step tiles —
   // still one string, still stable across a keystroke that touches none of
-  // them.
+  // them. The `outputs` that field also carries now need no entry of their
+  // own: a manifest arrives whole, so a step whose ports could have changed
+  // is a step whose kind/category/display_name changed with them.
   const upstreamNodeSignature = useMemo(
     () =>
       nodes
@@ -4912,6 +5148,9 @@ function FlowCanvasInner({
                   category: manifest.category,
                   kind: manifest.kind,
                   display_name: manifest.display_name,
+                  // The declared ports, so the picker can offer a branch of an
+                  // upstream If rather than only its (nonexistent) `main`.
+                  outputs: manifest.outputs,
                 }
               : undefined,
           },
@@ -4944,6 +5183,9 @@ function FlowCanvasInner({
                 category: node.data.manifest.category,
                 kind: node.data.manifest.kind,
                 display_name: node.data.manifest.display_name,
+                // As in the child branch above: which outputs this step
+                // declares is what lets the picker offer one of them.
+                outputs: node.data.manifest.outputs,
               }
             : undefined,
         },
@@ -5275,8 +5517,19 @@ function FlowCanvasInner({
     () => ({
       onAddAfter: composerBusy ? undefined : (nodeId: string) => setAddAfterId(nodeId),
       onEditNode: openNodePanel,
+      /* Soft freeze (§20.3): a rename is a refactor of the definition, so it is
+         frozen mid-turn exactly like a drag or a delete. Dropping the callback
+         is also what makes the tile render its name as plain text again, so the
+         freeze is visible rather than silent. */
+      onRenameNode: composerBusy ? undefined : renameNodeById,
+      renameProblem: (nodeId: string, nextId: string) =>
+        nodeIdProblem(nextId.trim(), new Set(nodes.map((node) => node.id)), nodeId),
+      /* CF1.4: the ghost's own click. Same catalogue the pill opens — dropped
+         mid-turn like every other edit gesture, which is also what makes the
+         freeze visible on the ghost rather than silent. */
+      onAddCrewMember: composerBusy ? undefined : () => openAddCatalogue(),
     }),
-    [composerBusy, openNodePanel],
+    [composerBusy, openNodePanel, renameNodeById, nodes, openAddCatalogue],
   );
 
   /* Manifest credential slots bind like params, but into the §17.10
@@ -5671,6 +5924,11 @@ function FlowCanvasInner({
             trustStatus={pinnedRun.data?.trust_status}
             ranOnVersion={ranOnVersion}
           />
+        ) : runDrawer.mode === 'collapsed' ? (
+          // Folded, "Newest first" is a fact about a list nobody can see.
+          // What is worth a glance without opening the drawer is the same
+          // thing a run detail page opens with: the last run's own status.
+          <RunsSummary latest={latestRun.data ? (latestRun.data.items[0] ?? null) : undefined} />
         ) : (
           <span className="truncate text-xs text-ink-3">Newest first</span>
         )
@@ -5815,7 +6073,16 @@ function FlowCanvasInner({
               <RunDetailsFold
                 run={pinnedRun.data}
                 steps={runTree.steps}
-                usage={pinnedUsage ?? { tokens: 0, cost: 0 }}
+                usage={
+                  pinnedUsage ?? {
+                    tokens: 0,
+                    cost: 0,
+                    source: null,
+                    unpricedSteps: 0,
+                    meteredSteps: 0,
+                    pinnedSteps: 0,
+                  }
+                }
                 traceLinks={Array.isArray(traceLinksQuery.data) ? traceLinksQuery.data : []}
               />
             ) : undefined
@@ -5905,6 +6172,7 @@ function FlowCanvasInner({
         flowType={definition.flow_type}
         flowId={flowId}
         chatFocusSignal={chatFocusSignal}
+        testMember={testMember}
         publishedVersion={publishedVersion}
         selectedId={selectedId}
         contextSteps={contextSteps}
@@ -5924,15 +6192,6 @@ function FlowCanvasInner({
         dockOpen={dockOpen}
         onToggleDock={toggleDock}
       />
-      {showCrewChat && (
-        <NodePalette
-          flowType={definition.flow_type}
-          definition={definition}
-          manifests={manifests}
-          onAdd={onPaletteAdd}
-          onAddMember={onAddMember}
-        />
-      )}
       {/* `min-h-0` alongside `min-w-0`: a grid item defaults to `min-height:auto`
           and so refuses to shrink below its content, which let this column
           overflow the editor's grid row by ~40px. Nothing showed until the
@@ -5998,30 +6257,33 @@ function FlowCanvasInner({
             focusMode ? 'bottom-3 left-3' : `left-3 ${FLOAT_TOP_CLASS}`,
           )}
         >
-          {/* T4.3: with the rail gone this is the standing "add a step"
-              affordance — the one that does not require an edge to hover or an
-              empty canvas to be looking at. It rides the existing cluster
-              rather than becoming a second floating thing: the canvas already
-              has a pill here in both modes, and two competing floating clusters
-              is how a chrome diet grows its own chrome back. Pipeline only —
-              a crew builds from its palette column, not from the catalogue. */}
-          {definition.flow_type === 'pipeline' && (
-            <>
-              <Button
-                type="button"
-                variant="accent"
-                size="sm"
-                title="Add a step (/)"
-                disabled={composerBusy}
-                onClick={() => setPickerOpen(true)}
-                icon={<Plus className="h-4 w-4" aria-hidden />}
-                className="pointer-coarse:min-h-[44px]"
-              >
-                Add step
-              </Button>
-              <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
-            </>
-          )}
+          {/* T4.3: with the rail gone this is the standing "add" affordance —
+              the one that does not require an edge to hover or an empty canvas
+              to be looking at. It rides the existing cluster rather than
+              becoming a second floating thing: the canvas already has a pill
+              here in both modes, and two competing floating clusters is how a
+              chrome diet grows its own chrome back.
+
+              CF1.2: **both** flow types, which is the point. This was gated on
+              `flow_type === 'pipeline'` and commented "a crew builds from its
+              palette column, not from the catalogue" — one sentence that was
+              the entire divergence between the two canvases. The column is
+              gone; only the label, the title and which catalogue opens differ,
+              and those are vocabulary, which is all `flow_type` is allowed to
+              decide. */}
+          <Button
+            type="button"
+            variant="accent"
+            size="sm"
+            title={isCrew ? 'Add to your crew (/)' : 'Add a step (/)'}
+            disabled={composerBusy}
+            onClick={() => openAddCatalogue()}
+            icon={<Plus className="h-4 w-4" aria-hidden />}
+            className="pointer-coarse:min-h-[44px]"
+          >
+            {isCrew ? 'Add member' : 'Add step'}
+          </Button>
+          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
           <button
             type="button"
             aria-label="Undo"
@@ -6047,7 +6309,14 @@ function FlowCanvasInner({
               exists at all, and then why this particular selection isn't a loop
               body yet. `title` carries the reason verbatim from the pure rule.
               Icon-only (title carries the label) to keep this cluster from
-              growing as wide as its longest verb. */}
+              growing as wide as its longest verb.
+
+              CF4.1 — pipeline-only, and genuinely so: the action takes a
+              *selection of steps* and moves them into a sub-workflow that runs
+              once per item. A crew's canvas holds a lead and its delegates, not
+              a run of steps to lift out, so there is nothing here for the rule
+              to be true of. This is the one gate in the cluster `flow_type` is
+              deciding *behaviour* with rather than vocabulary. */}
           {definition.flow_type === 'pipeline' && (
             <>
               <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
@@ -6252,8 +6521,6 @@ function FlowCanvasInner({
              pre-turn canvas and the turn's commit, costing the single-⌘Z
              guarantee. */
           nodesDraggable={!composerBusy}
-          onDragOver={onDragOver}
-          onDrop={onDrop}
           /* Soft freeze (§20.3): `null` unbinds the delete keys outright, so a
              stray Backspace mid-turn cannot remove a node the composer is
              about to hand back in its definition. */
@@ -6360,11 +6627,16 @@ function FlowCanvasInner({
         </ReactFlow>
         </CanvasActionsProvider>
         </EdgeInsertContext.Provider>
-        {/* Pipeline only: a crew keeps its sidebar palette, which carries its
-            own "Build your crew" empty state, and two competing empty states
-            on one screen is worse than either. */}
-        {!showCrewChat && nodes.length === 0 && (
-          <EmptyCanvasState onAddStep={() => setPickerOpen(true)} />
+        {/* CF1.4: both flow types. The carve-out that kept this off a crew
+            cited the sidebar palette's own empty state as the competing one,
+            and CF1.3 deleted that palette. An empty crew canvas is a crew with
+            no lead; a crew with a lead and no members is not empty, and the
+            dashed ghost on the canvas speaks for that state instead. */}
+        {nodes.length === 0 && (
+          <EmptyCanvasState
+            flowType={isCrew ? 'crew' : 'pipeline'}
+            onAddStep={() => openAddCatalogue()}
+          />
         )}
         {insertHint && (
           /* Bottom-centre, above the attribution and clear of the furniture in
@@ -6415,12 +6687,13 @@ function FlowCanvasInner({
         {selectedMember && (
           <MemberReadthrough
             member={selectedMember.data.member.member}
-            onFocusFacet={(tile) =>
+            onFocusFacet={(tile) => {
+              openNodePanel(selectedMember.id);
               setMemberFocus((current) => ({
                 facet: tile.kind,
                 nonce: (current?.nonce ?? 0) + 1,
-              }))
-            }
+              }));
+            }}
             onOpenAgentFacet={(agentId, tile) => setConfigFacet({ agentId, facet: tile.kind })}
             leftInset={readthroughLeftInset}
             rightInset={readthroughRightInset}
@@ -6472,16 +6745,29 @@ function FlowCanvasInner({
               : onPaletteAdd
         }
       />
+      {/* CF1.1: the same room, a different catalogue. A crew's `+` asks "who
+          joins this crew?" and a pipeline's asks "what happens next?", which
+          are different questions with different answers — but they are the same
+          *gesture*, so they are the same dialog with two adapters over it
+          rather than two browsing UIs to learn. */}
+      <AddMemberDialog
+        open={memberPickerOpen}
+        onClose={() => {
+          setMemberPickerOpen(false);
+          setPickerQuery(undefined);
+        }}
+        definition={definition}
+        manifests={manifests}
+        onPick={onCrewPick}
+        initialQuery={pickerQuery}
+      />
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         commands={commands}
         /* A query that matched no command is handed to the picker rather than
            dropped — the words were almost always a step name. */
-        onSearchSteps={(query) => {
-          setPickerQuery(query);
-          setPickerOpen(true);
-        }}
+        onSearchSteps={openAddCatalogue}
       />
       {/* T2.6: the panel's reference controls link into the child flow, and the
           trail they carry has to name the flow they are leaving and where its
@@ -6524,6 +6810,12 @@ function FlowCanvasInner({
         onMemberModelChange={onMemberModelChange}
         onMemberCommitPatch={onMemberCommitPatch}
         onMemberRemove={onMemberRemove}
+        /* Only where there is a crew chat to focus. A pipeline has no member
+           panel at all, but the guard is on the thing the button *reaches*
+           rather than on the flow type, so a canvas that stops mounting the
+           chat stops offering the verb rather than offering a dead one. */
+        onMemberTest={showCrewChat ? onMemberTest : undefined}
+        onMemberClose={closePanelNow}
         memberFocus={memberFocus}
         onRunFrom={onRunFrom}
         /* A child is run *by its parent*, never from here — and the call would
@@ -6542,6 +6834,12 @@ function FlowCanvasInner({
            variable that does not exist where the step runs. */
         variables={selectedChild ? (selectedChild.definition.variables ?? []) : variables}
         onEditVariables={onEditVariables}
+        /* And withheld for a child's step, for the same reason the list above
+           is swapped: the callback edits *this* canvas's draft, so declaring
+           from inside a sub-workflow would add the variable to the wrong
+           document. The notice then offers Flow settings, which is where it
+           sent everyone before. */
+        onDeclareVariable={selectedChild ? undefined : onDeclareVariable}
         stepOrderIds={stepOrderIds}
         onSelectStep={selectNodeById}
         otherRunningStep={otherRunningStep}
@@ -6590,6 +6888,7 @@ function FlowCanvasInner({
         reopenSignal={inspectorReopen}
         closeSignal={inspectorClose}
         onPanelOpenChange={setPanelOpen}
+        onMemberPanelOpenChange={setMemberPanelOpen}
         onInspectorWidthChange={setInspectorWidth}
       />
       </DrillInProvider>

@@ -17,6 +17,7 @@ from typing import Literal, cast
 from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.context import Node
 from tamtree_sdk.credential_types import CredentialTypeSpec
+from tamtree_sdk.curated import CuratedBackend
 from tamtree_sdk.embeddings import EmbeddingProvider
 from tamtree_sdk.extension_manifest import extension_manifest_of
 from tamtree_sdk.extensions import (
@@ -32,6 +33,7 @@ from tamtree_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
+    GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
@@ -80,6 +82,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_RERANKERS: Reranker,
     GROUP_CREDENTIAL_PROVIDERS: CredentialProvider,
     GROUP_TELEMETRY_EXPORTERS: TelemetryExporter,
+    GROUP_CURATED_BACKENDS: CuratedBackend,
 }
 
 _GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
@@ -331,7 +334,15 @@ class PluginRegistry:
                 node_manifest = getattr(instance, "manifest", None)
                 if node_manifest is not None and getattr(node_manifest, "abstract", False):
                     continue
-            name = str(getattr(instance, "name", entry_point.name))
+            if group == GROUP_CURATED_BACKENDS:
+                # This family's identity is `id` — the Protocol member that
+                # matches `ToolSpec.entrypoint` — exactly as a telemetry
+                # exporter's is `name`. Keying on the entry-point name instead
+                # would let a backend be reachable under one spelling while
+                # every error it raises names another.
+                name = str(getattr(instance, "id", entry_point.name))
+            else:
+                name = str(getattr(instance, "name", entry_point.name))
             self.register(group, name, instance, plugin=manifest.name)
 
     def _register_settings(self, manifest: PluginManifest) -> None:
@@ -589,6 +600,16 @@ class PluginRegistry:
 
     def rerankers(self) -> dict[str, Reranker]:
         return cast(dict[str, Reranker], dict(self._families[GROUP_RERANKERS]))
+
+    def curated_backends(self) -> dict[str, CuratedBackend]:
+        """Contributed curated-tool backends (D11), by `ToolSpec.entrypoint`.
+
+        Read by the host when it composes the curated runtime, and empty on any
+        instance that has installed none — the common case, since core's ffmpeg
+        backend is in-tree rather than an entry point. A name here shadows
+        nothing: the host merges its own backends first and refuses a clash, so
+        a plugin cannot quietly replace `ffmpeg` with its own."""
+        return cast(dict[str, CuratedBackend], dict(self._families[GROUP_CURATED_BACKENDS]))
 
     def credential_providers(self) -> dict[str, CredentialProvider]:
         return cast(dict[str, CredentialProvider], dict(self._families[GROUP_CREDENTIAL_PROVIDERS]))

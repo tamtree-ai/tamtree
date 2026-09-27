@@ -1,0 +1,17 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: content-outline-crew
+  display_name: Content outline crew
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: crew
+  nodes:
+    - id: lead
+      type: tamtree.agent
+      position: [80.0, 160.0]
+      params:
+        agent_id: outline-writer
+  connections: []
+  nodes_in_order:
+    - lead

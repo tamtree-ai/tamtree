@@ -554,7 +554,11 @@ def record_step_finished(record: StepRecord) -> None:
                 "tamtree.node_type": record.node_type,
                 "tamtree.step_index": record.step_index,
                 "tamtree.status": record.status,
-                "tamtree.cost_usd": float(record.cost_usd),
+                # T8: `cost_usd` is nullable — an unpriced step has no number.
+                # The span reports 0 rather than dropping the attribute so the
+                # shape stays stable; `tamtree.cost_source` carries the caveat.
+                "tamtree.cost_usd": float(record.cost_usd or 0),
+                "tamtree.cost_source": record.cost_source or "",
                 "gen_ai.usage.input_tokens": record.tokens_in,
                 "gen_ai.usage.output_tokens": record.tokens_out,
             }

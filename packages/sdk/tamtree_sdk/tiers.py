@@ -46,6 +46,7 @@ from typing import Final, Literal
 from tamtree_sdk.groups import (
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
+    GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
     GROUP_GUARDRAILS,
@@ -83,6 +84,14 @@ SUPPORTED_TIERS: Final[dict[str, frozenset[ExtensionTier]]] = {
     GROUP_MEMORY_STORES: frozenset({"code"}),
     GROUP_SKILL_SOURCES: frozenset({"code"}),
     GROUP_CREDENTIAL_PROVIDERS: frozenset({"code"}),
+    # Code-only, and it is the *argv* that decides it (D11). A curated backend's
+    # contribution is a `compile` that turns validated params into a fixed
+    # argument list — the one thing a spec cannot express safely, because the
+    # moment a template interpolates a value into a command line the family's
+    # whole security claim is gone. A declarative curated tool would be a
+    # string-building DSL for subprocess arguments, which is the shape this
+    # family exists to make impossible.
+    GROUP_CURATED_BACKENDS: frozenset({"code"}),
     # Code-only, and deliberately so (OB-D3). The declarative form of "send
     # spans somewhere" already exists and is not an extension at all: it is
     # `OTEL_TRACES_EXPORTER=otlp` plus the standard `OTEL_*` variables, which

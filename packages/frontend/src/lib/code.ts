@@ -15,6 +15,11 @@ export interface CodeTestRequest {
   input_data: CodeInputRow[];
   /** Omitted → the server falls back to the node's pinned upstream output. */
   sample_items?: Record<string, unknown>[];
+  /** The run the editor has open. Its stored step outputs become the `$node()`
+   *  scope, so a test resolves against the run on screen rather than against
+   *  pinned data the author may not have refreshed. Omitted → pins only, the
+   *  behaviour before this existed. */
+  run_id?: string;
   /** D-CN8 egress level; `network_hosts` applies only to `allowlist`. */
   network?: 'off' | 'allowlist' | 'full';
   network_hosts?: unknown[];

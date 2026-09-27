@@ -115,6 +115,22 @@ describe('EntityCard', () => {
     expect(html.indexOf('Chips row')).toBeLessThan(html.indexOf('Sparkline'));
     expect(html.indexOf('Sparkline')).toBeLessThan(html.indexOf('Footer row'));
   });
+
+  it('renders no cover band when the caller passes none (the common case)', () => {
+    renderCard();
+    expect(screen.queryByTestId('entity-card-cover')).not.toBeInTheDocument();
+  });
+
+  it('renders the cover slot above everything else when passed', () => {
+    renderCard({
+      cover: <div data-testid="entity-card-cover">Cover</div>,
+      chips: <span>Chips row</span>,
+    });
+    const card = screen.getByText('Chips row').closest('.group');
+    const html = card?.innerHTML ?? '';
+    expect(screen.getByTestId('entity-card-cover')).toBeInTheDocument();
+    expect(html.indexOf('Cover')).toBeLessThan(html.indexOf('Chips row'));
+  });
 });
 
 describe('EntityCard, on names that do not fit', () => {

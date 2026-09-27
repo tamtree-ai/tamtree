@@ -61,19 +61,28 @@ async def _capture(
     only set for the segment when capture is on. The serialization below is
     therefore never paid for in the default configuration.
     """
-    from tamtree_ai.events import CapturedLlmCall, capture_enabled, capture_llm_call
+    from tamtree_ai.events import (
+        CapturedLlmCall,
+        capture_enabled,
+        capture_llm_call,
+        usage_from_message,
+    )
 
     if not capture_enabled():
         return
-    usage = getattr(reply, "usage_metadata", None)
+    # `usage_from_message`, not `getattr(usage, "input_tokens", 0)`: this line
+    # was the third copy of the 2026-09-05 TypedDict read — `usage_metadata` is
+    # a plain dict at runtime, so every captured call and every `llm_call`
+    # event reported 0/0 tokens no matter what the model billed.
+    tokens_in, tokens_out = usage_from_message(reply)
     await capture_llm_call(
         CapturedLlmCall(
             messages=convert_to_openai_messages(messages),
             completion={"role": "assistant", "content": reply.content},
             model=model,
             provider=provider,
-            tokens_in=int(getattr(usage, "input_tokens", 0) or 0) if usage else 0,
-            tokens_out=int(getattr(usage, "output_tokens", 0) or 0) if usage else 0,
+            tokens_in=tokens_in,
+            tokens_out=tokens_out,
             duration_ms=int((time.monotonic() - started) * 1000),
         )
     )

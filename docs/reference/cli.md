@@ -5,7 +5,7 @@
 
 Every command and flag, generated from the `tamtree` argument parser. For the same surface arranged by the job you are doing — with the gotchas — read [CLI reference](../extend/cli.md) instead; this page is the exhaustive list.
 
-**27 top-level commands.**
+**28 top-level commands.**
 
 | Command | What it does |
 |---|---|
@@ -26,6 +26,7 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | [`login`](#login) | store an instance URL + API key as a context |
 | [`new`](#new) | scaffold a project (DP-A, §18.2) |
 | [`plugin`](#plugin) | plugin authoring tools (P9.8, §20.5) and rollout ops (H12) |
+| [`pricing`](#pricing) | the model price book (T16) |
 | [`pull`](#pull) | fetch the workspace's config as YAML (P9.6) |
 | [`push`](#push) | upsert local YAML into the workspace as drafts (P9.6) |
 | [`replay`](#replay) | re-run a run from one node (DP-C/C4) |
@@ -268,6 +269,14 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | `--timeout` | no | `180.0` | max seconds to wait (default 180) |
 | `--interval` | no | `3.0` | seconds between polls (default 3) |
 
+### `pricing`
+
+#### `pricing refresh`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--days` | no | `90` | how far back to look for models this deployment has called (default 90) |
+
 ### `pull`
 
 | Argument | Required | Default | Help |
@@ -319,6 +328,13 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | `flow` | yes | — | flow id to export |
 | `--workspace` | yes | — | workspace id the flow lives in |
 | `-o`, `--output` | no | — | output zip path |
+
+#### `template validate`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `package` | yes | — | path to a template zip or unpacked directory |
+| `--gallery` | no | — | validate every bundled example instead — which templates the gallery is silently skipping, and why (P1) |
 
 #### `template install`
 

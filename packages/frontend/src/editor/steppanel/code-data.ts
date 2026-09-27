@@ -24,6 +24,7 @@ import type { ContractField, StepContract } from '../../lib/flows';
 import type { UpstreamRef } from '../upstream-ref';
 import type { PinnedData, PinnedItem, VariableSpec } from '../types';
 import { subscriptPath } from './code-accessors';
+import { inputArgs, type InputArg } from './code-input-rows';
 import type { ItemFieldRef } from './variable-completion';
 import { flattenItem, sampleText, useStepInput } from './InputCard';
 
@@ -33,6 +34,12 @@ import { flattenItem, sampleText, useStepInput } from './InputCard';
  *  picker a thing you scan rather than a thing you scroll. Deliberately generous
  *  — this is a guard against pathological data, not a curation decision. */
 const FIELD_LIMIT = 200;
+
+/** Re-exported so the Code surfaces keep one import for "what this step can
+ *  see". The readers themselves live in `code-input-rows.ts`, which is pure and
+ *  React-free — `flow-lint.ts` needs `inputArgs` and must not pull a component
+ *  module in to get it. */
+export { inputArgs, inputNames, type InputArg } from './code-input-rows';
 
 /** Everything the sandbox can read, ready for a picker or a completion source. */
 export interface CodeDataSources {
@@ -48,7 +55,7 @@ export interface CodeDataSources {
   inputs: string[];
   /** The same rows, with the configured value, for the argument chips under
    *  the editor. Omitted by a caller that only has names. */
-  args?: readonly { name: string; sample: string }[];
+  args?: readonly InputArg[];
   variables: readonly VariableSpec[];
 }
 
@@ -97,38 +104,6 @@ export function itemFieldsFromContract(contract: StepContract | undefined): Item
   };
   walk(contract?.fields ?? []);
   return out;
-}
-
-/**
- * The Input Data rows' keys, and the value sitting on each, for the chips
- * under the editor.
- *
- * The param is a collection of `{key, value}` objects (`key-value-params.ts`
- * calls that shape `rows`), and a half-typed row with no key yet is dropped
- * rather than offered as an empty completion — you cannot read
- * `inputs[""]` and the author is mid-edit, not asking for it.
- */
-export function inputArgs(value: unknown): { name: string; sample: string }[] {
-  if (!Array.isArray(value)) return [];
-  const out: { name: string; sample: string }[] = [];
-  for (const row of value) {
-    if (!row || typeof row !== 'object') continue;
-    const key = (row as { key?: unknown }).key;
-    if (typeof key !== 'string' || key.trim() === '') continue;
-    const raw = (row as { value?: unknown }).value;
-    const sample =
-      raw == null || raw === ''
-        ? ''
-        : typeof raw === 'string'
-          ? raw
-          : JSON.stringify(raw);
-    out.push({ name: key, sample });
-  }
-  return out;
-}
-
-export function inputNames(value: unknown): string[] {
-  return inputArgs(value).map((row) => row.name);
 }
 
 export interface CodeDataQuery {

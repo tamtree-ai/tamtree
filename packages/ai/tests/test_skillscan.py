@@ -89,6 +89,24 @@ def test_every_existing_rule_still_blocks() -> None:
         assert all(f.severity == "block" for f in result.findings if f.rule != "external_urls")
 
 
+def test_a_yaml_credentials_block_is_not_an_assigned_secret() -> None:
+    """A flow binding `google_service_account` to a slot is a mapping key, not a
+    22-char literal assigned to `credentials` — it failed every package scan
+    (at export and at import) for any credential type named 16+ characters."""
+    content = "credentials:\n  google_service_account: google\n"
+    assert scan_skill_markdown(content).status == "clean"
+
+
+def test_a_secret_on_the_line_after_its_name_is_still_caught() -> None:
+    result = scan_skill_markdown("api_key:\n  kjh4H9dKq2LmX8vRtY6wZ3pQ7sN1cF5g\n")
+    assert any(f.rule == "assigned_secret" for f in result.findings)
+
+
+def test_a_quoted_secret_followed_by_nothing_is_still_caught() -> None:
+    result = scan_skill_markdown('token: "kjh4H9dKq2LmX8vRtY6wZ3pQ7sN1cF5g"')
+    assert any(f.rule == "assigned_secret" for f in result.findings)
+
+
 def test_a_warn_only_skill_is_clean_and_says_why() -> None:
     """DoD-4: a weak description plus a link is advice, not a refusal."""
     content = """---

@@ -988,6 +988,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#running-it-locally" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running it locally
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#walkthrough" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2244,6 +2255,175 @@
 
               
             
+              
+                
+  
+  
+  
+  
+    
+    
+    
+    
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_12" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_12" id="__nav_5_12_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decision records
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_12_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_12">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decision records
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0001-v1-append-only/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0001 /v1 is append-only
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0002-app-identity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0002 App identity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-protocol-choice/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Protocol choice
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
           </ul>
         </nav>
       
@@ -2817,6 +2997,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../ops/model-pricing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model pricing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../ops/saas-reference/" class="md-nav__link">
         
   
@@ -2915,6 +3123,17 @@
     <span class="md-ellipsis">
       
         The calling convention
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#running-it-locally" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running it locally
       
     </span>
   </a>
@@ -3167,16 +3386,68 @@ the step refuses rather than falling back to a weaker sandbox. See
     <span class="c1">#                              ^^^^^^^^^ envelope in</span>
     <span class="c1">#        ^^^^^^^^^^^^^^^^^^^^ bare dict out</span>
 </code></pre></div>
+<div class="admonition tip">
+<p class="admonition-title"><code>print()</code> comes back to you, on the step</p>
+<p>Stdout is captured by the sandbox, travels back with the result, and is
+recorded on the step — so the run view shows you what your App printed,
+exactly as it does for a Code step. It is <em>not</em> in <code>kubectl logs</code> for the
+App's pod, and it is not in the run's event stream; it is on the step row,
+which is where you inspect a step.</p>
+<p><strong>A failed step keeps its output too.</strong> What the App printed before it
+raised is the half of a failure worth reading, so it is recorded alongside
+the error rather than lost with the run.</p>
+<p>Two limits worth knowing. Only the <strong>tail</strong> is kept — 200 lines or 64 KB,
+whichever binds first — and when anything was dropped the record starts with
+a truncation marker, so you can always tell a short log from a trimmed one.
+And logs are diagnostics: what the step passes downstream is what you
+<code>return</code>, never what you print.</p>
+</div>
+<h2 id="running-it-locally">Running it locally<a class="headerlink" href="#running-it-locally" title="Permanent link">&para;</a></h2>
+<p>You do not have to publish to find out whether your function works. Put that
+<code>main.py</code> in a directory and <code>tamtree app run</code> executes it on your machine
+through the <strong>same shim, the same sandbox and the same argument rules</strong> the App
+pod uses — the convention above is one piece of code, and this command and the
+pod both call it.</p>
+<div class="highlight"><pre><span></span><code>tamtree<span class="w"> </span>app<span class="w"> </span>run<span class="w"> </span>./my-app<span class="w"> </span>--entrypoint<span class="w"> </span>greet<span class="w"> </span>--item<span class="w"> </span><span class="s1">&#39;{&quot;name&quot;: &quot;ada&quot;}&#39;</span>
+<span class="c1"># saw 1 items</span>
+<span class="c1"># [</span>
+<span class="c1">#   {</span>
+<span class="c1">#     &quot;json&quot;: {</span>
+<span class="c1">#       &quot;greeting&quot;: &quot;hello ada&quot;</span>
+<span class="c1">#     },</span>
+<span class="c1">#     &quot;binary&quot;: null</span>
+<span class="c1">#   }</span>
+<span class="c1"># ]</span>
+</code></pre></div>
+<p>What you get back is the <strong>step's output document</strong>, envelopes and all — not the
+bare list your function returned — because that is what the next node will
+receive. It goes through the same model the hosted step stores, so a published
+App's step output and this are byte for byte the same thing.
+<code>print()</code> goes to stderr and the items go to stdout, so <code>| jq</code> works and your
+own output never lands inside the JSON.</p>
+<p>Fixtures come in two shapes. <code>--item '{...}'</code> is one payload, wrapped in an
+envelope for you, and it is repeatable. <code>--items</code> is the wire shape — a JSON
+array of <code>{"json": …}</code> envelopes, inline or <code>@fixtures.json</code> — which is what a
+saved item from a real run looks like. <code>--inputs</code> and <code>--variables</code> take a JSON
+object the same way. With no fixtures at all your function is called with one
+empty item, because a step is never handed an empty list.</p>
+<p>A failing App exits 1, prints what it managed to print, and then the error —
+the same two halves the run view shows you for a hosted failure.</p>
 <div class="admonition warning">
-<p class="admonition-title"><code>print()</code> is captured, but you cannot read it back yet</p>
-<p>Stdout <strong>is</strong> captured by the sandbox and does travel back with the result,
-exactly as a Code step's does — it is not lost, and it is not in
-<code>kubectl logs</code> for the App's pod either. It lands in the platform's own
-worker log: an operator's view, not yours. It is <strong>not</strong> attached to the
-step's output and <strong>not</strong> in the run's event stream, so nothing in the run
-view will show it to you.</p>
-<p>Until that is wired up, <strong>return</strong> what you need to see. It is diagnostic
-output either way — what the step passes downstream is what you <code>return</code>.</p>
+<p class="admonition-title">Three ways a local run is not the hosted one</p>
+<p><strong>Packages are not installed.</strong> A published App gets the closure the
+platform locked, baked into its image; your laptop has no lockfile. An App
+whose <code>tamtree.yaml</code> declares packages is therefore <em>refused</em> rather than
+run to a confusing <code>ModuleNotFoundError</code> — point <code>--site-packages</code> at a
+directory that already has them (your virtualenv's <code>site-packages</code> will do)
+or publish and let the build resolve them. <code>--site-packages</code> is Python's;
+a JavaScript App with dependencies has to be published.</p>
+<p><strong>Egress is your machine's</strong>, not the workspace's allowlist. <code>--no-network</code>
+runs with egress off, which is the strictest a local run can be.</p>
+<p><strong>The sandbox is your host's.</strong> SEC-D1 confinement downgrades where the
+platform has no namespaces — macOS, notably — exactly as a self-hosted
+worker does. Local parity is about the calling convention and the code, not
+about isolation.</p>
 </div>
 <h2 id="walkthrough">Walkthrough<a class="headerlink" href="#walkthrough" title="Permanent link">&para;</a></h2>
 <h3 id="1-write-the-app">1. Write the App<a class="headerlink" href="#1-write-the-app" title="Permanent link">&para;</a></h3>
@@ -3309,6 +3580,16 @@ is running — that is the point of pinning. A merge to main can publish v7 whil
 every workflow keeps running v6 until someone moves the pin.</p>
 <p>Both versions can run side by side: each pinned version gets its own Deployment,
 its own Service and its own NetworkPolicy.</p>
+<div class="admonition info">
+<p class="admonition-title">The first run after a repin waits for the pod</p>
+<p>Pinning a version is what creates its pod, so the first step to name a
+freshly pinned version can arrive while that pod is still starting. The
+step waits up to 30 seconds for it rather than failing, and the wait is on
+top of the step's own timeout — a 60-second App still gets its 60 seconds.
+Past that the step fails with <em>this App's runtime is not running yet</em>,
+which is worth retrying: it means the pod had not finished starting, not
+that anything is wrong with the App.</p>
+</div>
 <h2 id="from-ci">From CI<a class="headerlink" href="#from-ci" title="Permanent link">&para;</a></h2>
 <p>The same <code>POST /v1/apps/{id}/versions</code> route the CLI calls is what
 <code>tamtree/publish-action</code> uses. Give the CI key <code>publish:app</code> and nothing else —
@@ -3334,6 +3615,10 @@ App it publishes.</p>
 <tr>
 <td><code>tamtree app publish &lt;id&gt; &lt;dir&gt; --entrypoint NAME</code></td>
 <td>publish a directory as a version</td>
+</tr>
+<tr>
+<td><code>tamtree app run &lt;dir&gt; --entrypoint NAME</code></td>
+<td>run it here, the way the pod would</td>
 </tr>
 <tr>
 <td><code>tamtree app versions &lt;id&gt;</code></td>

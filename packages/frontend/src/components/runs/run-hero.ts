@@ -23,7 +23,7 @@ import { statusWord, type RunOverallStatus } from './runtree/run-detail';
 import type { RunNode } from './runtree/run-tree';
 import { nodeName } from './runtree/run-tree';
 import type { RunUsage } from './run-usage';
-import { formatDuration, formatTokens, formatUsd } from '../../lib/format';
+import { formatDuration, formatRunCost, formatTokens } from '../../lib/format';
 
 /** A run that has stopped moving, for the tenses below. `awaiting_human` is
  *  deliberately not here — a parked run is still going, it is simply not
@@ -365,11 +365,22 @@ export function runHeroTiles(input: RunHeroInput): RunHeroTile[] {
        one: nothing is spending while a run waits on a person, and "so far"
        promises a number that is going to move. */
     label: over || waiting ? 'Cost' : 'Cost so far',
-    value: formatUsd(usage.cost),
-    detail: usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : 'no model calls',
-    /* IA10: a run that called no model has nothing to report here, and `$0.00`
+    /* `formatRunCost`, not `formatUsd`: a zero here has three causes (nothing
+       metered, a pinned replay, a call nobody priced) and `free` is only one
+       of them — the word that was printed over run 01a0d34d's pinned steps. */
+    value: formatRunCost(usage.cost, usage, usage.source),
+    /* T10: an unpriced step's spend is in no total, so the tile says how many
+       there were. Silence there is what let 464,710 real tokens read as $0. */
+    detail: [
+      usage.tokens > 0 ? `${formatTokens(usage.tokens)} tokens` : null,
+      usage.unpricedSteps > 0 ? `${usage.unpricedSteps} not priced` : null,
+      usage.pinnedSteps > 0 ? `${usage.pinnedSteps} pinned, not re-run` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || (usage.meteredSteps > 0 ? 'no tokens' : 'no metered calls'),
+    /* IA10: a run that metered nothing has nothing to report here, and `$0.00`
        in full ink reads as a measurement rather than as an absence. */
-    tone: usage.tokens === 0 && usage.cost === 0 ? 'muted' : undefined,
+    tone: usage.meteredSteps === 0 ? 'muted' : undefined,
   };
 
   return [result, time, items, cost];

@@ -1,0 +1,649 @@
+/**
+ * The import wizard — inspect (validation + security summary) → mapping
+ * (bind credential/model slots to your own) → install as drafts. Extracted
+ * unchanged out of `TemplatesPage.tsx` (A5, templates-page changes) so the
+ * page-shell rewrite's own diff stays readable.
+ */
+
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { Link } from 'react-router';
+
+import { Button, Checkbox, Choice, Field, Input, Modal, fieldClass } from '../ui';
+import { ApiError } from '../../lib/api';
+import { listCredentials } from '../../lib/credentials';
+import { buildModelChoices } from '../../lib/model-choices';
+import { listModelProfiles } from '../../lib/models';
+import {
+  collisionKey,
+  grantsAreEmpty,
+  importTemplate,
+  inspectTemplate,
+  type TemplateCollision,
+  type TemplateDisposition,
+  type TemplateGrants,
+  type TemplateImportResult,
+  type TemplateInspection,
+  type TemplateSource,
+} from '../../lib/templates';
+
+function errorMessage(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError && cause.status !== 500) {
+    const detail = Array.isArray(cause.detail) ? ` ${cause.detail.join('; ')}` : '';
+    return `${cause.message}.${detail}`;
+  }
+  return fallback;
+}
+
+function SecurityNotes({ inspection }: { inspection: TemplateInspection }) {
+  const { security } = inspection;
+  const notes: string[] = [];
+  if (security.skills_scanned_async.length > 0) {
+    notes.push(
+      `Skills (${security.skills_scanned_async.join(', ')}) are security-scanned after install and quarantined if anything looks off.`,
+    );
+  }
+  if (security.code_nodes.length > 0) {
+    notes.push(
+      `Contains code steps (${security.code_nodes.join(', ')}) — review them before publishing.`,
+    );
+  }
+  if (security.tools_expected.length > 0) {
+    notes.push(
+      `The original used tools (${security.tools_expected.join(', ')}); reconnect equivalents from Tools & MCP.`,
+    );
+  }
+  if (security.policies_installed_as_advisory.length > 0) {
+    notes.push(
+      `Policies (${security.policies_installed_as_advisory.join(', ')}) install as advisory — promoting them is your call.`,
+    );
+  }
+  if (notes.length === 0) return null;
+  return (
+    <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
+      <p className="text-sm font-semibold text-ink">Before you install</p>
+      <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm text-ink-2">
+        {notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * H9/D-H7: what this package will be able to do, derived server-side from its
+ * specs. Endpoints first — where a package sends your data is *the* trust
+ * decision, and the rest is detail beside it.
+ */
+function GrantsPanel({ grants }: { grants: TemplateGrants }) {
+  return (
+    <div className="rounded border border-warn bg-warn-soft px-3.5 py-3">
+      <p className="text-sm font-semibold text-ink">Once installed, this package can</p>
+      <ul className="mt-1.5 space-y-1.5 pl-0 text-sm text-ink-2">
+        {grants.endpoints.map((endpoint) => (
+          <li key={endpoint.host}>
+            <span className="font-medium text-ink">Send data to {endpoint.host}</span>
+            {endpoint.user_supplied && (
+              <span className="text-ink-3"> — an address you supply during setup</span>
+            )}
+            <span className="block text-ink-3">for {endpoint.resources.join(', ')}</span>
+          </li>
+        ))}
+        {grants.credentials.map((credential) => (
+          <li key={credential.type}>
+            <span className="font-medium text-ink">Use your {credential.type} credential</span>
+            <span className="block text-ink-3">for {credential.resources.join(', ')}</span>
+          </li>
+        ))}
+        {grants.adds.map((addition) => (
+          <li key={`${addition.kind}/${addition.name}`}>
+            <span className="font-medium text-ink">
+              Add the {addition.kind} “{addition.name}”
+            </span>
+            <span className="text-ink-3"> (v{addition.version})</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------- A13: names
+
+   The collision step (`07 §6`). Skipped entirely when `inspect` reports no
+   collisions, which is the common case and the reason the two-click install
+   is still two clicks — every branch below hangs off a non-empty list. */
+
+/** One collision's answer, in the shape the step edits rather than the shape
+ *  the wire wants; `dispositionsFor` converts. */
+interface NameChoice {
+  action: 'rename' | 'reuse';
+  /** The rename field's live value, seeded from `suggested_name`. */
+  name: string;
+  /** `07 §2.3`: never true unless the installer ticked it. */
+  applyDelta: boolean;
+}
+
+const KIND_LABELS: Record<string, string> = {
+  agent: 'Agent',
+  skill: 'Skill',
+  persona: 'Persona',
+  policy: 'Policy',
+  knowledge_base: 'Knowledge base',
+};
+
+const kindLabel = (kind: string) => KIND_LABELS[kind] ?? kind.replace(/_/g, ' ');
+
+/** Why reuse is the better answer, for the kinds where it is (`07 §2.2`). */
+const RECOMMENDATIONS: Record<string, string> = {
+  knowledge_base: 'recommended — it has your documents',
+  policy: 'recommended — governance is better shared than copied',
+};
+
+const defaultChoice = (collision: TemplateCollision): NameChoice => ({
+  // `07 §2.3`: "Default across all kinds is rename, never reuse."
+  action: 'rename',
+  name: collision.suggested_name,
+  applyDelta: false,
+});
+
+/** Reuse is a real option only for the three policies that offer it; `blocked`
+ *  and `unavailable` mean the step shows the rename field and the reason. */
+const reuseOffered = (collision: TemplateCollision) =>
+  collision.reuse === 'preferred' || collision.reuse === 'offered' || collision.reuse === 'gated';
+
+const count = (n: number, singular: string, plural: string) =>
+  `${n} ${n === 1 ? singular : plural}`;
+
+/** The itemised additive delta (`07 §2.3`) — the sentence above the consent. */
+function deltaSummary(collision: TemplateCollision): { line: string; total: number } | null {
+  const delta = collision.delta;
+  if (collision.reuse !== 'gated' || !delta) return null;
+  const skills = delta.missing_skills ?? [];
+  const policies = delta.missing_policies ?? [];
+  const total = skills.length + policies.length;
+  if (total === 0) return null;
+  const parts: string[] = [];
+  if (skills.length > 0) parts.push(count(skills.length, 'skill', 'skills'));
+  if (policies.length > 0) parts.push(count(policies.length, 'policy', 'policies'));
+  return {
+    line: `Needs ${parts.join(' and ')} yours doesn't have: ${[...skills, ...policies].join(', ')}`,
+    total,
+  };
+}
+
+function dispositionsFor(
+  collisions: TemplateCollision[],
+  choices: Record<string, NameChoice>,
+): Record<string, TemplateDisposition> {
+  const map: Record<string, TemplateDisposition> = {};
+  for (const collision of collisions) {
+    const key = collisionKey(collision);
+    const choice = choices[key] ?? defaultChoice(collision);
+    // The server treats an absent key as rename-by-`_duplicate_name`, so
+    // sending every collision is the same answer written out in full — and it
+    // means the UI is the single source of truth for what was chosen.
+    map[key] =
+      choice.action === 'reuse'
+        ? { action: 'reuse', target_id: collision.existing_id, apply_delta: choice.applyDelta }
+        : { action: 'rename', name: choice.name.trim() };
+  }
+  return map;
+}
+
+function CollisionRow({
+  collision,
+  choice,
+  onChange,
+}: {
+  collision: TemplateCollision;
+  choice: NameChoice;
+  onChange: (next: NameChoice) => void;
+}) {
+  const key = collisionKey(collision);
+  const offered = reuseOffered(collision);
+  const recommend = collision.reuse === 'preferred' ? RECOMMENDATIONS[collision.kind] : undefined;
+  const delta = deltaSummary(collision);
+  const copyLabel =
+    collision.kind === 'knowledge_base' ? 'Install an empty copy, named' : 'Install a copy, named';
+
+  const nameField = (
+    <Input
+      id={`collision-name-${key}`}
+      aria-label={`New name for ${collision.package_name}`}
+      value={choice.name}
+      onChange={(event) => onChange({ ...choice, action: 'rename', name: event.target.value })}
+      // Typing in the field is itself a choice of rename — asking for the
+      // radio as well would be a click that means nothing.
+      onFocus={() => choice.action !== 'rename' && onChange({ ...choice, action: 'rename' })}
+    />
+  );
+
+  // Rename-only: no radio group, because a group of one is a decision the
+  // reader has to make and cannot.
+  if (!offered) {
+    return (
+      <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
+        <p className="text-sm font-semibold text-ink">
+          {kindLabel(collision.kind)} · {collision.package_name}
+        </p>
+        <p className="mt-0.5 text-sm text-ink-3">
+          You already have “{collision.existing_name}”.
+          {collision.reuse_blocked_reason ? ` Reusing it isn't offered — ${collision.reuse_blocked_reason}.` : ''}
+        </p>
+        <p className="mt-2 text-sm text-ink-2">{copyLabel}</p>
+        <div className="mt-1">{nameField}</div>
+      </div>
+    );
+  }
+
+  const renameOption = (
+    <div key="rename">
+      <Choice
+        checked={choice.action === 'rename'}
+        onSelect={() => onChange({ ...choice, action: 'rename' })}
+        name={copyLabel}
+      />
+      <div className="mt-1 pl-6">{nameField}</div>
+    </div>
+  );
+
+  const reuseOption = (
+    <div key="reuse">
+      <Choice
+        checked={choice.action === 'reuse'}
+        onSelect={() => onChange({ ...choice, action: 'reuse' })}
+        name={
+          <>
+            Use my existing “{collision.existing_name}”
+            {recommend && <span className="text-ink-3"> ({recommend})</span>}
+          </>
+        }
+      />
+      {choice.action === 'reuse' && delta && (
+        <div className="mt-1 pl-6">
+          <p className="text-sm text-ink-2">{delta.line}</p>
+          <Checkbox
+            className="mt-1"
+            label={`Also add ${delta.total === 1 ? 'it' : 'them'} to my agent`}
+            description="Leaving this off keeps your agent as it is — the template may not work without it."
+            checked={choice.applyDelta}
+            onChange={(event) => onChange({ ...choice, applyDelta: event.target.checked })}
+          />
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="rounded border border-line bg-surface-2 px-3.5 py-3">
+      <p className="text-sm font-semibold text-ink">
+        {kindLabel(collision.kind)} · {collision.package_name}
+      </p>
+      <div
+        role="radiogroup"
+        aria-label={`${kindLabel(collision.kind)} ${collision.package_name}`}
+        className="mt-2 space-y-2"
+      >
+        {/* `preferred` puts reuse first: the recommendation is the order as
+            much as it is the copy. */}
+        {collision.reuse === 'preferred'
+          ? [reuseOption, renameOption]
+          : [renameOption, reuseOption]}
+      </div>
+    </div>
+  );
+}
+
+function NamesStep({
+  collisions,
+  choices,
+  onChange,
+}: {
+  collisions: TemplateCollision[];
+  choices: Record<string, NameChoice>;
+  onChange: (key: string, next: NameChoice) => void;
+}) {
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-ink-2">
+        {count(collisions.length, 'thing', 'things')} in this template{' '}
+        {collisions.length === 1 ? 'shares' : 'share'} a name with something you already have.
+      </p>
+      {collisions.map((collision) => {
+        const key = collisionKey(collision);
+        return (
+          <CollisionRow
+            key={key}
+            collision={collision}
+            choice={choices[key] ?? defaultChoice(collision)}
+            onChange={(next) => onChange(key, next)}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+export function ImportWizard({
+  source,
+  onClose,
+  onViewPackage,
+}: {
+  source: TemplateSource;
+  onClose: () => void;
+  /** A5: closes the wizard and expands the new entry in the Installed
+   *  packages section below, since there is no separate package-detail
+   *  route to link to. */
+  onViewPackage: (installId: string) => void;
+}) {
+  const [credentialMap, setCredentialMap] = useState<Record<string, string>>({});
+  const [modelMap, setModelMap] = useState<Record<string, string>>({});
+  const [installed, setInstalled] = useState<TemplateImportResult | null>(null);
+  // H9: an explicit confirm, not a modal someone can dismiss past. Only asked
+  // for when there is something to confirm.
+  const [acknowledged, setAcknowledged] = useState(false);
+  // A13: the wizard only becomes multi-step when there is a second step to
+  // show — see `hasCollisions`.
+  const [step, setStep] = useState<'mapping' | 'names'>('mapping');
+  const [choices, setChoices] = useState<Record<string, NameChoice>>({});
+
+  const inspection = useQuery({
+    queryKey: ['template-inspect', source],
+    queryFn: () => inspectTemplate(source),
+    retry: false,
+  });
+  const credentials = useQuery({ queryKey: ['credentials'], queryFn: listCredentials });
+  const profiles = useQuery({ queryKey: ['model-profiles'], queryFn: listModelProfiles });
+  const modelOptions = buildModelChoices({
+    profiles: profiles.data?.items,
+    collections: undefined,
+    modality: 'chat',
+    allowCollections: false,
+    allowExpression: false,
+    allowDefault: false,
+  });
+  const queryClient = useQueryClient();
+
+  const report = inspection.data;
+  const collisions = report?.collisions ?? [];
+  const hasCollisions = collisions.length > 0;
+
+  const install = useMutation({
+    mutationFn: () =>
+      importTemplate(
+        source,
+        { credentials: credentialMap, models: modelMap },
+        acknowledged,
+        hasCollisions ? dispositionsFor(collisions, choices) : {},
+      ),
+    onSuccess: (result) => {
+      setInstalled(result);
+      void queryClient.invalidateQueries({ queryKey: ['template-installs'] });
+    },
+  });
+
+  const needsAcknowledgement = report !== undefined && !grantsAreEmpty(report.grants);
+  const allBound =
+    report !== undefined &&
+    report.credentials.every((slot) => credentialMap[slot.slot]) &&
+    report.models.every((slot) => modelMap[slot.slot]) &&
+    (!needsAcknowledgement || acknowledged);
+  // A blank rename is not a name; the server would reject it, so the button
+  // does first.
+  const namesResolved = collisions.every((collision) => {
+    const choice = choices[collisionKey(collision)] ?? defaultChoice(collision);
+    return choice.action === 'reuse' || choice.name.trim().length > 0;
+  });
+  const onNamesStep = step === 'names' && hasCollisions;
+
+  if (installed) {
+    const flows = Object.entries(installed.flows);
+    const counts = [
+      [flows.length, 'workflow'],
+      [Object.keys(installed.agents).length, 'agent'],
+      [Object.keys(installed.skills).length, 'skill'],
+      [Object.keys(installed.personas).length, 'persona'],
+      [Object.keys(installed.knowledge_bases).length, 'knowledge base'],
+    ]
+      .filter(([count]) => (count as number) > 0)
+      .map(([count, label]) => `${count} ${label}${(count as number) === 1 ? '' : 's'}`)
+      .join(', ');
+    return (
+      <Modal
+        isOpen
+        onClose={onClose}
+        title="Template installed"
+        // R2-F-011/R3-F-007: a pipeline test-runs as a draft — publish gates
+        // triggers and production chat, not test runs.
+        description="Everything arrived as drafts — you can test them right away. Publish to turn on triggers and production chat."
+        footer={
+          <>
+            <Button variant="ghost" size="sm" onClick={() => onViewPackage(installed.install_id)}>
+              View package
+            </Button>
+            <Button size="sm" onClick={onClose}>
+              Done
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-ink-2">Installed {counts}.</p>
+          <ul className="space-y-1.5">
+            {flows.map(([slug, id]) => (
+              <li key={id}>
+                <Link
+                  className="text-sm font-medium text-brand-ink underline-offset-2 hover:underline"
+                  to={`/flows/${id}/edit`}
+                >
+                  Open “{slug}” on the canvas
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal
+      isOpen
+      onClose={onClose}
+      title="Import template"
+      description={
+        onNamesStep
+          ? 'Some of these names are already taken here. Choose what to do with each.'
+          : "Review what's inside, connect it to your own credentials and models, then install."
+      }
+      footer={
+        <>
+          {install.isError && (
+            <p className="mr-auto self-center text-sm text-danger-ink">
+              {errorMessage(install.error, 'Could not install the template.')}
+            </p>
+          )}
+          {needsAcknowledgement && !onNamesStep && (
+            <Checkbox
+              className="mr-auto"
+              label="I understand what this package can do"
+              checked={acknowledged}
+              onChange={(event) => setAcknowledged(event.target.checked)}
+            />
+          )}
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onNamesStep ? () => setStep('mapping') : onClose}
+          >
+            {onNamesStep ? 'Back' : 'Cancel'}
+          </Button>
+          {/* A13: the Names step exists only when there is something to name,
+              so with no collisions this is the same single button it was. */}
+          {hasCollisions && !onNamesStep ? (
+            <Button size="sm" disabled={!allBound} onClick={() => setStep('names')}>
+              Continue
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              disabled={!report || !allBound || !namesResolved || install.isPending}
+              onClick={() => install.mutate()}
+            >
+              {install.isPending ? 'Installing…' : 'Install as drafts'}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="max-h-[60vh] space-y-4 overflow-y-auto">
+        {onNamesStep ? (
+          <NamesStep
+            collisions={collisions}
+            choices={choices}
+            onChange={(key, next) => setChoices((current) => ({ ...current, [key]: next }))}
+          />
+        ) : (
+          <>
+          {inspection.isLoading && <p className="text-sm text-ink-3">Checking the package…</p>}
+          {inspection.isError && (
+            <p className="text-sm text-danger-ink">
+              {errorMessage(inspection.error, 'This package could not be read.')}
+            </p>
+          )}
+          {report && (
+            <>
+              <div>
+                <p className="text-base font-semibold text-ink">
+                  {report.name}{' '}
+                  <span className="font-normal text-ink-3">v{report.version}</span>
+                </p>
+                {report.description && (
+                  <p className="mt-0.5 text-sm text-ink-3">{report.description}</p>
+                )}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {report.resources.map((resource) => (
+                    <span
+                      key={`${resource.kind}/${resource.name}`}
+                      className="rounded-full bg-surface-2 px-2 py-0.5 text-sm text-ink-2"
+                    >
+                      {resource.kind}: {resource.display_name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {needsAcknowledgement && report.grants && <GrantsPanel grants={report.grants} />}
+
+              <SecurityNotes inspection={report} />
+
+              {report.credentials.length > 0 && (
+                <div>
+                  <p className="text-sm font-semibold text-ink">Connect credentials</p>
+                  {report.credentials.map((slot) => {
+                    const matching = (credentials.data?.items ?? []).filter(
+                      (credential) => credential.type === slot.type,
+                    );
+                    return (
+                      <Field
+                        key={slot.slot}
+                        className="mt-2"
+                        htmlFor={`cred-${slot.slot}`}
+                        label={
+                          <>
+                            {slot.slot} <span className="text-ink-3">({slot.type})</span>
+                          </>
+                        }
+                        hint={
+                          matching.length === 0
+                            ? `No ${slot.type} credential yet — add one under Credentials first.`
+                            : undefined
+                        }
+                      >
+                        {/* A native `<select>`, which is what `fieldClass` is
+                            exported for. Radix `Select` is the richer control but
+                            it is not a drop-in for every one of these — see the
+                            class's own docstring. */}
+                        {(field) => (
+                          <select
+                            {...field}
+                            className={fieldClass}
+                            value={credentialMap[slot.slot] ?? ''}
+                            onChange={(event) =>
+                              setCredentialMap((current) => ({
+                                ...current,
+                                [slot.slot]: event.target.value,
+                              }))
+                            }
+                          >
+                            <option value="">Choose a credential…</option>
+                            {matching.map((credential) => (
+                              <option key={credential.id} value={credential.id}>
+                                {credential.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </Field>
+                    );
+                  })}
+                </div>
+              )}
+
+              {report.models.length > 0 && (
+                <div>
+                  <p className="text-sm font-semibold text-ink">Choose models</p>
+                  {report.models.map((slot) => (
+                    <Field
+                      key={slot.slot}
+                      className="mt-2"
+                      htmlFor={`model-${slot.slot}`}
+                      label={
+                        <>
+                          {slot.slot} <span className="text-ink-3">({slot.capability})</span>
+                        </>
+                      }
+                    >
+                      {(field) => (
+                        <select
+                          {...field}
+                          className={fieldClass}
+                          value={modelMap[slot.slot] ?? ''}
+                          onChange={(event) =>
+                            setModelMap((current) => ({
+                              ...current,
+                              [slot.slot]: event.target.value,
+                            }))
+                          }
+                        >
+                          {/* Chat only. Every slot's capability is `chat` or
+                              `chat+tools` (`template_io._model_slot`), and this
+                              list was every modality — so an import could be
+                              wired to an embedding profile and would fail on its
+                              first run with a provider error nobody could trace
+                              back to this dropdown. Kept a native `<select>` and
+                              keyed by id, which is what `importTemplate` sends;
+                              `buildModelChoices` is here for the filter and the
+                              ordering, not the rendering. */}
+                          <option value="">Choose a model profile…</option>
+                          {modelOptions.map((option) => (
+                            <option key={option.value} value={option.profileId}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </Field>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+            </>
+          )}
+      </div>
+    </Modal>
+  );
+}

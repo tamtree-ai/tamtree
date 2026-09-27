@@ -144,11 +144,14 @@ test('the editor shows the run you asked for, and every run of this flow is one 
   const detailRegion = page.getByRole('region', { name: 'Run', exact: true });
 
   // -- 1. build mode: no run, and the drawer says so ------------------------
-  /* B1's new resting state, and a deliberate change from A1's: the drawer is
-     no longer absent until you run something, it is the flow's run list from
-     the moment you open the editor. Absent `?run=` is a real state (D4) — the
-     editor is showing no run and nothing claims otherwise. */
+  /* B1's resting state, folded by the live pass that followed it: the drawer
+     is the flow's run list from the moment you open the editor, same as
+     before, but it opens collapsed to a one-line summary rather than the list
+     itself — a plain visit starts on the canvas, not the run history. One
+     click reveals what B1 always showed. Absent `?run=` is still a real state
+     (D4) — the editor is showing no run and nothing claims otherwise. */
   expect(pinnedRun(page)).toBeNull();
+  await page.getByRole('button', { name: 'Show run drawer' }).click();
   await expect(listRegion).toBeVisible();
   await expect(detailRegion).toHaveCount(0);
   await expect(listRegion.getByText('No runs yet.')).toBeVisible();

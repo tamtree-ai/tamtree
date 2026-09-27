@@ -15,19 +15,43 @@
  * frame ships; the grid slots straight in under the heading when there are real
  * definitions to put in it, with no redesign.
  *
- * ## Pipeline only
+ * ## Both flow types (CF1.4)
  *
- * A crew editor keeps its sidebar palette, which carries its own "Build your
- * crew" empty state — two competing empty states on one screen is worse than
- * either.
+ * It was pipeline-only, and the carve-out said why: *"a crew editor keeps its
+ * sidebar palette, which carries its own 'Build your crew' empty state — two
+ * competing empty states on one screen is worse than either."* CF1.3 deleted
+ * that palette, and with it the second empty state, so an empty crew canvas had
+ * nothing on it at all. Same frame, same ⌘K footnote, different question:
+ * "What are you trying to build?" is the wrong thing to ask someone assembling
+ * a crew, and "Add the first step" is not what the button does.
+ *
+ * An empty *crew* canvas means it has no lead — a crew with a lead and no
+ * members is not empty, and that state has its own affordance on the canvas
+ * (the dashed ghost in `MemberNode.tsx`) rather than a second frame here.
  */
 
 export interface EmptyCanvasStateProps {
-  /** Opens the step picker — the same one every other add route opens. */
+  /** Opens the catalogue — the same one every other add route opens. */
   onAddStep: () => void;
+  /** Which question this canvas is asking. */
+  flowType?: 'pipeline' | 'crew';
 }
 
-export function EmptyCanvasState({ onAddStep }: EmptyCanvasStateProps) {
+const COPY = {
+  pipeline: {
+    heading: 'What are you trying to build?',
+    body: 'A workflow is a sequence of steps. Most start with a trigger — something that says when to run — and go from there.',
+    action: 'Add the first step',
+  },
+  crew: {
+    heading: 'Who is on this crew?',
+    body: 'A crew is a lead agent and the members it delegates to. The lead comes first — it is what holds the crew together.',
+    action: 'Add the lead agent',
+  },
+} as const;
+
+export function EmptyCanvasState({ onAddStep, flowType = 'pipeline' }: EmptyCanvasStateProps) {
+  const copy = COPY[flowType];
   return (
     /* Above the dot grid, below every dialog. `pointer-events-none` on the
        backdrop so the canvas underneath still pans and zooms — this is a
@@ -35,17 +59,14 @@ export function EmptyCanvasState({ onAddStep }: EmptyCanvasStateProps) {
        feel broken rather than empty. */
     <div className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center p-6">
       <div className="pointer-events-auto flex max-w-[420px] flex-col items-center gap-3 rounded border-2 border-dashed border-line-2 bg-surface/80 px-8 py-9 text-center backdrop-blur">
-        <h2 className="text-xl font-bold text-ink">What are you trying to build?</h2>
-        <p className="text-sm leading-[1.5] text-ink-2">
-          A workflow is a sequence of steps. Most start with a trigger — something that says when to
-          run — and go from there.
-        </p>
+        <h2 className="text-xl font-bold text-ink">{copy.heading}</h2>
+        <p className="text-sm leading-[1.5] text-ink-2">{copy.body}</p>
         <button
           type="button"
           onClick={onAddStep}
           className="mt-1 rounded-md bg-brand px-4 py-2 text-sm font-semibold text-white transition-colors duration-micro ease-standard hover:bg-brand-hover"
         >
-          Add the first step
+          {copy.action}
         </button>
         <p className="text-xs text-ink-3">
           or press{' '}

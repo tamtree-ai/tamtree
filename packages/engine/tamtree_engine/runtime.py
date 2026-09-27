@@ -18,6 +18,7 @@ from tamtree_engine.stores import (
     AgentSource,
     AppBuilder,
     AppDeployments,
+    CallbackDirectory,
     CodePackageGateway,
     ComposerRunner,
     DeclarativeNodeGate,
@@ -87,6 +88,8 @@ class RuntimeContext:
     object_store: ObjectStore | None = None
     flows: FlowProvider | None = None
     deliverer: OutputDeliverer | None = None
+    # Engine API E1: which flows have a callback. None ⇒ no run delivers.
+    callbacks: CallbackDirectory | None = None
     runs: RunStore | None = None  # §6.2 lifecycle writer (worker = single writer)
     events: EventPublisher | None = None  # §6.10 lifecycle stream + token channel
     # D-E7 operator-only capture for the activity fault barrier. None ⇒ the

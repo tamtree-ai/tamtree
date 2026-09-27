@@ -8,6 +8,17 @@ metadata:
     and index them into a knowledge base. Use it when the records need joining,
     reshaping or filtering — a plain REST feed needs no workflow at all.
     Needs a dedicated instance on hosted, because it contains a Code step.
+  catalog:
+    title: API to knowledge
+    category: data
+    integrations: [http]
+    primitives: [pipeline, knowledge]
+    tags: [api, knowledge-base, etl, ingestion]
+    summary: >-
+      Calls an API, reshapes each record into a searchable document with a
+      Code step, and indexes it into a knowledge base — for feeds that need
+      joining, filtering or rewriting before they are worth searching.
+    setup_minutes: 12
 spec:
   requires:
     plugins:

@@ -1,0 +1,62 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: expense-splitter
+  display_name: Expense splitter
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: pipeline
+  nodes:
+    # A shared expense arrives on the manual trigger, e.g.
+    #   {"description": "Team dinner", "amount": 128.40,
+    #    "participants": ["ada", "grace", "hedy"]}
+    - id: expense
+      type: tamtree.manual_trigger
+      position: [0.0, 0.0]
+      params: {}
+
+    - id: claim
+      type: tamtree.set
+      position: [220.0, 0.0]
+      params:
+        fields:
+          description: "{{ $json['description'] }}"
+          amount: "{{ $json['amount'] }}"
+          participants: "{{ $json['participants'] }}"
+
+    # One output item per participant, each carrying their even share.
+    # Rounds down to the cent and puts the leftover on the first
+    # participant, so the shares always sum back to the total.
+    - id: split
+      type: tamtree.code
+      position: [440.0, 0.0]
+      params:
+        language: python
+        timeout_s: 10
+        code: |
+          data = items[0]["json"]
+          participants = data["participants"]
+          total_cents = round(data["amount"] * 100)
+          share_cents = total_cents // len(participants)
+          leftover_cents = total_cents - share_cents * len(participants)
+
+          out = []
+          for i, person in enumerate(participants):
+              cents = share_cents + (leftover_cents if i == 0 else 0)
+              out.append(
+                  {
+                      "json": {
+                          "description": data["description"],
+                          "person": person,
+                          "owes": round(cents / 100, 2),
+                          "note": f"{person} owes {cents / 100:.2f} for {data['description']}",
+                      }
+                  }
+              )
+          items = out
+
+  connections:
+    - {from_node: expense, to_node: claim}
+    - {from_node: claim, to_node: split}
+
+  nodes_in_order: [expense, claim, split]

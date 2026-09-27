@@ -480,6 +480,116 @@ async def test_pricing_seeded_and_editable(api: tuple[httpx.AsyncClient, str]) -
     assert missing.status_code == 404
 
 
+async def test_pricing_add_and_remove(api: tuple[httpx.AsyncClient, str]) -> None:
+    """T14: the `listed` rung is only reachable for models the book knows, so
+    until a workspace could *add* one, an unpriced model stayed unpriced."""
+    client, _ = api
+    created = await client.post(
+        "/api/models/pricing",
+        json={
+            "provider": "acme",
+            "model": "acme-large",
+            "input_per_1k": "0.004",
+            "output_per_1k": "0.02",
+        },
+        headers=CSRF,
+    )
+    assert created.status_code == 201, created.text
+    row = created.json()
+    assert (row["provider"], row["model"]) == ("acme", "acme-large")
+
+    listed = (await client.get("/api/models/pricing")).json()["items"]
+    assert any(item["id"] == row["id"] for item in listed)
+
+    removed = await client.delete(f"/api/models/pricing/{row['id']}", headers=CSRF)
+    assert removed.status_code == 204
+    after = (await client.get("/api/models/pricing")).json()["items"]
+    assert all(item["id"] != row["id"] for item in after)
+
+    missing = await client.delete(f"/api/models/pricing/{uuid.uuid4()}", headers=CSRF)
+    assert missing.status_code == 404
+
+
+async def test_pricing_add_refuses_to_overwrite_an_existing_rate(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """The book is global and shared. Silently replacing a rate somebody else
+    negotiated is the one outcome worth a 409 rather than an upsert."""
+    client, _ = api
+    payload = {
+        "provider": "acme",
+        "model": "acme-dup",
+        "input_per_1k": "0.004",
+        "output_per_1k": "0.02",
+    }
+    first = await client.post("/api/models/pricing", json=payload, headers=CSRF)
+    assert first.status_code == 201, first.text
+    try:
+        clash = await client.post(
+            "/api/models/pricing",
+            json={**payload, "input_per_1k": "9.99"},
+            headers=CSRF,
+        )
+        assert clash.status_code == 409
+        # And the original rate is untouched.
+        items = (await client.get("/api/models/pricing")).json()["items"]
+        kept = next(i for i in items if i["model"] == "acme-dup")
+        assert float(kept["input_per_1k"]) == 0.004
+    finally:
+        await client.delete(f"/api/models/pricing/{first.json()['id']}", headers=CSRF)
+
+
+async def test_unpriced_models_lists_what_the_book_is_missing(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """T15: the panel that turns "6 calls could not be priced" into a list of
+    rows to add. Counted with `cost_bands.UNPRICED_PREDICATE`, the same
+    definition the spend rollups use — the two must never disagree."""
+    client, workspace_id = api
+    async with admin_engine.begin() as conn:
+        for tokens_in, source, cost in ((10, "unpriced", None), (20, "unpriced", None)):
+            await conn.execute(
+                text(
+                    "INSERT INTO usage_ledger (workspace_id, node_id, provider, model,"
+                    " tokens_in, tokens_out, cost_usd, cost_source)"
+                    " VALUES (:ws, :node, 'acme', 'acme-large', :tin, 5, :cost, :source)"
+                ),
+                {
+                    "ws": workspace_id,
+                    "node": f"guardrail:x:{tokens_in}",
+                    "tin": tokens_in,
+                    "cost": cost,
+                    "source": source,
+                },
+            )
+        # A priced row on another model must not appear as a hole in the book.
+        await conn.execute(
+            text(
+                "INSERT INTO usage_ledger (workspace_id, node_id, provider, model,"
+                " tokens_in, tokens_out, cost_usd, cost_source)"
+                " VALUES (:ws, 'guardrail:y:1', 'acme', 'acme-priced', 100, 10, 0.5, 'listed')"
+            ),
+            {"ws": workspace_id},
+        )
+
+    body = (await client.get("/api/models/pricing/unpriced")).json()
+    models = {item["model"]: item for item in body["items"]}
+    assert "acme-priced" not in models
+    hole = models["acme-large"]
+    assert hole["calls"] == 2
+    assert hole["tokens_in"] == 30
+    assert hole["provider"] == "acme"
+
+
+async def test_unpriced_route_is_not_parsed_as_a_pricing_id(
+    api: tuple[httpx.AsyncClient, str],
+) -> None:
+    """`/pricing/unpriced` is declared ahead of `/pricing/{pricing_id}`; without
+    that ordering it 422s on the uuid check instead of answering."""
+    client, _ = api
+    assert (await client.get("/api/models/pricing/unpriced")).status_code == 200
+
+
 # -- test connection ---------------------------------------------------------------
 
 

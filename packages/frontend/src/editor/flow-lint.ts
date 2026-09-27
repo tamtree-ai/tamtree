@@ -16,6 +16,7 @@ import {
   memberToolIds,
 } from './member-capabilities';
 import type { MemberRecord } from './members-projection';
+import { inputArgs } from './steppanel/code-input-rows';
 import type { FlowDefinition, NodeManifest, VariableSpec } from './types';
 
 export interface FlowLintIssue {
@@ -45,16 +46,28 @@ export const CREW_LINT_COPY = {
   deadStep: 'this step will never run — a crew runs its lead agent, not steps',
 } as const;
 
+/** The two flags that decide whether a tool needs the §6.8 approval gate. */
+export interface ToolApprovalFlags {
+  side_effecting: boolean;
+  allow_autonomous: boolean;
+}
+
 /** Plain-language copy for the pipeline-side rules. */
 export const PIPELINE_LINT_COPY = {
   leadInPipeline: 'a crew lead Agent only runs inside a crew — use Agent step or Crew step here',
   agentUnpublished: 'this step points at an agent that is no longer published',
   agentSideEffectingTools:
     "this agent has tools that need approval — those tools won't run in a pipeline" +
-    ' step; use a Crew for approval-gated work',
+    ' step; switch on "Runs without asking" for them on the agent, or use a Crew',
   crewUnset: 'pick a crew for this step — it has nothing to run without one',
   crewMissing: 'this step points at a crew that no longer exists',
   crewUnpublished: 'publish this crew before running — the step runs the published version',
+  subflowMissing: 'this step points at a flow that no longer exists',
+  subflowUnpublished:
+    'publish this flow before running — the step runs the published version',
+  loopBodyMissing: 'this loop points at a flow that no longer exists',
+  loopBodyUnpublished:
+    'publish this flow before running — the loop runs the published version',
 } as const;
 
 /** The node types that count as a crew lead. The editor only ever handles the
@@ -84,6 +97,12 @@ export interface LintNode {
    *  Absent means "nothing to check" — every existing caller and fixture keeps
    *  its behaviour without naming the field. */
   requiredParams?: readonly RequiredParam[];
+  /** The names of the outputs this node's manifest declares — `['main']` for
+   *  an ordinary step, `['true','false']` for an If, `"0".."N"` for a Switch.
+   *  Absent means the manifest is not in hand, and `portReferenceLint` says
+   *  nothing at all rather than guessing: "we don't know this step's ports" and
+   *  "this step has no such port" must not produce the same chip. */
+  outputs?: readonly string[];
 }
 
 /**
@@ -188,10 +207,12 @@ export function agentReferenceLint(
 
 /**
  * A pipeline step pointing at an agent that carries a side-effecting tool
- * (Phase 3 task 3.3). Nothing may reach the §6.8 approval gate from a pipeline
- * step, which has no seam to park on, so the node refuses the whole step at run
- * time rather than running the agent with a capability quietly missing. Better
- * to say so on the canvas.
+ * *without* `allow_autonomous` (Phase 3 task 3.3). Such a tool would have to
+ * reach the §6.8 approval gate, and a pipeline step has no seam to park on, so
+ * the node refuses the whole step at run time rather than running the agent
+ * with a capability quietly missing. Better to say so on the canvas. A tool
+ * carrying the opt-out runs, so it is not flagged — the caller filters on both
+ * flags, matching `_step_tools` on the node side.
  *
  * **Warning severity, deliberately** — even though the run is fatal, which is
  * the opposite of how `memberCapabilityLint` weighs its own fatal reference.
@@ -205,6 +226,25 @@ export function agentReferenceLint(
  * agent-carrying step is covered with no list to maintain. `agentIds === null`
  * (catalog not loaded) lints nothing, so a first render never false-flags.
  */
+/**
+ * The other half of `agentToolLint`: which agents actually carry a tool a
+ * pipeline step will refuse. Exported so the rule lives in one file rather than
+ * half here and half in a `useMemo` on the canvas.
+ *
+ * `allow_autonomous` is the per-tool, audit-logged opt-out from the §6.8
+ * approval gate (SEC-F3). The node's `_step_tools` and the engine's
+ * `ctx.run_tool` both honor it, so an agent whose side-effecting tools all
+ * carry it runs fine in a step and must not be warned about.
+ */
+export function agentsNeedingApproval(
+  agents: readonly { id: string; tools: readonly ToolApprovalFlags[] }[] | null | undefined,
+): string[] | null {
+  if (agents === null || agents === undefined) return null;
+  return agents
+    .filter((agent) => agent.tools.some((tool) => tool.side_effecting && !tool.allow_autonomous))
+    .map((agent) => agent.id);
+}
+
 export function agentToolLint(
   flowType: FlowDefinition['flow_type'],
   nodes: LintNode[],
@@ -282,12 +322,18 @@ export function requiredParamLint(nodes: LintNode[]): FlowLintIssue[] {
   return issues;
 }
 
-/** What the crew lint needs to know about one of the workspace's crew flows. */
-export interface CrewCatalogEntry {
+/** What the reference lints need to know about one of the workspace's flows.
+ *  The crew lint filters the catalog to crews before passing it; the
+ *  sub-workflow lint does not, because a Sub-workflow step or a Loop body may
+ *  legitimately point at any pipeline. */
+export interface FlowCatalogEntry {
   id: string;
   /** `published_version > 0` — what `resolve_published` will find at run time. */
   published: boolean;
 }
+
+/** The crew lint's name for {@link FlowCatalogEntry}, kept for its callers. */
+export type CrewCatalogEntry = FlowCatalogEntry;
 
 /**
  * A pipeline's Crew step and its `crew_flow_id` (Phase 4 task 4.3). `_plan_node`
@@ -326,6 +372,65 @@ export function crewReferenceLint(
     const crew = byId.get(ref.toLowerCase());
     if (crew === undefined) warn(PIPELINE_LINT_COPY.crewMissing);
     else if (!crew.published) warn(PIPELINE_LINT_COPY.crewUnpublished);
+  }
+  return issues;
+}
+
+/** The node types that run another flow by `flow_id` — `tamtree.subworkflow`
+ *  and `tamtree.loop`, matching `pipeline.py`'s `SUBFLOW_NODE_TYPES` and
+ *  `LOOP_NODE_TYPES`. Both resolve the child the same way, so both get the
+ *  same warning. */
+export const FLOW_REFERENCE_TYPES: ReadonlySet<string> = new Set([
+  'tamtree.subworkflow',
+  'tamtree.loop',
+]);
+
+/**
+ * A Sub-workflow step or a Loop body pointing at a flow that no longer exists,
+ * or at one with no published version (P12).
+ *
+ * `_plan_node` refuses a crew, a sub-workflow *and* a loop body with no
+ * published version, in three near-identical non-retryable errors — but only
+ * the crew case had a lint, so the other two reached the author as a run that
+ * died naming a bare UUID. That is what installing a template looked like: the
+ * package's sub-flows install as drafts (§17.9: resources install as drafts
+ * only), the main flow runs, and the first thing the author learns is an id
+ * they have never seen. This is the same answer moved to where they can act on
+ * it, exactly as `crewReferenceLint` above does for crews.
+ *
+ * Warnings, for `crewReferenceLint`'s reasons: the run-time refusal is the
+ * authoritative gate, and publishing the parent before the child is a
+ * reasonable order to work in.
+ *
+ * Unset `flow_id` is deliberately **not** warned here. `requiredParamLint`
+ * already chips an empty required param and `loopLint` already owns the Loop's
+ * own rules — two chips for one mistake help nobody. `flows === null` (catalog
+ * not loaded) lints nothing.
+ */
+export function subflowReferenceLint(
+  nodes: LintNode[],
+  flows: readonly FlowCatalogEntry[] | null | undefined,
+  types: ReadonlySet<string> = FLOW_REFERENCE_TYPES,
+): FlowLintIssue[] {
+  if (flows === null || flows === undefined) return [];
+  const byId = new Map(flows.map((flow) => [flow.id.toLowerCase(), flow]));
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (node.kind === undefined) continue; // unknown manifest — server's issue
+    if (!types.has(node.type)) continue;
+    const ref = node.params?.flow_id;
+    if (typeof ref !== 'string' || !ref.trim()) continue; // requiredParamLint's
+    const isLoop = node.type === 'tamtree.loop';
+    const warn = (message: string) =>
+      issues.push({ nodeId: node.id, message, severity: 'warning' });
+    const target = byId.get(ref.toLowerCase());
+    if (target === undefined) {
+      warn(isLoop ? PIPELINE_LINT_COPY.loopBodyMissing : PIPELINE_LINT_COPY.subflowMissing);
+    } else if (!target.published) {
+      warn(
+        isLoop ? PIPELINE_LINT_COPY.loopBodyUnpublished : PIPELINE_LINT_COPY.subflowUnpublished,
+      );
+    }
   }
   return issues;
 }
@@ -489,12 +594,44 @@ export function crewLintDefinition(
  *  `DEFAULT_VARIABLE_WRITER_TYPES`. */
 export const VARIABLE_WRITER_TYPES: ReadonlySet<string> = new Set(['tamtree.set_variable']);
 
+/** The param a writer stores its name→value map in — graph.py's
+ *  `_VARIABLE_ASSIGNMENTS_PARAM`. */
+export const VARIABLE_ASSIGNMENTS_PARAM = 'assignments';
+
+/** §6.7: a variable name is identifier-shaped, because the expression language
+ *  addresses it by that name. `VariableSpec`'s own pattern, server-side; the
+ *  settings dialog and the step panel's declare action both check it here so
+ *  there is one copy of the rule in the editor rather than three. */
+export const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** The four types a `VariableSpec` may declare, in the order they are offered.
+ *  Here rather than in the settings dialog because the dialog is no longer the
+ *  only surface that asks the question. */
+export const VARIABLE_TYPES: readonly VariableSpec['type'][] = [
+  'string',
+  'number',
+  'boolean',
+  'json',
+];
+
 /** Plain-language copy for the §6.7 workflow-variable rules. */
 export const VARIABLE_LINT_COPY = {
   unknownRead: (name: string) =>
     `this reads $vars['${name}'], which this flow does not declare — it will be empty at run time`,
   neverWritten: (name: string) =>
     `nothing sets '${name}' and it has no starting value — it will be empty for the whole run`,
+  /** The one entry in this table held byte-for-byte to `graph.py`, the way
+   *  `CREW_LINT_COPY` is: unlike its two neighbours this rule *has* a server
+   *  counterpart (`_check_variables`, D-V7), and the author will meet the
+   *  server's wording the moment they save anyway. `{name!r}` on the Python
+   *  side is normally a parity hazard — a repr picks its own quotes and
+   *  escapes — but it cannot diverge here: `VariableSpec` constrains a name to
+   *  `^[A-Za-z_][A-Za-z0-9_]*$`, so the repr is only ever `'name'`. The sort
+   *  and the `none yet` fallback are part of the sentence, not decoration. */
+  undeclaredWrite: (name: string, declared: readonly string[]) =>
+    `variable '${name}' is not declared on this flow ` +
+    `(declared: ${[...declared].sort().join(', ') || 'none yet'}) ` +
+    `— add it in the flow's variables`,
 } as const;
 
 /** Every `$vars['name']` / `$vars["name"]` a value mentions, at any depth.
@@ -512,14 +649,21 @@ export function variableReads(value: unknown): string[] {
 }
 
 /**
- * §6.7 variables, both directions — and both are **warnings**, deliberately.
+ * §6.7 variables — three rules, and the read/write asymmetry is the whole of
+ * why two of them warn and one does not.
  *
- * The engine already refuses an undeclared *write* at save (D-V7), because a
- * write that lands nowhere is unambiguously a mistake. A *read* has a defined
- * runtime meaning (missing resolves to nothing, §6.7) and blocking on it would
- * make a flow unsaveable mid-edit — halfway through renaming a variable, every
- * step that mentions it would be an error. So the read side warns and the run
- * still works, which is the CP-CC1 repair-path principle again.
+ * A *read* has a defined runtime meaning (missing resolves to nothing, §6.7)
+ * and blocking on it would make a flow unsaveable mid-edit — halfway through
+ * renaming a variable, every step that mentions it would be an error. So the
+ * read side warns and the run still works, which is the CP-CC1 repair-path
+ * principle again; a declared variable nothing ever sets warns for the same
+ * reason.
+ *
+ * An undeclared *write* is the case that does not bend: it has no runtime
+ * meaning at all, and the engine already refuses the save over it (D-V7). That
+ * makes error severity cost the author nothing — the draft was being refused
+ * either way — while moving the sentence off a save-time toast and onto the
+ * node that owns it, before the 422. Which is this file's whole job.
  */
 export function variableLint(
   declared: readonly VariableSpec[] | undefined,
@@ -531,10 +675,28 @@ export function variableLint(
     return []; // a flow that never asked for variables hears nothing about them
   }
   const names = new Set(specs.map((spec) => spec.name));
+  const declaredNames = [...names];
   const issues: FlowLintIssue[] = [];
 
   const written = new Set<string>();
   for (const node of nodes) {
+    /* Writes before reads, and deliberately: `lintByNode` keeps the first
+       issue per node, so a Set Variable step that both writes an undeclared
+       name and reads one chips the error rather than the warning. */
+    if (writerTypes.has(node.type)) {
+      const assignments = node.params?.[VARIABLE_ASSIGNMENTS_PARAM];
+      if (assignments && typeof assignments === 'object' && !Array.isArray(assignments)) {
+        for (const name of Object.keys(assignments)) {
+          written.add(name);
+          if (!names.has(name)) {
+            issues.push({
+              nodeId: node.id,
+              message: VARIABLE_LINT_COPY.undeclaredWrite(name, declaredNames),
+            });
+          }
+        }
+      }
+    }
     for (const name of new Set(variableReads(node.params))) {
       if (!names.has(name)) {
         issues.push({
@@ -544,11 +706,6 @@ export function variableLint(
         });
       }
     }
-    if (!writerTypes.has(node.type)) continue;
-    const assignments = node.params?.assignments;
-    if (assignments && typeof assignments === 'object' && !Array.isArray(assignments)) {
-      for (const name of Object.keys(assignments)) written.add(name);
-    }
   }
 
   for (const spec of specs) {
@@ -557,6 +714,165 @@ export function variableLint(
         nodeId: null,
         message: VARIABLE_LINT_COPY.neverWritten(spec.name),
         severity: 'warning',
+      });
+    }
+  }
+  return issues;
+}
+
+/** One `$node(...)` a param mentions: which step, and which of its outputs.
+ *  `port` absent is the bare `$node("id")` — the `main` read. */
+export interface NodeRead {
+  nodeId: string;
+  port?: string;
+}
+
+/** `$node("id")` / `$node("id", "port")`, both quote styles, whitespace
+ *  tolerant. Names cannot contain a quote — `nodeIdProblem` refuses one in a
+ *  step name so the reference stays parseable — so `[^'"]*` is exact here
+ *  rather than approximate. */
+const NODE_READ_SCAN = /\$node\(\s*(['"])([^'"]*)\1\s*(?:,\s*(['"])([^'"]*)\3\s*)?\)/g;
+
+/** Every `$node(...)` a value mentions, at any depth — `variableReads`'s
+ *  sibling, and a scan rather than a parse for the same reason: the editor is
+ *  chipping a hint, and a pattern that misses an exotic spelling under-warns
+ *  instead of lying. */
+export function nodeReads(value: unknown): NodeRead[] {
+  if (typeof value === 'string') {
+    if (!value.includes('$node(')) return [];
+    return [...value.matchAll(NODE_READ_SCAN)].map((match) => ({
+      nodeId: match[2],
+      port: match[4],
+    }));
+  }
+  if (Array.isArray(value)) return value.flatMap(nodeReads);
+  if (value && typeof value === 'object') return Object.values(value).flatMap(nodeReads);
+  return [];
+}
+
+/** Plain-language copy for the multi-output reference rules.
+ *
+ *  Editor-only, like `VARIABLE_LINT_COPY`'s two entries and unlike
+ *  `CREW_LINT_COPY`: there is no server rule to hold these byte-for-byte
+ *  against. The engine's own errors are raised by `NodeAccessor` at *run*
+ *  time, in a sentence written for a log, and saying that sentence early is
+ *  not the same job as saying it well in a chip. */
+export const PORT_LINT_COPY = {
+  unknownPort: (nodeId: string, port: string, declared: readonly string[]) =>
+    `this reads $node('${nodeId}', '${port}'), and that step has no '${port}' output` +
+    ` — it has ${[...declared].join(', ')}`,
+  missingMain: (nodeId: string, declared: readonly string[]) =>
+    `this reads $node('${nodeId}') without naming a branch, and that step has no 'main'` +
+    ` output — name one: ${[...declared].map((name) => `$node('${nodeId}', '${name}')`).join(' or ')}`,
+} as const;
+
+/**
+ * A reference to an output a step does not have — **warning**, not error.
+ *
+ * The read/write asymmetry D-V7 sets is the governing rule: a *write* to a
+ * variable that does not exist is refused at save because it can mean nothing,
+ * while a *read* must stay saveable mid-edit. Rewiring a flow goes through
+ * states where a reference points at a branch that has not been added back
+ * yet, and an error would make the draft unsaveable in the middle of the edit
+ * that fixes it.
+ *
+ * Silent about what it cannot know. A reference to a step that is not in this
+ * flow is the server's unknown-node issue, not a second chip here; a step
+ * whose manifest has not arrived has `outputs` absent and is skipped entirely,
+ * because "we don't know" must not render as "it doesn't have one".
+ */
+export function portReferenceLint(nodes: LintNode[]): FlowLintIssue[] {
+  const declaredBy = new Map<string, readonly string[]>();
+  for (const node of nodes) {
+    if (node.outputs) declaredBy.set(node.id, node.outputs);
+  }
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    const seen = new Set<string>();
+    for (const read of nodeReads(node.params)) {
+      const declared = declaredBy.get(read.nodeId);
+      if (!declared || declared.length === 0) continue;
+      // Same separator `pill-types.ts`'s `refKey` uses, for the same reason:
+      // neither a step name nor a port name can contain a quote.
+      const key = `${read.nodeId}"${read.port ?? ''}`;
+      if (seen.has(key)) continue; // one chip per distinct reference, not per mention
+      seen.add(key);
+      if (read.port === undefined) {
+        // The reported failure, chipped rather than discovered at 3am:
+        // `$node("if_1")` used to resolve to nothing in silence, and now the
+        // engine raises on it. Either way the author should see it here first.
+        if (!declared.includes('main')) {
+          issues.push({
+            nodeId: node.id,
+            message: PORT_LINT_COPY.missingMain(read.nodeId, declared),
+            severity: 'warning',
+          });
+        }
+      } else if (!declared.includes(read.port)) {
+        issues.push({
+          nodeId: node.id,
+          message: PORT_LINT_COPY.unknownPort(read.nodeId, read.port, declared),
+          severity: 'warning',
+        });
+      }
+    }
+  }
+  return issues;
+}
+
+/** The node types that carry Input Data rows — the Code node, and whatever
+ *  else adopts CN2's `input_data` collection later. */
+export const CODE_INPUT_TYPES: ReadonlySet<string> = new Set(['tamtree.code']);
+
+/** CN2's collection param, named once (`key-value-params.ts` keys its row copy
+ *  off the same `tamtree.code:input_data`). */
+export const CODE_INPUT_PARAM = 'input_data';
+
+/** Plain-language copy for the duplicate Input Data name lint. */
+export const CODE_INPUT_LINT_COPY = {
+  duplicateName: (name: string) =>
+    `two Input Data rows are both called '${name}' — a run refuses this, so` +
+    ` rename one or delete the row you no longer read`,
+} as const;
+
+/**
+ * Two Input Data rows sharing a name — **error**, not warning.
+ *
+ * `build_inputs` (`tamtree_nodes/code.py`) has refused a duplicate name since
+ * CN2 and the editor never said so, so the failure surfaced one run later as
+ * "Code node failed", attached to a node whose code never executed and whose
+ * `print()` therefore logged nothing. An author reads that as being about their
+ * code. It is about two rows.
+ *
+ * **Why error, where `portReferenceLint` two rules up is a warning.** D-V7's
+ * read/write asymmetry keeps a *read* saveable mid-edit because rewiring passes
+ * through states where a reference is briefly dangling, and an error would make
+ * the draft unsaveable in the middle of the edit that fixes it. A duplicate row
+ * name is not a transient state of a valid edit: there is no rewiring that
+ * passes through it, and the flow cannot run in any form while it holds. The
+ * severity matches the failure it predicts.
+ *
+ * One issue per duplicated name, not per extra row — three rows called `text`
+ * is one thing to fix, not two. Rows with a blank key are dropped by
+ * `inputArgs` and so never collide: the author is mid-edit and has not named
+ * anything yet.
+ */
+export function codeInputLint(nodes: LintNode[]): FlowLintIssue[] {
+  const issues: FlowLintIssue[] = [];
+  for (const node of nodes) {
+    if (!CODE_INPUT_TYPES.has(node.type)) continue;
+    const seen = new Set<string>();
+    const reported = new Set<string>();
+    for (const row of inputArgs(node.params?.[CODE_INPUT_PARAM])) {
+      if (!seen.has(row.name)) {
+        seen.add(row.name);
+        continue;
+      }
+      if (reported.has(row.name)) continue;
+      reported.add(row.name);
+      issues.push({
+        nodeId: node.id,
+        message: CODE_INPUT_LINT_COPY.duplicateName(row.name),
       });
     }
   }
@@ -600,23 +916,41 @@ export interface LintEdge {
  * Anchored to the If node itself, not the downstream step (if any): the
  * missing wire is the If's problem to fix, and an If with nothing on either
  * branch reports once per unwired side rather than once per absent step.
+ *
+ * **A wire is not the only way to consume a branch.** Since `$node("if_1",
+ * "false")` became sayable, a branch with no outgoing edge but a live
+ * reference to it in some step's params is not unused — and a warning saying
+ * it "goes nowhere" would be plainly false, pointing at the one thing the
+ * author had just done deliberately. So params are scanned alongside edges,
+ * and the rule reports a branch nothing reaches **either way**. This coupling
+ * is the easiest thing in the whole feature to miss, which is why it is
+ * stated here rather than left to the reader of `nodeReads`.
  */
 export function ifBranchLint(
   nodes: LintNode[],
   edges: readonly LintEdge[],
   ifTypes: ReadonlySet<string> = IF_TYPES,
 ): FlowLintIssue[] {
-  const wired = new Map<string, Set<string>>();
+  const used = new Map<string, Set<string>>();
+  const use = (source: string, branch: string) => {
+    const branches = used.get(source) ?? new Set<string>();
+    branches.add(branch);
+    used.set(source, branches);
+  };
   for (const edge of edges) {
     const branch = handleBranch(edge.sourceHandle);
     if (branch === null) continue;
-    if (!wired.has(edge.source)) wired.set(edge.source, new Set());
-    wired.get(edge.source)!.add(branch);
+    use(edge.source, branch);
+  }
+  for (const node of nodes) {
+    for (const read of nodeReads(node.params)) {
+      if (read.port !== undefined) use(read.nodeId, read.port);
+    }
   }
   const issues: FlowLintIssue[] = [];
   for (const node of nodes) {
     if (!ifTypes.has(node.type)) continue;
-    const branches = wired.get(node.id);
+    const branches = used.get(node.id);
     for (const branch of ['true', 'false'] as const) {
       if (!branches?.has(branch)) {
         issues.push({

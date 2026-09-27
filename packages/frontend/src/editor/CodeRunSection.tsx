@@ -101,6 +101,7 @@ export function useCodeRun(
   flowId: string | undefined,
   nodeId: string,
   values: Record<string, unknown>,
+  runId?: string,
 ): CodeRunState {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<CodeTestResult | null>(null);
@@ -119,6 +120,9 @@ export function useCodeRun(
         current.network === 'allowlist' || current.network === 'full' ? current.network : 'off',
       network_hosts: Array.isArray(current.network_hosts) ? current.network_hosts : [],
       timeout_s: typeof current.timeout_s === 'number' ? current.timeout_s : 30,
+      // The run the canvas has open, when it has one: testing a step against
+      // anything but the run on screen is a surprise every time.
+      run_id: runId,
     })
       .then(setResult)
       .catch((cause: unknown) =>
@@ -129,7 +133,7 @@ export function useCodeRun(
         }),
       )
       .finally(() => setRunning(false));
-  }, [flowId, nodeId]);
+  }, [flowId, nodeId, runId]);
 
   return { run, running, result, disabled: !flowId };
 }
@@ -240,6 +244,13 @@ export function CodeRunSection({
   const [picked, setPicked] = useState<Tab | null>(null);
   const active: Tab = picked ?? (result && !result.ok ? 'error' : 'output');
   const logs = result?.logs ?? [];
+  /* Whether the step ran at all. The server sends a `logs` list on every path
+     that reached the sandbox — empty when the code printed nothing — and none
+     at all when it failed before the sandbox existed (a bad Inputs expression,
+     a duplicate row name). Keyed on the list's absence rather than on
+     `duration_ms === 0`, which a fast failure *inside* the sandbox also
+     satisfies and which would then get the wrong copy. */
+  const neverRan = result != null && !result.ok && result.logs == null;
   // CP-C1 review: the panel above (language, Input Data, code, timeout,
   // internet access) is taller than the viewport, so a result rendered at the
   // bottom lands below the fold and the run looks like it did nothing.
@@ -321,6 +332,11 @@ export function CodeRunSection({
           {active === 'logs' &&
             (logs.length > 0 ? (
               <pre className={PANEL_CLASS}>{logs.join('\n')}</pre>
+            ) : neverRan ? (
+              <p className="text-sm text-ink-3">
+                This step failed before your code started, so nothing could be logged. Fix the
+                error on the Error tab and run again.
+              </p>
             ) : (
               <p className="text-sm text-ink-3">
                 Nothing logged. Add <code className="font-mono text-ink-2">print()</code> to your

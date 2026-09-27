@@ -310,8 +310,10 @@ describe('the strip’s collapse rule', () => {
     const details = document.querySelector('details');
     expect(details).not.toBeNull();
     expect(details).not.toHaveAttribute('open');
-    // The summary counts and names.
-    expect(screen.getByText(/starts with \d+ fields/i)).toBeInTheDocument();
+    // The summary counts and names. Matched against `StepCard`'s title rather
+    // than a bare `/\d+ fields/`, which the strip's own lifetime line also
+    // satisfies — two matches is a failed query, not a stricter one.
+    expect(screen.getByText(/Pinned start · \d+ fields/i)).toBeInTheDocument();
     expect(screen.getByText(/email · roles · user_id/)).toBeInTheDocument();
   });
 
@@ -336,7 +338,8 @@ describe('the strip’s collapse rule', () => {
   it('rests open when there is nothing yet, and asks', () => {
     render(<DataStrip onChange={vi.fn()} />);
     expect(document.querySelector('details')).toBeNull();
-    expect(screen.getByText(/starts with — nothing yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/no start data pinned yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/later steps read this pin/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /add sample data/i })).toBeInTheDocument();
   });
 

@@ -16,19 +16,25 @@ class UsageSummaryOut:
     """
     Attributes:
         budget (Union['BudgetOut', None]):
+        cost_estimated (str):
+        cost_exact (str):
         cost_usd (str):
         month (str):
         storage_bytes (int):
         tokens_in (int):
         tokens_out (int):
+        unpriced_calls (int):
     """
 
     budget: Union["BudgetOut", None]
+    cost_estimated: str
+    cost_exact: str
     cost_usd: str
     month: str
     storage_bytes: int
     tokens_in: int
     tokens_out: int
+    unpriced_calls: int
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +46,10 @@ class UsageSummaryOut:
         else:
             budget = self.budget
 
+        cost_estimated = self.cost_estimated
+
+        cost_exact = self.cost_exact
+
         cost_usd = self.cost_usd
 
         month = self.month
@@ -50,16 +60,21 @@ class UsageSummaryOut:
 
         tokens_out = self.tokens_out
 
+        unpriced_calls = self.unpriced_calls
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
                 "budget": budget,
+                "cost_estimated": cost_estimated,
+                "cost_exact": cost_exact,
                 "cost_usd": cost_usd,
                 "month": month,
                 "storage_bytes": storage_bytes,
                 "tokens_in": tokens_in,
                 "tokens_out": tokens_out,
+                "unpriced_calls": unpriced_calls,
             }
         )
 
@@ -86,6 +101,10 @@ class UsageSummaryOut:
 
         budget = _parse_budget(d.pop("budget"))
 
+        cost_estimated = d.pop("cost_estimated")
+
+        cost_exact = d.pop("cost_exact")
+
         cost_usd = d.pop("cost_usd")
 
         month = d.pop("month")
@@ -96,13 +115,18 @@ class UsageSummaryOut:
 
         tokens_out = d.pop("tokens_out")
 
+        unpriced_calls = d.pop("unpriced_calls")
+
         usage_summary_out = cls(
             budget=budget,
+            cost_estimated=cost_estimated,
+            cost_exact=cost_exact,
             cost_usd=cost_usd,
             month=month,
             storage_bytes=storage_bytes,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
+            unpriced_calls=unpriced_calls,
         )
 
         usage_summary_out.additional_properties = d

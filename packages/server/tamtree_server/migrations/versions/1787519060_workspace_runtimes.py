@@ -50,7 +50,7 @@ resolves an endpoint per dispatch, the API resolves the same row at admission.
 from alembic import op
 
 revision = "1787519060"
-down_revision = "1787200000"
+down_revision = "1790340000"
 branch_labels = None
 depends_on = None
 

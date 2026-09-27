@@ -181,6 +181,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     from tamtree_server.settings import Settings
     from tamtree_server.skillresolver import PostgresSkillResolver
     from tamtree_server.telemetry import configure_telemetry
+    from tamtree_server.usage_ledger import NS_COMPOSER, node_id, record_usage
 
     settings = Settings()
     # SEC-C1 (§10.1): the worker's run/flow/eval/knowledge stores and the crew
@@ -317,6 +318,24 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
     # catalog it composes against, the profile source (credentials decrypt
     # worker-side only, I1), the object store its turn document is parked in,
     # and the event sink its edits stream on.
+
+    async def _ledger_composer(entry: dict[str, Any]) -> None:
+        """T3: the Composer's own spend. It lands with a NULL `run_id` — a turn
+        is authoring, not a run — keyed by `turn_id` so an at-least-once
+        activity retry ledgers it once. The callback exists because the AI
+        layer may not import the server (§20.2 rule 1) and a composer turn holds
+        no database handle of its own (§20.3); boot has both, so boot supplies
+        the writer."""
+        await record_usage(
+            db_engine,
+            workspace_id=str(entry["workspace_id"]),
+            node_id=node_id(NS_COMPOSER, str(entry["turn_id"])),
+            provider=str(entry["provider"]),
+            model=str(entry["model"]),
+            tokens_in=int(entry["tokens_in"]),
+            tokens_out=int(entry["tokens_out"]),
+        )
+
     composer = importlib.import_module("tamtree_ai.worker").build_composer_runner(
         registry=registry,
         models=models,
@@ -325,6 +344,12 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # §20.3 §2.4: the same runtime crew tools execute through, so a body the
         # Composer writes is test-run in the sandbox its real step will use.
         tool_runtime=tool_runtime,
+        ledger=_ledger_composer,
+    )
+    from tamtree_server.callbacks import HttpOutputDeliverer
+
+    callbacks = HttpOutputDeliverer(
+        db_engine, crypto, block_private=settings.egress_block_private_effective()
     )
     return RuntimeContext(
         registry=registry,
@@ -407,6 +432,11 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # `ctx.assets` (`DbAssetStore` sets RLS `app.workspace_id` per txn;
         # migration 0044 grants the engine role INSERT + SELECT on `assets`).
         asset_db=db_engine.begin,
+        # Engine API E1-E3: a flow's callback, read and delivered on the engine
+        # role. One object serves both seams: whether a flow has a callback
+        # (asked at plan load) and the signed POST itself.
+        deliverer=callbacks,
+        callbacks=callbacks,
         # P2.1 (D-K10): the retrieval seam behind both knowledge nodes — the
         # `knowledge_search` node through `ctx.knowledge()`, and P6.2's
         # `tamtree.retrieve` through `ctx.knowledge_search()`. The same service
@@ -722,6 +752,36 @@ def _app_runtime_register(args: "argparse.Namespace") -> int:
     return asyncio.run(_run())
 
 
+def _pricing_refresh(days: int) -> int:
+    """T16: `tamtree pricing refresh` — pull today's public catalog rates into
+    `model_pricing` for the models this deployment actually uses.
+
+    A command rather than a background loop on purpose. Workers pin litellm's
+    cost map so a start is never a network call (`pin_catalog`), which trades a
+    startup dependency for staleness; this is where an operator buys the
+    freshness back, on a cron they own, at a moment they chose. Rates a person
+    typed are never touched — see `pricing_refresh`.
+    """
+    import asyncio
+
+    from tamtree_server.db import create_engine
+    from tamtree_server.pricing_refresh import refresh_catalog_pricing
+    from tamtree_server.settings import Settings
+
+    settings = Settings()
+
+    async def _run() -> int:
+        engine = create_engine(settings.database_url)
+        try:
+            result = await refresh_catalog_pricing(engine, days=days)
+        finally:
+            await engine.dispose()
+        print(result.summary())
+        return 0
+
+    return asyncio.run(_run())
+
+
 def _parse_since(value: str) -> "datetime":
     """`--since` as an operator types it: `2h`, `7d`, `90m`, a bare number of
     days, or an ISO timestamp. Relative wins the coin toss on ambiguity because
@@ -937,10 +997,188 @@ def _parse_mappings(pairs: list[str], flag: str) -> dict[str, str]:
     return mappings
 
 
+def _validate_package(source: "Path", *, verbose: bool = True) -> list[str]:
+    """Run every gate the import path runs over one package, offline.
+
+    Returns the problems found, empty when the package is good. Deliberately
+    does *not* stop at the first failure: an author paying one round trip per
+    defect is the behaviour that made this subproject expensive, so every gate
+    runs and the whole list comes back at once."""
+    from tamtree_engine.graph import validate_flow
+    from tamtree_sdk import FlowDefinition, PluginRegistry
+
+    from tamtree_server.template_io import (
+        TemplateError,
+        check_plugin_requirements,
+        derive_package_grants,
+        lint_external_slot_refs,
+        load_package_dir,
+        package_to_zip,
+        parse_package_zip,
+        referenced_model_slots,
+        scan_package_for_secrets,
+    )
+
+    problems: list[str] = []
+
+    def say(line: str) -> None:
+        if verbose:
+            print(line)
+
+    def check[T](label: str, fn: "Callable[[], T]") -> T | None:
+        try:
+            value = fn()
+        except TemplateError as error:
+            problems.append(f"{label}: ({error.code}) {error.message}")
+            say(f"  FAIL  {label}: ({error.code}) {error.message}")
+            # `detail` is where the scanner and the slot lint put the per-file
+            # findings; the message alone says a package is bad, not where.
+            for line in error.detail if isinstance(error.detail, list) else []:
+                say(f"          {line}")
+            return None
+        except Exception as error:  # a plugin/registry fault is still the author's answer
+            problems.append(f"{label}: {type(error).__name__}: {error}")
+            say(f"  FAIL  {label}: {type(error).__name__}: {error}")
+            return None
+        say(f"  ok    {label}")
+        return value
+
+    package = check(
+        "parse (manifest, resources, specs)",
+        lambda: (
+            load_package_dir(source) if source.is_dir() else parse_package_zip(source.read_bytes())
+        ),
+    )
+    if package is None:
+        return problems  # nothing downstream is meaningful without a parsed package
+
+    meta = package.manifest.metadata
+    say(f"  {meta.name} {meta.version} — {len(package.resources)} resource(s)")
+
+    check("secret scan", lambda: scan_package_for_secrets(package))
+    check("external slot refs", lambda: lint_external_slot_refs(package))
+
+    registry = PluginRegistry()
+    registry.discover()
+    check("plugin requirements", lambda: check_plugin_requirements(package, registry))
+    manifests = {name: impl.manifest for name, impl in registry.nodes().items()}
+
+    for path, resource in package.resources:
+        if resource.kind != "Flow":
+            continue
+        check(
+            f"flow {resource.metadata.name!r} ({path})",
+            lambda resource=resource: validate_flow(  # type: ignore[misc]
+                FlowDefinition.model_validate(resource.spec), manifests
+            ),
+        )
+
+    # The UI import goes through a zip, so validating a directory that never
+    # survives being zipped and read back is validating the wrong artifact.
+    def _round_trip() -> None:
+        again = parse_package_zip(package_to_zip(package))
+        scan_package_for_secrets(again)
+        lint_external_slot_refs(again)
+
+    check("zip round-trip", _round_trip)
+
+    grants = check("grants", lambda: derive_package_grants(package))
+    if verbose and grants is not None and not grants.is_empty():
+        # Not a failure — the installer is asked to consent to these. Printing
+        # them is the only way an author sees what they are asking for.
+        print()
+        print(_render_grants(grants))
+
+    used = sorted(referenced_model_slots(package))
+    if verbose and used:
+        # P4: a gallery import posts no model bindings, so a slot a resource
+        # actually binds to makes one-click import impossible. Loud here rather
+        # than a 422 the author only meets after publishing. A slot merely
+        # *declared* in `requires.models` is fine — that is catalog metadata,
+        # and install no longer demands a binding for it.
+        print()
+        print(
+            f"  note  model slot(s) {used} are bound by a resource — this package"
+            " needs `--model SLOT=PROFILE_ID` to install, and cannot be"
+            " installed one-click from the gallery"
+        )
+    return problems
+
+
+def _template_validate(args: "argparse.Namespace") -> int:
+    """P5 `tamtree template validate <dir|zip>` / `--gallery` — every check the
+    import path runs, offline and before a database is involved.
+
+    Every one of these functions already existed and was already covered by
+    tests; what did not exist was a supported way to compose them. A template
+    author's only options were to install against a live database and see what
+    happened, or hand-assemble the internals into a throwaway script — which is
+    how all five package defects behind this subproject were eventually found,
+    one at a time, after they had shipped.
+
+    `--gallery` is P1's operator surface: `list_gallery` and the catalog both
+    skip a template that fails to parse (correctly — one broken example must
+    not take the page down), and now log a warning when they do. This is where
+    an operator gets the list back, rather than inferring it from an absence."""
+    import sys
+    from pathlib import Path
+
+    from tamtree_server.templates_api import gallery_dir
+
+    if getattr(args, "gallery", False):
+        root = gallery_dir()
+        if not root.is_dir():
+            print(f"error: no gallery directory at {root}", file=sys.stderr)
+            return 1
+        directories = sorted(p for p in root.iterdir() if p.is_dir())
+        print(f"validating {len(directories)} bundled template(s) in {root}")
+        failed: list[str] = []
+        for directory in directories:
+            problems = _validate_package(directory, verbose=False)
+            if problems:
+                failed.append(directory.name)
+                print(f"  INVALID  {directory.name}")
+                for problem in problems:
+                    print(f"             {problem}")
+            else:
+                print(f"  ok       {directory.name}")
+        print()
+        if failed:
+            print(
+                f"{len(failed)} of {len(directories)} template(s) could not be loaded:"
+                f" {', '.join(failed)}",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"ALL {len(directories)} BUNDLED TEMPLATES VALID")
+        return 0
+
+    if not args.package:
+        print("error: give a package path, or --gallery", file=sys.stderr)
+        return 1
+    source = Path(args.package)
+    if not source.exists():
+        print(f"error: no such package {source}", file=sys.stderr)
+        return 1
+
+    print(f"validating {source}")
+    problems = _validate_package(source)
+    print()
+    if problems:
+        print(f"INVALID — {len(problems)} problem(s)", file=sys.stderr)
+        return 1
+    print("VALID")
+    return 0
+
+
 def _template(args: "argparse.Namespace") -> int:
-    """P9.4 `tamtree template package|install` — the CLI ends of the §17.9
-    pipeline, running against the database directly (same access model as
-    `tamtree seed`)."""
+    """P9.4 `tamtree template package|install|validate` — the CLI ends of the
+    §17.9 pipeline. `package` and `install` run against the database directly
+    (same access model as `tamtree seed`); `validate` needs no database and is
+    dispatched before one is opened."""
+    if args.template_command == "validate":
+        return _template_validate(args)
+
     import asyncio
     import sys
     from pathlib import Path
@@ -3164,6 +3402,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="the agent's gRPC target, e.g. runtime.internal:8443 (no scheme)",
     )
 
+    pricing = subparsers.add_parser("pricing", help="the model price book (T16)")
+    pricing_sub = pricing.add_subparsers(dest="pricing_command", required=True)
+    pricing_refresh = pricing_sub.add_parser(
+        "refresh", help="write today's public catalog rates into model_pricing"
+    )
+    pricing_refresh.add_argument(
+        "--days",
+        type=int,
+        default=90,
+        help="how far back to look for models this deployment has called (default 90)",
+    )
+
     errors = subparsers.add_parser(
         "errors", help="operator lookup for captured run failures (D-E7, §6.14)"
     )
@@ -3192,6 +3442,22 @@ def build_parser() -> argparse.ArgumentParser:
     package.add_argument("flow", help="flow id to export")
     package.add_argument("--workspace", required=True, help="workspace id the flow lives in")
     package.add_argument("-o", "--output", default=None, help="output zip path")
+    template_validate = template_sub.add_parser(
+        "validate",
+        help="check a package offline — every gate import runs, without a database",
+    )
+    template_validate.add_argument(
+        "package",
+        nargs="?",
+        default=None,
+        help="path to a template zip or unpacked directory",
+    )
+    template_validate.add_argument(
+        "--gallery",
+        action="store_true",
+        help="validate every bundled example instead — which templates the"
+        " gallery is silently skipping, and why (P1)",
+    )
     install = template_sub.add_parser("install", help="install a template package as drafts")
     install.add_argument("package", help="path to a template zip or unpacked directory")
     install.add_argument("--workspace", required=True, help="workspace id to install into")
@@ -3517,6 +3783,8 @@ def main(argv: list[str] | None = None) -> int:
         return _rotate_keys(args.keys_command, getattr(args, "workspace", None))
     elif args.command == "app-runtime":
         return _app_runtime_register(args)
+    elif args.command == "pricing" and args.pricing_command == "refresh":
+        return _pricing_refresh(args.days)
     elif args.command == "errors":
         return _errors(args)
     elif args.command == "template":

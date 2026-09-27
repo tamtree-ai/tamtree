@@ -7,6 +7,10 @@
  *
  * Pure DOM, React-free (IM5): the mapping and the scroll/flash are unit-tested
  * here so `MemberInspector` only has to render the ids and fire the effect.
+ *
+ * It also owns `scrollWithin`, the scroll primitive both this and the agent
+ * config drawer reach a control by — see that function for why neither of them
+ * may use `scrollIntoView`.
  */
 
 import type { MemberFacet } from './member-readthrough';
@@ -30,6 +34,39 @@ export const FACET_FLASH_MS = 1200;
 export const FACET_FLASH_CLASS = 'ring-[3px]';
 const FACET_FLASH_CLASSES = [FACET_FLASH_CLASS, 'ring-brand-soft-2', 'rounded-md'];
 
+/**
+ * Scroll `container` so `target` sits at its top — and scroll **nothing else**.
+ *
+ * `scrollIntoView` cannot be used here, and the reason is its default
+ * `inline: 'nearest'`: it walks up from the element and scrolls every
+ * scrollable ancestor it finds until the element is in view. The editor grid
+ * two levels above these panels is `overflow-hidden`, which is scrollable to
+ * script even though nothing can drag it — so the instant a panel overflowed
+ * its track by a pixel, revealing a facet scrolled the *editor* sideways and
+ * carried the left column off-screen. The panel had moved the workflow.
+ *
+ * Writing `scrollTop` names the one element that owns the scrollbar, so the
+ * reveal can only ever move the panel. Offsets rather than rects because they
+ * are already relative to the offset parent and need no viewport arithmetic;
+ * in jsdom every one of them is 0, which lands on `scrollTop = 0` — a no-op,
+ * not a throw.
+ */
+export function scrollWithin(container: HTMLElement, target: HTMLElement): void {
+  container.scrollTop = Math.max(0, target.offsetTop - container.offsetTop);
+}
+
+/** The nearest ancestor that scrolls its own overflow — the panel body a facet
+ *  control is rendered inside. `null` when the control is not in one, which is
+ *  a caller with no panel around it rather than an error. */
+export function scrollParent(element: HTMLElement): HTMLElement | null {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (node.classList.contains('overflow-y-auto') || node.classList.contains('overflow-auto')) {
+      return node;
+    }
+  }
+  return null;
+}
+
 /** Per-element flash timers, so re-activating a facet restarts its flash rather
  *  than letting the first activation's timeout strip the class mid-flash. */
 const flashTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
@@ -45,7 +82,12 @@ export function focusMemberFacet(
 ): HTMLElement | null {
   const element = root?.querySelector<HTMLElement>(`#${MEMBER_FACET_ANCHORS[facet]}`) ?? null;
   if (!element) return null;
-  element.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  /* The inspector's own scroll container, never the element's ancestors at
+     large — `scrollWithin` above says why. No container (the control is not
+     inside a scrolling panel) means there is nothing to scroll, and the flash
+     alone still does its job. */
+  const container = scrollParent(element);
+  if (container) scrollWithin(container, element);
   element.classList.add(...FACET_FLASH_CLASSES);
   const previous = flashTimers.get(element);
   if (previous !== undefined) clearTimeout(previous);

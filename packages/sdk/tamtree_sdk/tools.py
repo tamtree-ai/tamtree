@@ -71,6 +71,44 @@ class ToolSpec(BaseModel):
     # credential.
     config: dict[str, Any] = Field(default_factory=dict)
 
+    # Contracts 1.33.0: what the *model* is told about this tool. Synced from
+    # the server's `tools/list` for `mcp_external` (`mcp_sync`) and authored for
+    # the rest; both default empty, which reproduces the pre-1.33 advertisement
+    # exactly. Distinct from `config` above: `config` is the binding the model
+    # must not see, this is the part it must.
+    #
+    # Carried on the spec rather than fetched at advertise time because the
+    # advertisement happens inside a Temporal activity, where a live call to the
+    # MCP server would be both nondeterministic and a per-turn round trip.
+    description: str = ""
+    input_schema: dict[str, Any] = Field(default_factory=dict)
+
+    def advertised_description(self) -> str:
+        """What the model reads as this tool's description.
+
+        The catalog description when there is one, else the generic fallback
+        that was the only behavior before 1.33.0 — an agent with a tool whose
+        server published no description is no worse off than it was."""
+        return self.description.strip() or f"Execute the {self.id} tool."
+
+    def advertised_input_schema(self) -> dict[str, Any]:
+        """The JSON Schema for this tool's `input` argument.
+
+        The catalog schema when it declares properties, else an open object.
+        The fallback is not cosmetic: a `native` tool has no declared schema
+        anywhere, so claiming one would describe a contract the runtime does not
+        have — the concern `_advertise` was written around. What changed in
+        1.33.0 is that an `mcp_external` tool *does* have one, synced and
+        stored, and withholding it is what left the model guessing field names.
+
+        `$schema`/`$id` are dropped: the schema is embedded as a subschema of
+        the tool's parameters, where a dialect declaration is not valid, and
+        some providers reject the payload outright over it."""
+        schema = self.input_schema
+        if not isinstance(schema, dict) or not schema.get("properties"):
+            return {"type": "object", "additionalProperties": True}
+        return {key: value for key, value in schema.items() if key not in ("$schema", "$id")}
+
 
 class ToolResult(BaseModel):
     ok: bool

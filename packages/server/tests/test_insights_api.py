@@ -87,6 +87,8 @@ async def _seed_run(
     status: str,
     duration_ms: int | None = None,
     cost_usd: str | None = None,
+    cost_source: str | None = None,
+    tokens: tuple[int, int] = (100, 50),
 ) -> str:
     """Seed one run (with matching started_at/completed_at when a duration is
     given) plus an optional usage_ledger row, straight past RLS as admin."""
@@ -117,16 +119,23 @@ async def _seed_run(
                     "secs": duration_ms / 1000.0,
                 },
             )
-        if cost_usd is not None:
+        if cost_usd is not None or cost_source is not None:
             await conn.execute(
                 text(
                     "INSERT INTO usage_ledger"
                     " (workspace_id, run_id, node_id, provider, model,"
-                    " tokens_in, tokens_out, cost_usd)"
+                    " tokens_in, tokens_out, cost_usd, cost_source)"
                     " VALUES (:ws, :run, 'node-1', 'openai', 'gpt-test',"
-                    " 100, 50, :cost)"
+                    " :tin, :tout, :cost, :source)"
                 ),
-                {"ws": workspace_id, "run": run_id, "cost": cost_usd},
+                {
+                    "ws": workspace_id,
+                    "run": run_id,
+                    "cost": cost_usd,
+                    "source": cost_source,
+                    "tin": tokens[0],
+                    "tout": tokens[1],
+                },
             )
     return run_id
 
@@ -175,6 +184,9 @@ async def test_summary_empty(api: tuple[httpx.AsyncClient, str]) -> None:
         "cancelled": 0,
         "active_flows": 0,
         "cost_usd": 0.0,
+        "cost_exact": 0.0,
+        "cost_estimated": 0.0,
+        "unpriced_calls": 0,
         "tokens_in": 0,
         "tokens_out": 0,
     }
@@ -294,3 +306,121 @@ async def test_summary_days_clamped(api: tuple[httpx.AsyncClient, str]) -> None:
     ok = await client.get("/api/insights/summary?days=7")
     assert ok.status_code == 200, ok.text
     assert ok.json()["range_days"] == 7
+
+
+async def test_totals_split_spend_into_exact_estimated_and_unpriced(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """T10: one number cannot be honest about a ledger that knows its own
+    provenance. `cost_usd` stays the headline and equals `exact + estimated`;
+    the unpriced call is in neither, which is exactly why it is counted."""
+    client, workspace_id = api
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Spend")
+    await _seed_run(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        status="succeeded",
+        cost_usd="1.5",
+        cost_source="billed",
+    )
+    await _seed_run(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        status="succeeded",
+        cost_usd="0.5",
+        cost_source="listed",
+    )
+    await _seed_run(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        status="succeeded",
+        cost_usd="0.25",
+        cost_source="catalog",
+    )
+    await _seed_run(
+        admin_engine, workspace_id, flow_id, status="succeeded", cost_usd="0", cost_source="free"
+    )
+    await _seed_run(admin_engine, workspace_id, flow_id, status="succeeded", cost_source="unpriced")
+
+    body = (await client.get("/api/insights/summary", headers=CSRF)).json()
+    totals = body["totals"]
+    assert totals["cost_exact"] == pytest.approx(2.0)  # billed + listed + free
+    assert totals["cost_estimated"] == pytest.approx(0.25)
+    assert totals["cost_usd"] == pytest.approx(2.25)
+    assert totals["unpriced_calls"] == 1
+    # The unpriced call's tokens are real and are counted; only its money is
+    # missing, which is the fact the count exists to carry.
+    assert totals["tokens_in"] == 500
+
+
+async def test_history_without_a_source_is_estimated_and_only_counted_when_it_spent(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """A NULL `cost_source` predates T8 and means "we do not know". Its cost is
+    reported as estimated rather than exact — claiming precision for a figure
+    with no recorded provenance is the same overreach in the other direction —
+    and it is only an *unpriced call* when it both spent tokens and recorded no
+    cost. Most old rows are steps that never called a model, and a legacy row
+    carrying a real figure was priced by the code of its day — counting either
+    would inflate the one number that has to be trustworthy."""
+    client, workspace_id = api
+    flow_id = await _seed_flow(admin_engine, workspace_id, "History")
+    await _seed_run(admin_engine, workspace_id, flow_id, status="succeeded", cost_usd="0.75")
+    await _seed_run(
+        admin_engine, workspace_id, flow_id, status="succeeded", cost_usd="0", tokens=(0, 0)
+    )
+    await _seed_run(admin_engine, workspace_id, flow_id, status="succeeded", cost_usd="0")
+
+    totals = (await client.get("/api/insights/summary", headers=CSRF)).json()["totals"]
+    assert totals["cost_exact"] == pytest.approx(0.0)
+    assert totals["cost_estimated"] == pytest.approx(0.75)
+    # Only the third row: the first was priced (by whatever priced it), the
+    # second never called a model.
+    assert totals["unpriced_calls"] == 1
+
+
+async def test_daily_keeps_a_day_that_spent_money_but_started_no_run(
+    api: tuple[httpx.AsyncClient, str], admin_engine: AsyncEngine
+) -> None:
+    """T11/C8: the chart joined spend onto the days runs *started*, so spend on
+    any other day was dropped — silently, and while still inside the headline
+    total above the chart. Since T3 that includes every authoring call (the
+    Composer, skillgen, evals), which has no run to hang off at all."""
+    client, workspace_id = api
+    flow_id = await _seed_flow(admin_engine, workspace_id, "Today")
+    await _seed_run(
+        admin_engine,
+        workspace_id,
+        flow_id,
+        status="succeeded",
+        cost_usd="1.0",
+        cost_source="billed",
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO usage_ledger"
+                " (workspace_id, run_id, node_id, provider, model,"
+                " tokens_in, tokens_out, cost_usd, cost_source, created_at)"
+                " VALUES (:ws, NULL, 'composer', 'openai', 'gpt-test',"
+                " 300, 100, 0.4, 'billed', now() - interval '3 days')"
+            ),
+            {"ws": workspace_id},
+        )
+
+    body = (await client.get("/api/insights/summary", headers=CSRF)).json()
+    daily = body["daily"]
+    assert len(daily) == 2, daily
+    older, newer = daily
+    # The authoring day is on the chart, with no runs and real money.
+    assert older["runs"] == 0
+    assert older["failed"] == 0
+    assert older["cost_usd"] == pytest.approx(0.4)
+    assert older["avg_duration_ms"] is None
+    assert newer["runs"] == 1
+    assert newer["cost_usd"] == pytest.approx(1.0)
+    # And the chart now adds up to the total above it, which was the point.
+    assert sum(d["cost_usd"] for d in daily) == pytest.approx(body["totals"]["cost_usd"])

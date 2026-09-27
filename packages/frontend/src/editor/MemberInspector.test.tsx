@@ -54,7 +54,11 @@ function memberNode(member: MemberRecord): SyntheticMemberNode {
   };
 }
 
-function setup(member: MemberRecord, focusFacet?: { facet: MemberFacet; nonce: number }) {
+function setup(
+  member: MemberRecord,
+  focusFacet?: { facet: MemberFacet; nonce: number },
+  extra: { onTest?: () => void; onClose?: () => void } = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const json = (body: unknown) =>
     Promise.resolve(
@@ -90,6 +94,8 @@ function setup(member: MemberRecord, focusFacet?: { facet: MemberFacet; nonce: n
         onCommit={vi.fn()}
         onCommitPatch={onCommitPatch}
         onRemove={vi.fn()}
+        onTest={extra.onTest}
+        onClose={extra.onClose}
         focusFacet={focusFacet}
       />
       </MemoryRouter>
@@ -121,8 +127,12 @@ describe('MemberInspector capability pickers (CW-MC 1.3)', () => {
     // behind "Add tool" and lives on the server — the browser never holds it.
     expect(await screen.findByRole('button', { name: 'Remove Order lookup' })).toBeInTheDocument();
     expect(screen.queryByText('Issue refund')).not.toBeInTheDocument();
-    // Skills are a small catalog and stay a checkbox list until phase 2.
-    expect(await screen.findByRole('checkbox', { name: /Tone/ })).toBeChecked();
+    /* CF6: skills read the same way. They were a checkbox column of the whole
+       catalog — the AD1 defect, still standing in the one section nobody had
+       come back to — and are now attached rows with the catalog behind
+       "Add skill", exactly like tools and exactly like the agent editor. */
+    expect(await screen.findByRole('button', { name: 'Remove Tone' })).toBeInTheDocument();
+    expect(screen.queryByText('Risky')).not.toBeInTheDocument();
   });
 
   it('badges an attached side-effecting tool as needing approval (IM6)', async () => {
@@ -163,16 +173,31 @@ describe('MemberInspector capability pickers (CW-MC 1.3)', () => {
     expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [] });
   });
 
-  it('commits a skill toggle', async () => {
-    const { onCommitPatch } = setup({ name: 'Researcher' });
+  it('commits a skill pick as one patch, appended to what is there', async () => {
+    const { onCommitPatch } = setup({ name: 'Researcher', skills: ['sv-9'] });
 
-    fireEvent.click(await screen.findByRole('checkbox', { name: /Tone/ }));
-    expect(onCommitPatch).toHaveBeenCalledWith({ skills: ['sv-1'] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Add skill' }));
+    const picker = within(await screen.findByRole('dialog'));
+    fireEvent.click(await picker.findByLabelText(/Tone/));
+    fireEvent.click(picker.getByRole('button', { name: 'Add 1 skill' }));
+
+    expect(onCommitPatch).toHaveBeenCalledTimes(1);
+    expect(onCommitPatch).toHaveBeenCalledWith({ skills: ['sv-9', 'sv-1'] });
   });
 
+  it('removing a skill row removes the id', async () => {
+    const { onCommitPatch } = setup({ name: 'Researcher', skills: ['sv-1'] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Tone' }));
+    expect(onCommitPatch).toHaveBeenCalledWith({ skills: [] });
+  });
+
+  /* D6 survives the move to the picker: the gate is now `disabledReason`, which
+     also says WHY, where the checkbox could only be greyed out. */
   it('leaves a quarantined skill unattachable (D6)', async () => {
     setup({ name: 'Researcher' });
-    expect(await screen.findByRole('checkbox', { name: /Risky/ })).toBeDisabled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add skill' }));
+    const picker = within(await screen.findByRole('dialog'));
+    expect((await picker.findByLabelText(/Risky/)) as HTMLInputElement).toBeDisabled();
   });
 });
 
@@ -233,7 +258,7 @@ describe('MemberInspector agent reference (CW-MC 2.2)', () => {
     setup({ name: 'Researcher' });
     expect(await screen.findByRole('combobox', { name: 'Based on agent' })).toBeInTheDocument();
     expect(
-      screen.getByText('Optional. Reuse a published agent, or configure this member below.'),
+      screen.getByText('Optional — reuse a published agent, or configure below.'),
     ).toBeInTheDocument();
   });
 
@@ -241,38 +266,48 @@ describe('MemberInspector agent reference (CW-MC 2.2)', () => {
      copy has to make the blast radius of an edit obvious. */
   it('names the agent it is based on and scopes edits to this crew', async () => {
     setup({ name: 'Billing', agent_id: 'ag-1' });
-    // The name appears twice by design — in the select trigger and the note.
+    // The name appears in the select trigger and again in the note under it.
     await waitFor(() => expect(screen.getAllByText('Billing Specialist').length).toBe(2));
-    expect(screen.getByText(/changes here apply only in this crew/)).toBeInTheDocument();
+    expect(screen.getByText(/edits apply only here/)).toBeInTheDocument();
   });
 });
 
 describe('MemberInspector persona and policies (CW-MC 2.3)', () => {
-  it('renders the policy catalog with the member checked in', async () => {
+  it('shows an attached policy as a row, not a catalog checkbox', async () => {
     setup({ name: 'Researcher', policy_ids: ['po-1'] });
-    expect(await screen.findByRole('checkbox', { name: /Refund limits/ })).toBeChecked();
+    expect(await screen.findByRole('button', { name: 'Remove Refund limits' })).toBeInTheDocument();
   });
 
-  it('commits a policy toggle as one patch', async () => {
+  it('commits a policy pick as one patch', async () => {
     const { onCommitPatch } = setup({ name: 'Researcher' });
-    fireEvent.click(await screen.findByRole('checkbox', { name: /Refund limits/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add policy' }));
+    const picker = within(await screen.findByRole('dialog'));
+    fireEvent.click(await picker.findByLabelText(/Refund limits/));
+    fireEvent.click(picker.getByRole('button', { name: 'Add 1 policy' }));
     expect(onCommitPatch).toHaveBeenCalledWith({ policy_ids: ['po-1'] });
   });
 
-  /* P7.2 mandatory policies bind every member with no opt-out, so offering a
-     checkbox that appears to turn one off would be a lie. */
-  it('shows a mandatory policy as always applying, and unattachable', async () => {
+  /* P7.2 mandatory policies bind every member with no opt-out, so a control
+     that appeared to turn one off would be a lie. It is now reported rather
+     than offered — the agent editor's treatment, and the same one word. */
+  it('reports a mandatory policy as always applied, and never offers it', async () => {
     setup({ name: 'Researcher' });
-    const mandatory = await screen.findByRole('checkbox', { name: /PII handling/ });
-    expect(mandatory).toBeDisabled();
-    expect(screen.getByText(/always applies/)).toBeInTheDocument();
+    expect(await screen.findByText('Always applied')).toBeInTheDocument();
+    expect(screen.getByText('PII handling')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add policy' }));
+    const picker = within(await screen.findByRole('dialog'));
+    await picker.findByLabelText(/Refund limits/);
+    expect(picker.queryByLabelText(/PII handling/)).not.toBeInTheDocument();
   });
 
-  it('says the crew’s policies also apply, so the list is not read as exhaustive', async () => {
-    setup({ name: 'Researcher' });
-    expect(
-      await screen.findByText("This member also follows the crew's policies."),
-    ).toBeInTheDocument();
+  /* CF6: policies are the one facet that never overrides. `_merge_policies`
+     concatenates the crew's, the base agent's, the member's own and every
+     mandatory one, so this list must not read as the whole set. */
+  it('says policies stack rather than replace', async () => {
+    setup({ name: 'Researcher', agent_id: 'ag-1' });
+    const note = await screen.findByText(/Policies stack/);
+    await waitFor(() => expect(note.textContent).toContain('Billing Specialist'));
   });
 
   it('offers the persona catalog with an explicit no-persona option', async () => {
@@ -283,7 +318,10 @@ describe('MemberInspector persona and policies (CW-MC 2.3)', () => {
 
 describe('MemberInspector facet focus (CW-MC 3.3)', () => {
   beforeEach(() => {
-    // jsdom implements no scrolling; the assertion is that we asked for it.
+    // Spied so the tests below can assert it is *never* reached: a facet tile
+    // scrolls the inspector's own body, and `scrollIntoView` would scroll
+    // every scrollable ancestor with it — including the `overflow-hidden`
+    // editor grid, which is what slid the whole editor sideways.
     Element.prototype.scrollIntoView = vi.fn();
   });
 
@@ -300,11 +338,14 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
   it('scrolls to and flashes the facet a tile named', async () => {
     setup({ name: 'Researcher' }, { facet: 'skills', nonce: 1 });
-    await screen.findByRole('checkbox', { name: /Tone/ });
+    await screen.findByRole('button', { name: 'Add skill' });
 
     const skills = document.getElementById(MEMBER_FACET_ANCHORS.skills)!;
-    expect(skills.scrollIntoView).toHaveBeenCalled();
     expect(skills.classList.contains(FACET_FLASH_CLASS)).toBe(true);
+    // The panel body is what scrolls. jsdom has no layout, so the observable
+    // half is the flash above and the prohibition below.
+    expect(skills.closest('.overflow-y-auto')).not.toBeNull();
+    expect(skills.scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('re-focuses when the same tile is clicked again (the nonce, not the facet)', async () => {
@@ -312,10 +353,13 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
     await screen.findByRole('button', { name: 'Add tool' });
 
     const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
-    (tools.scrollIntoView as ReturnType<typeof vi.fn>).mockClear();
+    // Strip the flash the first activation left, so what comes back can only
+    // have come from the second one. The nonce is the whole mechanism here:
+    // `facet` is unchanged, so nothing else in the props has moved.
+    tools.classList.remove(FACET_FLASH_CLASS);
 
     rerender({ facet: 'tools', nonce: 2 });
-    expect(tools.scrollIntoView).toHaveBeenCalled();
+    expect(tools.classList.contains(FACET_FLASH_CLASS)).toBe(true);
   });
 
   it('does nothing until a tile asks', async () => {
@@ -324,5 +368,164 @@ describe('MemberInspector facet focus (CW-MC 3.3)', () => {
 
     const tools = document.getElementById(MEMBER_FACET_ANCHORS.tools)!;
     expect(tools.classList.contains(FACET_FLASH_CLASS)).toBe(false);
+  });
+});
+
+describe('MemberInspector panel frame (CF3.1)', () => {
+  it('names the member in the identity band, above the scroll', async () => {
+    setup({ name: 'Researcher' });
+    await screen.findByRole('button', { name: 'Add tool' });
+
+    // The band is a header, not the first row of the body: it says what you
+    // are looking at whether or not the tools list has been scrolled past.
+    const band = screen.getByText('Researcher').closest('header');
+    expect(band).not.toBeNull();
+    expect(
+      within(band!).getByText('Crew member · a delegate the lead can hand work to'),
+    ).toBeInTheDocument();
+  });
+
+  it('falls back to the canvas tile’s own words for a member with no name', async () => {
+    setup({ name: '' });
+    // The same string `MemberNode` prints under an unnamed tile, so the panel
+    // and the thing that was clicked agree.
+    expect(await screen.findByText('Unnamed member')).toBeInTheDocument();
+  });
+
+  it('closes only where the caller can give the track back', async () => {
+    const onClose = vi.fn();
+    setup({ name: 'Researcher' }, undefined, { onClose });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close the member panel' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no close affordance when there is nothing to close to', async () => {
+    setup({ name: 'Researcher' });
+    await screen.findByRole('button', { name: 'Add tool' });
+    expect(screen.queryByRole('button', { name: 'Close the member panel' })).not.toBeInTheDocument();
+  });
+
+  it('keeps the remove verb in the footer, still behind a confirm', async () => {
+    const onRemove = vi.fn();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <MemberInspector
+            member={memberNode({ name: 'Researcher' })}
+            onInput={vi.fn()}
+            onChange={vi.fn()}
+            onCommit={vi.fn()}
+            onRemove={onRemove}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    const footer = screen.getByRole('button', { name: 'Remove member' }).closest('footer');
+    expect(footer).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove member' }));
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(screen.getByText('Remove this member from the crew?')).toBeInTheDocument();
+    fireEvent.click(within(footer!).getByRole('button', { name: 'Remove member' }));
+    expect(onRemove).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('MemberInspector "Test this member" (CF3.2)', () => {
+  it('asks the caller to focus the crew chat', async () => {
+    const onTest = vi.fn();
+    setup({ name: 'Researcher' }, undefined, { onTest });
+    fireEvent.click(await screen.findByRole('button', { name: 'Test this member' }));
+    expect(onTest).toHaveBeenCalledTimes(1);
+  });
+
+  /* Deferred #3: there is no per-member run route, and the button must not
+     imply one. The honest version says what it actually does, in the title. */
+  it('says in words that the crew is what runs, not the member', async () => {
+    setup({ name: 'Researcher' }, undefined, { onTest: vi.fn() });
+    const button = await screen.findByRole('button', { name: 'Test this member' });
+    expect(button.getAttribute('title')).toContain("crew's test chat");
+    expect(button.getAttribute('title')).toContain('Researcher');
+  });
+
+  it('carries no test verb where there is no chat to focus', async () => {
+    setup({ name: 'Researcher' });
+    await screen.findByRole('button', { name: 'Add tool' });
+    expect(screen.queryByRole('button', { name: 'Test this member' })).not.toBeInTheDocument();
+  });
+});
+
+/* CF6. The panel used to describe the runtime in words that were, in two
+   places, false — and the fix is only worth anything if it stays true, so each
+   test below names the harness rule it is standing in for. */
+describe('MemberInspector inheritance (CF6)', () => {
+  it('says nothing about inheritance for a member with no base agent', async () => {
+    setup({ name: 'Solo' });
+    await screen.findByRole('button', { name: 'Add tool' });
+    expect(screen.queryByText('Same as base')).not.toBeInTheDocument();
+    expect(screen.queryByText('Overridden here')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Reset to base agent' })).not.toBeInTheDocument();
+  });
+
+  it('marks every untouched facet as the base agent’s', async () => {
+    setup({ name: 'Billing', agent_id: 'ag-1' });
+    await screen.findByRole('button', { name: 'Add tool' });
+    /* Scoped per card rather than counted: Role's note quotes the chip's own
+       words back ("everything below that says Same as base comes from …"), so a
+       global count would be asserting the prose as well as the state. */
+    for (const heading of ['Instructions', 'Model', 'Tools', 'Skills', 'Voice & rules']) {
+      const card = screen.getByRole('heading', { name: heading }).closest('section')!;
+      expect(within(card).getByText('Same as base')).toBeInTheDocument();
+    }
+    expect(screen.queryByText('Overridden here')).not.toBeInTheDocument();
+  });
+
+  /* `_resolve_member_tool_ids` skips a member whose `tool_ids` is EMPTY, so the
+     inherited tools survive. "Nothing attached" over that was wrong about what
+     the run would bind — the lie this task was opened for. */
+  it('does not call an inherited tool list "nothing attached"', async () => {
+    setup({ name: 'Billing', agent_id: 'ag-1' });
+    expect(await screen.findByText(/Uses Billing Specialist's tools/)).toBeInTheDocument();
+    const tools = screen.getByRole('heading', { name: 'Tools' }).closest('section')!;
+    expect(within(tools).queryByText('Nothing attached')).not.toBeInTheDocument();
+    // Policies keep it, and correctly: that list really can be empty.
+    expect(screen.getByText('Nothing attached')).toBeInTheDocument();
+  });
+
+  /* And the way to actually mean it. `tool_ids: []` alone is not a refusal —
+     the explicit empty `tools` is what `model_fields_set` reads as one. */
+  it('offers a real refusal, which takes both keys', async () => {
+    const { onCommitPatch } = setup({ name: 'Billing', agent_id: 'ag-1' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Give this member no tools' }));
+    expect(onCommitPatch).toHaveBeenCalledWith({ tool_ids: [], tools: [] });
+  });
+
+  /* The residue, asserted so it stays a known shape rather than drifting: the
+     Model card says where the model comes from in its chip and its note, but
+     the select TRIGGER still reads "Workspace default", because an empty pair
+     decodes to that option and `ModelChoice` has no "inherit" kind. See the
+     comment beside this control for why relabelling the option is not the fix. */
+  it('says which agent the model follows, in the card if not yet in the trigger', async () => {
+    setup({ name: 'Billing', agent_id: 'ag-1' });
+    expect(
+      await screen.findByText(/Following Billing Specialist's model/),
+    ).toBeInTheDocument();
+    const card = screen.getByRole('heading', { name: 'Model' }).closest('section')!;
+    expect(within(card).getByText('Same as base')).toBeInTheDocument();
+  });
+
+  it('flips to overridden, and hands the facet back on reset', async () => {
+    const { onCommitPatch } = setup({
+      name: 'Billing',
+      agent_id: 'ag-1',
+      instructions: 'Only handle refunds.',
+    });
+    expect(await screen.findByText('Overridden here')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset to base agent' }));
+    // `undefined` is a DELETE (see `applyMemberEdit`): the runtime decides
+    // inheritance on key presence, so writing '' here would be the opposite of
+    // what the button says.
+    expect(onCommitPatch).toHaveBeenCalledWith({ instructions: undefined });
   });
 });

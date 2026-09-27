@@ -32,6 +32,31 @@ describe('CodeRunSection', () => {
     expect(screen.getByText(/finished in 12 ms/i)).toBeInTheDocument();
   });
 
+  it('says the step never started when it failed before the sandbox', () => {
+    // No `logs` key at all is the server's signal that resolution failed and
+    // the sandbox was never created — a bad Inputs expression, a duplicate row
+    // name. Telling an author whose `print()` is on line 1 to "add print()" is
+    // the one instruction guaranteed not to help.
+    const result: CodeTestResult = {
+      ok: false,
+      error: "couldn't read your Inputs",
+      duration_ms: 0,
+    };
+    render(<CodeRunSection {...idle} result={result} />);
+    fireEvent.click(screen.getByRole('tab', { name: /logs/i }));
+    expect(screen.getByText(/failed before your code started/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing logged/i)).not.toBeInTheDocument();
+  });
+
+  it('still says "nothing logged" when the code ran and printed nothing', () => {
+    // An empty list is not the same signal: the sandbox existed and produced no
+    // output, so `print()` is exactly the right advice.
+    const result: CodeTestResult = { ok: false, error: 'boom', logs: [], duration_ms: 4 };
+    render(<CodeRunSection {...idle} result={result} />);
+    fireEvent.click(screen.getByRole('tab', { name: /logs/i }));
+    expect(screen.getByText(/Nothing logged/i)).toBeInTheDocument();
+  });
+
   it('renders captured logs on the Logs tab', () => {
     const result: CodeTestResult = { ok: true, items: [], logs: ['hi', 'there'], duration_ms: 3 };
     render(<CodeRunSection {...idle} result={result} />);

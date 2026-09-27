@@ -20,6 +20,7 @@ from tamtree_nodes.connectors.launch import (
     SlackPostMessageNode,
     TelegramSendMessageNode,
 )
+from tamtree_nodes.curated import CuratedCliToolRuntime
 from tamtree_nodes.data import AggregateNode, SetVariableNode, SortNode, SplitOutNode
 from tamtree_nodes.http import HttpRequestNode
 from tamtree_nodes.knowledge_node import CheckNode, RetrieveNode
@@ -137,8 +138,15 @@ UTILITY_NODES: list[Any] = [
     *CONNECTOR_NODES,
 ]
 
+# `tamtree.tools` entry-point target. Both runtimes carry their own `name`
+# (`subprocess`, `curated`), so one entry point registers both under the right
+# key — and the curated one arrives with an empty backend map that the host
+# fills from `registry.curated_backends()` (D11).
+TOOL_RUNTIMES: list[Any] = [SubprocessToolRuntime, CuratedCliToolRuntime]
+
 __all__ = [
     "CONNECTOR_NODES",
+    "TOOL_RUNTIMES",
     "UTILITY_NODES",
     "AggregateNode",
     "AppNode",
@@ -146,6 +154,7 @@ __all__ = [
     "CheckNode",
     "CodeNode",
     "CrewNode",
+    "CuratedCliToolRuntime",
     "ErrorTriggerNode",
     "FilterNode",
     "HttpRequestNode",

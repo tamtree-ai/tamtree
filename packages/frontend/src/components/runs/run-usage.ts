@@ -16,6 +16,7 @@
  */
 
 import type { StepOut, StudioRun } from '../../lib/flows';
+import { weakestCostSource, type CostSource } from '../../lib/format';
 
 /** A run that has stopped moving. `awaiting_human` is not here on purpose: a
  *  parked run is still going, and its steps are still the better sum. */
@@ -24,17 +25,51 @@ export const TERMINAL_RUN = new Set(['succeeded', 'failed', 'cancelled']);
 export interface RunUsage {
   tokens: number;
   cost: number;
+  /**
+   * T9/T10: the weakest rung that priced any of `cost` — what the figure is
+   * worth. `null` from the run row's own rollup, which stores a total and not
+   * the sources behind it; a summed one knows.
+   */
+  source: CostSource;
+  /**
+   * How many of the run's steps spent tokens that nothing could price. Their
+   * money is in no total, here or anywhere — the count is the only place it
+   * shows. `0` from the run row's rollup for the same reason `source` is null.
+   */
+  unpricedSteps: number;
+  /** Steps that reported usage at all — `0` means nothing metered ran. */
+  meteredSteps: number;
+  /** Steps that replayed pinned data and never ran. */
+  pinnedSteps: number;
 }
 
 export function runUsage(
   run: Pick<StudioRun, 'tokens_in' | 'tokens_out' | 'total_cost_usd' | 'status'>,
   steps: readonly StepOut[],
 ): RunUsage {
+  /* The counts come from the steps whichever total is shown: the run row stores
+     a sum, not what is behind it, and a finished run whose narration went
+     unpriced must still say so beside its $2.88. */
+  const basis = {
+    unpricedSteps: steps.filter((step) => step.cost_source === 'unpriced').length,
+    meteredSteps: steps.filter((step) => step.cost_source != null).length,
+    pinnedSteps: steps.filter((step) => step.origin === 'pinned').length,
+  };
   if (TERMINAL_RUN.has(run.status) && (run.tokens_in || run.tokens_out || run.total_cost_usd)) {
-    return { tokens: run.tokens_in + run.tokens_out, cost: run.total_cost_usd };
+    return {
+      tokens: run.tokens_in + run.tokens_out,
+      cost: run.total_cost_usd,
+      source: null,
+      ...basis,
+    };
   }
   return {
     tokens: steps.reduce((sum, step) => sum + step.tokens_in + step.tokens_out, 0),
-    cost: steps.reduce((sum, step) => sum + step.cost_usd, 0),
+    // `?? 0` is safe *because* `source` and `unpricedSteps` carry what the
+    // null meant. Dropping an unpriced step from the sum without saying so is
+    // the whole bug; saying so is what makes the sum publishable.
+    cost: steps.reduce((sum, step) => sum + (step.cost_usd ?? 0), 0),
+    source: weakestCostSource(steps.map((step) => step.cost_source)),
+    ...basis,
   };
 }

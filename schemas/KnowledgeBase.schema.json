@@ -49,7 +49,88 @@
       "type": "object"
     },
     "spec": {
-      "description": "KnowledgeBase spec \u2014 open config (\u00a717.10)",
+      "additionalProperties": false,
+      "description": "A KnowledgeBase resource's `spec` \u2014 config only (\u00a717.9).\n\nEmbedding profiles are environment-specific and documents re-ingest on the\nimporter's side, so neither travels in a package.",
+      "properties": {
+        "chunk_overlap_pct": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk Overlap Pct"
+        },
+        "chunk_target_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk Target Tokens"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "retriever_filters": {
+          "additionalProperties": true,
+          "title": "Retriever Filters",
+          "type": "object"
+        },
+        "retriever_min_score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retriever Min Score"
+        },
+        "retriever_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retriever Mode"
+        },
+        "retriever_top_k": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retriever Top K"
+        }
+      },
+      "title": "KnowledgeBaseSpec",
       "type": "object"
     }
   },

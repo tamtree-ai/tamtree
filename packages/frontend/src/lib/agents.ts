@@ -177,6 +177,28 @@ export interface AgentInsights {
   total_tokens_in: number;
   total_tokens_out: number;
   total_cost_usd: string;
+  /**
+   * T10: the band behind `total_cost_usd`. `cost_exact` is what the provider (or this
+   * workspace's own price list) says; `cost_estimated` is a public rate card;
+   * `unpriced_calls` is spend that no rung could price and that is therefore in
+   * neither figure. A total presented alone hides that last one.
+   */
+  cost_exact: string;
+  cost_estimated: string;
+  unpriced_calls: number;
+  /**
+   * T12: the spend tied to *this* agent by ledger key — its own crew-member
+   * rows, its lead rows where it is the crew root, and its `agent_step` rows.
+   * Unlike `total_cost_usd` this one **is** summable across agents.
+   */
+  own_cost_usd: string;
+  /**
+   * T12: runs in the window that spent money none of which could be tied to
+   * this agent — almost always runs recorded before per-member metering. It is
+   * what stops a low `own_cost_usd` reading as a confident zero, and it decays
+   * on its own as those runs age out of the window.
+   */
+  unattributed_runs: number;
   spend_today_usd: string;
   models: AgentModelUsage[];
 }

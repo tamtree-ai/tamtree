@@ -88,6 +88,7 @@ import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow
 import { DATA_PORT_TYPES } from './ports';
 import { tileFromStatus, type TileRunState } from './run-graph';
 import { splitTags, tileTags } from './tile-tags';
+import { NodeLabelStack, NodeMetaLine } from './node-label';
 import {
   LABEL_COLLAPSE_ZOOM,
   TILE_RADIUS,
@@ -100,7 +101,7 @@ import { badgeFor } from './tile-status-badge';
    map**, not a convention two components each follow — see `step-tile.tsx`.
    `PortHandle` is re-exported below because `SubflowGroupNode` has imported it
    from here since W2.5 and the import path is not what this change is about. */
-import { PortHandle, StepTile, StepTileLabel } from './step-tile';
+import { PortHandle, StepTile } from './step-tile';
 
 export { PortHandle };
 import { TONE_DOT, healthBadge } from './trigger-health';
@@ -621,7 +622,11 @@ export const TamtreeNode = memo(function TamtreeNode({
         {pinned && (
           <Badge
             placement="-left-[9px] -top-[9px] h-[22px] w-[22px] rounded-sm"
-            title="Test runs reuse this step’s pinned output"
+            title={
+              manifest?.kind === 'trigger'
+                ? 'Test runs start with this pinned payload'
+                : 'Test runs reuse this step’s pinned output'
+            }
             ariaLabel="Pinned"
             role="img"
             className="border-page bg-surface text-ink-3"
@@ -714,7 +719,10 @@ export const TamtreeNode = memo(function TamtreeNode({
       )}
 
       {/* -- the name, as plain text below the tile ------------------------ */}
-      <StepTileLabel className="pointer-events-none z-[3]">
+      {/* CF2.1: the stack's geometry moved to `node-label.tsx` when the crew
+          member became a tile too. Two label stacks agreeing by coincidence is
+          how B7's three-colours bug happened. */}
+      <NodeLabelStack>
         {/* W2.5: plain text, no pill — "Workflow Canvas 03"'s name treatment
             taken literally (no background, no border). The trigger-health
             dot used to live inside the pill next to the name; it still sits
@@ -793,15 +801,12 @@ export const TamtreeNode = memo(function TamtreeNode({
             else on screen. A dangling child reference is the one state that
             speaks up in danger tone; it will not resolve itself. */}
         {infoLine && !collapsed && (
-          <span
+          <NodeMetaLine
             title={infoTitle ?? infoLine}
-            className={cn(
-              'max-w-[150px] truncate text-xs font-medium',
-              infoDanger ? 'text-danger-ink' : 'text-ink-3',
-            )}
+            className={infoDanger ? 'text-danger-ink' : undefined}
           >
             {infoLine}
-          </span>
+          </NodeMetaLine>
         )}
 
         {/* A failure states itself on the canvas rather than in a tooltip: the
@@ -824,7 +829,7 @@ export const TamtreeNode = memo(function TamtreeNode({
             )}
           </span>
         )}
-      </StepTileLabel>
+      </NodeLabelStack>
 
       {dataIn.map((port, index) => (
         <PortHandle

@@ -84,6 +84,25 @@ describe('AddStepDialog', () => {
     expect(within(card(/Set Fields/)[0]).getByText('Set Fields does a thing.')).toBeInTheDocument();
   });
 
+  /* The palette matched a step by its *type name* and its description as well
+     as its display name, and that is how you find "Respond to Webhook" by
+     typing "webhook". CF1.3 deleted the palette and the search moved into the
+     picker shell; this is the coverage following it. */
+  it('finds a step by its type name and by its description, not just its title', () => {
+    renderDialog();
+    const search = screen.getByLabelText('Search all steps');
+
+    fireEvent.change(search, { target: { value: 'tamtree.sort' } });
+    expect(card(/Sort/)).toHaveLength(1);
+    expect(within(dialog()).queryByRole('button', { name: /Classify/ })).toBeNull();
+
+    fireEvent.change(search, { target: { value: 'Extract does' } });
+    expect(card(/Extract/)).toHaveLength(1);
+
+    fireEvent.change(search, { target: { value: 'no-such-step' } });
+    expect(within(dialog()).getByText(/Nothing matches/)).toBeInTheDocument();
+  });
+
   it('never offers an excluded type', () => {
     renderDialog({ excludeTypes: new Set(['tamtree.agent_step']) });
     expect(within(dialog()).queryByRole('button', { name: /Agent step/ })).toBeNull();

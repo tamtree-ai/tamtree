@@ -61,6 +61,12 @@ class CodeTestIn(BaseModel):
     # When omitted the endpoint falls back to the node's pinned upstream output
     # (P3.4), else a single empty item.
     sample_items: list[dict[str, Any]] | None = None
+    # The run the editor has open, when it has one. Its stored step outputs
+    # become the `$node()` scope, so a test resolves against the run on screen
+    # rather than against pinned data the author may not have refreshed since.
+    # Optional and additive: omitted, the scope is built from pins exactly as
+    # before, which is what an editor tab left open across a deploy still sends.
+    run_id: str | None = None
     # D-CN8 egress. `allow_network` is the pre-T2.4 boolean, still accepted so an
     # editor tab left open across a deploy keeps working; `true` meant "reach
     # anything", which is `full`.
@@ -123,7 +129,7 @@ def variable_defaults(definition: FlowDefinition | None) -> dict[str, Any]:
 def build_editor_scope(
     *,
     sample_items: list[dict[str, Any]],
-    node_items: dict[str, list[Item]],
+    node_items: dict[str, dict[str, list[Item]]],
     variables: dict[str, Any] | None = None,
 ) -> ExpressionScope:
     """**The editor's one approximation of a real run's scope.**
@@ -145,6 +151,19 @@ def build_editor_scope(
     doing exactly that. Every editor-side resolution builds its scope here, so
     the next field added to `ExpressionScope` is forgotten in one place instead
     of once per endpoint (architect analysis §5.3).
+
+    **Where the approximation is thinner: ports.** `node_items` is keyed node →
+    port → items, and a real run seeds every port a node's manifest declares
+    and fills each from what that step actually routed there. The editor builds
+    it from pinned data, which is stored per *node* and cannot say which branch
+    its items came out of, so the caller (`_code_run_scope`, `studio.py`) seeds
+    a pinned step's items under **every** port its manifest declares. A
+    reference to any branch therefore resolves here exactly as it does in a
+    run; what is missing is only the split between branches, which is the one
+    thing a pin does not record. Seeding the branches empty instead would be
+    worse, not more honest: it would resolve a live reference to nothing in
+    silence, which is the failure `VariableSpec`'s docstring and D-V7 both
+    exist to end.
 
     What is deliberately still absent, because the editor cannot know it:
     `workflow_id` / `execution_id` (no run) and `params` (the node's own params
@@ -170,7 +189,7 @@ def resolve_inputs(
     input_data: list[dict[str, Any]],
     *,
     sample_items: list[dict[str, Any]],
-    node_items: dict[str, list[Item]],
+    node_items: dict[str, dict[str, list[Item]]],
     variables: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve Inputs `{{ }}` values against the editor's sample scope and

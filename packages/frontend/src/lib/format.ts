@@ -43,16 +43,127 @@ export function formatTokens(tokens: number | null | undefined): string {
 }
 
 /**
- * Money, at the precision the number deserves. Model calls routinely cost a
- * fraction of a cent, and rounding those to `$0.00` would tell the user their
- * run was free — so small amounts keep four decimals, and a genuine zero says
- * so in words.
+ * Which rung of the pricing ladder produced a figure (`tamtree_sdk.pricing`).
+ * `null` is a row written before cost sourcing existed.
  */
-export function formatUsd(cost: number | null | undefined): string {
-  if (cost == null) return '—';
+export type CostSource = 'billed' | 'listed' | 'free' | 'catalog' | 'unpriced' | null;
+
+/** How much a source is to be trusted, most first — the server's `_WEAKNESS`
+ *  order, not the ladder's. `free` is an exact zero, so it belongs beside
+ *  `billed` even though `listed` outranks it when both could price a call. */
+const TRUST: readonly Exclude<CostSource, null>[] = [
+  'billed',
+  'free',
+  'listed',
+  'catalog',
+  'unpriced',
+];
+
+/**
+ * The weakest source in a set — what a rolled-up figure is worth. A total that
+ * mixes four exact prices and one it could not resolve is not an exact total,
+ * and saying so is the whole point of T10.
+ *
+ * `null` members are ignored (history that predates sourcing); an all-`null`
+ * or empty set is itself `null` — unknown, not exact.
+ */
+export function weakestCostSource(sources: readonly CostSource[]): CostSource {
+  let worst = -1;
+  for (const source of sources) {
+    if (source == null) continue;
+    worst = Math.max(worst, TRUST.indexOf(source));
+  }
+  return worst < 0 ? null : TRUST[worst];
+}
+
+/**
+ * Money, at the precision the number deserves, and honest about where the
+ * number came from.
+ *
+ * Model calls routinely cost a fraction of a cent, and rounding those to
+ * `$0.00` would tell the user their run was free — so small amounts keep four
+ * decimals, and a genuine zero says so in words.
+ *
+ * The `source` is what stops the three different zeros reading alike:
+ * `free` is a provider that never bills, `unpriced` is spend nobody could put a
+ * number on (`—`, never `$0.00`), and `catalog` is a public rate card rather
+ * than the provider's bill, so it is prefixed `~`. Pass it wherever it is
+ * known; omitting it keeps the pre-T9 behaviour, which is right for a figure
+ * that has no single source (a run row's stored total).
+ */
+export function formatUsd(cost: number | null | undefined, source?: CostSource): string {
+  if (source === 'unpriced' || cost == null) return '—';
+  // Deliberately keyed on the amount, not on `source === 'free'`: a rolled-up
+  // figure can carry `free` as its weakest source (a free call is an exact
+  // zero, so it never drags a total down) while still totalling real money.
   if (cost === 0) return 'free';
-  if (cost < 0.01) return `$${cost.toFixed(4)}`;
-  return `$${cost.toFixed(2)}`;
+  const tilde = source === 'catalog' ? '~' : '';
+  /* Four decimals is the floor, and the money columns hold ten (T8) — so a
+     sub-tenth-of-a-cent call would print `$0.0000`, which is the "free" this
+     whole change exists to stop. Say it is small instead of saying it is nil. */
+  if (cost < 0.0001) return `<${tilde}$0.0001`;
+  const amount = cost < 0.01 ? cost.toFixed(4) : cost.toFixed(2);
+  return `${tilde}$${amount}`;
+}
+
+/** Why a run's total is what it is — the counts behind a zero. */
+export interface RunCostBasis {
+  /** Steps that reported usage at all (any `cost_source`). */
+  meteredSteps: number;
+  /** Steps that replayed pinned data and never ran. */
+  pinnedSteps: number;
+  /** Steps whose calls nothing could price. */
+  unpricedSteps: number;
+}
+
+/**
+ * A run's total, worded for why it is what it is.
+ *
+ * `formatUsd` alone says `free` at exactly zero, and a run's zero has three
+ * causes that must not read alike: nothing metered ran (`No spend` — a pinned
+ * replay included, whose work was paid for by the run it was pinned from), a
+ * call nobody could price (`—`), or a provider that genuinely charged nothing
+ * (`free`). A known total with unpriced calls beside it is a floor, not the
+ * bill, and carries a `+`.
+ */
+export function formatRunCost(cost: number, basis: RunCostBasis, source?: CostSource): string {
+  if (basis.meteredSteps === 0) return 'No spend';
+  if (basis.unpricedSteps > 0) return cost > 0 ? `${formatUsd(cost)}+` : '—';
+  return formatUsd(cost, source);
+}
+
+/** The one-line reason beside `formatRunCost`, or `undefined` for a plain total. */
+export function runCostNote(basis: RunCostBasis): string | undefined {
+  const notes: string[] = [];
+  if (basis.pinnedSteps > 0) {
+    const steps = basis.pinnedSteps === 1 ? '1 step' : `${basis.pinnedSteps} steps`;
+    notes.push(`${steps} replayed pinned data and did not re-run`);
+  }
+  if (basis.unpricedSteps > 0) {
+    const steps = basis.unpricedSteps === 1 ? '1 step' : `${basis.unpricedSteps} steps`;
+    notes.push(`${steps} made calls that could not be priced`);
+  }
+  if (basis.meteredSteps === 0 && basis.pinnedSteps === 0) notes.push('Nothing in this run reports usage');
+  return notes.length ? notes.join(' · ') : undefined;
+}
+
+/** Plain-language caption for a cost's provenance — a `title` tooltip beside
+ *  the figure. `undefined` where there is nothing worth saying. */
+export function costSourceNote(source: CostSource): string | undefined {
+  switch (source) {
+    case 'billed':
+      return "The provider's own charge for this call.";
+    case 'listed':
+      return "Priced from this workspace's model price list.";
+    case 'free':
+      return 'This provider does not charge for calls.';
+    case 'catalog':
+      return "Estimated from a public price list, not the provider's bill. Add a price for this model to make it exact.";
+    case 'unpriced':
+      return 'No price for this model, so this spend is not counted. Add one to see the cost.';
+    default:
+      return undefined;
+  }
 }
 
 /** Wall-clock duration of a run: start → finish, or start → now while live. */

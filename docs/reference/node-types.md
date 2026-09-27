@@ -47,7 +47,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `agent_id` | `agent_reference` | yes | — | The reusable agent to run — its instructions, persona, policies, skills and model define the call. |
 | `prompt` | `string` | no | — | What to send the agent. Supports expressions; blank sends the incoming item's text. |
 | `dry_run` | `boolean` | no | `False` | Preview mode: emit the input this step would have sent as its output and make no model call, so the step costs nothing while you get the upstream data right. |
-| `max_tool_calls` | `number` | no | `8` | How many read-only tool calls this step may make before it has to answer. The agent's side-effecting tools never run here — use a Crew for approval-gated work. |
+| `max_tool_calls` | `number` | no | `8` | How many tool calls this step may make before it has to answer. A tool that changes things outside the run needs "Runs without asking" switched on for it on the agent; without that, use a Crew for approval-gated work. |
 | `model_tier` | `string` | no | — | Route this step through a model collection, cascading across its models in order. Ignored when a specific model is set above. |
 
 ### `tamtree.classify`
@@ -491,6 +491,8 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 |---|---|---|---|---|
 | `title` | `string` | no | `Approval needed` | What the reviewer sees first, e.g. 'Send this refund?'. |
 | `message` | `string` | no | — | What they need in order to decide. Expressions resolve here against this step's first input item, e.g. {{ $json['amount'] }}. |
+| `subject` | `string` | no | — | A short identifier for the thing being decided — an invoice number, a content digest — shown to the reviewer and recorded with the decision, so the audit says what was approved and not only that something was. Expressions resolve against the first input item. |
+| `preview` | `string` | no | — | The attachment the reviewer should watch, hear or see before deciding, e.g. video. Leave blank to offer every video, audio or image attachment the step is holding (up to six). |
 | `timeout_s` | `number` | no | `86400` | Seconds to wait for a decision; 0 waits forever. Like the Wait step's delay this reads the stored value — {{ }} expressions do not resolve here, so it cannot depend on upstream data. |
 | `on_timeout` | `options` | no | `reject` | An approval gate is never auto-approved by default: silence rejects. Approve exists only as a deliberate choice — pick it and you are saying nobody's answer means yes. |
 

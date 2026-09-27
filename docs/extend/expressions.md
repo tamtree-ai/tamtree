@@ -68,6 +68,7 @@ Two more behaviours worth knowing:
 | `$binary` | the current item's binary references |
 | `$item` | the current item — `.json`, `.binary` |
 | `$node("Name")` | an upstream node's output — `.json` (first item) or `.items` |
+| `$node("Name", "port")` | one named output of a step that has several — an If's `true`/`false`, a Switch's `"0"`, `"1"`… |
 | `$vars` | workflow variables set earlier in the run |
 | `$params` | this node's own resolved parameters |
 | `$workflow` | `.id`, `.name` |
@@ -117,6 +118,11 @@ syntax construct — is generated from the evaluator itself:
   [Shaping data between steps](../shaping-data.md).
 - **`$node("Name")` uses the node's display name**, not its id, and it only sees
   nodes upstream of the current one.
+- **A step with branches needs the branch named.** `$node("Check")` on a step
+  whose outputs are `true` and `false` is an error listing them, rather than
+  resolving to nothing — say `$node("Check", "true")`. A branch that exists and
+  received no items is simply empty, which is not an error: that is the answer
+  to "why did nothing arrive?".
 
 ## See also
 

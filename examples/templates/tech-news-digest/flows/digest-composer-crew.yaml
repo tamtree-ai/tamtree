@@ -1,0 +1,22 @@
+apiVersion: tamtree.dev/v1
+kind: Flow
+metadata:
+  name: digest-composer-crew
+  display_name: Digest composer
+spec:
+  api_version: tamtree.dev/v1
+  flow_type: crew
+  nodes:
+    # A crew, not a plain pipeline step, because sending mail is a
+    # side-effecting tool call — tamtree.agent_step refuses those outright
+    # ("use a Crew for approval-gated work"). This is also the point of the
+    # template: the agent reads the curated stories and decides how to write
+    # and send the email, rather than a hardcoded HTTP call doing it for it.
+    - id: lead
+      type: tamtree.agent
+      position: [80.0, 160.0]
+      params:
+        agent_id: digest-composer
+  connections: []
+  nodes_in_order:
+    - lead

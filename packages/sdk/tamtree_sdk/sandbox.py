@@ -6,7 +6,10 @@ explicit passthrough, fresh per-invocation temp CWD deleted after, the five
 rlimits, own process group killed as a group at `timeout_s`+2 s grace, 10 MB
 stdin/stdout caps (over-cap = node error, never truncation), and network off via
 `unshare(CLONE_NEWNET)` where the platform supports it with a logged warning
-where it doesn't.
+where it doesn't — with `lo` brought up inside that namespace, so a tool may
+talk to itself and to nothing else (the shim's `bring_up_loopback`). The two need
+different capabilities: `unshare` needs `CAP_SYS_ADMIN`, bringing `lo` up needs
+`CAP_NET_ADMIN`, and each is probed and warned about on its own.
 
 The controls live here rather than in `code.py` because they are
 language-agnostic: the JavaScript runtime (T2.2) spawns a different binary
@@ -42,7 +45,12 @@ import sys
 import tempfile
 from collections.abc import Callable, Sequence
 
-from tamtree_sdk._sandbox_shim import PROBE_NETNS, STATUS_DENIED, STATUS_NOT_FOUND
+from tamtree_sdk._sandbox_shim import (
+    PROBE_LOOPBACK,
+    PROBE_NETNS,
+    STATUS_DENIED,
+    STATUS_NOT_FOUND,
+)
 
 __all__ = [
     "DEFAULT_FSIZE_BYTES",
@@ -51,6 +59,7 @@ __all__ = [
     "SandboxResult",
     "SandboxSetupError",
     "UnsafeWorkdirPath",
+    "loopback_in_netns_available",
     "netns_isolation_available",
     "run_sandboxed",
     "safe_workdir_path",
@@ -184,6 +193,24 @@ def netns_isolation_available() -> bool:
     aborts the child — which would have reported this host as *unable* to
     isolate, downgrading the sandbox on the strength of an unrelated crash.
     """
+    return _shim_probe(PROBE_NETNS)
+
+
+@functools.cache
+def loopback_in_netns_available() -> bool:
+    """Whether `lo` can actually be brought up inside the namespace SEC-D1
+    creates — probed, like `netns_isolation_available`, through the shim and
+    for the same reason: never a `fork()` of the worker.
+
+    A separate probe because it is a separate capability (`CAP_NET_ADMIN`, see
+    the shim's `bring_up_loopback`). False wherever there is no netns at all:
+    on that fallback path the tool shares the host's `lo`, which is already up.
+    """
+    return netns_isolation_available() and _shim_probe(PROBE_LOOPBACK)
+
+
+def _shim_probe(flag: str) -> bool:
+    """Run the shim in probe mode once; True when it exits 0. Linux only."""
     if sys.platform != "linux":
         return False
     try:
@@ -192,7 +219,7 @@ def netns_isolation_available() -> bool:
         return False
     try:
         probe = subprocess.run(
-            [*launcher, PROBE_NETNS],
+            [*launcher, flag],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -235,6 +262,16 @@ def _warn_missing_controls(*, network_off: bool) -> None:
         logger.warning(
             "network-namespace isolation is unavailable on this host; sandboxed code "
             "falls back to in-process network denial (SEC-D1 defense-in-depth only)"
+        )
+    elif network_off and not loopback_in_netns_available():
+        # Isolation still holds — this is a *capability* loss, not a security
+        # one — but it is a silent one without this line: the tool just sees
+        # ENETUNREACH on 127.0.0.1 and reports it as its own failure.
+        logger.warning(
+            "sandboxed code runs in an isolated network namespace, but loopback cannot "
+            "be brought up inside it (the worker lacks CAP_NET_ADMIN); tools that talk "
+            "to 127.0.0.1 — a browser renderer, a local language server — will fail "
+            "with ENETUNREACH. Grant CAP_NET_ADMIN alongside CAP_SYS_ADMIN."
         )
     _sandbox_uid()
 

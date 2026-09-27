@@ -15,8 +15,8 @@ import the engine or server (lint-imports Rule 1). Registered through the same
 
 from typing import Any, ClassVar
 
-from tamtree_sdk import AssetInfo, BinaryRef, ExecutionContext, Item, NodeManifest
-from tamtree_sdk.assets import ASSET_KINDS
+from tamtree_plugin_sdk import AssetInfo, BinaryRef, ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk.assets import ASSET_KINDS
 
 from tamtree_nodes.utility import _manifest
 

@@ -23,7 +23,7 @@ from typing import Annotated, Any, ClassVar, Literal
 
 import jsonschema
 from pydantic import BaseModel, Field, TypeAdapter
-from tamtree_sdk import DetectorVerdict, EvalJudge
+from tamtree_plugin_sdk import DetectorVerdict, EvalJudge
 
 __all__ = [
     "AnyAssertion",

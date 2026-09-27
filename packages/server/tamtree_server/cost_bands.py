@@ -1,7 +1,7 @@
 """T10: the one definition of the three numbers a spend rollup reports.
 
 A single total cannot be honest any more. Since T5 a ledger row records *which
-rung of the pricing ladder* priced it (`tamtree_sdk.pricing.COST_SOURCES`), and
+rung of the pricing ladder* priced it (`tamtree_kernel.pricing.COST_SOURCES`), and
 those rungs are not equally trustworthy:
 
 - **exact** — `billed` (the provider's own figure), `listed` (the workspace's

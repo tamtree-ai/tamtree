@@ -27,8 +27,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from tamtree_sdk.http_client import EgressPolicyError, ResponseTooLargeError, SafeHttpClient
-from tamtree_sdk.manifest import HttpOperationSpec
+from tamtree_plugin_sdk.http_client import EgressPolicyError, ResponseTooLargeError, SafeHttpClient
+from tamtree_plugin_sdk.manifest import HttpOperationSpec
 
 __all__ = [
     "MAX_SAMPLE_BYTES",

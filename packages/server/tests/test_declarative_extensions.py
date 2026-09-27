@@ -13,11 +13,11 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extensions import IngestContext
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
-from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
-from tamtree_sdk.testing import FakeIngestContext
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.knowledge_source_spec import KnowledgeSourceSpec
+from tamtree_plugin_sdk.extensions import IngestContext
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES
+from tamtree_plugin_sdk.testing import FakeIngestContext
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
     DeclarativeKnowledgeSource,
@@ -582,7 +582,7 @@ async def test_a_declarative_source_ingests_end_to_end(
     """The point of the whole tier: a YAML-only source is fetched, chunked,
     embedded and upserted with no plugin installed and no tenant code executed."""
     from tamtree_engine.stores import InMemoryObjectStore
-    from tamtree_sdk.http_client import SafeHttpClient
+    from tamtree_plugin_sdk.http_client import SafeHttpClient
     from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
     from tamtree_server.pgvector_adapter import PgVectorAdapter
     from tamtree_server.pgvector_adapter import configure as configure_pgvector

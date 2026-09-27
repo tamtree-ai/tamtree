@@ -27,8 +27,8 @@ import uuid
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.hooks import AuditEntry, AuditSink
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.hooks import AuditEntry, AuditSink
 
 from tamtree_server.plugin_set import installed_plugin_set, plugin_set_hash
 

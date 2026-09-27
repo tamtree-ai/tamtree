@@ -27,7 +27,8 @@ import yaml
 from tamtree_engine.expressions.evaluator import ExpressionScope
 from tamtree_engine.expressions.interpolate import resolve
 from tamtree_engine.graph import validate_flow
-from tamtree_sdk import FlowDefinition, Item, PluginRegistry
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_plugin_sdk import Item
 
 # The example is built on the MinIO connector, which is a plugin — a workspace
 # member so the repo's gates cover it, but deliberately NOT in the default

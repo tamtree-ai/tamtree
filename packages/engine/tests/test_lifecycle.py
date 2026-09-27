@@ -21,10 +21,11 @@ from tamtree_engine import (
     validate_transition,
 )
 from tamtree_engine.lifecycle import RunLifecycleStatus
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
-from tamtree_sdk.errors import RunError
-from tamtree_sdk.events import RunEvent, TokenEvent
-from tamtree_sdk.groups import GROUP_NODES
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.errors import RunError
+from tamtree_kernel.events import RunEvent, TokenEvent
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk.groups import GROUP_NODES
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 from temporalio.testing import ActivityEnvironment
 

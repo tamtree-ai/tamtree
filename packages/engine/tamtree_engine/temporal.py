@@ -17,8 +17,10 @@ from temporalio import activity, workflow
 # are deterministic from workflow code, so pass them through instead of
 # letting the sandbox re-validate their whole transitive import graph.
 with workflow.unsafe.imports_passed_through():
+    import tamtree_kernel
+    import tamtree_plugin_sdk
     from pydantic import BaseModel
-    from tamtree_sdk.errors import TamtreeRunError
+    from tamtree_kernel.errors import TamtreeRunError
     from temporalio.client import Client
     from temporalio.common import RetryPolicy
     from temporalio.contrib.pydantic import pydantic_data_converter
@@ -68,10 +70,13 @@ with workflow.unsafe.imports_passed_through():
 # tamtree packages are deterministic from workflow code (the kernel does no
 # I/O at import time); without this the sandbox re-validates their whole
 # transitive import graph (pydantic -> httpx -> urllib) and refuses to boot.
+# The plugin contract is its own package since D17 P3, and a package missing
+# here is re-imported per workflow — a second `Item` class object, and
+# `isinstance` failing inside workflows. Named by import, not by string, so a
+# rename cannot drop one silently (T0.3 R2).
+_PASSTHROUGH_PACKAGES = ("tamtree_engine", tamtree_kernel.__name__, tamtree_plugin_sdk.__name__)
 _WORKFLOW_RUNNER = SandboxedWorkflowRunner(
-    restrictions=SandboxRestrictions.default.with_passthrough_modules(
-        "tamtree_engine", "tamtree_sdk"
-    )
+    restrictions=SandboxRestrictions.default.with_passthrough_modules(*_PASSTHROUGH_PACKAGES)
 )
 
 

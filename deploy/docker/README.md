@@ -52,7 +52,7 @@ docker compose --profile qdrant up -d      # + Qdrant at :6333 (external vector 
 - **`app-runtime`** — bundles the App Runtime agent (D16), so a Code step runs
   in a container of its own instead of a subprocess inside the worker. Set
   `TAMTREE_APP_RUNTIME_ENDPOINT=app-runtime:50051` in `.env`. The app image
-  carries the gRPC client (`tamtree-sdk[runtime-client]`, requested by the root
+  carries the gRPC client (`tamtree-kernel[runtime-client]`, requested by the root
   project) since 2026-08-31. Should it ever be missing, a Code step refuses with
   a message naming the extra — it never falls back to the worker's sandbox,
   which is the one outcome SEC-D3 forbids. ⛔ **While the publish chain is being

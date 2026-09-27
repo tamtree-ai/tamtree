@@ -1,7 +1,7 @@
 """T8 — the one *live* test: a real git talking to a real authenticating remote.
 
 The gate for the private-repo work is the seam assertions in
-`test_skills_source.py` and `packages/sdk/tests/test_git_auth.py` — they pin the
+`test_skills_source.py` and `packages/kernel/tests/test_git_auth.py` — they pin the
 scoped config key, the absence of the secret from argv, and the inherited-count
 handling, and they are fast and deterministic. What they cannot prove is that
 **git accepts** what we hand it: every one of them stops at the environment

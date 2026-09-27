@@ -33,8 +33,8 @@ from langchain.agents.middleware.types import (
 )
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langgraph.types import interrupt
-from tamtree_sdk import GuardrailDecision, GuardrailOutcome, GuardrailRunner
-from tamtree_sdk.extensions import GuardrailContext
+from tamtree_kernel import GuardrailDecision, GuardrailOutcome, GuardrailRunner
+from tamtree_plugin_sdk.extensions import GuardrailContext
 
 __all__ = ["GuardrailMiddleware"]
 

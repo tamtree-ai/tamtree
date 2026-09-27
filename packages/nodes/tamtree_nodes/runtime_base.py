@@ -18,14 +18,13 @@ from __future__ import annotations
 
 import os
 
-from tamtree_sdk import ExecutionContext
-
 # Re-exported under its historical name so `ffmpeg.py`, `curated.py` and their
-# callers keep working. It moved to the SDK with the execution core (D16),
+# callers keep working. It moved out with the execution core (D16; now `tamtree_exec`, D17),
 # because `deno_binary` raises it and now lives there — a second definition
 # would mean a caller catching one and missing the other.
-from tamtree_sdk.code_execution import MissingRuntime
-from tamtree_sdk.items import BinaryRef
+from tamtree_exec.code_execution import MissingRuntime
+from tamtree_plugin_sdk import ExecutionContext
+from tamtree_plugin_sdk.items import BinaryRef
 
 __all__ = ["CtxBinaryStore", "MissingRuntime", "is_hosted_profile"]
 

@@ -1,7 +1,7 @@
 """P1.7: tamtree-nodes registers through real entry points like any other
 plugin (D10) — discovery finds every utility node and the tool runtime."""
 
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 
 EXPECTED_NODES = {
     "tamtree.manual_trigger",

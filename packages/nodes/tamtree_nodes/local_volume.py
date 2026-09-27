@@ -36,9 +36,9 @@ from collections.abc import AsyncIterator, Iterable, Sequence
 from pathlib import Path
 from typing import Any, ClassVar
 
-from tamtree_sdk.extension_manifest import ExtensionManifest
-from tamtree_sdk.extensions import IngestContext, SourceDocument
-from tamtree_sdk.manifest import ParamField
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
+from tamtree_plugin_sdk.extensions import IngestContext, SourceDocument
+from tamtree_plugin_sdk.manifest import ParamField
 
 from tamtree_nodes.knowledge import MAX_DOCUMENT_BYTES
 

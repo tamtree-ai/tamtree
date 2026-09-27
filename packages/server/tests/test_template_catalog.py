@@ -6,8 +6,9 @@ just enough of a `NodeManifest` for classification (`category`/`kind`/
 exercise `_classify` without importing the whole `tamtree_nodes` package.
 """
 
-from tamtree_sdk import NodeManifest, ResourceEnvelope, TemplateManifest
-from tamtree_sdk.flowdef import Connection, FlowDefinition, NodeInstance
+from tamtree_kernel import ResourceEnvelope, TemplateManifest
+from tamtree_kernel.flowdef import Connection, FlowDefinition, NodeInstance
+from tamtree_plugin_sdk import NodeManifest
 from tamtree_server.template_catalog import (
     MAX_SHAPE_NODES,
     derive_catalog,

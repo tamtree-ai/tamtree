@@ -21,18 +21,13 @@ from tamtree_engine import (
     step_output_key,
 )
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import (
-    ExecutionContext,
-    FlowDefinition,
-    Item,
-    NodeConfigurationError,
-    NodeManifest,
-    PluginRegistry,
-)
-from tamtree_sdk.errors import ErrorCategory
-from tamtree_sdk.events import RunEvent, TokenEvent
-from tamtree_sdk.groups import GROUP_NODES
-from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.errors import ErrorCategory
+from tamtree_kernel.events import RunEvent, TokenEvent
+from tamtree_kernel.run_context import as_run_context
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeConfigurationError, NodeManifest
+from tamtree_plugin_sdk.groups import GROUP_NODES
+from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError
@@ -77,8 +72,9 @@ class AiEchoNode:
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         profile = await ctx.model_profile()
+        run_ctx = as_run_context(ctx)
         for delta in ("hel", "lo"):
-            await ctx.emit_event(
+            await run_ctx.emit_event(
                 TokenEvent(
                     run_id=ctx.run_id,
                     seq=0,

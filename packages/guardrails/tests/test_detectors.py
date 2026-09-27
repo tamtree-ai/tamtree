@@ -13,7 +13,8 @@ from tamtree_guardrails import (
     SchemaDetector,
     SizeFormatDetector,
 )
-from tamtree_sdk import GuardrailContext, GuardrailDetector, GuardrailRunner
+from tamtree_kernel import GuardrailRunner
+from tamtree_plugin_sdk import GuardrailContext, GuardrailDetector
 
 
 def _ctx(direction: str = "in", **config: object) -> GuardrailContext:

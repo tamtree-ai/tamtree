@@ -23,9 +23,9 @@ from tamtree_ai.nodes import (
     LlmChatNode,
 )
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
-from tamtree_sdk import Item, NodeConfigurationError
-from tamtree_sdk.events import TokenEvent
-from tamtree_sdk.testing import FakeExecutionContext
+from tamtree_kernel.events import TokenEvent
+from tamtree_kernel.testing import FakeRunContext
+from tamtree_plugin_sdk import Item, NodeConfigurationError
 
 
 def _fake_profile(
@@ -48,9 +48,9 @@ def _fake_profile(
 def _ctx(
     params: dict[str, Any],
     profile: dict[str, Any] | None = None,
-) -> FakeExecutionContext:
+) -> FakeRunContext:
     profile = profile or _fake_profile()
-    return FakeExecutionContext(params=params, model_profiles={profile["name"]: profile})
+    return FakeRunContext(params=params, model_profiles={profile["name"]: profile})
 
 
 # -- manifests ----------------------------------------------------------------
@@ -105,7 +105,7 @@ async def test_agent_execute_refuses_non_retryably() -> None:
     non-retryable step failure. It subclasses `ValueError`, which is what lets
     the type change without breaking any caller."""
     with pytest.raises(NodeConfigurationError, match="only runs inside a crew workflow"):
-        await AgentNode().execute(FakeExecutionContext(params={}))
+        await AgentNode().execute(FakeRunContext(params={}))
 
 
 # -- LLM Chat -------------------------------------------------------------------
@@ -127,7 +127,7 @@ async def test_llm_chat_streams_tokens_and_outputs_text() -> None:
 
 async def test_llm_chat_named_profile_and_missing_profile() -> None:
     named = _fake_profile("scripted", is_default=False)
-    ctx = FakeExecutionContext(
+    ctx = FakeRunContext(
         params={"prompt": "ping", "model_profile": "scripted"},
         model_profiles={"scripted": named},
     )
@@ -136,7 +136,7 @@ async def test_llm_chat_named_profile_and_missing_profile() -> None:
 
     with pytest.raises(KeyError):
         # No default profile configured and no name given.
-        await LlmChatNode().execute(FakeExecutionContext(params={"prompt": "ping"}))
+        await LlmChatNode().execute(FakeRunContext(params={"prompt": "ping"}))
 
 
 async def test_llm_chat_requires_a_prompt() -> None:
@@ -315,12 +315,12 @@ def _by_profile(monkeypatch: pytest.MonkeyPatch, routers: dict[str, Any]) -> Non
     monkeypatch.setattr(ai_nodes, "build_router", lambda profiles: routers[profiles[0].name])
 
 
-def _route_ctx(params: dict[str, Any]) -> FakeExecutionContext:
+def _route_ctx(params: dict[str, Any]) -> FakeRunContext:
     profiles = {
         "cheap": _fake_profile("cheap", is_default=False),
         "smart": _fake_profile("smart", is_default=False),
     }
-    return FakeExecutionContext(
+    return FakeRunContext(
         params={**params, "model_tier": "balanced"},
         model_profiles=profiles,
         model_collections={"balanced": ["cheap", "smart"]},
@@ -424,9 +424,9 @@ def _agent_ctx(
     skills: dict[str, dict[str, Any]] | None = None,
     profiles: dict[str, dict[str, Any]] | None = None,
     model_collections: dict[str, list[str]] | None = None,
-) -> FakeExecutionContext:
+) -> FakeRunContext:
     profile = _fake_profile()
-    return FakeExecutionContext(
+    return FakeRunContext(
         params={"agent_id": "a1", "prompt": "", "model_tier": "", **(params or {})},
         inputs=inputs,
         model_profiles=profiles or {profile["name"]: profile},

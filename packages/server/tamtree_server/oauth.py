@@ -7,7 +7,7 @@ import time
 from typing import Any
 from urllib.parse import urlencode, urlparse, urlunparse
 
-from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.http_client import SafeHttpClient
 
 __all__ = [
     "OAuthState",

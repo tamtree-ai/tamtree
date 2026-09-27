@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 from tamtree_nodes.knowledge_node import CheckNode, RetrieveNode
-from tamtree_sdk import Item
-from tamtree_sdk.testing import FakeExecutionContext
+from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk.testing import FakeExecutionContext
 
 CHUNKS: dict[str, list[dict[str, Any]]] = {
     "kb1": [

@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     import httpx
     from tamtree_engine import RuntimeContext
-    from tamtree_sdk.plugin_manifest import PluginManifest
+    from tamtree_plugin_sdk.plugin_manifest import PluginManifest
 
     from tamtree_server.errorstore import StoredErrorReport
     from tamtree_server.template_io import PackageGrants
@@ -545,7 +545,7 @@ def _run_flow_file(path: str, *, trigger_input: "dict[str, Any] | None" = None) 
 
     from tamtree_engine.local import run_flow_locally
     from tamtree_engine.temporal import connect
-    from tamtree_sdk import FlowDefinition
+    from tamtree_kernel import FlowDefinition
 
     from tamtree_server.settings import Settings
 
@@ -668,7 +668,7 @@ def _app_runtime_register(args: "argparse.Namespace") -> int:
     import sys
 
     from sqlalchemy import text
-    from tamtree_sdk.hooks import WorkspaceContext
+    from tamtree_kernel.hooks import WorkspaceContext
 
     from tamtree_server.app_runtime import STATUS_DEPROVISIONING, STATUS_REQUESTED, load_runtime
     from tamtree_server.audit import record_audit
@@ -919,7 +919,7 @@ def _seed(ollama: bool) -> int:
         )
         return 2
 
-    from tamtree_sdk import PluginRegistry
+    from tamtree_kernel import PluginRegistry
 
     from tamtree_server.db import create_engine
     from tamtree_server.seed import seed_dev
@@ -1005,7 +1005,7 @@ def _validate_package(source: "Path", *, verbose: bool = True) -> list[str]:
     defect is the behaviour that made this subproject expensive, so every gate
     runs and the whole list comes back at once."""
     from tamtree_engine.graph import validate_flow
-    from tamtree_sdk import FlowDefinition, PluginRegistry
+    from tamtree_kernel import FlowDefinition, PluginRegistry
 
     from tamtree_server.template_io import (
         TemplateError,
@@ -1184,7 +1184,7 @@ def _template(args: "argparse.Namespace") -> int:
     from pathlib import Path
 
     from sqlalchemy import text as sql_text
-    from tamtree_sdk import PluginRegistry
+    from tamtree_kernel import PluginRegistry
 
     from tamtree_server.db import create_engine
     from tamtree_server.settings import Settings
@@ -1731,7 +1731,7 @@ def _app_run(args: "argparse.Namespace") -> int:
     The point of the command is parity, so almost nothing here is its own
     behaviour: the tree is collected by the collector a publish uses, laid out
     the way an App image lays it out, called through the shim
-    `tamtree_sdk.app_calling` generates for the App pod, and run by the same
+    `tamtree_exec.app_calling` generates for the App pod, and run by the same
     `run_code` under the same SEC-D1 confinement. What comes back is wrapped
     into items by the rule the Code node applies (`code.py`), so what this
     prints is what the step downstream would receive.
@@ -1756,10 +1756,9 @@ def _app_run(args: "argparse.Namespace") -> int:
     import tempfile
     from pathlib import Path
 
-    from tamtree_sdk import Item
-    from tamtree_sdk.app_calling import SOURCE_DIR, app_paths, render_call
-    from tamtree_sdk.code_execution import run_code
-    from tamtree_sdk.tools import ToolLimits
+    from tamtree_exec.app_calling import SOURCE_DIR, app_paths, render_call
+    from tamtree_exec.code_execution import ExecLimits, run_code
+    from tamtree_plugin_sdk import Item
 
     root = Path(args.directory).expanduser()
     files = _app_collect(root)
@@ -1821,7 +1820,7 @@ def _app_run(args: "argparse.Namespace") -> int:
                 items=items,
                 inputs=inputs,
                 variables=variables,
-                limits=ToolLimits(
+                limits=ExecLimits(
                     timeout_s=int(args.timeout or manifest.get("timeout_s") or 60),
                     memory_mb=int(manifest.get("memory_mb") or 512),
                     network="off" if args.no_network else "full",
@@ -2574,7 +2573,7 @@ _MANIFEST_SKIP_SEGMENTS = frozenset({".venv", "site-packages", "build", "dist", 
 def _find_and_validate_manifest(path: Path) -> "PluginManifest":
     """Locate the plugin's `tamtree-plugin.toml` under `path` (shallowest match,
     skipping venv/build trees) and validate it against the §17.8 schema."""
-    from tamtree_sdk.plugin_manifest import PluginManifest
+    from tamtree_plugin_sdk.plugin_manifest import PluginManifest
 
     candidates = [
         candidate
@@ -3005,7 +3004,7 @@ def _plugin(args: "argparse.Namespace") -> int:
     otherwise pytest's exit code."""
     import sys
 
-    from tamtree_sdk.plugin_manifest import PluginManifestError
+    from tamtree_plugin_sdk.plugin_manifest import PluginManifestError
 
     path = Path(args.path).resolve()
     try:

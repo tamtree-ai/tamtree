@@ -19,7 +19,7 @@ from tamtree_engine import (
     RuntimeContext,
 )
 from tamtree_engine.models import PolledTrigger
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 

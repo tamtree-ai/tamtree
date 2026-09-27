@@ -25,7 +25,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import text
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.ids import uuid7
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -38,7 +38,7 @@ logger = logging.getLogger("tamtree.guardrail_seeding")
 SUITE_NAME = "Guardrail catches"
 SUITE_DESCRIPTION = "Cases seeded from guardrail catches (OB2-T10)"
 
-# The crew sentinel (`tamtree_sdk.events.CREW_STEP_ID`): a crew segment records
+# The crew sentinel (`tamtree_kernel.events.CREW_STEP_ID`): a crew segment records
 # no `run_steps` row, so a verdict from one names this rather than a node.
 _CREW_STEP = "crew"
 

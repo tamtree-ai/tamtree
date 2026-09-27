@@ -20,9 +20,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_ai.mcp_client import AuthResolver
 from tamtree_ai.tool_runtime import CompositeToolRuntime
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.tools import ToolRuntime, ToolSpec
-from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime, StaticEndpointResolver
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.workspace_runtime import GrpcWorkspaceRuntime, StaticEndpointResolver
+from tamtree_plugin_sdk.tools import ToolRuntime, ToolSpec
 
 from tamtree_server.app_runtime import PostgresEndpointResolver, build_channel_credentials
 from tamtree_server.app_runtime_reconciler import build_workspace_runtime_waker

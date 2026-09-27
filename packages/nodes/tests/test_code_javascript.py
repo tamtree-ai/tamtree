@@ -9,10 +9,10 @@ import os
 import shutil
 
 import pytest
+from tamtree_exec.code_execution import MissingRuntime, deno_binary
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolSpec
-from tamtree_sdk.code_execution import MissingRuntime, deno_binary
+from tamtree_plugin_sdk import Item, NodeConfigurationError, ToolLimits, ToolSpec
 
 needs_deno = pytest.mark.skipif(
     shutil.which("deno") is None and not os.environ.get("TAMTREE_DENO_BIN"),

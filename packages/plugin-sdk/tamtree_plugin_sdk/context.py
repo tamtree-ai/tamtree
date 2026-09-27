@@ -1,0 +1,279 @@
+"""§17.3 Execution context — what a programmatic node sees — and the Node protocol.
+
+`ctx.http()` returns the SafeHttpClient (SEC-C1/C2): every node reaches the
+network through this seam, so the SSRF policy carries everywhere. Raw `httpx`
+for user-supplied URLs is prohibited anywhere in the tree (§19.4).
+"""
+
+import logging
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
+
+import httpx
+
+from tamtree_plugin_sdk.assets import AssetStore
+from tamtree_plugin_sdk.indexing import Indexer
+from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.manifest import NodeManifest
+from tamtree_plugin_sdk.retrieval import Retriever
+from tamtree_plugin_sdk.tools import ToolResult, ToolSpec
+
+if TYPE_CHECKING:
+    from decimal import Decimal
+
+
+@runtime_checkable
+class ExecutionContext(Protocol):
+    run_id: str
+    node_id: str
+    workspace_id: str
+    logger: logging.Logger
+
+    def input_items(self, port: str = "main") -> list[Item]: ...
+
+    def param(self, name: str, item: Item | None = None) -> Any: ...  # expression-resolved
+
+    async def credential(self, type_: str) -> dict[str, str]: ...  # decrypted; redacted in logs
+
+    def http(self) -> httpx.AsyncClient: ...  # SafeHttpClient in production (SEC-C1/C2)
+
+    async def validate_egress(self, host: str, port: int = 0) -> None: ...
+
+    # SEC-C1/C2 egress check for non-HTTP connectors (S3, Postgres): resolves
+    # `host` and rejects private/loopback/metadata ranges under the same policy
+    # `http()` applies to URLs. Raises EgressPolicyError when disallowed.
+
+    async def put_binary(
+        self, data: bytes, mime_type: str, file_name: str | None = None
+    ) -> BinaryRef: ...
+
+    async def get_binary(self, ref: BinaryRef) -> bytes: ...
+
+    @property
+    def assets(self) -> AssetStore: ...
+
+    # P14 Phase 1: the workspace Asset Library (§17.3). `Save Asset` graduates
+    # a run's bytes into a durable, listable object; `Load`/`List Asset` read
+    # them back. Tenant-scoped by the engine — a node can never reach another
+    # workspace's library.
+
+    def knowledge(self) -> Retriever: ...
+
+    # P2.1 (D-K10): the knowledge-retrieval seam the `knowledge_search` node
+    # asks its question through. A method rather than a property, matching
+    # `http()`, because a runtime without retrieval configured must fail loudly
+    # at the call rather than at attribute access — a pipeline that quietly
+    # retrieved nothing would look like an empty knowledge base. Tenant-scoped
+    # by the implementation, so a node cannot reach another workspace's KB.
+
+    def indexing(self) -> Indexer: ...
+
+    # P9.1 (D-K11): the write half of the same story — `knowledge_upsert` hands
+    # text to a knowledge base through this. A method, and loudly absent on a
+    # worker booted without one, for exactly the reason `knowledge()` is: a
+    # pipeline that quietly indexed nothing looks like a pipeline that worked.
+    # Scoped to a KB and nothing else (D-K17): there is no seam here for naming
+    # an embedding model or addressing a vector store, so what a workflow writes
+    # and what a search reads cannot disagree about the vector space.
+
+    def report_usage(
+        self,
+        *,
+        tokens_in: int,
+        tokens_out: int,
+        provider: str = "",
+        model: str = "",
+        cost_usd: "Decimal | None" = None,
+    ) -> None: ...
+
+    # P4.9 cost capture: nodes that call an LLM report token counts (and the
+    # provider/model that priced them) so the engine writes the step's
+    # `usage_ledger` row — usage must reach the ledger even when the event
+    # stream is disabled, so it never rides the run-event stream (the kernel's
+    # `RunContext.emit_event`).
+    #
+    # T6: `cost_usd` is what the provider itself says the call cost, when it
+    # says. It is per call and already carries caching, BYOK and routing
+    # discounts, so the engine sums it record by record rather than pricing a
+    # step's token total once (`resolve_cost`, `tamtree_kernel.pricing`). `None`
+    # is the normal case — a provider that offers no figure.
+
+    def report_logs(self, lines: list[str]) -> None: ...
+
+    # D16 (F): what the step's *code* printed, on its way to the person who
+    # wrote it. A node that runs authored code — Code, App — captures stdout
+    # already; this is the seam that carries it out of the worker log and onto
+    # the step row, where the run view reads it.
+    #
+    # Buffered, exactly as `report_usage` is, and for the same two reasons: the
+    # engine writes it in the same `run_steps` upsert it was going to make
+    # anyway, and diagnostic output must survive a deployment with the event
+    # stream disabled. It is deliberately **not** an event — a step's logs are
+    # read when a step is inspected, and `RunDetailPage` refetches the step rows
+    # on `step_complete` regardless, so a copy on the wire would cost every
+    # consumer's replay and buy no latency.
+    #
+    # Reported on the failure path too. "What did it print before it broke" is
+    # the question a failed step is asked, and a success-only report cannot
+    # answer it. Calls accumulate; the engine caps what it stores.
+
+    def variables(self) -> dict[str, Any]: ...
+
+    def set_variable(self, name: str, value: Any) -> None: ...
+
+    # §6.7 workflow variables: the run's declared, run-scoped state, which
+    # expressions read as `$vars`. `variables()` is the snapshot fixed when this
+    # step was *dispatched* — a retried attempt sees exactly what the first one
+    # saw, which is what makes `{{ $vars['n'] + 1 }}` idempotent under
+    # at-least-once execution. `set_variable` buffers a write the way
+    # `report_usage` buffers a cost: the engine collects it and the workflow
+    # applies it only when the step succeeded, so a node that raises half way
+    # through leaves no partial state behind. The write is visible to the next
+    # node, never to this one.
+
+    async def model_profile(self, name: str | None = None) -> dict[str, Any]: ...
+
+    # One `model_profiles` row as a plain dict (id/name/provider/model/params/
+    # api_key/is_default), decrypted key included; None = workspace default.
+    # A dict (not a typed model) so the sdk stays free of the AI layer.
+
+    async def model_route(
+        self, *, tier: str | None = None, name: str | None = None
+    ) -> list[dict[str, Any]]: ...
+
+    # P6.6: the ordered model-profile candidates for one model call (cascade).
+    # An explicit `name` pins one profile; a `tier` resolves its workspace
+    # routing rule's ordered list; neither ⇒ the workspace default. Same dict
+    # shape as `model_profile`. Raises if the resolver yields no candidate.
+
+    async def resolve_agent(self, agent_id: str) -> dict[str, Any] | None: ...
+
+    # One published reusable agent's config as a plain dict — instructions /
+    # model_profile / model_tier / persona (content) / policies (contents, with
+    # the P7.2 mandatory ones auto-attached) / skills (skill_version_ids in
+    # attachment order) / tools (ToolSpec-shaped dicts), plus the crew-only
+    # `allow_general_subagents` and `memory_mode`. None = the agent is gone or
+    # has no published version. Workspace-bound by the engine: a node can never
+    # name another tenant's agent. A dict (not a typed model) for the same
+    # reason `model_profile` is one — the sdk stays free of the AI layer.
+
+    async def run_tool(self, tool: ToolSpec, input: dict[str, Any]) -> ToolResult: ...
+
+    # §17.6: the only path a node executes a tool through. Deliberately the
+    # runtime's *result*, not the runtime itself — the engine keeps the choke
+    # point, so workspace scoping, this run's binary store (§6.2: a tool that
+    # returns bytes stores refs) and the idempotency-key policy are decided in
+    # one place rather than per node. A `side_effecting` spec runs only when it
+    # carries `allow_autonomous` (SEC-F3/§6.8); without that flag it is refused
+    # here, because a pipeline step has no §6.8 approval seam to park on.
+    # Raises when the worker was booted without a tool runtime.
+
+    async def skill_versions(self, skill_version_ids: list[str]) -> list[dict[str, Any]]: ...
+
+    # P4.8 slot ④: the pinned skill versions behind those ids, each
+    # `{"id", "name", "content_md", "scan_status"}`. Unordered and possibly
+    # short (a missing id yields no row) — the caller matches ids to rows, gates
+    # on `scan_status` and parses the SKILL.md body, because the document format
+    # belongs to the AI layer, not to this seam.
+
+    async def knowledge_search(
+        self,
+        kb_id: str,
+        query: str,
+        *,
+        k: int | None = None,
+        mode: str | None = None,
+        min_score: float | None = None,
+        filters: dict[str, Any] | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+    # P6.2 retrieval for pipeline nodes. Returns ranked chunks as plain dicts
+    # ({"id", "text", "score", "document_id", "ord", "metadata"}) — the same
+    # shape, from the same code, the managed `knowledge.search` tool returns to
+    # an agent, so a node and an agent never see a knowledge base differently.
+    # `k`/`mode`/`min_score`/`filters` fall back to the knowledge base's own
+    # retriever settings; `filters` merges over the KB's (per-call keys win).
+    # `mode` is the KB vocabulary — "hybrid" | "dense" | "keyword". Raises when
+    # the KB does not resolve or no retriever is wired; an empty result is an
+    # empty list, not an error. A dict (not a typed model) for the same reason
+    # `model_profile` is one — the sdk stays free of the vectorstore layer.
+
+    async def check(
+        self,
+        detector: str,
+        text: str,
+        *,
+        direction: Literal["in", "out"] = "out",
+        config: dict[str, Any] | None = None,
+    ) -> dict[str, Any]: ...
+
+    # WS4 single-detector check for pipeline nodes. Runs one registered
+    # detector and returns its verdict as a plain dict:
+    # {"action": "allow"|"redact"|"block"|"regenerate"|"escalate_to_human",
+    #  "detail": str|None, "redacted_text": str|None, "confidence": float,
+    #  "detector_error": bool}. A crashing or timing-out detector yields action
+    # "allow" with detector_error True (fail-open, the same policy the inline
+    # tier applies) — the node decides what to do with that. An unregistered
+    # detector name is an authoring mistake, not a runtime condition, so it
+    # raises rather than failing open. Workspace guardrail *rules* do not apply
+    # here: the node's own params are the policy, and the rule table exists to
+    # configure the tiers that run without a node asking.
+
+
+class NodeConfigurationError(ValueError):
+    """The node cannot run as configured, and no retry will change that.
+
+    A node raising is normally a *transient* domain event — a flaky API, a
+    timeout — so the engine surfaces it as a retryable step failure and lets the
+    bounded retry budget do its job. That is wrong for a misconfiguration: a
+    crew lead dropped into a pipeline, an agent carrying a tool the step may not
+    run, a required reference left blank. None of those can succeed on attempt
+    two, so retrying only delays a failure the author must fix by editing the
+    flow, and buries the real message under
+    `RETRY_STATE_MAXIMUM_ATTEMPTS_REACHED`.
+
+    **Contract:** a `ToolRuntime`/`Node` implementer raising this gets a
+    **non-retryable** step failure carrying `str(error)` verbatim. It exists
+    because `packages/ai` may not import `temporalio` (§20.2) and so cannot
+    raise a non-retryable `ApplicationError` itself — this is the seam that
+    carries that intent across the layer boundary.
+
+    Subclasses `ValueError` so existing `except ValueError` handlers (and the
+    tests written against them) keep working unchanged.
+    """
+
+
+class StepExecutionError(RuntimeError):
+    """The step ran, went wrong, and has already written the sentence to say so.
+
+    The mirror of `NodeConfigurationError`, and the distinction between them is
+    *who has to act*, not how bad the failure is. A configuration error is the
+    author's to fix by editing the flow and can never succeed on attempt two. A
+    step execution error is the author's to *read* — their code raised, their
+    request 404'd, their App returned the wrong shape — and another attempt may
+    well succeed, so the retry budget still applies.
+
+    **Contract:** a node raising this gets a **retryable** step failure whose
+    run banner carries `str(error)` verbatim under `workflow.step_failed`.
+
+    It exists because the two halves of that contract were previously split. A
+    node that failed this way raised a bare `RuntimeError`, which kept the retry
+    budget but told the engine nothing — so the run banner fell back to
+    `platform.unexpected` and its fixed sentence, *"An internal error occurred
+    while running this workflow. This is not caused by your workflow
+    configuration"*, over a `KeyError` in code the tenant wrote. The message the
+    node had written for them survived only on the step row.
+
+    Raise it where the sentence is already the author's to read; leave a bare
+    `RuntimeError` for a fault that is genuinely ours, which is what the
+    boundary's sanitized default is for.
+
+    Subclasses `RuntimeError` so existing `except RuntimeError` handlers (and
+    the tests written against them) keep working unchanged.
+    """
+
+
+@runtime_checkable
+class Node(Protocol):
+    manifest: ClassVar[NodeManifest]
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]: ...  # port -> items

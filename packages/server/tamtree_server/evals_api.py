@@ -26,7 +26,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_evals import parse_assertions
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.v1 import ApiError, DepsDep, V1Deps, check_budget

@@ -11,8 +11,10 @@ disagree.
 from pathlib import Path
 
 import pytest
+from tamtree_kernel import PluginRegistry
 from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
-from tamtree_sdk import PluginRegistry
+from tamtree_plugin_sdk import GROUP_KNOWLEDGE_SOURCES
+from tamtree_plugin_sdk.testing import RecordingRegistrar
 from tamtree_server.local_volume import register
 
 
@@ -22,9 +24,9 @@ def _registry() -> PluginRegistry:
 
 def test_absent_when_no_roots_are_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TAMTREE_KB_VOLUME_ROOTS", raising=False)
-    registry = _registry()
-    register(registry)
-    assert "local_volume" not in registry.knowledge_sources()
+    registrar = RecordingRegistrar()
+    register(registrar)
+    assert registrar.names(GROUP_KNOWLEDGE_SOURCES) == []
 
 
 def test_absent_when_the_configured_root_is_unusable(
@@ -33,9 +35,9 @@ def test_absent_when_the_configured_root_is_unusable(
     """Nothing usable survives parsing, so this is the same state as unset —
     an enabled source that refuses every path would be worse than no source."""
     monkeypatch.setenv("TAMTREE_KB_VOLUME_ROOTS", f"relative/dir:{tmp_path / 'missing'}")
-    registry = _registry()
-    register(registry)
-    assert "local_volume" not in registry.knowledge_sources()
+    registrar = RecordingRegistrar()
+    register(registrar)
+    assert registrar.names(GROUP_KNOWLEDGE_SOURCES) == []
 
 
 def test_registered_with_its_roots_when_configured(
@@ -47,10 +49,10 @@ def test_registered_with_its_roots_when_configured(
     second.mkdir()
     monkeypatch.setenv("TAMTREE_KB_VOLUME_ROOTS", f"{first}:{second}")
 
-    registry = _registry()
-    register(registry)
+    registrar = RecordingRegistrar()
+    register(registrar)
 
-    source = registry.knowledge_sources().get("local_volume")
+    source = registrar.get(GROUP_KNOWLEDGE_SOURCES, "local_volume")
     assert isinstance(source, LocalVolumeKnowledgeSource)
     assert source.roots == (first.resolve(), second.resolve())
 

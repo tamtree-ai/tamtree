@@ -5,7 +5,7 @@ through `tamtree.guardrails` — the kernel ships zero detectors; this pack is
 the built-in set, loaded like any community plugin (§17.8).
 """
 
-from tamtree_sdk import GuardrailDetector
+from tamtree_plugin_sdk import GuardrailDetector
 
 from tamtree_guardrails.detectors import (
     InjectionHeuristicsDetector,

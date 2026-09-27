@@ -18,7 +18,7 @@ from abc import ABC, abstractmethod
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.vectorstore import (
+from tamtree_plugin_sdk.vectorstore import (
     Chunk,
     ChunkFetchable,
     NeighborSearchable,

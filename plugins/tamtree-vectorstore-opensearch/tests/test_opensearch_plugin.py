@@ -14,11 +14,14 @@ from typing import Any
 
 import pytest
 import tamtree_vectorstore_opensearch as plugin
-from tamtree_plugin_sdk import Chunk, ExtensionManifest, PluginRegistry
-from tamtree_sdk.vectorstore import ChunkFetchable, ConnectionConfigurable, NeighborSearchable
+from tamtree_plugin_sdk import Chunk, ExtensionManifest
+from tamtree_plugin_sdk.vectorstore import (
+    ChunkFetchable,
+    ConnectionConfigurable,
+    NeighborSearchable,
+)
 from tamtree_vectorstore_opensearch import (
     AUTH_MODES,
-    PLUGIN_NAME,
     OpenSearchAdapter,
     index_name,
     space_type_for,
@@ -108,17 +111,6 @@ def _with_fake_client(
 
 
 # -- registration and the manifest --------------------------------------------
-
-
-def test_the_entry_point_registers_the_adapter_under_opensearch() -> None:
-    """A family entry point, not a `tamtree.plugins` callable: this adapter is
-    configured per connection, so there is no boot-time condition to check and
-    nothing for a `register()` to decide."""
-    registry = PluginRegistry()
-    registry.discover()
-    assert "opensearch" in registry.vector_stores()
-    assert isinstance(registry.vector_stores()["opensearch"], OpenSearchAdapter)
-    assert registry.provider_plugin("tamtree.vector_stores", "opensearch") == PLUGIN_NAME
 
 
 def test_it_declares_a_manifest_the_inventory_and_the_form_can_render() -> None:

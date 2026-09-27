@@ -14,13 +14,14 @@ rules:
 
 ## `CONTRACTS_VERSION` — the number that matters
 
-The SDK publishes one version for the whole contract surface —
-`tamtree_sdk.CONTRACTS_VERSION`, currently **1.15.0**. Your manifest states the
-range you were built against:
+The plugin SDK publishes one version for the whole contract surface —
+`tamtree_plugin_sdk.CONTRACTS_VERSION`, currently **2.0.0**, which is also the
+`tamtree-plugin-sdk` distribution's version. Your manifest states the range you
+were built against:
 
 ```toml
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 ```
 
 At boot, the registry compares the instance's `CONTRACTS_VERSION` against your
@@ -39,27 +40,31 @@ Two requirement forms are supported, and caret is the one you want:
 
 | Requirement | Satisfied by | Notes |
 |---|---|---|
-| `^1.0` | any `1.x` at or above `1.0` | **the right answer for almost everyone** |
-| `^1.4` | any `1.x` at or above `1.4` | locks you out of 1.0–1.3 for no benefit |
+| `^2.0` | any `2.x` at or above `2.0` | **the right answer for almost everyone** |
+| `^2.4` | any `2.x` at or above `2.4` | locks you out of 2.0–2.3 for no benefit |
 | `^0.3` | `0.3.x` only | below 1.0, caret pins major *and* minor |
-| `1.15.0` | exactly that | a prefix match: `1.15` also matches `1.15.7` |
+| `2.0.0` | exactly that | a prefix match: `2.0` also matches `2.0.7` |
 
 !!! tip "Pin the contract version LOW"
 
-    `^1.0` means "any 1.x, 1.0 or above". A server running contracts 1.4 accepts
-    it, and so will 1.9 and every future 1.x — **you upgrade Tamtree without
-    touching your plugin**. Pin `^1.4` and you have excluded every 1.3 server in
-    exchange for nothing, because 1.4 does not remove anything 1.0 had.
+    `^2.0` means "any 2.x, 2.0 or above". A server running contracts 2.4 accepts
+    it, and so will 2.9 and every future 2.x — **you upgrade Tamtree without
+    touching your plugin**. Pin `^2.4` and you have excluded every 2.3 server in
+    exchange for nothing, because 2.4 does not remove anything 2.0 had.
 
-    Raise the floor only when you actually call something newer. If you use
-    `ExecutionContext.knowledge_search`, `^1.15` is honest. If you implement a
-    guardrail, `^1.0` still is.
+    Raise the floor only when you actually call something newer: a member added
+    in 2.3 makes `^2.3` honest. A guardrail that uses only what 2.0 had stays
+    `^2.0`.
 
 ### What "additive only" has meant in practice
 
-Every release from 1.0.0 to 1.15.0 has been additive, and the record is in
-`packages/sdk/tamtree_sdk/_version.py` — one annotated entry per bump, each
-stating why a `^1.x` pin still loads. That is not a promise made in prose; it is
+Every release from 1.0.0 to 1.45.0 was additive, and the record is in
+`packages/plugin-sdk/tamtree_plugin_sdk/_version.py` — one annotated entry per
+bump, each stating why a `^1.x` pin still loaded.
+
+**2.0.0 is the one break so far**: the SDK separation (D17), when the contract
+moved into its own published package. Its entry lists every incompatible change,
+and [Migrating to contracts 2.0](migrating-to-2.0.md) is the checklist. That is not a promise made in prose; it is
 the file a reviewer reads before agreeing to a version number.
 
 You are protected in three ways:

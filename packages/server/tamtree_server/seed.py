@@ -32,8 +32,8 @@ from argon2 import PasswordHasher
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import TQ_CREW, TQ_DEFAULT
-from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import generate_api_key
 from tamtree_server.dev_tools import DEV_ACTION_ENTRYPOINT

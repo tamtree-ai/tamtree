@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.credentials import configure as configure_credentials
@@ -166,8 +166,8 @@ async def test_a_contributed_credential_type_is_listed_and_usable(
 ) -> None:
     """D-G6 end to end: a plugin's credential type reaches the picker and can
     hold a secret, with no core commit adding it to `CREDENTIAL_TYPES`."""
-    from tamtree_sdk import CredentialFieldSpec, CredentialTypeSpec
-    from tamtree_sdk.groups import GROUP_CREDENTIAL_TYPES
+    from tamtree_plugin_sdk import CredentialFieldSpec, CredentialTypeSpec
+    from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_TYPES
 
     configure_credentials(engine=app_engine, crypto=crypto)
     registry = PluginRegistry()

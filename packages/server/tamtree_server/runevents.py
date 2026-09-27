@@ -36,7 +36,7 @@ from typing import Any, Protocol
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import ObjectStore
-from tamtree_sdk.events import RunEvent, TokenEvent
+from tamtree_kernel.events import RunEvent, TokenEvent
 
 from tamtree_server.events import TERMINAL_EVENTS, RedisRunEventStream
 from tamtree_server.telemetry import content_wanted, record_llm_call, record_tool_call

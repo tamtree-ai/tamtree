@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build docs-shots clean monitoring-sync monitoring-sync-check wheels publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -144,6 +144,15 @@ kernel-smoke: ## §20.1 release gate: boot API + worker with zero plugins
 	UV_PROJECT_ENVIRONMENT=.venv-kernel uv sync --package tamtree-server
 	UV_PROJECT_ENVIRONMENT=.venv-kernel uv run --no-sync python scripts/kernel_smoke.py
 
+# D17: the driver (`GrpcWorkspaceRuntime`) against the real App Runtime image,
+# through `ToolRuntimeContract` — the suite the runtime repo can no longer run,
+# since it installs nothing of this product but `tamtree-exec`. Setting the
+# image is what turns the suite on, and once on it fails rather than skips: a
+# missing image, or one whose `tamtree-exec` is not this checkout's, is red.
+CONFORMANCE_IMAGE ?= tamtree-runtime-agent:dev
+conformance: ## the driver x ToolRuntimeContract against the App Runtime image (CONFORMANCE_IMAGE)
+	TAMTREE_CONFORMANCE_IMAGE=$(CONFORMANCE_IMAGE) uv run pytest -n 0 -q packages/kernel/tests/contracts/test_runtime_image_conformance.py
+
 security-smoke: ## T2.5 release gate: fire the Code-node hostile payloads at a running instance
 	uv run python scripts/security_smoke.py --base-url $${TAMTREE_BASE_URL:-http://localhost:8000}
 
@@ -234,13 +243,12 @@ clean: ## stop the dev infra and delete its volumes (destroys local data)
 	$(COMPOSE) down -v
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Publishing `tamtree-sdk` (D16 / the App Runtime split).
+# Publishing (D16 / D17).
 #
-# The App Runtime agent lives in another repo and *installs* this kernel rather
-# than reimplementing it — that is what makes "byte-identical output through
-# either driver" a property of the code. Until the wheel exists, the agent
-# resolves it from a sibling checkout, which is the debt the split was meant to
-# avoid.
+# Kernel code is never published (D17). What is: `tamtree-exec`, the execution
+# core the App Runtime agent installs rather than reimplementing — that is what
+# makes "byte-identical output through either driver" a property of the code —
+# and, once P4 of the SDK separation lands, `tamtree-plugin-sdk`.
 #
 # `wheels` deliberately builds into a directory of its own rather than the
 # workspace-wide `dist/`: this repo has eleven `tamtree-*` packages, and
@@ -249,11 +257,14 @@ clean: ## stop the dev infra and delete its volumes (destroys local data)
 #
 # This list is the same decision as `PUBLISHABLE` in scripts/check_publish.py,
 # and a test asserts the two agree.
-PUBLIC_PACKAGES = tamtree-sdk
+PUBLIC_PACKAGES = tamtree-plugin-sdk tamtree-exec
 
 wheels: ## build the publishable wheel(s) into dist/public
 	rm -rf dist/public
 	$(foreach pkg,$(PUBLIC_PACKAGES),uv build --package $(pkg) --out-dir dist/public &&) true
+
+public-wheels-check: wheels ## D17 §20.5: only the public wheels, in a fresh venv — full surface, no kernel, the example plugin's contract tests
+	uv run --no-project python scripts/check_public_wheels.py
 
 # PUBLISH_URL is the only knob, and it is deliberately the only one: the gate
 # derives the index it *reads* from the URL the upload *writes* to. An earlier
@@ -269,4 +280,6 @@ publish-check: ## the gate: right package, installable, right version, not alrea
 # refuses to be the thing that surprises anyone — the gate runs first, every
 # time, and `uv publish` reads its token from UV_PUBLISH_TOKEN.
 publish-wheels: wheels publish-check ## build, gate, then upload dist/public (needs UV_PUBLISH_TOKEN)
-	uv publish --publish-url $(PUBLISH_URL) dist/public/*
+	uv publish --publish-url $(PUBLISH_URL) \
+	  --check-url $$(uv run --no-project python scripts/check_publish.py --check-url-for $(PUBLISH_URL)) \
+	  dist/public/*

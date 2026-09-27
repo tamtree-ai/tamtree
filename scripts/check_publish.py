@@ -7,29 +7,43 @@ command — and a name+version on PyPI can never be reused, not even after a
 delete. That is the failure this gate exists for, and it is not one a build
 failure would catch: the build would be perfectly green.
 
-D4 makes the whole product Apache-2.0, so unlike the runtime repo's gate
-(D-RT7 option C) the question here is not *may* a package publish — it is
-*which package are we publishing right now*. Only `tamtree-sdk` is: it is the
-kernel the App Runtime agent installs so that a Code step produces byte-identical
-output through either driver (D16, §17.6), which is what makes the two-repo split
-a versioned dependency rather than a fork. The others are the application; nobody
-installs them from an index.
+The question here is not *may* a package publish — it is *which package are we
+publishing right now*. D17 answers it: **kernel code is never published**; only
+the minimum contracts are, plus the one execution library both drivers must
+share. So `tamtree-exec` publishes — the SEC-D1 sandbox and `run_code` the App
+Runtime agent installs, so that a Code step produces byte-identical output
+through either driver (D16, §17.6). And `tamtree-plugin-sdk` publishes — the
+plugin contract, which since P3 of the SDK separation *defines* every name a
+plugin uses rather than re-exporting the kernel's. The kernel, `tamtree-kernel`,
+never does again; it carries `Private :: Do Not Upload`, which PyPI refuses, as
+the backstop under this list.
 
-Four conditions, checked at the door:
+Five conditions, checked at the door:
 
 1. **Only the named package is in the publish directory.** The list here is the
    same decision as `PUBLIC_PACKAGES` in the Makefile, and a test asserts the
    two agree.
-2. **The wheel is installable by someone who is not us** — no dependency on a
+2. **Each wheel holds its own package and nothing else.** A wheel's top-level
+   entries are compared with the one import package its distribution declares,
+   so a kernel module that strayed into a public wheel — a bad `packages` glob,
+   a file moved into the wrong tree — fails here, not after it is on an index
+   where it can never be taken back.
+3. **The wheel is installable by someone who is not us** — no dependency on a
    workspace sibling, and no `[tool.uv.sources]` redirecting one. One exception,
    and it is told where the release is going: a dependency may be pinned to a
    *rehearsal index* while the publish chain is being exercised end to end, and
    that is correct when the release under way is itself a rehearsal. Published
    to PyPI it is a wheel with an extra nobody can resolve, so the same state
    passes for TestPyPI and fails for PyPI.
-3. **The version is the contract version.** `tamtree-sdk` publishes under
-   `CONTRACTS_VERSION` and nothing else; see the note in its `pyproject.toml`.
-4. **That version is not already on the index we are about to upload to.**
+4. **The version is a final release.** `N.N.N`, read the way hatchling reads it
+   (a literal `version`, or the pattern `[tool.hatch.version]` names). A `.dev`
+   or `+local` version is a build of a working tree, not a release, and a
+   number spent on one is spent for good.
+5. **That version is not already on the index we are about to upload to** —
+   unless every file we hold for it is already there byte for byte, in which
+   case `uv publish --check-url` skips it. That lets one public package release
+   while the other stays at a version already out, without ever putting a
+   second artifact under one number.
    The one irreversible mistake is re-publishing a number, so ask before
    uploading rather than after — and ask *the index being uploaded to*. This
    check takes the upload URL and derives the read API from it, rather than
@@ -40,8 +54,8 @@ Four conditions, checked at the door:
    the shape of mistake this file exists to prevent, so now there is one.
 
 Usage:
-    python scripts/check_publish.py                    # conditions 1-3
-    python scripts/check_publish.py --check-index      # and ask PyPI (4)
+    python scripts/check_publish.py                    # conditions 1-4
+    python scripts/check_publish.py --check-index      # and ask PyPI (5)
     python scripts/check_publish.py --check-index --publish-url https://test.pypi.org/legacy/
 
 Exit 0 means the wheels may be uploaded. Anything else names what stopped it.
@@ -50,23 +64,32 @@ Exit 0 means the wheels may be uploaded. Anything else names what stopped it.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
 import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 _ROOT = Path(__file__).resolve().parents[1]
 
-# The one package that is published from this repo, and the reason is in the
-# module docstring. A package joins this list by someone deciding it should be
-# installable from an index — not by being written.
-PUBLISHABLE = ("tamtree-sdk",)
+# What is published from this repo, and the reason is in the module docstring. A
+# package joins this list by someone deciding it should be installable from an
+# index — not by being written. The kernel (`tamtree-kernel`) is deliberately absent
+# and must stay so (D17).
+PUBLISHABLE = ("tamtree-plugin-sdk", "tamtree-exec")
 
-_PACKAGE_DIRS = {"tamtree-sdk": Path("packages/sdk")}
+_PACKAGE_DIRS = {
+    "tamtree-plugin-sdk": Path("packages/plugin-sdk"),
+    "tamtree-exec": Path("packages/exec"),
+}
+
+_FINAL_RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 
 # The upload URL a release actually uses, and the read API that answers for the
 # same index. Deriving one from the other is what keeps the gate pointed at the
@@ -81,6 +104,11 @@ _JSON_API_FOR = {
     "pypi.org": "https://pypi.org/pypi",
     "test.pypi.org": "https://test.pypi.org/pypi",
 }
+_SIMPLE_INDEX_FOR = {
+    "upload.pypi.org": "https://pypi.org/simple/",
+    "pypi.org": "https://pypi.org/simple/",
+    "test.pypi.org": "https://test.pypi.org/simple/",
+}
 
 
 @dataclass(frozen=True)
@@ -94,13 +122,18 @@ def _toml(path: Path) -> dict[str, Any]:
     return tomllib.loads((_ROOT / path).read_text(encoding="utf-8"))
 
 
-def _contract_version() -> str:
-    """`CONTRACTS_VERSION`, read the way hatchling reads it at build time."""
-    source = _toml(_PACKAGE_DIRS["tamtree-sdk"] / "pyproject.toml")["tool"]["hatch"]["version"]
-    text = (_ROOT / _PACKAGE_DIRS["tamtree-sdk"] / source["path"]).read_text(encoding="utf-8")
+def version_of(name: str) -> str:
+    """A package's version, read the way hatchling reads it at build time: the
+    literal `version`, or the file and pattern `[tool.hatch.version]` names."""
+    pyproject = _toml(_PACKAGE_DIRS[name] / "pyproject.toml")
+    literal = pyproject["project"].get("version")
+    if isinstance(literal, str):
+        return literal
+    source = pyproject["tool"]["hatch"]["version"]
+    text = (_ROOT / _PACKAGE_DIRS[name] / source["path"]).read_text(encoding="utf-8")
     found = re.search(source["pattern"], text)
     if found is None:
-        raise SystemExit("check-publish: hatch's version pattern does not match _version.py")
+        raise SystemExit(f"check-publish: {name}'s hatch version pattern matches nothing")
     version = found.group("version")
     assert isinstance(version, str)
     return version
@@ -129,6 +162,40 @@ def check_only_the_named_package(dist: Path) -> Check:
             "one mistake with no undo; build the public half into a directory of its own.",
         )
     return Check("publish directory", True, f"{', '.join(artifacts)} — and nothing else")
+
+
+def import_package_of(name: str) -> str:
+    """The one import package a publishable distribution's wheel declares."""
+    wheel = _toml(_PACKAGE_DIRS[name] / "pyproject.toml")["tool"]["hatch"]["build"]["targets"]
+    packages = wheel["wheel"]["packages"]
+    if len(packages) != 1:
+        raise SystemExit(f"check-publish: {name} must ship exactly one package, got {packages}")
+    return Path(packages[0]).name
+
+
+def check_wheel_contents(dist: Path) -> Check:
+    """Every public wheel holds its own package, its `.dist-info`, and nothing
+    else at its top level (D17 T4.2)."""
+    if not dist.is_dir():
+        return Check("wheel contents", False, f"{dist} does not exist — run `make wheels` first")
+    by_prefix = {name.replace("-", "_"): name for name in PUBLISHABLE}
+    wheels = sorted(dist.glob("*.whl"))
+    if not wheels:
+        return Check("wheel contents", False, f"{dist} holds no wheel")
+    problems: list[str] = []
+    for wheel in wheels:
+        name = by_prefix.get(wheel.name.split("-")[0])
+        if name is None:
+            continue  # the publish-directory check names it
+        package = import_package_of(name)
+        with zipfile.ZipFile(wheel) as archive:
+            tops = {entry.split("/", 1)[0] for entry in archive.namelist()}
+        strays = sorted(t for t in tops if t != package and not t.endswith(".dist-info"))
+        if strays:
+            problems.append(f"{wheel.name} carries {', '.join(strays)} beside {package}")
+    if problems:
+        return Check("wheel contents", False, "; ".join(problems))
+    return Check("wheel contents", True, f"{len(wheels)} wheel(s), each only its own package")
 
 
 def _rehearsal_indexes() -> dict[str, str]:
@@ -192,25 +259,25 @@ def check_installable_by_a_stranger(publish_url: str) -> Check:
             False,
             f"{listing}. This release publishes to {host}, where nobody can resolve a "
             "dependency that exists only on a rehearsal index. Remove the ⛔ scaffold in "
-            "packages/sdk/pyproject.toml and the workspace root, or publish that dependency "
+            "the package's pyproject.toml and the workspace root, or publish that dependency "
             "to the index you are releasing to first.",
         )
     return Check("installable", True, "no workspace siblings and no local sources")
 
 
-def check_version_is_the_contract_version() -> Check:
-    package = _toml(_PACKAGE_DIRS["tamtree-sdk"] / "pyproject.toml")["project"]
-    if "version" in package:
+def check_versions_are_releases() -> Check:
+    versions = {name: version_of(name) for name in PUBLISHABLE}
+    unreleased = {n: v for n, v in versions.items() if not _FINAL_RELEASE.match(v)}
+    if unreleased:
+        listing = ", ".join(f"{n} {v}" for n, v in sorted(unreleased.items()))
         return Check(
-            "one version",
+            "release version",
             False,
-            "packages/sdk/pyproject.toml declares a literal `version`. tamtree-sdk publishes "
-            "under CONTRACTS_VERSION; a second version line on the same artifact is a number "
-            "nobody maintains and everybody reads.",
+            f"{listing}: not N.N.N. A .dev or +local version is a build of a working tree, "
+            "and a number spent on an index is spent for good — set the release version first.",
         )
-    return Check(
-        "one version", True, f"tamtree-sdk publishes as {_contract_version()} (CONTRACTS_VERSION)"
-    )
+    listing = ", ".join(f"{n} {v}" for n, v in sorted(versions.items()))
+    return Check("release version", True, listing)
 
 
 def json_api_for(publish_url: str) -> str | None:
@@ -223,7 +290,27 @@ def json_api_for(publish_url: str) -> str | None:
     return _JSON_API_FOR.get(urllib.parse.urlparse(publish_url).hostname or "")
 
 
-def check_not_already_published(publish_url: str) -> Check:
+def check_url_for(publish_url: str) -> str | None:
+    """The simple index `uv publish --check-url` reads to skip identical files."""
+    return _SIMPLE_INDEX_FOR.get(urllib.parse.urlparse(publish_url).hostname or "")
+
+
+def _local_digests(dist: Path, name: str, version: str) -> dict[str, str]:
+    prefix = f"{name.replace('-', '_')}-{version}"
+    return {
+        artifact.name: hashlib.sha256(artifact.read_bytes()).hexdigest()
+        for artifact in sorted(dist.glob(f"{prefix}*"))
+        if artifact.name.startswith((f"{prefix}-", f"{prefix}.tar.gz"))
+    }
+
+
+def check_not_already_published(publish_url: str, dist: Path = _ROOT / "dist" / "public") -> Check:
+    """A version on the index passes only if every file we hold for it is already
+    there, byte for byte (same sha256): then `uv publish --check-url` skips it
+    and nothing is re-uploaded. That is what lets one public package release
+    while the other stays at a version already out. Anything else under an
+    existing number — a changed file, a file the index does not have — is a
+    second artifact under one version, and is refused."""
     index_url = json_api_for(publish_url)
     if index_url is None:
         return Check(
@@ -234,24 +321,40 @@ def check_not_already_published(publish_url: str) -> Check:
             "host to _JSON_API_FOR in this file, or check by hand and take responsibility "
             "for the answer.",
         )
-    version = _contract_version()
-    url = f"{index_url.rstrip('/')}/tamtree-sdk/{version}/json"
-    try:
-        with urllib.request.urlopen(url, timeout=15) as response:
-            if response.status == 200:
-                return Check(
-                    "not yet published",
-                    False,
-                    f"tamtree-sdk {version} already exists on {index_url}. A version can never "
-                    "be re-uploaded, even after a delete — bump CONTRACTS_VERSION instead.",
-                )
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return Check("not yet published", True, f"tamtree-sdk {version} is free on {index_url}")
-        return Check("not yet published", False, f"{index_url} answered {error.code} for {url}")
-    except urllib.error.URLError as error:
-        return Check("not yet published", False, f"cannot reach {index_url}: {error.reason}")
-    return Check("not yet published", False, f"unexpected reply from {url}")
+    free: list[str] = []
+    identical: list[str] = []
+    for name in PUBLISHABLE:
+        version = version_of(name)
+        url = f"{index_url.rstrip('/')}/{name}/{version}/json"
+        try:
+            with urllib.request.urlopen(url, timeout=15) as response:
+                release = json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                free.append(f"{name} {version}")
+                continue
+            return Check("not yet published", False, f"{index_url} answered {error.code} for {url}")
+        except urllib.error.URLError as error:
+            return Check("not yet published", False, f"cannot reach {index_url}: {error.reason}")
+        remote = {f["filename"]: f["digests"]["sha256"] for f in release.get("urls", [])}
+        local = _local_digests(dist, name, version)
+        differs = sorted(f for f, digest in local.items() if remote.get(f) != digest)
+        if not local or differs:
+            return Check(
+                "not yet published",
+                False,
+                f"{name} {version} already exists on {index_url} and "
+                + (f"{', '.join(differs)} differ(s) from it" if local else "no local file matches")
+                + ". A version can never be re-uploaded with other bytes, even after a "
+                "delete — bump it instead.",
+            )
+        identical.append(f"{name} {version}")
+    parts = []
+    if free:
+        parts.append(f"{', '.join(free)} free")
+    if identical:
+        parts.append(f"{', '.join(identical)} already there, identical (skipped on upload)")
+    return Check("not yet published", True, f"{'; '.join(parts)} on {index_url}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -274,15 +377,28 @@ def main(argv: list[str] | None = None) -> int:
             f"from it (default: {_DEFAULT_PUBLISH_URL})"
         ),
     )
+    parser.add_argument(
+        "--check-url-for",
+        metavar="PUBLISH_URL",
+        help="print the index `uv publish --check-url` should read for PUBLISH_URL, and exit",
+    )
     args = parser.parse_args(argv)
+    if args.check_url_for:
+        check_url = check_url_for(args.check_url_for)
+        if check_url is None:
+            print(f"check-publish: no simple index is known for {args.check_url_for}")
+            return 1
+        print(check_url)
+        return 0
 
     checks = [
         check_only_the_named_package(_ROOT / args.dist),
+        check_wheel_contents(_ROOT / args.dist),
         check_installable_by_a_stranger(args.publish_url),
-        check_version_is_the_contract_version(),
+        check_versions_are_releases(),
     ]
     if args.check_index:
-        checks.append(check_not_already_published(args.publish_url))
+        checks.append(check_not_already_published(args.publish_url, _ROOT / args.dist))
 
     for check in checks:
         print(f"{'PASS' if check.ok else 'FAIL'}  {check.name}: {check.detail}")

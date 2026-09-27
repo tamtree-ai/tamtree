@@ -12,9 +12,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.contract import detect_drift, infer_schema_from_items
 from tamtree_nodes.connectors._helpers import RESPONSE_SCHEMA
-from tamtree_sdk import Item, PluginRegistry, PortSpec
-from tamtree_sdk.contract import detect_drift, infer_schema_from_items, validate_schema
+from tamtree_plugin_sdk import Item, PortSpec
+from tamtree_plugin_sdk.contract import validate_schema
 
 from ._contract import assert_matches_declaration
 

@@ -5,8 +5,8 @@ binary in/out over that same seam."""
 import httpx
 import pytest
 from tamtree_nodes import HttpRequestNode
-from tamtree_sdk import BinaryRef, Item
-from tamtree_sdk.testing import NodeTestKit
+from tamtree_plugin_sdk import BinaryRef, Item
+from tamtree_plugin_sdk.testing import NodeTestKit
 
 from ._contract import assert_matches_declaration
 

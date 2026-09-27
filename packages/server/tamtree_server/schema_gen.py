@@ -33,7 +33,7 @@ import re
 from typing import Any
 
 from pydantic import BaseModel, Field
-from tamtree_sdk.contract import validate_schema
+from tamtree_plugin_sdk.contract import validate_schema
 
 __all__ = [
     "MAX_CODE_CHARS",

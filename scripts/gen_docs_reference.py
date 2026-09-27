@@ -61,7 +61,7 @@ def _page(title: str, intro: str, body: str) -> str:
 
 
 def _node_types() -> str:
-    from tamtree_sdk import PluginRegistry
+    from tamtree_kernel import PluginRegistry
     from tamtree_server.plugin_set import FIRST_PARTY_DISTRIBUTIONS
 
     registry = PluginRegistry()
@@ -407,7 +407,7 @@ def _annotation_name(annotation: Any) -> str:
 
 
 def _run_events() -> str:
-    from tamtree_sdk.events import RunEvent
+    from tamtree_kernel.events import RunEvent
 
     members = get_args(get_args(RunEvent)[0])
     lines = [

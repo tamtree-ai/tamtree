@@ -28,11 +28,11 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.retrieval import RetrievalPayload as SdkRetrievalPayload
-from tamtree_sdk.retrieval import RetrievalUsed as SdkRetrievalUsed
-from tamtree_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
-from tamtree_sdk.vectorstore import (
+from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk.retrieval import RetrievalPayload as SdkRetrievalPayload
+from tamtree_plugin_sdk.retrieval import RetrievalUsed as SdkRetrievalUsed
+from tamtree_plugin_sdk.retrieval import RetrievedChunk as SdkRetrievedChunk
+from tamtree_plugin_sdk.vectorstore import (
     DEFAULT_DISTANCE_METRIC,
     Chunk,
     ChunkFetchable,

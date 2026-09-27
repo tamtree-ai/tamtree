@@ -78,18 +78,19 @@ from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field, create_model
 from pydantic.json_schema import WithJsonSchema
-from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.errors import unresolvable_agent
-from tamtree_sdk.extensions import MemoryRecord
-from tamtree_sdk.guardrails import (
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.errors import unresolvable_agent
+from tamtree_kernel.guardrails import (
     GuardrailDecision,
     GuardrailEventRecord,
     GuardrailRule,
     GuardrailRunner,
 )
-from tamtree_sdk.ids import uuid7
-from tamtree_sdk.items import BinaryRef
-from tamtree_sdk.tools import ToolLimits, ToolRuntime, ToolSpec, accepts_binary_store
+from tamtree_kernel.ids import uuid7
+from tamtree_kernel.tools import accepts_binary_store
+from tamtree_plugin_sdk.extensions import MemoryRecord
+from tamtree_plugin_sdk.items import BinaryRef
+from tamtree_plugin_sdk.tools import ToolLimits, ToolRuntime, ToolSpec
 
 from tamtree_ai.embeddings import embed_texts
 from tamtree_ai.events import (

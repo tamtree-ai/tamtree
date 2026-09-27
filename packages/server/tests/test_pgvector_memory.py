@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.extensions import MemoryRecord
+from tamtree_plugin_sdk.extensions import MemoryRecord
 from tamtree_server.pgvector_memory import PgVectorMemoryStore
 
 

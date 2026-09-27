@@ -17,7 +17,7 @@ import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.packages import PackagePaths, PackageUnavailable
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, ToolLimits, ToolResult, ToolSpec
+from tamtree_plugin_sdk import Item, ToolLimits, ToolResult, ToolSpec
 
 
 class StubProvider:

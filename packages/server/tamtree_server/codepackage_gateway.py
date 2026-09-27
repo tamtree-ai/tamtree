@@ -28,7 +28,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import CodePackageResolveResult
-from tamtree_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.http_client import SafeHttpClient
 
 __all__ = ["PgCodePackageGateway", "ResolutionError"]
 

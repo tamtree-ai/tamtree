@@ -1,6 +1,6 @@
 """Tamtree AI layer: LiteLLM adapter, agent harness, skills, personas, memory, RAG, MCP."""
 
-from tamtree_sdk.pricing import pin_catalog
+from tamtree_kernel.pricing import pin_catalog
 
 # T16: before any submodule reaches `from litellm.router import Router`.
 # litellm decides whether to fetch its cost map from the network at *import*

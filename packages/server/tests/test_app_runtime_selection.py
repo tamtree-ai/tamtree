@@ -10,8 +10,9 @@ from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import PluginRegistry, ToolLimits, ToolResult, ToolSpec
-from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.workspace_runtime import GrpcWorkspaceRuntime
+from tamtree_plugin_sdk import ToolLimits, ToolResult, ToolSpec
 from tamtree_server.app_runtime import PostgresEndpointResolver
 from tamtree_server.settings import Settings
 from tamtree_server.tool_runtime_wiring import bind_code_runtime, build_code_runtime

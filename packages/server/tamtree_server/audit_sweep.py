@@ -33,7 +33,7 @@ from collections.abc import Awaitable, Callable
 from fastapi import Request, Response
 from fastapi.routing import APIRoute
 from sqlalchemy import text
-from tamtree_sdk.hooks import WorkspaceContext
+from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.authz import STUDIO_AUTHZ_MATRIX
 

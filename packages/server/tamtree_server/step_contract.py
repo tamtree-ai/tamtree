@@ -1,6 +1,6 @@
 """T3.3 — one step's **resolved output contract**, from the best source there is.
 
-`tamtree_sdk.contract` holds the vocabulary; this holds the resolution: given a
+`tamtree_kernel.contract` holds the vocabulary; this holds the resolution: given a
 step (its manifest, its params) and whatever data has actually come out of it,
 which schema wins, where it came from, and how far the last run has drifted from
 what was promised.
@@ -35,8 +35,8 @@ import contextlib
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
-from tamtree_sdk import FlowDefinition, NodeManifest
-from tamtree_sdk.contract import (
+from tamtree_kernel import FlowDefinition
+from tamtree_kernel.contract import (
     PROVENANCE_ORDER,
     ContractField,
     SchemaDrift,
@@ -44,9 +44,10 @@ from tamtree_sdk.contract import (
     contract_fields,
     detect_drift,
     infer_schema_from_items,
-    validate_schema,
 )
-from tamtree_sdk.flowdef import NodeInstance
+from tamtree_kernel.flowdef import NodeInstance
+from tamtree_plugin_sdk import NodeManifest
+from tamtree_plugin_sdk.contract import validate_schema
 
 #: What a trigger sends *is* what it emits, so its `input_schema` — the param
 #: `tamtree_nodes.utility._payload_schema_param` puts on every trigger kind, and
@@ -76,7 +77,7 @@ class StepContractOut(BaseModel):
     port: str
     #: The winning source, or `null` when nothing is known about this step yet.
     provenance: SchemaProvenance | None = None
-    #: The winning schema, in the `tamtree_sdk.contract` dialect. `{}` for
+    #: The winning schema, in the `tamtree_kernel.contract` dialect. `{}` for
     #: "nothing known" — an empty object, never a null, so a consumer can walk
     #: it without a guard.
     json_schema: dict[str, Any] = {}

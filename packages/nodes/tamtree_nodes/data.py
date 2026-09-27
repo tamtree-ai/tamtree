@@ -15,7 +15,7 @@ a missing key resolves to nothing, not an error.
 from collections.abc import Callable
 from typing import Any, ClassVar
 
-from tamtree_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
 
 from tamtree_nodes.utility import _item, _manifest
 

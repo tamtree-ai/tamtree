@@ -1,6 +1,6 @@
 """T16: pull today's public catalog rates into `model_pricing`.
 
-The catalog rung of `tamtree_sdk.pricing.resolve_cost` reads litellm's cost map
+The catalog rung of `tamtree_kernel.pricing.resolve_cost` reads litellm's cost map
 straight out of the installed wheel — `pin_catalog()` makes sure of it, so a
 worker start is never a call to a third party. The cost of that pin is
 staleness: the map only moves when the wheel does, and vendors reprice more
@@ -36,7 +36,7 @@ from decimal import Decimal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.pricing import catalog_rates, pin_catalog
+from tamtree_kernel.pricing import catalog_rates, pin_catalog
 
 logger = logging.getLogger(__name__)
 
@@ -110,7 +110,7 @@ class RefreshResult:
 def _catalog_rates(provider: str, model: str) -> tuple[Decimal, Decimal] | None:
     """litellm's per-1K rates for one model, under the key shapes its map uses.
 
-    Reads `tamtree_sdk.pricing.catalog_rates` — the same seam `resolve_cost`'s
+    Reads `tamtree_kernel.pricing.catalog_rates` — the same seam `resolve_cost`'s
     catalog rung reads, so this and the ladder agree by construction about what
     the catalog says and which key shape said it. That seam prices from a copy
     of litellm's map frozen before any Router can poison it; this function used

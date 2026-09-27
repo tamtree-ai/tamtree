@@ -14,15 +14,15 @@ import json
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from tamtree_sdk import Item
-from tamtree_sdk.events import GuardrailEvent
-from tamtree_sdk.extensions import GuardrailContext
-from tamtree_sdk.guardrails import (
+from tamtree_kernel.events import GuardrailEvent
+from tamtree_kernel.guardrails import (
     GuardrailDecision,
     GuardrailEventRecord,
     GuardrailOutcome,
     GuardrailRunner,
 )
+from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk.extensions import GuardrailContext
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 

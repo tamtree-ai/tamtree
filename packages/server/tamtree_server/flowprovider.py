@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import PublishedFlow
-from tamtree_sdk import FlowDefinition
+from tamtree_kernel import FlowDefinition
 
 __all__ = ["PostgresFlowProvider"]
 

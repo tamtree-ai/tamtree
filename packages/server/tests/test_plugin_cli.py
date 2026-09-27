@@ -4,7 +4,7 @@ the CLI's exit codes (2 = invalid manifest, else pytest's exit code)."""
 from pathlib import Path
 
 import pytest
-from tamtree_sdk.plugin_manifest import PluginManifest, PluginManifestError
+from tamtree_plugin_sdk.plugin_manifest import PluginManifest, PluginManifestError
 from tamtree_server.cli import _find_and_validate_manifest, main
 
 GOOD_MANIFEST = """\
@@ -14,7 +14,7 @@ version = "0.1.0"
 kinds = ["guardrail"]
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 """
 
 BROKEN_MANIFEST = "[plugin\nname = oops"  # not valid TOML
@@ -29,7 +29,7 @@ def test_find_and_validate_manifest_returns_manifest(tmp_path: Path) -> None:
 
     assert isinstance(manifest, PluginManifest)
     assert manifest.name == "acme-guardrails"
-    assert manifest.contracts.sdk == "^1.0"
+    assert manifest.contracts.sdk == "^2.0"
 
 
 def test_find_and_validate_manifest_prefers_shallowest(tmp_path: Path) -> None:

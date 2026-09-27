@@ -43,7 +43,7 @@ statically depends on.
 
 ## Depends on / depended on by
 
-Depends on `tamtree-sdk` and `tamtree-nodes` (for the shared node/tool
+Depends on `tamtree-kernel` and `tamtree-nodes` (for the shared node/tool
 contract). Depended on by ~20 modules in `packages/server` (`models_api.py`,
 `tools_api.py`, `memories_api.py`, `guardrails_api.py`, `skills_api.py`,
 `modelresolver.py`, `tool_runtime_wiring.py`, `widget_runtime.py`, …) and by

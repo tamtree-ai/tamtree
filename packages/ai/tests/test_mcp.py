@@ -13,7 +13,7 @@ from tamtree_ai.mcp_client import (
     list_remote_tools,
 )
 from tamtree_ai.tool_runtime import CompositeToolRuntime
-from tamtree_sdk.tools import ToolLimits, ToolSpec
+from tamtree_plugin_sdk.tools import ToolLimits, ToolSpec
 
 pytestmark = pytest.mark.asyncio
 
@@ -128,7 +128,7 @@ async def test_composite_runtime_deduplicates_side_effects() -> None:
         async def execute(self, *args: Any, **kwargs: Any) -> Any:
             nonlocal calls
             calls += 1
-            from tamtree_sdk.tools import ToolResult
+            from tamtree_plugin_sdk.tools import ToolResult
 
             return ToolResult(ok=True, output={"n": calls}, error=None, duration_ms=1)
 
@@ -151,7 +151,7 @@ async def test_a_curated_tool_reaches_the_curated_runtime() -> None:
     """D11: `kind="curated"` is dispatched like any other kind, so a plugin node
     runs a curated backend through `ctx.run_tool` instead of constructing a
     runtime — which it could not do anyway without importing the sandbox."""
-    from tamtree_sdk.tools import ToolResult
+    from tamtree_plugin_sdk.tools import ToolResult
 
     seen: list[ToolSpec] = []
 

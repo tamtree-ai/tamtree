@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.guardrails import GuardrailEventRecord
+from tamtree_kernel.guardrails import GuardrailEventRecord
 from tamtree_server.guardrail_gateway import PgGuardrailGateway
 from tamtree_server.trust import (
     TRUST_STATUS_CLEAN,

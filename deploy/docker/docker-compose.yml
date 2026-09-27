@@ -332,7 +332,7 @@ services:
   # subprocess *inside the worker*: fine for a single-tenant install, which is
   # what self-host is, and refused outright on hosted multi-tenant (SEC-D3).
   # With it, code leaves the worker and runs in a container of its own — the
-  # same execution (`tamtree_sdk.code_execution`, byte for byte) behind a
+  # same execution (`tamtree_exec.code_execution`, byte for byte) behind a
   # process and image boundary instead of a `fork` in the worker.
   #
   #   docker compose --profile app-runtime up -d
@@ -355,7 +355,7 @@ services:
   # dependency tree to that index.
   #
   # The app image carries the gRPC client: the root project requests
-  # `tamtree-sdk[runtime-client]`, so `uv sync` installs `grpcio` and the
+  # `tamtree-kernel[runtime-client]`, so `uv sync` installs `grpcio` and the
   # published `tamtree-runtime-proto` stubs into it. Before 2026-08-31 it did
   # not, and a Code step here failed with a refusal naming the missing extra —
   # never a silent fall back to the worker's own sandbox, which is the one

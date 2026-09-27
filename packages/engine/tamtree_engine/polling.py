@@ -24,7 +24,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
 
 from tamtree_engine.expressions import ExpressionScope, resolve
 from tamtree_engine.filtering import filter_items

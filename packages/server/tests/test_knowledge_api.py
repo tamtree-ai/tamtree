@@ -15,10 +15,10 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_kernel import PluginRegistry
 from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_VECTOR_STORES
-from tamtree_sdk.vectorstore import (
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_VECTOR_STORES
+from tamtree_plugin_sdk.vectorstore import (
     AdapterCapabilities,
     Chunk,
     ScoredChunk,
@@ -1547,7 +1547,7 @@ async def _install_api_source(engine: AsyncEngine, kb_id: str) -> str:
     Read back rather than passed in: the API's workspace comes from the
     registered session, so the KB is the only handle a test has on it.
     """
-    from tamtree_sdk.groups import GROUP_KNOWLEDGE_SOURCES
+    from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES
     from tamtree_server.declarative_extensions import upsert_declarative_extension
 
     async with engine.begin() as conn:

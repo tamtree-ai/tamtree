@@ -31,11 +31,11 @@ violations.
 "tamtree_guardrails:DETECTORS"`; `tamtree-plugin.toml` declares `kinds =
 ["guardrail"]`. `DETECTORS: list[GuardrailDetector]` in `__init__.py` is the
 registration target — every class satisfies `GuardrailDetector` from
-`tamtree_sdk`.
+`tamtree_kernel`.
 
 ## Depends on / depended on by
 
-Depends on `tamtree-sdk` + `jsonschema`. Not directly imported by other
+Depends on `tamtree-kernel` + `jsonschema`. Not directly imported by other
 packages — it's loaded purely via entry-point discovery by the server's
 `PluginRegistry`, exactly like a community plugin, registered no more
 specially than a third party's. `packages/evals`' `no_pii` assertion reuses

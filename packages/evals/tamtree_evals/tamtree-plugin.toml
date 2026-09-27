@@ -7,7 +7,7 @@ kinds = ["eval_judge"]
 permissions = []
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [entry_points]
 "tamtree.eval_judges" = "tamtree_evals:JUDGES"

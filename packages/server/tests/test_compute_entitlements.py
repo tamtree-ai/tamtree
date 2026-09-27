@@ -11,10 +11,10 @@ import uuid
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.defaults import AllowAllEntitlementGate
-from tamtree_sdk.flowdef import NodeInstance
-from tamtree_sdk.hooks import WorkspaceContext
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.defaults import AllowAllEntitlementGate
+from tamtree_kernel.flowdef import NodeInstance
+from tamtree_kernel.hooks import WorkspaceContext
 from tamtree_server.v1 import ApiError, check_compute_entitlements
 
 

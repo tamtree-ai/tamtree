@@ -23,7 +23,7 @@ from tamtree_nodes import (
 )
 from tamtree_nodes.testing import NodeTestContext
 from tamtree_nodes.utility import RESPONSE_KEY
-from tamtree_sdk import Item
+from tamtree_plugin_sdk import Item
 
 
 def _items(*jsons: dict[str, Any]) -> list[Item]:

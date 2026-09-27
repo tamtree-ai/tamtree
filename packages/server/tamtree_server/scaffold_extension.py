@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
-from tamtree_sdk.groups import (
+from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
     GROUP_CREDENTIAL_TYPES,
@@ -57,8 +57,8 @@ from tamtree_sdk.groups import (
     GROUP_VECTOR_STORES,
     RESERVED_ENTRY_POINT_GROUPS,
 )
-from tamtree_sdk.plugin_manifest import KIND_BY_GROUP, plugin_settings_prefix
-from tamtree_sdk.tiers import ExtensionTier
+from tamtree_plugin_sdk.plugin_manifest import KIND_BY_GROUP, plugin_settings_prefix
+from tamtree_plugin_sdk.tiers import ExtensionTier
 
 from tamtree_server.scaffold import ScaffoldError, slug_to_package, validate_name
 
@@ -121,7 +121,7 @@ def scaffold_command(family: str, tier: ExtensionTier, name: str = "<name>") -> 
 
 def tier_refusal(family: str, group: str, tier: ExtensionTier) -> str | None:
     """Why §17.8's capability matrix forbids this family/tier pair, or `None`."""
-    from tamtree_sdk.tiers import SUPPORTED_TIERS
+    from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
 
     supported = SUPPORTED_TIERS.get(group, frozenset())
     if tier in supported:
@@ -1124,7 +1124,7 @@ permissions = __PERMISSIONS__
 # settings = ["__SETTINGS_PREFIX__ENDPOINT", "__SETTINGS_PREFIX__TIMEOUT_S"]
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [entry_points]
 "__GROUP__" = "__PKG__:EXTENSION"

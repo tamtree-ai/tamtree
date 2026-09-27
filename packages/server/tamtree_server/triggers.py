@@ -35,9 +35,9 @@ from tamtree_engine import (
     ScheduleFireInput,
     ScheduleFireWorkflow,
 )
-from tamtree_sdk import FlowDefinition, NodeInstance
-from tamtree_sdk.declarative_node_spec import DeclarativeTriggerSpec
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel import FlowDefinition, NodeInstance
+from tamtree_kernel.declarative_node_spec import DeclarativeTriggerSpec
+from tamtree_kernel.ids import uuid7
 from temporalio.client import (
     Client as TemporalClient,
 )

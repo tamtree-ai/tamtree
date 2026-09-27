@@ -7,12 +7,12 @@ license = "Apache-2.0"
 dependencies = [
     "jsonschema>=4.21",
     "sqlalchemy[asyncio]>=2.0.51",
-    "tamtree-sdk",
+    "tamtree-kernel",
     "temporalio==1.30.0",
 ]
 
 [tool.uv.sources]
-tamtree-sdk = { workspace = true }
+tamtree-kernel = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

@@ -16,7 +16,7 @@ import pytest
 from pydantic import BaseModel
 from tamtree_nodes.curated import CuratedCliToolRuntime
 from tamtree_nodes.ffmpeg import FfmpegBackend
-from tamtree_sdk import (
+from tamtree_plugin_sdk import (
     CompiledCommand,
     MediaLimits,
     Preset,

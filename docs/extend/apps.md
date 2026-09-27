@@ -328,6 +328,12 @@ Inside the pod the App runs under the **same SEC-D1 confinement a Code step
 gets** — one execution path, two authoring surfaces. An App is not more trusted
 because it was published.
 
+That is literal, not a matching reimplementation: the confinement, `run_code`
+and the calling convention are one published package, **`tamtree-exec`**
+(standard library only, D17). The App pod installs it, the server's Code step
+imports it, and `tamtree app run` uses it on your machine, so a fix to the
+sandbox reaches all three together.
+
 ## See also
 
 - [Authoring nodes & tools](authoring-nodes.md) — for a step type rather than a

@@ -28,7 +28,7 @@ from tamtree_engine import (
     validate_transition,
 )
 from tamtree_engine.lifecycle import TERMINAL_STATUSES
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.ids import uuid7
 
 from tamtree_server import telemetry
 from tamtree_server.budget_gate import budget_block
@@ -61,7 +61,7 @@ SAMPLE_MAX_BYTES = 16 * 1024
 
 def _source_rank(expr: str) -> str:
     """How little a pricing rung is worth, as SQL. `unpriced` < `catalog` <
-    everything exact — the same ordering `tamtree_sdk.pricing.weakest_source`
+    everything exact — the same ordering `tamtree_kernel.pricing.weakest_source`
     applies within one attempt (T7), expressed here so it can be applied across
     them without reading the row into Python first."""
     return f"CASE {expr} WHEN 'unpriced' THEN 0 WHEN 'catalog' THEN 1 ELSE 2 END"

@@ -15,8 +15,9 @@ from tamtree_engine.temporal import (
     SystemActivities,
     create_worker,
 )
-from tamtree_sdk import DetectorVerdict, GuardrailContext, PluginRegistry
-from tamtree_sdk.groups import GROUP_GUARDRAILS
+from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk import DetectorVerdict, GuardrailContext
+from tamtree_plugin_sdk.groups import GROUP_GUARDRAILS
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError

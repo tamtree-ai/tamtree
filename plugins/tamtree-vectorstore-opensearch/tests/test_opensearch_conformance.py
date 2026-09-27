@@ -26,7 +26,7 @@ import pytest
 import tamtree_vectorstore_opensearch as plugin
 from tamtree_plugin_sdk import Chunk
 from tamtree_plugin_sdk.testing import VectorStoreAdapterContract
-from tamtree_sdk.vectorstore import ChunkFetchable, NeighborSearchable, VectorStoreAdapter
+from tamtree_plugin_sdk.vectorstore import ChunkFetchable, NeighborSearchable, VectorStoreAdapter
 from tamtree_vectorstore_opensearch import OpenSearchAdapter
 
 # Security is disabled in the container, so any credential is accepted and

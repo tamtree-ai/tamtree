@@ -1,103 +1,135 @@
-"""`tamtree-plugin-sdk` — the author-facing plugin authoring kit (§20.5, P9.8).
+"""`tamtree-plugin-sdk` — the plugin contract (D17, §20.5).
 
-A pure facade over `tamtree-sdk`: plugin authors depend on this one package
-(no monorepo checkout) and get the extension Protocols they implement, the
-data types those Protocols exchange, the `tamtree-plugin.toml` manifest
-schema (§17.8), and — via `tamtree_plugin_sdk.testing` (requires the
-`testing` extra) — the contract-test bases that `tamtree plugin test` runs.
+What a plugin author depends on, and all of it: the extension Protocols a
+plugin implements, the data types they exchange, the `tamtree-plugin.toml`
+manifest schema (§17.8), the entry-point group names, and `CONTRACTS_VERSION`,
+the semver a plugin pins (`[contracts] sdk`). The contract-test bases and fakes
+are in `tamtree_plugin_sdk.testing` (the `testing` extra).
 
-Every name here is re-exported unchanged from `tamtree_sdk`; the identity
-`tamtree_plugin_sdk.X is tamtree_sdk.X` always holds, so implementations
-authored against this facade satisfy the registry's `isinstance` contract
-checks at boot.
+Every name is *defined* in this package — the kernel (`tamtree_kernel`, never
+published) imports from here, never the other way round (import-linter), so
+the class a plugin implements against is the class the registry checks.
 """
 
-from tamtree_sdk import CONTRACTS_VERSION as CONTRACTS_VERSION
-from tamtree_sdk import DEFAULT_MAX_RESPONSE_BYTES as DEFAULT_MAX_RESPONSE_BYTES
-from tamtree_sdk import ENTRY_POINT_GROUPS as ENTRY_POINT_GROUPS
-from tamtree_sdk import GROUP_CREDENTIAL_PROVIDERS as GROUP_CREDENTIAL_PROVIDERS
-from tamtree_sdk import GROUP_CREDENTIAL_TYPES as GROUP_CREDENTIAL_TYPES
-from tamtree_sdk import GROUP_CURATED_BACKENDS as GROUP_CURATED_BACKENDS
-from tamtree_sdk import GROUP_EMBEDDING_PROVIDERS as GROUP_EMBEDDING_PROVIDERS
-from tamtree_sdk import GROUP_EVAL_JUDGES as GROUP_EVAL_JUDGES
-from tamtree_sdk import GROUP_GUARDRAILS as GROUP_GUARDRAILS
-from tamtree_sdk import GROUP_KNOWLEDGE_SOURCES as GROUP_KNOWLEDGE_SOURCES
-from tamtree_sdk import GROUP_MEMORY_STORES as GROUP_MEMORY_STORES
-from tamtree_sdk import GROUP_NODES as GROUP_NODES
-from tamtree_sdk import GROUP_RERANKERS as GROUP_RERANKERS
-from tamtree_sdk import GROUP_SKILL_SOURCES as GROUP_SKILL_SOURCES
-from tamtree_sdk import GROUP_TELEMETRY_EXPORTERS as GROUP_TELEMETRY_EXPORTERS
-from tamtree_sdk import GROUP_TOOLS as GROUP_TOOLS
-from tamtree_sdk import GROUP_VECTOR_STORES as GROUP_VECTOR_STORES
-from tamtree_sdk import AdapterCapabilities as AdapterCapabilities
-from tamtree_sdk import AssetInfo as AssetInfo
-from tamtree_sdk import AssetSource as AssetSource
-from tamtree_sdk import AssetStore as AssetStore
-from tamtree_sdk import AuditEntry as AuditEntry
-from tamtree_sdk import AuditSink as AuditSink
-from tamtree_sdk import AuthProvider as AuthProvider
-from tamtree_sdk import BinaryPutter as BinaryPutter
-from tamtree_sdk import BinaryRef as BinaryRef
-from tamtree_sdk import Chunk as Chunk
-from tamtree_sdk import CompiledCommand as CompiledCommand
-from tamtree_sdk import CredentialFieldSpec as CredentialFieldSpec
-from tamtree_sdk import CredentialProvider as CredentialProvider
-from tamtree_sdk import CredentialRequirement as CredentialRequirement
-from tamtree_sdk import CredentialTypeSpec as CredentialTypeSpec
-from tamtree_sdk import CuratedBackend as CuratedBackend
-from tamtree_sdk import CuratedCompileError as CuratedCompileError
-from tamtree_sdk import DetectorVerdict as DetectorVerdict
-from tamtree_sdk import EmbeddingProvider as EmbeddingProvider
-from tamtree_sdk import EntitlementGate as EntitlementGate
-from tamtree_sdk import EvalJudge as EvalJudge
-from tamtree_sdk import ExecutionContext as ExecutionContext
-from tamtree_sdk import ExtensionManifest as ExtensionManifest
-from tamtree_sdk import GuardrailContext as GuardrailContext
-from tamtree_sdk import GuardrailDetector as GuardrailDetector
-from tamtree_sdk import HttpOperationSpec as HttpOperationSpec
-from tamtree_sdk import IdempotencyStore as IdempotencyStore
-from tamtree_sdk import IngestContext as IngestContext
-from tamtree_sdk import Item as Item
-from tamtree_sdk import JudgeScore as JudgeScore
-from tamtree_sdk import KnowledgeSource as KnowledgeSource
-from tamtree_sdk import MediaLimits as MediaLimits
-from tamtree_sdk import MemoryRecord as MemoryRecord
-from tamtree_sdk import MemoryStore as MemoryStore
-from tamtree_sdk import Node as Node
-from tamtree_sdk import NodeConfigurationError as NodeConfigurationError
-from tamtree_sdk import NodeManifest as NodeManifest
-from tamtree_sdk import ParamField as ParamField
-from tamtree_sdk import ParamOption as ParamOption
-from tamtree_sdk import PluginCapabilities as PluginCapabilities
-from tamtree_sdk import PluginContracts as PluginContracts
-from tamtree_sdk import PluginManifest as PluginManifest
-from tamtree_sdk import PluginManifestError as PluginManifestError
-from tamtree_sdk import PluginRegistry as PluginRegistry
-from tamtree_sdk import PortSpec as PortSpec
-from tamtree_sdk import Preset as Preset
-from tamtree_sdk import PresetOutput as PresetOutput
-from tamtree_sdk import ProgrammaticNode as ProgrammaticNode
-from tamtree_sdk import Reranker as Reranker
-from tamtree_sdk import ResponseTooLargeError as ResponseTooLargeError
-from tamtree_sdk import SafeHttpClient as SafeHttpClient
-from tamtree_sdk import ScoredChunk as ScoredChunk
-from tamtree_sdk import SkillDocument as SkillDocument
-from tamtree_sdk import SkillSource as SkillSource
-from tamtree_sdk import SourceDocument as SourceDocument
-from tamtree_sdk import TelemetryExporter as TelemetryExporter
-from tamtree_sdk import ToolLimits as ToolLimits
-from tamtree_sdk import ToolResult as ToolResult
-from tamtree_sdk import ToolRuntime as ToolRuntime
-from tamtree_sdk import ToolSpec as ToolSpec
-from tamtree_sdk import VectorStoreAdapter as VectorStoreAdapter
-from tamtree_sdk import VectorStoreAdapterBase as VectorStoreAdapterBase
-from tamtree_sdk import WorkspaceContext as WorkspaceContext
-from tamtree_sdk import WorkspaceResolver as WorkspaceResolver
-from tamtree_sdk import get_bounded as get_bounded
+from tamtree_plugin_sdk._version import CONTRACTS_VERSION
+from tamtree_plugin_sdk.assets import AssetInfo, AssetSource, AssetStore
+from tamtree_plugin_sdk.context import (
+    ExecutionContext,
+    Node,
+    NodeConfigurationError,
+    StepExecutionError,
+)
+from tamtree_plugin_sdk.contract import SCHEMA_TYPES, validate_schema
+from tamtree_plugin_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
+from tamtree_plugin_sdk.curated import (
+    CompiledCommand,
+    CuratedBackend,
+    CuratedCompileError,
+    MediaLimits,
+    Preset,
+    PresetOutput,
+)
+from tamtree_plugin_sdk.embeddings import EmbeddingProvider
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest, extension_manifest_of
+from tamtree_plugin_sdk.extensions import (
+    CredentialProvider,
+    DetectorVerdict,
+    EvalJudge,
+    GuardrailContext,
+    GuardrailDetector,
+    IngestContext,
+    JudgeScore,
+    KnowledgeSource,
+    MemoryRecord,
+    MemoryStore,
+    SkillDocument,
+    SkillSource,
+    SourceDocument,
+    TelemetryExporter,
+)
+from tamtree_plugin_sdk.groups import (
+    ENTRY_POINT_GROUPS,
+    GROUP_CREDENTIAL_PROVIDERS,
+    GROUP_CREDENTIAL_TYPES,
+    GROUP_CURATED_BACKENDS,
+    GROUP_EMBEDDING_PROVIDERS,
+    GROUP_EVAL_JUDGES,
+    GROUP_GUARDRAILS,
+    GROUP_KNOWLEDGE_SOURCES,
+    GROUP_MEMORY_STORES,
+    GROUP_NODES,
+    GROUP_RERANKERS,
+    GROUP_SKILL_SOURCES,
+    GROUP_TELEMETRY_EXPORTERS,
+    GROUP_TOOLS,
+    GROUP_VECTOR_STORES,
+    RESERVED_ENTRY_POINT_GROUPS,
+)
+from tamtree_plugin_sdk.host import HostServices, ObjectStoreHandle, UsageEntry
+from tamtree_plugin_sdk.http_client import (
+    DEFAULT_MAX_RESPONSE_BYTES,
+    ResponseTooLargeError,
+    SafeHttpClient,
+    get_bounded,
+)
+from tamtree_plugin_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
+from tamtree_plugin_sdk.items import BinaryRef, Item
+from tamtree_plugin_sdk.licensing import ManifestWarning, looks_like_spdx
+from tamtree_plugin_sdk.manifest import (
+    MAX_PAGES_CAP,
+    CredentialRequirement,
+    HttpAuthSpec,
+    HttpOperationSpec,
+    HttpPaginationSpec,
+    HttpResponseSpec,
+    LoadOptionsSpec,
+    NodeManifest,
+    ParamField,
+    ParamOption,
+    PortSpec,
+)
+from tamtree_plugin_sdk.nodes import ProgrammaticNode
+from tamtree_plugin_sdk.plugin_manifest import (
+    PluginCapabilities,
+    PluginContracts,
+    PluginManifest,
+    PluginManifestError,
+    plugin_settings_prefix,
+)
+from tamtree_plugin_sdk.registrar import PluginRegistrar
+from tamtree_plugin_sdk.reranker import Reranker
+from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
+from tamtree_plugin_sdk.templating import TemplateError, render_template, validate_template
+from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
+from tamtree_plugin_sdk.tools import (
+    BinaryPutter,
+    BinaryStore,
+    ToolLimits,
+    ToolResult,
+    ToolRuntime,
+    ToolSpec,
+)
+from tamtree_plugin_sdk.vectorstore import (
+    DEFAULT_DISTANCE_METRIC,
+    DISTANCE_METRICS,
+    RRF_K,
+    AdapterCapabilities,
+    Chunk,
+    ScoredChunk,
+    VectorStoreAdapter,
+    VectorStoreAdapterBase,
+    rrf_fuse,
+)
+
+# The distribution version *is* the contract version — see the note in
+# `packages/plugin-sdk/pyproject.toml`, which reads the same constant.
+__version__ = CONTRACTS_VERSION
 
 __all__ = [
     "CONTRACTS_VERSION",
+    "DEFAULT_DISTANCE_METRIC",
     "DEFAULT_MAX_RESPONSE_BYTES",
+    "DISTANCE_METRICS",
     "ENTRY_POINT_GROUPS",
     "GROUP_CREDENTIAL_PROVIDERS",
     "GROUP_CREDENTIAL_TYPES",
@@ -113,15 +145,18 @@ __all__ = [
     "GROUP_TELEMETRY_EXPORTERS",
     "GROUP_TOOLS",
     "GROUP_VECTOR_STORES",
+    "MAX_PAGES_CAP",
+    "RESERVED_ENTRY_POINT_GROUPS",
+    "RRF_K",
+    "SCHEMA_TYPES",
+    "SUPPORTED_TIERS",
     "AdapterCapabilities",
     "AssetInfo",
     "AssetSource",
     "AssetStore",
-    "AuditEntry",
-    "AuditSink",
-    "AuthProvider",
     "BinaryPutter",
     "BinaryRef",
+    "BinaryStore",
     "Chunk",
     "CompiledCommand",
     "CredentialFieldSpec",
@@ -132,52 +167,72 @@ __all__ = [
     "CuratedCompileError",
     "DetectorVerdict",
     "EmbeddingProvider",
-    "EntitlementGate",
     "EvalJudge",
     "ExecutionContext",
     "ExtensionManifest",
+    "ExtensionTier",
     "GuardrailContext",
     "GuardrailDetector",
+    "HostServices",
+    "HttpAuthSpec",
     "HttpOperationSpec",
-    "IdempotencyStore",
+    "HttpPaginationSpec",
+    "HttpResponseSpec",
+    "IndexItem",
+    "IndexResult",
+    "IndexedItem",
+    "Indexer",
     "IngestContext",
     "Item",
     "JudgeScore",
     "KnowledgeSource",
+    "LoadOptionsSpec",
+    "ManifestWarning",
     "MediaLimits",
     "MemoryRecord",
     "MemoryStore",
     "Node",
     "NodeConfigurationError",
     "NodeManifest",
+    "ObjectStoreHandle",
     "ParamField",
     "ParamOption",
     "PluginCapabilities",
     "PluginContracts",
     "PluginManifest",
     "PluginManifestError",
-    "PluginRegistry",
+    "PluginRegistrar",
     "PortSpec",
     "Preset",
     "PresetOutput",
     "ProgrammaticNode",
     "Reranker",
     "ResponseTooLargeError",
+    "RetrievalPayload",
+    "RetrievalUsed",
+    "RetrievedChunk",
+    "Retriever",
     "SafeHttpClient",
     "ScoredChunk",
     "SkillDocument",
     "SkillSource",
     "SourceDocument",
+    "StepExecutionError",
     "TelemetryExporter",
+    "TemplateError",
     "ToolLimits",
     "ToolResult",
     "ToolRuntime",
     "ToolSpec",
+    "UsageEntry",
     "VectorStoreAdapter",
     "VectorStoreAdapterBase",
-    "WorkspaceContext",
-    "WorkspaceResolver",
+    "extension_manifest_of",
     "get_bounded",
+    "looks_like_spdx",
+    "plugin_settings_prefix",
+    "render_template",
+    "rrf_fuse",
+    "validate_schema",
+    "validate_template",
 ]
-
-__version__ = "0.1.0.dev0"

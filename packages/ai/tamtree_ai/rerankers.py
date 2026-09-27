@@ -32,8 +32,8 @@ import logging
 import re
 from typing import Any, ClassVar
 
-from tamtree_sdk.extension_manifest import ExtensionManifest
-from tamtree_sdk.vectorstore import ScoredChunk
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
+from tamtree_plugin_sdk.vectorstore import ScoredChunk
 
 from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
 

@@ -77,7 +77,7 @@ function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Something went wrong.';
 }
 
-/** Mirrors `tamtree_sdk.git_auth.url_carries_userinfo`: only the *authority* is
+/** Mirrors `tamtree_kernel.git_auth.url_carries_userinfo`: only the *authority* is
  *  inspected, so `?ref=v1@2` is an ordinary URL and `https://tok@github.com/x`
  *  is not. Unparseable URLs are left to the https check to reject. */
 function urlCarriesUserinfo(raw: string): boolean {

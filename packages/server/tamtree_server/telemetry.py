@@ -49,11 +49,11 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
 from prometheus_client import Counter, Histogram
-from tamtree_sdk.events import CREW_STEP_ID
+from tamtree_kernel.events import CREW_STEP_ID
 
 if TYPE_CHECKING:
     from tamtree_engine import StepRecord
-    from tamtree_sdk.guardrails import GuardrailEventRecord
+    from tamtree_kernel.guardrails import GuardrailEventRecord
 
 logger = logging.getLogger("tamtree.telemetry")
 

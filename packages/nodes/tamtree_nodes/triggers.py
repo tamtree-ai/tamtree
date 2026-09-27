@@ -13,7 +13,7 @@ same `tamtree.nodes` entry point via `UTILITY_NODES`.
 
 from typing import ClassVar
 
-from tamtree_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
 
 from tamtree_nodes.utility import _filter_param, _manifest, _payload_schema_param
 

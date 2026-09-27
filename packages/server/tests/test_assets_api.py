@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI, UploadFile
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from tamtree_server import assets_api
 from tamtree_server.app import create_app
 from tamtree_server.assets_api import _content_disposition, _read_capped

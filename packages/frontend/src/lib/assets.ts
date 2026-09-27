@@ -8,7 +8,7 @@
 
 import { api, ApiError, type ApiErrorBody } from './api';
 
-/** The asset `kind` vocabulary (mirrors `tamtree_sdk.assets.ASSET_KINDS`). */
+/** The asset `kind` vocabulary (mirrors `tamtree_kernel.assets.ASSET_KINDS`). */
 export const ASSET_KINDS = [
   'image',
   'video',

@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from tamtree_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
+from tamtree_plugin_sdk.tools import BinaryPutter, ToolLimits, ToolResult, ToolSpec
 
 __all__ = ["DEV_ACTION_ENTRYPOINT", "DevActionRuntime"]
 

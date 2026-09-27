@@ -16,9 +16,9 @@ from typing import Any
 
 import pytest
 from tamtree_engine import StepRecord
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.events import CREW_STEP_ID
-from tamtree_sdk.groups import GROUP_TELEMETRY_EXPORTERS
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.events import CREW_STEP_ID
+from tamtree_plugin_sdk.groups import GROUP_TELEMETRY_EXPORTERS
 from tamtree_server import telemetry
 
 

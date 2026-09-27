@@ -9,9 +9,8 @@ specific to this connector.
 from __future__ import annotations
 
 import pytest
-from tamtree_plugin_sdk import Item, Node
+from tamtree_plugin_sdk import Item, Node, NodeConfigurationError
 from tamtree_plugin_sdk.testing import FakeExecutionContext, NodeContract
-from tamtree_sdk import NodeConfigurationError
 
 from tamtree_connector_minio import MinioListObjectsNode, MinioReadObjectNode
 from tests.conftest import CREDENTIAL, FakeS3

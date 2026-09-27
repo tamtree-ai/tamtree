@@ -96,6 +96,7 @@ nav:
       - Extension contracts: package/extension-contracts.md
       - Manifest and capabilities: package/manifest-and-capabilities.md
       - Versioning and compatibility: package/versioning-and-compat.md
+      - Migrating to contracts 2.0: package/migrating-to-2.0.md
       - Publishing: package/publishing.md
       - Cloud extensibility (what runs where): package/cloud-extensibility.md
   - Internals:

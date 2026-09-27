@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from tamtree_sdk import FlowDefinition
+from tamtree_kernel import FlowDefinition
 
 # P2.1 (D-K10) / P9.1 (D-K11): the knowledge seams — read through `Retriever`,
 # write through `Indexer` — are declared in the SDK rather than here, because
@@ -25,15 +25,15 @@ from tamtree_sdk import FlowDefinition
 # may not import any other Tamtree package (import-linter Rule 5) — the same
 # reason `AssetStore` lives there. Re-exported so engine-side code reads as
 # though they sat with the other seams, which is where a reader will look.
-from tamtree_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
-from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
+from tamtree_plugin_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
+from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
 
 from tamtree_engine.lifecycle import RunLifecycleStatus
 
 if TYPE_CHECKING:
-    from tamtree_sdk.events import RunEvent, TokenEvent
-    from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
-    from tamtree_sdk.http_client import SafeHttpClient
+    from tamtree_kernel.events import RunEvent, TokenEvent
+    from tamtree_kernel.guardrails import GuardrailEventRecord, GuardrailRule
+    from tamtree_plugin_sdk.http_client import SafeHttpClient
 
     from tamtree_engine.models import (
         AppBuildResult,
@@ -539,7 +539,7 @@ class ModelResolver(Protocol):
         ...
 
 
-# `Retriever` was declared here through P6.2. It moved to `tamtree_sdk.retrieval`
+# `Retriever` was declared here through P6.2. It moved to `tamtree_kernel.retrieval`
 # in P2.1 (imported and re-exported at the top of this module) and is not
 # redeclared: `ExecutionContext.knowledge()` has to name it, the SDK may not
 # import the engine, and two protocols over one knowledge base is exactly the

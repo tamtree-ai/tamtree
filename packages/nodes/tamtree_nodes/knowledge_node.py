@@ -22,7 +22,7 @@ and is untouched by this.
 import json
 from typing import Any, ClassVar, Literal
 
-from tamtree_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
 
 from tamtree_nodes.utility import _item, _manifest
 

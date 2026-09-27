@@ -29,7 +29,7 @@ The `pytest11` entry point is the only one. No exports beyond `run_flow` and
 
 ## Depends on / depended on by
 
-Depends on `tamtree-sdk`, `tamtree-engine`, `tamtree-ai`, `tamtree-nodes`,
+Depends on `tamtree-kernel`, `tamtree-engine`, `tamtree-ai`, `tamtree-nodes`,
 `temporalio==1.30.0`, `pytest>=8`. Depended on by
 `examples/packages/support-triage-suite/workflow/tests/` and the server's
 `scaffold.py` (new plugin/project tests scaffold against it).

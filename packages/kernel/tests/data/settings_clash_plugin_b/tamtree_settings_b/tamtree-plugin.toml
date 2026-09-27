@@ -1,0 +1,13 @@
+[plugin]
+name = "acme.source"
+version = "0.1.0"
+kinds = ["plugin"]
+
+[contracts]
+sdk = "^2.0"
+
+[capabilities]
+settings = ["TAMTREE_PLUGIN_ACME_SOURCE_ENDPOINT"]
+
+[entry_points]
+"tamtree.plugins" = "tamtree_settings_b:register"

@@ -17,10 +17,10 @@ import re
 from typing import Any, NamedTuple, Protocol
 
 # Re-exported under its historical name so every existing import keeps working.
-# The type moved to the SDK with the execution core (D16): the runtime agent
+# The type moved out with the execution core (D16; now `tamtree_exec`, D17): the runtime agent
 # needs it to describe where a baked package set lives inside its image, and it
 # cannot import this package.
-from tamtree_sdk.code_execution import PackagePaths
+from tamtree_exec.code_execution import PackagePaths
 
 __all__ = [
     "MAX_PACKAGES_PER_NODE",

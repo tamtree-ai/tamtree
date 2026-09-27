@@ -9,9 +9,9 @@ never imports a concrete extension class — import-linter enforced).
 from dataclasses import dataclass
 
 from pydantic import BaseModel
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.assets import AssetStore
-from tamtree_sdk.tools import ToolRuntime
+from tamtree_kernel import PluginRegistry
+from tamtree_plugin_sdk.assets import AssetStore
+from tamtree_plugin_sdk.tools import ToolRuntime
 
 from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (

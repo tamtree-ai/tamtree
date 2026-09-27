@@ -43,7 +43,7 @@ export function formatTokens(tokens: number | null | undefined): string {
 }
 
 /**
- * Which rung of the pricing ladder produced a figure (`tamtree_sdk.pricing`).
+ * Which rung of the pricing ladder produced a figure (`tamtree_kernel.pricing`).
  * `null` is a row written before cost sourcing existed.
  */
 export type CostSource = 'billed' | 'listed' | 'free' | 'catalog' | 'unpriced' | null;

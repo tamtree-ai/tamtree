@@ -9,7 +9,7 @@ before it can emit anything itself.
 
 from datetime import UTC, datetime
 
-from tamtree_sdk.events import RunFailedEvent
+from tamtree_kernel.events import RunFailedEvent
 from temporalio import activity
 
 from tamtree_engine.activities.boundary import (

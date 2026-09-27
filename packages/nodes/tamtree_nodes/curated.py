@@ -33,8 +33,14 @@ from collections.abc import AsyncIterator, Mapping
 from typing import Any, ClassVar
 
 from pydantic import ValidationError
-from tamtree_sdk import BinaryPutter, BinaryStore, ToolLimits, ToolResult, ToolSpec
-from tamtree_sdk.curated import (
+from tamtree_exec.sandbox import (
+    PayloadTooLarge,
+    SandboxResult,
+    run_sandboxed,
+    safe_workdir_path,
+)
+from tamtree_plugin_sdk import BinaryPutter, BinaryStore, ToolLimits, ToolResult, ToolSpec
+from tamtree_plugin_sdk.curated import (
     CompiledCommand,
     CuratedBackend,
     CuratedCompileError,
@@ -42,13 +48,7 @@ from tamtree_sdk.curated import (
     Preset,
     PresetOutput,
 )
-from tamtree_sdk.items import BinaryRef
-from tamtree_sdk.sandbox import (
-    PayloadTooLarge,
-    SandboxResult,
-    run_sandboxed,
-    safe_workdir_path,
-)
+from tamtree_plugin_sdk.items import BinaryRef
 
 from tamtree_nodes.runtime_base import MissingRuntime, is_hosted_profile
 
@@ -64,7 +64,7 @@ __all__ = [
 ]
 
 # `MediaLimits`, `PresetOutput`, `CompiledCommand`, `CuratedCompileError`,
-# `Preset` and `CuratedBackend` moved to `tamtree_sdk.curated` (contracts
+# `Preset` and `CuratedBackend` moved to `tamtree_kernel.curated` (contracts
 # 1.35.0) so an out-of-tree author can name what they implement; they are
 # re-exported here unchanged, so every existing `from tamtree_nodes.curated
 # import …` still resolves to the same objects. What stayed is the half a

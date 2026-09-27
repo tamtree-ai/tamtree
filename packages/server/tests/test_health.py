@@ -12,4 +12,4 @@ def test_health_returns_200_ok() -> None:
 def test_boot_discovers_oss_default_plugins() -> None:
     app = create_app()
     with TestClient(app):
-        assert "tamtree-sdk" in app.state.registry.plugins()
+        assert "tamtree-kernel" in app.state.registry.plugins()

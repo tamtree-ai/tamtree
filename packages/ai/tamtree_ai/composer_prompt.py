@@ -20,7 +20,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from tamtree_sdk import NodeInstance, NodeManifest, ParamField
+from tamtree_kernel import NodeInstance
+from tamtree_plugin_sdk import NodeManifest, ParamField
 
 from tamtree_ai.composer import CODE_NODE_TYPE, ComposerDraft
 

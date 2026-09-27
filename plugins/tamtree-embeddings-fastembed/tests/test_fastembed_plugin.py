@@ -28,10 +28,10 @@ from tamtree_embeddings_fastembed import (
     FastEmbedProvider,
     register,
 )
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extension_manifest import extension_manifest_of
-from tamtree_sdk.groups import GROUP_EMBEDDING_PROVIDERS
-from tamtree_sdk.testing.contracts import EmbeddingProviderContract
+from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
+from tamtree_plugin_sdk.groups import GROUP_EMBEDDING_PROVIDERS
+from tamtree_plugin_sdk.testing import RecordingRegistrar
+from tamtree_plugin_sdk.testing.contracts import EmbeddingProviderContract
 
 
 class _Host:
@@ -47,21 +47,21 @@ class _Host:
 
 
 def test_registers_under_the_embedding_provider_family() -> None:
-    registry = PluginRegistry()
+    registry = RecordingRegistrar()
     register(registry)
-    providers = registry.embedding_providers()
-    assert "fastembed" in providers
-    assert providers["fastembed"].dim == DEFAULT_DIM
+    provider = registry.get(GROUP_EMBEDDING_PROVIDERS, "fastembed")
+    assert isinstance(provider, FastEmbedProvider)
+    assert provider.dim == DEFAULT_DIM
 
 
 def test_registers_without_a_host() -> None:
     """Unlike the Qdrant adapter, this needs no host: there is no endpoint and
     no credential, so an ephemeral registry (`seed`, template validation, local
     `run`) can hold a working provider."""
-    registry = PluginRegistry()
+    registry = RecordingRegistrar()
     assert registry.host is None
     register(registry)
-    assert "fastembed" in registry.embedding_providers()
+    assert "fastembed" in registry.names(GROUP_EMBEDDING_PROVIDERS)
 
 
 def test_reads_its_cache_directory_from_its_own_declared_setting(tmp_path: Any) -> None:
@@ -72,13 +72,10 @@ def test_reads_its_cache_directory_from_its_own_declared_setting(tmp_path: Any) 
     # refused at boot.
     assert CACHE_SETTING.startswith("TAMTREE_PLUGIN_")
     host = _Host({CACHE_SETTING: str(tmp_path)})
-    registry = PluginRegistry(host=host)  # type: ignore[arg-type]
+    registry = RecordingRegistrar(host=host)  # type: ignore[arg-type]
     register(registry)
     assert CACHE_SETTING in host.asked
-    # Narrowed to the concrete class: the family accessor is typed to the
-    # Protocol, which deliberately declares nothing about how a provider is
-    # configured.
-    provider = registry.embedding_providers()["fastembed"]
+    provider = registry.get(GROUP_EMBEDDING_PROVIDERS, "fastembed")
     assert isinstance(provider, FastEmbedProvider)
     assert provider._cache_dir == str(tmp_path)
 
@@ -89,9 +86,9 @@ def test_registers_nothing_when_the_extra_is_absent(monkeypatch: pytest.MonkeyPa
     already the honest signal, because the inventory is what the embedding
     picker renders from."""
     monkeypatch.setitem(sys.modules, "fastembed", None)
-    registry = PluginRegistry()
+    registry = RecordingRegistrar()
     register(registry)
-    assert "fastembed" not in registry.embedding_providers()
+    assert registry.names(GROUP_EMBEDDING_PROVIDERS) == []
 
 
 def test_the_manifest_is_what_puts_it_in_the_picker() -> None:
@@ -118,9 +115,9 @@ def test_the_declared_width_is_one_pgvector_indexes() -> None:
 def test_it_is_registered_under_the_right_group_constant() -> None:
     # Through the group constant rather than the accessor, so a rename of either
     # is caught here rather than at a worker's boot.
-    registry = PluginRegistry()
+    registry = RecordingRegistrar()
     register(registry)
-    assert "fastembed" in registry.families(GROUP_EMBEDDING_PROVIDERS)
+    assert "fastembed" in registry.names(GROUP_EMBEDDING_PROVIDERS)
 
 
 @pytest.mark.local_model

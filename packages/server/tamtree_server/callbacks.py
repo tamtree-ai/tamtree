@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import DeliveryRequest
-from tamtree_sdk.http_client import (
+from tamtree_plugin_sdk.http_client import (
     EgressPolicyError,
     ResponseTooLargeError,
     SafeHttpClient,

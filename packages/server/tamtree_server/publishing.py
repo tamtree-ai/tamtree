@@ -27,9 +27,9 @@ from typing import Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import TQ_DEFAULT, PromotionGateItem, PromotionInput, PromotionWorkflow
-from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.hooks import WorkspaceContext
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel.ids import uuid7
 from temporalio.client import Client as TemporalClient
 
 from tamtree_server.triggers import register_flow_triggers

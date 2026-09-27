@@ -631,7 +631,7 @@ copies are enough: uv needs the member to *resolve*, not to install.
 
 ## 26. The JavaScript Code node cannot start on any Linux deployment
 
-Found while proving §19. **`RLIMIT_NPROC = 64`** (`packages/sdk/tamtree_sdk/sandbox.py:49`,
+Found while proving §19. **`RLIMIT_NPROC = 64`** (`packages/kernel/tamtree_kernel/sandbox.py:49`,
 applied in `_child_setup`) is below what Deno needs to create its worker threads, so every
 JavaScript Code node dies at startup:
 

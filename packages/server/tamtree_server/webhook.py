@@ -30,8 +30,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from tamtree_engine import TERMINAL_STATUSES, PipelineWorkflow, RunInput, trigger_input_key
 from tamtree_engine.filtering import evaluate_item_filter
-from tamtree_sdk.hooks import WorkspaceContext
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit

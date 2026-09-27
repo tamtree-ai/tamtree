@@ -1,0 +1,327 @@
+"""P5.4 `NodeTestKit` — in-process connector contract tests (§9 WS2).
+
+Wraps ``FakeExecutionContext`` with request recording, cassette load/replay,
+and assertion helpers so a connector contract test is ~10 lines.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Self
+
+import httpx
+
+from tamtree_plugin_sdk import Item
+from tamtree_plugin_sdk.context import Node
+from tamtree_plugin_sdk.testing.fakes import FakeExecutionContext
+
+__all__ = ["Cassette", "FakeContext", "NodeTestKit", "RecordingTransport"]
+
+
+@dataclass
+class CassetteRequest:
+    method: str
+    url: str
+    headers: dict[str, str] = field(default_factory=dict)
+    json: Any | None = None
+    content: str | None = None
+
+
+@dataclass
+class CassetteResponse:
+    status: int
+    headers: dict[str, str] = field(default_factory=dict)
+    json: Any | None = None
+    text: str | None = None
+
+
+@dataclass
+class CassetteInteraction:
+    request: CassetteRequest
+    response: CassetteResponse
+
+
+@dataclass
+class Cassette:
+    interactions: list[CassetteInteraction]
+
+    @classmethod
+    def load(cls, path: Path) -> Cassette:
+        raw = json.loads(path.read_text())
+        interactions: list[CassetteInteraction] = []
+        for entry in raw.get("interactions", []):
+            req = entry["request"]
+            res = entry["response"]
+            interactions.append(
+                CassetteInteraction(
+                    request=CassetteRequest(
+                        method=req["method"],
+                        url=req["url"],
+                        headers=dict(req.get("headers") or {}),
+                        json=req.get("json"),
+                        content=req.get("content"),
+                    ),
+                    response=CassetteResponse(
+                        status=res["status"],
+                        headers=dict(res.get("headers") or {}),
+                        json=res.get("json"),
+                        text=res.get("text"),
+                    ),
+                )
+            )
+        return cls(interactions=interactions)
+
+    def save(self, path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+
+        def _request_payload(interaction: CassetteInteraction) -> dict[str, Any]:
+            req = interaction.request
+            payload: dict[str, Any] = {"method": req.method, "url": req.url}
+            if req.headers:
+                payload["headers"] = req.headers
+            if req.json is not None:
+                payload["json"] = req.json
+            if req.content:
+                payload["content"] = req.content
+            return payload
+
+        def _response_payload(interaction: CassetteInteraction) -> dict[str, Any]:
+            res = interaction.response
+            payload: dict[str, Any] = {"status": res.status}
+            if res.headers:
+                payload["headers"] = res.headers
+            if res.json is not None:
+                payload["json"] = res.json
+            if res.text:
+                payload["text"] = res.text
+            return payload
+
+        payload = {
+            "interactions": [
+                {
+                    "request": _request_payload(interaction),
+                    "response": _response_payload(interaction),
+                }
+                for interaction in self.interactions
+            ]
+        }
+        path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+
+    def to_responses(self) -> list[httpx.Response]:
+        responses: list[httpx.Response] = []
+        for interaction in self.interactions:
+            res = interaction.response
+            headers = dict(res.headers)
+            if res.json is not None:
+                responses.append(httpx.Response(res.status, json=res.json, headers=headers))
+            elif res.text is not None:
+                responses.append(httpx.Response(res.status, text=res.text, headers=headers))
+            else:
+                responses.append(httpx.Response(res.status, headers=headers))
+        return responses
+
+
+class RecordingTransport:
+    """In-process ``httpx.MockTransport`` that records every request."""
+
+    def __init__(self, responses: list[httpx.Response]) -> None:
+        self._responses = list(responses)
+        self.requests: list[httpx.Request] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        index = len(self.requests) - 1
+        if index >= len(self._responses):
+            raise AssertionError(
+                f"no mocked response for request {index + 1}: {request.method} {request.url}"
+            )
+        return self._responses[index]
+
+    def as_transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self.handler)
+
+
+class FakeContext(FakeExecutionContext):
+    """``ExecutionContext`` fake with injectable in-process HTTP transport."""
+
+    def __init__(self, *, transport: RecordingTransport | None = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._recording = transport
+
+    def param(self, name: str, item: Item | None = None) -> Any:
+        value = self._params.get(name)
+        return value(item) if callable(value) else value
+
+    def http(self) -> httpx.AsyncClient:
+        if self._recording is None:
+            raise AssertionError("test did not provide a RecordingTransport")
+        return httpx.AsyncClient(transport=self._recording.as_transport())
+
+
+class NodeTestKit:
+    """Harness for exercising a node with recorded HTTP and cassette assertions."""
+
+    def __init__(
+        self,
+        node: Node,
+        *,
+        cassette: str | Path | None = None,
+        cassette_dir: Path | None = None,
+    ) -> None:
+        self._node = node
+        self._inputs: dict[str, list[Item]] = {"main": []}
+        self._params: dict[str, Any] = {}
+        self._credentials: dict[str, dict[str, str]] = {}
+        self._egress_block_private = False
+        self._egress_allowlist: list[str] = []
+        self._responses: list[httpx.Response] = []
+        self._cassette_path: Path | None = None
+        self._expected_cassette: Cassette | None = None
+        self._recording = RecordingTransport([])
+        if cassette is not None:
+            base = cassette_dir or Path("tests/cassettes")
+            path = Path(cassette) if isinstance(cassette, Path) else base / f"{cassette}.json"
+            self._cassette_path = path
+            loaded = Cassette.load(path)
+            self._expected_cassette = loaded
+            self._responses = loaded.to_responses()
+        self._recording = RecordingTransport(self._responses)
+
+    @property
+    def requests(self) -> list[httpx.Request]:
+        return list(self._recording.requests)
+
+    def inputs(self, port: str, items: list[Item]) -> Self:
+        self._inputs[port] = items
+        return self
+
+    def params(self, **values: Any) -> Self:
+        self._params.update(values)
+        return self
+
+    def credentials(self, credentials: dict[str, dict[str, str]]) -> Self:
+        self._credentials = dict(credentials)
+        return self
+
+    def egress(self, *, block_private: bool = False, allowlist: list[str] | None = None) -> Self:
+        """Configure the SEC-C1/C2 egress policy `ctx.validate_egress` enforces
+        (for non-HTTP connectors like S3/Postgres)."""
+        self._egress_block_private = block_private
+        self._egress_allowlist = list(allowlist or [])
+        return self
+
+    def responses(self, responses: list[httpx.Response]) -> Self:
+        self._responses = list(responses)
+        self._recording = RecordingTransport(self._responses)
+        return self
+
+    def context(self) -> FakeContext:
+        return FakeContext(
+            transport=self._recording,
+            inputs=self._inputs,
+            params=self._params,
+            credentials=self._credentials,
+            egress_block_private=self._egress_block_private,
+            egress_allowlist=self._egress_allowlist,
+        )
+
+    async def run(self) -> dict[str, list[Item]]:
+        outputs = await self._node.execute(self.context())
+        if os.environ.get("UPDATE_CASSETTES") == "1" and self._cassette_path is not None:
+            self._write_cassette_from_recording()
+        return outputs
+
+    def assert_request(
+        self,
+        index: int = 0,
+        *,
+        method: str | None = None,
+        url: str | None = None,
+        json_body: Any | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Request:
+        if index >= len(self.requests):
+            raise AssertionError(
+                f"expected at least {index + 1} request(s), got {len(self.requests)}"
+            )
+        request = self.requests[index]
+        if method is not None and request.method != method:
+            raise AssertionError(
+                f"request[{index}].method: expected {method!r}, got {request.method!r}"
+            )
+        if url is not None:
+            actual = str(request.url.copy_with(query=None))
+            if actual != url:
+                raise AssertionError(f"request[{index}].url: expected {url!r}, got {actual!r}")
+        if headers is not None:
+            for key, value in headers.items():
+                actual = request.headers.get(key)
+                if actual != value:
+                    raise AssertionError(
+                        f"request[{index}].headers[{key!r}]: expected {value!r}, got {actual!r}"
+                    )
+        if json_body is not None:
+            body = json.loads(request.content) if request.content else None
+            if body != json_body:
+                raise AssertionError(f"request[{index}].json: expected {json_body!r}, got {body!r}")
+        return request
+
+    def assert_cassette(self) -> None:
+        if self._expected_cassette is None:
+            raise AssertionError("no cassette loaded — pass cassette= to NodeTestKit")
+        expected = self._expected_cassette.interactions
+        if len(self.requests) != len(expected):
+            raise AssertionError(
+                f"cassette expected {len(expected)} request(s), got {len(self.requests)}"
+            )
+        for index, (_request, interaction) in enumerate(zip(self.requests, expected, strict=True)):
+            self.assert_request(
+                index,
+                method=interaction.request.method,
+                url=interaction.request.url,
+                json_body=interaction.request.json,
+                headers=interaction.request.headers or None,
+            )
+
+    def _write_cassette_from_recording(self) -> None:
+        if self._cassette_path is None:
+            return
+        interactions: list[CassetteInteraction] = []
+        for request, response in zip(self.requests, self._responses, strict=False):
+            req_json: Any | None = None
+            if request.content:
+                try:
+                    req_json = json.loads(request.content)
+                except json.JSONDecodeError:
+                    req_json = None
+            res_json: Any | None = None
+            res_text: str | None = None
+            content_type = response.headers.get("content-type", "")
+            if "json" in content_type:
+                try:
+                    res_json = json.loads(response.content)
+                except json.JSONDecodeError:
+                    res_text = response.text
+            else:
+                res_text = response.text
+            interactions.append(
+                CassetteInteraction(
+                    request=CassetteRequest(
+                        method=request.method,
+                        url=str(request.url),
+                        headers={k: v for k, v in request.headers.items() if k.lower() != "host"},
+                        json=req_json,
+                        content=None if req_json is not None else request.content.decode(),
+                    ),
+                    response=CassetteResponse(
+                        status=response.status_code,
+                        headers=dict(response.headers),
+                        json=res_json,
+                        text=res_text,
+                    ),
+                )
+            )
+        Cassette(interactions=interactions).save(self._cassette_path)

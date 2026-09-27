@@ -48,5 +48,5 @@ TAMTREE_DEV_PLUGINS_DIR=/path/to/examples/plugins docker compose up
 Every Tamtree plugin ships a `tamtree-plugin.toml` inside its root import
 package. It names the plugin, lists its `kinds` (here `["guardrail"]`), declares
 any capability `permissions` it needs (none here), and pins the
-**contract-semver** it was built against (`[contracts] sdk = "^1.0"`) so the host
+**contract-semver** it was built against (`[contracts] sdk = "^2.0"`) so the host
 can refuse an incompatible plugin at load time.

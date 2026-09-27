@@ -25,7 +25,7 @@ permissions = []
 settings = ["TAMTREE_PLUGIN_TAMTREE_EMBEDDINGS_FASTEMBED_CACHE"]
 
 [contracts]
-sdk = "^1.0"
+sdk = "^2.0"
 
 [entry_points]
 "tamtree.plugins" = "tamtree_embeddings_fastembed:register"

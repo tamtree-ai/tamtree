@@ -28,17 +28,11 @@ from tamtree_engine.expressions import ExpressionError
 from tamtree_engine.models import DeliveryRequest, EmitOutputInput, FinalizeRunInput
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
 from tamtree_engine.workflows import _run_error
-from tamtree_sdk import (
-    ExecutionContext,
-    FlowDefinition,
-    Item,
-    NodeManifest,
-    PluginRegistry,
-    StepExecutionError,
-)
-from tamtree_sdk.errors import ErrorCategory, RunError
-from tamtree_sdk.flowdef import NodeInstance
-from tamtree_sdk.groups import GROUP_NODES
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.errors import ErrorCategory, RunError
+from tamtree_kernel.flowdef import NodeInstance
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest, StepExecutionError
+from tamtree_plugin_sdk.groups import GROUP_NODES
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
@@ -572,7 +566,7 @@ class TestExpressionFailureReachesTheAuthor:
     def test_a_misconfigured_node_blames_the_workflow_too(self) -> None:
         """An empty Code step used to banner as `platform.unexpected` — "not
         caused by your workflow configuration" over a blank required box."""
-        from tamtree_sdk import NodeConfigurationError
+        from tamtree_plugin_sdk import NodeConfigurationError
 
         raised = ApplicationError(
             "irrelevant",
@@ -973,7 +967,7 @@ async def test_persist_crew_node_output_attaches_binary_refs() -> None:
     """P14 T6: binary a crew's tools produced (refs only, §6.2) lands on the
     crew node's `main` output item so a downstream Save Asset can persist it."""
     from tamtree_engine.models import PersistCrewNodeOutputInput
-    from tamtree_sdk.items import BinaryRef
+    from tamtree_plugin_sdk.items import BinaryRef
 
     ctx, store = _runtime(CREW_NODE_FLOW)
     activities = PipelineActivities(ctx)

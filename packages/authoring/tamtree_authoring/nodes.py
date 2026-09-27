@@ -16,12 +16,12 @@ from __future__ import annotations
 import keyword
 from typing import TYPE_CHECKING, Any, cast
 
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 
 from tamtree_authoring.builders import NodeSpec, node
 
 if TYPE_CHECKING:
-    from tamtree_sdk import NodeManifest
+    from tamtree_plugin_sdk import NodeManifest
 
 __all__ = ["NodeFactory", "NodeNamespace", "nodes"]
 

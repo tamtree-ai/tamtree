@@ -35,7 +35,7 @@ describe); the 34 `*_router` objects; `tamtree_server.cli:run`, the
 
 ## Depends on / depended on by
 
-Depends on `tamtree-engine` and `tamtree-sdk` unconditionally; `tamtree-ai`,
+Depends on `tamtree-engine` and `tamtree-kernel` unconditionally; `tamtree-ai`,
 `tamtree-nodes`, `tamtree-evals` are imported lazily behind
 `ModuleNotFoundError` guards — several routers (`models_api`, `skills_api`,
 `tools_api`, `evals_api`, `sync_api`, `templates_api`) only mount if those

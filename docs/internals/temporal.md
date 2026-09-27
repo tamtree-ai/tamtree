@@ -76,13 +76,13 @@ without this converter will fail to deserialize anything a worker wrote.
 
 **2. The sandbox gets explicit passthrough.** Temporal re-imports the
 workflow module per run inside a sandbox that validates the whole transitive
-import graph. `tamtree_engine` and `tamtree_sdk` are passed through, which is
+import graph. `tamtree_engine` and `tamtree_kernel` are passed through, which is
 legitimate precisely because the kernel does no I/O at import time:
 
 ```python
 _WORKFLOW_RUNNER = SandboxedWorkflowRunner(
     restrictions=SandboxRestrictions.default.with_passthrough_modules(
-        "tamtree_engine", "tamtree_sdk"
+        "tamtree_engine", "tamtree_kernel"
     )
 )
 ```

@@ -11,9 +11,9 @@ from datetime import UTC, datetime
 import pytest
 from tamtree_nodes import ListAssetsNode, LoadAssetNode, SaveAssetNode
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import AssetInfo, BinaryRef, Item
-from tamtree_sdk.testing import NodeContract
-from tamtree_sdk.testing.fakes import FakeAssetStore, FakeExecutionContext
+from tamtree_plugin_sdk import AssetInfo, BinaryRef, Item
+from tamtree_plugin_sdk.testing import NodeContract
+from tamtree_plugin_sdk.testing.fakes import FakeAssetStore, FakeExecutionContext
 
 from ._contract import assert_matches_declaration
 

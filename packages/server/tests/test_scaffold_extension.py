@@ -25,15 +25,11 @@ from typing import Any
 
 import pytest
 import yaml
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.groups import (
-    GROUP_KNOWLEDGE_SOURCES,
-    GROUP_NODES,
-    GROUP_SKILL_SOURCES,
-)
-from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
-from tamtree_sdk.testing import FakeIngestContext
-from tamtree_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.knowledge_source_spec import KnowledgeSourceSpec
+from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES, GROUP_SKILL_SOURCES
+from tamtree_plugin_sdk.testing import FakeIngestContext
+from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 from tamtree_server.cli import main
 from tamtree_server.scaffold import ScaffoldError
 from tamtree_server.scaffold_extension import (

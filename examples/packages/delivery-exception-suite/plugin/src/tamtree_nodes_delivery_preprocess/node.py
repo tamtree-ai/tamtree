@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-from tamtree_sdk import ExecutionContext, Item
+from tamtree_plugin_sdk import ExecutionContext, Item
 
 from tamtree_nodes_delivery_preprocess.logic import preprocess_shipment
 from tamtree_nodes_delivery_preprocess.manifest import MANIFEST

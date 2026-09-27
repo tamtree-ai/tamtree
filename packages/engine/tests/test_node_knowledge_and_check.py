@@ -15,10 +15,11 @@ from typing import Any, ClassVar, Literal
 import pytest
 from tamtree_engine import EngineSettings, InMemoryObjectStore, RunInput, RuntimeContext
 from tamtree_engine.activities.pipeline import _NodeExecutionContext
-from tamtree_sdk import ExecutionContext, NodeInstance, PluginRegistry
-from tamtree_sdk.extensions import DetectorVerdict, GuardrailContext
-from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
-from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
+from tamtree_kernel import NodeInstance, PluginRegistry
+from tamtree_kernel.guardrails import GuardrailEventRecord, GuardrailRule
+from tamtree_plugin_sdk import ExecutionContext
+from tamtree_plugin_sdk.extensions import DetectorVerdict, GuardrailContext
+from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 
 GROUP_GUARDRAILS = "tamtree.guardrails"
 
@@ -283,7 +284,7 @@ async def test_an_unregistered_detector_raises_and_names_what_is_installed() -> 
     ship a flow whose safety check never ran and never said so — and the raise
     is a `NodeConfigurationError`, so the step fails **non-retryably** rather
     than burning its retry budget on a name that cannot appear."""
-    from tamtree_sdk import NodeConfigurationError
+    from tamtree_plugin_sdk import NodeConfigurationError
 
     ctx = _context(detectors={"pii": RedactDetector(), "clean": CleanDetector()})
     with pytest.raises(NodeConfigurationError, match="unknown guardrail detector 'nope'"):
@@ -293,7 +294,7 @@ async def test_an_unregistered_detector_raises_and_names_what_is_installed() -> 
 
 
 async def test_a_worker_with_no_detectors_installed_says_none() -> None:
-    from tamtree_sdk import NodeConfigurationError
+    from tamtree_plugin_sdk import NodeConfigurationError
 
     ctx = _context()
     with pytest.raises(NodeConfigurationError, match="has none installed"):

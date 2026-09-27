@@ -4,7 +4,7 @@ An activity is the worker's unit of tenant work, so it is the right place to
 decide what a failure *is*. Every run-scoped `@activity.defn` runs inside
 `run_error_boundary`, which:
 
-1. classifies the exception against the §6 taxonomy (`tamtree_sdk.errors`);
+1. classifies the exception against the §6 taxonomy (`tamtree_kernel.errors`);
 2. captures the full detail — traceback, exception chain, coordinates — to the
    operator-only error report under an `ERR-` ref, **before** anything is
    discarded (D-E3: capture once, then sanitize; swallowing is structurally
@@ -29,7 +29,7 @@ import traceback
 from collections.abc import Awaitable, Callable
 from typing import Any, overload
 
-from tamtree_sdk.errors import RunError, TamtreeRunError, classify, exception_chain
+from tamtree_kernel.errors import RunError, TamtreeRunError, classify, exception_chain
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 

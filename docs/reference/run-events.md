@@ -136,13 +136,13 @@ The SSE contract for a live run, generated from the `RunEvent` discriminated uni
 
 ### `run_failed`
 
-The terminal failure event (§17.4).      T3.1: `error_code` is a taxonomy code (`tamtree_sdk.errors.CODE_CATEGORIES`)     and `message` is the audience-appropriate sentence — sanitized already for     `platform`/`transient`, so this payload is tenant-safe by construction.     `category` is *derived* from the code rather than passed in: a consumer     switching on blame can never be told something the code contradicts, and an     emitter that predates the taxonomy (`composer_failed`) still classifies.
+The terminal failure event (§17.4).      T3.1: `error_code` is a taxonomy code (`tamtree_kernel.errors.CODE_CATEGORIES`)     and `message` is the audience-appropriate sentence — sanitized already for     `platform`/`transient`, so this payload is tenant-safe by construction.     `category` is *derived* from the code rather than passed in: a consumer     switching on blame can never be told something the code contradicts, and an     emitter that predates the taxonomy (`composer_failed`) still classifies.
 
 | Field | Type | Required |
 |---|---|---|
 | `error_code` | `str` | yes |
 | `message` | `str` | yes |
-| `category` | `tamtree_sdk.errors.ErrorCategory \| None` | no |
+| `category` | `tamtree_kernel.errors.ErrorCategory \| None` | no |
 | `ref` | `str \| None` | no |
 | `node_id` | `str \| None` | no |
 | `attempt` | `int` | no |

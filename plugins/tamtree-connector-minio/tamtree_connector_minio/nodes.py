@@ -29,16 +29,10 @@ from typing import Any, ClassVar
 from tamtree_plugin_sdk import (
     ExecutionContext,
     Item,
+    NodeConfigurationError,
     NodeManifest,
     ProgrammaticNode,
 )
-
-# Not re-exported by the `tamtree_plugin_sdk` facade (it should be — see the
-# README's platform-gaps note). The facade guarantees every name it does export
-# is the *same object* as `tamtree_sdk`'s, and the engine's non-retryable check
-# is `isinstance(error, tamtree_sdk.NodeConfigurationError)`, so importing it
-# from there is the identical class rather than a lookalike.
-from tamtree_sdk import NodeConfigurationError
 
 from tamtree_connector_minio.client import (
     build_client,

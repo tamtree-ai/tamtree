@@ -10,8 +10,8 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
-from tamtree_sdk.errors import RunError
-from tamtree_sdk.items import BinaryRef
+from tamtree_kernel.errors import RunError
+from tamtree_plugin_sdk.items import BinaryRef
 
 __all__ = [
     "MAX_NESTING_DEPTH",
@@ -911,7 +911,7 @@ class StepRecord(BaseModel):
     # the ladder is *unpriced*, and a zero cannot be told from a free call once
     # it is inside a SUM — which is the bug this whole subproject is about.
     cost_usd: Decimal | None = None
-    # Which rung of `tamtree_sdk.pricing.resolve_cost` produced `cost_usd`:
+    # Which rung of `tamtree_kernel.pricing.resolve_cost` produced `cost_usd`:
     # billed | listed | free | catalog | unpriced. `None` means no model spend
     # was recorded on this write (the opening `running` upsert, a non-AI step).
     cost_source: str | None = None
@@ -1893,7 +1893,7 @@ def capped_variables(variables: Mapping[str, Any] | None) -> dict[str, Any] | No
 
 
 # D16 (F): the storage cap on a step's captured output. `cap_logs` in
-# `tamtree_sdk.code_execution` already trims what a *Code launcher* produces to
+# `tamtree_exec.code_execution` already trims what a *Code launcher* produces to
 # the same shape — but that is the producer's cap, applied inside one node's
 # runtime, and `report_logs` is open to any node. This is the store's own floor,
 # so the numbers agreeing with the launcher's is a convenience rather than a

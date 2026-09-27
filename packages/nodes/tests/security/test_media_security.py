@@ -11,8 +11,8 @@ import pytest
 from pydantic import ValidationError
 from tamtree_nodes.curated import CuratedCliToolRuntime
 from tamtree_nodes.ffmpeg import ConcatParams, ConcatPreset, FfmpegBackend
-from tamtree_sdk import ToolLimits, ToolSpec
-from tamtree_sdk.testing import FakeContext
+from tamtree_plugin_sdk import ToolLimits, ToolSpec
+from tamtree_plugin_sdk.testing import FakeContext
 
 pytestmark = pytest.mark.code_security
 

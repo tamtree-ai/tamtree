@@ -13,8 +13,8 @@ from typing import Any, cast
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.ids import uuid7
 from tamtree_server.skillscan_gateway import PgSkillScanGateway
 
 CLEAN_BODY = "---\nname: hello\ndescription: safe\n---\n\n# Hello\n\nDo helpful things.\n"
@@ -267,7 +267,7 @@ class _CannedDetector:
         self._detail = detail
 
     async def check(self, text: str, ctx: Any) -> Any:
-        from tamtree_sdk.extensions import DetectorVerdict
+        from tamtree_plugin_sdk.extensions import DetectorVerdict
 
         return DetectorVerdict(action=cast(Any, self._action), detail=self._detail)
 

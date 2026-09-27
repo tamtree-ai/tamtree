@@ -21,7 +21,7 @@ import os
 from collections.abc import Mapping
 from urllib.parse import urlsplit, urlunsplit
 
-from tamtree_sdk.git_auth import (
+from tamtree_kernel.git_auth import (
     GitAuthError,
     auth_failure_message,
     git_auth_env,

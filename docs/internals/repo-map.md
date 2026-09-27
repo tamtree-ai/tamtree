@@ -6,7 +6,7 @@ from outside it (see [Building on Tamtree](../extend/index.md)); this page is
 for the fourth group — people opening `packages/` for the first time to
 change the platform itself.*
 
-Thirteen packages under `packages/`, each with its own `README.md` for the
+Fourteen packages under `packages/`, each with its own `README.md` for the
 detail this page doesn't repeat. They fall into four groups, in dependency
 order: the kernel, the built-in extension set, the contracts everything
 compiles against, and the rest.
@@ -14,8 +14,9 @@ compiles against, and the rest.
 ```mermaid
 flowchart TD
     subgraph contracts["Contracts"]
-        sdk["sdk"]
-        pluginsdk["plugin-sdk"]
+        pluginsdk["plugin-sdk (published)"]
+        exec["exec (published)"]
+        kernelpkg["kernel"]
     end
     subgraph kernel["Kernel"]
         engine["engine"]
@@ -34,12 +35,13 @@ flowchart TD
         testkit["testkit"]
         runner["runner (placeholder)"]
     end
-    sdk --> engine
-    sdk --> ai
-    sdk --> nodes
-    sdk --> guardrails
-    sdk --> evals
-    sdk --> pluginsdk
+    pluginsdk --> kernelpkg
+    exec --> kernelpkg
+    kernelpkg --> engine
+    kernelpkg --> ai
+    kernelpkg --> nodes
+    kernelpkg --> guardrails
+    kernelpkg --> evals
     engine --> server
     ai --> server
     nodes --> server
@@ -56,13 +58,18 @@ detailed on [Gates and boundaries](gates-and-boundaries.md).
 
 ## Contracts
 
-- **[`sdk`](https://github.com/tamtree/tamtree/blob/main/packages/sdk/README.md)**
-  — the microkernel's contracts: every normative Protocol, the manifest
-  schemas, and `PluginRegistry`, the sole plugin-discovery mechanism. Depends
-  on nothing in-repo; everything else depends on it.
 - **[`plugin-sdk`](https://github.com/tamtree/tamtree/blob/main/packages/plugin-sdk/README.md)**
-  — a pure re-export facade over `sdk`, meant for `pip install` by third-party
-  plugin authors who don't want a monorepo checkout.
+  — the plugin contract (`tamtree_plugin_sdk`, published): every extension
+  Protocol a plugin implements, the data types they exchange, the manifest
+  schema, `CONTRACTS_VERSION` and the contract-test bases. Depends on no Tamtree
+  package; the kernel and every plugin depend on it (D17).
+- **[`exec`](https://github.com/tamtree/tamtree/blob/main/packages/exec/README.md)**
+  — the SEC-D1 sandbox and `run_code` (`tamtree_exec`, published, stdlib only),
+  installed alone by the App Runtime agent.
+- **[`kernel`](https://github.com/tamtree/tamtree/blob/main/packages/kernel/README.md)**
+  — the microkernel (`tamtree_kernel`, never published): `PluginRegistry`, the
+  sole plugin-discovery mechanism, the application hooks, run events and errors,
+  and the specs. Stands on the two published leaves; everything above depends on it.
 
 ## Kernel
 

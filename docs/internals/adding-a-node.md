@@ -24,7 +24,7 @@ through the same `tamtree.nodes` entry point a third-party plugin uses, so
 
 | Where | What goes there |
 |---|---|
-| `packages/nodes` | Anything a stock instance must have with no extras installed: triggers, control flow, data shaping, HTTP, code execution, the launch connector set. Depends on `tamtree-sdk` and nothing else. |
+| `packages/nodes` | Anything a stock instance must have with no extras installed: triggers, control flow, data shaping, HTTP, code execution, the launch connector set. Depends on `tamtree-kernel` and nothing else. |
 | `packages/ai` | Nodes that call a model (`AI_NODES`). Kept out of `engine`'s and `server`'s hard dependency graph so a kernel-only boot never imports langchain/litellm. |
 | `plugins/` | First-party but **optional** — something Tamtree ships that the kernel doesn't need. Nothing in `packages/*` may import it (import-linter Rule 7). |
 | A package outside this repo | Everything else. The bar for the built-in set is "a stock instance is wrong without it", not "it would be nice to have". |
@@ -45,8 +45,8 @@ the Python side alone works and looks half-finished.
 ### The Python half
 
 Every node is a class with a `manifest` class var and an `async execute`,
-satisfying the `Node` protocol in `tamtree_sdk.context`. `ProgrammaticNode`
-(`packages/sdk/tamtree_sdk/nodes.py`) is the convenience base; the protocol is
+satisfying the `Node` protocol in `tamtree_kernel.context`. `ProgrammaticNode`
+(`packages/kernel/tamtree_kernel/nodes.py`) is the convenience base; the protocol is
 the actual contract, so a plain class works too.
 
 ```python
@@ -187,7 +187,7 @@ renamed. Do **not** bump for a new optional param, a better description, or a
 bug fix that makes the node do what it always claimed — a bump invalidates
 every author's pin, so spending one on a typo is a tax on them.
 
-`CONTRACTS_VERSION` (`packages/sdk/tamtree_sdk/_version.py`) is a different
+`CONTRACTS_VERSION` (`packages/kernel/tamtree_kernel/_version.py`) is a different
 number and moves only when the §17.2/§17.3 *shapes* move — a new `ParamType`, a
 new `ExecutionContext` member. Adding a node never touches it. If you do move
 it, a new `ParamType` also needs a renderer arm in `ParamPanel.tsx`, or the
@@ -214,7 +214,7 @@ normative spec.
 Three layers, cheapest first:
 
 ```python
-from tamtree_sdk.testing import FakeContext
+from tamtree_plugin_sdk.testing import FakeContext
 
 async def test_sort_orders_by_the_named_field() -> None:
     ctx = FakeContext(inputs={"main": _items({"n": 2}, {"n": 1})},

@@ -13,11 +13,11 @@ Registry keys each source by its ``name`` (== its ``kind``), so
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any, ClassVar
 
-from tamtree_sdk.extension_manifest import ExtensionManifest
-from tamtree_sdk.extensions import IngestContext, SourceDocument
-from tamtree_sdk.http_client import SafeHttpClient
-from tamtree_sdk.kb_config import DEFAULT_CRAWL_PAGES, MAX_CRAWL_PAGES
-from tamtree_sdk.manifest import ParamField
+from tamtree_kernel.kb_config import DEFAULT_CRAWL_PAGES, MAX_CRAWL_PAGES
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
+from tamtree_plugin_sdk.extensions import IngestContext, SourceDocument
+from tamtree_plugin_sdk.http_client import SafeHttpClient
+from tamtree_plugin_sdk.manifest import ParamField
 
 if TYPE_CHECKING:
     from urllib.robotparser import RobotFileParser

@@ -17,8 +17,8 @@ from sqlalchemy import text
 from starlette.requests import Request
 from starlette.types import Receive, Scope, Send
 from tamtree_engine import PipelineWorkflow, RunInput, trigger_input_key
-from tamtree_sdk.hooks import WorkspaceContext
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tamtree_server.audit import record_audit

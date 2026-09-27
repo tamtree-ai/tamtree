@@ -24,7 +24,7 @@ from tamtree_ai.events import (
     set_capture_sink,
 )
 from tamtree_ai.providers import ScriptedToolModel
-from tamtree_sdk.events import RunEvent, run_event_adapter
+from tamtree_kernel.events import RunEvent, run_event_adapter
 
 
 class RecordingSink:

@@ -6,8 +6,8 @@ Compose or a test environment) provides the durability."""
 from dataclasses import dataclass, field
 from typing import Any
 
-from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.ids import uuid7
 from temporalio.client import Client
 
 from tamtree_engine.assets import InMemoryAssetStore

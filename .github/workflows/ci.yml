@@ -111,6 +111,18 @@ jobs:
       # the smoke itself — the microkernel claim, falsifiable.
       - run: make kernel-smoke
 
+  public-wheels:
+    name: the public wheels stand alone (D17, §20.5)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # Builds tamtree-plugin-sdk + tamtree-exec, installs only those into a
+      # fresh venv, imports their whole surface, asserts the kernel is absent,
+      # and runs the example plugin's contract tests against them — so "no
+      # monorepo checkout needed" is tested rather than asserted.
+      - run: make public-wheels-check
+
   clients:
     name: generated client SDKs are committed + current (DP-A/R9)
     runs-on: ubuntu-latest

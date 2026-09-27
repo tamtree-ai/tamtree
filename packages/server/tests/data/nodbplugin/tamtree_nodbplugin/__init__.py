@@ -1,11 +1,11 @@
 """Fixture: a plugin that declares no permissions but calls `host.db()` anyway."""
 
-from tamtree_sdk import PluginRegistry
+from tamtree_plugin_sdk import PluginRegistrar
 
 refusal: Exception | None = None
 
 
-def register(registry: PluginRegistry) -> None:
+def register(registry: PluginRegistrar) -> None:
     global refusal
     host = registry.host
     if host is None:

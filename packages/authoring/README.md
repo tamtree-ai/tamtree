@@ -41,7 +41,7 @@ not a runtime extension.
 
 ## Depends on / depended on by
 
-Depends on `tamtree-sdk` and `tamtree-engine` — reaching "up" to the engine is
+Depends on `tamtree-kernel` and `tamtree-engine` — reaching "up" to the engine is
 deliberate (compiling needs the engine's own validation and ordering, not a
 reimplementation of it). Depended on by
 `examples/packages/support-triage-suite/workflow/`, the server's

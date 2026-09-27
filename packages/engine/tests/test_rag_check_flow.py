@@ -29,12 +29,13 @@ from tamtree_engine import (
     step_output_key,
 )
 from tamtree_engine.temporal import create_worker
+from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_nodes.knowledge_node import CheckNode, RetrieveNode
 from tamtree_nodes.utility import ManualTriggerNode, SetNode
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
-from tamtree_sdk.extensions import DetectorVerdict, GuardrailContext
-from tamtree_sdk.groups import GROUP_NODES
-from tamtree_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk.extensions import DetectorVerdict, GuardrailContext
+from tamtree_plugin_sdk.groups import GROUP_NODES
+from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment

@@ -52,36 +52,47 @@ Helm chart to GHCR and creates a GitHub Release from `CHANGELOG.md`.
 - `workflow_dispatch` is a **dry run**: it builds and packages but pushes
   nothing and creates no release — safe to run any time to validate the build.
 
-## Publishing the `tamtree-sdk` wheel
+## Publishing the public wheels
 
-Separate from the product release above, and on its own cadence. The App Runtime
-agent (D16) lives in another repo and **installs** this kernel rather than
-reimplementing it — that is what makes "a Code step produces byte-identical
-output through either driver" a property of the code instead of a promise. The
-wheel is how the two-repo split stays a versioned dependency rather than a fork.
+Separate from the product release above, and on its own cadence. Exactly two
+packages from this repo are ever published (D17), and the kernel,
+`tamtree-kernel`, is never one of them. It carries `Private :: Do Not Upload`,
+which PyPI refuses outright.
 
-**The version is `CONTRACTS_VERSION`**, read out of
-`packages/sdk/tamtree_sdk/_version.py` by `[tool.hatch.version]`. There is no
-second version line to bump: `tamtree-sdk>=1.45,<2` means "speaks contracts
-1.x", which is the only thing a consumer wants from this pin, and it is the same
-number plugins already pin as `[contracts] sdk = "^1.x"`. Publishing therefore
-does not need a version bump — it needs `CONTRACTS_VERSION` to have moved since
-the last upload, which it does whenever the contracts change.
+- **`tamtree-plugin-sdk`**: the plugin contract. **Its version is
+  `CONTRACTS_VERSION`**, read from `packages/plugin-sdk/tamtree_plugin_sdk/_version.py`
+  by `[tool.hatch.version]`. It is the number plugins pin as `[contracts] sdk =
+  "^2.x"`, so publishing needs no separate bump, only for the contract to have
+  moved since the last upload.
+- **`tamtree-exec`**: the SEC-D1 sandbox and `run_code`. The App Runtime agent
+  (D16) lives in another repo and **installs** it rather than reimplementing
+  it; that is what makes "a Code step produces byte-identical output through
+  either driver" a property of the code. Its version is the literal in
+  `packages/exec/pyproject.toml`, and any change to what it executes is a new
+  number: one version must never name two executors.
 
 ```sh
-make wheels          # builds ONLY tamtree-sdk, into dist/public
-make publish-check   # the gate
+make wheels               # builds ONLY the two public packages, into dist/public
+make public-wheels-check  # installs only those into a fresh venv and proves they stand alone
+make publish-check        # the gate
 UV_PUBLISH_TOKEN=pypi-… make publish-wheels
 ```
 
-Rehearse on TestPyPI first — the mistake this guards against has no undo.
-`PUBLISH_URL` is the only knob, and the gate reads whichever index it names:
+Rehearse on TestPyPI first, because the mistake this guards against has no undo.
+`PUBLISH_URL` is the only setting, and the gate reads whichever index it names:
 
 ```sh
 UV_PUBLISH_TOKEN=pypi-… make publish-wheels PUBLISH_URL=https://test.pypi.org/legacy/
 ```
 
 TestPyPI needs its own account and its own token; a PyPI token is rejected there.
+
+**One package can release while the other stays put.** If a public package's
+version is already on the index, the gate lets it through only when every file
+built for it is already there byte for byte (same sha256). `uv publish
+--check-url`, derived from the same `PUBLISH_URL`, then skips those files. The
+builds are reproducible (hatchling), so an unchanged package rebuilds to identical
+bytes. A changed file under a published number is refused: bump the version.
 
 ### Why the gate exists
 
@@ -92,7 +103,8 @@ on PyPI can never be reused — not even after a delete.** So `make wheels` buil
 into a directory of its own, and `scripts/check_publish.py` reads that directory
 rather than trusting the intent behind it. It also checks that the wheel is
 installable by someone with no checkout (no workspace siblings, no
-`[tool.uv.sources]`), that the version is the contract version, and — with
+`[tool.uv.sources]`), that each wheel holds only its own package, that the
+version is a final release, and — with
 `--check-index` — that the version is not already on **the index the upload is
 about to write to**. That last emphasis was paid for: the first cut of this gate
 took the read index and the upload URL as separate arguments, so the TestPyPI
@@ -101,5 +113,5 @@ upload as a duplicate. It derives one from the other now, and refuses a host it
 has no read API for rather than falling back to PyPI.
 
 `PUBLIC_PACKAGES` in the Makefile and `PUBLISHABLE` in the gate are the same
-decision written twice; `packages/sdk/tests/test_publishable.py` fails if they
+decision written twice; `packages/kernel/tests/test_publishable.py` fails if they
 drift apart.

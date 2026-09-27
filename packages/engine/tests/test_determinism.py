@@ -28,8 +28,9 @@ from tamtree_engine import (
 from tamtree_engine.models import HumanMessage, NodeStepInput, RunInput
 from tamtree_engine.stores import InMemoryFlowProvider
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
-from tamtree_sdk.groups import GROUP_NODES
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
+from tamtree_plugin_sdk.groups import GROUP_NODES
 from temporalio import workflow
 from temporalio.client import Client, WorkflowHistory
 from temporalio.contrib.pydantic import pydantic_data_converter

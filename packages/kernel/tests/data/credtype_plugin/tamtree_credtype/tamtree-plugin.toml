@@ -1,0 +1,7 @@
+[plugin]
+name = "tamtree-credtype"
+version = "0.1.0"
+kinds = ["credential_type"]
+
+[contracts]
+sdk = "^2.0"

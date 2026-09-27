@@ -19,8 +19,8 @@ from tamtree_nodes.declarative import (
     extract_records,
     parse_records,
 )
-from tamtree_sdk.http_client import EgressPolicyError, SafeHttpClient
-from tamtree_sdk.manifest import MAX_PAGES_CAP, HttpOperationSpec
+from tamtree_plugin_sdk.http_client import EgressPolicyError, SafeHttpClient
+from tamtree_plugin_sdk.manifest import MAX_PAGES_CAP, HttpOperationSpec
 
 
 class StubHttp:

@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine.models import GuardrailDriftTarget
-from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
+from tamtree_kernel.guardrails import GuardrailEventRecord, GuardrailRule
 
 from tamtree_server import telemetry
 from tamtree_server.guardrail_seeding import seed_guardrail_case

@@ -22,7 +22,7 @@ config:
            takes a plain dict and has no host handle, so a source cannot resolve
            a credential itself. Popped before anything else reads the config,
            and reaches git through the environment only (see
-           ``tamtree_sdk.git_auth``).
+           ``tamtree_kernel.git_auth``).
 
 Layout: every ``SKILL.md`` anywhere under ``path`` (skill-per-directory, the
 WS3 convention); when the repo carries none, every flat ``*.md`` directly
@@ -39,8 +39,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 from urllib.parse import urlsplit, urlunsplit
 
-from tamtree_sdk.extensions import SkillDocument
-from tamtree_sdk.git_auth import (
+from tamtree_kernel.git_auth import (
     GitAuthError,
     auth_failure_message,
     git_auth_env,
@@ -48,6 +47,7 @@ from tamtree_sdk.git_auth import (
     require_git_config_env_support,
     url_carries_userinfo,
 )
+from tamtree_plugin_sdk.extensions import SkillDocument
 
 __all__ = ["ALLOW_LOCAL_URLS_ENV", "MAX_SKILL_FILES", "GitSkillSource", "SkillSourceError"]
 

@@ -14,7 +14,7 @@ import re
 from typing import Any, ClassVar, Literal
 
 import jsonschema
-from tamtree_sdk import DetectorVerdict, GuardrailContext
+from tamtree_plugin_sdk import DetectorVerdict, GuardrailContext
 
 __all__ = [
     "InjectionHeuristicsDetector",

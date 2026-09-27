@@ -2,7 +2,7 @@
  * T3.2: what a failed run says to the person looking at it.
  *
  * The worker classifies every failure into `category.reason` (the SDK's
- * `tamtree_sdk.errors` taxonomy) and puts the record on the run row and the
+ * `tamtree_kernel.errors` taxonomy) and puts the record on the run row and the
  * `run_failed` event alike. This module is the one place that turns that
  * record into words, because the interesting decision is not visual — it is
  * *blame*:

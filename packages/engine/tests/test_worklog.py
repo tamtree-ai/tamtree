@@ -17,7 +17,7 @@ from tamtree_engine.worklog import (
     install_worker_log_hygiene,
     is_classified,
 )
-from tamtree_sdk.errors import RunError
+from tamtree_kernel.errors import RunError
 from temporalio.exceptions import ActivityError, ApplicationError
 
 

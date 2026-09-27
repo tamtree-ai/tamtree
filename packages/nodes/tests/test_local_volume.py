@@ -14,8 +14,8 @@ from tamtree_nodes.local_volume import (
     parse_volume_roots,
     resolve_within,
 )
-from tamtree_sdk.extension_manifest import extension_manifest_of
-from tamtree_sdk.testing import FakeIngestContext
+from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
+from tamtree_plugin_sdk.testing import FakeIngestContext
 
 
 def _ctx() -> FakeIngestContext:

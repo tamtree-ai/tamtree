@@ -184,10 +184,12 @@ PYTHONPATH=. ~/sites/tamtree/.venv/bin/python -m pytest
 monkeypatched to return it, so no test knows whether it is exercising a node or
 the source.
 
-`tests/test_registration.py` is the one worth reading first: it runs a real
-`PluginRegistry.discover()` against synthesised entry points, which is where
-every boot-time mistake surfaces — a manifest in the wrong directory, a `kinds`
-list missing an entry, a class whose `name` disagrees with its manifest.
+`packages/server/tests/test_minio_plugin_boot.py` is the one worth reading
+first: it runs a real `PluginRegistry.discover()` against synthesised entry
+points, which is where every boot-time mistake surfaces — a manifest in the
+wrong directory, a `kinds` list missing an entry, a class whose `name` disagrees
+with its manifest. It lives with the kernel because it asks the kernel's
+question; this plugin's own tests import only `tamtree_plugin_sdk`.
 
 ---
 
@@ -204,12 +206,9 @@ through the built-in node, with no error and no warning.
    shipped nodes work against MinIO.
 2. **`tamtree.s3_list_objects` silently truncates at 1000 objects.** It should
    paginate, or say that it did not.
-3. **`NodeConfigurationError` is not re-exported by `tamtree_plugin_sdk`.** It
-   is the documented way for a node to mark a failure non-retryable, so a plugin
-   author needs it — but the facade omits it, forcing an import from
-   `tamtree_sdk`. Harmless (the facade guarantees identical objects, and
-   `tamtree-plugin-sdk` depends on `tamtree-sdk`) but it contradicts "import
-   from `tamtree_plugin_sdk`, never `tamtree_sdk`".
+3. ~~**`NodeConfigurationError` is not re-exported by `tamtree_plugin_sdk`.**~~
+   Resolved by the SDK separation (contracts 2.0): the plugin SDK now *defines*
+   it, and this plugin imports it from there.
 
 A fourth was suspected and disproved: the built-in nodes do not pin path-style
 addressing, but botocore's `auto` default already lands there for a custom

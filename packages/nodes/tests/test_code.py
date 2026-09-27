@@ -6,8 +6,8 @@ import time
 import pytest
 from tamtree_nodes import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item, NodeConfigurationError, ToolLimits, ToolResult, ToolSpec
-from tamtree_sdk.testing import ToolRuntimeContract
+from tamtree_plugin_sdk import Item, NodeConfigurationError, ToolLimits, ToolResult, ToolSpec
+from tamtree_plugin_sdk.testing import ToolRuntimeContract
 
 
 def _ctx(

@@ -9,7 +9,7 @@
 import pytest
 from tamtree_authoring import NodeNamespace, Pipeline, nodes
 from tamtree_authoring.nodes import _short
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 
 
 @pytest.fixture(scope="module")

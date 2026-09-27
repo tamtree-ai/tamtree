@@ -28,8 +28,8 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.guardrails import detector_tier
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.guardrails import detector_tier
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace

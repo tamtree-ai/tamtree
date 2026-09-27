@@ -13,9 +13,9 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import InMemoryObjectStore
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.ids import uuid7
-from tamtree_sdk.tools import ToolResult
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.ids import uuid7
+from tamtree_plugin_sdk.tools import ToolResult
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps, generate_api_key
 from tamtree_server.credentials import configure as configure_credentials
@@ -537,7 +537,7 @@ async def test_list_tools_ids_cannot_reach_another_workspace(
 
 
 def test_require_role_gates_admin_actions() -> None:
-    from tamtree_sdk.hooks import WorkspaceContext
+    from tamtree_kernel.hooks import WorkspaceContext
     from tamtree_server.tools_api import _ADMIN_ROLES, _EDITOR_ROLES, _require_role
     from tamtree_server.v1 import ApiError
 

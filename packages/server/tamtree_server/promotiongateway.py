@@ -23,7 +23,7 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine import PromotionGateItem, PromotionGateResult, PromotionOutcome
-from tamtree_sdk import FlowDefinition
+from tamtree_kernel import FlowDefinition
 from temporalio.client import Client
 
 from tamtree_server.triggers import register_flow_triggers

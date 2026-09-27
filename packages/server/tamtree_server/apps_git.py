@@ -14,7 +14,7 @@ call the skill importer already makes for the same reason.
 
 **The secret never reaches git's command line.** A `token@host` URL puts the
 credential in `argv`, and `/proc/*/cmdline` is world-readable — so authentication
-goes through `GIT_CONFIG_*` in the environment (`tamtree_sdk.git_auth`), the same
+goes through `GIT_CONFIG_*` in the environment (`tamtree_kernel.git_auth`), the same
 mechanism, with the same host allowlist gate, that the skills import uses. A
 repository host not on that list does not get handed a workspace's credential,
 whatever the URL says.
@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from tamtree_sdk.git_auth import (
+from tamtree_kernel.git_auth import (
     GitAuthError,
     credential_host_allowed,
     git_auth_env,

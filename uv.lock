@@ -17,11 +17,12 @@ members = [
     "tamtree-embeddings-fastembed",
     "tamtree-engine",
     "tamtree-evals",
+    "tamtree-exec",
     "tamtree-guardrails",
+    "tamtree-kernel",
     "tamtree-nodes",
     "tamtree-plugin-sdk",
     "tamtree-runner",
-    "tamtree-sdk",
     "tamtree-server",
     "tamtree-testkit",
     "tamtree-vectorstore-opensearch",
@@ -3748,10 +3749,10 @@ dependencies = [
     { name = "tamtree-engine" },
     { name = "tamtree-evals" },
     { name = "tamtree-guardrails" },
+    { name = "tamtree-kernel", extra = ["runtime-client"] },
     { name = "tamtree-nodes" },
     { name = "tamtree-plugin-sdk" },
     { name = "tamtree-runner" },
-    { name = "tamtree-sdk", extra = ["runtime-client"] },
     { name = "tamtree-server" },
     { name = "tamtree-testkit" },
 ]
@@ -3785,10 +3786,10 @@ requires-dist = [
     { name = "tamtree-engine", editable = "packages/engine" },
     { name = "tamtree-evals", editable = "packages/evals" },
     { name = "tamtree-guardrails", editable = "packages/guardrails" },
+    { name = "tamtree-kernel", extras = ["runtime-client"], editable = "packages/kernel" },
     { name = "tamtree-nodes", editable = "packages/nodes" },
     { name = "tamtree-plugin-sdk", editable = "packages/plugin-sdk" },
     { name = "tamtree-runner", editable = "packages/runner" },
-    { name = "tamtree-sdk", extras = ["runtime-client"], editable = "packages/sdk" },
     { name = "tamtree-server", editable = "packages/server" },
     { name = "tamtree-testkit", editable = "packages/testkit" },
 ]
@@ -3830,8 +3831,8 @@ dependencies = [
     { name = "mcp" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pyflakes" },
+    { name = "tamtree-kernel" },
     { name = "tamtree-nodes" },
-    { name = "tamtree-sdk" },
 ]
 
 [package.metadata]
@@ -3846,8 +3847,8 @@ requires-dist = [
     { name = "mcp", specifier = ">=1.28.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.4" },
     { name = "pyflakes", specifier = ">=3.2" },
+    { name = "tamtree-kernel", editable = "packages/kernel" },
     { name = "tamtree-nodes", editable = "packages/nodes" },
-    { name = "tamtree-sdk", editable = "packages/sdk" },
 ]
 
 [[package]]
@@ -3856,13 +3857,13 @@ version = "0.1.0.dev0"
 source = { editable = "packages/authoring" }
 dependencies = [
     { name = "tamtree-engine" },
-    { name = "tamtree-sdk" },
+    { name = "tamtree-kernel" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "tamtree-engine", editable = "packages/engine" },
-    { name = "tamtree-sdk", editable = "packages/sdk" },
+    { name = "tamtree-kernel", editable = "packages/kernel" },
 ]
 
 [[package]]
@@ -3913,7 +3914,7 @@ source = { editable = "packages/engine" }
 dependencies = [
     { name = "jsonschema" },
     { name = "sqlalchemy", extra = ["asyncio"] },
-    { name = "tamtree-sdk" },
+    { name = "tamtree-kernel" },
     { name = "temporalio" },
 ]
 
@@ -3921,7 +3922,7 @@ dependencies = [
 requires-dist = [
     { name = "jsonschema", specifier = ">=4.21" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.51" },
-    { name = "tamtree-sdk", editable = "packages/sdk" },
+    { name = "tamtree-kernel", editable = "packages/kernel" },
     { name = "temporalio", specifier = "==1.30.0" },
 ]
 
@@ -3932,15 +3933,20 @@ source = { editable = "packages/evals" }
 dependencies = [
     { name = "jsonschema" },
     { name = "pydantic" },
-    { name = "tamtree-sdk" },
+    { name = "tamtree-kernel" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "jsonschema", specifier = ">=4.21" },
     { name = "pydantic", specifier = ">=2.9" },
-    { name = "tamtree-sdk", editable = "packages/sdk" },
+    { name = "tamtree-kernel", editable = "packages/kernel" },
 ]
+
+[[package]]
+name = "tamtree-exec"
+version = "0.2.0"
+source = { editable = "packages/exec" }
 
 [[package]]
 name = "tamtree-guardrails"
@@ -3948,91 +3954,26 @@ version = "0.1.0.dev0"
 source = { editable = "packages/guardrails" }
 dependencies = [
     { name = "jsonschema" },
-    { name = "tamtree-sdk" },
+    { name = "tamtree-kernel" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "jsonschema", specifier = ">=4.21" },
-    { name = "tamtree-sdk", editable = "packages/sdk" },
+    { name = "tamtree-kernel", editable = "packages/kernel" },
 ]
 
 [[package]]
-name = "tamtree-nodes"
+name = "tamtree-kernel"
 version = "0.1.0.dev0"
-source = { editable = "packages/nodes" }
-dependencies = [
-    { name = "beautifulsoup4" },
-    { name = "boto3" },
-    { name = "httpx" },
-    { name = "psycopg", extra = ["binary"] },
-    { name = "pypdf" },
-    { name = "tamtree-sdk" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "beautifulsoup4", specifier = ">=4.12" },
-    { name = "boto3", specifier = ">=1.35" },
-    { name = "httpx", specifier = ">=0.28" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
-    { name = "pypdf", specifier = ">=5.1" },
-    { name = "tamtree-sdk", editable = "packages/sdk" },
-]
-
-[[package]]
-name = "tamtree-plugin-sdk"
-version = "0.1.0.dev0"
-source = { editable = "packages/plugin-sdk" }
-dependencies = [
-    { name = "tamtree-sdk" },
-]
-
-[package.optional-dependencies]
-testing = [
-    { name = "tamtree-sdk", extra = ["testing"] },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "tamtree-sdk", editable = "packages/sdk" },
-    { name = "tamtree-sdk", extras = ["testing"], marker = "extra == 'testing'", editable = "packages/sdk" },
-]
-provides-extras = ["testing"]
-
-[[package]]
-name = "tamtree-runner"
-version = "0.1.0.dev0"
-source = { editable = "packages/runner" }
-dependencies = [
-    { name = "tamtree-sdk" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "tamtree-sdk", editable = "packages/sdk" }]
-
-[[package]]
-name = "tamtree-runtime-proto"
-version = "0.1.0"
-source = { registry = "https://test.pypi.org/simple/" }
-dependencies = [
-    { name = "grpcio" },
-    { name = "grpcio-tools" },
-    { name = "protobuf" },
-]
-sdist = { url = "https://test-files.pythonhosted.org/packages/77/8d/73fe4ffebf20e29d65e47b1c68d1c61bc33e03e67ed92d703bda23a00fc4/tamtree_runtime_proto-0.1.0.tar.gz", hash = "sha256:d59e5679c4fcf4f4562169458cb3601cba215afab5b7294b17d3a6b0b523f229", size = 17563, upload-time = "2026-08-30T22:08:29.31Z" }
-wheels = [
-    { url = "https://test-files.pythonhosted.org/packages/ae/60/194b024e37cbff3780602fbbcc095d5cbc83a257bce6099047736ec03d88/tamtree_runtime_proto-0.1.0-py3-none-any.whl", hash = "sha256:46706ceff53125346190b9b6503fe7b35660967a48f3d79aa26a29fce4349bff", size = 13528, upload-time = "2026-08-30T22:08:28.168Z" },
-]
-
-[[package]]
-name = "tamtree-sdk"
-source = { editable = "packages/sdk" }
+source = { editable = "packages/kernel" }
 dependencies = [
     { name = "defusedxml" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
+    { name = "tamtree-exec" },
+    { name = "tamtree-plugin-sdk" },
 ]
 
 [package.optional-dependencies]
@@ -4054,9 +3995,84 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2" },
     { name = "pytest", marker = "extra == 'testing'" },
     { name = "pytest-asyncio", marker = "extra == 'testing'" },
+    { name = "tamtree-exec", editable = "packages/exec" },
+    { name = "tamtree-plugin-sdk", editable = "packages/plugin-sdk" },
     { name = "tamtree-runtime-proto", marker = "extra == 'runtime-client'", specifier = ">=0.1,<1", index = "https://test.pypi.org/simple/" },
 ]
-provides-extras = ["runtime-client", "testing"]
+provides-extras = ["testing", "runtime-client"]
+
+[[package]]
+name = "tamtree-nodes"
+version = "0.1.0.dev0"
+source = { editable = "packages/nodes" }
+dependencies = [
+    { name = "beautifulsoup4" },
+    { name = "boto3" },
+    { name = "httpx" },
+    { name = "psycopg", extra = ["binary"] },
+    { name = "pypdf" },
+    { name = "tamtree-exec" },
+    { name = "tamtree-kernel" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "beautifulsoup4", specifier = ">=4.12" },
+    { name = "boto3", specifier = ">=1.35" },
+    { name = "httpx", specifier = ">=0.28" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.3" },
+    { name = "pypdf", specifier = ">=5.1" },
+    { name = "tamtree-exec", editable = "packages/exec" },
+    { name = "tamtree-kernel", editable = "packages/kernel" },
+]
+
+[[package]]
+name = "tamtree-plugin-sdk"
+source = { editable = "packages/plugin-sdk" }
+dependencies = [
+    { name = "httpx" },
+    { name = "pydantic" },
+]
+
+[package.optional-dependencies]
+testing = [
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx" },
+    { name = "pydantic", specifier = ">=2" },
+    { name = "pytest", marker = "extra == 'testing'" },
+    { name = "pytest-asyncio", marker = "extra == 'testing'" },
+]
+provides-extras = ["testing"]
+
+[[package]]
+name = "tamtree-runner"
+version = "0.1.0.dev0"
+source = { editable = "packages/runner" }
+dependencies = [
+    { name = "tamtree-kernel" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "tamtree-kernel", editable = "packages/kernel" }]
+
+[[package]]
+name = "tamtree-runtime-proto"
+version = "0.1.0"
+source = { registry = "https://test.pypi.org/simple/" }
+dependencies = [
+    { name = "grpcio" },
+    { name = "grpcio-tools" },
+    { name = "protobuf" },
+]
+sdist = { url = "https://test-files.pythonhosted.org/packages/77/8d/73fe4ffebf20e29d65e47b1c68d1c61bc33e03e67ed92d703bda23a00fc4/tamtree_runtime_proto-0.1.0.tar.gz", hash = "sha256:d59e5679c4fcf4f4562169458cb3601cba215afab5b7294b17d3a6b0b523f229", size = 17563, upload-time = "2026-08-30T22:08:29.31Z" }
+wheels = [
+    { url = "https://test-files.pythonhosted.org/packages/ae/60/194b024e37cbff3780602fbbcc095d5cbc83a257bce6099047736ec03d88/tamtree_runtime_proto-0.1.0-py3-none-any.whl", hash = "sha256:46706ceff53125346190b9b6503fe7b35660967a48f3d79aa26a29fce4349bff", size = 13528, upload-time = "2026-08-30T22:08:28.168Z" },
+]
 
 [[package]]
 name = "tamtree-server"
@@ -4081,7 +4097,8 @@ dependencies = [
     { name = "redis" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "tamtree-engine" },
-    { name = "tamtree-sdk" },
+    { name = "tamtree-exec" },
+    { name = "tamtree-kernel" },
     { name = "uvicorn" },
 ]
 
@@ -4125,7 +4142,8 @@ requires-dist = [
     { name = "tamtree-connector-minio", marker = "extra == 'minio'", editable = "plugins/tamtree-connector-minio" },
     { name = "tamtree-embeddings-fastembed", marker = "extra == 'fastembed'", editable = "plugins/tamtree-embeddings-fastembed" },
     { name = "tamtree-engine", editable = "packages/engine" },
-    { name = "tamtree-sdk", editable = "packages/sdk" },
+    { name = "tamtree-exec", editable = "packages/exec" },
+    { name = "tamtree-kernel", editable = "packages/kernel" },
     { name = "tamtree-vectorstore-opensearch", marker = "extra == 'opensearch'", editable = "plugins/tamtree-vectorstore-opensearch" },
     { name = "tamtree-vectorstore-qdrant", marker = "extra == 'qdrant'", editable = "plugins/tamtree-vectorstore-qdrant" },
     { name = "uvicorn", specifier = ">=0.50.0" },
@@ -4140,8 +4158,8 @@ dependencies = [
     { name = "pytest" },
     { name = "tamtree-ai" },
     { name = "tamtree-engine" },
+    { name = "tamtree-kernel" },
     { name = "tamtree-nodes" },
-    { name = "tamtree-sdk" },
     { name = "temporalio" },
 ]
 
@@ -4150,8 +4168,8 @@ requires-dist = [
     { name = "pytest", specifier = ">=8" },
     { name = "tamtree-ai", editable = "packages/ai" },
     { name = "tamtree-engine", editable = "packages/engine" },
+    { name = "tamtree-kernel", editable = "packages/kernel" },
     { name = "tamtree-nodes", editable = "packages/nodes" },
-    { name = "tamtree-sdk", editable = "packages/sdk" },
     { name = "temporalio", specifier = "==1.30.0" },
 ]
 

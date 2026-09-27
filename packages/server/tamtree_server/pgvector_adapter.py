@@ -20,10 +20,10 @@ from typing import Any, ClassVar
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.extension_manifest import ExtensionManifest
-from tamtree_sdk.groups import GROUP_VECTOR_STORES
-from tamtree_sdk.vectorstore import (
+from tamtree_plugin_sdk import PluginRegistrar
+from tamtree_plugin_sdk.extension_manifest import ExtensionManifest
+from tamtree_plugin_sdk.groups import GROUP_VECTOR_STORES
+from tamtree_plugin_sdk.vectorstore import (
     DEFAULT_DISTANCE_METRIC,
     RRF_K,
     AdapterCapabilities,
@@ -161,14 +161,13 @@ def configure(*, engine: AsyncEngine) -> None:
     _engine = engine
 
 
-def register(registry: PluginRegistry) -> None:
+def register(registry: PluginRegistrar) -> None:
     if _engine is None:
         return
     registry.register(
         GROUP_VECTOR_STORES,
         "pgvector",
         PgVectorAdapter(_engine),
-        plugin="tamtree-server",
     )
 
 

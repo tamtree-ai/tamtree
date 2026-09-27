@@ -65,7 +65,7 @@ export interface EditorRunController {
  *  enough to tell two of today's runs apart, which is the only comparison
  *  anyone makes here. The full id is a copy away on the run detail page.
  *
- *  **From the tail, not the head.** Run ids are UUIDv7 (`tamtree_sdk.ids`), so
+ *  **From the tail, not the head.** Run ids are UUIDv7 (`tamtree_kernel.ids`), so
  *  the leading hex digits are big-endian unix-epoch milliseconds — the first
  *  six are the top 24 bits of a 48-bit timestamp, which tick over once every
  *  2^24 ms, about every 4.7 hours. Taking them gave *every* run of an

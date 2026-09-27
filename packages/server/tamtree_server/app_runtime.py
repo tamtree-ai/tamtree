@@ -38,8 +38,8 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from tamtree_sdk.hooks import EntitlementGate
-from tamtree_sdk.workspace_runtime import CONTRACT_MAJOR, RuntimeEndpoint
+from tamtree_kernel.hooks import EntitlementGate
+from tamtree_kernel.workspace_runtime import CONTRACT_MAJOR, RuntimeEndpoint
 
 __all__ = [
     "APP_RUNTIME_FEATURE",

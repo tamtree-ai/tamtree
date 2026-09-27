@@ -64,6 +64,8 @@ from temporalio.client import Client as TemporalClient
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, RPCStatusCode
 
+from tamtree_server.app_runtime import APP_RUNTIME_FEATURE, LiftDecision, evaluate_lift
+from tamtree_server.apps import STATUS_FAILED as APP_VERSION_FAILED
 from tamtree_server.audit import record_audit
 from tamtree_server.budget_gate import budget_block
 from tamtree_server.child_flows import unpublished_child_flows, unpublished_children_message
@@ -201,10 +203,28 @@ def _base_deps(request: Request) -> V1Deps:
     return deps
 
 
-# The SEC-A5 scope catalog (§11): `admin` is a superset of the others.
+# The SEC-A5 scope catalog (§11): `admin` is a superset of every other scope.
 # `read:usage` (engine API A5) and `read:assets` (D1) are opt-in — never in a
 # fresh key's defaults.
-V1_SCOPES = ("run:flow", "read:runs", "write:flows", "read:usage", "read:assets", "admin")
+#
+# `read:apps` / `publish:app` are the App Runtime's pair (D16). They are separate
+# scopes rather than a reuse of `write:flows` because the principal is different:
+# a CI key exists to publish one App's code on every merge, and `write:flows`
+# would let it rewrite the workflows that pin that App. `publish:app` deliberately
+# does *not* cover creating an App — registering a new deployable unit is the
+# governance moment (the `/api` matrix gates it at admin for the same reason), so
+# the `/v1` create route asks for `admin` and a publish key cannot widen its own
+# blast radius by inventing a second App to publish into.
+V1_SCOPES = (
+    "run:flow",
+    "read:runs",
+    "write:flows",
+    "read:usage",
+    "read:assets",
+    "read:apps",
+    "publish:app",
+    "admin",
+)
 
 
 async def _v1_auth(request: Request) -> AsyncIterator[WorkspaceContext | None]:
@@ -454,6 +474,14 @@ class StepOut(BaseModel):
     # a measured "this flow declares no variables"; the two are different facts
     # and this surface does not flatten them.
     variables: dict[str, Any] | None = None
+    # D16 (F): what this step's code printed, in order. Additive and defaulted
+    # like `variables` above, and with the same three-way reading: `None` is
+    # *never captured* — a run recorded before this shipped, a row still in its
+    # opening `running` state, or a node that runs no authored code at all — and
+    # `[]` is a measured "the code ran and printed nothing". Kept as a tail
+    # within the store's cap, so a step that printed more than that begins with
+    # a truncation marker rather than silently missing its start.
+    logs: list[str] | None = None
 
 
 class StepPage(BaseModel):
@@ -608,6 +636,12 @@ async def check_concurrency(conn: AsyncConnection, workspace_id: str) -> None:
 # the compute-isolation surface SEC-D3 gates. Stable per §20.3 (append-only).
 _CODE_NODE_TYPE = "tamtree.code"
 
+# AppNode.manifest.name (D16, D-RT8). The Code node's sibling at the surface and
+# its twin underneath — but not at admission, which is the one place the two
+# genuinely differ: a Code step *can* run in the worker's sandbox and is gated
+# on whether it may, while an App step has nowhere else to run at all.
+_APP_NODE_TYPE = "tamtree.app"
+
 
 async def check_compute_entitlements(
     engine: AsyncEngine,
@@ -624,40 +658,98 @@ async def check_compute_entitlements(
     (`AllowAllEntitlementGate`) allows everything, so single-tenant is
     unaffected. A denial fails **closed** with 403 + an `entitlement.denied`
     audit row so the SaaS control plane sees the attempt. The control plane
-    swaps in its own gate via the hook registry (§17.7)."""
+    swaps in its own gate via the hook registry (§17.7).
+
+    **The lift (D16, §7.1.D).** The prohibition binds the *driver*, not the
+    tier, so a workspace the gate refuses is admitted anyway when its App
+    Runtime can take the work — entitlement on, runtime `ready` at a contract
+    major this build speaks, isolation floor met (`app_runtime.evaluate_lift`).
+    The code then executes in that workspace's own pod and never on this
+    worker's subprocess sandbox, which is what the gate was protecting.
+    Evaluated here, at admission, and never cached: a workspace whose runtime
+    went unhealthy loses `code_node` on its next publish, not on the next
+    redeploy."""
     code_nodes = [node for node in definition.nodes if node.type == _CODE_NODE_TYPE]
-    if not code_nodes:
+    app_nodes = [node for node in definition.nodes if node.type == _APP_NODE_TYPE]
+    if not code_nodes and not app_nodes:
         return
     gate = registry.entitlement_gate()
+    # The App node, and the one way its admission differs from the Code node's
+    # (D-RT8). There is no lift to evaluate here, because there is nothing to
+    # lift *from*: an App is an image Pipeline B built for this workspace's
+    # runtime, so a deployment without that runtime cannot run it in a weaker
+    # sandbox — it cannot run it at all. `app_runtime` is therefore the whole
+    # question, and a denial is the upgrade prompt the tier is sold on rather
+    # than a security refusal. The OSS default gate allows it, so self-host is
+    # unaffected, exactly as with `code_node`.
+    if app_nodes and not await gate.check(ctx.workspace_id, APP_RUNTIME_FEATURE):
+        await _audit_entitlement_denied(engine, ctx, feature=APP_RUNTIME_FEATURE)
+        raise ApiError(
+            403,
+            "entitlement_denied",
+            "this workspace's plan does not include the App Runtime, which App steps run in",
+        )
+    if not code_nodes:
+        return
     # Any Code node needs `code_node`; a network-enabled one also needs the
     # stricter `network_egress` (raw sockets escape SafeHttpClient — SEC-C3).
     features = ["code_node"]
     if any(bool(node.params.get("allow_network")) for node in code_nodes):
         features.append("network_egress")
+    lift: LiftDecision | None = None
     for feature in features:
         if await gate.check(ctx.workspace_id, feature):
             continue
-        # Audit the denial in its own short transaction so the row commits even
-        # though the caller's publish/run transaction rolls back on the 403
-        # (mirrors policies_api._audit_denied).
-        async with engine.begin() as conn:
-            await conn.execute(
-                text("SELECT set_config('app.workspace_id', :ws, true)"),
-                {"ws": ctx.workspace_id},
-            )
-            await record_audit(
-                conn,
-                ctx,
-                action="entitlement.denied",
-                target_type="flow",
-                outcome="denied",
-                metadata={"feature": feature},
-            )
+        # Both features lift on the same runtime and for the same reason: the
+        # pod's default-deny NetworkPolicy and its egress sidecar are where raw
+        # sockets are actually mediated (SEC-C3), which is the assurance the
+        # subprocess sandbox cannot give. Evaluated at most once per admission.
+        if lift is None:
+            lift = await evaluate_lift(engine, gate, ctx.workspace_id)
+        if lift.lifted:
+            continue
+        await _audit_entitlement_denied(engine, ctx, feature=feature, lift=lift)
         raise ApiError(
             403,
             "entitlement_denied",
             f"this workspace's plan does not permit {feature.replace('_', ' ')}"
             " on the shared runtime (SEC-D3)",
+        )
+
+
+async def _audit_entitlement_denied(
+    engine: AsyncEngine,
+    ctx: WorkspaceContext,
+    *,
+    feature: str,
+    lift: "LiftDecision | None" = None,
+) -> None:
+    """Record one `entitlement.denied` row for a refused admission.
+
+    In its own short transaction so the row commits even though the caller's
+    publish/run transaction rolls back on the 403 (mirrors
+    `policies_api._audit_denied`). Where a lift was evaluated, the runtime's
+    state rides along: "their plan is wrong" and "their pod is unhealthy" are
+    the same 403 to the caller and completely different tickets to whoever
+    answers it. The App node evaluates no lift, so it carries no such columns —
+    the absence is the fact, not a gap.
+    """
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("SELECT set_config('app.workspace_id', :ws, true)"),
+            {"ws": ctx.workspace_id},
+        )
+        await record_audit(
+            conn,
+            ctx,
+            action="entitlement.denied",
+            target_type="flow",
+            outcome="denied",
+            metadata={
+                "feature": feature,
+                "app_runtime_status": lift.status if lift else None,
+                "app_runtime_refusal": lift.reason if lift else None,
+            },
         )
 
 
@@ -773,8 +865,93 @@ async def _check_skill_attachments(
 
     await check_skill_versions(conn, _pinned_skill_versions(definition, registry))
     await _check_agent_attachment(conn, definition, registry)
+    await _check_app_attachment(conn, definition)
     await _check_code_egress(conn, definition)
     await _check_code_packages(conn, definition)
+
+
+async def _check_app_attachment(conn: AsyncConnection, definition: FlowDefinition) -> None:
+    """D-RT8: an App node's `app@version#entrypoint` must resolve here, now.
+
+    The pin is the node's whole point — it is what stops a merge to the App's
+    repo from changing a live flow — so it is also the thing most likely to go
+    stale: an App deleted, a version that never existed, an entrypoint renamed
+    in v4 by an author looking at v4. Every one of those is silent until the
+    step runs, and a run is the worst place to learn it. Checked in the caller's
+    workspace-scoped transaction, so another tenant's App is not "wrong
+    version", it is not found (RLS).
+
+    **`pending` and `building` are allowed through.** Publish an App, wire the
+    node, publish the flow is the ordinary order of work, and Pipeline B takes a
+    minute; refusing a version that is still building would make the obvious
+    sequence the wrong one. `failed` is refused, because that version is never
+    going to run and the author is the only one who can fix it.
+    """
+    app_nodes = [node for node in definition.nodes if node.type == _APP_NODE_TYPE]
+    if not app_nodes:
+        return  # the common case: don't pay for the query
+    pins: list[tuple[str, str, int, str]] = []
+    for node in app_nodes:
+        app_id = str(node.params.get("app_id") or "").strip()
+        raw_version = str(node.params.get("app_version") or "").strip()
+        entrypoint = str(node.params.get("entrypoint") or "").strip()
+        if not app_id or not raw_version or not entrypoint:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"{node.id}: an App step needs an App, a version and an entrypoint",
+            )
+        try:
+            uuid.UUID(app_id)
+        except ValueError as error:
+            raise ApiError(422, "validation_error", f"{node.id}: invalid App id") from error
+        if not raw_version.isdigit() or int(raw_version) < 1:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"{node.id}: {raw_version!r} is not an App version — versions are whole "
+                "numbers counting from 1",
+            )
+        pins.append((node.id, app_id, int(raw_version), entrypoint))
+    rows = (
+        await conn.execute(
+            text(
+                "SELECT app_id, version, entrypoints, status FROM app_versions"
+                " WHERE app_id = ANY(CAST(:ids AS uuid[]))"
+            ),
+            {"ids": [app_id for _, app_id, _, _ in pins]},
+        )
+    ).all()
+    versions = {(str(row.app_id), int(row.version)): row for row in rows}
+    known_apps = {app_id for app_id, _ in versions}
+    for node_id, app_id, version, entrypoint in pins:
+        row = versions.get((app_id, version))
+        if row is None:
+            # An App with no versions at all and an App that is not here read
+            # the same way from this query, so say which: "you have not
+            # published it yet" and "it is gone" are different problems.
+            missing = (
+                f"version {version} of that App has not been published"
+                if app_id in known_apps
+                else "that App doesn't exist in this workspace"
+            )
+            raise ApiError(422, "validation_error", f"{node_id}: {missing}")
+        if row.status == APP_VERSION_FAILED:
+            raise ApiError(
+                422,
+                "validation_error",
+                f"{node_id}: version {version} of that App failed to build, so it can "
+                "never run — publish a new version",
+            )
+        entrypoints = list(row.entrypoints or [])
+        if entrypoint not in entrypoints:
+            offered = ", ".join(entrypoints)
+            raise ApiError(
+                422,
+                "validation_error",
+                f"{node_id}: version {version} has no entrypoint {entrypoint!r} — "
+                f"it offers: {offered}",
+            )
 
 
 async def _check_code_packages(conn: AsyncConnection, definition: FlowDefinition) -> None:
@@ -903,7 +1080,7 @@ async def _fetch_run_detail(deps: V1Deps, run_id: str) -> RunDetail:
             await conn.execute(
                 text(
                     "SELECT step_index, node_id, node_type, status, output_ref,"
-                    " duration_ms, error, variables FROM run_steps WHERE run_id = :id"
+                    " duration_ms, error, variables, logs FROM run_steps WHERE run_id = :id"
                     " ORDER BY step_index"
                 ),
                 {"id": run_id},

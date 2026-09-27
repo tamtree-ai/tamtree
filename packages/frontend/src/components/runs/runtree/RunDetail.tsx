@@ -79,11 +79,13 @@ import {
   itemCount,
   logLines,
   statusWord,
+  stepOutputLog,
   variableRows,
   type DetailContext,
   type DetailView,
   type ItemShape,
   type RunOverallStatus,
+  type StepOutputLog,
   type VariableRow,
 } from './run-detail';
 import { RUN_STEP_PASS_SEP, RUN_STEP_PATH_SEP } from '../../../lib/flows';
@@ -1046,13 +1048,98 @@ function VariableList({ rows, label }: { rows: readonly VariableRow[]; label: st
   );
 }
 
+/**
+ * The **Logs** view: what the step's code printed, then when the step happened.
+ *
+ * Until D16 (F) this pane was only the second half — a transcript derived from
+ * the row's own timestamps, because the engine sent no stdout. It does now:
+ * `report_logs` carries a Code or App step's capture onto the `run_steps` row,
+ * so the tab named Logs finally holds logs.
+ *
+ * Output first, timeline second, and that ordering is the whole layout
+ * argument: someone opening this tab is asking what their code said, not when
+ * it started. The timeline stays because it is the only answer for the four
+ * fifths of node types that run no authored code, and because "finished in
+ * 42ms, 1 out" is the frame the output sits in.
+ *
+ * The lines are **not** interleaved into the transcript. They happened between
+ * the start and the finish and nothing recorded when, so giving them
+ * timestamps — even the step's own — would be inventing the one fact a log is
+ * read for.
+ */
 function Logs({ node, context }: { node: RunNode; context: DetailContext }) {
+  const captured = stepOutputLog(node);
   return (
-    <pre className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink">
-      {logLines(node, context)
-        .map((line) => `${line.time}  ${line.text}`)
-        .join('\n')}
-    </pre>
+    <div className="flex flex-col gap-3">
+      <StepOutputLines node={node} captured={captured} context={context} />
+      <div className="flex flex-col gap-1.5">
+        <p className="text-sm font-semibold text-ink-2">What happened, and when</p>
+        <pre className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink">
+          {logLines(node, context)
+            .map((line) => `${line.time}  ${line.text}`)
+            .join('\n')}
+        </pre>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The captured half, in the four states the API distinguishes.
+ *
+ * The absent case is the one that has to be careful. `null` on the wire covers
+ * a step still running, a node with no stdout to have had, and a run older than
+ * this feature — three different reasons, and telling a reader "no output" for
+ * a Set node would be answering a question they did not ask while implying
+ * something false about a Code node. So the sentence names the reason.
+ */
+function StepOutputLines({
+  node,
+  captured,
+  context,
+}: {
+  node: RunNode;
+  captured: StepOutputLog;
+  context: DetailContext;
+}) {
+  const label = `what ${nodeName(node)} printed`;
+
+  if (captured.state === 'absent') {
+    return (
+      <p className="text-sm text-ink-3">
+        {node.status === 'running'
+          ? 'This step hasn’t reported its output yet.'
+          : context.runFinished
+            ? 'This step didn’t record any output. Only steps that run your own code — Code and App — capture it; runs from before this was kept don’t have it either.'
+            : 'No output recorded for this step yet.'}
+      </p>
+    );
+  }
+
+  if (captured.state === 'empty') {
+    /* A measured nothing, and worth saying out loud: it is the answer to "did
+       my print run at all", which the absent sentence above cannot give. */
+    return <p className="text-sm text-ink-3">This step ran and printed nothing.</p>;
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <p className="text-sm font-semibold text-ink-2">{label}</p>
+      {captured.truncated && (
+        /* Above the output, not inside it: it is the pane speaking about the
+           record, not a line the step printed, and a reader scrolled to the
+           bottom of a long log would never find it down there. */
+        <p className="text-sm text-ink-3">
+          Only the end is kept — earlier output was dropped at 200 lines or 64 KB.
+        </p>
+      )}
+      <pre
+        aria-label={label}
+        className="overflow-auto rounded-btn bg-surface p-2.5 font-mono text-xs leading-relaxed text-ink"
+      >
+        {captured.lines.join('\n')}
+      </pre>
+    </div>
   );
 }
 

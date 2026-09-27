@@ -5,12 +5,14 @@
 
 Every command and flag, generated from the `tamtree` argument parser. For the same surface arranged by the job you are doing — with the gotchas — read [CLI reference](../extend/cli.md) instead; this page is the exhaustive list.
 
-**25 top-level commands.**
+**28 top-level commands.**
 
 | Command | What it does |
 |---|---|
 | [`all`](#all) | supervisor: run api + webhook + runs/system workers as child processes (§18.2) |
 | [`api`](#api) | run the REST + SSE API |
+| [`app`](#app) | deployable Apps: publish code the App node runs (D-RT9) |
+| [`app-runtime`](#app-runtime) | operator control of a workspace's App Runtime (D16) |
 | [`chat`](#chat) | terminal chat harness for a crew flow in a context (DP-C/C5) |
 | [`compile`](#compile) | compile a code project's flows to dist/ (DP-B) |
 | [`context`](#context) | manage CLI contexts (DP-C/C1) |
@@ -24,6 +26,7 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | [`login`](#login) | store an instance URL + API key as a context |
 | [`new`](#new) | scaffold a project (DP-A, §18.2) |
 | [`plugin`](#plugin) | plugin authoring tools (P9.8, §20.5) and rollout ops (H12) |
+| [`pricing`](#pricing) | the model price book (T16) |
 | [`pull`](#pull) | fetch the workspace's config as YAML (P9.6) |
 | [`push`](#push) | upsert local YAML into the workspace as drafts (P9.6) |
 | [`replay`](#replay) | re-run a run from one node (DP-C/C4) |
@@ -46,6 +49,66 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | `--host` | no | `127.0.0.1` |  |
 | `--port` | no | `8000` |  |
 | `--reload` | no | — |  |
+
+### `app`
+
+#### `app ls`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--context` | no | — | CLI context to use (default: current) |
+
+#### `app create`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `slug` | yes | — | url-safe name, unique in the workspace |
+| `--name` | no | — | display name (default: the slug) |
+| `--language` | no | `python` |  |
+| `--description` | no | — |  |
+| `--context` | no | — | CLI context to use (default: current) |
+
+#### `app publish`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `app` | yes | — | app id |
+| `directory` | yes | — | the App's source tree (main.py at its root) |
+| `--entrypoint` | no | — | a top-level function in main.py an App node may call; repeatable. Overrides tamtree.yaml, which is also where packages are declared |
+| `--label` | no | — | a human note on this version |
+| `--wait` | no | — | poll until the build is ready or failed |
+| `--timeout` | no | `300.0` | seconds to wait with --wait (default 300) |
+| `--context` | no | — | CLI context to use (default: current) |
+
+#### `app run`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `directory` | yes | — | the App's source tree (main.py at its root) |
+| `--entrypoint` | no | — | the function to call. Optional when tamtree.yaml declares exactly one; a name it does not declare is refused here as it would be on the pod |
+| `--items` | no | — | the step's items as a JSON array of {"json": ...} envelopes, inline or @file (default: one empty item) |
+| `--item` | no | — | one item's payload as a JSON object, wrapped in an envelope for you; repeatable |
+| `--inputs` | no | — | the step's inputs as a JSON object, inline or @file |
+| `--variables` | no | — | the run's variables as a JSON object, inline or @file |
+| `--site-packages` | no | — | a directory holding this App's dependencies. A local run installs none — point this at a virtualenv's site-packages, or publish and let the build lock them |
+| `--no-network` | no | — | run with egress off. A local run is not bounded by the workspace's allowlist |
+| `--timeout` | no | — | seconds before the step is killed (default: the manifest's) |
+
+#### `app versions`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `app` | yes | — | app id |
+| `--context` | no | — | CLI context to use (default: current) |
+
+### `app-runtime`
+
+#### `app-runtime register`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--workspace` | yes | — | workspace id |
+| `--endpoint` | yes | — | the agent's gRPC target, e.g. runtime.internal:8443 (no scheme) |
 
 ### `chat`
 
@@ -206,6 +269,14 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | `--timeout` | no | `180.0` | max seconds to wait (default 180) |
 | `--interval` | no | `3.0` | seconds between polls (default 3) |
 
+### `pricing`
+
+#### `pricing refresh`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `--days` | no | `90` | how far back to look for models this deployment has called (default 90) |
+
 ### `pull`
 
 | Argument | Required | Default | Help |
@@ -257,6 +328,13 @@ Every command and flag, generated from the `tamtree` argument parser. For the sa
 | `flow` | yes | — | flow id to export |
 | `--workspace` | yes | — | workspace id the flow lives in |
 | `-o`, `--output` | no | — | output zip path |
+
+#### `template validate`
+
+| Argument | Required | Default | Help |
+|---|---|---|---|
+| `package` | yes | — | path to a template zip or unpacked directory |
+| `--gallery` | no | — | validate every bundled example instead — which templates the gallery is silently skipping, and why (P1) |
 
 #### `template install`
 

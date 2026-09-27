@@ -1275,6 +1275,436 @@
         "title": "AgentVersionSummary",
         "type": "object"
       },
+      "AppIn": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "git_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Path"
+          },
+          "git_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Ref"
+          },
+          "git_repo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Repo Url"
+          },
+          "language": {
+            "default": "python",
+            "title": "Language",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "maxLength": 64,
+            "minLength": 2,
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_kind": {
+            "default": "editor",
+            "title": "Source Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name"
+        ],
+        "title": "AppIn",
+        "type": "object"
+      },
+      "AppOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "git_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Path"
+          },
+          "git_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Ref"
+          },
+          "git_repo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Repo Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Version"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source_kind": {
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "language",
+          "source_kind"
+        ],
+        "title": "AppOut",
+        "type": "object"
+      },
+      "AppRuntimeChannelIn": {
+        "description": "The one thing about a runtime an admin can change today.\n\nLimits (`cpu_millis`, `memory_mb`, `max_timeout_s`, `idle_gc_seconds`) land\nwith D-RT4's product review at batch 6 and deliberately have no surface yet:\nthe columns exist with defaults, and a knob shipped before the decision is a\nknob shipped without a maximum.",
+        "properties": {
+          "release_channel": {
+            "title": "Release Channel",
+            "type": "string"
+          }
+        },
+        "required": [
+          "release_channel"
+        ],
+        "title": "AppRuntimeChannelIn",
+        "type": "object"
+      },
+      "AppRuntimeOut": {
+        "description": "What this workspace's compute looks like, in the order an admin asks it.\n\n`tier` is the answer to the SEC-D3 question and takes three values, not two:\n`app_runtime` (the pod runs this workspace's code), `subprocess` (the\nself-host sandbox does), and `unavailable` \u2014 a hosted workspace with no\nusable runtime, where the honest answer is that nothing may run code here.\nReporting that third state as `subprocess` would be the exact lie the\nno-fallback rule exists to prevent.",
+        "properties": {
+          "agent_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Version"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "contract_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contract Version"
+          },
+          "cpu_millis": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Millis"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "egress_allowlist": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Egress Allowlist",
+            "type": "array"
+          },
+          "egress_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Egress Note"
+          },
+          "egress_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Egress Port"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "entitled": {
+            "title": "Entitled",
+            "type": "boolean"
+          },
+          "idle_gc_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idle Gc Seconds"
+          },
+          "image_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Digest"
+          },
+          "isolation": {
+            "additionalProperties": true,
+            "default": {},
+            "title": "Isolation",
+            "type": "object"
+          },
+          "last_health_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Health At"
+          },
+          "max_timeout_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Timeout S"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "release_channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Channel"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "tier",
+          "entitled",
+          "available"
+        ],
+        "title": "AppRuntimeOut",
+        "type": "object"
+      },
       "ApplyProposal": {
         "properties": {
           "force": {
@@ -12369,6 +12799,51 @@
         "title": "PromotionGatePage",
         "type": "object"
       },
+      "PublishIn": {
+        "description": "One tree, one manifest.\n\n`files` maps a repo-relative path to **base64** content. Base64 rather than\ntext because an App may legitimately contain a binary fixture, and a JSON\nstring cannot carry arbitrary bytes \u2014 encoding at the edge beats discovering\nat build time that a file was mangled in transit.",
+        "properties": {
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "object"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "manifest": {
+            "additionalProperties": true,
+            "title": "Manifest",
+            "type": "object"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          }
+        },
+        "required": [
+          "manifest",
+          "files"
+        ],
+        "title": "PublishIn",
+        "type": "object"
+      },
       "PublishPreviewOut": {
         "description": "Everything the publish modal needs, in one read-only call.\n\nIt exists because none of the three things the modal shows can be reached\nfrom a flow id with the endpoints Wave A left: `POST /templates/inspect`\nparses a package the caller already holds (`data_base64`/`url`/`gallery`),\nand neither the derived catalog nor the cover's shape is computable in the\nbrowser \u2014 both are A2 server code. Round-tripping the zip out through\n`GET /flows/{id}/export` and back in as base64 would still answer only the\nfirst of the three.",
         "properties": {
@@ -14456,6 +14931,20 @@
             ],
             "title": "Error"
           },
+          "logs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logs"
+          },
           "node_id": {
             "anyOf": [
               {
@@ -15100,6 +15589,20 @@
             ],
             "title": "Iteration"
           },
+          "logs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logs"
+          },
           "model": {
             "anyOf": [
               {
@@ -15217,6 +15720,7 @@
           "duration_ms",
           "error",
           "variables",
+          "logs",
           "tokens_in",
           "tokens_out",
           "cost_usd",
@@ -15340,6 +15844,35 @@
           "updated"
         ],
         "title": "SyncImportOut",
+        "type": "object"
+      },
+      "SyncIn": {
+        "description": "What a sync may override, and nothing more.\n\nThe repository, the ref and the path come off the App's own row \u2014 they are\nthe binding, and a request that could point a publish at a different\nrepository would make the binding a suggestion. `credential_id` is here\nrather than on the row because this route is *pull*-triggered: a person or a\nCI job with a workspace credential is asking, and they can name the stored\ncredential to clone with. A push-triggered webhook has no such caller, which\nis why it will need the binding column this deliberately does not add.",
+        "properties": {
+          "credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "title": "SyncIn",
         "type": "object"
       },
       "SyncResult": {
@@ -15993,7 +16526,8 @@
               "mcp_external",
               "community",
               "code",
-              "curated"
+              "curated",
+              "app"
             ],
             "title": "Kind",
             "type": "string"
@@ -16924,6 +17458,115 @@
         "title": "VectorStorePage",
         "type": "object"
       },
+      "VersionOut": {
+        "properties": {
+          "built_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Built At"
+          },
+          "content_hash": {
+            "title": "Content Hash",
+            "type": "string"
+          },
+          "created": {
+            "default": true,
+            "title": "Created",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "entrypoints": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entrypoints",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "image_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Digest"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "source_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ref"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "content_hash",
+          "entrypoints",
+          "status"
+        ],
+        "title": "VersionOut",
+        "type": "object"
+      },
       "WebhookCaptureOut": {
         "description": "T3.7: the state of one step's \"listen for a test event\" window.",
         "properties": {
@@ -17665,6 +18308,170 @@
           }
         },
         "summary": "List Approvals"
+      }
+    },
+    "/v1/apps": {
+      "get": {
+        "description": "Every App in this workspace, newest first. See `list_apps`.",
+        "operationId": "list_apps_v1_v1_apps_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AppOut"
+                  },
+                  "title": "Response List Apps V1 V1 Apps Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Apps V1",
+        "tags": [
+          "apps"
+        ]
+      },
+      "post": {
+        "description": "Register a deployable unit. See `create_app`.\n\n`admin`, not `publish:app`: a key that may publish into an App it was issued\nfor should not be able to create a second one, because the workspace's\ndecision to run a new deployable unit is exactly what the App record is.",
+        "operationId": "create_app_v1_v1_apps_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create App V1",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/apps/{app_id}/versions": {
+      "get": {
+        "description": "This App's published versions, newest first. See `list_versions`.",
+        "operationId": "list_versions_v1_v1_apps__app_id__versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/VersionOut"
+                  },
+                  "title": "Response List Versions V1 V1 Apps  App Id  Versions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Versions V1",
+        "tags": [
+          "apps"
+        ]
+      },
+      "post": {
+        "description": "Publish an immutable version. See `publish`.\n\nThis is the route `tamtree app publish` and `tamtree/publish-action` call,\nand the reason republishing an unchanged tree answers `created=false`\ninstead of rebuilding: wiring this to every push has to be cheap.",
+        "operationId": "publish_v1_v1_apps__app_id__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish V1",
+        "tags": [
+          "apps"
+        ]
       }
     },
     "/v1/assets/{asset_id}/content": {

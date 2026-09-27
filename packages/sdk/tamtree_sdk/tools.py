@@ -38,7 +38,12 @@ class ToolLimits(BaseModel):
 
 class ToolSpec(BaseModel):
     id: str
-    kind: Literal["native", "mcp_external", "community", "code", "curated"]
+    kind: Literal["native", "mcp_external", "community", "code", "curated", "app"]
+    # app (D16): a published, versioned App executed in the workspace's own
+    # runtime pod through `GrpcWorkspaceRuntime`. The App node names the App in
+    # its config (`app@version#entrypoint`); the *runtime* is what `kind`
+    # selects, so this is the same shape of widening `"curated"` was — and the
+    # same reason it is safe: existing plugins never emit it.
     # curated (P14 T7b): a first-party curated-CLI tool — a fixed, non-arbitrary
     # binary invocation (ffmpeg Media node, later image generation, …) run behind
     # `CuratedCliToolRuntime`. The specific tool is named by `entrypoint` (the

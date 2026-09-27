@@ -904,6 +904,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/apps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/code-first-crews/" class="md-nav__link">
         
   
@@ -998,10 +1026,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_14" >
         
           
-          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_14" id="__nav_3_14_label" tabindex="0">
             
   
   
@@ -1019,8 +1047,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_13">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_14">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3164,7 +3192,7 @@
 <tr>
 <td><code>Agent</code></td>
 <td><a href="https://github.com/tamtree/tamtree/blob/main/schemas/Agent.schema.json"><code>schemas/Agent.schema.json</code></a></td>
-<td>open object</td>
+<td>described</td>
 </tr>
 <tr>
 <td><code>Flow</code></td>
@@ -3174,7 +3202,7 @@
 <tr>
 <td><code>KnowledgeBase</code></td>
 <td><a href="https://github.com/tamtree/tamtree/blob/main/schemas/KnowledgeBase.schema.json"><code>schemas/KnowledgeBase.schema.json</code></a></td>
-<td>open object</td>
+<td>described</td>
 </tr>
 <tr>
 <td><code>KnowledgeSource</code></td>
@@ -3194,12 +3222,12 @@
 <tr>
 <td><code>Persona</code></td>
 <td><a href="https://github.com/tamtree/tamtree/blob/main/schemas/Persona.schema.json"><code>schemas/Persona.schema.json</code></a></td>
-<td>open object</td>
+<td>described</td>
 </tr>
 <tr>
 <td><code>Policy</code></td>
 <td><a href="https://github.com/tamtree/tamtree/blob/main/schemas/Policy.schema.json"><code>schemas/Policy.schema.json</code></a></td>
-<td>open object</td>
+<td>described</td>
 </tr>
 <tr>
 <td><code>Skill</code></td>
@@ -3211,7 +3239,52 @@
 <h2 id="kinds">Kinds<a class="headerlink" href="#kinds" title="Permanent link">&para;</a></h2>
 <h3 id="agent"><code>Agent</code><a class="headerlink" href="#agent" title="Permanent link">&para;</a></h3>
 <p>Required: <code>apiVersion</code>, <code>kind</code>, <code>metadata</code>. <code>apiVersion</code> must be <code>tamtree.dev/v1</code>.</p>
-<p><code>spec</code> is an open object — this kind serializes an ad-hoc config dict, so the schema constrains the envelope and not the body.</p>
+<table>
+<thead>
+<tr>
+<th><code>spec</code> field</th>
+<th>Required</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>allow_general_subagents</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>instructions</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>knowledge_bases</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>memory_mode</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>model_slot</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>model_tier</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>persona</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>policies</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>skills</code></td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
 <h3 id="flow"><code>Flow</code><a class="headerlink" href="#flow" title="Permanent link">&para;</a></h3>
 <p>Required: <code>apiVersion</code>, <code>kind</code>, <code>metadata</code>. <code>apiVersion</code> must be <code>tamtree.dev/v1</code>.</p>
 <table>
@@ -3258,7 +3331,44 @@
 </table>
 <h3 id="knowledgebase"><code>KnowledgeBase</code><a class="headerlink" href="#knowledgebase" title="Permanent link">&para;</a></h3>
 <p>Required: <code>apiVersion</code>, <code>kind</code>, <code>metadata</code>. <code>apiVersion</code> must be <code>tamtree.dev/v1</code>.</p>
-<p><code>spec</code> is an open object — this kind serializes an ad-hoc config dict, so the schema constrains the envelope and not the body.</p>
+<table>
+<thead>
+<tr>
+<th><code>spec</code> field</th>
+<th>Required</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>chunk_overlap_pct</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>chunk_target_tokens</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>description</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>retriever_filters</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>retriever_min_score</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>retriever_mode</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>retriever_top_k</code></td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
 <h3 id="knowledgesource"><code>KnowledgeSource</code><a class="headerlink" href="#knowledgesource" title="Permanent link">&para;</a></h3>
 <p>Required: <code>apiVersion</code>, <code>kind</code>, <code>metadata</code>. <code>apiVersion</code> must be <code>tamtree.dev/v1</code>.</p>
 <table>
@@ -3368,10 +3478,40 @@
 </table>
 <h3 id="persona"><code>Persona</code><a class="headerlink" href="#persona" title="Permanent link">&para;</a></h3>
 <p>Required: <code>apiVersion</code>, <code>kind</code>, <code>metadata</code>. <code>apiVersion</code> must be <code>tamtree.dev/v1</code>.</p>
-<p><code>spec</code> is an open object — this kind serializes an ad-hoc config dict, so the schema constrains the envelope and not the body.</p>
+<table>
+<thead>
+<tr>
+<th><code>spec</code> field</th>
+<th>Required</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>content_md</code></td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
 <h3 id="policy"><code>Policy</code><a class="headerlink" href="#policy" title="Permanent link">&para;</a></h3>
 <p>Required: <code>apiVersion</code>, <code>kind</code>, <code>metadata</code>. <code>apiVersion</code> must be <code>tamtree.dev/v1</code>.</p>
-<p><code>spec</code> is an open object — this kind serializes an ad-hoc config dict, so the schema constrains the envelope and not the body.</p>
+<table>
+<thead>
+<tr>
+<th><code>spec</code> field</th>
+<th>Required</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>content_md</code></td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>enforcement</code></td>
+<td>no</td>
+</tr>
+</tbody>
+</table>
 <h3 id="skill"><code>Skill</code><a class="headerlink" href="#skill" title="Permanent link">&para;</a></h3>
 <p>Required: <code>apiVersion</code>, <code>kind</code>, <code>metadata</code>. <code>apiVersion</code> must be <code>tamtree.dev/v1</code>.</p>
 <table>

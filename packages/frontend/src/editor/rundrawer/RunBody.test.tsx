@@ -204,6 +204,7 @@ describe('RunBody’s Steps | Timing toggle', () => {
     items_out: null,
     ports: null,
     variables: null,
+    logs: null,
   };
 
   it('is offered in expanded mode only', () => {

@@ -13,12 +13,20 @@ export const KEY_SCOPES = [
   'write:flows',
   'read:usage',
   'read:assets',
+  'read:apps',
+  'publish:app',
   'admin',
 ] as const;
 export type KeyScope = (typeof KEY_SCOPES)[number];
 
-/** A fresh key defaults to the run and flow scopes; `read:usage` (spend),
- * `read:assets` (files runs saved) and `admin` are opt-in. */
+/**
+ * A fresh key defaults to the run and flow scopes. Everything else is opt-in:
+ * `admin`; `read:usage` (spend) and `read:assets` (files runs saved); and the
+ * App scopes (D16). `publish:app` ships new code into the workspace's runtime,
+ * which is not what someone reaches for when they tick "make me a key to
+ * trigger a run" — a CI publisher is a deliberate second key, and the docs say
+ * to give it `publish:app` and nothing else.
+ */
 export const DEFAULT_KEY_SCOPES: KeyScope[] = ['run:flow', 'read:runs', 'write:flows'];
 
 export const SCOPE_LABELS: Record<KeyScope, string> = {
@@ -27,6 +35,8 @@ export const SCOPE_LABELS: Record<KeyScope, string> = {
   'write:flows': 'Manage workflows',
   'read:usage': 'Read spend',
   'read:assets': 'Download run files',
+  'read:apps': 'Read Apps',
+  'publish:app': 'Publish App versions',
   admin: 'Full access',
 };
 

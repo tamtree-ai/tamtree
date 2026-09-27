@@ -36,7 +36,11 @@ if TYPE_CHECKING:
     from tamtree_sdk.http_client import SafeHttpClient
 
     from tamtree_engine.models import (
+        AppBuildResult,
+        AppBuildTarget,
+        AppDeploymentReconcileResult,
         CodePackageResolveResult,
+        EgressGatewayResult,
         ErrorReport,
         EvalCaseOutcome,
         EvalPlan,
@@ -53,6 +57,7 @@ if TYPE_CHECKING:
         PromotionGateItem,
         PromotionOutcome,
         PublishedFlow,
+        RuntimeReconcileResult,
         SkillScanResult,
         StepRecord,
         TriggeredRun,
@@ -93,6 +98,7 @@ __all__ = [
     "SkillSource",
     "TraceStore",
     "WorkspaceObjectStore",
+    "WorkspaceRuntimeReconciler",
     "draft_definition_key",
     "nested_trigger_input_key",
     "run_options_key",
@@ -917,6 +923,118 @@ class PartitionMaintainer(Protocol):
     created, so a steady-state tick reports 0."""
 
     async def ensure_partitions(self, *, now: "datetime", months_ahead: int) -> int: ...
+
+
+@runtime_checkable
+class WorkspaceRuntimeReconciler(Protocol):
+    """D16 batch 3: the App Runtime's actuator seam — the thing that makes
+    `workspace_runtimes` describe a cluster rather than an intention.
+
+    Swept by `WorkspaceRuntimeSweepWorkflow` in `tamtree-system`, so like
+    `KbSyncScanner` it reads across workspaces and its methods carry the
+    workspace rather than assuming one. The split of responsibility is the point
+    of the seam: the workflow decides *when* and *how many*, and the
+    implementation decides what a runtime in a given state needs — installing a
+    chart, dialing a pod, tearing one down — because all three of those are
+    control-plane knowledge the engine has no business holding.
+
+    Nothing here returns a channel, an endpoint or a credential. The engine
+    worker dispatches tenant code through `ToolRuntime`; that this seam and that
+    driver both end up talking to the same pod is a fact about the deployment,
+    not a coupling the engine can see.
+    """
+
+    async def scan(self, *, limit: int) -> list[str]:
+        """Workspaces whose runtime needs attention, most stale first: every row
+        that is not `ready`, plus `ready` rows whose health report has aged out.
+        Bounded by `limit`; the remainder stay actionable for the next tick."""
+        ...
+
+    async def reconcile(self, workspace_id: str) -> "RuntimeReconcileResult":
+        """Apply this workspace's desired state, dial what is running, and write
+        back what was observed. Idempotent: a repeated call on an unchanged
+        runtime re-probes and reports `changed=False`, which is what makes the
+        activity safe under at-least-once execution."""
+        ...
+
+    async def reconcile_egress(self) -> "EgressGatewayResult":
+        """Render every workspace's egress policy into the shared gateway
+        (D16 batch 5), and apply it if it changed.
+
+        The one method here that takes no workspace, because the thing it
+        actuates is deliberately shared: the gateway is one Envoy holding every
+        tenant's allowlist, with a listener per workspace, and the listener's
+        port is what identifies a tenant to it. Reconciling it per workspace
+        would mean each apply rewriting the policy of every other one.
+
+        Called once per tick, before the fan-out. A deployment with no gateway
+        answers `applied=False` over an empty fleet rather than failing, the way
+        every other seam here answers when the component it drives is absent."""
+        ...
+
+
+@runtime_checkable
+class AppDeployments(Protocol):
+    """D-RT10 (a): what makes a built App image actually run.
+
+    Separate from `AppBuilder` because it answers a different question at a
+    different time — the builder turns one published version into an image, and
+    this makes the cluster hold a pod for every version a flow still pins. One
+    call per tick, because the sweep converges on a desired set rather than
+    reacting to events: a missed tick, a duplicated tick and a worker that died
+    halfway all come right on the next one.
+
+    Nothing about *how* a pod is made is visible here. The chart, its isolation
+    floor and its NetworkPolicy live in the runtime repository, behind the
+    control-plane implementation of this Protocol.
+    """
+
+    async def reconcile(self) -> "AppDeploymentReconcileResult":
+        """Install what should be running, remove what should not, and say how
+        much moved. A deployment with no chart configured answers zeroes."""
+        ...
+
+
+@runtime_checkable
+class AppBuilder(Protocol):
+    """D16 batch 6: Pipeline B's seam — what turns a published App version into
+    an image the workspace's runtime can run.
+
+    Swept by `AppBuildSweepWorkflow` in `tamtree-system`, so like
+    `WorkspaceRuntimeReconciler` it reads across workspaces and its methods
+    carry the workspace rather than assuming one.
+
+    Nothing about *how* an image is made is visible here, and that is the point:
+    the Dockerfile, the BuildKit address, the registry and the scanner all live
+    in the runtime repository, behind the control-plane implementation of this
+    Protocol. The engine decides when to build and how many at once; it holds no
+    opinion about what an App image contains.
+    """
+
+    async def scan(self, *, limit: int) -> list["AppBuildTarget"]:
+        """Versions Pipeline B should build, oldest publish first: everything
+        `pending`, plus `building` rows whose builder went away mid-build.
+        Bounded by `limit`; the rest stay actionable for the next tick."""
+        ...
+
+    async def collect(self) -> int:
+        """Delete every App image nothing can run any more, fleet-wide, and
+        answer how many went (D16 batch 6, REM-7).
+
+        Swept on its own schedule rather than with the builds: it lists a whole
+        registry catalog, and nothing downstream cares whether a superseded
+        image lingers another hour. A deployment with no reaper answers 0 — the
+        same "absent component" shape every other seam here takes."""
+        ...
+
+    async def build(self, workspace_id: str, version_id: str) -> "AppBuildResult":
+        """Build one version and write down what was built.
+
+        Idempotent under at-least-once execution: the implementation claims the
+        row before building and a second caller finds nothing to claim, so a
+        retried activity reports the version's current status rather than
+        building it twice."""
+        ...
 
 
 @runtime_checkable

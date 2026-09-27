@@ -414,6 +414,13 @@ class FakeExecutionContext:
         self.logger = logging.getLogger("tamtree.testing")
         self.events: list[RunEvent] = []
         self.usage: list[dict[str, Any]] = []
+        # D16 (F): what `report_logs` collected, in call order — a node test
+        # asserts on this the way it asserts on `usage`. `None` until a node
+        # reports, mirroring the engine's own context: a node that reported an
+        # empty capture and one that never reported are different facts on the
+        # step row, and a fake that started at `[]` would let a test asserting
+        # the first pass without the call ever happening.
+        self.logs: list[str] | None = None
         # §6.7 `$vars`: the dispatch snapshot, and the buffer a node writes into.
         self.variable_updates: dict[str, Any] = {}
         self._variables = dict(variables or {})
@@ -513,6 +520,12 @@ class FakeExecutionContext:
                 "cost_usd": cost_usd,
             }
         )
+
+    def report_logs(self, lines: list[str]) -> None:
+        """§17.3 (D16 F): buffer what the step printed. Uncapped here — the
+        cap is the engine's, and a node test wants to see what the node
+        actually reported rather than what a store would keep of it."""
+        self.logs = [*(self.logs or []), *lines]
 
     def variables(self) -> dict[str, Any]:
         """§17.3: the run's variables as of dispatch — a copy, and without this

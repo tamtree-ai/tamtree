@@ -27,6 +27,7 @@ from tamtree_sdk import (
     NodeConfigurationError,
     NodeInstance,
     NodeManifest,
+    StepExecutionError,
 )
 from tamtree_sdk.errors import RunError, TamtreeRunError
 from tamtree_sdk.events import (
@@ -113,6 +114,7 @@ from tamtree_engine.models import (
     TraceRetentionResult,
     TriggeredRun,
     WorkflowPlan,
+    capped_logs,
     capped_variables,
 )
 from tamtree_engine.polling import PER_ITEM_RUN_CAP, FeedTooLargeError, diff_poll_items
@@ -550,14 +552,21 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
     existing (unclassified, boundary-owned) path for every other node error
     untouched.
 
-    Two shapes qualify, and for the same reason: both are the flow saying
-    something the platform cannot fix. An `ExpressionError` is a `{{ }}` that
-    does not work out; a `NodeConfigurationError` is a node declaring itself
-    unrunnable as configured — a blank required parameter, a knowledge base
-    left unchosen, an empty Code step. Without a `RunError` here the workflow's
-    `_run_error` finds nothing in the chain and falls back to
-    `platform.unexpected`, whose sentence tells the author "this is not caused
-    by your workflow configuration" about the one thing that is.
+    Three shapes qualify, and for the same reason: all three are the flow
+    saying something the platform cannot fix. An `ExpressionError` is a `{{ }}`
+    that does not work out; a `NodeConfigurationError` is a node declaring
+    itself unrunnable as configured — a blank required parameter, a knowledge
+    base left unchosen, an empty Code step; a `StepExecutionError` is a step
+    that ran on the tenant's behalf and failed on its own terms, which is what
+    a `KeyError` in a Code step or a raise inside a published App is. Without a
+    `RunError` here the workflow's `_run_error` finds nothing in the chain and
+    falls back to `platform.unexpected`, whose sentence tells the author "this
+    is not caused by your workflow configuration" about the one thing that is.
+
+    The third is the only one that stays **retryable** — see the
+    `non_retryable=` computation at the boundary, which is deliberately not
+    widened to it. Blame and retryability are separate questions, and a step
+    that failed on its own terms can still succeed on attempt two.
     """
     if isinstance(error, ExpressionError):
         return (
@@ -573,6 +582,13 @@ def _authoring_run_error(error: Exception, node_id: str) -> tuple[RunError, ...]
         # carried verbatim), and `workflow` category is what keeps it from
         # being sanitized away on the way to the banner.
         return (RunError.of("workflow.invalid_definition", str(error), node_id=node_id),)
+    if isinstance(error, StepExecutionError):
+        # Same contract, different fix: the sentence is the author's to read
+        # rather than to act on by editing a parameter. `run_code` writes every
+        # one of these for the person who wrote the step, and a `platform`
+        # banner over their own `KeyError` apologised for an outage that never
+        # happened while hiding the traceback's last line.
+        return (RunError.of("workflow.step_failed", str(error), node_id=node_id),)
     return ()
 
 
@@ -1467,6 +1483,11 @@ class PipelineActivities:
                     # D-V4 means a failed node wrote nothing, so this is exactly
                     # what the step was dispatched with.
                     variables=_state_snapshot(inp.variables),
+                    # D16 (F): what it printed before it broke — the half of a
+                    # failed step the author actually reads. Reported by the
+                    # node before it raised, so this is the same buffer the
+                    # success path drains.
+                    logs=capped_logs(exec_ctx.logs),
                     error={
                         **_step_error_bag(error),
                         # T3.2: how many items went down with this step. A step
@@ -1535,6 +1556,10 @@ class PipelineActivities:
                 # is how a node carries that intent across the layer boundary.
                 # An expression error is deterministic for the same reason: the
                 # inputs a retry re-evaluates are the ones already loaded.
+                # `StepExecutionError` is deliberately **not** in this list even
+                # though it is classified above: it says whose failure this is,
+                # not whether repeating it could help, and a step that ran and
+                # went wrong keeps the retry budget it has always had.
                 non_retryable=isinstance(error, NodeConfigurationError | ExpressionError),
             ) from error
         finally:
@@ -1579,6 +1604,7 @@ class PipelineActivities:
                 items_out=items_out,
                 ports=ports,
                 variables=state,
+                logs=capped_logs(exec_ctx.logs),
             )
         )
         await self._publish(
@@ -2908,6 +2934,12 @@ class _NodeExecutionContext:
         self.logger = logging.getLogger(f"tamtree.run.{run.run_id}.{node.id}")
         self.events: list[RunEvent] = []
         self.usage: list[dict[str, Any]] = []  # §17.3 report_usage records (P4.9)
+        # D16 (F): what the node's authored code printed, in order. Drained
+        # onto the step row by `_execute_step`, on the failure path too.
+        # `None` until a node reports, so a Set node's row records "never
+        # captured" rather than a measured "it printed nothing" — the two are
+        # different facts and the run view renders them differently.
+        self.logs: list[str] | None = None
         # §6.7 `$vars` (D-V4): `variable_updates` is the write buffer this step
         # fills through `set_variable`; `_variables` is the read-only snapshot
         # expressions resolve against, fixed at dispatch (D-V5).
@@ -3099,6 +3131,18 @@ class _NodeExecutionContext:
                 "cost_usd": cost_usd,
             }
         )
+
+    def report_logs(self, lines: list[str]) -> None:
+        """§17.3 (D16 F): buffer what this step's code printed. `_execute_step`
+        writes it onto the `run_steps` row — like `report_usage`, deliberately
+        not the event stream, which a deployment may have off and which the run
+        view refetches the row on anyway.
+
+        Uncapped here; `capped_logs` trims once, at the write. Capping per call
+        would let a node that reports twice keep twice as much. Reporting an
+        empty list is meaningful: it is a node saying its code ran and printed
+        nothing."""
+        self.logs = [*(self.logs or []), *lines]
 
     def variables(self) -> dict[str, Any]:
         """§17.3: this run's workflow variables as of this step's dispatch.

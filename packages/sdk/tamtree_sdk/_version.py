@@ -431,4 +431,136 @@ from typing import Final
 # must not be able to switch off a resource control. A backend that declines it
 # owes a replacement ceiling and the docstring says so.
 
-CONTRACTS_VERSION: Final = "1.36.0"
+#
+# ── Merge note (2026-09-27, S6 of the SDK separation) ─────────────────────────
+# `main` and the external-runtime branch both numbered their changes from 1.31.0
+# while apart, so 1.32.0 to 1.36.0 meant two different things. On merge, `main`'s
+# entries above kept their numbers and the branch's below moved up by five:
+# its 1.32.0 to 1.40.0 are now 1.37.0 to 1.45.0. The `tamtree-sdk 1.40.0` once
+# rehearsed on TestPyPI (deleted 2026-09-27) is this file's 1.45.0. Planning notes
+# written on the branch before this date use the old numbers.
+# 1.37.0 (external-runtime batch 1, D16): additive — a new `tamtree_sdk.sandbox`
+# module. The SEC-D1 primitives (`run_sandboxed`, `sandbox_env`,
+# `safe_workdir_path`, `SandboxResult`, `PayloadTooLarge`, `UnsafeWorkdirPath`,
+# `netns_isolation_available`, `MAX_PAYLOAD_BYTES`, `DEFAULT_FSIZE_BYTES`) move
+# here unchanged from `tamtree_nodes.sandbox` — same code, same behaviour, both
+# in-tree callers (`code.py`, `curated.py`) repointed. The bump is for 1.25.0's
+# and 1.22.0's reason: new importable surface, even where the objects are not
+# new.
+# It moves because the App Runtime agent (D16) ships from `tamtree-runtime`, a
+# different repo, and applies these controls inside the workspace pod. It gets
+# them by installing this wheel — which is what keeps "the isolation logic is
+# not forked" true across a repo boundary, as a pinned dependency rather than a
+# promise. Stdlib-only, so `packages/sdk` gained no dependency and the §20.1
+# kernel boot is unaffected.
+# Unlike 1.22.0's `kb_config`, no re-export is left behind under the old
+# spelling: `tamtree_nodes.sandbox` was never plugin-facing vocabulary, it is
+# the SEC-D1 machinery itself, and a second importable name for the security
+# boundary is the one thing this move exists to prevent. An out-of-tree importer
+# (there is no known one) updates the import path. `^1.x` pins load unchanged.
+# 1.38.0 (external-runtime batch 1, D16): additive — `ToolSpec.kind` gains
+# `"app"`, a published versioned App executed in the workspace's own runtime pod
+# through `GrpcWorkspaceRuntime`, and `tamtree_sdk.workspace_runtime` is the new
+# module holding that driver. The kind is the same widening as 1.4.0's
+# `"curated"` and backward-compatible for the same reason: existing plugins
+# never emit it.
+# The driver's dependencies (`grpcio`, `tamtree-runtime-proto`) are an optional
+# extra imported lazily, so a zero-extension kernel boots with neither installed
+# — importing `tamtree_sdk` does not import grpc, and selecting this driver
+# without the extra fails with a message that names it. The App *node* is batch
+# 6; the kind lands here early because a driver branch no ToolSpec can reach is
+# dead code, and dead code is not testable. `^1.x` pins load unchanged.
+# 1.39.0 (external-runtime batch 6, D16): additive — `tamtree_sdk.workspace_runtime`
+# names its three configuration refusals (`CLIENT_NOT_INSTALLED`,
+# `NO_WORKSPACE_RUNTIME`, `NO_APP_RUNTIME_CONFIGURED`) and exports
+# `is_runtime_configuration_refusal()` so a node can tell "this deployment cannot
+# run this step" from "this step ran and failed". The first is non-retryable and
+# an operator's to fix, so it is now raised as `NodeConfigurationError` and
+# reaches the caller verbatim rather than as a `platform.unexpected` error ref;
+# the second is unchanged. Constants and one predicate only — no Protocol gained
+# a member, and a driver that ignores all four behaves exactly as before, so
+# `^1.x` pins load unchanged.
+# 1.40.0 (external-runtime batch 7, D16): additive — `tamtree_sdk.sandbox`
+# gains `SandboxSetupError`, raised when a SEC-D1 control could not be applied
+# and the command therefore never ran. It exists because the controls moved out
+# of a `preexec_fn` and into a post-exec shim (`_sandbox_shim`, private), which
+# is a change of mechanism rather than of behaviour: the same controls, in the
+# same order, on the same process the command becomes.
+# The mechanism had to change because `preexec_fn` is what makes CPython
+# `fork()` instead of `vfork()`, and a `fork()` runs every `pthread_atfork`
+# handler the process has registered — gRPC's among them, in a child holding
+# copies of locks nobody will unlock. In the App Runtime agent that aborted the
+# sandbox child at a measured ~4 % of Code steps; the engine worker holds the
+# same channels through `GrpcWorkspaceRuntime`, so it had the same window.
+# Callers see two differences, both narrowing: a failure to drop privileges is
+# now `SandboxSetupError` rather than an opaque `SubprocessError`, and it can
+# no longer be confused with the code exiting non-zero. Everything else — the
+# rlimits, the netns, the workdir, the caps, the exit codes, `FileNotFoundError`
+# for a command that does not exist — is unchanged. `^1.x` pins load unchanged.
+# 1.41.0 (external-runtime batch 8, D16): `EndpointResolver.resolve()` takes the
+# tool `kind` being dispatched (`resolve(workspace_id, *, kind="code")`), and
+# `GrpcWorkspaceRuntime` passes it. Widening a Protocol method, so it is not
+# purely additive: an out-of-tree resolver (there is no known one) must accept
+# the keyword — `StaticEndpointResolver` and the control plane's own
+# `PostgresEndpointResolver` are updated here, and `EndpointResolver` is
+# `runtime_checkable` by name only, so an old implementation fails at the call
+# rather than at the isinstance.
+# It exists because the answer to "where does this workspace execute" now
+# depends on what is being executed. SEC-D3's isolation floor gates the
+# `code_node` entitlement; a deployment whose operator has declared its cluster
+# single-tenant (`TAMTREE_APP_RUNTIME_RUNTIME_CLASS=""`) runs its runtime and
+# App pods with no kernel-isolating runtimeClass, and there a published App —
+# admin-deployed, scanned, digest-pinned, in a pod installed from the very same
+# setting as the workspace runtime beside it — may run where a pasted snippet
+# may not. Which kinds the floor gates is the control plane's policy, so the
+# kind travels to the resolver rather than the policy travelling to the driver.
+# `^1.x` pins load unchanged.
+# 1.42.0 (external-runtime batch 8, D16): additive — `APP_WAKE_BUDGET_S` and
+# `GrpcWorkspaceRuntime(wake_budget_s=…)`. An App step's client deadline is
+# widened by the budget so the *agent* can wait out a pod that is not serving
+# yet; a Code step's is unchanged. D-RT10 (a) gives a pinned App version a
+# Deployment of its own, so the first call after a publish arrives mid-rollout,
+# and `retry_on_fail` is off by default — that was a failed run for a pod that
+# was seconds from ready. The waiting belongs to the agent because it is the
+# only process with a route to that pod; the grant belongs here because the
+# deadline does. Keyword-only with a default, and no Protocol gained a member,
+# so `^1.x` pins load unchanged.
+# 1.43.0 (external-runtime batch 9, D16): `ExecutionContext.report_logs(lines)`
+# — the seam that carries a step's captured stdout out of the worker log and
+# onto its `run_steps` row, where the run view can show it to the tenant who
+# wrote the code. Not purely additive: it is a new member on a
+# `runtime_checkable` Protocol, so an out-of-tree *implementation* of
+# `ExecutionContext` must grow it. Consumers are unaffected — a node that never
+# calls it behaves identically, and `^1.x` pins load unchanged. In-tree there
+# are exactly three implementations (the engine's `_NodeExecutionContext`, the
+# SDK's `FakeExecutionContext`, and this Protocol) and all three are updated
+# here.
+# It exists because a Code step and an App step both captured `print()`,
+# returned it with the result, and then dropped it into `ctx.logger` — the
+# platform's log, an operator's view. The author of the code had no way to read
+# their own output back, which `docs/extend/apps.md` said in as many words.
+# 1.44.0 (external-runtime batch 10, D16/D-RT9): additive — `tamtree_sdk.
+# app_calling`, the App calling convention as code. `render_call` and
+# `app_paths` were the App pod agent's, in the proprietary runtime repo; they
+# are here because `tamtree app run` has to reproduce a hosted App call exactly
+# and lives in this repo, which cannot import that one. Same argument as
+# `tamtree_sdk.sandbox` in 1.37.0: a security- or contract-shaped rule with two
+# implementations is two implementations that agree until the first fix lands
+# in one of them. The agent's `app_exec` is now an adapter over this module,
+# and the generated launcher text is unchanged — a byte of drift there is a
+# behaviour change for every published App. New module, nothing existing
+# altered, so `^1.x` pins load unchanged.
+# 1.45.0 (external-runtime, twelfth session): additive — `StepExecutionError`,
+# the mirror of `NodeConfigurationError` for a step that *ran* and went wrong,
+# plus the `workflow.step_failed` code the engine classifies it as. A node
+# raising it gets a retryable step failure whose banner carries `str(error)`
+# verbatim instead of `platform.unexpected`'s fixed apology.
+# It exists because the run banner told the author "this is not caused by your
+# workflow configuration" about a `KeyError` in code they wrote: a code-family
+# node signalled "the step ran and failed" with a bare `RuntimeError`, which the
+# boundary cannot tell apart from a fault of ours and therefore sanitizes. The
+# message survived on the step row and nowhere else. New exception class and a
+# new code in an append-only table, nothing existing altered, so `^1.x` pins
+# load unchanged — and a node that keeps raising `RuntimeError` keeps exactly
+# the behaviour it has today.
+CONTRACTS_VERSION: Final = "1.45.0"

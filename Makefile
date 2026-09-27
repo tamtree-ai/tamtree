@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build docs-shots clean monitoring-sync monitoring-sync-check
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build docs-shots clean monitoring-sync monitoring-sync-check wheels publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -232,3 +232,41 @@ test: ## pytest + the JS test suites
 
 clean: ## stop the dev infra and delete its volumes (destroys local data)
 	$(COMPOSE) down -v
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Publishing `tamtree-sdk` (D16 / the App Runtime split).
+#
+# The App Runtime agent lives in another repo and *installs* this kernel rather
+# than reimplementing it — that is what makes "byte-identical output through
+# either driver" a property of the code. Until the wheel exists, the agent
+# resolves it from a sibling checkout, which is the debt the split was meant to
+# avoid.
+#
+# `wheels` deliberately builds into a directory of its own rather than the
+# workspace-wide `dist/`: this repo has eleven `tamtree-*` packages, and
+# `uv publish dist/*` on a directory holding all of them would claim eleven
+# names at once, with no undo. The gate reads the directory, not the intent.
+#
+# This list is the same decision as `PUBLISHABLE` in scripts/check_publish.py,
+# and a test asserts the two agree.
+PUBLIC_PACKAGES = tamtree-sdk
+
+wheels: ## build the publishable wheel(s) into dist/public
+	rm -rf dist/public
+	$(foreach pkg,$(PUBLIC_PACKAGES),uv build --package $(pkg) --out-dir dist/public &&) true
+
+# PUBLISH_URL is the only knob, and it is deliberately the only one: the gate
+# derives the index it *reads* from the URL the upload *writes* to. An earlier
+# version took them separately, so a TestPyPI rehearsal was gated by asking
+# PyPI — the gate passed and TestPyPI rejected the upload as a duplicate.
+PUBLISH_URL ?= https://upload.pypi.org/legacy/
+
+publish-check: ## the gate: right package, installable, right version, not already on the target index
+	uv run python scripts/check_publish.py --check-index --publish-url $(PUBLISH_URL)
+
+# Not run by `make gates`, and not run by CI: uploading is a human act with a
+# credential, and this target is the last thing that happens before it. It
+# refuses to be the thing that surprises anyone — the gate runs first, every
+# time, and `uv publish` reads its token from UV_PUBLISH_TOKEN.
+publish-wheels: wheels publish-check ## build, gate, then upload dist/public (needs UV_PUBLISH_TOKEN)
+	uv publish --publish-url $(PUBLISH_URL) dist/public/*

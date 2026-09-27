@@ -9,14 +9,14 @@ The committed JSON Schemas for every resource kind. They are generated from the 
 
 | Kind | Schema | `spec` |
 |---|---|---|
-| `Agent` | [`schemas/Agent.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Agent.schema.json) | open object |
+| `Agent` | [`schemas/Agent.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Agent.schema.json) | described |
 | `Flow` | [`schemas/Flow.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Flow.schema.json) | described |
-| `KnowledgeBase` | [`schemas/KnowledgeBase.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/KnowledgeBase.schema.json) | open object |
+| `KnowledgeBase` | [`schemas/KnowledgeBase.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/KnowledgeBase.schema.json) | described |
 | `KnowledgeSource` | [`schemas/KnowledgeSource.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/KnowledgeSource.schema.json) | described |
 | `ModelProfile` | [`schemas/ModelProfile.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/ModelProfile.schema.json) | open object |
 | `Node` | [`schemas/Node.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Node.schema.json) | described |
-| `Persona` | [`schemas/Persona.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Persona.schema.json) | open object |
-| `Policy` | [`schemas/Policy.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Policy.schema.json) | open object |
+| `Persona` | [`schemas/Persona.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Persona.schema.json) | described |
+| `Policy` | [`schemas/Policy.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Policy.schema.json) | described |
 | `Skill` | [`schemas/Skill.schema.json`](https://github.com/tamtree/tamtree/blob/main/schemas/Skill.schema.json) | described |
 
 ## Kinds
@@ -25,7 +25,17 @@ The committed JSON Schemas for every resource kind. They are generated from the 
 
 Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1`.
 
-`spec` is an open object — this kind serializes an ad-hoc config dict, so the schema constrains the envelope and not the body.
+| `spec` field | Required |
+|---|---|
+| `allow_general_subagents` | no |
+| `instructions` | no |
+| `knowledge_bases` | no |
+| `memory_mode` | no |
+| `model_slot` | no |
+| `model_tier` | no |
+| `persona` | no |
+| `policies` | no |
+| `skills` | no |
 
 ### `Flow`
 
@@ -46,7 +56,15 @@ Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1
 
 Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1`.
 
-`spec` is an open object — this kind serializes an ad-hoc config dict, so the schema constrains the envelope and not the body.
+| `spec` field | Required |
+|---|---|
+| `chunk_overlap_pct` | no |
+| `chunk_target_tokens` | no |
+| `description` | no |
+| `retriever_filters` | no |
+| `retriever_min_score` | no |
+| `retriever_mode` | no |
+| `retriever_top_k` | no |
 
 ### `KnowledgeSource`
 
@@ -92,13 +110,18 @@ Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1
 
 Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1`.
 
-`spec` is an open object — this kind serializes an ad-hoc config dict, so the schema constrains the envelope and not the body.
+| `spec` field | Required |
+|---|---|
+| `content_md` | no |
 
 ### `Policy`
 
 Required: `apiVersion`, `kind`, `metadata`. `apiVersion` must be `tamtree.dev/v1`.
 
-`spec` is an open object — this kind serializes an ad-hoc config dict, so the schema constrains the envelope and not the body.
+| `spec` field | Required |
+|---|---|
+| `content_md` | no |
+| `enforcement` | no |
 
 ### `Skill`
 

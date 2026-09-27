@@ -28,7 +28,14 @@ from tamtree_engine.expressions import ExpressionError
 from tamtree_engine.models import DeliveryRequest, EmitOutputInput, FinalizeRunInput
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
 from tamtree_engine.workflows import _run_error
-from tamtree_sdk import ExecutionContext, FlowDefinition, Item, NodeManifest, PluginRegistry
+from tamtree_sdk import (
+    ExecutionContext,
+    FlowDefinition,
+    Item,
+    NodeManifest,
+    PluginRegistry,
+    StepExecutionError,
+)
 from tamtree_sdk.errors import ErrorCategory, RunError
 from tamtree_sdk.flowdef import NodeInstance
 from tamtree_sdk.groups import GROUP_NODES
@@ -110,10 +117,14 @@ class FailNode:
         outputs=[{"name": "main"}, {"name": "error", "type": "error"}],
     )
     attempts: ClassVar[int] = 0
+    #: What it raises. A bare `RuntimeError` is a fault with no owner declared —
+    #: the boundary sanitizes it. Swapped for `StepExecutionError` by the tests
+    #: that care about the difference; reset between tests like `attempts`.
+    raises: ClassVar[type[Exception]] = RuntimeError
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
         FailNode.attempts += 1
-        raise RuntimeError("boom")
+        raise FailNode.raises("boom")
 
 
 class CaptureNode:
@@ -305,6 +316,7 @@ def client(env: WorkflowEnvironment) -> Client:
 @pytest.fixture(autouse=True)
 def _reset_test_nodes() -> None:
     FailNode.attempts = 0
+    FailNode.raises = RuntimeError
     CaptureNode.received = {}
     VarWriteNode.attempts = 0
     VarWriteNode.fail_first = False
@@ -622,6 +634,76 @@ class TestExpressionFailureReachesTheAuthor:
         assert "The 'text' parameter" in failure.message
         assert "$json['missing'] is empty (null)" in failure.message
         assert "NoneType" not in failure.message
+
+
+class TestAStepThatRanAndFailedReachesTheAuthorToo:
+    """The other half of the same bug, found on a cluster: an App step whose
+    tenant-authored code raised `ValueError` bannered as `platform.unexpected`
+    — *"An internal error occurred while running this workflow. This is not
+    caused by your workflow configuration"* — over a line the tenant wrote.
+
+    The message existed and was correct; it just never left the step row. A
+    code-family node signalled "this ran and went wrong" with a bare
+    `RuntimeError`, which is indistinguishable from a fault of ours, so the
+    boundary did the safe thing and sanitized it. `StepExecutionError` is the
+    node saying whose failure it is — and, unlike the two shapes above, it
+    stays retryable, because blame and retryability are different questions.
+    """
+
+    def test_the_banner_carries_the_step_s_own_sentence(self) -> None:
+        raised = ApplicationError(
+            "irrelevant",
+            *_authoring_run_error(
+                StepExecutionError("Code node failed: KeyError: 'name'"), "code_1"
+            ),
+            type="StepExecutionError",
+        )
+        failure = _run_error(raised)
+        assert failure.code == "workflow.step_failed"
+        assert failure.category is ErrorCategory.WORKFLOW  # not platform: their code
+        assert failure.node_id == "code_1"
+        assert failure.message == "Code node failed: KeyError: 'name'"
+
+    def test_a_bare_runtime_error_is_still_the_boundary_s(self) -> None:
+        """The narrowness is the point. A node that has not declared the failure
+        the author's keeps the sanitized banner and the `ERR-` ref, which is
+        what `platform.unexpected` is for."""
+        assert _authoring_run_error(RuntimeError("boom"), "fetch") == ()
+
+    async def test_it_is_classified_without_becoming_non_retryable(self, client: Client) -> None:
+        """The regression this pairs with: `NodeConfigurationError` earned its
+        classification *and* a non-retryable flag, and copying that wholesale
+        would have silently taken the retry budget away from every failing Code
+        step. Three attempts, same as the bare `RuntimeError` case in
+        `test_error_path_matrix` — and the classified banner on the way out.
+
+        It also picks up the *other* half of §6.14, which is the reason this
+        test reads differently from `test_node_failure_surfaces_benign` above
+        it: **tenant faults complete the workflow; only ours fail it.** The
+        same flow raising a bare `RuntimeError` ends in a
+        `WorkflowFailureError`, because an unclassified fault is ours by
+        default. Classified as `workflow`, the workflow *completes* and says
+        the run failed — so a `KeyError` in someone's Code step stops counting
+        toward the failed-workflow metric an operator alerts on. That is a real
+        behaviour change and it is the specified one.
+        """
+        FailNode.raises = StepExecutionError
+        ctx, _ = _runtime(_fail_flow("stop", retry_on_fail=True))
+        async with create_worker(client, ctx, TQ_DEFAULT):
+            out = await client.execute_workflow(
+                PipelineWorkflow.run,
+                _run_input("run-step-failed"),
+                id="wf-run-step-failed",
+                task_queue=TQ_DEFAULT,
+            )
+        assert FailNode.attempts == 3  # the author's retry budget, untouched
+        assert out.status == "failed"
+        assert out.failed_node_id == "fail"
+        failure = out.run_error
+        assert failure is not None
+        assert failure.code == "workflow.step_failed"
+        assert failure.category is ErrorCategory.WORKFLOW
+        assert failure.message == "boom"
 
 
 async def test_wait_node_is_durable_timer_and_passes_items_through(client: Client) -> None:

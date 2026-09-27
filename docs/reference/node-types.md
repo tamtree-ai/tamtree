@@ -5,7 +5,7 @@
 
 Every node type registered in a stock instance, straight from its `NodeManifest` — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.
 
-**52 node types** in 9 palette categories.
+**53 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
@@ -13,7 +13,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Connectors | 12 |
 | Data | 5 |
 | Files & media | 4 |
-| Flow | 7 |
+| Flow | 8 |
 | Human | 2 |
 | Knowledge | 4 |
 | Logic | 6 |
@@ -47,7 +47,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `agent_id` | `agent_reference` | yes | — | The reusable agent to run — its instructions, persona, policies, skills and model define the call. |
 | `prompt` | `string` | no | — | What to send the agent. Supports expressions; blank sends the incoming item's text. |
 | `dry_run` | `boolean` | no | `False` | Preview mode: emit the input this step would have sent as its output and make no model call, so the step costs nothing while you get the upstream data right. |
-| `max_tool_calls` | `number` | no | `8` | How many read-only tool calls this step may make before it has to answer. The agent's side-effecting tools never run here — use a Crew for approval-gated work. |
+| `max_tool_calls` | `number` | no | `8` | How many tool calls this step may make before it has to answer. A tool that changes things outside the run needs "Runs without asking" switched on for it on the agent; without that, use a Crew for approval-gated work. |
 | `model_tier` | `string` | no | — | Route this step through a model collection, cascading across its models in order. Ignored when a specific model is set above. |
 
 ### `tamtree.classify`
@@ -365,6 +365,22 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 ## Flow
 
+### `tamtree.app`
+
+**App** — Runs one entrypoint of an App your workspace has published. The App's code sees `items` (the incoming items), `inputs` (your Inputs values) and `variables` (the flow's variables, read-only) — the same shape a Code step sees.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main`
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `app_id` | `options` | yes | — |  |
+| `app_version` | `string` | yes | — | The published version this step runs, like 3. It stays put until you change it, so a new publish can't alter a flow that is already live. |
+| `entrypoint` | `string` | yes | — | The function in the App this step calls. |
+| `input_data` | `collection` | no | `[]` | Tamtree works these out before the App runs, then hands them over. The App just reads the value — {{ }} never goes inside App code. |
+| `timeout_s` | `number` | no | `60` |  |
+| `network` | `options` | no | `off` | Apps can't reach the internet unless you allow it. Listing specific websites is safer than full access. |
+| `network_hosts` | `collection` | no | `[]` | One host per row, like api.example.com. Subdomains are included. Only used with “Only these websites”. |
+
 ### `tamtree.code`
 
 **Code** — Runs your Python code in a sandbox. Your code sees `items` (the incoming items), `inputs` (your Inputs values) and `variables` (the flow's variables, read-only). Set `items` to what the next step should receive.
@@ -475,6 +491,8 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 |---|---|---|---|---|
 | `title` | `string` | no | `Approval needed` | What the reviewer sees first, e.g. 'Send this refund?'. |
 | `message` | `string` | no | — | What they need in order to decide. Expressions resolve here against this step's first input item, e.g. {{ $json['amount'] }}. |
+| `subject` | `string` | no | — | A short identifier for the thing being decided — an invoice number, a content digest — shown to the reviewer and recorded with the decision, so the audit says what was approved and not only that something was. Expressions resolve against the first input item. |
+| `preview` | `string` | no | — | The attachment the reviewer should watch, hear or see before deciding, e.g. video. Leave blank to offer every video, audio or image attachment the step is holding (up to six). |
 | `timeout_s` | `number` | no | `86400` | Seconds to wait for a decision; 0 waits forever. Like the Wait step's delay this reads the stored value — {{ }} expressions do not resolve here, so it cannot depend on upstream data. |
 | `on_timeout` | `options` | no | `reject` | An approval gate is never auto-approved by default: silence rejects. Approve exists only as a deliberate choice — pick it and you are saying nobody's answer means yes. |
 

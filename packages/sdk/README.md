@@ -1,11 +1,14 @@
-# `packages/sdk` (`tamtree_sdk`)
+# `tamtree-sdk`
+
+The kernel package of Tamtree, an agent-first workflow
+orchestrator. In the monorepo it is `packages/sdk`; installed, it is `tamtree_sdk`.
 
 The microkernel's contracts. Every normative Protocol, data model, manifest
 schema, and the plugin registry itself live here — everything else in the
 monorepo (`engine`, `ai`, `server`, `nodes`, the built-in extension packs, and
 every third-party plugin) compiles against this package, and this package
 compiles against nothing else in the workspace. That asymmetry *is* the
-microkernel claim (D10) — [docs/architecture.md](../../docs/architecture.md) §20.
+microkernel claim (D10) — `docs/architecture.md` §20.
 
 Not to be confused with `docs/extend/client-sdks.md`, which documents the
 generated REST clients in `clients/` (`tamtree-client` / `@tamtree/client`).
@@ -45,7 +48,7 @@ runs *inside* Tamtree.
 ## Contracts
 
 This package **is** the implementation behind
-[docs/package/extension-contracts.md](../../docs/package/extension-contracts.md)
+`docs/package/extension-contracts.md`
 — every Protocol and signature on that page lives here, and
 `packages/server/tests/test_docs_interface_reference.py` fails CI if the two
 drift.
@@ -68,5 +71,5 @@ Depends on nothing in-repo — this is the leaf of the dependency graph
 
 `registry.py`, then `extensions.py` for the Protocol shapes a plugin
 implements. If you're writing a plugin rather than working on the kernel,
-start at [`packages/plugin-sdk`](../plugin-sdk/README.md) instead — it is the
+start at `packages/plugin-sdk` instead — it is the
 facade meant for `pip install`.

@@ -46,6 +46,7 @@ function step(node_id: string, overrides: Partial<StepOut> = {}): StepOut {
     items_out: null,
     ports: null,
     variables: null,
+    logs: null,
     ...overrides,
   };
 }

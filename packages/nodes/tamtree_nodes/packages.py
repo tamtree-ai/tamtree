@@ -16,6 +16,12 @@ import json
 import re
 from typing import Any, NamedTuple, Protocol
 
+# Re-exported under its historical name so every existing import keeps working.
+# The type moved to the SDK with the execution core (D16): the runtime agent
+# needs it to describe where a baked package set lives inside its image, and it
+# cannot import this package.
+from tamtree_sdk.code_execution import PackagePaths
+
 __all__ = [
     "MAX_PACKAGES_PER_NODE",
     "PackagePaths",
@@ -118,21 +124,6 @@ def set_hash(specs: list[PackageSpec], *, language: str) -> str:
         sort_keys=True,
     )
     return hashlib.sha256(payload.encode()).hexdigest()
-
-
-class PackagePaths(NamedTuple):
-    """Where a built package set lives on this worker.
-
-    `read_roots` is what the sandbox must be allowed to read — passed straight to
-    the SEC-D1 confinement rather than assembled there, so adding a language
-    cannot accidentally widen the filesystem grant.
-    """
-
-    #: Directory to prepend to `sys.path` (Python), or None.
-    python_path: str | None = None
-    #: `DENO_DIR` holding the cached npm modules (JavaScript), or None.
-    deno_dir: str | None = None
-    read_roots: tuple[str, ...] = ()
 
 
 class PackageUnavailable(Exception):

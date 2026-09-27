@@ -14,20 +14,26 @@ from datetime import timedelta
 
 from tamtree_engine import (
     TQ_DEFAULT,
+    AppBuildSweepInput,
+    AppImageGcInput,
     BinaryGcInput,
     GuardrailDriftInput,
     KbSyncSweepInput,
     OnlineEvalTickInput,
     PartitionMaintenanceInput,
+    RuntimeSweepInput,
     TraceRetentionInput,
 )
 from tamtree_engine.workflows import (
+    AppBuildSweepWorkflow,
+    AppImageGcWorkflow,
     BinaryGcWorkflow,
     GuardrailDriftWorkflow,
     KbSyncSweepWorkflow,
     OnlineEvalWorkflow,
     PartitionMaintenanceWorkflow,
     TraceRetentionWorkflow,
+    WorkspaceRuntimeSweepWorkflow,
 )
 from temporalio.client import (
     Client,
@@ -41,12 +47,18 @@ from temporalio.client import (
 )
 
 __all__ = [
+    "APP_BUILD_SCHEDULE_ID",
+    "APP_IMAGE_GC_SCHEDULE_ID",
+    "APP_RUNTIME_SCHEDULE_ID",
     "BINARY_GC_SCHEDULE_ID",
     "GUARDRAIL_DRIFT_SCHEDULE_ID",
     "KB_SYNC_SCHEDULE_ID",
     "ONLINE_EVAL_SCHEDULE_ID",
     "PARTITION_MAINTENANCE_SCHEDULE_ID",
     "TRACE_RETENTION_SCHEDULE_ID",
+    "ensure_app_build_schedule",
+    "ensure_app_image_gc_schedule",
+    "ensure_app_runtime_schedule",
     "ensure_binary_gc_schedule",
     "ensure_guardrail_drift_schedule",
     "ensure_kb_sync_schedule",
@@ -239,6 +251,108 @@ async def ensure_kb_sync_schedule(client: Client) -> None:
                     intervals=[
                         ScheduleIntervalSpec(every=timedelta(minutes=_KB_SYNC_INTERVAL_MINUTES))
                     ]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+APP_RUNTIME_SCHEDULE_ID = "tamtree-app-runtime-reconcile"
+
+
+async def ensure_app_runtime_schedule(client: Client, *, interval_s: int = 60) -> None:
+    """Create the App Runtime reconcile Schedule if it does not exist yet (D16
+    batch 3). The interval comes from `TAMTREE_APP_RUNTIME_HEALTH_INTERVAL_S`.
+
+    **The cadence is a security parameter**, unlike every other schedule in this
+    module. SEC-D3's isolation floor is evaluated at admission against the
+    isolation report the reconciler last stored, so a runtime that stops meeting
+    the floor keeps admitting work for at most one interval. Every other tick
+    here is chosen for how often the work is *needed*; this one is chosen for
+    how long a wrong answer may persist.
+
+    Overlap SKIP for the same reason as the others — a tick still fanning out
+    must not be doubled — with one consequence worth naming: a sweep that runs
+    long stretches that window. The per-workspace activity timeout is what
+    bounds it, which is why it is a minute rather than the fleet's patience.
+    """
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            APP_RUNTIME_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    WorkspaceRuntimeSweepWorkflow.run,
+                    RuntimeSweepInput(),
+                    id="app-runtime-reconcile",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+APP_BUILD_SCHEDULE_ID = "tamtree-app-build-sweep"
+
+
+async def ensure_app_build_schedule(client: Client, *, interval_s: int = 30) -> None:
+    """Create the Pipeline B build sweep Schedule if it does not exist yet
+    (D16 batch 6). The interval comes from `TAMTREE_APP_BUILD_INTERVAL_S`.
+
+    The shortest cadence in this module, and the only reason is felt latency: a
+    publish inserts a `pending` version and returns, so this tick is the gap
+    between `tamtree publish` printing a version number and that version being
+    runnable. Nothing about the interval is a security parameter — a version
+    that is not `ready` is not dispatchable, so a slow sweep costs a wait rather
+    than a wrong answer.
+
+    Overlap SKIP: a tick still building must not be doubled, and a build that
+    outruns the interval is the normal case rather than the exception.
+    """
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            APP_BUILD_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    AppBuildSweepWorkflow.run,
+                    AppBuildSweepInput(),
+                    id="app-build-sweep",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
+                ),
+                policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+            ),
+        )
+
+
+APP_IMAGE_GC_SCHEDULE_ID = "tamtree-app-image-gc"
+
+
+async def ensure_app_image_gc_schedule(client: Client, *, interval_s: int = 3600) -> None:
+    """Create the App-image GC Schedule if it does not exist yet (D16 batch 6,
+    REM-7). The interval comes from `TAMTREE_APP_IMAGE_GC_INTERVAL_S`.
+
+    Hourly rather than with the builds: the sweep lists a whole registry catalog
+    to decide what to delete, and a superseded image lingering another fifty
+    minutes costs storage, not correctness. The same reasoning — and the same
+    fail-soft, recompute-every-time shape — as the binary GC two schedules up.
+    """
+    with contextlib.suppress(ScheduleAlreadyRunningError):
+        await client.create_schedule(
+            APP_IMAGE_GC_SCHEDULE_ID,
+            Schedule(
+                action=ScheduleActionStartWorkflow(
+                    AppImageGcWorkflow.run,
+                    AppImageGcInput(),
+                    id="app-image-gc",
+                    task_queue=TQ_DEFAULT,
+                ),
+                spec=ScheduleSpec(
+                    intervals=[ScheduleIntervalSpec(every=timedelta(seconds=interval_s))]
                 ),
                 policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
             ),

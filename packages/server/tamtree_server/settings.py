@@ -181,9 +181,7 @@ class Settings(BaseSettings):
     # instance that cannot verify shows nothing from the index and says why,
     # because falling back to unverified catalog content is the one thing §02
     # §4 forbids. Set it to point at a mirror signed by a different key.
-    registry_public_key: str = Field(
-        default="", validation_alias="TAMTREE_REGISTRY_PUBLIC_KEY"
-    )
+    registry_public_key: str = Field(default="", validation_alias="TAMTREE_REGISTRY_PUBLIC_KEY")
     temporal_address: str = Field(
         default="localhost:7233", validation_alias="TAMTREE_TEMPORAL_ADDRESS"
     )
@@ -326,6 +324,204 @@ class Settings(BaseSettings):
     def is_hosted_profile(self) -> bool:
         """True only for the hosted multi-tenant profile (SEC-D3 refusal)."""
         return self.deployment_profile.strip().lower() == "hosted"
+
+    # D16, external-runtime batch 2. When set, Code steps dispatch to the App
+    # Runtime agent at this address (`GrpcWorkspaceRuntime`) instead of to the
+    # worker's own subprocess sandbox. One address for the whole deployment is
+    # the *self-host* shape — a Compose profile running one agent container
+    # beside the app, where every workspace is the same tenant. Hosted
+    # multi-tenant reads a per-workspace endpoint from `workspace_runtimes`
+    # instead, so setting this there would put every tenant in one pod — the
+    # boot refuses it outright rather than letting it look configured.
+    app_runtime_endpoint: str | None = Field(
+        default=None, validation_alias="TAMTREE_APP_RUNTIME_ENDPOINT"
+    )
+
+    # Edge ⑦'s client identity (D16, external-runtime batch 3). All three or
+    # none: the platform CA that signs runtime pods, and this process's own
+    # certificate and key, which the pod's mTLS sidecar requires. A hosted
+    # deployment refuses to boot without them — dialing a tenant's executor in
+    # plaintext is not a degraded mode, it is a different security posture.
+    app_runtime_ca_file: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_CA_FILE")
+    app_runtime_cert_file: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_CERT_FILE")
+    app_runtime_key_file: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_KEY_FILE")
+
+    # How the reconciler actuates the cluster. Empty `chart` means it does not:
+    # it still probes and records observed state, which is the self-host and
+    # dev shape where something else (Compose, a human, an operator) owns the
+    # pod's lifecycle. Hosted sets all of these.
+    #
+    # A deployment that installs no chart derives no address either, so in that
+    # shape the pod's address is registered by an operator — `tamtree
+    # app-runtime register --workspace <id> --endpoint <target>` — and the
+    # reconciler probes what it is given. Operator-side, not a tenant route:
+    # where a workspace's code executes is the deployment's answer, the same
+    # way `TAMTREE_APP_RUNTIME_ENDPOINT` is for the single-tenant shape.
+    app_runtime_namespace: str = Field(
+        default="tamtree-runtimes", validation_alias="TAMTREE_APP_RUNTIME_NAMESPACE"
+    )
+    app_runtime_chart: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_CHART")
+    # Batch 5: the shared egress gateway's chart. Empty means this deployment
+    # has no gateway, and tenant runtimes are installed without one — their
+    # egress is DNS and nothing else, which is the workspace-runtime chart's own
+    # default and the safe direction to be wrong in. Set, the reconciler renders
+    # every workspace's `code_egress_policies` bound into one Envoy release and
+    # points each pod at its own listener there.
+    app_runtime_egress_chart: str = Field(
+        default="", validation_alias="TAMTREE_APP_RUNTIME_EGRESS_CHART"
+    )
+    # D-RT10 (a): the chart for one pinned App version's pod, installed once per
+    # `(app_id, version)` a flow still pins. Empty means this deployment runs no
+    # App pods, and an App step then fails at the forwarding hop with "this
+    # App's runtime is not running yet" — which is the honest answer for a
+    # deployment that never installed one, and the same shape of absence the
+    # builder and the gateway express.
+    app_runtime_app_chart: str = Field(default="", validation_alias="TAMTREE_APP_RUNTIME_APP_CHART")
+    # The kernel boundary both runtime charts are installed with — the workspace
+    # runtime's pod and every App pod, from one value, because two settings for
+    # one boundary is how the two come to disagree about it.
+    #
+    # `gvisor` is the default and the hosted shape: SEC-D3's isolation floor is
+    # met, `code_node` lifts for an entitled workspace, and a cluster without a
+    # `gvisor` RuntimeClass refuses to create the pods at all — loudly, at
+    # admission, which is the right way to find out.
+    #
+    # Empty is an operator's declaration that this cluster is single-tenant.
+    # Both charts then omit `runtimeClassName`, the pods run on the host kernel,
+    # the agents report `runtime_class: ""` and `isolation_shortfall()` refuses
+    # the `code_node` lift on every workspace — so a Code step is refused
+    # exactly as before, while a published App, deployed by an admin into a pod
+    # with the very same posture, runs. On a genuinely multi-tenant deployment
+    # this removes the kernel boundary *between tenants' App pods*, which is why
+    # it is a deliberate setting with a safe default rather than a fallback.
+    app_runtime_runtime_class: str = Field(
+        default="gvisor", validation_alias="TAMTREE_APP_RUNTIME_RUNTIME_CLASS"
+    )
+    # Where the platform's own pods live — the gateway is installed here, and
+    # tenant runtimes' egress NetworkPolicy selects it by this namespace. Not
+    # `app_runtime_namespace`: that one is the *tenants'* namespace, and putting
+    # a component every tenant dials inside it would make "reachable from a
+    # tenant pod" the property of a namespace rather than of one policy.
+    app_runtime_control_plane_namespace: str = Field(
+        default="tamtree", validation_alias="TAMTREE_APP_RUNTIME_CONTROL_PLANE_NAMESPACE"
+    )
+    app_runtime_image_digest: str = Field(
+        default="", validation_alias="TAMTREE_APP_RUNTIME_IMAGE_DIGEST"
+    )
+    # Canary-by-workspace (Pipeline A stage 8, batch 4). A release sets both
+    # digests; workspaces on the `canary` channel roll onto this one straight
+    # away, and everyone else waits until it has been healthy there for the soak
+    # window below. Empty means no canary is in flight, which is the steady
+    # state — the pair is only ever different during a rollout.
+    #
+    # Setting the stable digest to something that is *not* the current canary is
+    # unconstrained on purpose: that is what a rollback is, and a rollback that
+    # has to soak for a day is not one.
+    app_runtime_canary_digest: str = Field(
+        default="", validation_alias="TAMTREE_APP_RUNTIME_CANARY_DIGEST"
+    )
+    # The plan's 24 hours, settable because "clean canary metrics" is a judgement
+    # whose window belongs to whoever is on call, not to this file. `0` promotes
+    # immediately, which is the self-host and staging shape where the canary
+    # fleet and the whole fleet are the same one workspace.
+    app_runtime_canary_soak_hours: float = Field(
+        default=24.0, validation_alias="TAMTREE_APP_RUNTIME_CANARY_SOAK_HOURS"
+    )
+    app_runtime_helm_bin: str = Field(
+        default="helm", validation_alias="TAMTREE_APP_RUNTIME_HELM_BIN"
+    )
+    # T5.4: how the reconciler reads a runtime's mTLS Secret — key names,
+    # never values. Shelled for the same reason `helm` is: one kubeconfig, one
+    # RBAC, no second authentication path to keep in step with the first.
+    app_runtime_kubectl_bin: str = Field(
+        default="kubectl", validation_alias="TAMTREE_APP_RUNTIME_KUBECTL_BIN"
+    )
+    # **A security parameter, not a polling preference** (see the 1787519060
+    # migration): the isolation floor is read from the pod's last health report,
+    # so a runtime that stops meeting it keeps admitting work for at most this
+    # long. Shortening it costs one gRPC call per runtime per interval.
+    app_runtime_health_interval_s: int = Field(
+        default=60, validation_alias="TAMTREE_APP_RUNTIME_HEALTH_INTERVAL_S"
+    )
+    # How long a runtime may sit in `provisioning` before the reconciler calls
+    # it `failed` and stops retrying. Long enough for an image pull on a cold
+    # node, short enough that a workspace is not told "starting…" for an hour.
+    app_runtime_provision_timeout_s: int = Field(
+        default=600, validation_alias="TAMTREE_APP_RUNTIME_PROVISION_TIMEOUT_S"
+    )
+    # D-RT1: how long a dispatch waits for a scaled-to-zero runtime to come back
+    # before failing the step. Generous, because a cold node has an image to
+    # pull, and bounded, because holding a worker slot until the step's own
+    # timeout tells the user nothing.
+    app_runtime_wake_timeout_s: int = Field(
+        default=90, validation_alias="TAMTREE_APP_RUNTIME_WAKE_TIMEOUT_S"
+    )
+
+    # --- Pipeline B: building tenant App images (D16 batch 6) ----------------
+    #
+    # All five together are what makes a deployment able to build Apps at all;
+    # any of them missing leaves published versions queued as `pending` rather
+    # than failing them, because a publisher must not have to republish over our
+    # configuration. See the runtime repo's `docs/app-pipeline.md`.
+    #
+
+    # The builder ships with the runtime, not with the product: a path to
+    # `deploy/build/build_app.py` in a `tamtree-runtime` checkout or in the
+    # worker image, shelled the way `helm` already is.
+    app_build_builder_bin: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_BUILDER_BIN")
+    # Where the BuildKit daemon is. The build runs there, not in this worker —
+    # the worker holds the decision and waits.
+    app_build_buildkit_addr: str = Field(
+        default="", validation_alias="TAMTREE_APP_BUILD_BUILDKIT_ADDR"
+    )
+    # Where App images are pushed. **Never a public index** — an App image is a
+    # tenant's source code in a layer — so this is an in-cluster registry, and
+    # the tenant fence is the `ws/<workspace>/` prefix the builder writes under.
+    app_build_registry: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_REGISTRY")
+    # The same registry, named as it is reachable from outside the cluster. One
+    # registry, two vantages: BuildKit pushes using the name above, and
+    # *everything else* reads with this one — the supply-chain scanners, the
+    # image GC, and the **kubelet**, which is the one that is easy to get wrong.
+    # A kubelet is not a pod: its resolver is the node's, so an in-cluster
+    # Service name that BuildKit pushes to perfectly well is a name the node
+    # cannot look up, and every App pod would be `ErrImagePull` forever. Left
+    # empty where one name works from both sides, which is every registry with
+    # real DNS and no laptop.
+    app_build_external_registry: str = Field(
+        default="", validation_alias="TAMTREE_APP_BUILD_EXTERNAL_REGISTRY"
+    )
+    # The agent image App images are built *on*, as `repository@sha256:…`. It
+    # must be the build the fleet's runtimes are actually running: an App image
+    # based on a different agent than the pod that will serve it is a version
+    # skew nothing else would catch. `app_runtime_image_digest` is what the
+    # reconciler installs, and the builder refuses to run when the two disagree
+    # — so a release sets both from the same manifest, once.
+    app_build_base_image: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_BASE_IMAGE")
+    # A laptop cluster's registry speaks plain HTTP. Explicit rather than
+    # inferred: a production push that silently downgraded to HTTP because a
+    # hostname looked local would be exactly the wrong default.
+    app_build_insecure_registry: bool = Field(
+        default=False, validation_alias="TAMTREE_APP_BUILD_INSECURE_REGISTRY"
+    )
+    # A build is a package install and a few layers pushed to a registry. The
+    # sweep's activity timeout is the outer bound; this one makes a wedged
+    # BuildKit fail as a build rather than as a lost worker slot.
+    app_build_timeout_s: int = Field(default=900, validation_alias="TAMTREE_APP_BUILD_TIMEOUT_S")
+    # The GC's half of the seam: `deploy/build/registry_gc.py`, same repo, same
+    # subprocess-and-JSON shape. Absent means images are never collected, which
+    # is a real (if untidy) deployment and better than a half-configured sweep
+    # deleting what it could not verify.
+    app_build_reaper_bin: str = Field(default="", validation_alias="TAMTREE_APP_BUILD_REAPER_BIN")
+    # How often App images are collected. Hourly: the sweep lists the registry's
+    # whole catalog, and nothing downstream cares whether a superseded image
+    # lingers for another fifty minutes.
+    app_image_gc_interval_s: int = Field(
+        default=3600, validation_alias="TAMTREE_APP_IMAGE_GC_INTERVAL_S"
+    )
+    # How often the build sweep runs. Publish-to-running is what a developer
+    # feels here, so it is short — and unlike the runtime reconcile's interval,
+    # nothing about it is a security parameter.
+    app_build_interval_s: int = Field(default=30, validation_alias="TAMTREE_APP_BUILD_INTERVAL_S")
 
     # Per-workspace Run Code rate limit (TI-6 noisy-neighbour): requests/minute
     # for the in-editor test-code endpoint. Env-overridable (P9.7 pattern).

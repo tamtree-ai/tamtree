@@ -70,6 +70,7 @@ nav:
       - Authoring nodes & tools: extend/authoring-nodes.md
       - Filling a knowledge base: extend/filling-a-knowledge-base.md
       - Custom tools: extend/custom-tools.md
+      - Apps: extend/apps.md
       - Code-first flows and crews: extend/code-first-crews.md
       - Testing your work: extend/testing.md
       - MCP (client & server): extend/mcp.md

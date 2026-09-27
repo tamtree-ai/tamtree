@@ -61,6 +61,7 @@ class StudioStepOut:
             items_in (Union[None, int]):
             items_out (Union[None, int]):
             iteration (Union[None, int]):
+            logs (Union[None, list[str]]):
             model (Union[None, str]):
             node_id (Union[None, str]):
             node_type (str):
@@ -84,6 +85,7 @@ class StudioStepOut:
     items_in: Union[None, int]
     items_out: Union[None, int]
     iteration: Union[None, int]
+    logs: Union[None, list[str]]
     model: Union[None, str]
     node_id: Union[None, str]
     node_type: str
@@ -133,6 +135,13 @@ class StudioStepOut:
 
         iteration: Union[None, int]
         iteration = self.iteration
+
+        logs: Union[None, list[str]]
+        if isinstance(self.logs, list):
+            logs = self.logs
+
+        else:
+            logs = self.logs
 
         model: Union[None, str]
         model = self.model
@@ -188,6 +197,7 @@ class StudioStepOut:
                 "items_in": items_in,
                 "items_out": items_out,
                 "iteration": iteration,
+                "logs": logs,
                 "model": model,
                 "node_id": node_id,
                 "node_type": node_type,
@@ -287,6 +297,21 @@ class StudioStepOut:
 
         iteration = _parse_iteration(d.pop("iteration"))
 
+        def _parse_logs(data: object) -> Union[None, list[str]]:
+            if data is None:
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                logs_type_0 = cast(list[str], data)
+
+                return logs_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, list[str]], data)
+
+        logs = _parse_logs(d.pop("logs"))
+
         def _parse_model(data: object) -> Union[None, str]:
             if data is None:
                 return data
@@ -381,6 +406,7 @@ class StudioStepOut:
             items_in=items_in,
             items_out=items_out,
             iteration=iteration,
+            logs=logs,
             model=model,
             node_id=node_id,
             node_type=node_type,

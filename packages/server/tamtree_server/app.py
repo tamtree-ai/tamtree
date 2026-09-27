@@ -27,6 +27,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.cors import CORSMiddleware
 
 from tamtree_server.agents_api import agents_router
+from tamtree_server.app_runtime_api import app_runtime_router
+from tamtree_server.apps_api import apps_router, apps_v1_router
 from tamtree_server.assets_api import assets_router, assets_v1_router
 from tamtree_server.audit_sink import PgAuditSink, record_plugin_inventory
 from tamtree_server.audit_sweep import audit_sweep_middleware
@@ -336,6 +338,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 temporal_system = None
             if temporal_system is not None:
                 from tamtree_server.system_schedules import (
+                    ensure_app_build_schedule,
+                    ensure_app_image_gc_schedule,
+                    ensure_app_runtime_schedule,
                     ensure_binary_gc_schedule,
                     ensure_guardrail_drift_schedule,
                     ensure_kb_sync_schedule,
@@ -370,6 +375,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     await ensure_kb_sync_schedule(temporal_system)
                 except Exception as exc:  # best-effort like the connect above
                     logger.warning("kb-sync schedule bootstrap failed: %s", exc)
+                try:
+                    # D16 batch 3: registered on every deployment, not only the
+                    # hosted one. A self-host box has no fleet, so the sweep
+                    # scans, finds nothing and costs one query — cheaper than a
+                    # conditional whose two branches drift.
+                    await ensure_app_runtime_schedule(
+                        temporal_system, interval_s=settings.app_runtime_health_interval_s
+                    )
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("app-runtime schedule bootstrap failed: %s", exc)
+                try:
+                    # D16 batch 6 Pipeline B, registered everywhere for the same
+                    # reason: a deployment with no builder scans, finds nothing
+                    # actionable it can act on, and costs one query.
+                    await ensure_app_build_schedule(
+                        temporal_system, interval_s=settings.app_build_interval_s
+                    )
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("app-build schedule bootstrap failed: %s", exc)
+                try:
+                    await ensure_app_image_gc_schedule(
+                        temporal_system, interval_s=settings.app_image_gc_interval_s
+                    )
+                except Exception as exc:  # best-effort like the connect above
+                    logger.warning("app-image-gc schedule bootstrap failed: %s", exc)
 
             app.state.v1 = V1Deps(
                 db=engine,
@@ -445,6 +475,10 @@ def create_app(
         app.include_router(feedback_v1_router)  # run feedback + eval-case auto-seed (P7.6)
     if evals_v1_router is not None:
         app.include_router(evals_v1_router)  # DP-C/C3 headless eval trigger + poll (API key)
+    # The Apps surface for keyed clients (`tamtree app`, `tamtree/publish-action`).
+    # Mounted here and *not* with the studio routers below: those carry the P9.3
+    # session authz matrix, which answers 'Sign in required' to a Bearer key.
+    app.include_router(apps_v1_router)  # D16/D-RT9 — SEC-A5 scopes, not a session
     app.include_router(webhook_router)  # public trigger ingress (P3.2)
     app.include_router(widget_runtime_router)  # public embeddable widget runtime (P8.4, WS6)
 
@@ -457,6 +491,8 @@ def create_app(
         personas_router,  # personas CRUD (P4.7)
         policies_router,  # policies CRUD (P4.7)
         code_egress_router,  # workspace Code-node egress policy (D-CN8)
+        app_runtime_router,  # per-workspace App Runtime status + provisioning (D16)
+        apps_router,  # the deployable unit: Apps and their immutable versions (D16 batch 6)
         composer_router,  # workflow-composer chat turns (§20.3)
         budgets_router,  # budgets + usage summary (P4.9)
         credentials_router,  # credentials store (P5.2)

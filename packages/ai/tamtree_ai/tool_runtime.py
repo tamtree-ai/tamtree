@@ -16,7 +16,13 @@ IdempotencyFactory = Callable[[str], Any]
 
 
 class CompositeToolRuntime:
-    """Dispatches tool execution to the v1 runtimes (subprocess + curated + MCP HTTP)."""
+    """Dispatches tool execution to the v1 runtimes (code + curated + MCP HTTP + native).
+
+    `code_runtime` is whichever driver `build_tool_runtime` selected — the
+    worker's subprocess sandbox or the workspace's App Runtime pod (D16). This
+    class does not know which, and must not: the point of the driver model is
+    that everything above `ToolRuntime.execute()` is written once.
+    """
 
     name = "composite"
 
@@ -63,7 +69,12 @@ class CompositeToolRuntime:
             if cached is not None:
                 return ToolResult.model_validate({**cached, "deduplicated": True})
 
-        if tool.kind == "code":
+        # `app` rides the same driver as `code` (D16, D-RT8): two node types at
+        # the surface, one execution path underneath, so every entitlement,
+        # limit and audit rule is written once. On a deployment with no App
+        # Runtime configured the subprocess driver refuses it by kind, which is
+        # the right answer — an App has nowhere to run there.
+        if tool.kind in ("code", "app"):
             if self._subprocess is None:
                 result = ToolResult(
                     ok=False,

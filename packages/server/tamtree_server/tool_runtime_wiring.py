@@ -2,9 +2,16 @@
 
 Both the Temporal worker (`cli.build_runtime_context`) and the studio web tier
 (the `/api/tools/{id}/test` Inspector) execute tools through the *same* runtime
-wiring — subprocess (code) + curated CLI + MCP HTTP + managed native tools
-(knowledge.search, memory.read/memory.write) with Postgres idempotency — so the
-composition lives here once rather than being duplicated per entry point.
+wiring — code (subprocess or App Runtime) + curated CLI + MCP HTTP + managed
+native tools (knowledge.search, memory.read/memory.write) with Postgres
+idempotency — so the composition lives here once rather than being duplicated
+per entry point.
+
+**This is also the driver selection point** (D16, §17.6 driver model): whether a
+Code step runs in this worker's subprocess sandbox or in the workspace's App
+Runtime pod is decided here and nowhere else. That is what keeps the studio's
+Run-Code test and a published run on the same driver — a step must never behave
+differently because of where it was run from.
 """
 
 from __future__ import annotations
@@ -15,7 +22,10 @@ from tamtree_ai.mcp_client import AuthResolver
 from tamtree_ai.tool_runtime import CompositeToolRuntime
 from tamtree_sdk import PluginRegistry
 from tamtree_sdk.tools import ToolRuntime, ToolSpec
+from tamtree_sdk.workspace_runtime import GrpcWorkspaceRuntime, StaticEndpointResolver
 
+from tamtree_server.app_runtime import PostgresEndpointResolver, build_channel_credentials
+from tamtree_server.app_runtime_reconciler import build_workspace_runtime_waker
 from tamtree_server.code_package_store import PgCodePackageStore
 from tamtree_server.credential_types import merged_credential_types
 from tamtree_server.credentials import credential_auth_headers
@@ -30,7 +40,37 @@ from tamtree_server.memory_tools import MemoryReadRuntime, MemoryWriteRuntime
 from tamtree_server.modelresolver import PostgresModelResolver
 from tamtree_server.settings import Settings
 
-__all__ = ["build_tool_runtime"]
+__all__ = ["bind_code_runtime", "build_code_runtime", "build_tool_runtime"]
+
+#: The node types that execute on the code/app driver (D16, §17.6) — the Code
+#: node's inline snippet and the App node's published version. Named by string
+#: rather than imported: `tamtree_nodes` is a plugin (§20 microkernel), and the
+#: server importing one at module load is the thing the kernel-smoke boot exists
+#: to catch. Missing from the registry (a kernel boot with no node plugin) is an
+#: ordinary miss, not an error.
+_DRIVEN_NODE_TYPES = ("tamtree.code", "tamtree.app")
+
+
+def bind_code_runtime(registry: PluginRegistry, runtime: ToolRuntime) -> None:
+    """Hand the selected driver to the nodes that execute on it.
+
+    `build_code_runtime` decides *which* runtime a Code or App step reaches, but
+    the nodes are registered as instances built at import — so without this the
+    decision never arrived: a worker with `TAMTREE_APP_RUNTIME_ENDPOINT` set ran
+    every pipeline Code step in its own subprocess sandbox anyway (the setting
+    silently doing nothing, the same failure the Compose profile had), and a
+    step's declared packages were unavailable there because the cache is
+    attached to the registry's *tool* singleton, which is a different object.
+
+    On hosted multi-tenant the old behaviour was fail-closed rather than unsafe
+    — the subprocess driver refuses outright on that profile (SEC-D3) — so what
+    a lifted workspace got was a step that failed after admission had promised
+    it would run in the pod. Both halves are this one line's job.
+    """
+    for node_type in _DRIVEN_NODE_TYPES:
+        bind = getattr(registry.nodes().get(node_type), "set_runtime", None)
+        if bind is not None:
+            bind(runtime)
 
 
 def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -> AuthResolver:
@@ -70,6 +110,76 @@ def _build_mcp_auth_resolver(db_engine: AsyncEngine, registry: PluginRegistry) -
     return resolve
 
 
+def build_code_runtime(
+    settings: Settings,
+    subprocess_runtime: ToolRuntime,
+    *,
+    db_engine: AsyncEngine | None = None,
+) -> ToolRuntime:
+    """Which driver runs a Code step on this deployment (D16).
+
+    Three shapes, one decision point, in the order they are ruled out:
+
+    1. **Hosted multi-tenant** — always the App Runtime driver, resolving an
+       endpoint *per workspace* from `workspace_runtimes` (batch 3). The
+       subprocess sandbox is never a legal driver here (SEC-D3), so it is not
+       selected even when a workspace has no runtime: that workspace's steps
+       fail with a refusal, which is the outcome the control exists to produce.
+    2. **`TAMTREE_APP_RUNTIME_ENDPOINT` set** — the self-host shape: one agent
+       container beside the app, every workspace on it the same tenant.
+    3. **Neither** — this worker's subprocess sandbox, exactly as always.
+
+    In none of them is the subprocess driver kept as a fallback behind the App
+    Runtime one: falling back to a weaker boundary when the stronger one is
+    unreachable is precisely what SEC-D3 forbids, so an unreachable runtime
+    fails the step.
+    """
+    endpoint = (settings.app_runtime_endpoint or "").strip()
+    if settings.is_hosted_profile():
+        if endpoint:
+            # One address for every workspace is one pod for every tenant. On
+            # hosted multi-tenant that is the failure this subproject exists to
+            # prevent, so it is refused at boot rather than discovered later —
+            # and refused rather than ignored, because a setting that silently
+            # does nothing is how an operator comes to believe it did something.
+            raise RuntimeError(
+                "TAMTREE_APP_RUNTIME_ENDPOINT is a single-tenant setting and this "
+                "deployment is hosted multi-tenant: per-workspace runtime resolution "
+                "is required (SEC-D3)"
+            )
+        if db_engine is None:
+            # The resolver *is* the control plane's database. A hosted process
+            # that cannot reach it cannot answer "where does this workspace
+            # execute", and answering it wrong is the only failure that matters.
+            raise RuntimeError(
+                "hosted multi-tenant requires a database engine to resolve each "
+                "workspace's App Runtime (SEC-D3)"
+            )
+        # Edge ⑦ is mutually authenticated on hosted, or the boot fails: a
+        # plaintext dial to a tenant's executor is not a degraded mode of this
+        # design, it is a different one.
+        credentials = build_channel_credentials(settings)
+        return GrpcWorkspaceRuntime(
+            PostgresEndpointResolver(
+                db_engine,
+                credentials=credentials,
+                # D-RT1: a scaled-to-zero runtime is woken by the dispatch that
+                # wants it, not by the next sweep — a minute of nothing happening
+                # would be the cost saving made visible, which is the one thing
+                # scale-to-zero must not be.
+                waker=build_workspace_runtime_waker(settings=settings, credentials=credentials),
+            )
+        )
+    if not endpoint:
+        return subprocess_runtime
+    # Self-host may still be configured with mTLS; `None` (nothing configured)
+    # leaves the channel insecure, which on a private Compose network is what it
+    # looks like rather than something quietly weakened.
+    return GrpcWorkspaceRuntime(
+        StaticEndpointResolver(endpoint, credentials=build_channel_credentials(settings))
+    )
+
+
 def build_tool_runtime(
     *,
     db_engine: AsyncEngine,
@@ -99,6 +209,8 @@ def build_tool_runtime(
     attach = getattr(subprocess_runtime, "set_package_provider", None)
     if attach is not None:
         attach(PgCodePackageStore(db_engine))
+    code_runtime = build_code_runtime(Settings(), subprocess_runtime, db_engine=db_engine)
+    bind_code_runtime(registry, code_runtime)
     resolver = models or PostgresModelResolver(db_engine, crypto)
     native_runtimes: dict[str, ToolRuntime] = {
         KNOWLEDGE_SEARCH: KnowledgeSearchRuntime(
@@ -112,7 +224,7 @@ def build_tool_runtime(
     if Settings().env != "prod":
         native_runtimes[DEV_ACTION_ENTRYPOINT] = DevActionRuntime()
     return CompositeToolRuntime(
-        code_runtime=subprocess_runtime,
+        code_runtime=code_runtime,
         curated_runtime=curated_runtime if isinstance(curated_runtime, ToolRuntime) else None,
         idempotency_factory=lambda workspace_id: PostgresIdempotencyStore(
             db_engine, workspace_id=workspace_id

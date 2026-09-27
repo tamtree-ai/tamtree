@@ -65,6 +65,10 @@ CODE_CATEGORIES: dict[str, ErrorCategory] = {
     "workflow.invalid_expression": ErrorCategory.WORKFLOW,
     "workflow.egress_blocked": ErrorCategory.WORKFLOW,
     "workflow.response_too_large": ErrorCategory.WORKFLOW,
+    # a step that ran on the tenant's behalf and failed on its own terms — the
+    # node already wrote the sentence, and `workflow` is what stops it being
+    # sanitized into an apology for an outage that did not happen
+    "workflow.step_failed": ErrorCategory.WORKFLOW,
     # referenced entities the tenant owns but that do not resolve
     "resource.agent_unresolvable": ErrorCategory.RESOURCE,
     "resource.flow_unpublished": ErrorCategory.RESOURCE,

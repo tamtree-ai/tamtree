@@ -100,6 +100,25 @@ class ExecutionContext(Protocol):
     # step's token total once (`resolve_cost`, `tamtree_sdk.pricing`). `None`
     # is the normal case — a provider that offers no figure.
 
+    def report_logs(self, lines: list[str]) -> None: ...
+
+    # D16 (F): what the step's *code* printed, on its way to the person who
+    # wrote it. A node that runs authored code — Code, App — captures stdout
+    # already; this is the seam that carries it out of the worker log and onto
+    # the step row, where the run view reads it.
+    #
+    # Buffered, exactly as `report_usage` is, and for the same two reasons: the
+    # engine writes it in the same `run_steps` upsert it was going to make
+    # anyway, and diagnostic output must survive a deployment with the event
+    # stream disabled. It is deliberately **not** an event — a step's logs are
+    # read when a step is inspected, and `RunDetailPage` refetches the step rows
+    # on `step_complete` regardless, so a copy on the wire would cost every
+    # consumer's replay and buy no latency.
+    #
+    # Reported on the failure path too. "What did it print before it broke" is
+    # the question a failed step is asked, and a success-only report cannot
+    # answer it. Calls accumulate; the engine caps what it stores.
+
     def variables(self) -> dict[str, Any]: ...
 
     def set_variable(self, name: str, value: Any) -> None: ...
@@ -223,6 +242,36 @@ class NodeConfigurationError(ValueError):
 
     Subclasses `ValueError` so existing `except ValueError` handlers (and the
     tests written against them) keep working unchanged.
+    """
+
+
+class StepExecutionError(RuntimeError):
+    """The step ran, went wrong, and has already written the sentence to say so.
+
+    The mirror of `NodeConfigurationError`, and the distinction between them is
+    *who has to act*, not how bad the failure is. A configuration error is the
+    author's to fix by editing the flow and can never succeed on attempt two. A
+    step execution error is the author's to *read* — their code raised, their
+    request 404'd, their App returned the wrong shape — and another attempt may
+    well succeed, so the retry budget still applies.
+
+    **Contract:** a node raising this gets a **retryable** step failure whose
+    run banner carries `str(error)` verbatim under `workflow.step_failed`.
+
+    It exists because the two halves of that contract were previously split. A
+    node that failed this way raised a bare `RuntimeError`, which kept the retry
+    budget but told the engine nothing — so the run banner fell back to
+    `platform.unexpected` and its fixed sentence, *"An internal error occurred
+    while running this workflow. This is not caused by your workflow
+    configuration"*, over a `KeyError` in code the tenant wrote. The message the
+    node had written for them survived only on the step row.
+
+    Raise it where the sentence is already the author's to read; leave a bare
+    `RuntimeError` for a fault that is genuinely ours, which is what the
+    boundary's sanitized default is for.
+
+    Subclasses `RuntimeError` so existing `except RuntimeError` handlers (and
+    the tests written against them) keep working unchanged.
     """
 
 

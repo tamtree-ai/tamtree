@@ -175,6 +175,28 @@ export interface StepOut {
    * a byte boundary is not a smaller object, it is a broken one.
    */
   variables: Record<string, unknown> | null;
+  /**
+   * D16 (F): what this step's code printed, in order — the sandbox's captured
+   * stdout for a Code or App step. Until this landed it reached the platform's
+   * worker log and stopped there, so the person who wrote the code could not
+   * read their own `print()` back.
+   *
+   * Three states, and the Logs view says each of them differently, so nothing
+   * between here and it may flatten them:
+   *
+   * - `null` — *never captured*. A run recorded before D16, a row still in its
+   *   opening `running` upsert, or a node that runs no authored code at all: a
+   *   Set step has no stdout to have had.
+   * - `[]` — a measured nothing. The code ran and printed nothing.
+   * - a non-empty array — the **tail**, within 200 lines / 64 KB. When anything
+   *   was dropped the first element is the truncation marker
+   *   (`LOGS_TRUNCATED_MARKER`), so a short log and a trimmed one are always
+   *   distinguishable.
+   *
+   * Kept on a failed step too: what it printed before it broke is the half of a
+   * failure worth reading.
+   */
+  logs: string[] | null;
 }
 
 /**

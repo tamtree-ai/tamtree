@@ -56,7 +56,11 @@ every route declares the scope it needs:
 | `write:flows` | create / update / publish flows |
 | `read:usage` | month-to-date spend and budget (opt-in, not a default) |
 | `read:assets` | download the files runs saved (opt-in, not a default) |
-| `admin` | workspace + Git-sync administration |
+| `read:apps` | list Apps and their published versions |
+| `publish:app` | publish a new version of an existing App |
+| `admin` | workspace + Git-sync administration, and registering a new App |
+
+`publish:app` deliberately does **not** cover creating an App: a CI key exists to publish one App's code on every merge, and registering a new deployable unit is the governance moment. Give a publisher `publish:app` and nothing else — notably not `write:flows`, which would let it rewrite the workflows that pin the App it publishes. See [Apps](apps.md).
 
 Keys can carry per-key rate limits (rpm / daily quota / max concurrency). A
 key with an rpm or daily limit gets these headers on every `/v1` response,

@@ -1,0 +1,298 @@
+"""The gate between `uv build` and an index.
+
+This repo is a uv workspace with eleven `tamtree-*` packages in it, and
+`uv build --all-packages` writes every one of them into a single `dist/`. One
+`uv publish dist/*` would therefore claim eleven names on PyPI in a single
+command — and a name+version on PyPI can never be reused, not even after a
+delete. That is the failure this gate exists for, and it is not one a build
+failure would catch: the build would be perfectly green.
+
+D4 makes the whole product Apache-2.0, so unlike the runtime repo's gate
+(D-RT7 option C) the question here is not *may* a package publish — it is
+*which package are we publishing right now*. Only `tamtree-sdk` is: it is the
+kernel the App Runtime agent installs so that a Code step produces byte-identical
+output through either driver (D16, §17.6), which is what makes the two-repo split
+a versioned dependency rather than a fork. The others are the application; nobody
+installs them from an index.
+
+Four conditions, checked at the door:
+
+1. **Only the named package is in the publish directory.** The list here is the
+   same decision as `PUBLIC_PACKAGES` in the Makefile, and a test asserts the
+   two agree.
+2. **The wheel is installable by someone who is not us** — no dependency on a
+   workspace sibling, and no `[tool.uv.sources]` redirecting one. One exception,
+   and it is told where the release is going: a dependency may be pinned to a
+   *rehearsal index* while the publish chain is being exercised end to end, and
+   that is correct when the release under way is itself a rehearsal. Published
+   to PyPI it is a wheel with an extra nobody can resolve, so the same state
+   passes for TestPyPI and fails for PyPI.
+3. **The version is the contract version.** `tamtree-sdk` publishes under
+   `CONTRACTS_VERSION` and nothing else; see the note in its `pyproject.toml`.
+4. **That version is not already on the index we are about to upload to.**
+   The one irreversible mistake is re-publishing a number, so ask before
+   uploading rather than after — and ask *the index being uploaded to*. This
+   check takes the upload URL and derives the read API from it, rather than
+   accepting the two separately: the first version of this gate had a
+   `--index-url` beside `uv publish --publish-url`, which meant a TestPyPI
+   rehearsal was gated by asking PyPI. It passed, and TestPyPI rejected the
+   upload as a duplicate. Two inputs that can disagree about the same thing is
+   the shape of mistake this file exists to prevent, so now there is one.
+
+Usage:
+    python scripts/check_publish.py                    # conditions 1-3
+    python scripts/check_publish.py --check-index      # and ask PyPI (4)
+    python scripts/check_publish.py --check-index --publish-url https://test.pypi.org/legacy/
+
+Exit 0 means the wheels may be uploaded. Anything else names what stopped it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+_ROOT = Path(__file__).resolve().parents[1]
+
+# The one package that is published from this repo, and the reason is in the
+# module docstring. A package joins this list by someone deciding it should be
+# installable from an index — not by being written.
+PUBLISHABLE = ("tamtree-sdk",)
+
+_PACKAGE_DIRS = {"tamtree-sdk": Path("packages/sdk")}
+
+# The upload URL a release actually uses, and the read API that answers for the
+# same index. Deriving one from the other is what keeps the gate pointed at the
+# index being written to; a host that is not in this table is not guessed at.
+_DEFAULT_PUBLISH_URL = "https://upload.pypi.org/legacy/"
+# Indexes that are somewhere to rehearse, not somewhere to release from. A
+# dependency resolving from one of these is fine in a rehearsal and is a wheel
+# nobody else can install in a release.
+_REHEARSAL_INDEX_HOSTS = frozenset({"test.pypi.org"})
+_JSON_API_FOR = {
+    "upload.pypi.org": "https://pypi.org/pypi",
+    "pypi.org": "https://pypi.org/pypi",
+    "test.pypi.org": "https://test.pypi.org/pypi",
+}
+
+
+@dataclass(frozen=True)
+class Check:
+    name: str
+    ok: bool
+    detail: str
+
+
+def _toml(path: Path) -> dict[str, Any]:
+    return tomllib.loads((_ROOT / path).read_text(encoding="utf-8"))
+
+
+def _contract_version() -> str:
+    """`CONTRACTS_VERSION`, read the way hatchling reads it at build time."""
+    source = _toml(_PACKAGE_DIRS["tamtree-sdk"] / "pyproject.toml")["tool"]["hatch"]["version"]
+    text = (_ROOT / _PACKAGE_DIRS["tamtree-sdk"] / source["path"]).read_text(encoding="utf-8")
+    found = re.search(source["pattern"], text)
+    if found is None:
+        raise SystemExit("check-publish: hatch's version pattern does not match _version.py")
+    version = found.group("version")
+    assert isinstance(version, str)
+    return version
+
+
+def check_only_the_named_package(dist: Path) -> Check:
+    """What is actually sitting in the directory we are about to upload.
+
+    The gate reads the built artifacts rather than the workspace, because the
+    workspace is not what `uv publish` uploads.
+    """
+    if not dist.is_dir():
+        return Check("publish directory", False, f"{dist} does not exist — run `make wheels` first")
+    artifacts = sorted(p.name for p in dist.iterdir() if p.suffix in {".whl", ".gz"})
+    if not artifacts:
+        return Check("publish directory", False, f"{dist} is empty")
+
+    allowed = {name.replace("-", "_") for name in PUBLISHABLE}
+    strangers = [name for name in artifacts if name.split("-")[0] not in allowed]
+    if strangers:
+        return Check(
+            "publish directory",
+            False,
+            f"{dist} holds {', '.join(strangers)}, which is not in {sorted(PUBLISHABLE)}. "
+            "Publishing from a directory that also holds the application packages is the "
+            "one mistake with no undo; build the public half into a directory of its own.",
+        )
+    return Check("publish directory", True, f"{', '.join(artifacts)} — and nothing else")
+
+
+def _rehearsal_indexes() -> dict[str, str]:
+    """Every `[[tool.uv.index]]` in the workspace root that is somewhere to
+    rehearse rather than release from, by name."""
+    root = _toml(Path("pyproject.toml"))
+    return {
+        index["name"]: index["url"]
+        for index in root.get("tool", {}).get("uv", {}).get("index", [])
+        if (urllib.parse.urlparse(index.get("url", "")).hostname or "") in _REHEARSAL_INDEX_HOSTS
+    }
+
+
+def check_installable_by_a_stranger(publish_url: str) -> Check:
+    members = _toml(Path("pyproject.toml"))["tool"]["uv"]["workspace"]["members"]
+    sibling_names = {
+        _toml(Path(member) / "pyproject.toml")["project"]["name"] for member in members
+    }
+    rehearsal = _rehearsal_indexes()
+
+    problems: list[str] = []
+    pinned: dict[str, str] = {}
+    for name in PUBLISHABLE:
+        package = _toml(_PACKAGE_DIRS[name] / "pyproject.toml")
+        requires = list(package["project"].get("dependencies", []))
+        for extra in package["project"].get("optional-dependencies", {}).values():
+            requires.extend(extra)
+        for requirement in requires:
+            required = re.split(r"[\[<>=!~;\s]", requirement, maxsplit=1)[0]
+            if required in sibling_names:
+                problems.append(f"{name} depends on the workspace sibling {required}")
+        for source, spec in package.get("tool", {}).get("uv", {}).get("sources", {}).items():
+            if isinstance(spec, dict) and spec.get("index") in rehearsal:
+                pinned[source] = rehearsal[spec["index"]]
+            else:
+                problems.append(
+                    f"{name} redirects {source} through [tool.uv.sources], "
+                    "which does not survive the wheel"
+                )
+
+    if problems:
+        return Check(
+            "installable",
+            False,
+            "; ".join(problems)
+            + ". A published wheel is resolved from an index by someone with no checkout; "
+            "anything resolved from this repo makes it uninstallable for them.",
+        )
+    if pinned:
+        listing = ", ".join(f"{name} -> {url}" for name, url in sorted(pinned.items()))
+        host = urllib.parse.urlparse(publish_url).hostname or publish_url
+        if host in _REHEARSAL_INDEX_HOSTS:
+            return Check(
+                "installable",
+                True,
+                f"rehearsal: {listing}, and this release publishes to {host} — consistent. "
+                "The same state fails the moment the target is a real index.",
+            )
+        return Check(
+            "installable",
+            False,
+            f"{listing}. This release publishes to {host}, where nobody can resolve a "
+            "dependency that exists only on a rehearsal index. Remove the ⛔ scaffold in "
+            "packages/sdk/pyproject.toml and the workspace root, or publish that dependency "
+            "to the index you are releasing to first.",
+        )
+    return Check("installable", True, "no workspace siblings and no local sources")
+
+
+def check_version_is_the_contract_version() -> Check:
+    package = _toml(_PACKAGE_DIRS["tamtree-sdk"] / "pyproject.toml")["project"]
+    if "version" in package:
+        return Check(
+            "one version",
+            False,
+            "packages/sdk/pyproject.toml declares a literal `version`. tamtree-sdk publishes "
+            "under CONTRACTS_VERSION; a second version line on the same artifact is a number "
+            "nobody maintains and everybody reads.",
+        )
+    return Check(
+        "one version", True, f"tamtree-sdk publishes as {_contract_version()} (CONTRACTS_VERSION)"
+    )
+
+
+def json_api_for(publish_url: str) -> str | None:
+    """The read API of the index `uv publish` would write to, or None.
+
+    None means "I do not know what answers for this host", and the caller fails
+    on it rather than falling back to PyPI — a gate that quietly asks a
+    different index than the one being written to is worse than no gate.
+    """
+    return _JSON_API_FOR.get(urllib.parse.urlparse(publish_url).hostname or "")
+
+
+def check_not_already_published(publish_url: str) -> Check:
+    index_url = json_api_for(publish_url)
+    if index_url is None:
+        return Check(
+            "not yet published",
+            False,
+            f"no JSON API is known for {publish_url}, so this gate cannot tell you whether "
+            "the version is already there — and a name+version is never reusable. Add the "
+            "host to _JSON_API_FOR in this file, or check by hand and take responsibility "
+            "for the answer.",
+        )
+    version = _contract_version()
+    url = f"{index_url.rstrip('/')}/tamtree-sdk/{version}/json"
+    try:
+        with urllib.request.urlopen(url, timeout=15) as response:
+            if response.status == 200:
+                return Check(
+                    "not yet published",
+                    False,
+                    f"tamtree-sdk {version} already exists on {index_url}. A version can never "
+                    "be re-uploaded, even after a delete — bump CONTRACTS_VERSION instead.",
+                )
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return Check("not yet published", True, f"tamtree-sdk {version} is free on {index_url}")
+        return Check("not yet published", False, f"{index_url} answered {error.code} for {url}")
+    except urllib.error.URLError as error:
+        return Check("not yet published", False, f"cannot reach {index_url}: {error.reason}")
+    return Check("not yet published", False, f"unexpected reply from {url}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--dist",
+        default="dist/public",
+        help="the directory that will be uploaded (default: dist/public)",
+    )
+    parser.add_argument(
+        "--check-index",
+        action="store_true",
+        help="also ask the index whether this version already exists (needs network)",
+    )
+    parser.add_argument(
+        "--publish-url",
+        default=_DEFAULT_PUBLISH_URL,
+        help=(
+            "the URL `uv publish` will upload to; the index this gate reads is derived "
+            f"from it (default: {_DEFAULT_PUBLISH_URL})"
+        ),
+    )
+    args = parser.parse_args(argv)
+
+    checks = [
+        check_only_the_named_package(_ROOT / args.dist),
+        check_installable_by_a_stranger(args.publish_url),
+        check_version_is_the_contract_version(),
+    ]
+    if args.check_index:
+        checks.append(check_not_already_published(args.publish_url))
+
+    for check in checks:
+        print(f"{'PASS' if check.ok else 'FAIL'}  {check.name}: {check.detail}")
+
+    if all(check.ok for check in checks):
+        print("\ncheck-publish: open — these wheels may be uploaded.")
+        return 0
+    print("\ncheck-publish: CLOSED — nothing uploads until the FAILs above are answered.")
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

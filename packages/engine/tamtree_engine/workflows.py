@@ -37,6 +37,7 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_sdk.errors import ErrorCategory, RunError
     from tamtree_sdk.items import BinaryRef
 
+    from tamtree_engine.activities.app_builds import AppBuildActivities
     from tamtree_engine.activities.boundary import run_error_of
     from tamtree_engine.activities.codepackages import CodePackageActivities
     from tamtree_engine.activities.composer import ComposerActivities
@@ -46,9 +47,19 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.activities.knowledge import KbIngestActivities
     from tamtree_engine.activities.pipeline import PipelineActivities
     from tamtree_engine.activities.promotions import PromotionActivities
+    from tamtree_engine.activities.runtimes import WorkspaceRuntimeActivities
     from tamtree_engine.activities.skillscan import SkillScanActivities
     from tamtree_engine.models import (
         MAX_NESTING_DEPTH,
+        AppBuildInput,
+        AppBuildResult,
+        AppBuildScan,
+        AppBuildSweepInput,
+        AppBuildSweepResult,
+        AppBuildTarget,
+        AppDeploymentReconcileResult,
+        AppImageGcInput,
+        AppImageGcResult,
         AsyncGuardrailInput,
         BinaryGcInput,
         BinaryGcResult,
@@ -63,6 +74,7 @@ with workflow.unsafe.imports_passed_through():
         ComposerTurnResult,
         CrewRunInput,
         CrewSegmentInput,
+        EgressGatewayResult,
         EmitOutputInput,
         ErrorRunInput,
         EvalCaseOutcome,
@@ -117,6 +129,11 @@ with workflow.unsafe.imports_passed_through():
         RunInput,
         RunOutput,
         RunStatus,
+        RuntimeReconcileInput,
+        RuntimeReconcileResult,
+        RuntimeSweepInput,
+        RuntimeSweepResult,
+        RuntimeSweepScan,
         ScheduleFireInput,
         SegmentResult,
         SkillScanFail,
@@ -138,6 +155,8 @@ with workflow.unsafe.imports_passed_through():
     from tamtree_engine.runtime import TQ_HEAVY
 
 __all__ = [
+    "AppBuildSweepWorkflow",
+    "AppImageGcWorkflow",
     "BinaryGcWorkflow",
     "CallbackDeliveryWorkflow",
     "CodePackageResolveWorkflow",
@@ -155,6 +174,7 @@ __all__ = [
     "ScheduleFireWorkflow",
     "SkillScanWorkflow",
     "TraceRetentionWorkflow",
+    "WorkspaceRuntimeSweepWorkflow",
 ]
 
 _INGEST_RETRY = RetryPolicy(
@@ -1897,6 +1917,232 @@ class KbSyncSweepWorkflow:
             retry_policy=_HOUSEKEEPING_RETRY,
         )
         return KbSyncSweepResult(knowledge_bases=len(scan.kbs), documents=started)
+
+
+# D16 batch 3: reconciling one runtime is a Helm apply plus a gRPC handshake
+# against a pod that may be pulling an image on a cold node. A minute is roomy
+# for the steady-state case (one dial) and still short enough that a wedged
+# apply is retried rather than holding the tick.
+_RUNTIME_RECONCILE_TIMEOUT = timedelta(seconds=60)
+# Two attempts, not three: the sweep runs every health interval, so a runtime
+# that fails both attempts is retried in under a minute anyway by the next tick.
+# Burning more attempts here only lengthens the tick that is already failing.
+_RUNTIME_RECONCILE_RETRY = RetryPolicy(maximum_attempts=2)
+#: Concurrent reconciles per tick. Each is one Helm apply and one dial, so the
+#: ceiling is about being polite to the API server rather than about this
+#: worker's CPU.
+_RUNTIME_FAN_OUT = 8
+
+#: D16 batch 6 Pipeline B. A build is a package install and a few layers pushed
+#: to a registry — minutes, not seconds, and nothing like the reconcile above.
+_APP_BUILD_TIMEOUT = timedelta(minutes=15)
+#: One attempt. A build that failed left a reason on the version row, and the
+#: publisher is the one who has to act on it; retrying it here would spend
+#: fifteen more minutes reproducing a message they can already read. A version
+#: whose *worker* died is picked up again by the next scan, which is a different
+#: case and the one retries would have been for.
+_APP_BUILD_RETRY = RetryPolicy(maximum_attempts=1)
+#: Concurrent builds per tick. Bounded by what one BuildKit can usefully do at
+#: once, not by this worker — the worker is waiting on a daemon, and letting
+#: twenty builds queue inside it would only move the queue somewhere with less
+#: visibility.
+_APP_BUILD_FAN_OUT = 3
+
+
+@workflow.defn
+class WorkspaceRuntimeSweepWorkflow:
+    """D16 batch 3 App Runtime reconciliation (tamtree-system): the actuator
+    behind `workspace_runtimes`.
+
+    Every tick asks which runtimes need attention — anything not `ready`, plus
+    the `ready` ones whose health report has aged out — and reconciles each one:
+    install or roll the workspace's chart, dial the pod, write back what it
+    said about itself. Nothing else writes observed state, which is what lets
+    every reader treat the row as fact rather than as an intention.
+
+    **The health interval is a security parameter.** SEC-D3's isolation floor is
+    checked at admission against the *stored* isolation report, so a runtime
+    that stops meeting the floor keeps admitting work until this sweep notices.
+    That is the trade the ledger makes deliberately (admission runs on the API
+    process, which has no business dialing a tenant's pod), and this tick is the
+    other half of it.
+
+    **One failing runtime is not the fleet's problem.** Each workspace gets its
+    own activity, its own retry budget and its own failure: a tenant whose
+    cluster is having a bad minute does not delay anyone else's reconcile, and
+    the tick reports how many failed rather than failing itself. A sweep that
+    raised would be retried whole by the schedule, re-reconciling every healthy
+    runtime to get back to the one that was broken.
+    """
+
+    @workflow.run
+    async def run(self, inp: RuntimeSweepInput) -> RuntimeSweepResult:
+        # The gateway first, and the order is the only ordering constraint in
+        # this workflow. A runtime installed later in this tick may start making
+        # requests the moment its pod is up, and a listener that is not there
+        # yet is a tenant's first Code step failing to connect. The reverse — a
+        # listener for a pod that does not exist yet — costs nothing.
+        #
+        # Not gathered with the fan-out, and not allowed to fail the tick: a
+        # gateway that could not be applied leaves every tenant on the last
+        # policy that rendered, which is a stale allowlist rather than an open
+        # one, and no reason to stop reconciling the fleet's health.
+        try:
+            gateway: EgressGatewayResult = await workflow.execute_activity_method(
+                WorkspaceRuntimeActivities.reconcile_egress_gateway,
+                inp,
+                start_to_close_timeout=_RUNTIME_RECONCILE_TIMEOUT,
+                # Two attempts, like a per-workspace reconcile and for the same
+                # reason with more force: this is one `helm upgrade` against the
+                # whole fleet's policy, the next tick is a minute away, and
+                # burning five attempts on a cluster that is refusing applies
+                # only lengthens a tick that is already failing.
+                retry_policy=_RUNTIME_RECONCILE_RETRY,
+            )
+        except ActivityError:
+            gateway = EgressGatewayResult()
+        scan: RuntimeSweepScan = await workflow.execute_activity_method(
+            WorkspaceRuntimeActivities.scan_runtimes,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        semaphore = asyncio.Semaphore(_RUNTIME_FAN_OUT)
+
+        async def _one(workspace_id: str) -> RuntimeReconcileResult | None:
+            async with semaphore:
+                try:
+                    return await workflow.execute_activity_method(
+                        WorkspaceRuntimeActivities.reconcile_runtime,
+                        RuntimeReconcileInput(workspace_id=workspace_id),
+                        start_to_close_timeout=_RUNTIME_RECONCILE_TIMEOUT,
+                        retry_policy=_RUNTIME_RECONCILE_RETRY,
+                    )
+                except ActivityError:
+                    # Counted, not raised, and deliberately not written to the
+                    # row from here: a workflow that could not reach the
+                    # reconciler cannot know whether the runtime is unhealthy or
+                    # the *worker* is, and marking a healthy tenant's runtime
+                    # unhealthy would take their `code_node` away for a fault
+                    # that was ours.
+                    return None
+
+        outcomes = list(await asyncio.gather(*(_one(ws) for ws in scan.workspace_ids)))
+        reconciled = [outcome for outcome in outcomes if outcome is not None]
+        return RuntimeSweepResult(
+            scanned=len(scan.workspace_ids),
+            reconciled=len(reconciled),
+            changed=sum(1 for outcome in reconciled if outcome.changed),
+            failed=len(outcomes) - len(reconciled),
+            gateway_workspaces=gateway.workspaces,
+            gateway_applied=gateway.applied,
+        )
+
+
+@workflow.defn
+class AppBuildSweepWorkflow:
+    """D16 batch 6 Pipeline B (tamtree-system): published App versions become
+    images.
+
+    A publish inserts a version row as `pending` and returns — deliberately, so
+    a developer's `tamtree publish` does not hold a connection open for the two
+    minutes a cold build takes. This tick is what makes `pending` a promise:
+    every version waiting for an image, claimed one at a time, built, scanned,
+    and written back as `ready` or `failed` with a reason the publisher can read.
+
+    **A failed build is not this workflow's failure.** An App whose packages
+    will not install fails every time it is tried, and a tick that raised on it
+    would be retried whole by the schedule, rebuilding everyone else's queue to
+    get back to the one that cannot work. So each build is its own activity, its
+    outcome is counted, and the version row carries the reason.
+
+    **The queue is first-come.** The scan orders by publish time and the tick is
+    capped, so a workspace that publishes twenty Apps in a minute waits behind
+    the versions published before them rather than in front of them.
+    """
+
+    @workflow.run
+    async def run(self, inp: AppBuildSweepInput) -> AppBuildSweepResult:
+        scan: AppBuildScan = await workflow.execute_activity_method(
+            AppBuildActivities.scan_app_builds,
+            inp,
+            start_to_close_timeout=_HOUSEKEEPING_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
+        semaphore = asyncio.Semaphore(_APP_BUILD_FAN_OUT)
+
+        async def _one(target: AppBuildTarget) -> AppBuildResult | None:
+            async with semaphore:
+                try:
+                    return await workflow.execute_activity_method(
+                        AppBuildActivities.build_app_version,
+                        AppBuildInput(
+                            workspace_id=target.workspace_id, version_id=target.version_id
+                        ),
+                        start_to_close_timeout=_APP_BUILD_TIMEOUT,
+                        retry_policy=_APP_BUILD_RETRY,
+                    )
+                except ActivityError:
+                    # Counted, not raised, and deliberately not written to the
+                    # row from here: a workflow that could not reach the builder
+                    # cannot tell a broken App from a broken worker, and marking
+                    # a publisher's version `failed` for a fault that was ours
+                    # would make them republish to find out.
+                    return None
+
+        outcomes = list(await asyncio.gather(*(_one(target) for target in scan.targets)))
+        built = [outcome for outcome in outcomes if outcome is not None]
+        # D-RT10 (a). Built is not runnable: a version needs a pod, and the pod
+        # is what the workspace runtime forwards to. Reconciled here rather than
+        # on a schedule of its own because it is the same promise on the same
+        # cadence — a publish becomes callable — and because it converges, so it
+        # is cheap to run on a tick that had nothing to build.
+        try:
+            deployments: AppDeploymentReconcileResult = await workflow.execute_activity_method(
+                AppBuildActivities.reconcile_app_deployments,
+                inp,
+                start_to_close_timeout=_APP_BUILD_TIMEOUT,
+                retry_policy=_HOUSEKEEPING_RETRY,
+            )
+        except ActivityError:
+            # Counted as nothing moved, not raised. The builds above already
+            # landed and their rows are written; failing the tick here would
+            # retry the whole queue to reach a helm that is still unreachable.
+            deployments = AppDeploymentReconcileResult()
+        return AppBuildSweepResult(
+            scanned=len(scan.targets),
+            built=len(built),
+            ready=sum(1 for outcome in built if outcome.status == "ready"),
+            failed=len(outcomes) - len(built) + sum(1 for o in built if o.status == "failed"),
+            deployed=deployments.installed,
+            retired=deployments.removed,
+        )
+
+
+@workflow.defn
+class AppImageGcWorkflow:
+    """D16 batch 6 App-image GC (tamtree-system, REM-7): the hourly sweep that
+    deletes App images nothing can run any more.
+
+    Separate from the build sweep, which runs every thirty seconds: this one
+    lists a whole registry catalog, and a superseded image lingering another
+    hour costs storage rather than correctness. Fail-soft and idempotent for the
+    reason `BinaryGcWorkflow` is — what survives is recomputed from the database
+    each time, so a skipped or retried tick converges rather than compounding.
+
+    **What it must never collect is what a flow still pins**, and that rule
+    lives behind the seam with the database that can answer it. The workflow's
+    only contribution is the cadence.
+    """
+
+    @workflow.run
+    async def run(self, inp: AppImageGcInput) -> AppImageGcResult:
+        return await workflow.execute_activity_method(
+            AppBuildActivities.collect_app_images,
+            inp,
+            start_to_close_timeout=_GC_TIMEOUT,
+            retry_policy=_HOUSEKEEPING_RETRY,
+        )
 
 
 @workflow.defn

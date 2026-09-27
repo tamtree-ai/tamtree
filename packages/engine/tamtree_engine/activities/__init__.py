@@ -2,6 +2,7 @@
 models, receive the boot-time `RuntimeContext` (class-based DI), and are
 safe under at-least-once execution."""
 
+from tamtree_engine.activities.app_builds import AppBuildActivities
 from tamtree_engine.activities.codepackages import CodePackageActivities
 from tamtree_engine.activities.composer import ComposerActivities
 from tamtree_engine.activities.crew import CrewActivities, WorkspaceHeavyLimiter
@@ -10,11 +11,13 @@ from tamtree_engine.activities.guardrails import GuardrailActivities, StepGuard,
 from tamtree_engine.activities.knowledge import KbIngestActivities
 from tamtree_engine.activities.pipeline import CREW_NODE_TYPES, WAIT_NODE_TYPES, PipelineActivities
 from tamtree_engine.activities.promotions import PromotionActivities
+from tamtree_engine.activities.runtimes import WorkspaceRuntimeActivities
 from tamtree_engine.activities.skillscan import SkillScanActivities
 
 __all__ = [
     "CREW_NODE_TYPES",
     "WAIT_NODE_TYPES",
+    "AppBuildActivities",
     "CodePackageActivities",
     "ComposerActivities",
     "CrewActivities",
@@ -26,5 +29,6 @@ __all__ = [
     "SkillScanActivities",
     "StepGuard",
     "WorkspaceHeavyLimiter",
+    "WorkspaceRuntimeActivities",
     "build_step_guard",
 ]

@@ -6,7 +6,12 @@ in `tamtree-plugin.toml`, §17.8); append-only within a major (§20.3).
 
 from tamtree_sdk._version import CONTRACTS_VERSION
 from tamtree_sdk.assets import AssetInfo, AssetSource, AssetStore
-from tamtree_sdk.context import ExecutionContext, Node, NodeConfigurationError
+from tamtree_sdk.context import (
+    ExecutionContext,
+    Node,
+    NodeConfigurationError,
+    StepExecutionError,
+)
 from tamtree_sdk.contract import (
     PROVENANCE_ORDER,
     SCHEMA_TYPES,
@@ -227,7 +232,11 @@ from tamtree_sdk.vectorstore import (
     rrf_fuse,
 )
 
-__version__ = "0.1.0.dev0"
+# The distribution version *is* the contract version — see the note in
+# `packages/sdk/pyproject.toml`, which reads the same constant. Anything
+# asking `tamtree_sdk.__version__` at runtime and anything reading the wheel
+# metadata get the same answer, because there is only one answer to give.
+__version__ = CONTRACTS_VERSION
 
 __all__ = [
     "CHUNK_STRATEGIES",
@@ -384,6 +393,7 @@ __all__ = [
     "SkillSpec",
     "SourceDocument",
     "StepCompleteEvent",
+    "StepExecutionError",
     "StepStartEvent",
     "TamtreeRunError",
     "TelemetryExporter",

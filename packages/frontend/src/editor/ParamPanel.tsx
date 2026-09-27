@@ -27,6 +27,8 @@ import { CodeRunSection, codeRunSummary, useCodeRun, useSchemaInfer } from './Co
 import { isKnowledgeBound } from './knowledge-nodes';
 import { assetKindLabel, listAssets } from '../lib/assets';
 import { importSnippet, listFlowPackages, type PackageSet } from '../lib/packages';
+import { getAppRuntime } from '../lib/appRuntime';
+import { listAppVersions, listApps } from '../lib/apps';
 import { listCredentialTypes } from '../lib/credentials';
 import type { StepContract, TriggerHealth } from '../lib/flows';
 import { AgentReferenceControl } from './AgentReferenceControl';
@@ -500,6 +502,184 @@ function AssetPickerRow({
   );
 }
 
+/** App node (D16, D-RT8): the pin — App, version, entrypoint — as three
+ *  dependent pickers rather than three ids typed by hand.
+ *
+ *  Dependent is the whole reason this is a component and not three manifest
+ *  fields: the versions belong to the chosen App and the entrypoints belong to
+ *  the chosen version, and the `load_options_method` registry's loaders take no
+ *  arguments, so it can populate the first and neither of the others.
+ *
+ *  **The upgrade prompt lives here** (D-RT8). A pin does not follow the App —
+ *  that is what stops a merge to main from changing a live flow — so a newer
+ *  version is offered as a sentence with a button, never applied. Moving is one
+ *  click and it is the author's click.
+ */
+function AppPinRows({
+  values,
+  onChange,
+}: {
+  values: Record<string, unknown>;
+  onChange: (name: string, value: unknown) => void;
+}) {
+  const apps = useQuery({ queryKey: ['apps'], queryFn: listApps });
+  const appId = typeof values.app_id === 'string' ? values.app_id : '';
+  const versions = useQuery({
+    queryKey: ['app-versions', appId],
+    queryFn: () => listAppVersions(appId),
+    enabled: Boolean(appId),
+  });
+  const rows = versions.data ?? [];
+  const pinned = values.app_version == null ? '' : String(values.app_version);
+  const selected = rows.find((row) => String(row.version) === pinned) ?? null;
+  const newest = rows[0] ?? null; // the API returns newest first
+  const entrypoint = typeof values.entrypoint === 'string' ? values.entrypoint : '';
+  const offered = selected?.entrypoints ?? [];
+
+  /* Choosing an App abandons a version and an entrypoint that belonged to a
+     different App — keeping them would leave a pin that reads as configured
+     and resolves to nothing at save. */
+  const chooseApp = (next: string) => {
+    onChange('app_id', next);
+    onChange('app_version', '');
+    onChange('entrypoint', '');
+  };
+  const chooseVersion = (next: string) => {
+    onChange('app_version', next);
+    const version = rows.find((row) => String(row.version) === next);
+    if (entrypoint && version && !version.entrypoints.includes(entrypoint)) {
+      onChange('entrypoint', '');
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-1.5">
+        <Label>App</Label>
+        <Select value={appId || undefined} onValueChange={chooseApp}>
+          <SelectTrigger aria-label="App">
+            <SelectValue placeholder="Choose an App" />
+          </SelectTrigger>
+          <SelectContent>
+            {(apps.data ?? []).map((app) => (
+              <SelectItem key={app.id} value={app.id}>
+                {app.name} ({app.slug})
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {apps.data?.length === 0 && (
+          <p className="text-sm text-ink-3">
+            No Apps published yet. An App is published from your terminal or your CI —
+            <code className="px-1 font-mono">tamtree publish</code>— and this step runs one of
+            its entrypoints.
+          </p>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label>Version</Label>
+        <Select
+          value={pinned || undefined}
+          onValueChange={chooseVersion}
+          disabled={!appId || rows.length === 0}
+        >
+          <SelectTrigger aria-label="Version">
+            <SelectValue placeholder={appId ? 'Choose a version' : 'Choose an App first'} />
+          </SelectTrigger>
+          <SelectContent>
+            {rows.map((row) => (
+              <SelectItem key={row.id} value={String(row.version)}>
+                v{row.version}
+                {row.label ? ` · ${row.label}` : ''}
+                {row.status === 'ready' ? '' : ` · ${row.status}`}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {appId && !versions.isPending && rows.length === 0 && (
+          <p className="text-sm text-ink-3">
+            This App has no published versions yet, so there is nothing to pin.
+          </p>
+        )}
+        {pinned && !versions.isPending && rows.length > 0 && !selected && (
+          <p className="text-sm text-warn-ink">
+            Version {pinned} is not in this App any more — choose one that is.
+          </p>
+        )}
+        {selected?.status === 'failed' && (
+          <p className="text-sm text-warn-ink">
+            v{selected.version} failed to build, so it can never run. Publish a new version.
+          </p>
+        )}
+        {selected && (selected.status === 'pending' || selected.status === 'building') && (
+          <p className="text-sm text-ink-3">
+            v{selected.version} is still building. You can save this step now; it runs once the
+            build finishes.
+          </p>
+        )}
+        {selected && newest && newest.version > selected.version && (
+          <p className="flex flex-wrap items-center gap-1.5 text-sm text-ink-2">
+            v{newest.version} is available. This step stays on v{selected.version} until you move
+            it.
+            <button
+              type="button"
+              className="touch-target rounded-btn border border-line-2 px-2 py-0.5 font-semibold text-ink-2 hover:bg-surface-2"
+              onClick={() => chooseVersion(String(newest.version))}
+            >
+              Move to v{newest.version}
+            </button>
+          </p>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <Label>Entrypoint</Label>
+        <Select
+          value={entrypoint || undefined}
+          onValueChange={(next) => onChange('entrypoint', next)}
+          disabled={offered.length === 0}
+        >
+          <SelectTrigger aria-label="Entrypoint">
+            <SelectValue placeholder={selected ? 'Choose an entrypoint' : 'Choose a version first'} />
+          </SelectTrigger>
+          <SelectContent>
+            {offered.map((name) => (
+              <SelectItem key={name} value={name}>
+                {name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {selected && entrypoint && !offered.includes(entrypoint) && (
+          <p className="text-sm text-warn-ink">
+            v{selected.version} has no <span className="font-mono">{entrypoint}</span> — it offers{' '}
+            {offered.join(', ')}.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The App Runtime tier, said in the one place an author meets it (D16, SEC-D3).
+ *
+ *  The server already refuses an App step at publish on a workspace without the
+ *  entitlement, and a 403 arriving after ten steps have been wired is the worst
+ *  moment to learn it. Deliberately not a disabled panel: what is configured
+ *  here stays configured, because a plan can change and re-typing a pin
+ *  afterwards would be a second punishment for the same state. */
+function AppTierNotice() {
+  const runtime = useQuery({ queryKey: ['app-runtime'], queryFn: getAppRuntime });
+  if (runtime.isPending || runtime.data?.entitled !== false) return null;
+  return (
+    <p className="rounded-btn bg-surface-2 px-3 py-2 text-sm text-ink-2">
+      App steps run in your workspace’s own App Runtime, which this plan doesn’t include. You can
+      configure this step, but the flow won’t publish until the App Runtime is on.
+    </p>
+  );
+}
+
 /** P9.1/P9.3: "Indexes into <knowledge base>" — or "Searches" — above a
  *  KB-bound step's fields, with a link into the base.
  *
@@ -738,7 +918,16 @@ function PackageStatusChip({ status }: { status: PackageSet['status'] }) {
 /** D-CN8 egress for the Code node: the level, the host rows that only matter at
  *  `allowlist`, and the warning that full access carries. Rendered as one section
  *  because the three only make sense together — a level select on its own leaves
- *  people wondering where to type the websites. */
+ *  people wondering where to type the websites.
+ *
+ *  D16: what this control offers is not the same everywhere. Where the workspace
+ *  runs code in the App Runtime, the pod's one route out is an HTTP proxy holding
+ *  the workspace's allowlist — so 'Full internet access' does not exist, a raw
+ *  socket does not connect, and a workspace whose admin has allowed nothing
+ *  reaches nothing where the sandbox reached everything. All three are silent
+ *  failures from here: the step just cannot connect, on a website this panel
+ *  lists as allowed. The tier's own sentences come from `/api/app-runtime`, so
+ *  the description of the boundary lives with the boundary. */
 function NetworkControl({
   field,
   level,
@@ -752,6 +941,11 @@ function NetworkControl({
 }) {
   const rows = normalizeHostRows(hosts);
   const commit = (next: string[]) => onChange('network_hosts', next);
+  // Every editor session asks once; the answer changes when an admin provisions
+  // a runtime, not while a step is being edited.
+  const runtime = useQuery({ queryKey: ['app-runtime'], queryFn: getAppRuntime });
+  const inAppRuntime = runtime.data?.tier === 'app_runtime';
+  const note = inAppRuntime ? runtime.data?.egress_note : null;
   return (
     <div className="flex flex-col gap-1.5">
       <Label>{field.label}</Label>
@@ -802,12 +996,23 @@ function NetworkControl({
           </p>
         </div>
       )}
-      {level === 'full' && (
+      {level === 'full' && !inAppRuntime && (
         <p className="text-sm text-warn-ink">
           Your code can reach any address this server can, including internal ones. Prefer listing
           just the websites you need.
         </p>
       )}
+      {/* Not a warning about what this step may reach — a statement that this
+          setting has no effect here. The old copy would be actively wrong: full
+          access is not a risk this workspace is taking, it is an option the
+          runtime does not have. */}
+      {level === 'full' && inAppRuntime && (
+        <p className="text-sm text-warn-ink">
+          This workspace runs code in the App Runtime, where full internet access isn’t available —
+          this step will be refused. List the websites it needs instead.
+        </p>
+      )}
+      {note && level !== 'off' && <p className="text-sm text-ink-3">{note}</p>}
       {level !== 'full' && field.description && (
         <p className="text-sm text-ink-3">{field.description}</p>
       )}
@@ -1667,6 +1872,11 @@ export function ParamPanel({
   const isLoadAsset = manifest.name === 'tamtree.load_asset';
   // CN2: the Code node's `input_data` collection renders as key/value rows.
   const isCodeNode = manifest.name === 'tamtree.code';
+  /* D16/D-RT8: the App node's pin renders as three dependent pickers, and its
+     egress control is the Code node's — one boundary, one vocabulary, so the
+     two steps cannot come to describe the same proxy differently. */
+  const isAppNode = manifest.name === 'tamtree.app';
+  const usesNetworkControl = isCodeNode || isAppNode;
   /* A trigger opens with its Test data. Other steps do not get an Input card —
      the insert picker is how you pull upstream fields into a param, and a
      second copy of the same payload sitting above the fields was the thing
@@ -1779,6 +1989,11 @@ export function ParamPanel({
                 onInput={(value) => (onInput ?? onChange)('alpha', value)}
                 onCommit={() => onCommit?.()}
               />
+            ) : isAppNode && field.name === 'app_id' ? (
+              <AppPinRows key={`${instance.id}:app-pin`} values={values} onChange={onChange} />
+            ) : isAppNode && (field.name === 'app_version' || field.name === 'entrypoint') ? (
+              // Rendered by `AppPinRows` above, which needs all three together.
+              null
             ) : isLoadAsset && field.name === 'asset_id' ? (
               <AssetPickerRow
                 key={`${instance.id}:${field.name}`}
@@ -1792,7 +2007,7 @@ export function ParamPanel({
               // field below the editor — see `CodePane`'s own comment on why
               // that used to be a second row wearing the header's clothes.
               null
-            ) : isCodeNode && field.name === 'network_hosts' ? null : isCodeNode && // rendered inside the network section
+            ) : usesNetworkControl && field.name === 'network_hosts' ? null : usesNetworkControl && // rendered inside the network section
               field.name === 'network' ? (
               <NetworkControl
                 key={`${instance.id}:${field.name}`}
@@ -2096,6 +2311,7 @@ export function ParamPanel({
               onChange={(credentialId) => onCredentialChange?.(requirement.type, credentialId)}
             />
           ))}
+          {isAppNode && <AppTierNotice />}
           {isKnowledgeBoundNode && (
             <KnowledgeTargetNotice
               nodeType={manifest.name}

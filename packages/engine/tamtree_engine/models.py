@@ -5,7 +5,7 @@ fields.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -942,6 +942,16 @@ class StepRecord(BaseModel):
     # for *watching* a run; a payload that needs to survive intact has the
     # object store, and the live run is unaffected either way.
     variables: dict[str, Any] | None = None
+    # D16 (F): what the step's code printed, as captured lines. Same
+    # `None`-means-never-captured rule as everything above it: a row from before
+    # this shipped, the opening `running` upsert, and every step whose node runs
+    # no authored code all leave it `None`, and `[]` is a measured "it printed
+    # nothing". The run view says those two differently.
+    #
+    # Capped by `capped_logs` before it gets here, for the reason the variables
+    # cap exists: this is written per step, so an untrimmed dump is that dump on
+    # every step of every run.
+    logs: list[str] | None = None
     # `pinned`: the step replayed pinned data and never executed, so its zero
     # cost is "not re-run", not "free". Written on insert only — a step's origin
     # is fixed by the write that creates its row.
@@ -1547,6 +1557,189 @@ class PartitionMaintenanceResult(BaseModel):
     created: int = 0
 
 
+# -- D16 App Runtime reconciliation (tamtree-system) ---------------------------
+
+
+class RuntimeSweepInput(BaseModel):
+    """`WorkspaceRuntimeSweepWorkflow` argument (tamtree-system, D16 batch 3).
+
+    `max_runtimes` bounds a tick at the workspace. Nothing is lost by the cap:
+    a runtime this tick did not reach is still actionable on the next one, and
+    the scan orders by how stale each row is, so the ones waiting longest go
+    first rather than the ones whose ids sort first."""
+
+    max_runtimes: int = Field(default=100, gt=0)
+
+
+class RuntimeSweepScan(BaseModel):
+    """The workspaces whose runtimes need the reconciler's attention this tick —
+    every row that is not `ready`, plus the `ready` ones whose health report has
+    aged past the interval.
+
+    Only ids travel: the reconcile activity re-reads the row it is about to act
+    on, because a scan is a snapshot and acting on a snapshot is how a runtime
+    someone released thirty seconds ago gets provisioned again."""
+
+    workspace_ids: list[str] = Field(default_factory=list)
+
+
+class RuntimeReconcileInput(BaseModel):
+    """One workspace's runtime, reconciled: desired state applied to the
+    cluster, the pod dialed, observed state written back."""
+
+    workspace_id: str
+
+
+class RuntimeReconcileResult(BaseModel):
+    """What the row says after this reconcile.
+
+    `changed` is whether the status moved, which is what a tick reports and what
+    an operator watching a rollout actually wants to see; a steady-state fleet
+    reconciles every runtime and changes none of them."""
+
+    workspace_id: str
+    status: str
+    changed: bool = False
+    reason: str | None = None
+
+
+class EgressGatewayResult(BaseModel):
+    """One tick's fleet-wide egress policy render (D16 batch 5).
+
+    `applied` is false far more often than it is true, and that is the healthy
+    state: the gateway is only asked to converge when a workspace's allowlist or
+    the set of workspaces with a runtime actually changed. Every apply rolls a
+    pod that sits on every tenant's egress path, so a tick that reports
+    `applied=False` is the sweep declining to do that for no reason."""
+
+    workspaces: int = 0
+    applied: bool = False
+
+
+class RuntimeSweepResult(BaseModel):
+    """How much one tick touched. `failed` counts runtimes whose reconcile
+    raised — the sweep continues past them rather than abandoning the fleet for
+    one unreachable pod, and the count is what makes that visible."""
+
+    scanned: int = 0
+    reconciled: int = 0
+    changed: int = 0
+    failed: int = 0
+    #: The fleet-wide half: how many workspaces the gateway now holds policy
+    #: for, and whether this tick had to tell it anything.
+    gateway_workspaces: int = 0
+    gateway_applied: bool = False
+
+
+# -- D16 Pipeline B: App image builds (tamtree-system) -------------------------
+
+
+class AppBuildSweepInput(BaseModel):
+    """`AppBuildSweepWorkflow` argument (tamtree-system, D16 batch 6).
+
+    `max_versions` bounds a tick. A workspace that publishes twenty Apps in a
+    minute does not get to occupy the fleet's builder: what this tick does not
+    reach stays actionable, and the scan orders by publish time, so the queue is
+    first-come rather than whichever ids sort first."""
+
+    max_versions: int = Field(default=20, gt=0)
+
+
+class AppBuildTarget(BaseModel):
+    """One version worth building, as the scan found it.
+
+    Carries the workspace as well as the version because everything downstream
+    is workspace-scoped — the row is read under RLS and the image is pushed
+    under the tenant's own registry prefix. A version id on its own would make
+    the build activity guess at the scope it must be sure of."""
+
+    workspace_id: str
+    version_id: str
+
+
+class AppBuildScan(BaseModel):
+    """The versions Pipeline B should build this tick: everything `pending`,
+    plus `building` rows whose worker went away mid-build.
+
+    Only references travel. The build activity re-reads the row it is about to
+    act on and claims it there, so two workers scanning the same tick still
+    build a version once."""
+
+    targets: list[AppBuildTarget] = Field(default_factory=list)
+
+
+class AppBuildInput(BaseModel):
+    """One App version, built: context fetched, image built, scanned, pushed,
+    and the outcome written back through the engine's column-scoped grant."""
+
+    workspace_id: str
+    version_id: str
+
+
+class AppBuildResult(BaseModel):
+    """What the version row says after this build.
+
+    `status` is the version's, not the tick's — `ready`, `failed`, or the status
+    it still has because the build was not this worker's to make (another worker
+    claimed it, or the packages it depends on are still resolving). `reason` is
+    what the publisher will read on the App's page, so it is a sentence rather
+    than a code."""
+
+    version_id: str
+    status: str
+    image_digest: str | None = None
+    reason: str | None = None
+
+
+class AppImageGcInput(BaseModel):
+    """`AppImageGcWorkflow` argument (tamtree-system, D16 batch 6, REM-7).
+
+    Deliberately empty. What survives a collection is decided from the database
+    — what a flow still pins, what is recent, what is still building — and a
+    knob here would be a second place to express a policy that already has
+    one."""
+
+
+class AppImageGcResult(BaseModel):
+    """How many image tags this collection deleted. Zero is the steady state:
+    images are only collected when a version falls out of both the recent window
+    and every flow that pinned it."""
+
+    deleted: int = 0
+
+
+class AppBuildSweepResult(BaseModel):
+    """How much one tick built. `failed` counts builds whose activity raised —
+    a wedged BuildKit is not a reason to abandon the queue, and the count is
+    what makes the difference between "nothing to build" and "nothing could be
+    built" visible."""
+
+    scanned: int = 0
+    built: int = 0
+    ready: int = 0
+    failed: int = 0
+    # D-RT10 (a). The same tick that builds an image is the tick that gives the
+    # version a pod, because they are two halves of one promise — a publish
+    # becomes *runnable*, not merely built. Defaulted, so a workflow history
+    # written before this existed still deserialises.
+    deployed: int = 0
+    retired: int = 0
+
+
+class AppDeploymentReconcileResult(BaseModel):
+    """What one App-deployment sweep changed (D16 batch 6, D-RT10 (a)).
+
+    Counts rather than a list of releases: the sweep converges on a desired set,
+    so the operational question is whether it is still moving, not which App
+    moved this time. `failed` is what separates "nothing to do" from "nothing
+    could be done" — the distinction a quiet tick would otherwise hide.
+    """
+
+    installed: int = 0
+    removed: int = 0
+    failed: int = 0
+
+
 # -- P7.6 online quality (tamtree-system) ----------------------------------------
 
 
@@ -1697,3 +1890,64 @@ def capped_variables(variables: Mapping[str, Any] | None) -> dict[str, Any] | No
     # large one. Drop values, keep every name — which of them existed is the
     # half a reader can still act on, and it is the half that stays small.
     return dict.fromkeys(capped, TRUNCATION_MARKER)
+
+
+# D16 (F): the storage cap on a step's captured output. `cap_logs` in
+# `tamtree_sdk.code_execution` already trims what a *Code launcher* produces to
+# the same shape — but that is the producer's cap, applied inside one node's
+# runtime, and `report_logs` is open to any node. This is the store's own floor,
+# so the numbers agreeing with the launcher's is a convenience rather than a
+# coupling.
+MAX_LOG_LINES = 200
+MAX_LOG_BYTES = 64 * 1024
+LOGS_TRUNCATED_MARKER = "…earlier output truncated"
+
+
+def capped_logs(lines: Sequence[str] | None) -> list[str] | None:
+    """One step's captured output, trimmed to what is worth persisting (D16 F).
+
+    **The tail is kept, not the head.** The last thing a failing step printed is
+    the line next to the failure; the first is boilerplate. This is the opposite
+    of `capped_variables`, which keeps every name — a snapshot has no ordering
+    to privilege and logs are nothing but ordering.
+
+    Over-cap prepends a plain-language marker rather than silently shortening,
+    so a reader can tell "it printed this much" from "this is where we stopped
+    keeping it". Byte cap first, then lines: a single enormous line has to be
+    bounded before counting lines means anything.
+
+    `None` in, `None` out: never captured stays never captured, and `[]` — a
+    step that ran code and printed nothing — is preserved as the measured fact
+    it is.
+    """
+    if lines is None:
+        return None
+    kept = list(lines)
+    truncated = False
+    if len(kept) > MAX_LOG_LINES:
+        kept = kept[-MAX_LOG_LINES:]
+        truncated = True
+    # Walk backwards accumulating sizes rather than re-joining the whole list
+    # per dropped line: this runs on every step of every run, and the quadratic
+    # spelling is only invisible until someone prints in a loop.
+    budget = MAX_LOG_BYTES
+    first_kept = len(kept)
+    for index in range(len(kept) - 1, -1, -1):
+        cost = len(kept[index].encode("utf-8", "replace")) + 1  # + the newline
+        if cost > budget:
+            break
+        budget -= cost
+        first_kept = index
+    if first_kept == len(kept) and kept:
+        # One line on its own over the whole budget — a printed JSON blob is the
+        # ordinary way this happens. Keep its tail rather than returning the
+        # marker alone: a line cut mid-character is still readable prose, unlike
+        # the JSON object `capped_variables` refuses to shorten, and dropping it
+        # would leave a step that printed something looking like one that did
+        # not.
+        kept = [kept[-1].encode("utf-8", "replace")[-MAX_LOG_BYTES:].decode("utf-8", "replace")]
+        return [LOGS_TRUNCATED_MARKER, *kept]
+    if first_kept > 0:
+        kept = kept[first_kept:]
+        truncated = True
+    return [LOGS_TRUNCATED_MARKER, *kept] if truncated else kept

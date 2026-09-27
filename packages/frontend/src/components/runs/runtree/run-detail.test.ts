@@ -16,6 +16,8 @@ import {
   changedCount,
   DETAIL_VIEW_LABEL,
   VARIABLE_TRUNCATED,
+  LOGS_TRUNCATED,
+  stepOutputLog,
   type DetailContext,
 } from './run-detail';
 import type { RunNode, Siblings } from './run-tree';
@@ -222,6 +224,60 @@ describe('logLines', () => {
     expect(lines).toEqual([
       { time: '--:--:--', text: 'skipped — nothing came down this branch' },
     ]);
+  });
+});
+
+describe('stepOutputLog — D16 (F), what the step printed', () => {
+  it('tells "never captured" apart from "printed nothing"', () => {
+    // The whole reason the column is nullable. A Set node has no stdout to have
+    // had; a Code node that stayed quiet is a measured fact. A pane shown one
+    // sentence for both would be making a false claim about one of them.
+    expect(stepOutputLog(node())).toEqual({ state: 'absent', lines: [], truncated: false });
+    expect(stepOutputLog(node({ logs: [] }))).toEqual({
+      state: 'empty',
+      lines: [],
+      truncated: false,
+    });
+  });
+
+  it('hands back the lines a step printed', () => {
+    expect(stepOutputLog(node({ logs: ['fetched 3 rows', 'done'] }))).toEqual({
+      state: 'lines',
+      lines: ['fetched 3 rows', 'done'],
+      truncated: false,
+    });
+  });
+
+  it('lifts the truncation marker out of the output it labels', () => {
+    // The marker is the engine speaking about the record, not a line the step
+    // printed, so the pane renders it as prose above the log rather than as the
+    // first line inside it.
+    expect(stepOutputLog(node({ logs: [LOGS_TRUNCATED, '498', '499'] }))).toEqual({
+      state: 'lines',
+      lines: ['498', '499'],
+      truncated: true,
+    });
+  });
+
+  it('does not call a fully-trimmed log "printed nothing"', () => {
+    // One line over the whole byte budget can leave the marker with very little
+    // behind it. The step printed — enough to be trimmed — and the `empty`
+    // sentence would be the one reading the marker exists to prevent.
+    expect(stepOutputLog(node({ logs: [LOGS_TRUNCATED] }))).toEqual({
+      state: 'lines',
+      lines: [],
+      truncated: true,
+    });
+  });
+
+  it('treats the marker as a marker only in first position', () => {
+    // A step that printed the marker string itself, later on, printed it — the
+    // engine only ever puts it at the front, and only when it dropped something.
+    expect(stepOutputLog(node({ logs: ['one', LOGS_TRUNCATED] }))).toEqual({
+      state: 'lines',
+      lines: ['one', LOGS_TRUNCATED],
+      truncated: false,
+    });
   });
 });
 

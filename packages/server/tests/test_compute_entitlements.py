@@ -34,6 +34,22 @@ def _registry(gate: object) -> PluginRegistry:
     return registry
 
 
+def _app_flow() -> FlowDefinition:
+    return FlowDefinition(
+        flow_type="pipeline",
+        nodes=[
+            NodeInstance(
+                id="n1",
+                type="tamtree.app",
+                params={"app_id": str(uuid.uuid4()), "app_version": "1", "entrypoint": "run"},
+                position=(0.0, 0.0),
+            )
+        ],
+        connections=[],
+        nodes_in_order=["n1"],
+    )
+
+
 def _flow(*, code: bool, allow_network: bool = False) -> FlowDefinition:
     node_type = "tamtree.code" if code else "tamtree.noop"
     params = {"code": "items", "allow_network": allow_network} if code else {}
@@ -141,3 +157,52 @@ async def test_network_egress_is_gated_independently(app_engine: AsyncEngine) ->
         )
     assert excinfo.value.status == 403
     assert await _denied_features(app_engine, ws) == ["network_egress"]
+
+
+# --- the App node (D16 batch 6, D-RT8) ---------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_app_node_needs_the_app_runtime_entitlement(app_engine: AsyncEngine) -> None:
+    """The tier's marquee node, and its upgrade prompt. Unlike the Code node
+    there is no lift to evaluate: an App is an image built for this workspace's
+    runtime, so a plan without the runtime has nowhere to run it at all."""
+    ws = await _seed_ws(app_engine)
+    with pytest.raises(ApiError) as excinfo:
+        await check_compute_entitlements(
+            app_engine,
+            _ctx(ws),
+            registry=_registry(_Gate("app_runtime")),
+            definition=_app_flow(),
+        )
+    assert excinfo.value.status == 403
+    assert excinfo.value.code == "entitlement_denied"
+    assert await _denied_features(app_engine, ws) == ["app_runtime"]
+
+
+@pytest.mark.asyncio
+async def test_an_app_node_passes_on_the_oss_gate(app_engine: AsyncEngine) -> None:
+    ws = await _seed_ws(app_engine)
+    await check_compute_entitlements(
+        app_engine,
+        _ctx(ws),
+        registry=_registry(AllowAllEntitlementGate()),
+        definition=_app_flow(),
+    )
+    assert await _denied_features(app_engine, ws) == []
+
+
+@pytest.mark.asyncio
+async def test_the_app_node_is_gated_independently_of_the_code_node(
+    app_engine: AsyncEngine,
+) -> None:
+    """A plan may include the App Runtime and not inline Code steps, or the
+    reverse. They are two features because they are two products."""
+    ws = await _seed_ws(app_engine)
+    await check_compute_entitlements(
+        app_engine,
+        _ctx(ws),
+        registry=_registry(_Gate("code_node", "network_egress")),
+        definition=_app_flow(),
+    )
+    assert await _denied_features(app_engine, ws) == []

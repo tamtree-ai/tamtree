@@ -200,6 +200,20 @@ export interface RunNode {
    * rendering.
    */
   variablesBefore?: Record<string, unknown>;
+  /**
+   * D16 (F): what this step's code printed, as captured lines.
+   *
+   * Absent means *never captured* — a pre-D16 run, a row still in its opening
+   * `running` write, or a node with no authored code to print. `[]` is a
+   * measured nothing: the code ran and stayed quiet. The Logs view says those
+   * two differently, so the distinction survives the build the same way
+   * `variables`' does.
+   *
+   * A truncated log arrives with the marker as its first line rather than
+   * shortened silently, so the pane never has to guess whether it has the
+   * whole thing.
+   */
+  logs?: string[];
   children?: RunNode[];
 }
 
@@ -628,6 +642,9 @@ function fillFromStep(
     const before = previousVariables?.get(step.node_id as string);
     if (before !== undefined) node.variablesBefore = before;
   }
+  /* Same rule again, and the same reason: `null` is a Set node that could not
+     have printed, `[]` is a Code node that did not. */
+  if (step.logs !== null && step.logs !== undefined) node.logs = step.logs;
 }
 
 /**

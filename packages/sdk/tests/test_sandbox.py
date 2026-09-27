@@ -1,4 +1,4 @@
-"""T2.1 acceptance: the SEC-D1 controls in `tamtree_nodes.sandbox`.
+"""T2.1 acceptance: the SEC-D1 controls in `tamtree_sdk.sandbox`.
 
 Mechanism tests — that each control is applied and that its failure mode is a
 clean node error. The hostile-payload escape attempts (fork bomb, worker-path
@@ -6,22 +6,30 @@ reads, socket probes) are the ST-x security suite, seeded in T2.5.
 
 Linux-only behaviour is skipped on macOS dev but still runs on CI, per SEC-D1's
 "logged warning where the platform doesn't support it".
+
+These live beside the module rather than beside the Code node since the
+external-runtime move (D16): the sandbox is SDK surface now, and the App
+Runtime agent — another repo — installs this wheel to get the same controls.
+The three node-level assertions about the *message* a Code node reports stayed
+with the node, in `packages/nodes/tests/test_code_sandbox_errors.py`.
 """
 
 import asyncio
 import glob
 import json
 import os
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 import pytest
-from tamtree_nodes import CodeNode, sandbox
-from tamtree_nodes.sandbox import (
+from tamtree_sdk import sandbox
+from tamtree_sdk.sandbox import (
     MAX_PAYLOAD_BYTES,
     PayloadTooLarge,
     SandboxResult,
+    SandboxSetupError,
     UnsafeWorkdirPath,
     loopback_in_netns_available,
     netns_isolation_available,
@@ -29,16 +37,8 @@ from tamtree_nodes.sandbox import (
     safe_workdir_path,
     sandbox_env,
 )
-from tamtree_nodes.testing import NodeTestContext
-from tamtree_sdk import Item
 
 linux_only = pytest.mark.skipif(sys.platform != "linux", reason="SEC-D1 control is Linux-only")
-
-
-def _ctx(code: str, **params: object) -> NodeTestContext:
-    return NodeTestContext(
-        inputs={"main": []}, params={"language": "python", "code": code, **params}
-    )
 
 
 async def _python(script: str, *, timeout_s: int = 10, memory_mb: int = 512) -> SandboxResult:
@@ -201,12 +201,6 @@ async def test_oversized_stdout_is_an_error_not_a_truncation() -> None:
     assert excinfo.value.channel == "stdout"
 
 
-async def test_code_node_reports_oversized_output_in_plain_language() -> None:
-    code = "items = [{'json': {'blob': 'x' * 1024 * 1024}} for _ in range(12)]"
-    with pytest.raises(RuntimeError, match="more than 10 MB of output"):
-        await CodeNode().execute(_ctx(code))
-
-
 # --- network isolation -----------------------------------------------------
 
 
@@ -266,24 +260,33 @@ def test_network_on_never_asks_about_loopback(
     assert "CAP_NET_ADMIN" not in caplog.text
 
 
-async def test_network_is_still_denied_where_namespaces_are_unavailable() -> None:
-    # macOS dev has no netns; the audit hook must still fail the connection
-    # closed, which is exactly the defense-in-depth SEC-D1 asks for.
-    code = "import socket\nsocket.create_connection(('127.0.0.1', 9), timeout=1)"
-    with pytest.raises(RuntimeError, match="network access is disabled"):
-        await CodeNode().execute(_ctx(code))
+def test_the_loopback_probe_spawns_the_shim_and_never_forks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The merge guard. `loopback_in_netns_available` arrived from `main` as a
+    `fork()` of the worker, the one thing the post-exec shim exists to avoid (a
+    fork runs gRPC's atfork handlers, which abort the child and would report the
+    host as unable to bring `lo` up). It must ask the shim, like the netns probe."""
+    calls: list[list[str]] = []
 
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0)
 
-async def test_items_still_round_trip_under_the_hardened_sandbox() -> None:
-    ctx = NodeTestContext(
-        inputs={"main": [Item.model_validate({"json": {"n": 3}})]},
-        params={
-            "language": "python",
-            "code": "items = [{'json': {'n': item['json']['n'] + 1}} for item in items]",
-        },
-    )
-    outputs = await CodeNode().execute(ctx)
-    assert [item.json_ for item in outputs["main"]] == [{"n": 4}]
+    def no_fork() -> int:
+        raise AssertionError("the probe forked the worker")
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sandbox, "netns_isolation_available", lambda: True)
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(os, "fork", no_fork)
+    sandbox.loopback_in_netns_available.cache_clear()
+    try:
+        assert sandbox.loopback_in_netns_available() is True
+    finally:
+        sandbox.loopback_in_netns_available.cache_clear()
+    assert len(calls) == 1
+    assert calls[0][-2].endswith("_sandbox_shim.py") and calls[0][-1] == "--probe-loopback"
 
 
 # --- P14 T7 materialize seams (binary_files / collect / fsize / path safety) --
@@ -401,6 +404,108 @@ async def test_fsize_limit_kills_an_oversized_write() -> None:
         fsize_limit_bytes=1024,
     )
     assert run.returncode != 0
+
+
+# --- the post-exec shim (external-runtime, batch 7) ------------------------
+
+
+async def test_the_sandbox_spawns_through_the_shim_and_never_forks_the_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The shape of the spawn *is* the fix: a `preexec_fn` is the one argument
+    # that forces CPython off `vfork()` onto a real `fork()`, where every
+    # `pthread_atfork` handler the worker has registered runs in the child.
+    seen: dict[str, object] = {}
+    real = asyncio.create_subprocess_exec
+
+    async def spy(*args: str, **kwargs: object) -> asyncio.subprocess.Process:
+        seen["argv"] = args
+        seen["kwargs"] = kwargs
+        return await real(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spy)
+    run = await _python("pass")
+    assert run.returncode == 0, run.stderr
+
+    kwargs = seen["kwargs"]
+    assert isinstance(kwargs, dict)
+    assert "preexec_fn" not in kwargs
+    assert kwargs["start_new_session"] is True
+
+    argv = seen["argv"]
+    assert isinstance(argv, tuple)
+    assert argv[0] == sys.executable
+    assert argv[3].endswith("_sandbox_shim.py")
+    # The controls travel as data, and the command follows them unchanged.
+    spec = json.loads(argv[4])
+    assert spec["rlimits"][0][0] == "RLIMIT_CPU"
+    assert list(argv[5:]) == [sys.executable, "-I", "-c", "pass"]
+
+
+@linux_only
+async def test_no_atfork_handler_runs_when_a_step_is_spawned(tmp_path: Path) -> None:
+    """The regression test for the ~4 % SIGSEGV: gRPC's `pthread_atfork` child
+    handler aborted the forked sandbox child. Asserted without gRPC by
+    registering a handler of our own that leaves a file behind if it ever runs.
+
+    In a subprocess because an atfork handler is process-wide and would fire in
+    every other test's spawns too. Linux-only: CPython only reaches for
+    `vfork()` there, and the macOS dev path is not the one that holds channels.
+    """
+    marker = tmp_path / "handler-ran"
+    helper = (
+        "import asyncio, ctypes, os, sys\n"
+        "from tamtree_sdk.sandbox import run_sandboxed\n"
+        "libc = ctypes.CDLL('libc.so.6', use_errno=True)\n"
+        "CB = ctypes.CFUNCTYPE(None)\n"
+        "def _on_fork_child():\n"
+        f"    os.close(os.open({str(marker)!r}, os.O_CREAT | os.O_WRONLY))\n"
+        "cb = CB(_on_fork_child)\n"
+        # glibc keeps `pthread_atfork` itself in libc_nonshared.a; this is the
+        # symbol it calls, and the one gRPC's handlers arrive through.
+        "assert libc.__register_atfork(None, None, cb, None) == 0\n"
+        "run = asyncio.run(run_sandboxed([sys.executable, '-I', '-c', 'pass'], b'',\n"
+        "    memory_mb=512, timeout_s=10, network_off=True))\n"
+        "sys.exit(run.returncode)\n"
+    )
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", helper, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+    )
+    _, stderr = await proc.communicate()
+    assert proc.returncode == 0, stderr.decode()
+    assert not marker.exists(), "the spawn forked the worker instead of vfork+exec"
+
+
+async def test_a_control_that_cannot_be_applied_is_not_a_failed_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Dropping to a UID this (non-root) process cannot reach must stop the run
+    # before the command exists, not run the code as the worker's own user.
+    monkeypatch.setattr("tamtree_sdk.sandbox._sandbox_uid", lambda: (65533, 65533))
+    with pytest.raises(SandboxSetupError) as excinfo:
+        await _python("import sys; sys.stdout.write('ran')")
+    assert "65533" in str(excinfo.value)
+
+
+async def test_a_missing_command_still_raises_filenotfounderror() -> None:
+    # The shim execs on our behalf, so it has to report an exec failure as the
+    # exception `create_subprocess_exec` used to raise rather than as an exit.
+    with pytest.raises(FileNotFoundError):
+        await run_sandboxed(
+            ["/nonexistent/tamtree-no-such-binary"],
+            b"",
+            memory_mb=512,
+            timeout_s=10,
+            network_off=True,
+        )
+
+
+async def test_a_missing_shim_refuses_to_run_the_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fail closed: there is no install so broken that the answer is "run it
+    # unsandboxed".
+    monkeypatch.setattr("tamtree_sdk.sandbox._SHIM_PATH", "/nonexistent/_sandbox_shim.py")
+    with pytest.raises(SandboxSetupError):
+        await _python("pass")
 
 
 @linux_only

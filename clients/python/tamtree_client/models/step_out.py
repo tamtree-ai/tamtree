@@ -25,6 +25,7 @@ class StepOut:
         output_ref (Union[None, str]):
         status (str):
         step_index (int):
+        logs (Union[None, Unset, list[str]]):
         variables (Union['StepOutVariablesType0', None, Unset]):
     """
 
@@ -35,6 +36,7 @@ class StepOut:
     output_ref: Union[None, str]
     status: str
     step_index: int
+    logs: Union[None, Unset, list[str]] = UNSET
     variables: Union["StepOutVariablesType0", None, Unset] = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -63,6 +65,15 @@ class StepOut:
 
         step_index = self.step_index
 
+        logs: Union[None, Unset, list[str]]
+        if isinstance(self.logs, Unset):
+            logs = UNSET
+        elif isinstance(self.logs, list):
+            logs = self.logs
+
+        else:
+            logs = self.logs
+
         variables: Union[None, Unset, dict[str, Any]]
         if isinstance(self.variables, Unset):
             variables = UNSET
@@ -84,6 +95,8 @@ class StepOut:
                 "step_index": step_index,
             }
         )
+        if logs is not UNSET:
+            field_dict["logs"] = logs
         if variables is not UNSET:
             field_dict["variables"] = variables
 
@@ -138,6 +151,23 @@ class StepOut:
 
         step_index = d.pop("step_index")
 
+        def _parse_logs(data: object) -> Union[None, Unset, list[str]]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, list):
+                    raise TypeError()
+                logs_type_0 = cast(list[str], data)
+
+                return logs_type_0
+            except:  # noqa: E722
+                pass
+            return cast(Union[None, Unset, list[str]], data)
+
+        logs = _parse_logs(d.pop("logs", UNSET))
+
         def _parse_variables(data: object) -> Union["StepOutVariablesType0", None, Unset]:
             if data is None:
                 return data
@@ -163,6 +193,7 @@ class StepOut:
             output_ref=output_ref,
             status=status,
             step_index=step_index,
+            logs=logs,
             variables=variables,
         )
 

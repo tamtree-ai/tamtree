@@ -54,6 +54,12 @@ _VERBS = {"POST": "create", "PUT": "update", "PATCH": "update", "DELETE": "delet
 # same transaction as the mutation — the sweep skips their successes.
 HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
     {
+        # D16: the App Runtime handlers record the previous status in the same
+        # transaction as the change — which tier a workspace moved off is the
+        # part worth keeping, and a generic `create`/`delete` row loses it.
+        ("POST", "/api/app-runtime"),
+        ("PATCH", "/api/app-runtime"),
+        ("DELETE", "/api/app-runtime"),
         ("DELETE", "/api/keys/{key_id}"),
         ("DELETE", "/api/policies/{policy_id}"),
         ("DELETE", "/api/workspaces/invites/{invite_id}"),
@@ -99,10 +105,13 @@ HANDLER_OWNED: frozenset[tuple[str, str]] = frozenset(
 # handler-owned entries here keep a *denied* attempt under the same action
 # name the handler's success row uses.
 ACTION_OVERRIDES: dict[tuple[str, str], tuple[str, str]] = {
+    ("DELETE", "/api/app-runtime"): ("app_runtime.released", "app_runtime"),
     ("DELETE", "/api/keys/{key_id}"): ("api_key.revoke", "api_key"),
     ("DELETE", "/api/workspaces/invites/{invite_id}"): ("invite.revoke", "invite"),
     ("DELETE", "/api/workspaces/members/{user_id}"): ("member.remove", "member"),
     ("PATCH", "/api/workspaces/members/{user_id}"): ("member.role_change", "member"),
+    ("PATCH", "/api/app-runtime"): ("app_runtime.channel_changed", "app_runtime"),
+    ("POST", "/api/app-runtime"): ("app_runtime.requested", "app_runtime"),
     ("POST", "/api/change-proposals/{proposal_id}/dismiss"): (
         "change_proposal.dismiss",
         "change_proposal",

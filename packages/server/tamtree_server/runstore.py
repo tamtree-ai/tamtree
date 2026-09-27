@@ -11,7 +11,7 @@ the worker connects as the non-owner `tamtree_engine` role (§10.1).
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import text
@@ -366,6 +366,11 @@ class PostgresRunStore:
                 # `running` write, and on every caller that has no state to
                 # report.
                 "variables": (_as_json(record.variables) if record.variables is not None else None),
+                # D16 (F): the step's captured stdout. Same rule again — unset
+                # on the opening `running` write and on every node that runs no
+                # authored code, so the COALESCE below leaves the column alone
+                # rather than recording a false "it printed nothing".
+                "logs": (_as_json(record.logs) if record.logs is not None else None),
                 # Insert-only, like `node_type`: the write that creates the row
                 # knows whether the step executed or replayed pinned data.
                 "origin": record.origin,
@@ -442,6 +447,7 @@ class PostgresRunStore:
                     " items_out = COALESCE(:items_out, items_out),"
                     " ports = COALESCE(CAST(:ports AS jsonb), ports),"
                     " variables = COALESCE(CAST(:variables AS jsonb), variables),"
+                    " logs = COALESCE(CAST(:logs AS jsonb), logs),"
                     " iteration = COALESCE(:iteration, iteration), updated_at = now()"
                     " WHERE run_id = :run_id AND node_id = :node_id"
                 ),
@@ -453,13 +459,13 @@ class PostgresRunStore:
                         "INSERT INTO run_steps (run_id, workspace_id, step_index, node_id,"
                         " node_type, status, output_ref, duration_ms, error,"
                         " tokens_in, tokens_out, cost_usd, cost_source, model,"
-                        " items_in, items_out, ports, variables, iteration, origin)"
+                        " items_in, items_out, ports, variables, logs, iteration, origin)"
                         " VALUES (:run_id, :workspace_id, :step_index, :node_id,"
                         " :node_type, :status, :output_ref, :duration_ms,"
                         " CAST(:error AS jsonb), :tokens_in, :tokens_out, :cost_usd,"
                         " :cost_source, :step_model,"
                         " :items_in, :items_out, CAST(:ports AS jsonb),"
-                        " CAST(:variables AS jsonb), :iteration, :origin)"
+                        " CAST(:variables AS jsonb), CAST(:logs AS jsonb), :iteration, :origin)"
                     ),
                     params,
                 )
@@ -1039,5 +1045,7 @@ class PostgresPluginGate:
         return frozenset(str(row.plugin_name) for row in rows)
 
 
-def _as_json(value: Mapping[str, Any]) -> str:
+def _as_json(value: Mapping[str, Any] | Sequence[Any]) -> str:
+    # A sequence as well as a mapping since D16 (F): `run_steps.logs` is a JSON
+    # array of lines, and every other jsonb column here is an object.
     return json.dumps(value)

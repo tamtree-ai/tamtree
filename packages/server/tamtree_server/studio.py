@@ -67,6 +67,7 @@ from tamtree_sdk import FlowDefinition, Item, PluginRegistry, ToolLimits, ToolSp
 from tamtree_sdk.ids import uuid7
 from temporalio.exceptions import WorkflowAlreadyStartedError
 
+from tamtree_server.app_runtime import evaluate_lift
 from tamtree_server.assets_api import _content_disposition
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace
@@ -445,6 +446,12 @@ class StudioStepOut(StepOut):
     # state) and `{}` is a measured "this flow declares no variables". The pane
     # renders those two differently, so the endpoint must not flatten them.
     variables: dict[str, Any] | None
+    # D16 (F): the step's captured stdout, in order — what a Code or App step
+    # printed, which until now reached only the worker's log. Same optionality
+    # rule as everything above: `None` is never captured (a pre-D16 run, the
+    # opening `running` state, or a node with no authored code to print), `[]`
+    # is a measured nothing, and the pane renders those differently.
+    logs: list[str] | None
     #: `executed`, or `pinned` when the step replayed pinned data and never
     #: ran — its zero cost then means "not re-run in this run", not "free".
     origin: str = "executed"
@@ -2326,11 +2333,19 @@ async def test_code(
 
     Editor role is enforced centrally by `enforce_studio_authz` via the route's
     `STUDIO_AUTHZ_MATRIX` entry (viewers get a 403 before the handler runs)."""
-    # TI-5 / ST-12: hosted multi-tenant refuses web-tier-local code execution.
+    # TI-5 / ST-12: hosted multi-tenant refuses web-tier-local code execution —
+    # unless this workspace's App Runtime can take it (D16 lift), in which case
+    # the code never touches the web tier at all: `_studio_tool_runtime` has
+    # already selected `GrpcWorkspaceRuntime` on this profile, so what the
+    # editor runs is the pod, on the same driver a published run reaches (I3).
     if Settings().is_hosted_profile():
-        raise ApiError(
-            409, "unavailable", "Running code from the editor isn't available on this deployment."
-        )
+        lift = await evaluate_lift(deps.db, deps.registry.entitlement_gate(), ctx.workspace_id)
+        if not lift.lifted:
+            raise ApiError(
+                409,
+                "unavailable",
+                "Running code from the editor isn't available on this deployment.",
+            )
     if body.language not in ("python", "javascript"):
         raise ApiError(422, "validation_error", f"unknown language {body.language!r}")
 
@@ -2884,7 +2899,7 @@ async def get_run_steps(run_id: str, ctx: WorkspaceDep, deps: DepsDep) -> Studio
                     "SELECT s.step_index, s.node_id, s.node_type, s.status, s.output_ref,"
                     " s.duration_ms, s.error, s.tokens_in, s.tokens_out, s.cost_usd,"
                     " s.cost_source,"
-                    " s.iteration, s.items_in, s.items_out, s.ports, s.variables,"
+                    " s.iteration, s.items_in, s.items_out, s.ports, s.variables, s.logs,"
                     " s.origin,"
                     " s.updated_at AS finished_at, u.model, u.provider FROM run_steps s"
                     " LEFT JOIN usage_ledger u"
@@ -2923,6 +2938,7 @@ def _studio_step_out(row: Any) -> StudioStepOut:
         items_out=row.items_out,
         ports=row.ports,
         variables=row.variables,
+        logs=row.logs,
         origin=row.origin,
         # Derived, not stored — see `StudioStepOut`. No duration, no window.
         started_at=(

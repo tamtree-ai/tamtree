@@ -904,6 +904,34 @@
   
   
     <li class="md-nav__item">
+      <a href="../../extend/apps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Apps
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../extend/code-first-crews/" class="md-nav__link">
         
   
@@ -998,10 +1026,10 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_13" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_14" >
         
           
-          <label class="md-nav__link" for="__nav_3_13" id="__nav_3_13_label" tabindex="0">
+          <label class="md-nav__link" for="__nav_3_14" id="__nav_3_14_label" tabindex="0">
             
   
   
@@ -1019,8 +1047,8 @@
             <span class="md-nav__icon md-icon"></span>
           </label>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_13_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_3_13">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_14_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_14">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -2670,6 +2698,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#tamtreeapp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tamtree.app
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#tamtreecode" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4000,6 +4039,17 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#tamtreeapp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        tamtree.app
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#tamtreecode" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4369,7 +4419,7 @@
 
 <h1 id="node-types">Node types<a class="headerlink" href="#node-types" title="Permanent link">&para;</a></h1>
 <p>Every node type registered in a stock instance, straight from its <code>NodeManifest</code> — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.</p>
-<p><strong>52 node types</strong> in 9 palette categories.</p>
+<p><strong>53 node types</strong> in 9 palette categories.</p>
 <table>
 <thead>
 <tr>
@@ -4396,7 +4446,7 @@
 </tr>
 <tr>
 <td>Flow</td>
-<td>7</td>
+<td>8</td>
 </tr>
 <tr>
 <td>Human</td>
@@ -4515,7 +4565,7 @@
 <td><code>number</code></td>
 <td>no</td>
 <td><code>8</code></td>
-<td>How many read-only tool calls this step may make before it has to answer. The agent's side-effecting tools never run here — use a Crew for approval-gated work.</td>
+<td>How many tool calls this step may make before it has to answer. A tool that changes things outside the run needs "Runs without asking" switched on for it on the agent; without that, use a Crew for approval-gated work.</td>
 </tr>
 <tr>
 <td><code>model_tier</code></td>
@@ -5504,6 +5554,71 @@
 </tbody>
 </table>
 <h2 id="flow">Flow<a class="headerlink" href="#flow" title="Permanent link">&para;</a></h2>
+<h3 id="tamtreeapp"><code>tamtree.app</code><a class="headerlink" href="#tamtreeapp" title="Permanent link">&para;</a></h3>
+<p><strong>App</strong> — Runs one entrypoint of an App your workspace has published. The App's code sees <code>items</code> (the incoming items), <code>inputs</code> (your Inputs values) and <code>variables</code> (the flow's variables, read-only) — the same shape a Code step sees.</p>
+<p><code>kind: action</code> · <code>tier: code</code> · <code>version: 1</code> · inputs: <code>main</code> · outputs: <code>main</code></p>
+<table>
+<thead>
+<tr>
+<th>Param</th>
+<th>Type</th>
+<th>Required</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>app_id</code></td>
+<td><code>options</code></td>
+<td>yes</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr>
+<td><code>app_version</code></td>
+<td><code>string</code></td>
+<td>yes</td>
+<td>—</td>
+<td>The published version this step runs, like 3. It stays put until you change it, so a new publish can't alter a flow that is already live.</td>
+</tr>
+<tr>
+<td><code>entrypoint</code></td>
+<td><code>string</code></td>
+<td>yes</td>
+<td>—</td>
+<td>The function in the App this step calls.</td>
+</tr>
+<tr>
+<td><code>input_data</code></td>
+<td><code>collection</code></td>
+<td>no</td>
+<td><code>[]</code></td>
+<td>Tamtree works these out before the App runs, then hands them over. The App just reads the value — {{ }} never goes inside App code.</td>
+</tr>
+<tr>
+<td><code>timeout_s</code></td>
+<td><code>number</code></td>
+<td>no</td>
+<td><code>60</code></td>
+<td></td>
+</tr>
+<tr>
+<td><code>network</code></td>
+<td><code>options</code></td>
+<td>no</td>
+<td><code>off</code></td>
+<td>Apps can't reach the internet unless you allow it. Listing specific websites is safer than full access.</td>
+</tr>
+<tr>
+<td><code>network_hosts</code></td>
+<td><code>collection</code></td>
+<td>no</td>
+<td><code>[]</code></td>
+<td>One host per row, like api.example.com. Subdomains are included. Only used with “Only these websites”.</td>
+</tr>
+</tbody>
+</table>
 <h3 id="tamtreecode"><code>tamtree.code</code><a class="headerlink" href="#tamtreecode" title="Permanent link">&para;</a></h3>
 <p><strong>Code</strong> — Runs your Python code in a sandbox. Your code sees <code>items</code> (the incoming items), <code>inputs</code> (your Inputs values) and <code>variables</code> (the flow's variables, read-only). Set <code>items</code> to what the next step should receive.</p>
 <p><code>kind: action</code> · <code>tier: code</code> · <code>version: 1</code> · inputs: <code>main</code> · outputs: <code>main</code></p>
@@ -5889,6 +6004,20 @@
 <td>no</td>
 <td>—</td>
 <td>What they need in order to decide. Expressions resolve here against this step's first input item, e.g. {{ $json['amount'] }}.</td>
+</tr>
+<tr>
+<td><code>subject</code></td>
+<td><code>string</code></td>
+<td>no</td>
+<td>—</td>
+<td>A short identifier for the thing being decided — an invoice number, a content digest — shown to the reviewer and recorded with the decision, so the audit says what was approved and not only that something was. Expressions resolve against the first input item.</td>
+</tr>
+<tr>
+<td><code>preview</code></td>
+<td><code>string</code></td>
+<td>no</td>
+<td>—</td>
+<td>The attachment the reviewer should watch, hear or see before deciding, e.g. video. Leave blank to offer every video, audio or image attachment the step is holding (up to six).</td>
 </tr>
 <tr>
 <td><code>timeout_s</code></td>

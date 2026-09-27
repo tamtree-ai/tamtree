@@ -26,6 +26,7 @@ with workflow.unsafe.imports_passed_through():
     from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
 
     from tamtree_engine.activities import (
+        AppBuildActivities,
         CodePackageActivities,
         ComposerActivities,
         CrewActivities,
@@ -35,10 +36,13 @@ with workflow.unsafe.imports_passed_through():
         PipelineActivities,
         PromotionActivities,
         SkillScanActivities,
+        WorkspaceRuntimeActivities,
     )
     from tamtree_engine.activities.boundary import run_error_boundary
     from tamtree_engine.runtime import RuntimeContext
     from tamtree_engine.workflows import (
+        AppBuildSweepWorkflow,
+        AppImageGcWorkflow,
         BinaryGcWorkflow,
         CallbackDeliveryWorkflow,
         CodePackageResolveWorkflow,
@@ -57,6 +61,7 @@ with workflow.unsafe.imports_passed_through():
         ScheduleFireWorkflow,
         SkillScanWorkflow,
         TraceRetentionWorkflow,
+        WorkspaceRuntimeSweepWorkflow,
     )
     from tamtree_engine.worklog import install_worker_log_hygiene
 
@@ -197,6 +202,8 @@ class TestConnectionWorkflow:
 
 
 WORKFLOWS: list[type] = [
+    AppBuildSweepWorkflow,
+    AppImageGcWorkflow,
     BinaryGcWorkflow,
     CallbackDeliveryWorkflow,
     CodePackageResolveWorkflow,
@@ -217,6 +224,7 @@ WORKFLOWS: list[type] = [
     SkillScanWorkflow,
     TestConnectionWorkflow,
     TraceRetentionWorkflow,
+    WorkspaceRuntimeSweepWorkflow,
 ]
 
 
@@ -255,6 +263,8 @@ def worker_activities(
     promotions = PromotionActivities(ctx)
     skillscan = SkillScanActivities(ctx)
     code_packages = CodePackageActivities(ctx)
+    workspace_runtimes = WorkspaceRuntimeActivities(ctx)
+    app_builds = AppBuildActivities(ctx)
     return [
         system.resolve_extension,
         system.probe_model_connection,
@@ -298,6 +308,13 @@ def worker_activities(
         kb_ingest.fail_ingest,
         kb_ingest.scan_due_kbs,
         kb_ingest.mark_kbs_synced,
+        workspace_runtimes.scan_runtimes,
+        workspace_runtimes.reconcile_egress_gateway,
+        workspace_runtimes.reconcile_runtime,
+        app_builds.scan_app_builds,
+        app_builds.build_app_version,
+        app_builds.collect_app_images,
+        app_builds.reconcile_app_deployments,
         guardrails.run_async_guardrails,
         guardrails.list_drift_targets,
         guardrails.detect_guardrail_drift,

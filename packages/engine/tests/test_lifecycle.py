@@ -172,6 +172,26 @@ class BoomNode:
         raise RuntimeError("boom")
 
 
+class TalkativeNode:
+    """A node that reports captured output, the way Code and App do (D16 F)."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.talkative", kind="trigger", inputs=[])
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        ctx.report_logs(["fetched 3 rows", "done"])
+        return {"main": [Item.model_validate({"json": {"ok": True}})]}
+
+
+class TalkativeBoomNode:
+    """Prints, then raises — the case a success-only drain cannot record."""
+
+    manifest: ClassVar[NodeManifest] = _manifest(name="test.talkative_boom")
+
+    async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
+        ctx.report_logs(["got here"])
+        raise RuntimeError("boom")
+
+
 class FanOutNode:
     """Three items out of one trigger — the shape the loop ramp is about."""
 
@@ -218,6 +238,19 @@ FANOUT_FLOW = FlowDefinition.model_validate(
     }
 )
 
+#: D16 (F): a step that prints and succeeds, then one that prints and raises.
+TALKATIVE_FLOW = FlowDefinition.model_validate(
+    {
+        "flow_type": "pipeline",
+        "nodes": [
+            {"id": "chatty", "type": "test.talkative", "position": (0.0, 0.0)},
+            {"id": "loud-boom", "type": "test.talkative_boom", "position": (0.0, 0.0)},
+        ],
+        "connections": [{"from_node": "chatty", "to_node": "loud-boom"}],
+        "nodes_in_order": ["chatty", "loud-boom"],
+    }
+)
+
 RUN = RunInput(run_id="run-1", flow_id="flow-1", flow_version=1, workspace_id="ws-1")
 
 
@@ -225,7 +258,7 @@ def _wired_activities(
     definition: FlowDefinition = FLOW,
 ) -> tuple[PipelineActivities, FakeRunStore, FakeEventPublisher]:
     registry = PluginRegistry()
-    for impl in (EmitNode(), BoomNode(), FanOutNode()):
+    for impl in (EmitNode(), BoomNode(), FanOutNode(), TalkativeNode(), TalkativeBoomNode()):
         registry.register(GROUP_NODES, impl.manifest.name, impl, plugin="test-plugin")
     runs = FakeRunStore()
     events = FakeEventPublisher()
@@ -313,6 +346,55 @@ async def test_failing_node_records_failed_step_and_run() -> None:
     step_completes = [event for event in events.events if event.event == "step_complete"]
     assert [event.status for event in step_completes] == ["succeeded", "failed"]
     assert events.closed == ["run-1"]
+
+
+async def test_a_steps_captured_output_reaches_its_row() -> None:
+    """D16 (F): `report_logs` → `run_steps.logs`.
+
+    Before this, a node's capture went to `ctx.logger` and no further, so the
+    only reader was an operator with access to the worker's log — never the
+    tenant who wrote the code that printed it.
+    """
+    activities, runs, _ = _wired_activities(TALKATIVE_FLOW)
+    env = ActivityEnvironment()
+
+    await env.run(activities.load_execution_plan, RUN)
+    await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="chatty"))
+
+    chatty = [record for record in runs.steps if record.node_id == "chatty"]
+    assert chatty[-1].logs == ["fetched 3 rows", "done"]
+    # And the opening `running` upsert says nothing, so it cannot blank the
+    # terminal write on a store that ordered them differently.
+    assert chatty[0].logs is None
+
+
+async def test_a_failed_step_keeps_what_it_printed_first() -> None:
+    """The half a success-only drain cannot record. "What did it print before it
+    broke" is the question a failed step is asked."""
+    activities, runs, _ = _wired_activities(TALKATIVE_FLOW)
+    env = ActivityEnvironment()
+
+    await env.run(activities.load_execution_plan, RUN)
+    await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="chatty"))
+    with pytest.raises(ApplicationError):
+        await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="loud-boom"))
+
+    failed = [record for record in runs.steps if record.status == "failed"][-1]
+    assert failed.node_id == "loud-boom"
+    assert failed.logs == ["got here"]
+
+
+async def test_a_node_that_never_reports_leaves_its_row_saying_never_captured() -> None:
+    """`None`, not `[]`. A Set node has no stdout to have had, and a run view
+    that showed it "no output" would be making a claim about a step that could
+    not have printed."""
+    activities, runs, _ = _wired_activities()
+    env = ActivityEnvironment()
+
+    await env.run(activities.load_execution_plan, RUN)
+    await env.run(activities.run_node, NodeStepInput(run=RUN, node_id="emit"))
+
+    assert all(record.logs is None for record in runs.steps)
 
 
 async def test_failed_step_records_how_many_items_went_down_with_it() -> None:

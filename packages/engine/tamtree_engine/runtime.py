@@ -16,6 +16,8 @@ from tamtree_sdk.tools import ToolRuntime
 from tamtree_engine.assets import AssetTxFactory
 from tamtree_engine.stores import (
     AgentSource,
+    AppBuilder,
+    AppDeployments,
     CallbackDirectory,
     CodePackageGateway,
     ComposerRunner,
@@ -41,6 +43,7 @@ from tamtree_engine.stores import (
     SkillScanGateway,
     SkillSource,
     TraceStore,
+    WorkspaceRuntimeReconciler,
 )
 
 NAMESPACE_RUNS = "tamtree-runs"
@@ -119,6 +122,23 @@ class RuntimeContext:
     # one document. None ⇒ the sweep reports zero, exactly like the partition and
     # retention ticks on a worker booted without their seams.
     kb_sync: KbSyncScanner | None = None
+    # D16 batch 3: the App Runtime's actuator, swept in `tamtree-system`. Like
+    # `kb_sync` it reads across workspaces rather than acting on one. None ⇒ this
+    # deployment has no App Runtime fleet to reconcile (self-host, the CLI local
+    # runner, the kernel smoke), and the sweep reports an empty tick rather than
+    # failing its schedule.
+    workspace_runtimes: WorkspaceRuntimeReconciler | None = None
+    # D16 batch 6: Pipeline B, swept in `tamtree-system`. None ⇒ this deployment
+    # builds no App images (self-host without a BuildKit, the CLI local runner,
+    # the kernel smoke), and published versions stay `pending` rather than
+    # failing — nothing dispatches to a version that is not `ready`, so the
+    # honest outcome of "no builder here" is a queue, not a refusal.
+    app_builds: AppBuilder | None = None
+    # D-RT10 (a): what makes a built image run. None ⇒ this deployment installs
+    # no App pods, and an App step fails at the workspace runtime's forwarding
+    # hop with "this App's runtime is not running yet" — which is exactly what
+    # is true of a deployment that never installed one.
+    app_deployments: AppDeployments | None = None
     guardrails: GuardrailGateway | None = None  # WS4 rules/judge/event log (P7.1)
     evals: EvalGateway | None = None  # WS4 eval plan/case-run/score seam (P7.4)
     promotions: PromotionGateway | None = None  # WS4 promotion-gate finalize seam (P7.5)

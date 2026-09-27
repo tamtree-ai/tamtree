@@ -7,35 +7,57 @@ rlimits, own process group killed as a group at `timeout_s`+2 s grace, 10 MB
 stdin/stdout caps (over-cap = node error, never truncation), and network off via
 `unshare(CLONE_NEWNET)` where the platform supports it with a logged warning
 where it doesn't — with `lo` brought up inside that namespace, so a tool may
-talk to itself and to nothing else (`_bring_up_loopback`). The two need
+talk to itself and to nothing else (the shim's `bring_up_loopback`). The two need
 different capabilities: `unshare` needs `CAP_SYS_ADMIN`, bringing `lo` up needs
 `CAP_NET_ADMIN`, and each is probed and warned about on its own.
 
 The controls live here rather than in `code.py` because they are
 language-agnostic: the JavaScript runtime (T2.2) spawns a different binary
 through the *same* wrapper, so neither language can drift onto a weaker sandbox.
+
+They live in the **SDK** rather than in `packages/nodes` for the same reason one
+layer out (D16, external-runtime batch 1): the App Runtime agent ships from its
+own repo and applies these exact controls inside the workspace pod, and it gets
+them by installing the published `tamtree-sdk` wheel. A repo boundary that
+forked the isolation logic would be two implementations of one security
+boundary, drifting apart at exactly the speed a CVE fix travels. Stdlib-only by
+construction, so the kernel-only boot (§20.1) is unaffected.
+
+The controls themselves are applied *after* exec, by `_sandbox_shim`, which
+this module spawns in the command's place; see that module for why. What stays
+here is everything that can log, probe, or decide — the shim only applies
+already-decided values, exactly as the `preexec_fn` it replaced did.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import ctypes
-import ctypes.util
+import errno
 import functools
+import json
 import logging
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Sequence
+
+from tamtree_sdk._sandbox_shim import (
+    PROBE_LOOPBACK,
+    PROBE_NETNS,
+    STATUS_DENIED,
+    STATUS_NOT_FOUND,
+)
 
 __all__ = [
     "DEFAULT_FSIZE_BYTES",
     "MAX_PAYLOAD_BYTES",
     "PayloadTooLarge",
     "SandboxResult",
+    "SandboxSetupError",
     "UnsafeWorkdirPath",
     "loopback_in_netns_available",
     "netns_isolation_available",
@@ -58,7 +80,18 @@ _RLIMIT_NOFILE = 256
 
 _KILL_GRACE_S = 2.0
 
-_CLONE_NEWNET = 0x40000000
+#: The post-exec shim, run by *path*: the child has `PYTHONPATH` cleared and no
+#: site-packages, so it must not have to import `tamtree_sdk` to be found.
+_SHIM_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_sandbox_shim.py")
+
+#: `-I` isolates the shim (no `PYTHONPATH`, no user site, its directory off
+#: `sys.path`) and `-S` skips the site-packages it never imports — together
+#: about 15 ms of the interpreter start this indirection costs.
+_SHIM_FLAGS = ("-I", "-S")
+
+#: The netns probe runs the shim; a host that cannot answer in this long is
+#: answering "no".
+_PROBE_TIMEOUT_S = 30.0
 
 #: Env vars a deployment may pass through to sandboxed code, on top of `PATH`.
 #: Everything else is cleared (MC-2) — the worker's environment holds DB URLs,
@@ -72,6 +105,15 @@ class PayloadTooLarge(Exception):
     def __init__(self, channel: str) -> None:
         super().__init__(channel)
         self.channel = channel
+
+
+class SandboxSetupError(Exception):
+    """A SEC-D1 control could not be applied, so the command never ran.
+
+    Distinct from a non-zero exit: the code did not execute at all. The shim
+    reports these on a private pipe rather than through its exit status, so
+    user code cannot dress its own failure up as one of ours.
+    """
 
 
 class UnsafeWorkdirPath(Exception):
@@ -135,104 +177,58 @@ def sandbox_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def _unshare_netns() -> None:
-    libc_name = ctypes.util.find_library("c")
-    if libc_name is None:  # pragma: no cover - no libc means no unshare either
-        raise OSError("libc not found")
-    libc = ctypes.CDLL(libc_name, use_errno=True)
-    try:
-        unshare = libc.unshare
-    except AttributeError as error:  # no such syscall (macOS)
-        raise OSError("unshare is not available on this platform") from error
-    if unshare(_CLONE_NEWNET) != 0:
-        raise OSError(ctypes.get_errno(), "unshare(CLONE_NEWNET) failed")
-
-
-def _bring_up_loopback() -> None:
-    """Bring `lo` up inside the *new* network namespace.
-
-    A fresh netns arrives with a loopback interface that exists and is **down**,
-    so a process in it cannot even talk to itself. That is more isolation than
-    SEC-D1 asks for and it breaks a whole class of legitimate tool: anything
-    that serves its own content to its own child over `127.0.0.1` — a browser
-    renderer serving a bundle, a language server, a local test harness — dies
-    with `ENETUNREACH` rather than being contained.
-
-    Bringing it up weakens nothing. The namespace still has no route, no
-    address and no interface to the outside world; `lo` reaches this process
-    tree and nothing else, not the host, not another tenant, not another
-    sandboxed step. The alternative — leaving it down — does not deny any
-    capability an attacker wants, it only denies one honest tools need.
-
-    Runs inside the child, after `unshare` and while still privileged.
-    `SIOCSIFFLAGS` needs `CAP_NET_ADMIN` over the namespace — and because no
-    user namespace is created, the new netns is owned by the *initial* user
-    namespace, so that means `CAP_NET_ADMIN` on the worker itself. Creating
-    the netns does **not** confer it: a container granted only `SYS_ADMIN` (the
-    grant `unshare` needs) gets EPERM here, a namespace with `lo` down, and
-    tools that fail with `ENETUNREACH` on their own loopback. The caller
-    suppresses the error so the step still runs isolated;
-    `loopback_in_netns_available` is the probe that turns it into a warning
-    naming the missing capability (V3.5 acceptance, short-video renderer).
-    """
-    import fcntl
-    import socket
-    import struct
-
-    siocgifflags, siocsifflags, iff_up = 0x8913, 0x8914, 0x1
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        request = struct.pack("16sh", b"lo", 0)
-        flags = struct.unpack("16sh", fcntl.ioctl(sock.fileno(), siocgifflags, request))[1]
-        fcntl.ioctl(sock.fileno(), siocsifflags, struct.pack("16sh", b"lo", flags | iff_up))
-    finally:
-        sock.close()
-
-
 @functools.cache
 def netns_isolation_available() -> bool:
     """Whether this host can put sandboxed code in an empty network namespace.
 
-    Probed once in a forked child so the answer is real rather than assumed:
-    `unshare(CLONE_NEWNET)` needs `CAP_SYS_ADMIN`, which a container may or may
-    not have. Where it is unavailable the audit-hook deny (Python) and runtime
-    permission flags (JavaScript, T2.2) still apply — but they are in-process
-    defenses, so the operator gets a warning rather than silent downgrade.
+    Probed once in a throwaway process so the answer is real rather than
+    assumed: `unshare(CLONE_NEWNET)` needs `CAP_SYS_ADMIN`, which a container
+    may or may not have. Where it is unavailable the audit-hook deny (Python)
+    and runtime permission flags (JavaScript, T2.2) still apply — but they are
+    in-process defenses, so the operator gets a warning rather than silent
+    downgrade.
+
+    The probe spawns the shim rather than `fork()`ing this process: a fork here
+    runs every `pthread_atfork` handler the worker has registered, and gRPC's
+    aborts the child — which would have reported this host as *unable* to
+    isolate, downgrading the sandbox on the strength of an unrelated crash.
     """
-    if sys.platform != "linux":
-        return False
-    pid = os.fork()
-    if pid == 0:  # pragma: no cover - runs in the probe child
-        try:
-            _unshare_netns()
-        except OSError:
-            os._exit(1)
-        os._exit(0)
-    _, status = os.waitpid(pid, 0)
-    return os.waitstatus_to_exitcode(status) == 0
+    return _shim_probe(PROBE_NETNS)
 
 
 @functools.cache
 def loopback_in_netns_available() -> bool:
     """Whether `lo` can actually be brought up inside the namespace SEC-D1
-    creates — probed, like `netns_isolation_available`, in a forked child.
+    creates — probed, like `netns_isolation_available`, through the shim and
+    for the same reason: never a `fork()` of the worker.
 
     A separate probe because it is a separate capability (`CAP_NET_ADMIN`, see
-    `_bring_up_loopback`). False wherever there is no netns at all: on that
-    fallback path the tool shares the host's `lo`, which is already up.
+    the shim's `bring_up_loopback`). False wherever there is no netns at all:
+    on that fallback path the tool shares the host's `lo`, which is already up.
     """
-    if not netns_isolation_available():
+    return netns_isolation_available() and _shim_probe(PROBE_LOOPBACK)
+
+
+def _shim_probe(flag: str) -> bool:
+    """Run the shim in probe mode once; True when it exits 0. Linux only."""
+    if sys.platform != "linux":
         return False
-    pid = os.fork()
-    if pid == 0:  # pragma: no cover - runs in the probe child
-        try:
-            _unshare_netns()
-            _bring_up_loopback()
-        except OSError:
-            os._exit(1)
-        os._exit(0)
-    _, status = os.waitpid(pid, 0)
-    return os.waitstatus_to_exitcode(status) == 0
+    try:
+        launcher = _shim_launcher()
+    except SandboxSetupError:  # pragma: no cover - a broken install fails at spawn
+        return False
+    try:
+        probe = subprocess.run(
+            [*launcher, flag],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=_PROBE_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):  # pragma: no cover - no interpreter
+        return False
+    return probe.returncode == 0
 
 
 @functools.cache
@@ -280,61 +276,78 @@ def _warn_missing_controls(*, network_off: bool) -> None:
     _sandbox_uid()
 
 
-def _child_setup(
-    *, memory_mb: int | None, timeout_s: int, network_off: bool, fsize_bytes: int
-) -> Callable[[], None]:
-    """Build the `preexec_fn` that applies SEC-D1 inside the forked child, after
-    fork and before exec.
+def _shim_launcher() -> list[str]:
+    """The interpreter + shim prefix every sandboxed command is spawned behind.
 
-    Everything that can log, probe, or fail loudly is resolved here in the
-    parent; the child body only applies already-decided values, because a
-    `preexec_fn` that raises turns into an opaque `SubprocessError`.
+    Fails closed. There is no path where a missing shim means "run the code
+    without the controls" — SEC-D1 leaves this module no such judgment.
+    """
+    if not sys.executable or not os.path.isfile(_SHIM_PATH):
+        raise SandboxSetupError(
+            "the SEC-D1 sandbox shim is unavailable "
+            f"(interpreter={sys.executable!r}, shim={_SHIM_PATH!r}); "
+            "refusing to run code without the sandbox"
+        )
+    return [sys.executable, *_SHIM_FLAGS, _SHIM_PATH]
+
+
+def _shim_spec(
+    *,
+    memory_mb: int | None,
+    timeout_s: int,
+    network_off: bool,
+    fsize_bytes: int,
+    status_fd: int,
+) -> str:
+    """The SEC-D1 controls, decided here and encoded for the shim.
+
+    Everything that can log, probe, or fail loudly is resolved in this process;
+    the shim only applies already-decided values. Rlimits travel as names so
+    the child resolves them against its own `resource` module — a platform that
+    lacks one skips it rather than failing on an unknown number.
 
     `fsize_bytes` is the `RLIMIT_FSIZE` ceiling — the 64 MB SEC-D1 default for
     ordinary code, raised only on the opt-in `materialize_binaries` path (P14
     T7) where a code step writes media files to the workdir.
     """
-    netns_available = netns_isolation_available()
-    credentials = _sandbox_uid()
+    rlimits = [
+        ("RLIMIT_CPU", timeout_s, timeout_s),
+        ("RLIMIT_NPROC", _RLIMIT_NPROC, _RLIMIT_NPROC),
+        ("RLIMIT_FSIZE", fsize_bytes, fsize_bytes),
+        ("RLIMIT_NOFILE", _RLIMIT_NOFILE, _RLIMIT_NOFILE),
+    ]
+    if memory_mb is not None:
+        rlimits.append(("RLIMIT_AS", memory_mb * 1024 * 1024, memory_mb * 1024 * 1024))
+    return json.dumps(
+        {
+            "status_fd": status_fd,
+            "netns": network_off and netns_isolation_available(),
+            "rlimits": rlimits,
+            "credentials": _sandbox_uid(),
+        }
+    )
 
-    def setup() -> None:
-        import resource
 
-        # Own session + process group, so a timeout kills the whole tree rather
-        # than orphaning whatever the code forked.
-        os.setsid()
+def _raise_setup_failure(status_fd: int) -> None:
+    """Re-raise, in the parent, whatever the shim reported before exec.
 
-        if network_off and netns_available:
-            with contextlib.suppress(OSError):
-                _unshare_netns()
-                # Only inside a namespace we actually created. On the fallback
-                # path there is no new netns, and `lo` is the *host's* — which
-                # this must never touch.
-                _bring_up_loopback()
-
-        limits = [
-            (resource.RLIMIT_CPU, (timeout_s, timeout_s)),
-            (resource.RLIMIT_NPROC, (_RLIMIT_NPROC,) * 2),
-            (resource.RLIMIT_FSIZE, (fsize_bytes,) * 2),
-            (resource.RLIMIT_NOFILE, (_RLIMIT_NOFILE,) * 2),
-        ]
-        if memory_mb is not None:
-            limits.append((resource.RLIMIT_AS, (memory_mb * 1024 * 1024,) * 2))
-        for name, value in limits:
-            # Platforms differ on which rlimits they honour (macOS refuses
-            # RLIMIT_AS); a refused limit must not abort the whole run.
-            with contextlib.suppress(ValueError, OSError):
-                resource.setrlimit(name, value)
-
-        if credentials is not None:
-            uid, gid = credentials
-            # Order matters: drop supplementary groups and the GID while still
-            # privileged, then the UID last — the reverse cannot be undone.
-            os.setgroups([])
-            os.setgid(gid)
-            os.setuid(uid)
-
-    return setup
+    Empty means the shim got as far as `exec` — the pipe is close-on-exec, so
+    silence is the success signal. A missing or unrunnable command surfaces as
+    the same `FileNotFoundError` / `PermissionError` `create_subprocess_exec`
+    used to raise, because from a caller's side nothing about it has changed.
+    """
+    try:
+        raw = os.read(status_fd, 4096)
+    except (BlockingIOError, OSError):  # pragma: no cover - nothing was written
+        return
+    if not raw:
+        return
+    kind, _, detail = raw.decode(errors="replace").partition("\t")
+    if kind == STATUS_NOT_FOUND:
+        raise FileNotFoundError(errno.ENOENT, "No such file or directory", detail)
+    if kind == STATUS_DENIED:
+        raise PermissionError(errno.EACCES, "Permission denied", detail)
+    raise SandboxSetupError(detail)
 
 
 async def _kill_group(process: asyncio.subprocess.Process) -> None:
@@ -342,6 +355,16 @@ async def _kill_group(process: asyncio.subprocess.Process) -> None:
     try:
         pgid = os.getpgid(process.pid)
     except (ProcessLookupError, PermissionError):
+        return
+    if pgid == os.getpgrp():
+        # Unreachable while `start_new_session=True` holds — the kernel gives
+        # the child its own session at exec, before any of our code runs. Kept
+        # because the failure it guards is the worker signalling *itself*: if
+        # that ever became reachable again, a timing-out code step would take
+        # the worker down with it rather than the other way round.
+        logger.error("sandboxed process shares this process group; killing it alone")
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            process.kill()
         return
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(pgid, signal.SIGTERM)
@@ -420,7 +443,9 @@ async def run_sandboxed(
     it; those must cap memory through their own runtime flag instead. Every
     other SEC-D1 control still applies.
 
-    Raises `PayloadTooLarge` if either direction exceeds `MAX_PAYLOAD_BYTES`.
+    Raises `PayloadTooLarge` if either direction exceeds `MAX_PAYLOAD_BYTES`,
+    and `SandboxSetupError` if a SEC-D1 control could not be applied — which is
+    never reported as a failed run, because the code never started.
     """
     if len(payload) > MAX_PAYLOAD_BYTES:
         raise PayloadTooLarge("stdin")
@@ -434,6 +459,13 @@ async def run_sandboxed(
     workdir = os.path.realpath(tempfile.mkdtemp(prefix="tamtree-code-"))
     os.chmod(workdir, 0o700)
     process: asyncio.subprocess.Process | None = None
+    # The shim's channel for "the controls could not be applied": read
+    # non-blocking, closed in the child by `exec` itself, and never inherited by
+    # user code. Closed here as soon as the child owns the other end.
+    status_read, status_write = os.pipe()
+    child_end: int | None = status_write
+    os.set_blocking(status_read, False)
+    os.set_inheritable(status_write, True)
     try:
         for name, content in (files or {}).items():
             path = os.path.join(workdir, name)
@@ -445,20 +477,35 @@ async def run_sandboxed(
             with open(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600), "wb") as bhandle:
                 bhandle.write(blob)
         command = argv(workdir) if callable(argv) else argv
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            preexec_fn=_child_setup(
-                memory_mb=memory_mb if limit_address_space else None,
-                timeout_s=timeout_s,
-                network_off=network_off,
-                fsize_bytes=fsize_limit_bytes,
-            ),
-            env=sandbox_env(extra_env),
-            cwd=workdir,
+        launcher = _shim_launcher()
+        spec = _shim_spec(
+            memory_mb=memory_mb if limit_address_space else None,
+            timeout_s=timeout_s,
+            network_off=network_off,
+            fsize_bytes=fsize_limit_bytes,
+            status_fd=status_write,
         )
+        try:
+            # No `preexec_fn`: that is what lets CPython `vfork()` here, so no
+            # `pthread_atfork` handler runs in the child and gRPC's cannot abort
+            # it (measured — see `_sandbox_shim`). `start_new_session` gives the
+            # child its own session in the kernel, so `_kill_group` has a group
+            # of its own to kill from the first instant.
+            process = await asyncio.create_subprocess_exec(
+                *launcher,
+                spec,
+                *command,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+                pass_fds=(status_write,),
+                env=sandbox_env(extra_env),
+                cwd=workdir,
+            )
+        finally:
+            os.close(status_write)
+            child_end = None
         try:
             stdout, stderr = await asyncio.wait_for(
                 _drain(process, payload), timeout=float(timeout_s)
@@ -469,6 +516,7 @@ async def run_sandboxed(
         except PayloadTooLarge:
             await _kill_group(process)
             raise
+        _raise_setup_failure(status_read)
         result = SandboxResult(
             returncode=process.returncode or 0, stdout=stdout, stderr=stderr, timed_out=False
         )
@@ -480,6 +528,9 @@ async def run_sandboxed(
         return result
     finally:
         _close_pipes(process)
+        if child_end is not None:
+            os.close(child_end)
+        os.close(status_read)
         shutil.rmtree(workdir, ignore_errors=True)
 
 

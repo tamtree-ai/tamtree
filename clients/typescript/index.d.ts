@@ -31,6 +31,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Apps V1
+         * @description Every App in this workspace, newest first. See `list_apps`.
+         */
+        get: operations["list_apps_v1_v1_apps_get"];
+        put?: never;
+        /**
+         * Create App V1
+         * @description Register a deployable unit. See `create_app`.
+         *
+         *     `admin`, not `publish:app`: a key that may publish into an App it was issued
+         *     for should not be able to create a second one, because the workspace's
+         *     decision to run a new deployable unit is exactly what the App record is.
+         */
+        post: operations["create_app_v1_v1_apps_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/apps/{app_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Versions V1
+         * @description This App's published versions, newest first. See `list_versions`.
+         */
+        get: operations["list_versions_v1_v1_apps__app_id__versions_get"];
+        put?: never;
+        /**
+         * Publish V1
+         * @description Publish an immutable version. See `publish`.
+         *
+         *     This is the route `tamtree app publish` and `tamtree/publish-action` call,
+         *     and the reason republishing an unchanged tree answers `created=false`
+         *     instead of rebuilding: wiring this to every push has to be cheap.
+         */
+        post: operations["publish_v1_v1_apps__app_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/assets/{asset_id}/content": {
         parameters: {
             query?: never;
@@ -1278,6 +1334,136 @@ export interface components {
             tool_count: number;
             /** Version */
             version: number;
+        };
+        /** AppIn */
+        AppIn: {
+            /** Description */
+            description?: string | null;
+            /** Git Path */
+            git_path?: string | null;
+            /** Git Ref */
+            git_ref?: string | null;
+            /** Git Repo Url */
+            git_repo_url?: string | null;
+            /**
+             * Language
+             * @default python
+             */
+            language: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /**
+             * Source Kind
+             * @default editor
+             */
+            source_kind: string;
+        };
+        /** AppOut */
+        AppOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Git Path */
+            git_path?: string | null;
+            /** Git Ref */
+            git_ref?: string | null;
+            /** Git Repo Url */
+            git_repo_url?: string | null;
+            /** Id */
+            id: string;
+            /** Language */
+            language: string;
+            /** Latest Version */
+            latest_version?: number | null;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Source Kind */
+            source_kind: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /**
+         * AppRuntimeChannelIn
+         * @description The one thing about a runtime an admin can change today.
+         *
+         *     Limits (`cpu_millis`, `memory_mb`, `max_timeout_s`, `idle_gc_seconds`) land
+         *     with D-RT4's product review at batch 6 and deliberately have no surface yet:
+         *     the columns exist with defaults, and a knob shipped before the decision is a
+         *     knob shipped without a maximum.
+         */
+        AppRuntimeChannelIn: {
+            /** Release Channel */
+            release_channel: string;
+        };
+        /**
+         * AppRuntimeOut
+         * @description What this workspace's compute looks like, in the order an admin asks it.
+         *
+         *     `tier` is the answer to the SEC-D3 question and takes three values, not two:
+         *     `app_runtime` (the pod runs this workspace's code), `subprocess` (the
+         *     self-host sandbox does), and `unavailable` — a hosted workspace with no
+         *     usable runtime, where the honest answer is that nothing may run code here.
+         *     Reporting that third state as `subprocess` would be the exact lie the
+         *     no-fallback rule exists to prevent.
+         */
+        AppRuntimeOut: {
+            /** Agent Version */
+            agent_version?: string | null;
+            /** Available */
+            available: boolean;
+            /** Contract Version */
+            contract_version?: number | null;
+            /** Cpu Millis */
+            cpu_millis?: number | null;
+            /** Created At */
+            created_at?: string | null;
+            /**
+             * Egress Allowlist
+             * @default []
+             */
+            egress_allowlist: string[];
+            /** Egress Note */
+            egress_note?: string | null;
+            /** Egress Port */
+            egress_port?: number | null;
+            /** Endpoint Host */
+            endpoint_host?: string | null;
+            /** Entitled */
+            entitled: boolean;
+            /** Idle Gc Seconds */
+            idle_gc_seconds?: number | null;
+            /** Image Digest */
+            image_digest?: string | null;
+            /**
+             * Isolation
+             * @default {}
+             */
+            isolation: {
+                [key: string]: unknown;
+            };
+            /** Last Health At */
+            last_health_at?: string | null;
+            /** Max Timeout S */
+            max_timeout_s?: number | null;
+            /** Memory Mb */
+            memory_mb?: number | null;
+            /** Reason */
+            reason?: string | null;
+            /** Release Channel */
+            release_channel?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Status Reason */
+            status_reason?: string | null;
+            /** Tier */
+            tier: string;
+            /** Updated At */
+            updated_at?: string | null;
         };
         /** ApplyProposal */
         ApplyProposal: {
@@ -5581,6 +5767,29 @@ export interface components {
             items: components["schemas"]["PromotionGateOut"][];
         };
         /**
+         * PublishIn
+         * @description One tree, one manifest.
+         *
+         *     `files` maps a repo-relative path to **base64** content. Base64 rather than
+         *     text because an App may legitimately contain a binary fixture, and a JSON
+         *     string cannot carry arbitrary bytes — encoding at the edge beats discovering
+         *     at build time that a file was mangled in transit.
+         */
+        PublishIn: {
+            /** Files */
+            files: {
+                [key: string]: string;
+            };
+            /** Label */
+            label?: string | null;
+            /** Manifest */
+            manifest: {
+                [key: string]: unknown;
+            };
+            /** Source Ref */
+            source_ref?: string | null;
+        };
+        /**
          * PublishPreviewOut
          * @description Everything the publish modal needs, in one read-only call.
          *
@@ -6485,6 +6694,8 @@ export interface components {
             error: {
                 [key: string]: unknown;
             } | null;
+            /** Logs */
+            logs?: string[] | null;
             /** Node Id */
             node_id: string | null;
             /** Node Type */
@@ -6753,6 +6964,8 @@ export interface components {
             items_out: number | null;
             /** Iteration */
             iteration: number | null;
+            /** Logs */
+            logs: string[] | null;
             /** Model */
             model: string | null;
             /** Node Id */
@@ -6845,6 +7058,24 @@ export interface components {
             updated: {
                 [key: string]: string[];
             };
+        };
+        /**
+         * SyncIn
+         * @description What a sync may override, and nothing more.
+         *
+         *     The repository, the ref and the path come off the App's own row — they are
+         *     the binding, and a request that could point a publish at a different
+         *     repository would make the binding a suggestion. `credential_id` is here
+         *     rather than on the row because this route is *pull*-triggered: a person or a
+         *     CI job with a workspace credential is asking, and they can name the stored
+         *     credential to clone with. A push-triggered webhook has no such caller, which
+         *     is why it will need the binding column this deliberately does not add.
+         */
+        SyncIn: {
+            /** Credential Id */
+            credential_id?: string | null;
+            /** Label */
+            label?: string | null;
         };
         /** SyncResult */
         SyncResult: {
@@ -7079,7 +7310,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "native" | "mcp_external" | "community" | "code" | "curated";
+            kind: "native" | "mcp_external" | "community" | "code" | "curated" | "app";
             /** Mcp Server Id */
             mcp_server_id?: string | null;
             /**
@@ -7461,6 +7692,36 @@ export interface components {
             /** Items */
             items: components["schemas"]["VectorStoreOut"][];
         };
+        /** VersionOut */
+        VersionOut: {
+            /** Built At */
+            built_at?: string | null;
+            /** Content Hash */
+            content_hash: string;
+            /**
+             * Created
+             * @default true
+             */
+            created: boolean;
+            /** Created At */
+            created_at?: string | null;
+            /** Entrypoints */
+            entrypoints: string[];
+            /** Id */
+            id: string;
+            /** Image Digest */
+            image_digest?: string | null;
+            /** Label */
+            label?: string | null;
+            /** Source Ref */
+            source_ref?: string | null;
+            /** Status */
+            status: string;
+            /** Status Reason */
+            status_reason?: string | null;
+            /** Version */
+            version: number;
+        };
         /**
          * WebhookCaptureOut
          * @description T3.7: the state of one step's "listen for a test event" window.
@@ -7739,6 +8000,125 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApprovalPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_apps_v1_v1_apps_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppOut"][];
+                };
+            };
+        };
+    };
+    create_app_v1_v1_apps_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AppIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_versions_v1_v1_apps__app_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_v1_v1_apps__app_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionOut"];
                 };
             };
             /** @description Validation Error */

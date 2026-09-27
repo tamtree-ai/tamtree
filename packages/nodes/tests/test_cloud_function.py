@@ -222,7 +222,7 @@ async def test_an_aws_role_connection_assumes_the_role_with_its_external_id(
         asked.append(kwargs)
         return AwsCredentials(access_key_id="ASIA", secret_access_key="s", session_token="t")
 
-    monkeypatch.setattr("tamtree_nodes.cloud_function.assume_role", fake_assume)
+    monkeypatch.setattr("tamtree_nodes.functions.aws_identity.assume_role", fake_assume)
     fake = _FakeLambda()
     role = {"role_arn": "arn:aws:iam::1:role/r", "external_id": "tamtree-abc"}
     outputs = await _aws_kit({"aws_role": role}, fake).run()
@@ -248,7 +248,7 @@ async def test_a_role_tamtree_cannot_assume_is_a_configuration_error(
     async def refused(**kwargs: str) -> AwsCredentials:
         raise FunctionTrustError("could not assume", missing="sts:ExternalId = tamtree-abc")
 
-    monkeypatch.setattr("tamtree_nodes.cloud_function.assume_role", refused)
+    monkeypatch.setattr("tamtree_nodes.functions.aws_identity.assume_role", refused)
     role = {"role_arn": "arn:aws:iam::1:role/r", "external_id": "tamtree-abc"}
     with pytest.raises(NodeConfigurationError, match="could not assume"):
         await _aws_kit({"aws_role": role}, _FakeLambda()).run()

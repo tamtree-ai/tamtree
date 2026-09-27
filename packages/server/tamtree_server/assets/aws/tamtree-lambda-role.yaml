@@ -1,0 +1,73 @@
+# Tamtree Cloud Functions — the role Tamtree assumes to call your Lambda functions.
+#
+# Creates one IAM role in your account that:
+#   - trusts only Tamtree's AWS principal, and only with this connection's
+#     External ID (AWS's guard against the "confused deputy");
+#   - may list your functions and invoke the ones whose names start with the
+#     prefix below — nothing else.
+#
+# Long-form intrinsics (Fn::Sub, Ref) rather than the !Sub shorthand, so this
+# file is plain YAML any parser can check.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Lets Tamtree call your Lambda functions (Cloud Function steps).
+
+Parameters:
+  TamtreePrincipalArn:
+    Type: String
+    Description: Tamtree's AWS principal, shown on the connection's setup screen.
+    AllowedPattern: "^arn:aws[a-z-]*:iam::[0-9]{12}:(role|user|root).*$"
+  ExternalId:
+    Type: String
+    Description: This connection's External ID, shown on the connection's setup screen.
+    MinLength: 2
+    MaxLength: 1224
+    AllowedPattern: "^[A-Za-z0-9+=,.@:/_-]+$"
+  FunctionNamePrefix:
+    Type: String
+    Default: tamtree-
+    Description: Tamtree may invoke only functions whose names start with this.
+    AllowedPattern: "^[A-Za-z0-9_-]*$"
+
+Resources:
+  TamtreeFunctionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Assumed by Tamtree to call Lambda functions for Cloud Function steps.
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS:
+                Ref: TamtreePrincipalArn
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId:
+                  Ref: ExternalId
+      Policies:
+        - PolicyName: tamtree-cloud-functions
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ListFunctions
+                Effect: Allow
+                Action: lambda:ListFunctions
+                Resource: "*"
+              - Sid: CallPrefixedFunctions
+                Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                  - lambda:GetFunctionConfiguration
+                  - lambda:GetFunctionEventInvokeConfig
+                Resource:
+                  - Fn::Sub: "arn:${AWS::Partition}:lambda:*:${AWS::AccountId}:function:${FunctionNamePrefix}*"
+
+Outputs:
+  RoleArn:
+    Description: Paste this into the Tamtree connection's Role ARN.
+    Value:
+      Fn::GetAtt:
+        - TamtreeFunctionsRole
+        - Arn

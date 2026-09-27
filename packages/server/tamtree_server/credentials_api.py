@@ -204,9 +204,7 @@ def _with_generated_fields(deps: V1Deps, type_: str, data: dict[str, str]) -> di
     filled = dict(data)
     for name in _generated_fields(deps, type_):
         if str(filled.get(name, "")).strip():
-            raise ApiError(
-                422, "validation_error", f"credential field {name!r} is set by Tamtree"
-            )
+            raise ApiError(422, "validation_error", f"credential field {name!r} is set by Tamtree")
         filled[name] = f"tamtree-{secrets.token_hex(16)}"
     return filled
 
@@ -230,9 +228,7 @@ async def _keep_generated_fields(
     for name in names:
         sent = str(kept.get(name, "")).strip()
         if sent and sent != stored.get(name, ""):
-            raise ApiError(
-                422, "validation_error", f"credential field {name!r} is set by Tamtree"
-            )
+            raise ApiError(422, "validation_error", f"credential field {name!r} is set by Tamtree")
         kept[name] = stored.get(name, "")
     return kept
 

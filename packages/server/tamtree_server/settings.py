@@ -197,6 +197,15 @@ class Settings(BaseSettings):
     egress_block_private: bool | None = Field(
         default=None, validation_alias="TAMTREE_EGRESS_BLOCK_PRIVATE"
     )
+    # §17.13 Cloud Functions on AWS. The principal a customer's role trusts —
+    # this Tamtree's own AWS identity. Blank asks STS who we are
+    # (GetCallerIdentity), which is right for a self-host on an instance role;
+    # hosted Tamtree pins it so the published value never drifts.
+    aws_principal_arn: str = Field(default="", validation_alias="TAMTREE_AWS_PRINCIPAL_ARN")
+    # Where the role template is published for CloudFormation quick-create,
+    # which only accepts an S3 URL. Blank: the setup screen hands out the
+    # template body and a CLI command instead of a one-click link.
+    aws_template_url: str = Field(default="", validation_alias="TAMTREE_AWS_TEMPLATE_URL")
     # CP-PR1 finding 1: which git hosts may receive a *stored* credential on a
     # private-skill import. The repository URL is editor-supplied and `git clone`
     # does not pass `SafeHttpClient`, so without this an editor can read any

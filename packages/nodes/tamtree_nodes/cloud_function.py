@@ -59,7 +59,7 @@ from tamtree_plugin_sdk import (
 from tamtree_plugin_sdk.functions import FunctionError, FunctionMisconfigured
 
 from tamtree_nodes.code import build_inputs
-from tamtree_nodes.functions.aws_identity import assume_role
+from tamtree_nodes.functions.aws_identity import aws_credentials_for
 from tamtree_nodes.utility import _manifest
 
 __all__ = ["CloudFunctionNode", "parse_reply"]
@@ -322,28 +322,12 @@ class _StepConnection:
     async def aws_credentials(self, region: str) -> AwsCredentials:
         """Keys for one region: an assumed role (no keys stored) on an
         `aws_role` connection, or the stored keys on an `aws_sigv4` one."""
-        if self.credential_type == "aws_role":
-            role_arn = self._fields.get("role_arn", "").strip()
-            external_id = self._fields.get("external_id", "").strip()
-            if not role_arn or not external_id:
-                raise IdentityUnavailable("this AWS role connection has no role ARN or External ID")
-            return await assume_role(
-                role_arn=role_arn,
-                external_id=external_id,
-                region=region,
-                session_name=f"tamtree-{self._ctx.run_id}",
-            )
-        if self.credential_type == "aws_sigv4":
-            key_id = self._fields.get("aws_access_key_id", "").strip()
-            secret = self._fields.get("aws_secret_access_key", "").strip()
-            if not key_id or not secret:
-                raise IdentityUnavailable("this AWS connection has no access keys")
-            return AwsCredentials(
-                access_key_id=key_id,
-                secret_access_key=secret,
-                session_token=self._fields.get("aws_session_token") or None,
-            )
-        raise IdentityUnavailable(f"a {self.credential_type} connection has no AWS identity")
+        return await aws_credentials_for(
+            self.credential_type,
+            self._fields,
+            region=region,
+            session_name=f"tamtree-{self._ctx.run_id}",
+        )
 
 
 # -- one call ------------------------------------------------------------------

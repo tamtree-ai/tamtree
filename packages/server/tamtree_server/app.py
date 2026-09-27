@@ -57,6 +57,7 @@ from tamtree_server.db import (
 )
 from tamtree_server.endusers_api import endusers_router
 from tamtree_server.extensions_api import extensions_router
+from tamtree_server.functions_api import functions_router
 from tamtree_server.guardrails_api import guardrail_events_router, guardrails_router
 from tamtree_server.insights_api import insights_router
 from tamtree_server.keys_api import keys_router
@@ -496,6 +497,7 @@ def create_app(
         composer_router,  # workflow-composer chat turns (§20.3)
         budgets_router,  # budgets + usage summary (P4.9)
         credentials_router,  # credentials store (P5.2)
+        functions_router,  # Cloud Function step: function picker + AWS setup (§17.13)
         oauth_router,  # OAuth2 authorize/callback (P5.3)
         plugins_router,  # community node plugins (P5.7)
         knowledge_router,  # knowledge bases CRUD (P6.1)

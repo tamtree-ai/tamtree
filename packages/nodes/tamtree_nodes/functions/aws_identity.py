@@ -12,15 +12,23 @@ worker memory only: one AssumeRole per role per ~12 minutes, not one per call.
 """
 
 import asyncio
+import re
 import threading
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 import boto3  # type: ignore[import-untyped]
 from botocore.exceptions import BotoCoreError, ClientError  # type: ignore[import-untyped]
 from tamtree_plugin_sdk import AwsCredentials, FunctionTrustError, IdentityUnavailable
 
-__all__ = ["assume_role", "clear_cache"]
+__all__ = [
+    "assume_role",
+    "aws_credentials_for",
+    "caller_principal_arn",
+    "clear_cache",
+    "probe_role",
+]
 
 #: STS's floor, and plenty: a token is used within seconds of being minted.
 _SESSION_S = 900
@@ -85,3 +93,97 @@ def _assume(role_arn: str, external_id: str, region: str, session_name: str) -> 
         session_token=issued["SessionToken"],
         expires_at=expires if isinstance(expires, datetime) else datetime.now(UTC),
     )
+
+
+async def aws_credentials_for(
+    credential_type: str, fields: Mapping[str, str], *, region: str, session_name: str
+) -> AwsCredentials:
+    """Keys for one region from one connection — the node's and the server's
+    single answer: an assumed role on `aws_role`, the stored keys on
+    `aws_sigv4`."""
+    if credential_type == "aws_role":
+        role_arn = fields.get("role_arn", "").strip()
+        external_id = fields.get("external_id", "").strip()
+        if not role_arn or not external_id:
+            raise IdentityUnavailable("this AWS role connection has no role ARN or External ID")
+        return await assume_role(
+            role_arn=role_arn, external_id=external_id, region=region, session_name=session_name
+        )
+    if credential_type == "aws_sigv4":
+        key_id = fields.get("aws_access_key_id", "").strip()
+        secret = fields.get("aws_secret_access_key", "").strip()
+        if not key_id or not secret:
+            raise IdentityUnavailable("this AWS connection has no access keys")
+        return AwsCredentials(
+            access_key_id=key_id,
+            secret_access_key=secret,
+            session_token=fields.get("aws_session_token") or None,
+        )
+    raise IdentityUnavailable(f"a {credential_type} connection has no AWS identity")
+
+
+async def probe_role(*, role_arn: str, external_id: str, region: str) -> tuple[bool, str]:
+    """A connection test for an `aws_role`: the role must let Tamtree in *with*
+    the External ID and refuse it *without* one.
+
+    The second half is the one that matters. A trust policy that names
+    Tamtree's principal but forgets the `sts:ExternalId` condition can be
+    assumed by any Tamtree tenant who learns the role's ARN — the confused
+    deputy the External ID exists to stop — and nothing else would notice.
+    """
+    try:
+        await asyncio.to_thread(_assume, role_arn, external_id, region, "tamtree-connection-test")
+    except FunctionTrustError as error:
+        return False, f"{error} Add {error.missing}."
+    except IdentityUnavailable as error:
+        return False, str(error)
+    try:
+        await asyncio.to_thread(_assume_without_external_id, role_arn, region)
+    except FunctionTrustError:
+        return True, "connected — the role requires this connection's External ID"
+    except IdentityUnavailable as error:
+        return False, f"could not finish the check: {error}"
+    return False, (
+        f"{role_arn} lets Tamtree in without an External ID, so any Tamtree workspace that "
+        "learns its ARN could use it. Add the condition sts:ExternalId to its trust policy."
+    )
+
+
+def _assume_without_external_id(role_arn: str, region: str) -> None:
+    try:
+        sts = boto3.client(
+            "sts", region_name=region, endpoint_url=f"https://sts.{region}.amazonaws.com"
+        )
+        sts.assume_role(
+            RoleArn=role_arn,
+            RoleSessionName="tamtree-external-id-probe",
+            DurationSeconds=_SESSION_S,
+        )
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code", "")
+        if code in ("AccessDenied", "AccessDeniedException"):
+            raise FunctionTrustError("refused", missing="sts:ExternalId") from error
+        raise IdentityUnavailable(f"AssumeRole failed ({code or 'unknown error'})") from error
+    except BotoCoreError as error:
+        raise IdentityUnavailable(type(error).__name__) from error
+
+
+_ASSUMED = re.compile(r"^arn:(aws[\w-]*):sts::(\d{12}):assumed-role/([^/]+)/.+$")
+
+
+async def caller_principal_arn() -> str | None:
+    """The principal a customer's trust policy must name: this Tamtree's own
+    AWS identity, as a role ARN. `None` when there is none to report."""
+
+    def _who() -> str | None:
+        try:
+            arn = boto3.client("sts").get_caller_identity()["Arn"]
+        except (ClientError, BotoCoreError):
+            return None
+        matched = _ASSUMED.match(arn)
+        if matched:
+            partition, account, role = matched.groups()
+            return f"arn:{partition}:iam::{account}:role/{role}"
+        return str(arn)
+
+    return await asyncio.to_thread(_who)

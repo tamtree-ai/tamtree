@@ -5,7 +5,7 @@
 
 COMPOSE := docker compose -f deploy/docker/docker-compose.dev.yml
 
-.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build docs-shots clean monitoring-sync monitoring-sync-check wheels publish-check publish-wheels
+.PHONY: help bootstrap infra infra-down dev worker worker-runs worker-system kill-workers provision-roles migration migrations-check gates test lint kernel-smoke security-smoke clients clients-check schemas schemas-check plugins-recycle plugins-requirements-check journey docs docs-build docs-shots clean monitoring-sync monitoring-sync-check wheels public-wheels-check publish-check publish-wheels
 
 # A bare `make` lists the targets rather than running the first one — nobody
 # wants `make` to mean `make bootstrap` by accident. Every target's `## text`
@@ -262,6 +262,9 @@ PUBLIC_PACKAGES = tamtree-plugin-sdk tamtree-exec
 wheels: ## build the publishable wheel(s) into dist/public
 	rm -rf dist/public
 	$(foreach pkg,$(PUBLIC_PACKAGES),uv build --package $(pkg) --out-dir dist/public &&) true
+
+public-wheels-check: wheels ## D17 §20.5: only the public wheels, in a fresh venv — full surface, no kernel, the example plugin's contract tests
+	uv run --no-project python scripts/check_public_wheels.py
 
 # PUBLISH_URL is the only knob, and it is deliberately the only one: the gate
 # derives the index it *reads* from the URL the upload *writes* to. An earlier

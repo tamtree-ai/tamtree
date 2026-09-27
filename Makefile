@@ -144,6 +144,15 @@ kernel-smoke: ## §20.1 release gate: boot API + worker with zero plugins
 	UV_PROJECT_ENVIRONMENT=.venv-kernel uv sync --package tamtree-server
 	UV_PROJECT_ENVIRONMENT=.venv-kernel uv run --no-sync python scripts/kernel_smoke.py
 
+# D17: the driver (`GrpcWorkspaceRuntime`) against the real App Runtime image,
+# through `ToolRuntimeContract` — the suite the runtime repo can no longer run,
+# since it installs nothing of this product but `tamtree-exec`. Setting the
+# image is what turns the suite on, and once on it fails rather than skips: a
+# missing image, or one whose `tamtree-exec` is not this checkout's, is red.
+CONFORMANCE_IMAGE ?= tamtree-runtime-agent:dev
+conformance: ## the driver x ToolRuntimeContract against the App Runtime image (CONFORMANCE_IMAGE)
+	TAMTREE_CONFORMANCE_IMAGE=$(CONFORMANCE_IMAGE) uv run pytest -n 0 -q packages/sdk/tests/contracts/test_runtime_image_conformance.py
+
 security-smoke: ## T2.5 release gate: fire the Code-node hostile payloads at a running instance
 	uv run python scripts/security_smoke.py --base-url $${TAMTREE_BASE_URL:-http://localhost:8000}
 

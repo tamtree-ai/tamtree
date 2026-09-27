@@ -2179,12 +2179,14 @@ The smoke builds its own venv and runs nowhere else, so a break in it survives u
 
 Enforced mechanically, not by code review. Full import-linter rule set (CI):
 
-1. Dependency direction: `server → engine|ai|nodes|guardrails|evals → sdk`; nothing imports `server`.
+1. Dependency direction: `server → engine|ai|nodes|guardrails|evals → kernel → plugin-sdk | exec`; nothing imports `server`, and the two published leaves import neither each other nor anything above them.
 2. Nothing in `packages/` imports `ee/` (§8).
 3. Nothing outside `packages/ai` imports `deepagents` or `langchain` (§5.1).
-4. `packages/engine` and `packages/ai` import extension families **only** through `packages/kernel` (Protocols + `PluginRegistry`); never a concrete extension package — first-party or third-party.
-5. `packages/kernel` imports nothing from any other Tamtree package (the contracts stand alone), except `packages/exec`, the published leaf beneath it (D17, Rule 9).
+4. `packages/engine` and `packages/ai` import extension families **only** through the `PluginRegistry` (`packages/kernel`) and the Protocols (`packages/plugin-sdk`); never a concrete extension package — first-party or third-party.
+5. `packages/plugin-sdk` (`tamtree_plugin_sdk`, the plugin contract) imports no other Tamtree package: it is what a third-party plugin installs, alone, from a public index (D17). The kernel imports it and re-exports none of it.
 6. Cross-domain table writes go only through the owning package's SDK contract (§10.1 ownership map); per-service Postgres roles make violations fail at the GRANT layer at runtime, and a schema-inventory CI check fails any migration adding a table without an ownership row (MS3/A7).
+
+**Rule 8 (D17):** `plugins/*` import only `tamtree_plugin_sdk` among Tamtree packages; a plugin reaches the platform through the contract and the `PluginRegistrar` its `register` receives, never the kernel. `examples/plugins/*` are held to the same rule by a source scan (`test_plugin_consumers.py`), and `make public-wheels-check` proves the two public wheels stand alone in a clean venv.
 
 **Rule 9 (D17):** `packages/exec` imports no other Tamtree package, and its distribution declares no dependencies. It is the one published implementation of SEC-D1 and is installed alone by the App Runtime agent, so it stands on nothing (§17.6).
 

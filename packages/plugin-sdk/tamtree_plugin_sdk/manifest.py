@@ -217,7 +217,7 @@ class PortSpec(BaseModel):
     """One port, and — since the schema pipeline — the shape it carries.
 
     `output_schema` is the **declared** provenance of a step's resolved output
-    contract (`tamtree_sdk.contract`): the node author saying what comes out of
+    contract (`tamtree_kernel.contract`): the node author saying what comes out of
     this port, so the editor can offer typed fields downstream *before anything
     has run*, with no credentials and no execution. It is optional and stays
     optional — a node that declares nothing is exactly as valid as it was, and

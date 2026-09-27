@@ -32,9 +32,9 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.assets import ASSET_KINDS, AssetInfo, AssetSource, content_key, detect_kind
 from tamtree_plugin_sdk.items import BinaryRef
-from tamtree_sdk.ids import uuid7
 
 from tamtree_engine.stores import WorkspaceObjectStore
 
@@ -471,7 +471,7 @@ class InMemoryAssetStore:
     `DbAssetStore`.
 
     A minimal in-engine copy on purpose: production engine code must not import
-    `tamtree_sdk.testing` (the sdk `FakeAssetStore` is the same shape, test-only).
+    `tamtree_kernel.testing` (the sdk `FakeAssetStore` is the same shape, test-only).
     """
 
     def __init__(

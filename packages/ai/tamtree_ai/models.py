@@ -19,7 +19,7 @@ from typing import Any
 
 from litellm.router import Router
 from pydantic import BaseModel, Field
-from tamtree_sdk.pricing import snapshot_catalog
+from tamtree_kernel.pricing import snapshot_catalog
 
 from tamtree_ai.openrouter_cost import install as install_openrouter_cost_capture
 
@@ -28,7 +28,7 @@ from tamtree_ai.openrouter_cost import install as install_openrouter_cost_captur
 # `Router.__init__` registers every routed model into the process-global
 # `litellm.model_cost` at zero rates, which silently turned the pricing
 # ladder's catalog rung into a $0 answer labelled `catalog`. The rung reads a
-# copy taken here instead; see `tamtree_sdk.pricing.snapshot_catalog`.
+# copy taken here instead; see `tamtree_kernel.pricing.snapshot_catalog`.
 snapshot_catalog()
 
 # The other half of the same defect, at the other end of the call: OpenRouter

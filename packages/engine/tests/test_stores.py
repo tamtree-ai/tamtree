@@ -23,10 +23,10 @@ from tamtree_engine import (
 )
 from tamtree_engine.activities.pipeline import PipelineActivities
 from tamtree_engine.models import RunInput
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk import Item, NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
 from tamtree_plugin_sdk.manifest import PortSpec
-from tamtree_sdk import PluginRegistry
 from temporalio.exceptions import ApplicationError
 
 # -- FileObjectStore -----------------------------------------------------------

@@ -25,8 +25,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_sdk import FlowDefinition
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel import FlowDefinition
+from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.events import run_sse_frames

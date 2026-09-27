@@ -27,7 +27,7 @@ from tamtree_engine import (
     trigger_input_key,
 )
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.events import RedisRunEventStream
 from tamtree_server.flowprovider import PostgresFlowProvider

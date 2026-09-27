@@ -11,7 +11,7 @@
 # Rationale for every C<n> call: 03-classification.md in that planning folder. Status: SIGNED OFF 2026-09-27.
 #
 # Reading it:
-#   [module.<name>]   one entry per module of tamtree_sdk (54 incl. testing/*).
+#   [module.<name>]   one entry per module of the pre-split kernel, tamtree_sdk (54 incl. testing/*).
 #     to        "plugin" | "exec" | "kernel" | "split"
 #     split_default  for "split": where names not listed in `kernel` go
 #     kernel    for "split": the names that stay in the kernel
@@ -25,7 +25,7 @@ schema = 1
 [targets]
 plugin = "tamtree_plugin_sdk"
 exec   = "tamtree_exec"
-kernel = "tamtree_sdk"   # P5 (S3) renames it to tamtree_kernel; change it here, rerun the codemod
+kernel = "tamtree_kernel"   # renamed from tamtree_sdk in P5 (S3); the codemod still reads the old name
 
 
 # Data a plugin receives

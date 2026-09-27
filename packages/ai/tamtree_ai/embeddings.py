@@ -13,7 +13,7 @@ import struct
 from collections.abc import Callable
 from typing import Any
 
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 
 from tamtree_ai.models import FAKE_PROVIDER, ModelProfile, build_router
 

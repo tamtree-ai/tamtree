@@ -12,7 +12,7 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
-from tamtree_sdk import ResourceKind
+from tamtree_kernel import ResourceKind
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SCHEMAS_DIR = _REPO_ROOT / "schemas"

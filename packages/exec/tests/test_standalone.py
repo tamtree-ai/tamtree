@@ -69,7 +69,7 @@ def test_importing_every_module_loads_only_the_standard_library() -> None:
 
 def test_the_package_re_exports_nothing() -> None:
     # One path to each name. A re-export here would be a second place to
-    # import from, and the old `tamtree_sdk` paths are gone for the same reason.
+    # import from, and the old `tamtree_kernel` paths are gone for the same reason.
     # Submodules are skipped: importing `tamtree_exec.sandbox` anywhere in the
     # process sets `sandbox` on the package, which is Python, not a re-export.
     public = [

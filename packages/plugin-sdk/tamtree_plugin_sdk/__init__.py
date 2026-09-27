@@ -6,7 +6,7 @@ manifest schema (§17.8), the entry-point group names, and `CONTRACTS_VERSION`,
 the semver a plugin pins (`[contracts] sdk`). The contract-test bases and fakes
 are in `tamtree_plugin_sdk.testing` (the `testing` extra).
 
-Every name is *defined* in this package — the kernel (`tamtree_sdk`, never
+Every name is *defined* in this package — the kernel (`tamtree_kernel`, never
 published) imports from here, never the other way round (import-linter), so
 the class a plugin implements against is the class the registry checks.
 """

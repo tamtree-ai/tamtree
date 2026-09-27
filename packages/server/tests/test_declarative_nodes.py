@@ -13,9 +13,9 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
-from tamtree_sdk import PluginRegistry
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
     PostgresDeclarativeNodeGate,

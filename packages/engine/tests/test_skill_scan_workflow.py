@@ -12,7 +12,7 @@ from tamtree_engine import EngineSettings, RuntimeContext, SkillScanInput, Skill
 from tamtree_engine.runtime import TQ_DEFAULT
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.workflows import SkillScanWorkflow
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError

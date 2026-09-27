@@ -15,10 +15,10 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_kernel import PluginRegistry
 from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
 from tamtree_plugin_sdk.extensions import SourceDocument
 from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES
-from tamtree_sdk import PluginRegistry
 from tamtree_server.knowledge_ingest import (
     EmbeddingDriftError,
     PostgresKbStore,

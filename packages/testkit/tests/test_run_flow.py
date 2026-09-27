@@ -11,7 +11,7 @@ from pathlib import Path
 
 from langchain_core.messages import AIMessage
 from tamtree_authoring import Pipeline, node
-from tamtree_sdk import FlowDefinition
+from tamtree_kernel import FlowDefinition
 from tamtree_testkit import fake_model, run_flow
 from tamtree_testkit.plugin import TamtreeInstance
 from tamtree_testkit.runner import _load_definition

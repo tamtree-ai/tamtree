@@ -94,7 +94,7 @@ class ExecutionContext(Protocol):
     # T6: `cost_usd` is what the provider itself says the call cost, when it
     # says. It is per call and already carries caching, BYOK and routing
     # discounts, so the engine sums it record by record rather than pricing a
-    # step's token total once (`resolve_cost`, `tamtree_sdk.pricing`). `None`
+    # step's token total once (`resolve_cost`, `tamtree_kernel.pricing`). `None`
     # is the normal case — a provider that offers no figure.
 
     def report_logs(self, lines: list[str]) -> None: ...

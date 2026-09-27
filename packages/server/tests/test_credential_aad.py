@@ -17,7 +17,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.ids import uuid7
 from tamtree_server.crypto import (
     _VERSION_AAD,
     _VERSION_LEGACY,

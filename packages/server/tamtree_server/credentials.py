@@ -12,10 +12,10 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from tamtree_kernel.ids import uuid7
+from tamtree_kernel.registry import unwrap_registrar
 from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_PROVIDERS
 from tamtree_plugin_sdk.http_client import SafeHttpClient, credential_auth_headers
-from tamtree_sdk.ids import uuid7
-from tamtree_sdk.registry import unwrap_registrar
 
 from tamtree_server.credential_types import (
     CREDENTIAL_TYPES,
@@ -25,8 +25,8 @@ from tamtree_server.credential_types import (
 from tamtree_server.crypto import EnvelopeCrypto, credential_aad
 
 if TYPE_CHECKING:
+    from tamtree_kernel.registry import PluginRegistry
     from tamtree_plugin_sdk import PluginRegistrar
-    from tamtree_sdk.registry import PluginRegistry
 
 __all__ = [
     "EnvelopeEncryptionProvider",

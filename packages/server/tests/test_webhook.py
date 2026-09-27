@@ -22,7 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import TQ_DEFAULT, EngineSettings, InMemoryObjectStore, RuntimeContext
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_server.app import create_app, create_webhook_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.events import RedisRunEventStream

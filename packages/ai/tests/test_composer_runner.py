@@ -37,7 +37,7 @@ from tamtree_ai.testing.composer_fixtures import (
     empty_flow,
 )
 from tamtree_ai.testing.fakes import FakeModel
-from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_kernel import FlowDefinition, PluginRegistry
 
 WORKSPACE = "ws-1"
 TURN = "turn-1"

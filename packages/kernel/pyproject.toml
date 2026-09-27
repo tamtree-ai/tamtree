@@ -1,0 +1,85 @@
+[project]
+name = "tamtree-kernel"
+# Never published (D17), so this is a workspace-internal number like every other
+# unpublished package's. The number plugins pin is `CONTRACTS_VERSION`, which
+# moved with the plugin contract to `tamtree-plugin-sdk` (P3).
+version = "0.1.0.dev0"
+description = "Tamtree kernel: PluginRegistry, application hooks, run vocabulary and specs (never published)"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+keywords = ["tamtree", "workflow", "orchestration", "agents", "plugins"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+    "Typing :: Typed",
+    # D17: the kernel is never published. PyPI refuses any upload carrying this
+    # classifier — the backstop under `PUBLISHABLE` in scripts/check_publish.py.
+    "Private :: Do Not Upload",
+]
+dependencies = [
+    # The plugin contract (D17). The kernel imports it and re-exports none of it;
+    # it never imports the kernel back (import-linter).
+    "tamtree-plugin-sdk",
+    "pydantic>=2",
+    "httpx",
+    "fastapi",
+    "defusedxml>=0.7",
+    # The execution core (D17, S1). The kernel reads one constant from it —
+    # the sandbox's payload cap, which `workspace_runtime` applies on the wire —
+    # and depends on it, never the other way round (import-linter Rule 9).
+    "tamtree-exec",
+]
+
+[project.entry-points."tamtree.plugins"]
+oss-defaults = "tamtree_kernel.defaults:register"
+
+[project.optional-dependencies]
+testing = [
+    "pytest",
+    "pytest-asyncio",
+]
+# What `GrpcWorkspaceRuntime` needs to dial edge ⑦ (§17.6, D16). Optional
+# because the driver is: importing `tamtree_kernel` must stay free of gRPC for the
+# §20.1 kernel boot, so `workspace_runtime.py` imports both of these lazily and
+# a deployment that never selects the driver never installs them.
+#
+# The floor is the contract's major, matching what the App Runtime agent pins
+# from the other side of the hop.
+runtime-client = [
+    "grpcio>=1.60",
+    "tamtree-runtime-proto>=0.1,<1",
+]
+
+# ⛔ REHEARSAL SCAFFOLD, 2026-08-31. `tamtree-runtime-proto` 0.1.0 is on TestPyPI
+# and not yet on PyPI, so the extra above is resolvable only from there. This
+# pins that one package to the TestPyPI index; `explicit = true` on the index
+# declaration in the workspace root means it answers for this name and nothing
+# else, so no other dependency in this repo can be substituted from an index
+# full of squatted names.
+#
+# Delete this block and the `[[tool.uv.index]]` block in the root the day the
+# proto is on PyPI. `scripts/check_publish.py` refuses to publish this package
+# to a real index while it is here.
+[tool.uv.sources]
+tamtree-runtime-proto = { index = "testpypi" }
+tamtree-exec = { workspace = true }
+tamtree-plugin-sdk = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["tamtree_kernel"]
+
+[tool.hatch.build.targets.sdist]
+# The tests travel with the source: `ToolRuntimeContract` and the other contract
+# bases in `tests/contracts/` are what a plugin author runs against their own
+# implementation, and an sdist that shipped the Protocols without the suite that
+# checks them would ship half the contract.
+include = ["tamtree_kernel/", "tests/", "README.md", "LICENSE"]

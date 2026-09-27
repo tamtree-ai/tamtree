@@ -19,7 +19,7 @@ from decimal import Decimal
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
-from tamtree_sdk.events import (
+from tamtree_kernel.events import (
     CREW_STEP_ID,
     ActEvent,
     AwaitingHumanEvent,
@@ -31,7 +31,7 @@ from tamtree_sdk.events import (
     TokenEvent,
     UsageEvent,
 )
-from tamtree_sdk.pricing import step_cost_usd
+from tamtree_kernel.pricing import step_cost_usd
 
 __all__ = [
     "CAPTURE_MAX_BYTES",

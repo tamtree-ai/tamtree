@@ -39,8 +39,8 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.hooks import WorkspaceContext
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel.ids import uuid7
 
 from tamtree_server.audit import record_audit
 from tamtree_server.ratelimit import KeyLimits

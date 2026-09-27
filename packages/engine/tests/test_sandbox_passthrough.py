@@ -7,8 +7,8 @@ here by import — the class a workflow actually uses — never by string.
 """
 
 from tamtree_engine.temporal import _WORKFLOW_RUNNER
+from tamtree_kernel.errors import TamtreeRunError
 from tamtree_plugin_sdk import Item
-from tamtree_sdk.errors import TamtreeRunError
 
 
 def _root(cls: type) -> str:

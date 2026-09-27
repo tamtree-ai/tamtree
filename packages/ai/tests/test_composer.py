@@ -16,7 +16,7 @@ from tamtree_ai.testing.composer_fixtures import (
     catalog,
     empty_flow,
 )
-from tamtree_sdk import FlowDefinition
+from tamtree_kernel import FlowDefinition
 
 HTTP = "tamtree-nodes.http"
 CODE = "tamtree.code"

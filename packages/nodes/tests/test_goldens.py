@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from tamtree_engine.activities.pipeline import APPROVAL_NODE_TYPES
 from tamtree_engine.local import run_flow_locally
-from tamtree_sdk import FlowDefinition, PluginRegistry
+from tamtree_kernel import FlowDefinition, PluginRegistry
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment

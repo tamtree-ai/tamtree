@@ -15,11 +15,11 @@ from typing import Any, ClassVar, Literal
 import pytest
 from tamtree_engine import EngineSettings, InMemoryObjectStore, RunInput, RuntimeContext
 from tamtree_engine.activities.pipeline import _NodeExecutionContext
+from tamtree_kernel import NodeInstance, PluginRegistry
+from tamtree_kernel.guardrails import GuardrailEventRecord, GuardrailRule
 from tamtree_plugin_sdk import ExecutionContext
 from tamtree_plugin_sdk.extensions import DetectorVerdict, GuardrailContext
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
-from tamtree_sdk import NodeInstance, PluginRegistry
-from tamtree_sdk.guardrails import GuardrailEventRecord, GuardrailRule
 
 GROUP_GUARDRAILS = "tamtree.guardrails"
 

@@ -32,8 +32,8 @@ from datetime import datetime
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.registry import LoadedPlugin
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.registry import LoadedPlugin
 
 __all__ = [
     "EMPTY_SET_HASH",
@@ -88,7 +88,7 @@ FIRST_PARTY_DISTRIBUTIONS: frozenset[str] = frozenset(
         "tamtree-nodes",
         "tamtree-plugin-sdk",
         "tamtree-runner",
-        "tamtree-sdk",
+        "tamtree-kernel",
         "tamtree-server",
         "tamtree-testkit",
         "tamtree-vectorstore-opensearch",

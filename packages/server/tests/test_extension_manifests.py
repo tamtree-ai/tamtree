@@ -3,10 +3,10 @@
 No database needed — these assert the declaration, not the adapter's behaviour.
 """
 
+from tamtree_kernel.registry import PluginRegistry
 from tamtree_plugin_sdk.extension_manifest import ExtensionManifest, extension_manifest_of
 from tamtree_plugin_sdk.groups import GROUP_VECTOR_STORES
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
-from tamtree_sdk.registry import PluginRegistry
 from tamtree_server.pgvector_adapter import PgVectorAdapter
 
 

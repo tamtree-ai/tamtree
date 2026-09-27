@@ -4,10 +4,10 @@ version = "0.1.0.dev0"
 description = "Tamtree sandboxed code and tool execution (ToolRuntime implementations)"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["tamtree-sdk"]
+dependencies = ["tamtree-kernel"]
 
 [tool.uv.sources]
-tamtree-sdk = { workspace = true }
+tamtree-kernel = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

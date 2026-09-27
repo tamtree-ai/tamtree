@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.ratelimit import KeyLimits, KeyRateLimiter, RateLimited

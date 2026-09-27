@@ -8,8 +8,8 @@ kernel's question, so the test lives here; the plugin's own tests import only
 `plugins/tamtree-vectorstore-opensearch/tests/test_opensearch_plugin.py`.
 """
 
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.groups import GROUP_VECTOR_STORES
-from tamtree_sdk import PluginRegistry
 
 # By name, as `test_qdrant_plugin_boot.py` does: nothing in `packages/server`
 # imports a plugin (Rule 7), so the adapter arrives only through its entry point.

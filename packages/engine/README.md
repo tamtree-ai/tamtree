@@ -54,7 +54,7 @@ doc comment, "only ever branches on `StepResult`."
 
 ## Depends on / depended on by
 
-Depends only on `tamtree-sdk`, `temporalio`, `sqlalchemy`/`jsonschema` — no
+Depends only on `tamtree-kernel`, `temporalio`, `sqlalchemy`/`jsonschema` — no
 other `packages/*`. Depended on by `packages/server` (~40 modules),
 `packages/authoring` (the compiler reaches up to it deliberately), and
 `packages/testkit`.

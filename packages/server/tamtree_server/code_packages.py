@@ -166,7 +166,7 @@ async def dispatch_resolution(deps: Any, workspace_id: str, set_ids: list[str]) 
         return
     from tamtree_engine import TQ_DEFAULT, CodePackageResolveInput
     from tamtree_engine.workflows import CodePackageResolveWorkflow
-    from tamtree_sdk.ids import uuid7
+    from tamtree_kernel.ids import uuid7
 
     for set_id in set_ids:
         await deps.temporal_system.start_workflow(

@@ -28,11 +28,11 @@ from tamtree_engine.expressions import ExpressionError
 from tamtree_engine.models import DeliveryRequest, EmitOutputInput, FinalizeRunInput
 from tamtree_engine.temporal import _WORKFLOW_RUNNER, create_worker
 from tamtree_engine.workflows import _run_error
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.errors import ErrorCategory, RunError
+from tamtree_kernel.flowdef import NodeInstance
 from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest, StepExecutionError
 from tamtree_plugin_sdk.groups import GROUP_NODES
-from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.errors import ErrorCategory, RunError
-from tamtree_sdk.flowdef import NodeInstance
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory

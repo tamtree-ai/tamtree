@@ -13,9 +13,9 @@ from typing import ClassVar
 
 import pytest
 from tamtree_engine.local import run_flow_locally
+from tamtree_kernel import FlowDefinition, PluginRegistry
 from tamtree_plugin_sdk import ExecutionContext, Item, NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
-from tamtree_sdk import FlowDefinition, PluginRegistry
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment

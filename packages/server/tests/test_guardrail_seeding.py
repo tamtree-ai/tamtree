@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_sdk.guardrails import GuardrailEventRecord
+from tamtree_kernel.guardrails import GuardrailEventRecord
 from tamtree_server.guardrail_gateway import PgGuardrailGateway
 from tamtree_server.guardrail_seeding import SUITE_NAME
 

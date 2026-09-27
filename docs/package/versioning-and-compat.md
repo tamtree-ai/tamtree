@@ -15,7 +15,7 @@ rules:
 ## `CONTRACTS_VERSION` — the number that matters
 
 The SDK publishes one version for the whole contract surface —
-`tamtree_sdk.CONTRACTS_VERSION`, currently **1.15.0**. Your manifest states the
+`tamtree_kernel.CONTRACTS_VERSION`, currently **1.15.0**. Your manifest states the
 range you were built against:
 
 ```toml
@@ -58,7 +58,7 @@ Two requirement forms are supported, and caret is the one you want:
 ### What "additive only" has meant in practice
 
 Every release from 1.0.0 to 1.15.0 has been additive, and the record is in
-`packages/sdk/tamtree_sdk/_version.py` — one annotated entry per bump, each
+`packages/kernel/tamtree_kernel/_version.py` — one annotated entry per bump, each
 stating why a `^1.x` pin still loads. That is not a promise made in prose; it is
 the file a reviewer reads before agreeing to a version number.
 

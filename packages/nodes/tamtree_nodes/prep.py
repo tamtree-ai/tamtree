@@ -29,7 +29,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from tamtree_sdk.kb_config import PREP_MODES
+from tamtree_kernel.kb_config import PREP_MODES
 
 __all__ = [
     "DEFAULT_SUMMARIZE_PROMPT",

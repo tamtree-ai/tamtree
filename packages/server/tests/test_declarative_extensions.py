@@ -13,11 +13,11 @@ import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_plugin_sdk.extensions import IngestContext
 from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES
 from tamtree_plugin_sdk.testing import FakeIngestContext
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_server.declarative_extensions import (
     DeclarativeExtensionClash,
     DeclarativeKnowledgeSource,

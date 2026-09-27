@@ -20,8 +20,8 @@ from tamtree_engine.activities.boundary import (
 )
 from tamtree_engine.models import ErrorReport
 from tamtree_engine.temporal import worker_activities
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.errors import TamtreeRunError
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.errors import TamtreeRunError
 from temporalio.exceptions import ApplicationError
 
 

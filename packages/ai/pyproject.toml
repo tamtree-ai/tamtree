@@ -5,7 +5,7 @@ description = "Tamtree AI layer: LiteLLM adapter, agent harness, skills, persona
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
-    "tamtree-sdk",
+    "tamtree-kernel",
     "litellm",
     "langchain-core",
     "jsonschema>=4.23",
@@ -32,7 +32,7 @@ ai = "tamtree_ai.nodes:AI_NODES"
 ai = "tamtree_ai.rerankers:RERANKERS"
 
 [tool.uv.sources]
-tamtree-sdk = { workspace = true }
+tamtree-kernel = { workspace = true }
 tamtree-nodes = { workspace = true }
 
 [build-system]

@@ -2,7 +2,7 @@
 by `requires` slot name; a raw endpoint URL in an MCP/KB field is refused."""
 
 import pytest
-from tamtree_sdk import (
+from tamtree_kernel import (
     ResourceEnvelope,
     ResourceMeta,
     TemplateManifest,

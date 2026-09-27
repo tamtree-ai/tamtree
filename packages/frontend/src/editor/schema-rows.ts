@@ -19,7 +19,7 @@
  * is asserted directly in the tests, because the moment it fails the builder
  * silently eats fields on save.
  *
- * The dialect is the server's (`tamtree_sdk.contract`): `type`, `properties`,
+ * The dialect is the server's (`tamtree_kernel.contract`): `type`, `properties`,
  * `items`, `required`, plus JSON Schema's own `examples` for the sample value
  * an author types. Nothing else survives a round trip, which is exactly why
  * `validate_schema` refuses `$ref` and friends at the other end.
@@ -27,7 +27,7 @@
 
 /** The types a row can take. `any` is an honest unknown — the row exists, the
  *  type does not, which is what a null in a sample means (rule 2 in
- *  `tamtree_sdk.contract`). It serializes to a schema with no `type`. */
+ *  `tamtree_kernel.contract`). It serializes to a schema with no `type`. */
 export const ROW_TYPES = [
   'string',
   'number',

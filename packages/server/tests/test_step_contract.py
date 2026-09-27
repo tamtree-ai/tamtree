@@ -9,8 +9,8 @@ anything.
 
 from typing import Any
 
+from tamtree_kernel.flowdef import NodeInstance
 from tamtree_plugin_sdk import NodeManifest, PortSpec
-from tamtree_sdk.flowdef import NodeInstance
 from tamtree_server.step_contract import (
     observed_items,
     resolve_step_contract,
@@ -223,7 +223,7 @@ def test_a_schema_that_is_not_even_an_object_is_ignored() -> None:
 
 def test_pinned_data_beats_the_last_run() -> None:
     """The author pinned it *because* it is the representative payload."""
-    from tamtree_sdk import FlowDefinition
+    from tamtree_kernel import FlowDefinition
 
     definition = FlowDefinition.model_validate(
         {

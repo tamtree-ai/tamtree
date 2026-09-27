@@ -4,16 +4,18 @@ Driven by `scripts/sdk_split.toml` (the T0.2 classification, signed off
 2026-09-27), which is the one place the split is decided. For each name the
 table says where it lives, and this rewrites the import to match:
 
-- `from tamtree_sdk import X` / `from tamtree_plugin_sdk import X` go to the
+- `from tamtree_kernel import X` / `from tamtree_plugin_sdk import X` go to the
   top level of whichever package owns X, the same for `.testing`;
-- `from tamtree_sdk.<mod> import X` follows `<mod>`: a whole-module move
+- `from tamtree_kernel.<mod> import X` follows `<mod>`: a whole-module move
   rewrites the module, a split module is resolved name by name (the table's
   `kernel` list, then where the name is actually defined on disk);
 - a string literal that is *only* a dotted path (`monkeypatch.setattr` and
   `mock.patch` targets, entry-point values) is rewritten the same way.
 
 It only rewrites what resolves to a different place, so it is rerunnable: run it
-again after rebasing a parallel branch and it touches only the new imports. Run
+again after rebasing a parallel branch and it touches only the new imports.
+`tamtree_sdk`, the kernel's name until P5 renamed it `tamtree_kernel`, is read as
+the kernel, so a branch cut before either change converges in one run. Run
 `ruff check --select I --fix` and `ruff format` on what it prints afterwards.
 
     uv run python scripts/codemod_sdk_split.py [--check] [paths...]
@@ -37,14 +39,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TABLE = ROOT / "scripts" / "sdk_split.toml"
-KERNEL, PLUGIN = "tamtree_sdk", "tamtree_plugin_sdk"
+KERNEL, PLUGIN = "tamtree_kernel", "tamtree_plugin_sdk"
+# The kernel's name before P5 (S3): accepted as input, never written.
+LEGACY_KERNEL = "tamtree_sdk"
 SOURCES = {
-    KERNEL: ROOT / "packages" / "sdk" / "tamtree_sdk",
+    KERNEL: ROOT / "packages" / "kernel" / "tamtree_kernel",
     PLUGIN: ROOT / "packages" / "plugin-sdk" / "tamtree_plugin_sdk",
 }
-# Namespaces that re-export names from several modules: `from tamtree_sdk import X`.
+# Namespaces that re-export names from several modules: `from tamtree_kernel import X`.
 NAMESPACES = ("", "testing")
-_DOTTED = re.compile(r"(?:tamtree_sdk|tamtree_plugin_sdk)(?:\.\w+)+(?::\w+)?")
+_DOTTED = re.compile(r"(?:tamtree_kernel|tamtree_sdk|tamtree_plugin_sdk)(?:\.\w+)+(?::\w+)?")
 
 
 class Unresolved(Exception):
@@ -145,7 +149,7 @@ def _package(side: str) -> str:
 
 
 def _split_module(dotted: str) -> tuple[str, str] | None:
-    for pkg in (PLUGIN, KERNEL):
+    for pkg in (PLUGIN, KERNEL, LEGACY_KERNEL):
         if dotted == pkg:
             return pkg, ""
         if dotted.startswith(pkg + "."):
@@ -221,7 +225,8 @@ def rewrite_imports(table: Table, source: str, where: str) -> str:
 
 
 def _rewrite_dotted(table: Table, literal: str) -> str:
-    """`tamtree_sdk.http_client.httpx` -> `tamtree_plugin_sdk.http_client.httpx`."""
+    """`tamtree_sdk.http_client.httpx` -> `tamtree_plugin_sdk.http_client.httpx`,
+    `tamtree_sdk.registry.X` -> `tamtree_kernel.registry.X`."""
     path, _, attr = literal.partition(":")
     parts = _split_module(path)
     assert parts is not None
@@ -287,7 +292,7 @@ def main(argv: list[str] | None = None) -> int:
         if not path.exists():
             continue
         source = path.read_text()
-        if "tamtree_sdk" not in source and "tamtree_plugin_sdk" not in source:
+        if not any(pkg in source for pkg in (KERNEL, LEGACY_KERNEL, PLUGIN)):
             continue
         rel = str(path.relative_to(ROOT))
         try:

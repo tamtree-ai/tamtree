@@ -20,9 +20,9 @@ from collections.abc import Iterable
 from importlib.metadata import EntryPoint
 
 import pytest
+from tamtree_kernel.registry import PluginRegistry
 from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
 from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
-from tamtree_sdk.registry import PluginRegistry
 
 PLUGIN_NAME = "tamtree-connector-minio"
 

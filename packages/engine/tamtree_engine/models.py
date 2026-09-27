@@ -10,8 +10,8 @@ from decimal import Decimal
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+from tamtree_kernel.errors import RunError
 from tamtree_plugin_sdk.items import BinaryRef
-from tamtree_sdk.errors import RunError
 
 __all__ = [
     "MAX_NESTING_DEPTH",
@@ -911,7 +911,7 @@ class StepRecord(BaseModel):
     # the ladder is *unpriced*, and a zero cannot be told from a free call once
     # it is inside a SUM — which is the bug this whole subproject is about.
     cost_usd: Decimal | None = None
-    # Which rung of `tamtree_sdk.pricing.resolve_cost` produced `cost_usd`:
+    # Which rung of `tamtree_kernel.pricing.resolve_cost` produced `cost_usd`:
     # billed | listed | free | catalog | unpriced. `None` means no model spend
     # was recorded on this write (the opening `running` upsert, a non-AI step).
     cost_source: str | None = None

@@ -40,7 +40,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
 from tamtree_ai.skillscan import MAX_SKILL_BYTES
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.ids import uuid7
 
 from tamtree_server.concurrency import concurrency_exceeded
 from tamtree_server.ratelimit import KeyLimits, RateLimited

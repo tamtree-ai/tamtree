@@ -18,7 +18,7 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.audit_sweep import (
     ACTION_OVERRIDES,

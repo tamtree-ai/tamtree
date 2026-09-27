@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import EngineSettings, RuntimeContext
 from tamtree_engine.runtime import TQ_CREW
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import CredentialDecryptionError, EnvelopeCrypto, credential_aad

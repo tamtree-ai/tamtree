@@ -11,9 +11,9 @@ import inspect
 import pkgutil
 from types import ModuleType
 
+import tamtree_kernel
 import tamtree_plugin_sdk
 import tamtree_plugin_sdk.testing
-import tamtree_sdk
 
 
 def _modules(package: ModuleType) -> list[ModuleType]:
@@ -53,12 +53,12 @@ def test_each_plugin_class_is_defined_exactly_once() -> None:
 
 def test_the_kernel_redefines_no_plugin_class() -> None:
     plugin = _public_classes(tamtree_plugin_sdk)
-    kernel = _public_classes(tamtree_sdk)
+    kernel = _public_classes(tamtree_kernel)
     assert {n: kernel[n] for n in plugin.keys() & kernel.keys()} == {}
 
 
 def test_the_kernel_reexports_none_of_the_plugin_surface() -> None:
-    assert set(tamtree_sdk.__all__).isdisjoint(tamtree_plugin_sdk.__all__)
+    assert set(tamtree_kernel.__all__).isdisjoint(tamtree_plugin_sdk.__all__)
 
 
 def test_the_plugin_sdk_imports_no_kernel_module() -> None:
@@ -69,7 +69,7 @@ def test_the_plugin_sdk_imports_no_kernel_module() -> None:
 
     probe = (
         "import sys, tamtree_plugin_sdk, tamtree_plugin_sdk.testing\n"
-        "print(sorted(m for m in sys.modules if m.split('.')[0] == 'tamtree_sdk'))"
+        "print(sorted(m for m in sys.modules if m.split('.')[0] == 'tamtree_kernel'))"
     )
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"

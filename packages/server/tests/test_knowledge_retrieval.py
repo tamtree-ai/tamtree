@@ -19,8 +19,8 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.groups import GROUP_EMBEDDING_PROVIDERS, GROUP_RERANKERS
-from tamtree_sdk import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.crypto import EnvelopeCrypto

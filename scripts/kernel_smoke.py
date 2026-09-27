@@ -96,7 +96,7 @@ async def _boot_api() -> None:
     async with app.router.lifespan_context(app):
         registry = app.state.registry
         assert registry.nodes() == {}, "API booted with node plugins registered"
-        assert sorted(registry.plugins()) == ["tamtree-sdk", "tamtree-server"], (
+        assert sorted(registry.plugins()) == ["tamtree-kernel", "tamtree-server"], (
             f"API discovered unexpected plugins: {sorted(registry.plugins())}"
         )
         transport = httpx.ASGITransport(app=app)
@@ -110,13 +110,13 @@ async def _boot_api() -> None:
 async def _run_flow() -> None:
     """One worker, zero plugins: run Set → Wait → Set and check the items."""
     from tamtree_engine.local import run_flow_locally
+    from tamtree_kernel import FlowDefinition, PluginRegistry
     from tamtree_plugin_sdk.groups import GROUP_NODES
-    from tamtree_sdk import FlowDefinition, PluginRegistry
     from temporalio.contrib.pydantic import pydantic_data_converter
     from temporalio.testing import WorkflowEnvironment
 
     registry = PluginRegistry()
-    registry.discover()  # kernel-only env: finds only tamtree-sdk's defaults
+    registry.discover()  # kernel-only env: finds only tamtree-kernel's defaults
     for impl in _fixture_nodes():
         name = impl.manifest.name  # type: ignore[attr-defined]
         registry.register(GROUP_NODES, name, impl, plugin="kernel-smoke-fixture")

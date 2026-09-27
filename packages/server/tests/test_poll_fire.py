@@ -29,7 +29,7 @@ from tamtree_engine import (
     RuntimeContext,
 )
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.events import RedisRunEventStream

@@ -545,7 +545,7 @@ def _run_flow_file(path: str, *, trigger_input: "dict[str, Any] | None" = None) 
 
     from tamtree_engine.local import run_flow_locally
     from tamtree_engine.temporal import connect
-    from tamtree_sdk import FlowDefinition
+    from tamtree_kernel import FlowDefinition
 
     from tamtree_server.settings import Settings
 
@@ -668,7 +668,7 @@ def _app_runtime_register(args: "argparse.Namespace") -> int:
     import sys
 
     from sqlalchemy import text
-    from tamtree_sdk.hooks import WorkspaceContext
+    from tamtree_kernel.hooks import WorkspaceContext
 
     from tamtree_server.app_runtime import STATUS_DEPROVISIONING, STATUS_REQUESTED, load_runtime
     from tamtree_server.audit import record_audit
@@ -919,7 +919,7 @@ def _seed(ollama: bool) -> int:
         )
         return 2
 
-    from tamtree_sdk import PluginRegistry
+    from tamtree_kernel import PluginRegistry
 
     from tamtree_server.db import create_engine
     from tamtree_server.seed import seed_dev
@@ -1005,7 +1005,7 @@ def _validate_package(source: "Path", *, verbose: bool = True) -> list[str]:
     defect is the behaviour that made this subproject expensive, so every gate
     runs and the whole list comes back at once."""
     from tamtree_engine.graph import validate_flow
-    from tamtree_sdk import FlowDefinition, PluginRegistry
+    from tamtree_kernel import FlowDefinition, PluginRegistry
 
     from tamtree_server.template_io import (
         TemplateError,
@@ -1184,7 +1184,7 @@ def _template(args: "argparse.Namespace") -> int:
     from pathlib import Path
 
     from sqlalchemy import text as sql_text
-    from tamtree_sdk import PluginRegistry
+    from tamtree_kernel import PluginRegistry
 
     from tamtree_server.db import create_engine
     from tamtree_server.settings import Settings

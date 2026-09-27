@@ -11,9 +11,9 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_ai.tool_runtime import CompositeToolRuntime
 from tamtree_engine.stores import InMemoryObjectStore
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.tools import ToolLimits, ToolSpec
 from tamtree_plugin_sdk.vectorstore import Chunk
-from tamtree_sdk import PluginRegistry
 from tamtree_server.knowledge_ingest import PostgresKbStore, ServerIngestor
 from tamtree_server.knowledge_retrieval import EngineRetriever, KnowledgeRetrievalService
 from tamtree_server.knowledge_search import ENTRYPOINT, KnowledgeSearchRuntime

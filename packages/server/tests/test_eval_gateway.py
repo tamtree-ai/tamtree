@@ -11,8 +11,8 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import EvalCaseOutcome, InMemoryObjectStore, tool_calls_key, trigger_input_key
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.ids import uuid7
 from tamtree_server.evalgateway import PgEvalGateway
 
 

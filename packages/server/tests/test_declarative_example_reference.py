@@ -28,9 +28,9 @@ from typing import Any
 import httpx
 import pytest
 import yaml
+from tamtree_kernel.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.testing import FakeIngestContext
-from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_server.declarative_extensions import DeclarativeKnowledgeSource
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -249,7 +249,7 @@ def test_the_packages_own_endpoint_passes_the_slot_lint() -> None:
     """The A2 ban on raw endpoints applies to a resource *referencing* a
     dependency by slot, not to a source declaring its own. Getting this backwards
     would make every declarative source unpackageable."""
-    from tamtree_sdk import (
+    from tamtree_kernel import (
         ResourceEnvelope,
         ResourceMeta,
         TemplateManifest,

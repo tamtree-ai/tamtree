@@ -23,9 +23,9 @@ from importlib.metadata import EntryPoint
 from pathlib import Path
 
 import pytest
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.registry import PluginRefusedError
 from tamtree_plugin_sdk.extensions import GuardrailContext
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.registry import PluginRefusedError
 from tamtree_server.cli import main
 from tamtree_server.plugin_boot import (
     DevPluginsRefused,

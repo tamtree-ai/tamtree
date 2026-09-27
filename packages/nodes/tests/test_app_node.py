@@ -11,6 +11,11 @@ import re
 from typing import Any
 
 import pytest
+from tamtree_kernel.workspace_runtime import (
+    CLIENT_NOT_INSTALLED,
+    NO_APP_RUNTIME_CONFIGURED,
+    NO_WORKSPACE_RUNTIME,
+)
 from tamtree_nodes import AppNode, SubprocessToolRuntime
 from tamtree_nodes.testing import NodeTestContext
 from tamtree_plugin_sdk import (
@@ -20,11 +25,6 @@ from tamtree_plugin_sdk import (
     ToolLimits,
     ToolResult,
     ToolSpec,
-)
-from tamtree_sdk.workspace_runtime import (
-    CLIENT_NOT_INSTALLED,
-    NO_APP_RUNTIME_CONFIGURED,
-    NO_WORKSPACE_RUNTIME,
 )
 
 

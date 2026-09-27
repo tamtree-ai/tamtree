@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine.stores import ModelResolver
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.ids import uuid7
 
 if TYPE_CHECKING:
     from tamtree_ai.graph_extract import GraphExtraction

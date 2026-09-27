@@ -34,7 +34,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 from fastapi.routing import APIRoute
-from tamtree_sdk.hooks import WorkspaceContext
+from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.auth import require_workspace
 from tamtree_server.v1 import ApiError

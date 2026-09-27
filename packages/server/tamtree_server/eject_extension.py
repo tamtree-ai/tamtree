@@ -32,10 +32,10 @@ from __future__ import annotations
 import pprint
 from typing import Any
 
+from tamtree_kernel.declarative_node_spec import DeclarativeNodeSpec
+from tamtree_kernel.knowledge_source_spec import KnowledgeSourceSpec
 from tamtree_plugin_sdk.groups import GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
-from tamtree_sdk.declarative_node_spec import DeclarativeNodeSpec
-from tamtree_sdk.knowledge_source_spec import KnowledgeSourceSpec
 
 from tamtree_server.scaffold import ScaffoldError, slug_to_package
 from tamtree_server.scaffold_extension import family_group, render_plugin_scaffold

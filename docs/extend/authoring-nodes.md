@@ -36,7 +36,7 @@ Every node carries a **`NodeManifest`** (§17.2) that drives the editor's
 parameter panel: display name, description, typed params, inputs/outputs.
 
 ```python
-from tamtree_sdk import NodeManifest, ...
+from tamtree_kernel import NodeManifest, ...
 
 class UppercaseNode:
     name = "acme.uppercase"

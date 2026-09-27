@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from tamtree_sdk import FlowDefinition, PluginRegistry
+    from tamtree_kernel import FlowDefinition, PluginRegistry
 
 
 class AuthoringError(Exception):

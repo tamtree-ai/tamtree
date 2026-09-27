@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from tamtree_sdk import FlowDefinition
+from tamtree_kernel import FlowDefinition
 
 __all__ = ["RunResult", "run_flow"]
 

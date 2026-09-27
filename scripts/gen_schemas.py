@@ -20,8 +20,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 from pydantic import BaseModel
-from tamtree_plugin_sdk import SkillDocument
-from tamtree_sdk import (
+from tamtree_kernel import (
     RESOURCE_API_VERSION,
     AgentSpec,
     DeclarativeNodeSpec,
@@ -33,6 +32,7 @@ from tamtree_sdk import (
     ResourceKind,
     ResourceMeta,
 )
+from tamtree_plugin_sdk import SkillDocument
 
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 
@@ -41,7 +41,7 @@ SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 # schema was a bare `{"type": "object"}`, which described nothing and caught
 # nothing (P3: it is why schema-validating a package against these files would
 # have been a no-op for exactly the kinds that needed it). They now generate
-# from `tamtree_sdk.resources`' canonical models, the same ones the package
+# from `tamtree_kernel.resources`' canonical models, the same ones the package
 # parser enforces.
 #
 # `Skill` stays on `SkillDocument` deliberately: that is the Git-sync document

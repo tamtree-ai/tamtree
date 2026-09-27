@@ -34,8 +34,8 @@ from temporalio.exceptions import (
 from temporalio.exceptions import TimeoutError as ActivityTimeoutError
 
 with workflow.unsafe.imports_passed_through():
+    from tamtree_kernel.errors import ErrorCategory, RunError
     from tamtree_plugin_sdk.items import BinaryRef
-    from tamtree_sdk.errors import ErrorCategory, RunError
 
     from tamtree_engine.activities.app_builds import AppBuildActivities
     from tamtree_engine.activities.boundary import run_error_of

@@ -23,7 +23,7 @@ PLUGINS_DIR = REPO_ROOT / "plugins"
 ROOT_PYPROJECT = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
 
 _CORE_SOURCE_MODULES = {
-    "tamtree_sdk",
+    "tamtree_kernel",
     "tamtree_engine",
     "tamtree_server",
     "tamtree_ai",

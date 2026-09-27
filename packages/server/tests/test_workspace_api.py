@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import InMemoryObjectStore
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.v1 import V1Deps
@@ -324,7 +324,7 @@ async def test_audit_target_type_filter(
     the Trust page's policy/guardrail preview can paginate the *relevant*
     rows directly instead of paging through a raw window that's mostly
     workspace/invite noise it would just discard client-side."""
-    from tamtree_sdk.hooks import WorkspaceContext
+    from tamtree_kernel.hooks import WorkspaceContext
     from tamtree_server.audit import record_audit
 
     studio, workspace_id = owner

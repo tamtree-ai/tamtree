@@ -26,8 +26,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import TQ_CREW, EngineSettings, InMemoryObjectStore, RuntimeContext
 from tamtree_engine.temporal import create_worker
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.events import (
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.events import (
     ComposerDoneEvent,
     FlowEditEvent,
     RunCompleteEvent,

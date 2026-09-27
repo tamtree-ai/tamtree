@@ -18,7 +18,7 @@ from tamtree_engine.models import IngestPlan, IngestResult
 from tamtree_engine.runtime import TQ_DEFAULT, TQ_HEAVY
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.workflows import KbSyncSweepWorkflow
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment

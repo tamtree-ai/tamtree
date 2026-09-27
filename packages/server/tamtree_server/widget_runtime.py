@@ -26,7 +26,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import text
 from tamtree_engine import AttachmentRef, HumanMessage
-from tamtree_sdk.hooks import WorkspaceContext
+from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.auth import (
     VISITOR_TTL_S,
@@ -353,7 +353,7 @@ async def open_widget_conversation(
             ).first()
             if existing is not None:
                 return WidgetConversationOut(conversation_id=str(existing.id))
-        from tamtree_sdk.ids import uuid7
+        from tamtree_kernel.ids import uuid7
 
         conversation_id = str(uuid7())
         await conn.execute(

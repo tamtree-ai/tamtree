@@ -5,12 +5,12 @@ all of it is **defined**: the extension Protocols a plugin implements, the data
 types they exchange, the `tamtree-plugin.toml` manifest schema (§17.8), the
 entry-point group names, and `CONTRACTS_VERSION`, the semver a plugin pins
 (`[contracts] sdk`). It depends on no Tamtree package. The kernel
-(`packages/sdk`, `tamtree_sdk`, never published) imports from here and
+(`packages/kernel`, `tamtree_kernel`, never published) imports from here and
 re-exports none of it, so the class a plugin implements against is the one the
 registry checks with `isinstance`.
 
 This is the package a third-party plugin author should `pip install`: never the
-workspace `tamtree-sdk`. See
+workspace `tamtree-kernel`. See
 [docs/package/plugins.md](../../docs/package/plugins.md).
 
 ## What's here
@@ -18,7 +18,7 @@ workspace `tamtree-sdk`. See
 - `__init__.py` is the export surface: the Protocols, data types, manifest
   schema, group constants and `CONTRACTS_VERSION`. The distribution's version
   *is* `CONTRACTS_VERSION` (`_version.py`, read by hatch).
-- The modules that define them, moved here from `tamtree_sdk` in the D17 split,
+- The modules that define them, moved here from `tamtree_kernel` in the D17 split,
   history intact: `items`, `context`, `manifest`, `tools`, `extensions`,
   `http_client`, `curated`, and the rest. `scripts/sdk_split.toml` records which
   module went where.
@@ -41,7 +41,7 @@ Depends on `pydantic` and `httpx` (and `pytest` for `testing`). Depended on by
 the kernel, by every package above it, by `plugins/*` and `examples/plugins/*`,
 and by the scaffolder's output
 (`packages/server/tamtree_server/{eject_extension,scaffold_extension}.py`).
-`tamtree new plugin` generates code that imports this package, never `tamtree_sdk`.
+`tamtree new plugin` generates code that imports this package, never `tamtree_kernel`.
 
 ## Start here
 

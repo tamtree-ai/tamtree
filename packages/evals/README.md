@@ -30,7 +30,7 @@ the built-in set, loaded like any community plugin.
 
 ## Depends on / depended on by
 
-Depends on `tamtree-sdk`, `jsonschema`, `pydantic>=2.9`. Depended on
+Depends on `tamtree-kernel`, `jsonschema`, `pydantic>=2.9`. Depended on
 **directly** by `packages/server` (`evalgateway.py`, `evals_api.py`) — unlike
 `guardrails`, this package is imported as a library, not only discovered
 through entry points; the server calls `parse_assertions`/`evaluate_case`/

@@ -6,12 +6,12 @@ requires-python = ">=3.12"
 dependencies = [
     "tamtree-engine",
     # The App Runtime driver's client (D16, §17.6). It is an *extra* on the SDK
-    # so that `import tamtree_sdk` stays free of gRPC for the §20.1 kernel boot,
+    # so that `import tamtree_kernel` stays free of gRPC for the §20.1 kernel boot,
     # and it is requested *here* so that a deployment of this repo — the app
     # image, CI, a developer's checkout — actually has it. Without it the driver
     # refuses with a message naming the missing extra, which is correct and is
     # not what a Tamtree install should do out of the box.
-    "tamtree-sdk[runtime-client]",
+    "tamtree-kernel[runtime-client]",
     "tamtree-server",
     "tamtree-ai",
     "tamtree-guardrails",
@@ -29,7 +29,7 @@ package = false
 [tool.uv.workspace]
 members = [
     "packages/engine",
-    "packages/sdk",
+    "packages/kernel",
     "packages/exec",
     "packages/server",
     "packages/ai",
@@ -50,7 +50,7 @@ members = [
 
 [tool.uv.sources]
 tamtree-engine = { workspace = true }
-tamtree-sdk = { workspace = true }
+tamtree-kernel = { workspace = true }
 tamtree-exec = { workspace = true }
 tamtree-server = { workspace = true }
 tamtree-ai = { workspace = true }
@@ -67,7 +67,7 @@ tamtree-vectorstore-opensearch = { workspace = true }
 tamtree-connector-minio = { workspace = true }
 
 # ⛔ REHEARSAL SCAFFOLD, 2026-08-31 — deleted with the source in
-# `packages/sdk/pyproject.toml` that names it, the day `tamtree-runtime-proto`
+# `packages/kernel/pyproject.toml` that names it, the day `tamtree-runtime-proto`
 # is on PyPI rather than only TestPyPI.
 #
 # `explicit = true` means this index is consulted *only* for a package that
@@ -134,7 +134,7 @@ python_version = "3.12"
 files = ["packages", "plugins"]
 mypy_path = [
     "packages/engine",
-    "packages/sdk",
+    "packages/kernel",
     "packages/exec",
     "packages/server",
     "packages/ai",
@@ -171,7 +171,7 @@ exclude = [
 module = ["testcontainers.*"]
 ignore_missing_imports = true
 
-# The App Runtime client's optional extra (D16, `tamtree_sdk.workspace_runtime`).
+# The App Runtime client's optional extra (D16, `tamtree_kernel.workspace_runtime`).
 # Both are absent from a default install — `tamtree-runtime-proto` is published
 # from the separate `tamtree-runtime` repo and its publish machinery lands in
 # batch 4 — so mypy must not read their absence as an error. The driver imports
@@ -193,7 +193,7 @@ ignore_missing_imports = true
 # Postgres GRANT layer + a CI schema check, not here.
 [tool.importlinter]
 root_packages = [
-    "tamtree_sdk",
+    "tamtree_kernel",
     "tamtree_plugin_sdk",
     "tamtree_exec",
     "tamtree_engine",
@@ -217,7 +217,7 @@ type = "layers"
 layers = [
     "tamtree_server",
     "tamtree_engine | tamtree_ai | tamtree_nodes | tamtree_guardrails | tamtree_evals | tamtree_runner",
-    "tamtree_sdk",
+    "tamtree_kernel",
     # The two published leaves (D17): the plugin contract and the execution
     # core. Everything may stand on them; they stand on nothing, and not on each
     # other (`|`) — Rules 5 and 9 say the second half outright.
@@ -228,7 +228,7 @@ layers = [
 name = "Rule 2: nothing in packages/ imports ee/"
 type = "forbidden"
 source_modules = [
-    "tamtree_sdk",
+    "tamtree_kernel",
     "tamtree_plugin_sdk",
     "tamtree_engine",
     "tamtree_server",
@@ -245,7 +245,7 @@ ignore_uninstalled = true
 name = "Rule 3: deepagents/langchain only inside packages/ai"
 type = "forbidden"
 source_modules = [
-    "tamtree_sdk",
+    "tamtree_kernel",
     "tamtree_plugin_sdk",
     "tamtree_engine",
     "tamtree_server",
@@ -278,7 +278,7 @@ name = "Rule 5: the plugin SDK imports no other Tamtree package (D17)"
 type = "forbidden"
 source_modules = ["tamtree_plugin_sdk"]
 forbidden_modules = [
-    "tamtree_sdk",
+    "tamtree_kernel",
     "tamtree_exec",
     "tamtree_engine",
     "tamtree_server",
@@ -309,7 +309,7 @@ source_modules = [
     "tamtree_evals",
     "tamtree_nodes",
     "tamtree_runner",
-    "tamtree_sdk",
+    "tamtree_kernel",
 ]
 forbidden_modules = ["tamtree_authoring"]
 
@@ -327,7 +327,7 @@ name = "Rule 7: core packages never import plugins (vendor neutrality)"
 # silently unprotected.
 type = "forbidden"
 source_modules = [
-    "tamtree_sdk",
+    "tamtree_kernel",
     "tamtree_engine",
     "tamtree_server",
     "tamtree_ai",
@@ -360,7 +360,7 @@ source_modules = [
     "tamtree_connector_minio",
 ]
 forbidden_modules = [
-    "tamtree_sdk",
+    "tamtree_kernel",
     "tamtree_exec",
     "tamtree_engine",
     "tamtree_server",
@@ -385,7 +385,7 @@ name = "Rule 9: exec imports no other Tamtree package (D17)"
 type = "forbidden"
 source_modules = ["tamtree_exec"]
 forbidden_modules = [
-    "tamtree_sdk",
+    "tamtree_kernel",
     "tamtree_engine",
     "tamtree_server",
     "tamtree_ai",

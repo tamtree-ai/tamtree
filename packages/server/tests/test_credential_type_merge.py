@@ -4,9 +4,9 @@ No database needed: the merge is over the built-in dict and the registry.
 """
 
 import pytest
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk import CredentialFieldSpec, CredentialTypeSpec
 from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_TYPES
-from tamtree_sdk import PluginRegistry
 from tamtree_server.credential_types import (
     CREDENTIAL_TYPES,
     CredentialTypeClash,

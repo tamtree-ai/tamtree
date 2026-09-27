@@ -32,9 +32,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import TQ_CREW, EngineSettings, InMemoryObjectStore, RuntimeContext
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.worklog import install_worker_log_hygiene
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
-from tamtree_sdk import PluginRegistry
 from tamtree_server.agentresolver import PostgresAgentResolver
 from tamtree_server.app import create_app
 from tamtree_server.cli import main as cli_main

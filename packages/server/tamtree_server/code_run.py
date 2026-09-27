@@ -18,8 +18,8 @@ from typing import Any
 
 from pydantic import BaseModel
 from tamtree_engine.expressions import ExpressionError, ExpressionScope, resolve
+from tamtree_kernel import FlowDefinition
 from tamtree_plugin_sdk import Item
-from tamtree_sdk import FlowDefinition
 
 __all__ = [
     "CodeTestIn",

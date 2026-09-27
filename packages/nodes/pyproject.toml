@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
     "httpx>=0.28",
-    "tamtree-sdk",
+    "tamtree-kernel",
     "tamtree-exec",
     "psycopg[binary]>=3.3",
     "boto3>=1.35",
@@ -33,7 +33,7 @@ knowledge = "tamtree_nodes.knowledge:KNOWLEDGE_SOURCES"
 git = "tamtree_nodes.skills:GitSkillSource"
 
 [tool.uv.sources]
-tamtree-sdk = { workspace = true }
+tamtree-kernel = { workspace = true }
 tamtree-exec = { workspace = true }
 
 [build-system]

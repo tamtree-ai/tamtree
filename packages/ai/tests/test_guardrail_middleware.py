@@ -10,10 +10,10 @@ from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from tamtree_ai.harness import CrewSegmentRunner
 from tamtree_ai.testing.fakes import FakeModel
+from tamtree_kernel import FlowDefinition, GuardrailEventRecord, GuardrailRule, PluginRegistry
+from tamtree_kernel.events import GuardrailEvent, RunEvent, TokenEvent
 from tamtree_plugin_sdk import DetectorVerdict, GuardrailContext, NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_GUARDRAILS, GROUP_NODES
-from tamtree_sdk import FlowDefinition, GuardrailEventRecord, GuardrailRule, PluginRegistry
-from tamtree_sdk.events import GuardrailEvent, RunEvent, TokenEvent
 
 PROFILE: dict[str, Any] = {
     "id": "22222222-2222-2222-2222-222222222222",

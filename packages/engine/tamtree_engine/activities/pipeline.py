@@ -18,6 +18,20 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
 import httpx
 import jsonschema
+from tamtree_kernel import AuditEntry, FlowDefinition, NodeInstance
+from tamtree_kernel.errors import RunError, TamtreeRunError
+from tamtree_kernel.events import (
+    AwaitingHumanEvent,
+    RunCompleteEvent,
+    RunFailedEvent,
+    StepCompleteEvent,
+    StepStartEvent,
+    TokenEvent,
+)
+from tamtree_kernel.guardrails import DEFAULT_DETECTOR_TIMEOUT_S, GuardrailEventRecord
+from tamtree_kernel.ids import uuid7
+from tamtree_kernel.pricing import CostSource, PriceRow, resolve_cost, weakest_source
+from tamtree_kernel.tools import accepts_binary_store
 from tamtree_plugin_sdk import (
     AssetStore,
     BinaryRef,
@@ -34,20 +48,6 @@ from tamtree_plugin_sdk.http_client import (
     credential_auth_headers,
 )
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
-from tamtree_sdk import AuditEntry, FlowDefinition, NodeInstance
-from tamtree_sdk.errors import RunError, TamtreeRunError
-from tamtree_sdk.events import (
-    AwaitingHumanEvent,
-    RunCompleteEvent,
-    RunFailedEvent,
-    StepCompleteEvent,
-    StepStartEvent,
-    TokenEvent,
-)
-from tamtree_sdk.guardrails import DEFAULT_DETECTOR_TIMEOUT_S, GuardrailEventRecord
-from tamtree_sdk.ids import uuid7
-from tamtree_sdk.pricing import CostSource, PriceRow, resolve_cost, weakest_source
-from tamtree_sdk.tools import accepts_binary_store
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
 
@@ -132,7 +132,7 @@ from tamtree_engine.stores import (
 )
 
 if TYPE_CHECKING:
-    from tamtree_sdk.events import RunEvent
+    from tamtree_kernel.events import RunEvent
 
 __all__ = [
     "APPROVAL_NODE_TYPES",

@@ -14,7 +14,7 @@ share. So `tamtree-exec` publishes — the SEC-D1 sandbox and `run_code` the App
 Runtime agent installs, so that a Code step produces byte-identical output
 through either driver (D16, §17.6). And `tamtree-plugin-sdk` publishes — the
 plugin contract, which since P3 of the SDK separation *defines* every name a
-plugin uses rather than re-exporting the kernel's. The kernel, `tamtree-sdk`,
+plugin uses rather than re-exporting the kernel's. The kernel, `tamtree-kernel`,
 never does again; it carries `Private :: Do Not Upload`, which PyPI refuses, as
 the backstop under this list.
 
@@ -74,7 +74,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 # What is published from this repo, and the reason is in the module docstring. A
 # package joins this list by someone deciding it should be installable from an
-# index — not by being written. The kernel (`tamtree-sdk`) is deliberately absent
+# index — not by being written. The kernel (`tamtree-kernel`) is deliberately absent
 # and must stay so (D17).
 PUBLISHABLE = ("tamtree-plugin-sdk", "tamtree-exec")
 

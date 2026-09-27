@@ -15,7 +15,7 @@ import pytest
 from tamtree_ai import nodes as ai_nodes
 from tamtree_ai.models import billed_cost, billed_cost_of_response
 from tamtree_ai.nodes import EmbedNode, LlmChatNode
-from tamtree_sdk.testing import FakeRunContext
+from tamtree_kernel.testing import FakeRunContext
 
 
 def _ctx(params: dict[str, Any], *, provider: str = "fake") -> FakeRunContext:

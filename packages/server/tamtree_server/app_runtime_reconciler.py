@@ -53,8 +53,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from tamtree_engine.models import EgressGatewayResult, RuntimeReconcileResult
-from tamtree_sdk.hooks import WorkspaceContext
-from tamtree_sdk.workspace_runtime import CONTRACT_MAJOR
+from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel.workspace_runtime import CONTRACT_MAJOR
 
 from tamtree_server.app_runtime import (
     CHANNEL_CANARY,

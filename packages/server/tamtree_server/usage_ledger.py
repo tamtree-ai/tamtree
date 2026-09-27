@@ -19,7 +19,7 @@ that does not exist.
 **Rows are priced here, not by the caller.** None of these five gateways has a
 models seam; each has an engine and a token count. Leaving pricing to them left
 every gateway row `NULL` forever — honest, per T8, and useless. `record_usage`
-walks `tamtree_sdk.pricing.resolve_cost` itself, so a guardrail check and an
+walks `tamtree_kernel.pricing.resolve_cost` itself, so a guardrail check and an
 agent step land on the same ladder and are labelled with the same vocabulary.
 
 **The node-id namespaces are declared, not improvised.** The dedupe guard is
@@ -41,7 +41,7 @@ from decimal import Decimal
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
-from tamtree_sdk.pricing import CostSource, PriceRow, resolve_cost
+from tamtree_kernel.pricing import CostSource, PriceRow, resolve_cost
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +89,7 @@ async def record_usage(
     T8: `cost_usd` defaults to `None`, not `0`. Writing a zero for a call
     nobody priced said "this was free" when what happened was "nobody priced
     it"; `NULL` says the second, and `cost_source` names which rung of
-    `tamtree_sdk.pricing.resolve_cost` produced the figure.
+    `tamtree_kernel.pricing.resolve_cost` produced the figure.
 
     **This writer prices its own rows.** None of the five gateways has a models
     seam to price through — they are server-side call sites with an engine and

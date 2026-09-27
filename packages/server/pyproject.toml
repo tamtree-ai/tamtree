@@ -28,7 +28,7 @@ dependencies = [
     "redis>=5.2",
     "sqlalchemy[asyncio]>=2.0.51",
     "tamtree-engine",
-    "tamtree-sdk",
+    "tamtree-kernel",
     "tamtree-exec",
     "uvicorn>=0.50.0",
 ]
@@ -70,7 +70,7 @@ server-pgvector-memory = "tamtree_server.pgvector_memory:register"
 server-local-volume = "tamtree_server.local_volume:register"
 
 [tool.uv.sources]
-tamtree-sdk = { workspace = true }
+tamtree-kernel = { workspace = true }
 tamtree-exec = { workspace = true }
 tamtree-engine = { workspace = true }
 tamtree-embeddings-fastembed = { workspace = true }

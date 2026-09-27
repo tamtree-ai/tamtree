@@ -18,8 +18,8 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.indexing import IndexItem
-from tamtree_sdk import PluginRegistry
 from tamtree_server.knowledge_indexing import (
     ChunkWriter,
     EmbeddingDriftError,

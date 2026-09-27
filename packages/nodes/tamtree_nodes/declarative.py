@@ -6,7 +6,7 @@ near-identical executor per family is the duplication the two-tier model exists
 to prevent, so this module is deliberately family-agnostic — it knows about HTTP,
 pagination and record shapes, and nothing about what the records are for.
 
-It lives in `packages/nodes` rather than `packages/sdk` because it *is* an
+It lives in `packages/nodes` rather than `packages/kernel` because it *is* an
 implementation: HTTP, parsing, retries. The SDK keeps the spec and the templating
 rules, which have to be enforceable at validation time. `packages/engine` reaches
 this only through the registry (import-linter Rule 4), like every other node

@@ -21,12 +21,12 @@ from pydantic import Field, PrivateAttr
 from tamtree_ai.events import usage_from_message
 from tamtree_ai.harness import CrewSegmentRunner, crew_config_from_flow
 from tamtree_ai.testing.fakes import FakeModel, fake_token_count
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.errors import ErrorCategory, TamtreeRunError
+from tamtree_kernel.events import RunEvent, TokenEvent
 from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.extensions import MemoryRecord
 from tamtree_plugin_sdk.groups import GROUP_MEMORY_STORES, GROUP_NODES
-from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.errors import ErrorCategory, TamtreeRunError
-from tamtree_sdk.events import RunEvent, TokenEvent
 
 
 class AgentRootNode:
@@ -1030,7 +1030,7 @@ async def test_two_delegations_in_one_turn_run_concurrently() -> None:
     }
     assert delegate_targets == {"alpha", "beta"}
     # Two §17.4 act(delegate) events.
-    from tamtree_sdk.events import ActEvent
+    from tamtree_kernel.events import ActEvent
 
     act_delegates = sorted(
         e.target for e in events.lifecycle if isinstance(e, ActEvent) and e.act_type == "delegate"
@@ -1116,7 +1116,7 @@ async def test_member_result_observe_event_is_attributed() -> None:
     runner, _ = _runner(model, flow, events=recorder)
     result = await runner.run_segment(_segment(), heartbeat=_noop_heartbeat)
     assert result["kind"] == "final_answer"
-    from tamtree_sdk.events import ObserveEvent
+    from tamtree_kernel.events import ObserveEvent
 
     observes = [e for e in recorder.lifecycle if isinstance(e, ObserveEvent)]
     assert observes and observes[0].member == "alpha"
@@ -1184,7 +1184,7 @@ async def test_member_tool_executes_through_runtime_and_streams() -> None:
     # `act(delegate)` and the member's returned answer an `observe`. (The
     # member's *internal* tool-call act runs inside the subagent subgraph, so
     # its per-member attribution is CW5/P10.15, not this slice.)
-    from tamtree_sdk.events import ActEvent, ObserveEvent
+    from tamtree_kernel.events import ActEvent, ObserveEvent
 
     delegate_targets = [
         e.target for e in events.lifecycle if isinstance(e, ActEvent) and e.act_type == "delegate"

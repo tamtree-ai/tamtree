@@ -29,7 +29,7 @@ EXAMPLE = ROOT / "examples" / "plugins" / "tamtree-guardrail-example"
 # Everything a public wheel must never need. The kernel above all; the rest
 # because any of them present would mean the venv is not a stranger's.
 NOT_INSTALLED = (
-    "tamtree_sdk",
+    "tamtree_kernel",
     "tamtree_engine",
     "tamtree_server",
     "tamtree_ai",

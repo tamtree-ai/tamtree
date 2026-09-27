@@ -23,9 +23,9 @@ from tamtree_ai.nodes import (
     LlmChatNode,
 )
 from tamtree_ai.prompt import PromptAssemblyInput, assemble_system_prompt, wrap_untrusted
+from tamtree_kernel.events import TokenEvent
+from tamtree_kernel.testing import FakeRunContext
 from tamtree_plugin_sdk import Item, NodeConfigurationError
-from tamtree_sdk.events import TokenEvent
-from tamtree_sdk.testing import FakeRunContext
 
 
 def _fake_profile(

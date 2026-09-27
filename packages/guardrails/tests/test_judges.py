@@ -12,8 +12,8 @@ from tamtree_guardrails import (
     ModerationDetector,
     PolicyComplianceDetector,
 )
+from tamtree_kernel import GuardrailRunner
 from tamtree_plugin_sdk import GuardrailContext
-from tamtree_sdk import GuardrailRunner
 
 
 def _judge(reply: dict[str, Any]) -> Any:

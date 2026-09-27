@@ -64,7 +64,7 @@ __all__ = [
 ]
 
 # `MediaLimits`, `PresetOutput`, `CompiledCommand`, `CuratedCompileError`,
-# `Preset` and `CuratedBackend` moved to `tamtree_sdk.curated` (contracts
+# `Preset` and `CuratedBackend` moved to `tamtree_kernel.curated` (contracts
 # 1.35.0) so an out-of-tree author can name what they implement; they are
 # re-exported here unchanged, so every existing `from tamtree_nodes.curated
 # import …` still resolves to the same objects. What stayed is the half a

@@ -12,7 +12,7 @@ import uuid
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import PromotionGateItem
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.ids import uuid7
 from tamtree_server.promotiongateway import PgPromotionGateway
 
 

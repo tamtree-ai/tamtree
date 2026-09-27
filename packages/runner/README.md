@@ -16,7 +16,7 @@ sandboxing — is there instead.
 
 ## Depends on / depended on by
 
-Declares `tamtree-sdk` as a dependency but doesn't use it. Depended on by
+Declares `tamtree-kernel` as a dependency but doesn't use it. Depended on by
 nothing — no other package or plugin imports `tamtree_runner`.
 
 ## Why it's still in the tree

@@ -105,7 +105,7 @@ implementation names must be unique across everything installed.
 
 This installs about 16 packages, roughly 13 MB — pydantic, httpx, pytest and
 their dependencies. It does **not** install the Tamtree engine, server, database
-drivers or Temporal. `tamtree-sdk` comes along automatically.
+drivers or Temporal. `tamtree-kernel` comes along automatically.
 
 ```sh
 uv run python -c "import tamtree_plugin_sdk as k; print(k.CONTRACTS_VERSION)"
@@ -171,7 +171,7 @@ DETECTORS = [AcmeSecretsDetector()]
 
 Three things to notice:
 
-- **You import from `tamtree_plugin_sdk`, never `tamtree_sdk`.** The kit
+- **You import from `tamtree_plugin_sdk`, never `tamtree_kernel`.** The kit
   re-exports the identical objects, so your class passes the registry's
   boot-time `isinstance` checks — one dependency, no source checkout.
 - **Nothing subclasses anything.** These are structural Protocols; you provide
@@ -519,7 +519,7 @@ and rolling a new version out without dropping runs are all on
 
 1. The manifest goes **inside** your Python package folder.
 2. Pin the contract version **low** (`^1.0`).
-3. Import from **`tamtree_plugin_sdk`**, never `tamtree_sdk`.
+3. Import from **`tamtree_plugin_sdk`**, never `tamtree_kernel`.
 4. Leave **`tamtree-plugin-sdk` unpinned** in your dependencies.
 5. Both the **API and the worker** need the plugin, and both need restarting.
 6. Prefix your names with your **company** to avoid collisions.

@@ -15,9 +15,9 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from tamtree_kernel import Connection, FlowDefinition, NodeInstance, VariableSpec
+from tamtree_kernel.errors import ErrorRecord, category_of
 from tamtree_plugin_sdk import NodeManifest, PortSpec
-from tamtree_sdk import Connection, FlowDefinition, NodeInstance, VariableSpec
-from tamtree_sdk.errors import ErrorRecord, category_of
 
 __all__ = [
     "ExecutionPlan",

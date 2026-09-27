@@ -4,13 +4,13 @@ version = "0.1.0.dev0"
 description = "Tamtree built-in guardrail detector pack (first-party plugin)"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["tamtree-sdk", "jsonschema>=4.21"]
+dependencies = ["tamtree-kernel", "jsonschema>=4.21"]
 
 [project.entry-points."tamtree.guardrails"]
 builtin = "tamtree_guardrails:DETECTORS"
 
 [tool.uv.sources]
-tamtree-sdk = { workspace = true }
+tamtree-kernel = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

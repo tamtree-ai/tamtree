@@ -20,14 +20,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
-from tamtree_sdk.ids import uuid7
-from tamtree_sdk.kb_config import (
+from tamtree_kernel.ids import uuid7
+from tamtree_kernel.kb_config import (
     CHUNK_STRATEGIES,
     DEFAULT_CRAWL_PAGES,
     MAX_CRAWL_PAGES,
     PREP_MODES,
 )
+from tamtree_plugin_sdk.vectorstore import DEFAULT_DISTANCE_METRIC, DISTANCE_METRICS
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.declarative_extensions import resolve_knowledge_source

@@ -21,9 +21,9 @@ from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
+from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk import GuardrailContext
-from tamtree_sdk.hooks import WorkspaceContext
-from tamtree_sdk.ids import uuid7
 
 from tamtree_server.audit import record_audit
 from tamtree_server.auth import WorkspaceDep, require_workspace

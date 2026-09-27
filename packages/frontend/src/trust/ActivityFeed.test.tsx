@@ -221,7 +221,7 @@ describe('ActivityFeed', () => {
   });
 
   // U2: the SDK's raw exception string (e.g. "detector error (RuntimeError):
-  // …", packages/sdk/tamtree_sdk/guardrails.py:229) must never reach the UI.
+  // …", packages/kernel/tamtree_kernel/guardrails.py:229) must never reach the UI.
   it('never renders a raw exception string for an errored check', async () => {
     stubApi({
       judge: null,

@@ -27,6 +27,8 @@ from tamtree_engine import (
     step_output_key,
 )
 from tamtree_engine.temporal import create_worker
+from tamtree_kernel import FlowDefinition, GuardrailEventRecord, GuardrailRule, PluginRegistry
+from tamtree_kernel.events import GuardrailEvent, RunEvent, TokenEvent
 from tamtree_plugin_sdk import (
     DetectorVerdict,
     ExecutionContext,
@@ -35,8 +37,6 @@ from tamtree_plugin_sdk import (
     NodeManifest,
 )
 from tamtree_plugin_sdk.groups import GROUP_GUARDRAILS, GROUP_NODES
-from tamtree_sdk import FlowDefinition, GuardrailEventRecord, GuardrailRule, PluginRegistry
-from tamtree_sdk.events import GuardrailEvent, RunEvent, TokenEvent
 from temporalio.client import Client
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment

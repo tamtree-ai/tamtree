@@ -16,13 +16,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import IngestPlan, IngestResult
 from tamtree_engine.stores import ModelResolver, ObjectStore
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.ids import uuid7
 from tamtree_nodes.knowledge import normalize_exclude_selectors
 from tamtree_plugin_sdk.extensions import SourceDocument
 from tamtree_plugin_sdk.host import HostServices
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.ids import uuid7
 
 from tamtree_server.declarative_extensions import (
     declarative_source_specs,
@@ -1095,7 +1095,7 @@ class ServerIngestor:
         the time this runs, so losing the row costs an audit entry rather than
         the protection it records.
         """
-        from tamtree_sdk.guardrails import GuardrailEventRecord
+        from tamtree_kernel.guardrails import GuardrailEventRecord
 
         from tamtree_server.guardrail_gateway import PgGuardrailGateway
 

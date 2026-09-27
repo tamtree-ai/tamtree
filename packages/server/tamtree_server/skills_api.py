@@ -13,13 +13,13 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 from tamtree_ai.skillmd import SkillMarkdownError, parse_skill_markdown
 from tamtree_ai.skillscan import ScanResult, scan_skill_markdown
-from tamtree_sdk.git_auth import (
+from tamtree_kernel.git_auth import (
     GIT_CREDENTIAL_TYPE,
     credential_host_allowed,
     credential_host_entries,
     url_carries_userinfo,
 )
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.ids import uuid7
 
 from tamtree_server.auth import WorkspaceDep, require_workspace
 from tamtree_server.settings import Settings

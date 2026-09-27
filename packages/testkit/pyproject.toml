@@ -5,7 +5,7 @@ description = "Tamtree test harness (DP-C): run a flow against an ephemeral engi
 requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
-    "tamtree-sdk",
+    "tamtree-kernel",
     "tamtree-engine",
     "tamtree-ai",
     "tamtree-nodes",
@@ -17,7 +17,7 @@ dependencies = [
 tamtree_testkit = "tamtree_testkit.plugin"
 
 [tool.uv.sources]
-tamtree-sdk = { workspace = true }
+tamtree-kernel = { workspace = true }
 tamtree-engine = { workspace = true }
 tamtree-ai = { workspace = true }
 tamtree-nodes = { workspace = true }

@@ -19,6 +19,9 @@ import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_kernel import PluginRefusedError, PluginRegistry
+from tamtree_kernel.ids import uuid7
+from tamtree_kernel.svg_icon import validate_icon
 from tamtree_plugin_sdk import (
     AdapterCapabilities,
     CredentialRequirement,
@@ -36,9 +39,6 @@ from tamtree_plugin_sdk.groups import (
     GROUP_VECTOR_STORES,
 )
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS
-from tamtree_sdk import PluginRefusedError, PluginRegistry
-from tamtree_sdk.ids import uuid7
-from tamtree_sdk.svg_icon import validate_icon
 from tamtree_server.app import create_app
 from tamtree_server.auth import AuthDeps
 from tamtree_server.credentials import EnvelopeEncryptionProvider

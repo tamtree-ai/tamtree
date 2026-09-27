@@ -40,7 +40,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_sdk.hooks import WorkspaceContext
+from tamtree_kernel.hooks import WorkspaceContext
 
 from tamtree_server.app_runtime import APP_RUNTIME_FEATURE
 from tamtree_server.apps import (

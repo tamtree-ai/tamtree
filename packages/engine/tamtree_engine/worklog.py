@@ -28,7 +28,7 @@ import logging
 from collections.abc import Iterator
 from typing import Any
 
-from tamtree_sdk.errors import ErrorCategory
+from tamtree_kernel.errors import ErrorCategory
 from temporalio.exceptions import ApplicationError
 
 __all__ = [

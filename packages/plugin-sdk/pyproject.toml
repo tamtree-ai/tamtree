@@ -7,7 +7,7 @@ name = "tamtree-plugin-sdk"
 # plugins pin (`[contracts] sdk = "^N.x"`, §17.8/§20.3), maintained with real
 # discipline — every bump carries the reasoning for why it is additive. A second
 # version line on the same artifact would be a number nobody maintains and
-# everybody reads. It moved here from `tamtree-sdk` with the contract (D17 P3).
+# everybody reads. It moved here from `tamtree-kernel` with the contract (D17 P3).
 dynamic = ["version"]
 description = "Tamtree plugin contract: extension Protocols, manifest schema, contract-test bases (§20.5)"
 readme = "README.md"

@@ -13,7 +13,7 @@ from day one.
 See [docs/architecture.md](docs/architecture.md) §12. In short:
 
 - `packages/` — Apache-2.0 monorepo (`uv` + `pnpm` workspaces). The **kernel**
-  is `packages/engine` + `packages/sdk`; everything else is an extension
+  is `packages/engine` + `packages/kernel`; everything else is an extension
   loaded through the plugin registry (§17.8).
 - `ee/` — commercial license (see `ee/LICENSE`), control-plane extensions.
 - `deploy/` — Docker Compose and Helm; `deploy/observability/` connects a trace
@@ -36,7 +36,7 @@ for public release** — legal review required before the D11 gate passes.
 | Check | Result | Detail |
 |---|---|---|
 | PyPI `tamtree` | ✅ available | 404 on `pypi.org/pypi/tamtree/json` |
-| PyPI `tamtree-sdk` / `tamtree-plugin-sdk` | ✅ available | both 404 |
+| PyPI `tamtree-kernel` / `tamtree-plugin-sdk` | ✅ available | both 404 |
 | npm `tamtree` | ✅ available | 404 on the npm registry |
 | GitHub `tamtree` | ❌ taken | personal user account (since 2018, 2 public repos, active Dec 2025). Repo lives at `checkolo/tamtree`; the org name would need negotiation or a variant |
 | Domain `tamtree.com` | ❌ registered | since 2011-06-27, GoDaddy, expires 2027-06-27 |

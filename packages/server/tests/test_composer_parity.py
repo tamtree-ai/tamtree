@@ -40,7 +40,7 @@ from tamtree_engine.graph import (
     ValidationIssue,
     validate_flow,
 )
-from tamtree_sdk import FlowDefinition
+from tamtree_kernel import FlowDefinition
 
 _CREW_ADVISORIES = frozenset({_CREW_NO_LEAD, _CREW_SECOND_LEAD, _CREW_TRIGGER, _CREW_DEAD_STEP})
 

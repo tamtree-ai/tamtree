@@ -17,8 +17,8 @@ from typing import Any
 from prometheus_client import REGISTRY
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk.events import CREW_STEP_ID
-from tamtree_sdk.guardrails import GuardrailEventRecord
+from tamtree_kernel.events import CREW_STEP_ID
+from tamtree_kernel.guardrails import GuardrailEventRecord
 from tamtree_server import telemetry
 from tamtree_server.guardrail_gateway import PgGuardrailGateway
 

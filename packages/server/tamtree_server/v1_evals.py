@@ -20,7 +20,7 @@ own per-gate thresholds; a standalone eval run has none), so the CLI applies
 
 from fastapi import APIRouter
 from sqlalchemy import text
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.ids import uuid7
 
 from tamtree_server.evals_api import _EVAL_RUN_COLUMNS as EVAL_RUN_COLUMNS
 from tamtree_server.evals_api import _SUITE_SELECT as SUITE_SELECT

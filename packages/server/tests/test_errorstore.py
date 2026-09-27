@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine import ErrorReport
-from tamtree_sdk.errors import classify
+from tamtree_kernel.errors import classify
 from tamtree_server.errorstore import PostgresErrorReporter, PostgresErrorReportReader
 
 pytestmark = pytest.mark.asyncio

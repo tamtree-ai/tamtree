@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator
 from typing import Any, Protocol, runtime_checkable
 
 from redis.asyncio import Redis
-from tamtree_sdk.events import RunEvent, TokenEvent, run_event_adapter
+from tamtree_kernel.events import RunEvent, TokenEvent, run_event_adapter
 
 __all__ = [
     "FINISHED_STREAM_GRACE_S",

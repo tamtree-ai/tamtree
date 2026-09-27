@@ -9,10 +9,10 @@ license = "Apache-2.0"
 # them, never reimplements. This is a developer-time compiler front-end: no
 # Tamtree service ever imports it (enforced by import-linter), so it may reach
 # up to the engine without touching the microkernel's sdk-purity contract.
-dependencies = ["tamtree-sdk", "tamtree-engine"]
+dependencies = ["tamtree-kernel", "tamtree-engine"]
 
 [tool.uv.sources]
-tamtree-sdk = { workspace = true }
+tamtree-kernel = { workspace = true }
 tamtree-engine = { workspace = true }
 
 [build-system]

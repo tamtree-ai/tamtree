@@ -2,7 +2,7 @@
 
 The Router-poisoning bug was silent for ten days across three surfaces, and the
 reason it was silent is that nothing anywhere asserted the pricing path still
-knew anything. The fix — `tamtree_sdk.pricing.snapshot_catalog()`, called from
+knew anything. The fix — `tamtree_kernel.pricing.snapshot_catalog()`, called from
 `tamtree_ai.models` at import — rests on two structural facts, neither of which
 any other test would notice the loss of:
 
@@ -39,7 +39,7 @@ def test_importing_the_model_layer_takes_the_catalog_snapshot() -> None:
     """
     probe = (
         "import tamtree_ai.models;"
-        " from tamtree_sdk import pricing;"
+        " from tamtree_kernel import pricing;"
         " snapshot = pricing._CATALOG;"
         " assert snapshot is not None, 'importing the model layer did not snapshot the catalog';"
         " assert len(snapshot) > 100, f'snapshot holds only {len(snapshot)} entries';"

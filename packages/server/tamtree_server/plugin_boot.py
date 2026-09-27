@@ -17,8 +17,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncEngine
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.host import ObjectStoreHandle
-from tamtree_sdk import PluginRegistry
 
 from tamtree_server.credential_types import refuse_credential_type_clashes
 from tamtree_server.host_services import ServerHostServices

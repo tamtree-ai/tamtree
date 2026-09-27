@@ -12,8 +12,8 @@ v1 ships a single workspace-wide default (`DEFAULT_MEMORY_STORE`); a per-agent
 or per-workspace store choice can be layered on later without touching callers.
 """
 
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.extensions import MemoryStore
-from tamtree_sdk import PluginRegistry
 
 __all__ = ["DEFAULT_MEMORY_STORE", "UnknownMemoryStoreError", "resolve_store"]
 

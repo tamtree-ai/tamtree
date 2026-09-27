@@ -1,6 +1,6 @@
 """§7 credential types — the built-in set behind `/api/credentials`.
 
-The **specs** moved to `tamtree_sdk.credential_types` (D-G6) so a plugin can
+The **specs** moved to `tamtree_kernel.credential_types` (D-G6) so a plugin can
 contribute its own type without a core commit; they are re-exported here so no
 import breaks and both names refer to the same class. What stays is the built-in
 vocabulary — `CREDENTIAL_TYPES` — and its LiteLLM glue, which are shipped content
@@ -9,8 +9,8 @@ rather than contracts.
 
 from collections.abc import Iterable
 
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.credential_types import CredentialFieldSpec, CredentialTypeSpec
-from tamtree_sdk import PluginRegistry
 
 __all__ = [
     "AWS_SIGV4_RUNTIME_KEYS",

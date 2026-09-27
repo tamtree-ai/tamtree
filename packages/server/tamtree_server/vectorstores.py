@@ -9,8 +9,8 @@ swapping in Qdrant (next batch) or an external store is a registration change,
 not a code change here.
 """
 
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.vectorstore import VectorStoreAdapter
-from tamtree_sdk import PluginRegistry
 
 __all__ = ["UnknownVectorStoreError", "resolve_adapter"]
 

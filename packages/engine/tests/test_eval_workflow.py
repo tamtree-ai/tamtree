@@ -34,10 +34,10 @@ from tamtree_engine import (
 from tamtree_engine.lifecycle import RunLifecycleStatus
 from tamtree_engine.temporal import create_worker
 from tamtree_engine.workflows import EvalRunWorkflow, OnlineEvalWorkflow
+from tamtree_kernel import FlowDefinition, PluginRegistry
+from tamtree_kernel.errors import TamtreeRunError
 from tamtree_plugin_sdk import NodeManifest
 from tamtree_plugin_sdk.groups import GROUP_NODES
-from tamtree_sdk import FlowDefinition, PluginRegistry
-from tamtree_sdk.errors import TamtreeRunError
 from temporalio.client import Client, WorkflowFailureError
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment

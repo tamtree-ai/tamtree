@@ -11,7 +11,7 @@ install without someone saying so.
 from typing import Any
 
 import pytest
-from tamtree_sdk import ResourceEnvelope, ResourceMeta, TemplateManifest, TemplateMeta
+from tamtree_kernel import ResourceEnvelope, ResourceMeta, TemplateManifest, TemplateMeta
 from tamtree_server.template_io import TemplatePackage, derive_package_grants
 
 SOURCE_SPEC: dict[str, Any] = {

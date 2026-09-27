@@ -23,8 +23,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_sdk.hooks import WorkspaceContext
-from tamtree_sdk.ids import uuid7
+from tamtree_kernel.hooks import WorkspaceContext
+from tamtree_kernel.ids import uuid7
 
 from tamtree_server.attach_checks import (
     check_knowledge_base_ids,

@@ -167,7 +167,7 @@ Declared as a plain class attribute on the implementation:
 
 ```python
 from typing import ClassVar
-from tamtree_sdk import CredentialRequirement, ExtensionManifest, ParamField
+from tamtree_kernel import CredentialRequirement, ExtensionManifest, ParamField
 
 class MyVendorAdapter:
     name = "myvendor"

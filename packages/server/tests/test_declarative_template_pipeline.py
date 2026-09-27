@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
-from tamtree_sdk import (
+from tamtree_kernel import (
     PluginRegistry,
     ResourceEnvelope,
     ResourceMeta,

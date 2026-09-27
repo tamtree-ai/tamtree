@@ -30,6 +30,10 @@ from tamtree_exec.sandbox import (
     SandboxResult,
     safe_workdir_path,
 )
+from tamtree_kernel.workspace_runtime import (
+    NO_APP_RUNTIME_CONFIGURED,
+    is_runtime_configuration_refusal,
+)
 from tamtree_plugin_sdk import (
     BinaryPutter,
     BinaryStore,
@@ -45,10 +49,6 @@ from tamtree_plugin_sdk import (
 )
 from tamtree_plugin_sdk.items import BinaryRef
 from tamtree_plugin_sdk.tools import NetworkLevel
-from tamtree_sdk.workspace_runtime import (
-    NO_APP_RUNTIME_CONFIGURED,
-    is_runtime_configuration_refusal,
-)
 
 from tamtree_nodes.packages import (
     PackageProvider,

@@ -44,7 +44,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from tamtree_sdk.kb_config import CHUNK_STRATEGIES
+from tamtree_kernel.kb_config import CHUNK_STRATEGIES
 
 __all__ = [
     "MAX_RECORDS",

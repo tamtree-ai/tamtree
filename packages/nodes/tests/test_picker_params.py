@@ -10,7 +10,7 @@ control that has no picker at all: a dropdown, a plain box, a JSON textarea.
 This is the pin. Change a param below and the sweep has to change with it.
 """
 
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 
 # node type -> param -> declared §17.2 type. A `string` param gets
 # `ExpressionModeField` directly; a `json`/`collection` one named in the

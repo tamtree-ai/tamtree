@@ -118,7 +118,7 @@ describe('isRunInFlight', () => {
 });
 
 describe('shortRunId', () => {
-  /* Two real run ids, minted seconds apart by `tamtree_sdk.ids.uuid7` — the
+  /* Two real run ids, minted seconds apart by `tamtree_kernel.ids.uuid7` — the
      shape this label is actually asked to distinguish, and the one that broke
      it. UUIDv7 leads with 48 bits of unix-epoch milliseconds, so these two
      share their first *eleven* hex digits; only the random tail differs. */

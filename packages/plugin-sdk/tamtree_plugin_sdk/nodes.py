@@ -3,7 +3,7 @@
 The launch connectors subclass ``ProgrammaticNode`` and implement ``execute``.
 This is the **code** tier of the node family. Since H6 a node may equally arrive
 as a ``Node`` resource — a workspace's YAML row, interpreted by the generic
-§17.3 runtime (``tamtree_sdk.declarative_node_spec``) — and the two are
+§17.3 runtime (``tamtree_kernel.declarative_node_spec``) — and the two are
 indistinguishable downstream of the palette: both materialize a ``NodeManifest``
 and both execute as an ordinary step. Subclass this when the operation is not a
 REST call, or needs a library, or transforms data on the way through.

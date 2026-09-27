@@ -5,8 +5,8 @@ and entry-point registration of the pack."""
 import pytest
 from tamtree_evals import JUDGES, LlmJudge
 from tamtree_evals.judge import ChatCallable
+from tamtree_kernel import PluginRegistry
 from tamtree_plugin_sdk.testing import EvalJudgeContract
-from tamtree_sdk import PluginRegistry
 
 
 def _chat_returning(reply: str) -> ChatCallable:

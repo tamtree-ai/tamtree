@@ -4,7 +4,7 @@
 contract: a node author has to know what a manifest may say. Everything that
 *uses* a contract — inference from observed data, merging, the editor's field
 rows, drift detection — is engine behaviour and stays in the kernel's
-`tamtree_sdk.contract` (D17, C5).
+`tamtree_kernel.contract` (D17, C5).
 
 The dialect is JSON Schema's object vocabulary — `type`, `properties`,
 `items`, `required` — and deliberately nothing more: no `$ref`, no

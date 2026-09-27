@@ -29,7 +29,7 @@ from typing import Any
 import pytest
 from tamtree_ai.models import ModelProfile, build_router
 from tamtree_ai.nodes import LlmChatNode
-from tamtree_sdk.testing import FakeRunContext
+from tamtree_kernel.testing import FakeRunContext
 
 _TEXT_FRAME = {
     "id": "gen-1",

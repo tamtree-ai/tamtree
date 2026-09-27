@@ -56,7 +56,7 @@ detailed on [Gates and boundaries](gates-and-boundaries.md).
 
 ## Contracts
 
-- **[`sdk`](https://github.com/tamtree/tamtree/blob/main/packages/sdk/README.md)**
+- **[`sdk`](https://github.com/tamtree/tamtree/blob/main/packages/kernel/README.md)**
   — the microkernel's contracts: every normative Protocol, the manifest
   schemas, and `PluginRegistry`, the sole plugin-discovery mechanism. Depends
   on nothing in-repo; everything else depends on it.

@@ -42,7 +42,7 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 # install third-party deps before the Tamtree sources invalidate the layer.
 COPY pyproject.toml uv.lock ./
 COPY packages/engine/pyproject.toml packages/engine/
-COPY packages/sdk/pyproject.toml packages/sdk/
+COPY packages/kernel/pyproject.toml packages/kernel/
 COPY packages/exec/pyproject.toml packages/exec/
 COPY packages/server/pyproject.toml packages/server/
 COPY packages/ai/pyproject.toml packages/ai/
@@ -63,7 +63,7 @@ COPY plugins/tamtree-vectorstore-qdrant/pyproject.toml plugins/tamtree-vectorsto
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable --no-install-workspace
 COPY packages/engine packages/engine
-COPY packages/sdk packages/sdk
+COPY packages/kernel packages/kernel
 COPY packages/exec packages/exec
 COPY packages/server packages/server
 COPY packages/ai packages/ai

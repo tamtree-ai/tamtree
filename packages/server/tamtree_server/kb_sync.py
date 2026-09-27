@@ -35,7 +35,7 @@ from datetime import UTC, datetime
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.models import KbSyncDueKb
-from tamtree_sdk import PluginRegistry
+from tamtree_kernel import PluginRegistry
 
 from tamtree_server.declarative_extensions import resolve_knowledge_source
 

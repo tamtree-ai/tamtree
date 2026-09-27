@@ -34,10 +34,10 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from tamtree_engine.stores import ModelResolver
+from tamtree_kernel import PluginRegistry
+from tamtree_kernel.ids import uuid7
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.vectorstore import Chunk, VectorStoreAdapter
-from tamtree_sdk import PluginRegistry
-from tamtree_sdk.ids import uuid7
 
 from tamtree_server.knowledge_graph import GraphChunk, GraphWriter
 from tamtree_server.knowledge_retrieval import KnowledgeBaseNotFoundError
@@ -897,7 +897,7 @@ class KnowledgeIndexService:
         the time this runs, so losing the row costs an audit entry rather than
         the protection it records.
         """
-        from tamtree_sdk.guardrails import GuardrailEventRecord
+        from tamtree_kernel.guardrails import GuardrailEventRecord
 
         from tamtree_server.guardrail_gateway import PgGuardrailGateway
 

@@ -11,10 +11,10 @@ disagree.
 from pathlib import Path
 
 import pytest
+from tamtree_kernel import PluginRegistry
 from tamtree_nodes.local_volume import LocalVolumeKnowledgeSource
 from tamtree_plugin_sdk import GROUP_KNOWLEDGE_SOURCES
 from tamtree_plugin_sdk.testing import RecordingRegistrar
-from tamtree_sdk import PluginRegistry
 from tamtree_server.local_volume import register
 
 

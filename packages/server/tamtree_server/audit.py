@@ -15,7 +15,7 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
-from tamtree_sdk.hooks import WorkspaceContext
+from tamtree_kernel.hooks import WorkspaceContext
 
 __all__ = ["record_audit"]
 
@@ -55,7 +55,7 @@ async def record_audit(
     `outcome` is `success | denied` (the table CHECK rejects anything else).
     """
     # TODO(P9.x): also fan out to registry.audit_sink() (external-sink seam,
-    # tamtree_sdk.hooks.AuditSink) once the SIEM forwarder lands.
+    # tamtree_kernel.hooks.AuditSink) once the SIEM forwarder lands.
     actor_user_id = _actor_user_id(ctx.principal)
     payload = dict(metadata or {})
     if actor_user_id is None and ctx.principal:

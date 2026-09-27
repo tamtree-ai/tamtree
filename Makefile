@@ -151,7 +151,7 @@ kernel-smoke: ## §20.1 release gate: boot API + worker with zero plugins
 # missing image, or one whose `tamtree-exec` is not this checkout's, is red.
 CONFORMANCE_IMAGE ?= tamtree-runtime-agent:dev
 conformance: ## the driver x ToolRuntimeContract against the App Runtime image (CONFORMANCE_IMAGE)
-	TAMTREE_CONFORMANCE_IMAGE=$(CONFORMANCE_IMAGE) uv run pytest -n 0 -q packages/sdk/tests/contracts/test_runtime_image_conformance.py
+	TAMTREE_CONFORMANCE_IMAGE=$(CONFORMANCE_IMAGE) uv run pytest -n 0 -q packages/kernel/tests/contracts/test_runtime_image_conformance.py
 
 security-smoke: ## T2.5 release gate: fire the Code-node hostile payloads at a running instance
 	uv run python scripts/security_smoke.py --base-url $${TAMTREE_BASE_URL:-http://localhost:8000}

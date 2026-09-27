@@ -39,7 +39,11 @@ Five conditions, checked at the door:
    (a literal `version`, or the pattern `[tool.hatch.version]` names). A `.dev`
    or `+local` version is a build of a working tree, not a release, and a
    number spent on one is spent for good.
-5. **That version is not already on the index we are about to upload to.**
+5. **That version is not already on the index we are about to upload to** —
+   unless every file we hold for it is already there byte for byte, in which
+   case `uv publish --check-url` skips it. That lets one public package release
+   while the other stays at a version already out, without ever putting a
+   second artifact under one number.
    The one irreversible mistake is re-publishing a number, so ask before
    uploading rather than after — and ask *the index being uploaded to*. This
    check takes the upload URL and derives the read API from it, rather than
@@ -60,6 +64,8 @@ Exit 0 means the wheels may be uploaded. Anything else names what stopped it.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
 import tomllib
 import urllib.error
@@ -97,6 +103,11 @@ _JSON_API_FOR = {
     "upload.pypi.org": "https://pypi.org/pypi",
     "pypi.org": "https://pypi.org/pypi",
     "test.pypi.org": "https://test.pypi.org/pypi",
+}
+_SIMPLE_INDEX_FOR = {
+    "upload.pypi.org": "https://pypi.org/simple/",
+    "pypi.org": "https://pypi.org/simple/",
+    "test.pypi.org": "https://test.pypi.org/simple/",
 }
 
 
@@ -279,7 +290,27 @@ def json_api_for(publish_url: str) -> str | None:
     return _JSON_API_FOR.get(urllib.parse.urlparse(publish_url).hostname or "")
 
 
-def check_not_already_published(publish_url: str) -> Check:
+def check_url_for(publish_url: str) -> str | None:
+    """The simple index `uv publish --check-url` reads to skip identical files."""
+    return _SIMPLE_INDEX_FOR.get(urllib.parse.urlparse(publish_url).hostname or "")
+
+
+def _local_digests(dist: Path, name: str, version: str) -> dict[str, str]:
+    prefix = f"{name.replace('-', '_')}-{version}"
+    return {
+        artifact.name: hashlib.sha256(artifact.read_bytes()).hexdigest()
+        for artifact in sorted(dist.glob(f"{prefix}*"))
+        if artifact.name.startswith((f"{prefix}-", f"{prefix}.tar.gz"))
+    }
+
+
+def check_not_already_published(publish_url: str, dist: Path = _ROOT / "dist" / "public") -> Check:
+    """A version on the index passes only if every file we hold for it is already
+    there, byte for byte (same sha256): then `uv publish --check-url` skips it
+    and nothing is re-uploaded. That is what lets one public package release
+    while the other stays at a version already out. Anything else under an
+    existing number — a changed file, a file the index does not have — is a
+    second artifact under one version, and is refused."""
     index_url = json_api_for(publish_url)
     if index_url is None:
         return Check(
@@ -291,18 +322,13 @@ def check_not_already_published(publish_url: str) -> Check:
             "for the answer.",
         )
     free: list[str] = []
+    identical: list[str] = []
     for name in PUBLISHABLE:
         version = version_of(name)
         url = f"{index_url.rstrip('/')}/{name}/{version}/json"
         try:
             with urllib.request.urlopen(url, timeout=15) as response:
-                if response.status == 200:
-                    return Check(
-                        "not yet published",
-                        False,
-                        f"{name} {version} already exists on {index_url}. A version can never "
-                        "be re-uploaded, even after a delete — bump it instead.",
-                    )
+                release = json.load(response)
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 free.append(f"{name} {version}")
@@ -310,8 +336,25 @@ def check_not_already_published(publish_url: str) -> Check:
             return Check("not yet published", False, f"{index_url} answered {error.code} for {url}")
         except urllib.error.URLError as error:
             return Check("not yet published", False, f"cannot reach {index_url}: {error.reason}")
-        return Check("not yet published", False, f"unexpected reply from {url}")
-    return Check("not yet published", True, f"{', '.join(free)} free on {index_url}")
+        remote = {f["filename"]: f["digests"]["sha256"] for f in release.get("urls", [])}
+        local = _local_digests(dist, name, version)
+        differs = sorted(f for f, digest in local.items() if remote.get(f) != digest)
+        if not local or differs:
+            return Check(
+                "not yet published",
+                False,
+                f"{name} {version} already exists on {index_url} and "
+                + (f"{', '.join(differs)} differ(s) from it" if local else "no local file matches")
+                + ". A version can never be re-uploaded with other bytes, even after a "
+                "delete — bump it instead.",
+            )
+        identical.append(f"{name} {version}")
+    parts = []
+    if free:
+        parts.append(f"{', '.join(free)} free")
+    if identical:
+        parts.append(f"{', '.join(identical)} already there, identical (skipped on upload)")
+    return Check("not yet published", True, f"{'; '.join(parts)} on {index_url}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -334,7 +377,19 @@ def main(argv: list[str] | None = None) -> int:
             f"from it (default: {_DEFAULT_PUBLISH_URL})"
         ),
     )
+    parser.add_argument(
+        "--check-url-for",
+        metavar="PUBLISH_URL",
+        help="print the index `uv publish --check-url` should read for PUBLISH_URL, and exit",
+    )
     args = parser.parse_args(argv)
+    if args.check_url_for:
+        check_url = check_url_for(args.check_url_for)
+        if check_url is None:
+            print(f"check-publish: no simple index is known for {args.check_url_for}")
+            return 1
+        print(check_url)
+        return 0
 
     checks = [
         check_only_the_named_package(_ROOT / args.dist),
@@ -343,7 +398,7 @@ def main(argv: list[str] | None = None) -> int:
         check_versions_are_releases(),
     ]
     if args.check_index:
-        checks.append(check_not_already_published(args.publish_url))
+        checks.append(check_not_already_published(args.publish_url, _ROOT / args.dist))
 
     for check in checks:
         print(f"{'PASS' if check.ok else 'FAIL'}  {check.name}: {check.detail}")

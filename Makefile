@@ -280,4 +280,6 @@ publish-check: ## the gate: right package, installable, right version, not alrea
 # refuses to be the thing that surprises anyone — the gate runs first, every
 # time, and `uv publish` reads its token from UV_PUBLISH_TOKEN.
 publish-wheels: wheels publish-check ## build, gate, then upload dist/public (needs UV_PUBLISH_TOKEN)
-	uv publish --publish-url $(PUBLISH_URL) dist/public/*
+	uv publish --publish-url $(PUBLISH_URL) \
+	  --check-url $$(uv run --no-project python scripts/check_publish.py --check-url-for $(PUBLISH_URL)) \
+	  dist/public/*

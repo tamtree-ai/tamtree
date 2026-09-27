@@ -7,7 +7,10 @@ did not — and the second is the one with no undo. So they are checked against
 each other here, where the suite runs, rather than trusted to stay in step.
 """
 
+import hashlib
 import importlib.util
+import io
+import json
 import re
 import sys
 import tomllib
@@ -134,3 +137,73 @@ def test_a_wheel_holding_only_its_own_package_passes(tmp_path: Path) -> None:
         ["tamtree_exec/__init__.py", "tamtree_exec-2.0.0.dist-info/METADATA"],
     )
     assert _gate().check_wheel_contents(dist).ok
+
+
+class _Release:
+    """What the index's JSON API says one version holds."""
+
+    def __init__(self, files: dict[str, str]) -> None:
+        self._body = json.dumps(
+            {"urls": [{"filename": f, "digests": {"sha256": d}} for f, d in files.items()]}
+        ).encode()
+
+    def __enter__(self) -> io.BytesIO:
+        return io.BytesIO(self._body)
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def _one_public_package(monkeypatch: pytest.MonkeyPatch, gate: ModuleType) -> None:
+    monkeypatch.setattr(gate, "PUBLISHABLE", ("tamtree-exec",))
+    monkeypatch.setattr(gate, "version_of", lambda name: "0.2.0")
+
+
+def test_a_version_already_there_byte_for_byte_passes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """So one public package can release while the other stays at a version
+    already out: `uv publish --check-url` skips the identical files."""
+    gate = _gate()
+    _one_public_package(monkeypatch, gate)
+    wheel = tmp_path / "tamtree_exec-0.2.0-py3-none-any.whl"
+    wheel.write_bytes(b"the same bytes")
+    digest = hashlib.sha256(b"the same bytes").hexdigest()
+    monkeypatch.setattr(
+        gate.urllib.request, "urlopen", lambda *a, **k: _Release({wheel.name: digest})
+    )
+    result = gate.check_not_already_published("https://test.pypi.org/legacy/", tmp_path)
+    assert result.ok
+    assert "identical" in result.detail
+
+
+def test_other_bytes_under_a_published_version_close_the_gate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    gate = _gate()
+    _one_public_package(monkeypatch, gate)
+    wheel = tmp_path / "tamtree_exec-0.2.0-py3-none-any.whl"
+    wheel.write_bytes(b"a rebuilt executor")
+    monkeypatch.setattr(
+        gate.urllib.request, "urlopen", lambda *a, **k: _Release({wheel.name: "0" * 64})
+    )
+    result = gate.check_not_already_published("https://test.pypi.org/legacy/", tmp_path)
+    assert not result.ok
+    assert "differ" in result.detail
+
+
+def test_a_file_the_index_does_not_hold_closes_the_gate(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    gate = _gate()
+    _one_public_package(monkeypatch, gate)
+    (tmp_path / "tamtree_exec-0.2.0.tar.gz").write_bytes(b"an sdist the index never saw")
+    monkeypatch.setattr(gate.urllib.request, "urlopen", lambda *a, **k: _Release({}))
+    assert not gate.check_not_already_published("https://test.pypi.org/legacy/", tmp_path).ok
+
+
+def test_the_upload_skips_against_the_index_it_writes_to() -> None:
+    gate = _gate()
+    assert gate.check_url_for("https://test.pypi.org/legacy/") == "https://test.pypi.org/simple/"
+    assert gate.check_url_for("https://upload.pypi.org/legacy/") == "https://pypi.org/simple/"
+    assert gate.check_url_for("https://packages.example.com/simple/") is None

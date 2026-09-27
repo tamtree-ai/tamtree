@@ -36,7 +36,7 @@ for public release** — legal review required before the D11 gate passes.
 | Check | Result | Detail |
 |---|---|---|
 | PyPI `tamtree` | ✅ available | 404 on `pypi.org/pypi/tamtree/json` |
-| PyPI `tamtree-kernel` / `tamtree-plugin-sdk` | ✅ available | both 404 |
+| PyPI `tamtree-sdk` / `tamtree-plugin-sdk` | ✅ available | both 404 |
 | npm `tamtree` | ✅ available | 404 on the npm registry |
 | GitHub `tamtree` | ❌ taken | personal user account (since 2018, 2 public repos, active Dec 2025). Repo lives at `checkolo/tamtree`; the org name would need negotiation or a variant |
 | Domain `tamtree.com` | ❌ registered | since 2011-06-27, GoDaddy, expires 2027-06-27 |

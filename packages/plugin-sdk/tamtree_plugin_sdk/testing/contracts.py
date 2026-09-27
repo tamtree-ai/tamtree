@@ -672,7 +672,7 @@ class RerankerContract:
 #: client for a cloud SDK): the contract says *what* the far side answers, the
 #: author records *how* their cloud says it.
 FunctionScenario = Literal[
-    "list",  # two pages of functions, then no cursor
+    "list",  # one or more pages of functions, ending with no cursor
     "ok",  # a sync call that succeeds
     "function_error",  # the function ran and failed
     "throttled",  # the platform refused for rate
@@ -733,15 +733,22 @@ class FunctionProviderContract:
             assert "callback" in limits.wait_modes
 
     async def test_list_functions_pages_to_the_end(self) -> None:
+        """Pages terminate and never repeat. One page is fine — an HTTPS
+        connection *is* one function — but a cursor must lead somewhere new."""
         provider = self.make_provider()
         conn = self.make_connection("list")
-        first = await provider.list_functions(conn, region=None, cursor=None)
-        assert first.functions, "the 'list' scenario stages at least one function per page"
-        assert first.next_cursor, "the 'list' scenario stages two pages"
-        second = await provider.list_functions(conn, region=None, cursor=first.next_cursor)
-        assert second.next_cursor is None
-        names = [f.ref.name for f in (*first.functions, *second.functions)]
-        assert len(names) == len(set(names)), "a cursor must not repeat the previous page"
+        names: list[str] = []
+        cursor: str | None = None
+        for _ in range(10):
+            page = await provider.list_functions(conn, region=None, cursor=cursor)
+            names.extend(f.ref.name for f in page.functions)
+            cursor = page.next_cursor
+            if cursor is None:
+                break
+        else:
+            raise AssertionError("list_functions never returned a last page")
+        assert names, "the 'list' scenario stages at least one function"
+        assert len(names) == len(set(names)), "a cursor must not repeat an earlier page"
 
     async def test_sync_invoke_returns_the_reply(self) -> None:
         reply = await self._invoke("ok")

@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 
 from tamtree_kernel import Connection, FlowDefinition, NodeInstance, VariableSpec
 from tamtree_kernel.errors import ErrorRecord, category_of
-from tamtree_plugin_sdk import NodeManifest, PortSpec
+from tamtree_plugin_sdk import NodeManifest, ParamField, PortSpec
 
 __all__ = [
     "ExecutionPlan",
@@ -200,6 +200,10 @@ def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIs
                     field=key,
                 )
             )
+    for param in manifest.params:
+        issue = _over_max_value(node, param)
+        if issue is not None:
+            issues.append(issue)
     declared_credentials = {req.type for req in manifest.credentials}
     for credential_type in node.credentials:
         if credential_type not in declared_credentials:
@@ -220,6 +224,23 @@ def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIs
                 )
             )
     return issues
+
+
+def _over_max_value(node: NodeInstance, param: ParamField) -> ValidationIssue | None:
+    """A stored number above the param's declared `max_value`. Only a literal
+    is checked — an expression (or a numeric string the node coerces later) has
+    no value until the run, and the node re-checks there."""
+    value = node.params.get(param.name)
+    if param.max_value is None or isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    if value <= param.max_value:
+        return None
+    limit = f"{param.max_value:g}"
+    return ValidationIssue(
+        f"{param.label} is {value:g}; the most this step allows is {limit}",
+        node_id=node.id,
+        field=param.name,
+    )
 
 
 def data_edges(

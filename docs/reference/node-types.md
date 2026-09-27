@@ -5,7 +5,7 @@
 
 Every node type registered in a stock instance, straight from its `NodeManifest` — the same manifest that drives the editor's parameter panel, so this page and the palette cannot disagree. Installing a plugin adds to what you see in the app; this page describes the built-in set.
 
-**53 node types** in 9 palette categories.
+**54 node types** in 9 palette categories.
 
 | Category | Nodes |
 |---|---|
@@ -13,7 +13,7 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | Connectors | 12 |
 | Data | 5 |
 | Files & media | 4 |
-| Flow | 8 |
+| Flow | 9 |
 | Human | 2 |
 | Knowledge | 4 |
 | Logic | 6 |
@@ -380,6 +380,25 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `timeout_s` | `number` | no | `60` |  |
 | `network` | `options` | no | `off` | Apps can't reach the internet unless you allow it. Listing specific websites is safer than full access. |
 | `network_hosts` | `collection` | no | `[]` | One host per row, like api.example.com. Subdomains are included. Only used with “Only these websites”. |
+
+### `tamtree.cloud_function`
+
+**Cloud Function** — Calls a function in your own cloud account — an HTTPS endpoint today, AWS Lambda, Google Cloud Run and Azure Functions next — and turns its reply into items. The function sees `items`, `inputs` and `variables`, the same shape a Code step sees.
+
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `https_function` (optional)
+
+| Param | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `provider` | `options` | no | `https` |  |
+| `function` | `string` | no | — | Leave blank to call the connection's URL, or add a path such as /resize. Calls only ever go to the connection's own host. |
+| `mode` | `options` | no | `envelope` | Items, inputs and variables is the shape a Code step sees. Choose a body you build for a function written for something else. |
+| `input_data` | `collection` | no | `[]` | Tamtree works these out before the call, then sends them. The function just reads the value. |
+| `body` | `json` | no | `{}` |  |
+| `wait_for` | `options` | no | `result` |  |
+| `timeout_s` | `number` | no | `60` | Up to 300 seconds (5 minutes). Longer jobs will be able to call back when they finish. |
+| `batch` | `options` | no | `per_run` |  |
+| `max_concurrency` | `number` | no | `4` |  |
+| `max_invocations` | `number` | no | `100` | A guard for your bill: the step refuses to start more calls than this in one run. |
 
 ### `tamtree.code`
 

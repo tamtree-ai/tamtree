@@ -25,6 +25,7 @@ __all__ = [
     "check_egress_host",
     "credential_auth_headers",
     "get_bounded",
+    "request_bounded",
 ]
 
 
@@ -219,6 +220,7 @@ class SafeHttpClient:
         url: str | httpx.URL,
         *,
         max_response_bytes: int | None = None,
+        follow_redirects: bool = True,
         **kwargs: Any,
     ) -> httpx.Response:
         """One request, with every SSRF control applied to every hop.
@@ -233,6 +235,11 @@ class SafeHttpClient:
         otherwise no way to ask for it short of reaching around this class,
         which is the hole SEC-C1 closes. Prefer `get_bounded`, which is typed
         for the `httpx.AsyncClient` a node is handed.
+
+        `follow_redirects=False` returns a 3xx as it arrived. A redirect is
+        re-sent with this call's headers and body, so a caller carrying a
+        credential that belongs to one origin (a bearer token, a signed body)
+        opts out rather than hand it to wherever the far side points.
         """
         limit = self._max_bytes if max_response_bytes is None else max_response_bytes
         current = httpx.URL(str(url))
@@ -240,7 +247,11 @@ class SafeHttpClient:
             pinned = await self._pin_request(method, current, **kwargs)
             stream_response = await self._client.send(pinned, stream=True)
             redirect_codes = (301, 302, 303, 307, 308)
-            if stream_response.status_code not in redirect_codes or hop == _MAX_REDIRECTS:
+            if (
+                not follow_redirects
+                or stream_response.status_code not in redirect_codes
+                or hop == _MAX_REDIRECTS
+            ):
                 body = await _read_bounded(stream_response, limit)
                 return httpx.Response(
                     status_code=stream_response.status_code,
@@ -338,11 +349,34 @@ async def get_bounded(
 
     Raises `ResponseTooLargeError` when the body exceeds `max_bytes`.
     """
+    return await request_bounded(client, "GET", url, max_bytes=max_bytes, **kwargs)
+
+
+async def request_bounded(
+    client: httpx.AsyncClient,
+    method: str,
+    url: str | httpx.URL,
+    *,
+    max_bytes: int,
+    follow_redirects: bool | None = None,
+    **kwargs: Any,
+) -> httpx.Response:
+    """`get_bounded` for any method: one request under an explicit size cap,
+    enforced while reading, through the same egress path as every other call.
+
+    `follow_redirects=False` hands a 3xx back instead of re-sending this call's
+    headers and body to the redirect target (see `SafeHttpClient.request`).
+    Left as `None`, each client keeps its own default — `SafeHttpClient`
+    follows (re-validating every hop), a plain `httpx.AsyncClient` does not.
+    Raises `ResponseTooLargeError` when the body exceeds `max_bytes`.
+    """
     if max_bytes <= 0:
         raise ValueError("max_bytes must be positive")
+    if follow_redirects is not None:
+        kwargs["follow_redirects"] = follow_redirects
     if isinstance(client, SafeHttpClient):
-        return await client.request("GET", url, max_response_bytes=max_bytes, **kwargs)
-    async with client.stream("GET", str(url), **kwargs) as streamed:
+        return await client.request(method, url, max_response_bytes=max_bytes, **kwargs)
+    async with client.stream(method, str(url), **kwargs) as streamed:
         body = await _read_bounded(streamed, max_bytes)
         return httpx.Response(
             status_code=streamed.status_code,

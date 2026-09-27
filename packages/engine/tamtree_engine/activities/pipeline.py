@@ -41,6 +41,7 @@ from tamtree_plugin_sdk import (
     StepExecutionError,
 )
 from tamtree_plugin_sdk.extensions import CredentialProvider, GuardrailContext, GuardrailDetector
+from tamtree_plugin_sdk.functions import FunctionProvider
 from tamtree_plugin_sdk.http_client import (
     ResponseTooLargeError,
     SafeHttpClient,
@@ -1393,6 +1394,9 @@ class PipelineActivities:
             # backends a crew reaches. Empty on a worker booted without them.
             detectors=self._ctx.registry.guardrails(),
             guardrails=self._ctx.guardrails,
+            # §17.13: the clouds the Cloud Function node can call. Handed over
+            # the way detectors are, so the node never touches the registry.
+            function_providers=self._ctx.registry.function_providers(),
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -2920,6 +2924,7 @@ class _NodeExecutionContext:
         variables: dict[str, Any] | None = None,
         detectors: "Mapping[str, GuardrailDetector] | None" = None,
         guardrails: "GuardrailGateway | None" = None,
+        function_providers: "Mapping[str, FunctionProvider] | None" = None,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -2954,6 +2959,7 @@ class _NodeExecutionContext:
         self._indexer = indexer
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
+        self._function_providers = dict(function_providers or {})
         self._http: SafeHttpClient | None = None
         # Monotonic across this node's whole batch, so two identical
         # side-effecting calls the agent genuinely meant to make both run
@@ -3124,6 +3130,9 @@ class _NodeExecutionContext:
                 "cost_usd": cost_usd,
             }
         )
+
+    def function_provider(self, name: str) -> FunctionProvider | None:
+        return self._function_providers.get(name)
 
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what this step's code printed. `_execute_step`

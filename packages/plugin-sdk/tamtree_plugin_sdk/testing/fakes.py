@@ -13,7 +13,7 @@ import httpx
 
 from tamtree_plugin_sdk.assets import AssetInfo, AssetSource, detect_kind
 from tamtree_plugin_sdk.extensions import SourceDocument
-from tamtree_plugin_sdk.functions import AwsCredentials, IdentityUnavailable
+from tamtree_plugin_sdk.functions import AwsCredentials, FunctionProvider, IdentityUnavailable
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.items import BinaryRef, Item
@@ -411,6 +411,7 @@ class FakeExecutionContext:
         variables: dict[str, Any] | None = None,
         chunks: dict[str, list[dict[str, Any]]] | None = None,
         detectors: dict[str, dict[str, Any]] | None = None,
+        function_providers: dict[str, FunctionProvider] | None = None,
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -442,6 +443,7 @@ class FakeExecutionContext:
         # P6.2 / WS4: kb_id -> ranked chunks, and detector name -> its verdict.
         self._chunks = chunks or {}
         self._detectors = detectors or {}
+        self._function_providers = function_providers or {}
         self.searches: list[dict[str, Any]] = []  # what `knowledge_search` was asked for
         self.checks: list[dict[str, Any]] = []  # what `check` was asked for
         self._binaries: dict[str, bytes] = {}
@@ -520,6 +522,9 @@ class FakeExecutionContext:
                 "cost_usd": cost_usd,
             }
         )
+
+    def function_provider(self, name: str) -> FunctionProvider | None:
+        return self._function_providers.get(name)
 
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what the step printed. Uncapped here — the

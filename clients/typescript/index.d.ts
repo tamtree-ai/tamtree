@@ -5307,6 +5307,8 @@ export interface components {
             load_options?: components["schemas"]["LoadOptionsSpec"] | null;
             /** Load Options Method */
             load_options_method?: string | null;
+            /** Max Value */
+            max_value?: number | null;
             /** Name */
             name: string;
             /** Options */

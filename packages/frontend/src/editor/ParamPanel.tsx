@@ -314,6 +314,7 @@ function FieldControl(props: FieldControlProps) {
         <input
           type="number"
           className={cn(CONTROL_CLASS, 'h-[34px] w-14 text-center text-sm font-bold')}
+          max={field.max_value ?? undefined}
           value={value == null ? '' : String(value)}
           onChange={(event) =>
             onChange(event.target.value === '' ? null : Number(event.target.value))

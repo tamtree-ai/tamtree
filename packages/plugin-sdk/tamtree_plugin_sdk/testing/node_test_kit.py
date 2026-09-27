@@ -16,6 +16,7 @@ import httpx
 
 from tamtree_plugin_sdk import Item
 from tamtree_plugin_sdk.context import Node
+from tamtree_plugin_sdk.functions import FunctionProvider
 from tamtree_plugin_sdk.testing.fakes import FakeExecutionContext
 
 __all__ = ["Cassette", "FakeContext", "NodeTestKit", "RecordingTransport"]
@@ -177,6 +178,7 @@ class NodeTestKit:
         self._credentials: dict[str, dict[str, str]] = {}
         self._egress_block_private = False
         self._egress_allowlist: list[str] = []
+        self._function_providers: dict[str, FunctionProvider] = {}
         self._responses: list[httpx.Response] = []
         self._cassette_path: Path | None = None
         self._expected_cassette: Cassette | None = None
@@ -213,6 +215,11 @@ class NodeTestKit:
         self._egress_allowlist = list(allowlist or [])
         return self
 
+    def function_providers(self, *providers: FunctionProvider) -> Self:
+        """What `ctx.function_provider(name)` resolves (§17.13), keyed by `name`."""
+        self._function_providers = {provider.name: provider for provider in providers}
+        return self
+
     def responses(self, responses: list[httpx.Response]) -> Self:
         self._responses = list(responses)
         self._recording = RecordingTransport(self._responses)
@@ -226,6 +233,7 @@ class NodeTestKit:
             credentials=self._credentials,
             egress_block_private=self._egress_block_private,
             egress_allowlist=self._egress_allowlist,
+            function_providers=self._function_providers,
         )
 
     async def run(self) -> dict[str, list[Item]]:

@@ -277,6 +277,39 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
             CredentialFieldSpec(name="password", label="Password", secret=True),
         ],
     ),
+    # §17.13: one endpoint the Cloud Function step calls. The token and the
+    # signature only ever go to this URL's own host (the `https` provider
+    # refuses any other origin and does not follow redirects).
+    "https_function": CredentialTypeSpec(
+        type="https_function",
+        display_name="HTTPS function",
+        description=(
+            "A function endpoint the Cloud Function step calls. Each request is signed "
+            "with Standard Webhooks when a signing secret is set."
+        ),
+        auth_kind="bearer",
+        fields=[
+            CredentialFieldSpec(
+                name="url",
+                label="Endpoint URL",
+                secret=False,
+                placeholder="https://fn.example.com/run",
+            ),
+            CredentialFieldSpec(
+                name="signing_secret",
+                label="Signing secret",
+                secret=True,
+                required=False,
+                placeholder="whsec_…",
+            ),
+            CredentialFieldSpec(
+                name="token",
+                label="Bearer token (optional)",
+                secret=True,
+                required=False,
+            ),
+        ],
+    ),
 }
 
 CREDENTIAL_TYPES.update(_CONNECTOR_TYPES)

@@ -6,6 +6,7 @@ from typing import Any
 
 from tamtree_nodes.app_node import AppNode
 from tamtree_nodes.assets import ListAssetsNode, LoadAssetNode, SaveAssetNode
+from tamtree_nodes.cloud_function import CloudFunctionNode
 from tamtree_nodes.code import CodeNode, SubprocessToolRuntime
 from tamtree_nodes.connectors import CONNECTOR_NODES
 from tamtree_nodes.connectors.launch import (
@@ -126,6 +127,7 @@ UTILITY_NODES: list[Any] = [
     ScheduleTriggerNode(),
     CodeNode(),
     AppNode(),
+    CloudFunctionNode(),
     HttpRequestNode(),
     MediaNode(),
     PollTriggerNode(),
@@ -152,6 +154,7 @@ __all__ = [
     "AppNode",
     "ApprovalNode",
     "CheckNode",
+    "CloudFunctionNode",
     "CodeNode",
     "CrewNode",
     "CuratedCliToolRuntime",

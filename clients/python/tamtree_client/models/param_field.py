@@ -28,6 +28,7 @@ class ParamField:
         literal_only (Union[Unset, bool]):  Default: False.
         load_options (Union['LoadOptionsSpec', None, Unset]):
         load_options_method (Union[None, Unset, str]):
+        max_value (Union[None, Unset, float]):
         options (Union[None, Unset, list['ParamOption']]):
         required (Union[Unset, bool]):  Default: False.
     """
@@ -41,6 +42,7 @@ class ParamField:
     literal_only: Union[Unset, bool] = False
     load_options: Union["LoadOptionsSpec", None, Unset] = UNSET
     load_options_method: Union[None, Unset, str] = UNSET
+    max_value: Union[None, Unset, float] = UNSET
     options: Union[None, Unset, list["ParamOption"]] = UNSET
     required: Union[Unset, bool] = False
 
@@ -86,6 +88,12 @@ class ParamField:
         else:
             load_options_method = self.load_options_method
 
+        max_value: Union[None, Unset, float]
+        if isinstance(self.max_value, Unset):
+            max_value = UNSET
+        else:
+            max_value = self.max_value
+
         options: Union[None, Unset, list[dict[str, Any]]]
         if isinstance(self.options, Unset):
             options = UNSET
@@ -121,6 +129,8 @@ class ParamField:
             field_dict["load_options"] = load_options
         if load_options_method is not UNSET:
             field_dict["load_options_method"] = load_options_method
+        if max_value is not UNSET:
+            field_dict["max_value"] = max_value
         if options is not UNSET:
             field_dict["options"] = options
         if required is not UNSET:
@@ -197,6 +207,15 @@ class ParamField:
 
         load_options_method = _parse_load_options_method(d.pop("load_options_method", UNSET))
 
+        def _parse_max_value(data: object) -> Union[None, Unset, float]:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(Union[None, Unset, float], data)
+
+        max_value = _parse_max_value(d.pop("max_value", UNSET))
+
         def _parse_options(data: object) -> Union[None, Unset, list["ParamOption"]]:
             if data is None:
                 return data
@@ -231,6 +250,7 @@ class ParamField:
             literal_only=literal_only,
             load_options=load_options,
             load_options_method=load_options_method,
+            max_value=max_value,
             options=options,
             required=required,
         )

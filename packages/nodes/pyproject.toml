@@ -32,6 +32,9 @@ knowledge = "tamtree_nodes.knowledge:KNOWLEDGE_SOURCES"
 [project.entry-points."tamtree.skill_sources"]
 git = "tamtree_nodes.skills:GitSkillSource"
 
+[project.entry-points."tamtree.function_providers"]
+core = "tamtree_nodes.functions:FUNCTION_PROVIDERS"
+
 [tool.uv.sources]
 tamtree-kernel = { workspace = true }
 tamtree-exec = { workspace = true }

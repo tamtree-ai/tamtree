@@ -11715,6 +11715,17 @@
             ],
             "title": "Load Options Method"
           },
+          "max_value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Value"
+          },
           "name": {
             "title": "Name",
             "type": "string"

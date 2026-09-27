@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_chec
 import httpx
 
 from tamtree_plugin_sdk.assets import AssetStore
+from tamtree_plugin_sdk.functions import FunctionProvider
 from tamtree_plugin_sdk.indexing import Indexer
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.manifest import NodeManifest
@@ -217,6 +218,15 @@ class ExecutionContext(Protocol):
     # raises rather than failing open. Workspace guardrail *rules* do not apply
     # here: the node's own params are the policy, and the rule table exists to
     # configure the tiers that run without a node asking.
+
+    def function_provider(self, name: str) -> FunctionProvider | None: ...
+
+    # §17.13 the registered `tamtree.function_providers` implementation called
+    # `name`, or `None` when this worker has none by that name — the Cloud
+    # Function node turns that into a sentence naming the provider, because an
+    # uninstalled cloud plugin is the author's to fix, not a platform fault.
+    # Handed over the way `check` reaches detectors: the host passes the family
+    # map in, and the node never touches the registry.
 
 
 class NodeConfigurationError(ValueError):

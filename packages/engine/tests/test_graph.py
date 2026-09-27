@@ -658,3 +658,45 @@ class TestCoerceVariable:
         assert coerce_variable_updates(specs, {"n": "7", "label": 3}) == {"n": 7, "label": "3"}
         with pytest.raises(ValueError, match="not declared on this flow"):
             coerce_variable_updates(specs, {"ghost": 1})
+
+
+# -- ParamField.max_value (§17.13) ----------------------------------------------
+
+BOUNDED_MANIFESTS = {
+    "test.bounded": _manifest(
+        name="test.bounded",
+        params=[{"name": "timeout_s", "label": "Timeout", "type": "number", "max_value": 300}],
+    )
+}
+
+
+def _bounded_flow(timeout: object) -> FlowDefinition:
+    return FlowDefinition.model_validate(
+        {
+            "nodes": [
+                {
+                    "id": "fn",
+                    "type": "test.bounded",
+                    "position": [0, 0],
+                    "params": {"timeout_s": timeout},
+                }
+            ],
+            "connections": [],
+        }
+    )
+
+
+def test_a_stored_number_above_max_value_is_refused_at_save() -> None:
+    """The Cloud Function node's 300 s sync ceiling is refused when the flow is
+    saved, not discovered on the first run."""
+    with pytest.raises(FlowValidationError, match="the most this step allows is 300") as exc:
+        validate_flow(_bounded_flow(360), BOUNDED_MANIFESTS)
+    issue = exc.value.issues[0]
+    assert (issue.node_id, issue.field) == ("fn", "timeout_s")
+
+
+@pytest.mark.parametrize("value", [300, 12.5, "{{ $json.timeout }}", None, True])
+def test_max_value_passes_what_it_cannot_or_need_not_judge(value: object) -> None:
+    """At the limit is fine; an expression has no value until the run, where the
+    node re-checks."""
+    validate_flow(_bounded_flow(value), BOUNDED_MANIFESTS)

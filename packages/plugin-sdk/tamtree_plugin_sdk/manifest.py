@@ -332,6 +332,17 @@ class ParamField(BaseModel):
     # would silently switch expressions back on for `path` — a gate with an
     # expiry date is not a cheaper version of a flag, it is a worse one.
     literal_only: bool = False
+    # An upper bound for a `number` param, checked when a flow is saved — for a
+    # limit that exists whatever the author intends, like the Cloud Function
+    # node's 300 s sync ceiling. Only a *stored literal* is checked: an
+    # expression has no value until the run, so the node re-checks at run time.
+    max_value: float | None = None
+
+    @model_validator(mode="after")
+    def _max_value_bounds_a_number(self) -> "ParamField":
+        if self.max_value is not None and self.type != "number":
+            raise ValueError(f"param {self.name!r}: `max_value` applies to type 'number' only")
+        return self
 
     @model_validator(mode="after")
     def _choice_types_need_options(self) -> "ParamField":

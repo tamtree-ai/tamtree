@@ -104,6 +104,7 @@ from tamtree_plugin_sdk.http_client import (
     ResponseTooLargeError,
     SafeHttpClient,
     get_bounded,
+    request_bounded,
 )
 from tamtree_plugin_sdk.indexing import IndexedItem, Indexer, IndexItem, IndexResult
 from tamtree_plugin_sdk.items import BinaryRef, Item
@@ -296,6 +297,7 @@ __all__ = [
     "looks_like_spdx",
     "plugin_settings_prefix",
     "render_template",
+    "request_bounded",
     "rrf_fuse",
     "validate_schema",
     "validate_template",

@@ -1,0 +1,178 @@
+"""§17.13 Cloud Function node, end to end over the `https` provider: the
+envelope a function receives, the items its reply becomes, and the sentence
+each refusal carries."""
+
+import json
+
+import httpx
+import pytest
+from tamtree_nodes import CloudFunctionNode
+from tamtree_nodes.cloud_function import parse_reply
+from tamtree_nodes.functions import HttpsFunctionProvider
+from tamtree_plugin_sdk import Item, NodeConfigurationError, StepExecutionError
+from tamtree_plugin_sdk.standard_webhooks import generate_secret, verify
+from tamtree_plugin_sdk.testing import NodeTestKit
+
+SECRET = generate_secret()
+CONNECTION = {"https_function": {"url": "https://fn.example.com/run", "signing_secret": SECRET}}
+
+
+def _kit(*responses: httpx.Response, items: int = 1) -> NodeTestKit:
+    return (
+        NodeTestKit(CloudFunctionNode())
+        .inputs("main", [Item.model_validate({"json": {"n": n}}) for n in range(items)])
+        .credentials(CONNECTION)
+        .function_providers(HttpsFunctionProvider())
+        .params(provider="https")
+        .responses(list(responses))
+    )
+
+
+async def test_sends_the_envelope_and_returns_the_reply_items() -> None:
+    kit = _kit(httpx.Response(200, json={"items": [{"json": {"total": 3}}], "logs": ["ok"]}))
+    kit.params(input_data=[{"key": "threshold", "value": 0.8}])
+    outputs = await kit.run()
+
+    (request,) = kit.requests
+    envelope = json.loads(request.content)
+    assert envelope["v"] == 1
+    assert envelope["items"] == [{"json": {"n": 0}}]
+    assert envelope["inputs"] == {"threshold": 0.8}
+    assert envelope["run"]["step_id"] == "node_test"
+    assert envelope["idempotency_key"] == request.headers["idempotency-key"]
+    assert verify(SECRET, dict(request.headers), request.content)
+    assert [item.json_ for item in outputs["main"]] == [{"total": 3}]
+
+
+async def test_one_call_carries_every_item_by_default() -> None:
+    kit = _kit(httpx.Response(200, json=[]), items=3)
+    await kit.run()
+    assert len(kit.requests) == 1
+    assert len(json.loads(kit.requests[0].content)["items"]) == 3
+
+
+async def test_per_item_makes_one_call_each_with_distinct_keys() -> None:
+    kit = _kit(*(httpx.Response(200, json=[{"i": n}]) for n in range(3)), items=3)
+    kit.params(batch="per_item")
+    outputs = await kit.run()
+    assert len(kit.requests) == 3
+    assert len({r.headers["idempotency-key"] for r in kit.requests}) == 3
+    assert sorted(item.json_["i"] for item in outputs["main"]) == [0, 1, 2]
+
+
+async def test_the_same_call_gets_the_same_key() -> None:
+    """A retry after a lost reply must look like the same call to the function."""
+    first, second = _kit(httpx.Response(200, json=[])), _kit(httpx.Response(200, json=[]))
+    await first.run()
+    await second.run()
+    assert (
+        first.requests[0].headers["idempotency-key"]
+        == second.requests[0].headers["idempotency-key"]
+    )
+
+
+async def test_the_call_cap_refuses_before_anything_is_sent() -> None:
+    kit = _kit(items=5).params(batch="per_item", max_invocations=2)
+    with pytest.raises(NodeConfigurationError, match="would make 5 calls"):
+        await kit.run()
+    assert kit.requests == []
+
+
+async def test_raw_mode_sends_the_body_as_built() -> None:
+    kit = _kit(httpx.Response(200, json={"echo": "hi"})).params(mode="raw", body={"message": "hi"})
+    outputs = await kit.run()
+    assert json.loads(kit.requests[0].content) == {"message": "hi"}
+    assert [item.json_ for item in outputs["main"]] == [{"echo": "hi"}]
+
+
+async def test_fire_and_forget_passes_the_items_on() -> None:
+    kit = _kit(httpx.Response(202)).params(wait_for="nothing")
+    outputs = await kit.run()
+    assert [item.json_ for item in outputs["main"]] == [{"n": 0}]
+
+
+async def test_a_failed_function_is_a_step_failure_with_its_excerpt() -> None:
+    kit = _kit(httpx.Response(500, text="KeyError: 'order_id'"))
+    with pytest.raises(StepExecutionError, match="KeyError: 'order_id'"):
+        await kit.run()
+
+
+async def test_an_error_in_the_envelope_fails_the_step() -> None:
+    kit = _kit(httpx.Response(200, json={"error": {"message": "no such order"}}))
+    with pytest.raises(StepExecutionError, match="no such order"):
+        await kit.run()
+
+
+async def test_a_refused_call_is_a_configuration_error() -> None:
+    kit = _kit(httpx.Response(403))
+    with pytest.raises(NodeConfigurationError, match="refused"):
+        await kit.run()
+
+
+async def test_throttling_is_retryable() -> None:
+    kit = _kit(httpx.Response(429))
+    with pytest.raises(StepExecutionError, match="rate limiting"):
+        await kit.run()
+
+
+async def test_a_step_without_a_connection_says_so() -> None:
+    kit = _kit().credentials({})
+    with pytest.raises(NodeConfigurationError, match="choose a connection"):
+        await kit.run()
+
+
+async def test_an_uninstalled_provider_is_named() -> None:
+    kit = _kit().params(provider="gcp_cloud_run")
+    with pytest.raises(NodeConfigurationError, match="'gcp_cloud_run' provider is not installed"):
+        await kit.run()
+
+
+async def test_a_timeout_past_the_ceiling_is_refused() -> None:
+    kit = _kit().params(timeout_s=360)
+    with pytest.raises(NodeConfigurationError, match="at most 300 s"):
+        await kit.run()
+    assert kit.requests == []
+
+
+async def test_attachments_are_refused_rather_than_dropped() -> None:
+    item = Item.model_validate(
+        {
+            "json": {},
+            "binary": {
+                "f": {
+                    "id": "b1",
+                    "mime_type": "text/plain",
+                    "size_bytes": 1,
+                    "storage_key": "ws/ws_test/binary/b1",
+                }
+            },
+        }
+    )
+    kit = _kit().inputs("main", [item])
+    with pytest.raises(NodeConfigurationError, match="attachments"):
+        await kit.run()
+
+
+# -- parse_reply ---------------------------------------------------------------
+
+
+def test_a_bare_list_is_the_items_and_plain_objects_are_wrapped() -> None:
+    items, _, error = parse_reply(b'[{"a": 1}, {"json": {"b": 2}}]', None, mode="envelope")
+    assert [item.json_ for item in items] == [{"a": 1}, {"b": 2}]
+    assert error is None
+
+
+def test_an_empty_reply_is_no_items() -> None:
+    assert parse_reply(b"", None, mode="envelope") == ([], [], None)
+
+
+def test_a_non_json_envelope_reply_quotes_its_start() -> None:
+    with pytest.raises(StepExecutionError, match=r"not JSON\. It starts: '<html>"):
+        parse_reply(b"<html>oops</html>", "text/html", mode="envelope")
+
+
+def test_raw_mode_reads_whatever_came_back() -> None:
+    assert [i.json_ for i in parse_reply(b"42", None, mode="raw")[0]] == [{"result": 42}]
+    assert [i.json_ for i in parse_reply(b"plain", None, mode="raw")[0]] == [{"body": "plain"}]
+    listed = parse_reply(b'[{"a": 1}, 2]', None, mode="raw")[0]
+    assert [i.json_ for i in listed] == [{"a": 1}, {"result": 2}]

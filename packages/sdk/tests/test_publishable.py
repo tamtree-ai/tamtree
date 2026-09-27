@@ -10,8 +10,11 @@ each other here, where the suite runs, rather than trusted to stay in step.
 import importlib.util
 import re
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -75,6 +78,23 @@ def test_the_makefile_builds_exactly_what_the_gate_allows() -> None:
 
 
 def test_this_package_is_the_one_that_publishes() -> None:
-    # Not a tautology: it is the assertion that catches a *third* package being
-    # added to both lists at once, which is the shape the review would miss.
-    assert _gate_list() == ("tamtree-sdk",)
+    # Not a tautology: it is the assertion that catches a package being added to
+    # both lists at once, which is the shape the review would miss.
+    assert _gate_list() == ("tamtree-exec",)
+
+
+def test_the_kernel_can_never_be_published() -> None:
+    """D17: kernel code is never published. Two locks, because a list is one
+    edit away from changing: the gate does not name it, and its own metadata
+    carries the classifier PyPI refuses outright."""
+    assert "tamtree-sdk" not in _gate_list()
+    kernel = tomllib.loads((_ROOT / "packages/sdk/pyproject.toml").read_text(encoding="utf-8"))
+    assert "Private :: Do Not Upload" in kernel["project"]["classifiers"]
+
+
+def test_a_working_tree_version_closes_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    gate = _gate()
+    monkeypatch.setattr(gate, "version_of", lambda name: "0.1.0.dev0")
+    assert not gate.check_versions_are_releases().ok
+    monkeypatch.setattr(gate, "version_of", lambda name: "0.1.0")
+    assert gate.check_versions_are_releases().ok

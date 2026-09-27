@@ -7,13 +7,15 @@ command — and a name+version on PyPI can never be reused, not even after a
 delete. That is the failure this gate exists for, and it is not one a build
 failure would catch: the build would be perfectly green.
 
-D4 makes the whole product Apache-2.0, so unlike the runtime repo's gate
-(D-RT7 option C) the question here is not *may* a package publish — it is
-*which package are we publishing right now*. Only `tamtree-sdk` is: it is the
-kernel the App Runtime agent installs so that a Code step produces byte-identical
-output through either driver (D16, §17.6), which is what makes the two-repo split
-a versioned dependency rather than a fork. The others are the application; nobody
-installs them from an index.
+The question here is not *may* a package publish — it is *which package are we
+publishing right now*. D17 answers it: **kernel code is never published**; only
+the minimum contracts are, plus the one execution library both drivers must
+share. So `tamtree-exec` publishes — the SEC-D1 sandbox and `run_code` the App
+Runtime agent installs, so that a Code step produces byte-identical output
+through either driver (D16, §17.6). `tamtree-plugin-sdk` joins it once it stops
+being a facade over the kernel (P4 of the SDK separation). The kernel,
+`tamtree-sdk`, never does again; it carries `Private :: Do Not Upload`, which
+PyPI refuses, as the backstop under this list.
 
 Four conditions, checked at the door:
 
@@ -27,8 +29,10 @@ Four conditions, checked at the door:
    that is correct when the release under way is itself a rehearsal. Published
    to PyPI it is a wheel with an extra nobody can resolve, so the same state
    passes for TestPyPI and fails for PyPI.
-3. **The version is the contract version.** `tamtree-sdk` publishes under
-   `CONTRACTS_VERSION` and nothing else; see the note in its `pyproject.toml`.
+3. **The version is a final release.** `N.N.N`, read the way hatchling reads it
+   (a literal `version`, or the pattern `[tool.hatch.version]` names). A `.dev`
+   or `+local` version is a build of a working tree, not a release, and a
+   number spent on one is spent for good.
 4. **That version is not already on the index we are about to upload to.**
    The one irreversible mistake is re-publishing a number, so ask before
    uploading rather than after — and ask *the index being uploaded to*. This
@@ -61,12 +65,15 @@ from typing import Any
 
 _ROOT = Path(__file__).resolve().parents[1]
 
-# The one package that is published from this repo, and the reason is in the
-# module docstring. A package joins this list by someone deciding it should be
-# installable from an index — not by being written.
-PUBLISHABLE = ("tamtree-sdk",)
+# What is published from this repo, and the reason is in the module docstring. A
+# package joins this list by someone deciding it should be installable from an
+# index — not by being written. The kernel (`tamtree-sdk`) is deliberately absent
+# and must stay so (D17).
+PUBLISHABLE = ("tamtree-exec",)
 
-_PACKAGE_DIRS = {"tamtree-sdk": Path("packages/sdk")}
+_PACKAGE_DIRS = {"tamtree-exec": Path("packages/exec")}
+
+_FINAL_RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 
 # The upload URL a release actually uses, and the read API that answers for the
 # same index. Deriving one from the other is what keeps the gate pointed at the
@@ -94,13 +101,18 @@ def _toml(path: Path) -> dict[str, Any]:
     return tomllib.loads((_ROOT / path).read_text(encoding="utf-8"))
 
 
-def _contract_version() -> str:
-    """`CONTRACTS_VERSION`, read the way hatchling reads it at build time."""
-    source = _toml(_PACKAGE_DIRS["tamtree-sdk"] / "pyproject.toml")["tool"]["hatch"]["version"]
-    text = (_ROOT / _PACKAGE_DIRS["tamtree-sdk"] / source["path"]).read_text(encoding="utf-8")
+def version_of(name: str) -> str:
+    """A package's version, read the way hatchling reads it at build time: the
+    literal `version`, or the file and pattern `[tool.hatch.version]` names."""
+    pyproject = _toml(_PACKAGE_DIRS[name] / "pyproject.toml")
+    literal = pyproject["project"].get("version")
+    if isinstance(literal, str):
+        return literal
+    source = pyproject["tool"]["hatch"]["version"]
+    text = (_ROOT / _PACKAGE_DIRS[name] / source["path"]).read_text(encoding="utf-8")
     found = re.search(source["pattern"], text)
     if found is None:
-        raise SystemExit("check-publish: hatch's version pattern does not match _version.py")
+        raise SystemExit(f"check-publish: {name}'s hatch version pattern matches nothing")
     version = found.group("version")
     assert isinstance(version, str)
     return version
@@ -192,25 +204,25 @@ def check_installable_by_a_stranger(publish_url: str) -> Check:
             False,
             f"{listing}. This release publishes to {host}, where nobody can resolve a "
             "dependency that exists only on a rehearsal index. Remove the ⛔ scaffold in "
-            "packages/sdk/pyproject.toml and the workspace root, or publish that dependency "
+            "the package's pyproject.toml and the workspace root, or publish that dependency "
             "to the index you are releasing to first.",
         )
     return Check("installable", True, "no workspace siblings and no local sources")
 
 
-def check_version_is_the_contract_version() -> Check:
-    package = _toml(_PACKAGE_DIRS["tamtree-sdk"] / "pyproject.toml")["project"]
-    if "version" in package:
+def check_versions_are_releases() -> Check:
+    versions = {name: version_of(name) for name in PUBLISHABLE}
+    unreleased = {n: v for n, v in versions.items() if not _FINAL_RELEASE.match(v)}
+    if unreleased:
+        listing = ", ".join(f"{n} {v}" for n, v in sorted(unreleased.items()))
         return Check(
-            "one version",
+            "release version",
             False,
-            "packages/sdk/pyproject.toml declares a literal `version`. tamtree-sdk publishes "
-            "under CONTRACTS_VERSION; a second version line on the same artifact is a number "
-            "nobody maintains and everybody reads.",
+            f"{listing}: not N.N.N. A .dev or +local version is a build of a working tree, "
+            "and a number spent on an index is spent for good — set the release version first.",
         )
-    return Check(
-        "one version", True, f"tamtree-sdk publishes as {_contract_version()} (CONTRACTS_VERSION)"
-    )
+    listing = ", ".join(f"{n} {v}" for n, v in sorted(versions.items()))
+    return Check("release version", True, listing)
 
 
 def json_api_for(publish_url: str) -> str | None:
@@ -234,24 +246,28 @@ def check_not_already_published(publish_url: str) -> Check:
             "host to _JSON_API_FOR in this file, or check by hand and take responsibility "
             "for the answer.",
         )
-    version = _contract_version()
-    url = f"{index_url.rstrip('/')}/tamtree-sdk/{version}/json"
-    try:
-        with urllib.request.urlopen(url, timeout=15) as response:
-            if response.status == 200:
-                return Check(
-                    "not yet published",
-                    False,
-                    f"tamtree-sdk {version} already exists on {index_url}. A version can never "
-                    "be re-uploaded, even after a delete — bump CONTRACTS_VERSION instead.",
-                )
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return Check("not yet published", True, f"tamtree-sdk {version} is free on {index_url}")
-        return Check("not yet published", False, f"{index_url} answered {error.code} for {url}")
-    except urllib.error.URLError as error:
-        return Check("not yet published", False, f"cannot reach {index_url}: {error.reason}")
-    return Check("not yet published", False, f"unexpected reply from {url}")
+    free: list[str] = []
+    for name in PUBLISHABLE:
+        version = version_of(name)
+        url = f"{index_url.rstrip('/')}/{name}/{version}/json"
+        try:
+            with urllib.request.urlopen(url, timeout=15) as response:
+                if response.status == 200:
+                    return Check(
+                        "not yet published",
+                        False,
+                        f"{name} {version} already exists on {index_url}. A version can never "
+                        "be re-uploaded, even after a delete — bump it instead.",
+                    )
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                free.append(f"{name} {version}")
+                continue
+            return Check("not yet published", False, f"{index_url} answered {error.code} for {url}")
+        except urllib.error.URLError as error:
+            return Check("not yet published", False, f"cannot reach {index_url}: {error.reason}")
+        return Check("not yet published", False, f"unexpected reply from {url}")
+    return Check("not yet published", True, f"{', '.join(free)} free on {index_url}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -279,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     checks = [
         check_only_the_named_package(_ROOT / args.dist),
         check_installable_by_a_stranger(args.publish_url),
-        check_version_is_the_contract_version(),
+        check_versions_are_releases(),
     ]
     if args.check_index:
         checks.append(check_not_already_published(args.publish_url))

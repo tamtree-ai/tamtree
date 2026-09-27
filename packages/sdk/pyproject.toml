@@ -24,6 +24,9 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Software Development :: Libraries :: Application Frameworks",
     "Typing :: Typed",
+    # D17: the kernel is never published. PyPI refuses any upload carrying this
+    # classifier — the backstop under `PUBLISHABLE` in scripts/check_publish.py.
+    "Private :: Do Not Upload",
 ]
 dependencies = [
     "pydantic>=2",

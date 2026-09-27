@@ -1,6 +1,6 @@
 [project]
 name = "tamtree-exec"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Tamtree code execution core: run_code and the SEC-D1 sandbox (stdlib only)"
 readme = "README.md"
 requires-python = ">=3.12"

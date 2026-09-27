@@ -234,13 +234,12 @@ clean: ## stop the dev infra and delete its volumes (destroys local data)
 	$(COMPOSE) down -v
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Publishing `tamtree-sdk` (D16 / the App Runtime split).
+# Publishing (D16 / D17).
 #
-# The App Runtime agent lives in another repo and *installs* this kernel rather
-# than reimplementing it — that is what makes "byte-identical output through
-# either driver" a property of the code. Until the wheel exists, the agent
-# resolves it from a sibling checkout, which is the debt the split was meant to
-# avoid.
+# Kernel code is never published (D17). What is: `tamtree-exec`, the execution
+# core the App Runtime agent installs rather than reimplementing — that is what
+# makes "byte-identical output through either driver" a property of the code —
+# and, once P4 of the SDK separation lands, `tamtree-plugin-sdk`.
 #
 # `wheels` deliberately builds into a directory of its own rather than the
 # workspace-wide `dist/`: this repo has eleven `tamtree-*` packages, and
@@ -249,7 +248,7 @@ clean: ## stop the dev infra and delete its volumes (destroys local data)
 #
 # This list is the same decision as `PUBLISHABLE` in scripts/check_publish.py,
 # and a test asserts the two agree.
-PUBLIC_PACKAGES = tamtree-sdk
+PUBLIC_PACKAGES = tamtree-exec
 
 wheels: ## build the publishable wheel(s) into dist/public
 	rm -rf dist/public

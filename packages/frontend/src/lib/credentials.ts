@@ -11,6 +11,9 @@ export interface CredentialFieldSpec {
   secret: boolean;
   required: boolean;
   placeholder?: string | null;
+  /** Set by Tamtree when the credential is created (an AWS ExternalId) and
+   *  never editable, so the form neither asks for it nor requires it. */
+  generated?: boolean;
 }
 
 export interface CredentialTypeSpec {

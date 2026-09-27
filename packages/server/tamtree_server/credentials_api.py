@@ -5,6 +5,7 @@ Secrets never appear in list/get responses, run data, or logs. Pattern:
 `models_api.py` session auth + envelope crypto.
 """
 
+import secrets
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -187,6 +188,55 @@ def _with_field_defaults(deps: V1Deps, type_: str, data: dict[str, str]) -> dict
     return filled
 
 
+def _generated_fields(deps: V1Deps, type_: str) -> list[str]:
+    spec = merged_credential_types(deps.registry).get(type_)
+    return [field.name for field in spec.fields if field.generated] if spec else []
+
+
+def _with_generated_fields(deps: V1Deps, type_: str, data: dict[str, str]) -> dict[str, str]:
+    """Write every `generated` field — create only, and never from the client.
+
+    A value the client sent is refused rather than overwritten: silently
+    replacing it would let a caller believe the id they chose is the one the
+    role now trusts. The value is unguessable and prefixed so a customer can
+    recognise it in their trust policy.
+    """
+    filled = dict(data)
+    for name in _generated_fields(deps, type_):
+        if str(filled.get(name, "")).strip():
+            raise ApiError(
+                422, "validation_error", f"credential field {name!r} is set by Tamtree"
+            )
+        filled[name] = f"tamtree-{secrets.token_hex(16)}"
+    return filled
+
+
+async def _keep_generated_fields(
+    deps: V1Deps,
+    provider: Any,
+    workspace_id: str,
+    credential_id: str,
+    type_: str,
+    data: dict[str, str],
+) -> dict[str, str]:
+    """An update replaces the whole payload; a `generated` field survives it.
+    Omitted, it is carried over; sent unchanged, it is accepted; changed, it is
+    refused — the stored value is the one the customer's trust policy names."""
+    names = _generated_fields(deps, type_)
+    if not names:
+        return data
+    stored = await provider.get(workspace_id, credential_id)
+    kept = dict(data)
+    for name in names:
+        sent = str(kept.get(name, "")).strip()
+        if sent and sent != stored.get(name, ""):
+            raise ApiError(
+                422, "validation_error", f"credential field {name!r} is set by Tamtree"
+            )
+        kept[name] = stored.get(name, "")
+    return kept
+
+
 async def _fetch(conn: AsyncConnection, workspace_id: str, credential_id: str) -> Any:
     _check_uuid(credential_id, "credential id")
     row = (
@@ -230,7 +280,7 @@ async def list_credentials(ctx: WorkspaceDep, deps: DepsDep) -> CredentialPage:
 async def create_credential(
     body: CredentialCreate, ctx: WorkspaceDep, deps: DepsDep
 ) -> CredentialOut:
-    data = _with_field_defaults(deps, body.type, body.data)
+    data = _with_generated_fields(deps, body.type, _with_field_defaults(deps, body.type, body.data))
     _validate_payload(deps, body.type, data)
     provider = _provider(deps)
     async with _tx(deps, ctx.workspace_id) as conn:
@@ -277,8 +327,11 @@ async def update_credential(
                 {"name": body.name, "id": credential_id, "ws": ctx.workspace_id},
             )
         if body.data is not None:
-            _validate_payload(deps, row.type, body.data)
-            await provider.put(ctx.workspace_id, credential_id, body.data)
+            data = await _keep_generated_fields(
+                deps, provider, ctx.workspace_id, credential_id, row.type, body.data
+            )
+            _validate_payload(deps, row.type, data)
+            await provider.put(ctx.workspace_id, credential_id, data)
         row = await _fetch(conn, ctx.workspace_id, credential_id)
     status = await _oauth_status_for_row(provider, ctx.workspace_id, row, deps.registry)
     return _credential_out(row, oauth_status_value=status, registry=deps.registry)

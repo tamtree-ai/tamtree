@@ -46,7 +46,7 @@ from tamtree_plugin_sdk import (
     ResponseTooLargeError,
     request_bounded,
 )
-from tamtree_plugin_sdk.functions import FunctionError
+from tamtree_plugin_sdk.functions import FunctionMisconfigured
 from tamtree_plugin_sdk.standard_webhooks import signed_headers
 
 __all__ = ["HttpsFunctionProvider"]
@@ -131,7 +131,7 @@ class HttpsFunctionProvider:
                 return Accepted(request_id=response.headers.get("x-request-id"))
             return self._reply(response)
         if response.status_code == 202:
-            raise FunctionError(
+            raise FunctionMisconfigured(
                 f"{url} answered 202 Accepted, so the result will arrive later. Set "
                 "Wait for to Callback or Polling."
             )
@@ -250,7 +250,7 @@ class HttpsFunctionProvider:
             raise FunctionNotFound(f"{url} was not found (404).")
         if 300 <= status < 400:
             location = response.headers.get("location", "somewhere else")
-            raise FunctionError(
+            raise FunctionMisconfigured(
                 f"{url} redirected to {location}. Point the connection at the final URL; "
                 "calls are not re-sent to another address."
             )
@@ -259,13 +259,13 @@ class HttpsFunctionProvider:
         self, conn: FunctionConnection, response: httpx.Response, url: str
     ) -> PollHandle:
         if response.status_code != 202:
-            raise FunctionError(
+            raise FunctionMisconfigured(
                 f"{url} answered {response.status_code}, not 202 Accepted with a status "
                 "URL. Set Wait for to Result, or return 202 with a Location header."
             )
         status_url = response.headers.get("location") or _status_query_uri(response)
         if not status_url:
-            raise FunctionError(
+            raise FunctionMisconfigured(
                 f"{url} answered 202 without a status URL (a Location header, or "
                 "statusQueryGetUri in the body)."
             )

@@ -4203,6 +4203,11 @@
             ],
             "title": "Default"
           },
+          "generated": {
+            "default": false,
+            "title": "Generated",
+            "type": "boolean"
+          },
           "label": {
             "title": "Label",
             "type": "string"

@@ -310,6 +310,41 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
             ),
         ],
     ),
+    # §17.13: a role in the customer's AWS account that Tamtree assumes — no
+    # keys stored. The ExternalId is generated per connection and never
+    # editable, which is what makes it a confused-deputy guard rather than a
+    # password: a second connection pointing at the same role gets a different
+    # id, and the role's trust policy only matches the one it was given.
+    "aws_role": CredentialTypeSpec(
+        type="aws_role",
+        display_name="AWS role",
+        description=(
+            "A role in your AWS account that Tamtree assumes to call your Lambda "
+            "functions. No access keys are stored."
+        ),
+        auth_kind="api_key",
+        fields=[
+            CredentialFieldSpec(
+                name="role_arn",
+                label="Role ARN",
+                secret=False,
+                placeholder="arn:aws:iam::123456789012:role/tamtree-functions",
+            ),
+            CredentialFieldSpec(
+                name="external_id",
+                label="External ID",
+                secret=False,
+                generated=True,
+            ),
+            CredentialFieldSpec(
+                name="region",
+                label="Default region",
+                secret=False,
+                required=False,
+                placeholder="us-east-1",
+            ),
+        ],
+    ),
 }
 
 CREDENTIAL_TYPES.update(_CONNECTOR_TYPES)

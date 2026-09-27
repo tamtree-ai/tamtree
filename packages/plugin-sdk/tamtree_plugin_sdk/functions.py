@@ -51,6 +51,7 @@ __all__ = [
     "EnvelopeRun",
     "FunctionConnection",
     "FunctionError",
+    "FunctionMisconfigured",
     "FunctionNotFound",
     "FunctionPage",
     "FunctionProvider",
@@ -251,6 +252,12 @@ class FunctionConnection(Protocol):
 class FunctionError(Exception):
     """Base for the call-never-ran and ran-into-a-limit cases. The message is
     the sentence the user reads — name the function, and what to change."""
+
+
+class FunctionMisconfigured(FunctionError):
+    """The step is set up in a way that cannot work — no region chosen, a URL
+    that redirects, a result expected from an endpoint that only accepts.
+    Never retried: the author must change the step or the connection."""
 
 
 class FunctionThrottled(FunctionError):

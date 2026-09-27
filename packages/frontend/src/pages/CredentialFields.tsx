@@ -46,7 +46,7 @@ export function CredentialSecretFields({
 }) {
   return (
     <>
-      {spec.fields.map((field) => (
+      {spec.fields.filter((field) => !field.generated).map((field) => (
         <Field
           key={field.name}
           htmlFor={`${idPrefix}-${field.name}`}

@@ -87,7 +87,7 @@ export function CredentialNewPage() {
     name.trim() !== '' &&
     spec !== undefined &&
     spec.fields
-      .filter((field) => field.required)
+      .filter((field) => field.required && !field.generated)
       .every((field) => (data[field.name] ?? '').trim() !== '');
 
   /* Typed-but-unsaved work is still work — and a half-typed API key is work

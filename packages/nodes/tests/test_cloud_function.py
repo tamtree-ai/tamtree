@@ -2,14 +2,21 @@
 envelope a function receives, the items its reply becomes, and the sentence
 each refusal carries."""
 
+import io
 import json
 
 import httpx
 import pytest
 from tamtree_nodes import CloudFunctionNode
 from tamtree_nodes.cloud_function import parse_reply
-from tamtree_nodes.functions import HttpsFunctionProvider
-from tamtree_plugin_sdk import Item, NodeConfigurationError, StepExecutionError
+from tamtree_nodes.functions import AwsLambdaProvider, HttpsFunctionProvider
+from tamtree_plugin_sdk import (
+    AwsCredentials,
+    FunctionTrustError,
+    Item,
+    NodeConfigurationError,
+    StepExecutionError,
+)
 from tamtree_plugin_sdk.standard_webhooks import generate_secret, verify
 from tamtree_plugin_sdk.testing import NodeTestKit
 
@@ -182,3 +189,73 @@ def test_raw_mode_reads_whatever_came_back() -> None:
     assert [i.json_ for i in parse_reply(b"plain", None, mode="raw")[0]] == [{"body": "plain"}]
     listed = parse_reply(b'[{"a": 1}, 2]', None, mode="raw")[0]
     assert [i.json_ for i in listed] == [{"a": 1}, {"result": 2}]
+
+
+# -- AWS Lambda through the node --------------------------------------------------
+
+
+class _FakeLambda:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def invoke(self, **kwargs: object) -> dict[str, object]:
+        self.calls.append(kwargs)
+        return {"StatusCode": 200, "Payload": io.BytesIO(b'[{"done": true}]')}
+
+
+def _aws_kit(connection: dict[str, dict[str, str]], fake: _FakeLambda) -> NodeTestKit:
+    return (
+        NodeTestKit(CloudFunctionNode())
+        .inputs("main", [Item.model_validate({"json": {"n": 0}})])
+        .credentials(connection)
+        .function_providers(AwsLambdaProvider(client_factory=lambda creds, r, t, i: fake))
+        .params(provider="aws_lambda", function="tamtree-echo", region="eu-west-1")
+    )
+
+
+async def test_an_aws_role_connection_assumes_the_role_with_its_external_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[dict[str, str]] = []
+
+    async def fake_assume(**kwargs: str) -> AwsCredentials:
+        asked.append(kwargs)
+        return AwsCredentials(access_key_id="ASIA", secret_access_key="s", session_token="t")
+
+    monkeypatch.setattr("tamtree_nodes.cloud_function.assume_role", fake_assume)
+    fake = _FakeLambda()
+    role = {"role_arn": "arn:aws:iam::1:role/r", "external_id": "tamtree-abc"}
+    outputs = await _aws_kit({"aws_role": role}, fake).run()
+
+    assert [item.json_ for item in outputs["main"]] == [{"done": True}]
+    ((call,),) = [asked]
+    assert call["role_arn"] == "arn:aws:iam::1:role/r"
+    assert call["external_id"] == "tamtree-abc"
+    assert call["region"] == "eu-west-1"
+    assert fake.calls[0]["FunctionName"] == "tamtree-echo"
+
+
+async def test_an_access_key_connection_signs_with_its_own_keys() -> None:
+    fake = _FakeLambda()
+    keys = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"}
+    await _aws_kit({"aws_sigv4": keys}, fake).run()
+    assert len(fake.calls) == 1
+
+
+async def test_a_role_tamtree_cannot_assume_is_a_configuration_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def refused(**kwargs: str) -> AwsCredentials:
+        raise FunctionTrustError("could not assume", missing="sts:ExternalId = tamtree-abc")
+
+    monkeypatch.setattr("tamtree_nodes.cloud_function.assume_role", refused)
+    role = {"role_arn": "arn:aws:iam::1:role/r", "external_id": "tamtree-abc"}
+    with pytest.raises(NodeConfigurationError, match="could not assume"):
+        await _aws_kit({"aws_role": role}, _FakeLambda()).run()
+
+
+async def test_a_missing_region_is_a_configuration_error() -> None:
+    keys = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"}
+    kit = _aws_kit({"aws_sigv4": keys}, _FakeLambda()).params(region="")
+    with pytest.raises(NodeConfigurationError, match="region"):
+        await kit.run()

@@ -124,7 +124,7 @@ export function CredentialEditPage() {
   const secretComplete =
     !secretTouched ||
     (spec?.fields
-      .filter((field) => field.required)
+      .filter((field) => field.required && !field.generated)
       .every((field) => (data[field.name] ?? '').trim() !== '') ??
       false);
   const dirty = !save.isSuccess && (renamed || secretTouched);

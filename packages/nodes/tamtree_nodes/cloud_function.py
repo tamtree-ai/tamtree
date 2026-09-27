@@ -56,9 +56,10 @@ from tamtree_plugin_sdk import (
     PollHandle,
     StepExecutionError,
 )
-from tamtree_plugin_sdk.functions import FunctionError
+from tamtree_plugin_sdk.functions import FunctionError, FunctionMisconfigured
 
 from tamtree_nodes.code import build_inputs
+from tamtree_nodes.functions.aws_identity import assume_role
 from tamtree_nodes.utility import _manifest
 
 __all__ = ["CloudFunctionNode", "parse_reply"]
@@ -77,20 +78,37 @@ class CloudFunctionNode:
         name="tamtree.cloud_function",
         display_name="Cloud Function",
         description=(
-            "Calls a function in your own cloud account — an HTTPS endpoint today, "
-            "AWS Lambda, Google Cloud Run and Azure Functions next — and turns its "
+            "Calls a function in your own cloud account — AWS Lambda or any HTTPS "
+            "endpoint today, Google Cloud Run and Azure Functions next — and turns its "
             "reply into items. The function sees `items`, `inputs` and `variables`, "
             "the same shape a Code step sees."
         ),
         category="Flow",
-        credentials=[{"type": "https_function", "required": False}],
+        # One slot per connection type a provider accepts; the step binds the
+        # one its provider needs, and `_StepConnection.bind` picks it up.
+        credentials=[
+            {"type": "https_function", "required": False},
+            {"type": "aws_role", "required": False},
+            {"type": "aws_sigv4", "required": False},
+        ],
         params=[
             {
                 "name": "provider",
                 "label": "Where it runs",
                 "type": "options",
                 "default": "https",
-                "options": [{"value": "https", "label": "HTTPS endpoint"}],
+                "options": [
+                    {"value": "https", "label": "HTTPS endpoint"},
+                    {"value": "aws_lambda", "label": "AWS Lambda"},
+                ],
+            },
+            {
+                "name": "region",
+                "label": "Region",
+                "type": "string",
+                "default": "",
+                "display_options": {"show": {"provider": ["aws_lambda"]}},
+                "description": "Like us-east-1. Blank uses the connection's default region.",
             },
             {
                 "name": "function",
@@ -227,7 +245,10 @@ class CloudFunctionNode:
             )
 
         mode = str(ctx.param("mode") or "envelope")
-        ref = FunctionRef(name=str(ctx.param("function") or "").strip())
+        ref = FunctionRef(
+            name=str(ctx.param("function") or "").strip(),
+            region=str(ctx.param("region") or "").strip() or None,
+        )
         concurrency = max(1, min(int(_number(ctx, "max_concurrency", default=4)), _MAX_CONCURRENCY))
         gate = asyncio.Semaphore(concurrency if per_item else 1)
 
@@ -299,7 +320,30 @@ class _StepConnection:
         raise IdentityUnavailable("keyless identity is not available yet")
 
     async def aws_credentials(self, region: str) -> AwsCredentials:
-        raise IdentityUnavailable("AWS connections are not available yet")
+        """Keys for one region: an assumed role (no keys stored) on an
+        `aws_role` connection, or the stored keys on an `aws_sigv4` one."""
+        if self.credential_type == "aws_role":
+            role_arn = self._fields.get("role_arn", "").strip()
+            external_id = self._fields.get("external_id", "").strip()
+            if not role_arn or not external_id:
+                raise IdentityUnavailable("this AWS role connection has no role ARN or External ID")
+            return await assume_role(
+                role_arn=role_arn,
+                external_id=external_id,
+                region=region,
+                session_name=f"tamtree-{self._ctx.run_id}",
+            )
+        if self.credential_type == "aws_sigv4":
+            key_id = self._fields.get("aws_access_key_id", "").strip()
+            secret = self._fields.get("aws_secret_access_key", "").strip()
+            if not key_id or not secret:
+                raise IdentityUnavailable("this AWS connection has no access keys")
+            return AwsCredentials(
+                access_key_id=key_id,
+                secret_access_key=secret,
+                session_token=self._fields.get("aws_session_token") or None,
+            )
+        raise IdentityUnavailable(f"a {self.credential_type} connection has no AWS identity")
 
 
 # -- one call ------------------------------------------------------------------
@@ -316,8 +360,13 @@ async def _invoke(
         FunctionNotFound,
         FunctionRequestTooLarge,
         FunctionReplyTooLarge,
+        FunctionMisconfigured,
     ) as error:
         raise NodeConfigurationError(f"Cloud Function: {error}") from error
+    except IdentityUnavailable as error:
+        raise NodeConfigurationError(
+            f"Cloud Function: the connection cannot be used here: {error}."
+        ) from error
     except FunctionError as error:
         # Throttled, unreachable, timed out, or an answer the step could not
         # use: the call may well succeed on another attempt.

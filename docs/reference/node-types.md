@@ -383,13 +383,14 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 
 ### `tamtree.cloud_function`
 
-**Cloud Function** — Calls a function in your own cloud account — an HTTPS endpoint today, AWS Lambda, Google Cloud Run and Azure Functions next — and turns its reply into items. The function sees `items`, `inputs` and `variables`, the same shape a Code step sees.
+**Cloud Function** — Calls a function in your own cloud account — AWS Lambda or any HTTPS endpoint today, Google Cloud Run and Azure Functions next — and turns its reply into items. The function sees `items`, `inputs` and `variables`, the same shape a Code step sees.
 
-`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `https_function` (optional)
+`kind: action` · `tier: code` · `version: 1` · inputs: `main` · outputs: `main` · credentials: `https_function` (optional), `aws_role` (optional), `aws_sigv4` (optional)
 
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `provider` | `options` | no | `https` |  |
+| `region` | `string` | no | — | Like us-east-1. Blank uses the connection's default region. |
 | `function` | `string` | no | — | Leave blank to call the connection's URL, or add a path such as /resize. Calls only ever go to the connection's own host. |
 | `mode` | `options` | no | `envelope` | Items, inputs and variables is the shape a Code step sees. Choose a body you build for a function written for something else. |
 | `input_data` | `collection` | no | `[]` | Tamtree works these out before the call, then sends them. The function just reads the value. |

@@ -2381,6 +2381,11 @@ export interface components {
         CredentialFieldSpec: {
             /** Default */
             default?: string | null;
+            /**
+             * Generated
+             * @default false
+             */
+            generated: boolean;
             /** Label */
             label: string;
             /** Name */

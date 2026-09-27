@@ -20,6 +20,7 @@ from collections.abc import Iterable
 from importlib.metadata import EntryPoint
 
 import pytest
+from tamtree_plugin_sdk.extension_manifest import extension_manifest_of
 from tamtree_plugin_sdk.groups import GROUP_CREDENTIAL_TYPES, GROUP_KNOWLEDGE_SOURCES, GROUP_NODES
 from tamtree_sdk.registry import PluginRegistry
 
@@ -110,9 +111,11 @@ def test_the_nodes_declare_the_credential_the_plugin_contributes(
         for node in registry.nodes().values()
         for credential in node.manifest.credentials
     }
-    declared |= {
-        credential.type for credential in registry.knowledge_sources()["minio"].manifest.credentials
-    }
+    # Read reflectively: no family Protocol declares `manifest` (it would
+    # become mandatory under `runtime_checkable`).
+    source_manifest = extension_manifest_of(registry.knowledge_sources()["minio"])
+    assert source_manifest is not None
+    declared |= {credential.type for credential in source_manifest.credentials}
 
     assert declared == {"minio"}
     assert declared <= set(registry.credential_types())

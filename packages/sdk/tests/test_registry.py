@@ -1,5 +1,6 @@
 """P0.6 acceptance: entry-point override, semver/capability refusals, allowlist."""
 
+import importlib
 from collections.abc import Iterable, Mapping
 from importlib.metadata import EntryPoint
 from pathlib import Path
@@ -59,10 +60,10 @@ def test_a_plugin_callable_receives_a_registrar_not_the_registry(
     """What a `tamtree.plugins` callable is handed is the narrow contract, and
     what it registers is attributed to the plugin the registrar was made for."""
     monkeypatch.syspath_prepend(str(DATA / "denyall_plugin"))
-    import tamtree_denyall
+    denyall = importlib.import_module("tamtree_denyall")
 
     seen: list[object] = []
-    monkeypatch.setattr(tamtree_denyall, "register", seen.append)
+    monkeypatch.setattr(denyall, "register", seen.append)
     registry = PluginRegistry()
     registry.discover(lambda: [DENYALL_EP])
 

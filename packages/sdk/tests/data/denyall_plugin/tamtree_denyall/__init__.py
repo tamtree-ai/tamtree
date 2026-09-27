@@ -15,4 +15,5 @@ class DenyAllGate:
 
 
 def register(registry: "PluginRegistrar") -> None:
-    registry.register_hook("entitlement_gate", DenyAllGate())
+    # Deliberately outside the contract: the registrar refuses it at boot (S7).
+    registry.register_hook("entitlement_gate", DenyAllGate())  # type: ignore[attr-defined]

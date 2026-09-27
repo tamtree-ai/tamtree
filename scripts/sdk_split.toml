@@ -1,0 +1,340 @@
+# SDK separation — T0.2 final module classification.
+#
+# THE one place the split is decided. `scripts/codemod_sdk_split.py` reads it with
+# tomllib. It came from the planning repo (changes/2026-09-27-sdk-separation/
+# 03-classification.toml, now a pointer here) when the codemod landed in P3.
+# Do not restate it anywhere else.
+#
+# Measured on tamtree feat/app-runtime-spec @ b9499e0d, 2026-09-27; exports re-diffed on
+# feat/sdk-separation @ 5bfd0965 after S6 (main's new names follow their module's `to`).
+# C6 (curated -> plugin) signed off 2026-09-27 after that re-diff.
+# Rationale for every C<n> call: 03-classification.md in that planning folder. Status: SIGNED OFF 2026-09-27.
+#
+# Reading it:
+#   [module.<name>]   one entry per module of tamtree_sdk (54 incl. testing/*).
+#     to        "plugin" | "exec" | "kernel" | "split"
+#     split_default  for "split": where names not listed in `kernel` go
+#     kernel    for "split": the names that stay in the kernel
+#     exports   the names tamtree_sdk/__init__.py (or testing/__init__.py)
+#               re-exports from this module — the codemod's name -> module map
+#               for `from tamtree_sdk import X`. Generated, not hand-typed.
+#   [new.<name>]      names that do not exist yet and where they are born.
+
+schema = 1
+
+[targets]
+plugin = "tamtree_plugin_sdk"
+exec   = "tamtree_exec"
+kernel = "tamtree_sdk"   # P5 (S3) renames it to tamtree_kernel; change it here, rerun the codemod
+
+
+# Data a plugin receives
+
+[module.items]
+lines = 24
+to = "plugin"
+exports = ["BinaryRef", "Item"]
+
+[module.assets]
+lines = 132
+to = "plugin"
+exports = ["AssetInfo", "AssetSource", "AssetStore"]
+note = "AssetStore travels as a type; its implementer (and AssetStoreContract) is the application's — C3"
+
+[module.indexing]
+lines = 110
+to = "plugin"
+exports = ["IndexItem", "IndexResult", "IndexedItem", "Indexer"]
+
+[module.retrieval]
+lines = 127
+to = "plugin"
+exports = ["RetrievalPayload", "RetrievalUsed", "RetrievedChunk", "Retriever"]
+
+[module.context]
+lines = 267
+to = "plugin"
+exports = ["ExecutionContext", "Node", "NodeConfigurationError", "StepExecutionError"]
+note = "loses ExecutionContext.emit_event, which moves to the kernel's new RunContext — C1"
+
+
+# Interfaces a plugin implements
+
+[module.nodes]
+lines = 31
+to = "plugin"
+exports = ["ProgrammaticNode"]
+
+[module.vectorstore]
+lines = 376
+to = "plugin"
+exports = ["DEFAULT_DISTANCE_METRIC", "DISTANCE_METRICS", "RRF_K", "AdapterCapabilities", "Chunk", "ScoredChunk", "VectorStoreAdapter", "VectorStoreAdapterBase", "rrf_fuse"]
+
+[module.embeddings]
+lines = 44
+to = "plugin"
+exports = ["EmbeddingProvider"]
+
+[module.reranker]
+lines = 47
+to = "plugin"
+exports = ["Reranker"]
+
+[module.extensions]
+lines = 290
+to = "split"
+split_default = "plugin"
+kernel = ["IdempotencyStore"]
+exports = ["CredentialProvider", "DetectorVerdict", "EvalJudge", "GuardrailContext", "GuardrailDetector", "IdempotencyStore", "IngestContext", "JudgeScore", "KnowledgeSource", "MemoryRecord", "MemoryStore", "SkillDocument", "SkillSource", "SourceDocument", "TelemetryExporter"]
+note = "IdempotencyStore has no entry-point group; only the application implements it"
+
+[module.tools]
+lines = 149
+to = "split"
+split_default = "plugin"
+kernel = ["accepts_binary_store"]
+exports = ["BinaryPutter", "BinaryStore", "ToolLimits", "ToolResult", "ToolRuntime", "ToolSpec"]
+note = "ToolRuntime is the tamtree.tools family (extension-contracts.md:50), so it and everything in its signature stays public — C2. accepts_binary_store is the host's call-compat shim"
+
+[module.curated]
+lines = 142
+to = "plugin"
+exports = ["CompiledCommand", "CuratedBackend", "CuratedCompileError", "MediaLimits", "Preset", "PresetOutput"]
+note = "the tamtree.curated_backends family (D11); CuratedCliToolRuntime, which runs a backend, stays server-side in tamtree_nodes — C6"
+
+
+# Manifest vocabulary
+
+[module.manifest]
+lines = 390
+to = "plugin"
+exports = ["MAX_PAGES_CAP", "CredentialRequirement", "HttpAuthSpec", "HttpOperationSpec", "HttpPaginationSpec", "HttpResponseSpec", "LoadOptionsSpec", "NodeManifest", "ParamField", "ParamOption", "PortSpec"]
+
+[module.contract]
+lines = 589
+to = "split"
+split_default = "plugin"
+kernel = ["PROVENANCE_ORDER", "ContractField", "SchemaDrift", "SchemaProvenance", "contract_fields", "detect_drift", "infer_schema", "infer_schema_from_items", "merge_schemas", "type_label", "render_sample", "MAX_ARRAY_SAMPLE", "MAX_FIELDS", "MAX_DRIFT", "SAMPLE_CHARS"]
+exports = ["PROVENANCE_ORDER", "SCHEMA_TYPES", "ContractField", "SchemaDrift", "SchemaProvenance", "contract_fields", "detect_drift", "infer_schema", "infer_schema_from_items", "merge_schemas", "type_label", "validate_schema"]
+note = "only the schema dialect (validate_schema, SCHEMA_TYPES, MAX_DEPTH; lines 59-145) is contract; inference, merge, fields and drift (146-589) are engine behaviour — C5"
+
+[module.templating]
+lines = 221
+to = "plugin"
+exports = ["TemplateError", "render_template", "validate_template"]
+note = "whole: validate_template and render_template share one grammar, and two copies of a grammar drift"
+
+[module.tiers]
+lines = 97
+to = "plugin"
+exports = ["SUPPORTED_TIERS", "ExtensionTier"]
+
+[module.groups]
+lines = 55
+to = "plugin"
+exports = ["ENTRY_POINT_GROUPS", "GROUP_CREDENTIAL_PROVIDERS", "GROUP_CREDENTIAL_TYPES", "GROUP_CURATED_BACKENDS", "GROUP_EMBEDDING_PROVIDERS", "GROUP_EVAL_JUDGES", "GROUP_GUARDRAILS", "GROUP_KNOWLEDGE_SOURCES", "GROUP_MEMORY_STORES", "GROUP_NODES", "GROUP_RERANKERS", "GROUP_SKILL_SOURCES", "GROUP_TELEMETRY_EXPORTERS", "GROUP_TOOLS", "GROUP_VECTOR_STORES", "RESERVED_ENTRY_POINT_GROUPS"]
+note = "keeps GROUP_PLUGINS (plugins still register through it, via PluginRegistrar) and the reserved GROUP_MODEL_PROVIDERS"
+
+[module.extension_manifest]
+lines = 80
+to = "plugin"
+exports = ["ExtensionManifest", "extension_manifest_of"]
+
+[module.plugin_manifest]
+lines = 198
+to = "plugin"
+exports = ["PluginCapabilities", "PluginContracts", "PluginManifest", "PluginManifestError", "plugin_settings_prefix"]
+
+[module.licensing]
+lines = 41
+to = "plugin"
+exports = ["ManifestWarning", "looks_like_spdx"]
+
+[module.credential_types]
+lines = 56
+to = "plugin"
+exports = ["CredentialFieldSpec", "CredentialTypeSpec"]
+
+[module._version]
+lines = 462
+to = "plugin"
+exports = ["CONTRACTS_VERSION"]
+note = "CONTRACTS_VERSION and its history move, and bump to 2.0.0 — S4"
+
+
+# Services a plugin calls
+
+[module.http_client]
+lines = 274
+to = "plugin"
+exports = ["DEFAULT_MAX_RESPONSE_BYTES", "ResponseTooLargeError", "SafeHttpClient", "get_bounded"]
+note = "carries EgressPolicyError/ResponseTooLargeError: errors.py:381 must learn the new root in the same commit — see 04-string-sweep.md R1"
+
+[module.host]
+lines = 142
+to = "plugin"
+exports = ["HostServices", "ObjectStoreHandle", "UsageEntry"]
+
+
+# The execution engine (S1)
+
+[module.sandbox]
+lines = 528
+to = "exec"
+
+[module._sandbox_shim]
+lines = 182
+to = "exec"
+
+[module.code_execution]
+lines = 639
+to = "exec"
+note = "ToolLimits -> ExecLimits at its one use (code_execution.py:51)"
+
+[module.app_calling]
+lines = 169
+to = "exec"
+
+
+# The kernel: never published
+
+[module.registry]
+lines = 617
+to = "kernel"
+exports = ["LoadedPlugin", "PluginError", "PluginRefusedError", "PluginRegistry"]
+
+[module.hooks]
+lines = 59
+to = "kernel"
+exports = ["AuditEntry", "AuditSink", "AuthProvider", "EntitlementGate", "WorkspaceContext", "WorkspaceResolver"]
+note = "S7"
+
+[module.defaults]
+lines = 71
+to = "kernel"
+note = "with its tamtree-plugin.toml; registry.py:283 sorts it first by root name — 04-string-sweep.md R3"
+
+[module.guardrails]
+lines = 267
+to = "kernel"
+exports = ["GuardrailDecision", "GuardrailEventRecord", "GuardrailOutcome", "GuardrailRule", "GuardrailRunner", "detector_tier"]
+note = "the runner, not the detector Protocol"
+
+[module.workspace_runtime]
+lines = 463
+to = "kernel"
+
+[module.events]
+lines = 287
+to = "kernel"
+exports = ["ActEvent", "AwaitingHumanEvent", "ComposerDoneEvent", "FlowEditEvent", "GuardrailEvent", "HumanMessageEvent", "LlmCallEvent", "ObserveEvent", "RunCompleteEvent", "RunEvent", "RunFailedEvent", "StepCompleteEvent", "StepStartEvent", "ThinkEvent", "TokenEvent", "UsageEvent", "run_event_adapter"]
+note = "the run-event wire vocabulary; only tamtree_ai and the engine construct events — C1"
+
+[module.errors]
+lines = 462
+to = "kernel"
+exports = ["CODE_CATEGORIES", "ErrorCategory", "ErrorRecord", "RunError", "TamtreeRunError", "category_of", "new_error_ref"]
+note = "the run-error taxonomy, with DB/network classification; no plugin imports it — C1"
+
+[module.ids]
+lines = 34
+to = "kernel"
+exports = ["uuid7"]
+note = "only errors imports it — C1"
+
+[module.declarative_spec]
+lines = 43
+to = "kernel"
+exports = ["DeclarativeExtensionSpec"]
+
+[module.declarative_node_spec]
+lines = 338
+to = "kernel"
+exports = ["NODE_TYPE_PREFIX", "DeclarativeNodeSpec", "NodeOutputSpec"]
+
+[module.knowledge_source_spec]
+lines = 135
+to = "kernel"
+exports = ["KnowledgeSourceSpec", "RecordMapping"]
+
+[module.resources]
+lines = 214
+to = "kernel"
+exports = ["AgentSpec", "CredentialSlot", "KnowledgeBaseSpec", "KnowledgeSlot", "McpSlot", "ModelSlot", "PersonaSpec", "PluginRequirement", "PolicySpec", "RESOURCE_API_VERSION", "ResourceEnvelope", "ResourceKind", "ResourceMeta", "SPEC_MODELS", "SkillSpec", "TemplateAuthor", "TemplateCatalog", "TemplateCategory", "TemplateIntegration", "TemplateManifest", "TemplateMeta", "TemplatePrimitive", "TemplateRequires", "TemplateSpec", "ToolRequirement", "spec_errors"]
+
+[module.flowdef]
+lines = 128
+to = "kernel"
+exports = ["Connection", "FlowDefinition", "FlowSettings", "NodeInstance", "NodeSettings", "VariableSpec"]
+
+[module.kb_config]
+lines = 36
+to = "kernel"
+exports = ["CHUNK_STRATEGIES", "DEFAULT_CRAWL_PAGES", "MAX_CRAWL_PAGES", "PREP_MODES"]
+
+[module.git_auth]
+lines = 380
+to = "kernel"
+
+[module.pricing]
+lines = 28
+to = "kernel"
+
+[module.semver]
+lines = 26
+to = "kernel"
+
+[module.svg_icon]
+lines = 238
+to = "kernel"
+
+
+# Test kit
+
+[module."testing.contracts"]
+lines = 766
+to = "split"
+split_default = "plugin"
+kernel = ["AuthProviderContract", "EntitlementGateContract", "AuditSinkContract", "WorkspaceResolverContract", "IdempotencyStoreContract", "AssetStoreContract"]
+exports = ["AssetStoreContract", "AuditSinkContract", "AuthProviderContract", "CredentialProviderContract", "CuratedBackendContract", "EmbeddingProviderContract", "EntitlementGateContract", "EvalJudgeContract", "GuardrailDetectorContract", "IdempotencyStoreContract", "KnowledgeSourceContract", "MemoryStoreContract", "NodeContract", "RerankerContract", "SkillSourceContract", "TelemetryExporterContract", "ToolRuntimeContract", "VectorStoreAdapterContract", "WorkspaceResolverContract"]
+note = "13 family bases public (CuratedBackendContract joined with C6), 6 application bases kernel; the split is clean (no public base references a kernel name)"
+
+[module."testing.fakes"]
+lines = 722
+to = "plugin"
+exports = ["FakeExecutionContext", "FakeIndexer", "FakeIngestContext", "FakeRetriever"]
+note = "FakeExecutionContext drops emit_event/.events; a kernel FakeRunContext subclass keeps them (2 tamtree_ai test files + 1 kernel test read them) — C1"
+
+[module."testing.node_test_kit"]
+lines = 327
+to = "plugin"
+exports = ["Cassette", "FakeContext", "NodeTestKit", "RecordingTransport"]
+note = "its `from tamtree_sdk import Item` becomes a module import"
+
+
+# Names that do not exist yet
+
+[new.PluginRegistrar]
+to = "plugin"
+module = "registrar"
+note = "Protocol: host + register(group, name, obj). What a tamtree.plugins callable receives instead of PluginRegistry (T3.2, S7)"
+
+[new.RecordingRegistrar]
+to = "plugin"
+module = "testing.registrar"
+note = "records register() calls so a plugin's register(registrar) is testable without the registry (T3.5)"
+
+[new.RunContext]
+to = "kernel"
+module = "run_context"
+note = "Protocol: ExecutionContext + emit_event(RunEvent). tamtree_ai/nodes.py (3 call sites) and the engine's context type against it — C1"
+
+[new.FakeRunContext]
+to = "kernel"
+module = "testing.fakes"
+note = "FakeExecutionContext + .events and emit_event — C1"
+
+[new.ExecLimits]
+to = "exec"
+module = "code_execution"
+note = "frozen dataclass: timeout_s, memory_mb, network, egress_allowlist. Replaces ToolLimits inside tamtree_exec; callers convert at their one seam (T1.1/T1.2)"

@@ -805,7 +805,7 @@ class FunctionProviderContract:
         The connection's client is warmed first; any *other* client is refused."""
         provider = self.make_provider()
         conn = self.make_connection("ok")
-        if isinstance(conn, FakeFunctionConnection):
+        if isinstance(conn, FakeFunctionConnection) and conn.has_transport:
             conn.http()
 
         def refuse(*args: object, **kwargs: object) -> None:

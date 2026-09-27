@@ -783,6 +783,12 @@ class FakeFunctionConnection:
     def requests(self) -> list[httpx.Request]:
         return [] if self._transport is None else self._transport.requests
 
+    @property
+    def has_transport(self) -> bool:
+        """False for a connection staged for a cloud-SDK provider, which never
+        reaches `http()` at all."""
+        return self._transport is not None
+
     def http(self) -> httpx.AsyncClient:
         if self._transport is None:
             raise AssertionError("this connection was built without a RecordingTransport")

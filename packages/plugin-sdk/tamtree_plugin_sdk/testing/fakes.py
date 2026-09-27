@@ -7,17 +7,22 @@ import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from tamtree_plugin_sdk.assets import AssetInfo, AssetSource, detect_kind
 from tamtree_plugin_sdk.extensions import SourceDocument
+from tamtree_plugin_sdk.functions import AwsCredentials, IdentityUnavailable
 from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
+
+if TYPE_CHECKING:
+    # A type-only import: `node_test_kit` imports this module.
+    from tamtree_plugin_sdk.testing.node_test_kit import RecordingTransport
 
 
 class FakeAssetStore:
@@ -735,3 +740,61 @@ class FakeIngestContext:
                 return f"child_{index}"
         self.children.append(doc)
         return f"child_{len(self.children) - 1}"
+
+
+class FakeFunctionConnection:
+    """`FunctionConnection` (§17.13) over an in-process transport, for
+    `FunctionProviderContract` and a provider's own tests.
+
+    `http()` returns one cached client, as the host's does — which is also what
+    lets the contract prove a provider never builds a client of its own: it
+    warms this one, then makes constructing any other fail.
+    """
+
+    def __init__(
+        self,
+        *,
+        transport: "RecordingTransport | None" = None,
+        fields: dict[str, str] | None = None,
+        credential_type: str = "https_function",
+        connection_id: str = "conn_1",
+        workspace_id: str = "ws_a",
+        aws: AwsCredentials | None = None,
+        identity_tokens: dict[str, str] | None = None,
+    ) -> None:
+        self.connection_id = connection_id
+        self.workspace_id = workspace_id
+        self.credential_type = credential_type
+        self.fields: dict[str, str] = dict(fields or {})
+        self.logger = logging.getLogger(f"tamtree.fake_function_connection.{connection_id}")
+        self._transport = transport
+        self._client: httpx.AsyncClient | None = None
+        self._aws = aws
+        self._identity_tokens = dict(identity_tokens or {})
+        self.egress_checks: list[tuple[str, int]] = []
+        self.identity_audiences: list[str] = []
+
+    @property
+    def requests(self) -> list[httpx.Request]:
+        return [] if self._transport is None else self._transport.requests
+
+    def http(self) -> httpx.AsyncClient:
+        if self._transport is None:
+            raise AssertionError("this connection was built without a RecordingTransport")
+        if self._client is None:
+            self._client = httpx.AsyncClient(transport=self._transport.as_transport())
+        return self._client
+
+    async def validate_egress(self, host: str, port: int = 443) -> None:
+        self.egress_checks.append((host, port))
+
+    async def identity_token(self, audience: str) -> str:
+        self.identity_audiences.append(audience)
+        if audience not in self._identity_tokens:
+            raise IdentityUnavailable(f"no identity token for audience {audience!r}")
+        return self._identity_tokens[audience]
+
+    async def aws_credentials(self, region: str) -> AwsCredentials:
+        if self._aws is None:
+            raise IdentityUnavailable("this connection has no AWS credentials")
+        return self._aws

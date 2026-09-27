@@ -17,6 +17,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
+    GROUP_FUNCTION_PROVIDERS,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
@@ -53,6 +54,7 @@ KIND_BY_GROUP: dict[str, str] = {
     GROUP_CREDENTIAL_TYPES: "credential_type",
     GROUP_CURATED_BACKENDS: "curated_backend",
     GROUP_TELEMETRY_EXPORTERS: "telemetry_exporter",
+    GROUP_FUNCTION_PROVIDERS: "function_provider",
     GROUP_MODEL_PROVIDERS: "model_provider",
     GROUP_PLUGINS: "plugin",
 }

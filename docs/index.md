@@ -37,7 +37,7 @@ first workflow from a description.
     [Contributing](contributing.md) has the local product loop and the gates,
     [Repository map](internals/repo-map.md) has the packages, and
     [Where a change goes](internals/change-surfaces.md) tells you which of the
-    fourteen extension families or core surfaces your feature belongs in —
+    fifteen extension families or core surfaces your feature belongs in —
     [Adding a node type](internals/adding-a-node.md) walks one of them end to
     end. [Architecture](architecture.md) is the authoritative behaviour spec —
     decisions, workstreams, and every normative contract.

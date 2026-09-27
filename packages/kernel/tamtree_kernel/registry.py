@@ -29,6 +29,7 @@ from tamtree_plugin_sdk.extensions import (
     SkillSource,
     TelemetryExporter,
 )
+from tamtree_plugin_sdk.functions import FunctionProvider
 from tamtree_plugin_sdk.groups import (
     ENTRY_POINT_GROUPS,
     GROUP_CREDENTIAL_PROVIDERS,
@@ -36,6 +37,7 @@ from tamtree_plugin_sdk.groups import (
     GROUP_CURATED_BACKENDS,
     GROUP_EMBEDDING_PROVIDERS,
     GROUP_EVAL_JUDGES,
+    GROUP_FUNCTION_PROVIDERS,
     GROUP_GUARDRAILS,
     GROUP_KNOWLEDGE_SOURCES,
     GROUP_MEMORY_STORES,
@@ -81,6 +83,7 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
     GROUP_CREDENTIAL_PROVIDERS: CredentialProvider,
     GROUP_TELEMETRY_EXPORTERS: TelemetryExporter,
     GROUP_CURATED_BACKENDS: CuratedBackend,
+    GROUP_FUNCTION_PROVIDERS: FunctionProvider,
 }
 
 _GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
@@ -605,6 +608,12 @@ class PluginRegistry:
 
     def rerankers(self) -> dict[str, Reranker]:
         return cast(dict[str, Reranker], dict(self._families[GROUP_RERANKERS]))
+
+    def function_providers(self) -> dict[str, FunctionProvider]:
+        """The clouds the Cloud Function node can call (§17.13), by `name`.
+        `https` and `aws_lambda` are core; Cloud Run and Azure are first-party
+        plugins in the verified image."""
+        return cast(dict[str, FunctionProvider], dict(self._families[GROUP_FUNCTION_PROVIDERS]))
 
     def curated_backends(self) -> dict[str, CuratedBackend]:
         """Contributed curated-tool backends (D11), by `ToolSpec.entrypoint`.

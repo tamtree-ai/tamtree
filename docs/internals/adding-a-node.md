@@ -4,7 +4,7 @@
 palette ships with. · Assumes: you've read [Repository map](repo-map.md) and
 can run the gates from [Contributing](../contributing.md).*
 
-Nodes are **one of fourteen extension families**, and this page walks that one
+Nodes are **one of fifteen extension families**, and this page walks that one
 end to end because it touches the most layers — manifest, registry, engine,
 studio, generated docs. Read it as the worked example: the shape it follows is
 the shape the other thirteen follow.

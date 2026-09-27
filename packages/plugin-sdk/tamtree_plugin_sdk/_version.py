@@ -591,4 +591,15 @@ from typing import Final
 #   `MediaLimits`) is public (C6).
 # The import path changes for every name: `tamtree_plugin_sdk`, never
 # `tamtree_sdk`. `scripts/codemod_sdk_split.py` rewrites a plugin's imports.
-CONTRACTS_VERSION: Final = "2.0.0"
+#
+# 2.1.0 (cloud-functions F1): additive — a new family, `tamtree.function_providers`
+# (kind `function_provider`, code only), for calling a function in the user's
+# own cloud: the `FunctionProvider` Protocol and what it exchanges
+# (`FunctionConnection`, `Invocation`, `FunctionReply`/`Accepted`/`PollHandle`,
+# `ProviderLimits`, the `Function*` errors), envelope v1 (`EnvelopeRequest`,
+# `EnvelopeResponse`), `registry.function_providers()`, and in `testing`
+# `FunctionProviderContract` and `FakeFunctionConnection`. A new group and new
+# names only — no existing Protocol gained a member and no signature changed,
+# so `^2.0` pins load unchanged. The step-suspension surface (§17.13) joins this
+# same minor before the branch merges; it is additive in the same way.
+CONTRACTS_VERSION: Final = "2.1.0"

@@ -6,6 +6,9 @@ against your implementation. Bases are deliberately not collected directly
 (no `Test` prefix). `tamtree plugin test` (P9.8) runs exactly these suites.
 """
 
+from typing import Literal
+
+import httpx
 import pytest
 from pydantic import BaseModel, ValidationError
 
@@ -28,12 +31,27 @@ from tamtree_plugin_sdk.extensions import (
     SourceDocument,
     TelemetryExporter,
 )
+from tamtree_plugin_sdk.functions import (
+    SYNC_CEILING_S,
+    Accepted,
+    FunctionConnection,
+    FunctionProvider,
+    FunctionRef,
+    FunctionReply,
+    FunctionRequestTooLarge,
+    FunctionThrottled,
+    FunctionTrustError,
+    Invocation,
+    PollHandle,
+    WaitMode,
+)
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.manifest import NodeManifest
 from tamtree_plugin_sdk.reranker import Reranker
 from tamtree_plugin_sdk.testing.fakes import (
     FakeBinaryPutter,
     FakeExecutionContext,
+    FakeFunctionConnection,
     FakeIngestContext,
 )
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
@@ -647,6 +665,148 @@ class RerankerContract:
     async def test_empty_candidates_returns_empty(self) -> None:
         reranker = self.make_reranker()
         assert await reranker.rerank("ws_a", self.query(), [], top_n=3, profile=None) == []
+
+
+#: What `FunctionProviderContract.make_connection` must be able to stage. Each is
+#: one recorded exchange (a `RecordingTransport` for an HTTP provider, a stubbed
+#: client for a cloud SDK): the contract says *what* the far side answers, the
+#: author records *how* their cloud says it.
+FunctionScenario = Literal[
+    "list",  # two pages of functions, then no cursor
+    "ok",  # a sync call that succeeds
+    "function_error",  # the function ran and failed
+    "throttled",  # the platform refused for rate
+    "untrusted",  # auth or trust failed
+    "accepted",  # an async invoke was accepted (callback-capable providers)
+    "poll",  # 202 + status URL, one "running" status, then done (polling providers)
+]
+
+
+class FunctionProviderContract:
+    """Conformance for `tamtree.function_providers` (§17.13).
+
+    Override `make_provider()` and `make_connection(scenario)`. When
+    `make_connection` returns a `FakeFunctionConnection`, request counting works
+    out of the box; a provider built on a cloud SDK rather than `conn.http()`
+    overrides `network_calls()` to count its stubbed calls instead.
+    """
+
+    def make_provider(self) -> FunctionProvider:
+        raise NotImplementedError("override make_provider()")
+
+    def make_connection(self, scenario: FunctionScenario) -> FunctionConnection:
+        raise NotImplementedError("override make_connection(scenario)")
+
+    def function_ref(self) -> FunctionRef:
+        return FunctionRef(name="tamtree-echo")
+
+    def network_calls(self, conn: FunctionConnection) -> int:
+        if isinstance(conn, FakeFunctionConnection):
+            return len(conn.requests)
+        raise NotImplementedError(
+            "override network_calls(conn) when make_connection does not return a "
+            "FakeFunctionConnection"
+        )
+
+    def _call(
+        self, wait: WaitMode = "result", body: bytes = b'{"v": 1, "items": []}'
+    ) -> Invocation:
+        return Invocation(body=body, idempotency_key="idem-1", wait=wait, timeout_s=30)
+
+    async def _invoke(
+        self, scenario: FunctionScenario, wait: WaitMode = "result"
+    ) -> FunctionReply | Accepted | PollHandle:
+        provider = self.make_provider()
+        return await provider.invoke(
+            self.make_connection(scenario), self.function_ref(), self._call(wait)
+        )
+
+    async def test_declares_name_credential_types_and_consistent_limits(self) -> None:
+        provider = self.make_provider()
+        assert isinstance(provider, FunctionProvider)
+        assert isinstance(provider.name, str) and provider.name
+        assert provider.credential_types, "declare the connection types this provider accepts"
+        limits = provider.limits()
+        assert limits.sync_max_s <= SYNC_CEILING_S
+        assert "result" in limits.wait_modes
+        if limits.async_request_max_bytes is not None:
+            assert "callback" in limits.wait_modes
+
+    async def test_list_functions_pages_to_the_end(self) -> None:
+        provider = self.make_provider()
+        conn = self.make_connection("list")
+        first = await provider.list_functions(conn, region=None, cursor=None)
+        assert first.functions, "the 'list' scenario stages at least one function per page"
+        assert first.next_cursor, "the 'list' scenario stages two pages"
+        second = await provider.list_functions(conn, region=None, cursor=first.next_cursor)
+        assert second.next_cursor is None
+        names = [f.ref.name for f in (*first.functions, *second.functions)]
+        assert len(names) == len(set(names)), "a cursor must not repeat the previous page"
+
+    async def test_sync_invoke_returns_the_reply(self) -> None:
+        reply = await self._invoke("ok")
+        assert isinstance(reply, FunctionReply)
+        assert reply.status == "ok"
+        assert reply.body
+
+    async def test_a_function_error_is_a_reply_not_an_exception(self) -> None:
+        """The call ran and was billed; its logs are the user's only explanation."""
+        reply = await self._invoke("function_error")
+        assert isinstance(reply, FunctionReply)
+        assert reply.status == "function_error"
+        assert reply.function_error
+
+    async def test_throttling_raises_throttled(self) -> None:
+        with pytest.raises(FunctionThrottled):
+            await self._invoke("throttled")
+
+    async def test_a_trust_failure_names_what_is_missing(self) -> None:
+        with pytest.raises(FunctionTrustError) as refused:
+            await self._invoke("untrusted")
+        assert refused.value.missing
+
+    async def test_an_oversize_request_is_refused_before_the_network(self) -> None:
+        provider = self.make_provider()
+        conn = self.make_connection("ok")
+        body = b"x" * (provider.limits().request_max_bytes + 1)
+        with pytest.raises(FunctionRequestTooLarge):
+            await provider.invoke(conn, self.function_ref(), self._call(body=body))
+        assert self.network_calls(conn) == 0
+
+    async def test_a_callback_invoke_is_accepted_not_answered(self) -> None:
+        if "callback" not in self.make_provider().limits().wait_modes:
+            pytest.skip("provider does not declare the callback wait mode")
+        result = await self._invoke("accepted", wait="callback")
+        assert isinstance(result, Accepted | PollHandle)
+
+    async def test_polling_reaches_done(self) -> None:
+        provider = self.make_provider()
+        if "polling" not in provider.limits().wait_modes:
+            pytest.skip("provider does not declare the polling wait mode")
+        conn = self.make_connection("poll")
+        handle = await provider.invoke(conn, self.function_ref(), self._call("polling"))
+        assert isinstance(handle, PollHandle)
+        for _ in range(5):
+            status = await provider.poll(conn, handle)
+            if status.done:
+                assert status.reply is not None
+                return
+        raise AssertionError("the 'poll' scenario never reached done")
+
+    async def test_never_builds_its_own_http_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """All HTTP goes through `conn.http()`, so the SSRF/egress policy applies.
+        The connection's client is warmed first; any *other* client is refused."""
+        provider = self.make_provider()
+        conn = self.make_connection("ok")
+        if isinstance(conn, FakeFunctionConnection):
+            conn.http()
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise AssertionError("provider built its own httpx client; use conn.http()")
+
+        monkeypatch.setattr(httpx.AsyncClient, "__init__", refuse)
+        monkeypatch.setattr(httpx.Client, "__init__", refuse)
+        await provider.invoke(conn, self.function_ref(), self._call())
 
 
 class NodeContract:

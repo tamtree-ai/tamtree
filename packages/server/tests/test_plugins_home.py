@@ -34,11 +34,15 @@ _CORE_SOURCE_MODULES = {
 }
 
 
-def _rule_7() -> dict[str, Any]:
+def _rule(number: int) -> dict[str, Any]:
     contracts = ROOT_PYPROJECT["tool"]["importlinter"]["contracts"]
-    matches = [c for c in contracts if str(c["name"]).startswith("Rule 7:")]
-    assert len(matches) == 1, "Rule 7 must exist exactly once"
+    matches = [c for c in contracts if str(c["name"]).startswith(f"Rule {number}:")]
+    assert len(matches) == 1, f"Rule {number} must exist exactly once"
     return dict(matches[0])
+
+
+def _rule_7() -> dict[str, Any]:
+    return _rule(7)
 
 
 def _distributions() -> list[Path]:
@@ -90,6 +94,10 @@ def test_every_plugin_module_is_covered(distribution: str, module: str) -> None:
     assert module in forbidden, (
         f"{distribution} ships {module!r}, which is missing from Rule 7's "
         "forbidden_modules — core packages may import it and lint will not object"
+    )
+    assert module in _rule(8)["source_modules"], (
+        f"{distribution} ships {module!r}, which is missing from Rule 8's "
+        "source_modules — it may import the kernel and lint will not object (D17)"
     )
 
 

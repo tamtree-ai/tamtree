@@ -682,6 +682,8 @@ def _bounded_flow(timeout: object) -> FlowDefinition:
                 }
             ],
             "connections": [],
+            "flow_type": "pipeline",
+            "nodes_in_order": ["fn"],
         }
     )
 

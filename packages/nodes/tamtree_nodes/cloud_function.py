@@ -227,7 +227,7 @@ class CloudFunctionNode:
             )
 
         mode = str(ctx.param("mode") or "envelope")
-        ref = FunctionRef(name=str(ctx.param("function") or "").strip() or "-")
+        ref = FunctionRef(name=str(ctx.param("function") or "").strip())
         concurrency = max(1, min(int(_number(ctx, "max_concurrency", default=4)), _MAX_CONCURRENCY))
         gate = asyncio.Semaphore(concurrency if per_item else 1)
 

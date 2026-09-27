@@ -86,11 +86,13 @@ WaitMode = Literal["result", "callback", "polling", "nothing"]
 
 class FunctionRef(BaseModel):
     """Which function. `name` is whatever the provider addresses it by — a
-    Lambda name or ARN, a Cloud Run service, an Azure function, a URL."""
+    Lambda name or ARN, a Cloud Run service, an Azure function, a URL path.
+    Empty means the connection's own function, for a provider whose connection
+    *is* one function (an HTTPS endpoint)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1)
+    name: str = ""
     region: str | None = None
     qualifier: str | None = None  # a Lambda version/alias, a revision tag
 

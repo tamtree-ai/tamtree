@@ -44,6 +44,12 @@ async def test_sends_the_envelope_and_returns_the_reply_items() -> None:
     assert [item.json_ for item in outputs["main"]] == [{"total": 3}]
 
 
+async def test_a_blank_function_calls_the_connection_url_itself() -> None:
+    kit = _kit(httpx.Response(200, json=[]))
+    await kit.run()
+    assert str(kit.requests[0].url) == "https://fn.example.com/run"
+
+
 async def test_one_call_carries_every_item_by_default() -> None:
     kit = _kit(httpx.Response(200, json=[]), items=3)
     await kit.run()

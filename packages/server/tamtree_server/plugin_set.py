@@ -83,6 +83,7 @@ FIRST_PARTY_DISTRIBUTIONS: frozenset[str] = frozenset(
         "tamtree-embeddings-fastembed",
         "tamtree-engine",
         "tamtree-evals",
+        "tamtree-exec",
         "tamtree-guardrails",
         "tamtree-nodes",
         "tamtree-plugin-sdk",

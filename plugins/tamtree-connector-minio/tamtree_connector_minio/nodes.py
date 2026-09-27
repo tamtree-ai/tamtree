@@ -26,11 +26,6 @@ from __future__ import annotations
 import asyncio
 from typing import Any, ClassVar
 
-# Not re-exported by the `tamtree_plugin_sdk` facade (it should be — see the
-# README's platform-gaps note). The facade guarantees every name it does export
-# is the *same object* as `tamtree_sdk`'s, and the engine's non-retryable check
-# is `isinstance(error, tamtree_sdk.NodeConfigurationError)`, so importing it
-# from there is the identical class rather than a lookalike.
 from tamtree_plugin_sdk import (
     ExecutionContext,
     Item,

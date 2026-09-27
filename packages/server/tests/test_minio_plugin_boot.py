@@ -1,7 +1,10 @@
-"""Boot-time registration: does a real `PluginRegistry` accept this plugin?
+"""Boot-time registration: does a real `PluginRegistry` accept the MinIO plugin?
 
-The tests above exercise the implementations directly, which proves they work
-and proves nothing about whether the platform will load them. Everything that
+The plugin's own tests (`plugins/tamtree-connector-minio/tests`) exercise the
+implementations directly, which proves they work and proves nothing about
+whether the platform will load them. Whether the kernel accepts a plugin is the
+kernel's question, so this lives here rather than beside the plugin, which
+imports only `tamtree_plugin_sdk` (D17 P3, T3.5). Everything that
 goes wrong at boot goes wrong here instead: a manifest in the wrong directory,
 a `kinds` list missing an entry, a class whose `name` disagrees with its
 manifest, a credential type registered under the wrong key.

@@ -155,3 +155,23 @@ def test_two_plugins_claiming_one_setting_are_refused(monkeypatch: pytest.Monkey
         registry.discover(lambda: [SETTINGS_A_EP, SETTINGS_B_EP])
     assert "acme-source" in str(excinfo.value)
     assert "acme.source" in str(excinfo.value)
+
+
+def test_the_oss_defaults_load_first_whatever_the_kernel_is_called(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """T0.3 R3: last registration wins, so the defaults must load before any
+    plugin's registration. The order is keyed on the kernel's import root; name
+    it here by import, so a rename that the sort missed fails this test instead
+    of silently letting the defaults override a plugin."""
+    import tamtree_sdk.defaults as defaults
+
+    kernel_ep = EntryPoint(
+        name="zz-defaults", value=f"{defaults.__name__}:register", group="tamtree.plugins"
+    )
+    other = EntryPoint(name="aa-plugin", value="aaa_plugin:register", group="tamtree.guardrails")
+    order: list[str] = []
+    registry = PluginRegistry()
+    monkeypatch.setattr(registry, "_load_entry_point", lambda ep: order.append(ep.name))
+    registry.discover(lambda: [other, kernel_ep])
+    assert order == ["zz-defaults", "aa-plugin"]

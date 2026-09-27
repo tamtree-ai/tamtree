@@ -85,6 +85,9 @@ _FAMILY_PROTOCOLS: dict[str, type] = {
 
 _GROUPS_REQUIRING_SECRETS = frozenset({GROUP_CREDENTIAL_PROVIDERS})
 
+# This package's import root: where the OSS defaults' entry point lives.
+_KERNEL_ROOT = __name__.split(".", 1)[0]
+
 
 def _missing_members(protocol: type, implementation: object) -> str:
     """The half of a failed `isinstance` the author actually needs: *which*
@@ -278,10 +281,12 @@ class PluginRegistry:
         provider: Callable[[], Iterable[importlib.metadata.EntryPoint]] | None = None,
     ) -> None:
         entry_points = list((provider or _default_entry_point_provider)())
-        # Deterministic order; tamtree-sdk's OSS defaults first so any other
-        # registration wins (last registration wins, §17.7).
+        # Deterministic order; the kernel's OSS defaults first so any other
+        # registration wins (last registration wins, §17.7). The kernel's root is
+        # this module's, computed rather than spelled: a string here once meant a
+        # rename would silently let the defaults override a plugin (T0.3 R3).
         entry_points.sort(
-            key=lambda ep: (ep.module.split(".")[0] != "tamtree_sdk", ep.group, ep.name)
+            key=lambda ep: (ep.module.split(".")[0] != _KERNEL_ROOT, ep.group, ep.name)
         )
         for entry_point in entry_points:
             self._load_entry_point(entry_point)

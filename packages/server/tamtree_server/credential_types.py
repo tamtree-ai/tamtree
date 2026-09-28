@@ -73,8 +73,14 @@ CREDENTIAL_TYPES: dict[str, CredentialTypeSpec] = {
     ),
     "aws_sigv4": CredentialTypeSpec(
         type="aws_sigv4",
-        display_name="AWS SigV4 (Bedrock)",
-        description="Per-workspace AWS access keys for signing Bedrock model calls.",
+        # §17.13: the same keys serve Cloud Function steps on AWS Lambda — the
+        # workspace-configured path, needing no AWS identity on the Tamtree host.
+        display_name="AWS access keys",
+        description=(
+            "Per-workspace AWS access keys, for Bedrock models and for Cloud Function "
+            "steps that call AWS Lambda. For Lambda, the keys need lambda:ListFunctions "
+            "and lambda:InvokeFunction."
+        ),
         auth_kind="api_key",
         fields=[
             CredentialFieldSpec(

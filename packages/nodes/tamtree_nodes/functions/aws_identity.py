@@ -28,6 +28,7 @@ __all__ = [
     "aws_credentials_for",
     "caller_principal_arn",
     "clear_cache",
+    "probe_keys",
     "probe_role",
 ]
 
@@ -64,7 +65,7 @@ async def assume_role(
 STS_REGIONS: frozenset[str] = frozenset(boto3.session.Session().get_available_regions("sts"))
 
 
-def _sts(region: str) -> Any:
+def _sts(region: str, keys: AwsCredentials | None = None) -> Any:
     """An STS client for `region`, which must be a region botocore lists.
 
     The region becomes the endpoint's hostname, and on the connection Test it is
@@ -73,8 +74,17 @@ def _sts(region: str) -> Any:
     send a request signed with its own AWS identity to a host the editor chose."""
     if region not in STS_REGIONS:
         raise IdentityUnavailable(f"{region!r} is not an AWS region")
+    signing = (
+        {}
+        if keys is None
+        else {
+            "aws_access_key_id": keys.access_key_id,
+            "aws_secret_access_key": keys.secret_access_key,
+            "aws_session_token": keys.session_token,
+        }
+    )
     return boto3.client(
-        "sts", region_name=region, endpoint_url=f"https://sts.{region}.amazonaws.com"
+        "sts", region_name=region, endpoint_url=f"https://sts.{region}.amazonaws.com", **signing
     )
 
 
@@ -146,6 +156,31 @@ NO_ROLE_ARN = (
     "this AWS role connection has no role ARN yet. Create the role with "
     "'Set up the role in AWS' on the connection, then paste its ARN here"
 )
+
+
+async def probe_keys(fields: Mapping[str, str], *, region: str) -> tuple[bool, str]:
+    """A connection test for `aws_sigv4` access keys: who AWS says they are.
+
+    GetCallerIdentity needs no permission, so this proves the keys are live, not
+    that they may call Lambda or Bedrock. Saying whose keys they are lets the
+    person check that against the policy they attached."""
+    try:
+        keys = await aws_credentials_for("aws_sigv4", fields, region=region, session_name="")
+        arn = await asyncio.to_thread(_caller_arn, keys, region)
+    except IdentityUnavailable as error:
+        return False, str(error)
+    return True, f"connected as {arn}"
+
+
+def _caller_arn(keys: AwsCredentials, region: str) -> str:
+    sts = _sts(region, keys)
+    try:
+        return str(sts.get_caller_identity()["Arn"])
+    except ClientError as error:
+        code = error.response.get("Error", {}).get("Code", "")
+        raise IdentityUnavailable(f"AWS refused these keys ({code or 'unknown error'})") from error
+    except BotoCoreError as error:
+        raise IdentityUnavailable(f"could not reach AWS ({type(error).__name__})") from error
 
 
 async def probe_role(*, role_arn: str, external_id: str, region: str) -> tuple[bool, str]:

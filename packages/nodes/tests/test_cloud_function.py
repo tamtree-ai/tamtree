@@ -265,6 +265,25 @@ async def test_an_access_key_connection_signs_with_its_own_keys() -> None:
     assert len(fake.calls) == 1
 
 
+async def test_access_keys_supply_the_region_when_the_step_names_none() -> None:
+    """Access keys carry their region as `aws_region_name`, as Bedrock stores it."""
+    regions: list[str] = []
+
+    def factory(creds: AwsCredentials, region: str, timeout: float, invoke: bool) -> _FakeLambda:
+        regions.append(region)
+        return _FakeLambda()
+
+    keys = {
+        "aws_access_key_id": "AKIA",
+        "aws_secret_access_key": "s",
+        "aws_region_name": "ap-southeast-2",
+    }
+    kit = _aws_kit({"aws_sigv4": keys}, _FakeLambda())
+    kit.function_providers(AwsLambdaProvider(client_factory=factory)).params(region="")
+    await kit.run()
+    assert regions == ["ap-southeast-2"]
+
+
 async def test_a_role_tamtree_cannot_assume_is_a_configuration_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

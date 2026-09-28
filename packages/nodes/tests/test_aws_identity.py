@@ -69,8 +69,38 @@ async def test_a_region_never_becomes_a_hostname(
     def no_client(*_: object, **__: object) -> None:
         raise AssertionError("an STS client was built for a region that is not one")
 
-    monkeypatch.setattr(aws_identity.boto3, "client", no_client)
+    monkeypatch.setattr("boto3.client", no_client)
     ok, message = await aws_identity.probe_role(role_arn=ROLE, external_id="x", region=region)
+    assert not ok and "is not an AWS region" in message
+
+
+async def test_access_keys_are_tested_by_asking_aws_whose_they_are(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, str]] = []
+
+    def caller(keys: AwsCredentials, region: str) -> str:
+        seen.append((keys.access_key_id, region))
+        return "arn:aws:iam::123456789012:user/tamtree-local"
+
+    monkeypatch.setattr(aws_identity, "_caller_arn", caller)
+    fields = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"}
+    ok, message = await aws_identity.probe_keys(fields, region="ap-southeast-2")
+    assert ok and message == "connected as arn:aws:iam::123456789012:user/tamtree-local"
+    assert seen == [("AKIA", "ap-southeast-2")]
+
+
+async def test_incomplete_or_badly_placed_keys_are_refused_before_any_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_client(*_: object, **__: object) -> None:
+        raise AssertionError("an STS client was built")
+
+    monkeypatch.setattr("boto3.client", no_client)
+    ok, message = await aws_identity.probe_keys({"aws_access_key_id": "AKIA"}, region="us-east-1")
+    assert not ok and "no access keys" in message
+    fields = {"aws_access_key_id": "AKIA", "aws_secret_access_key": "s"}
+    ok, message = await aws_identity.probe_keys(fields, region="attacker.example/")
     assert not ok and "is not an AWS region" in message
 
 

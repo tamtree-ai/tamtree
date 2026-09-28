@@ -238,6 +238,15 @@ async def test_connection(
             region=data.get("region", "").strip() or "us-east-1",
         )
         return ok, message, int((time.monotonic() - started) * 1000)
+    if type_ == "aws_sigv4":
+        # Access keys have no URL either: ask AWS whose keys they are.
+        from tamtree_nodes.functions.aws_identity import probe_keys
+
+        started = time.monotonic()
+        ok, message = await probe_keys(
+            data, region=data.get("aws_region_name", "").strip() or "us-east-1"
+        )
+        return ok, message, int((time.monotonic() - started) * 1000)
     test_url = spec.test_url_field and data.get(spec.test_url_field, "").strip()
     if not test_url:
         required = [field.name for field in spec.fields if field.required and field.secret]

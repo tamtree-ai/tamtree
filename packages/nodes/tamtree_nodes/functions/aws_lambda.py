@@ -218,7 +218,10 @@ class AwsLambdaProvider:
     # -- helpers ---------------------------------------------------------------
 
     def _region(self, conn: FunctionConnection, region: str | None) -> str:
-        chosen = (region or conn.fields.get("region") or "").strip()
+        # `region` on an `aws_role` connection, `aws_region_name` on access keys
+        # (the field name Bedrock's `aws_sigv4` payload already uses).
+        default = conn.fields.get("region") or conn.fields.get("aws_region_name")
+        chosen = (region or default or "").strip()
         if not chosen:
             raise FunctionMisconfigured("Choose the AWS region this function runs in.")
         if chosen not in LAMBDA_REGIONS:

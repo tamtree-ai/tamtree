@@ -32,6 +32,9 @@ import type { NodeRunState } from '../run';
 
 export interface StepPanelFooterProps {
   onRunFrom?: () => void;
+  /** The run button's verb. "Run from here" unless the step names what
+   *  running it does — a Cloud Function step says "Call your function". */
+  runLabel?: string;
   runFromDisabled?: boolean;
   runFromDisabledReason?: string;
   /** How many steps after this one a run from here would re-run. `0` means
@@ -63,6 +66,7 @@ function lastRunLine(state?: NodeRunState): string | null {
 
 export function StepPanelFooter({
   onRunFrom,
+  runLabel = 'Run from here',
   runFromDisabled,
   runFromDisabledReason,
   downstreamCount,
@@ -107,7 +111,7 @@ export function StepPanelFooter({
             onBlur={() => onScopeHover?.(false)}
             className="h-[38px] flex-1 rounded-md pointer-coarse:h-11"
           >
-            Run from here
+            {runLabel}
           </Button>
         )}
         {onDuplicate && (

@@ -65,6 +65,7 @@ import { CodePane, CodeRunButton } from './steppanel/CodePane';
 import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
 import { directReadHint } from './steppanel/direct-read';
 import { CloudFunctionPickerCard } from './steppanel/CloudFunctionPickerCard';
+import { CLOUD_FUNCTION_TYPE, cloudConnectionId, useCloudCallConfirm } from './steppanel/cloud-call-confirm';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { DataStrip } from './steppanel/DataStrip';
@@ -1710,6 +1711,16 @@ export function ParamPanel({
   // endpoint when `run` fires.
   const codeRun = useCodeRun(flowId, instance?.id ?? '', instance?.params ?? {}, runId);
 
+  // §17.13: running a Cloud Function step calls the customer's real function,
+  // so the first run on each connection asks first. Before the early return
+  // for the same reason as `codeRun`.
+  const cloudCall = useCloudCallConfirm(
+    onRunFrom,
+    manifest?.name === CLOUD_FUNCTION_TYPE && instance
+      ? cloudConnectionId(instance.params, instance.credentials)
+      : null,
+  );
+
   /* B3 — what this step's code can see, as one answer for three consumers: the
      `@` popup, the editor's data picker, and the workspace's panes. Computed
      here rather than inside each surface for the reason `useStepInput` was
@@ -1960,7 +1971,7 @@ export function ParamPanel({
   // §17.13: a Cloud Function step declares a slot for every connection type
   // any provider accepts, but only the chosen provider's apply — three slots
   // where one is usable reads as three things to fill in.
-  const isCloudFunction = manifest.name === 'tamtree.cloud_function';
+  const isCloudFunction = manifest.name === CLOUD_FUNCTION_TYPE;
   const cloudProvider = typeof values.provider === 'string' ? values.provider : 'https';
   const cloudSlotTypes = CLOUD_FUNCTION_CONNECTIONS[cloudProvider] ?? [];
   const slots = (manifest.credentials ?? []).filter(
@@ -2569,7 +2580,8 @@ export function ParamPanel({
           header action scrolls away on a body that is now one long scroll, and
           a footer one cannot. */}
       <StepPanelFooter
-        onRunFrom={onRunFrom}
+        onRunFrom={isCloudFunction ? cloudCall.run : onRunFrom}
+        runLabel={isCloudFunction ? 'Call your function' : undefined}
         runFromDisabled={runFromDisabled}
         runFromDisabledReason={runFromDisabledReason}
         downstreamCount={downstreamCount}
@@ -2580,6 +2592,7 @@ export function ParamPanel({
         onDelete={onDelete}
         readOnly={readOnly}
       />
+      {isCloudFunction && cloudCall.dialog}
 
       {/* C3 — the workspace. Rendered from here because it edits this panel's
           param through this panel's `onChange`; mounted (by portal) against the

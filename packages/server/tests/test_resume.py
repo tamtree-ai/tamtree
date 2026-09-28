@@ -211,7 +211,12 @@ async def test_a_callback_is_stored_spent_and_signalled(
     event = await _stored_event(stack, signal.event_ref)
     assert event.body == b'{"result": 42}'
     assert event.content_type == "application/json"
-    assert event.headers == {"content-type": "application/json", "webhook-id": "msg_1"}
+    # Only webhook-* and content-*: the authorization header never reaches a node.
+    assert event.headers == {
+        "content-type": "application/json",
+        "content-length": "14",
+        "webhook-id": "msg_1",
+    }
     assert event.signature_verified is False
     assert await _status(admin_engine, token_id) == "spent"
     async with admin_engine.begin() as conn:
@@ -404,25 +409,6 @@ class _WaitsForCallback:
         return {"main": [Item(json={**json.loads(event.body), **ctx.state()})]}
 
 
-class _NoRuns:
-    """RunStore double: this test is about the route and the wait, not rows."""
-
-    async def record_step(self, record: Any) -> None:
-        return None
-
-    async def transition_run(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-    async def budget_exceeded(self, workspace_id: str) -> bool:
-        return False
-
-    def __getattr__(self, name: str) -> Any:
-        async def _noop(*args: Any, **kwargs: Any) -> Any:
-            return None
-
-        return _noop
-
-
 async def test_the_route_resumes_a_real_waiting_workflow(
     admin_engine: AsyncEngine, app_engine: AsyncEngine, engine_role_engine: AsyncEngine
 ) -> None:
@@ -455,7 +441,8 @@ async def test_the_route_resumes_a_real_waiting_workflow(
             settings=EngineSettings(),
             object_store=store,
             flows=InMemoryFlowProvider({("flow-e2e", 1): flow}),
-            runs=_NoRuns(),
+            # No run store: this is about the route and the wait, not rows, and
+            # every run-row write is skipped when the seam is absent.
             resume_tokens=DbResumeTokenStore(
                 engine_role_engine, crypto, public_url="https://tamtree.test"
             ),

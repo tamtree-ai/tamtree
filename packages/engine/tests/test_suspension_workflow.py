@@ -118,7 +118,7 @@ def _manifest(name: str) -> NodeManifest:
             "kind": "action",
             "inputs": [{"name": "main"}],
             "outputs": [{"name": "main"}],
-            "params": [],
+            "params": [{"name": "max_wait_s", "label": "Max wait", "type": "number"}],
         }
     )
 
@@ -271,20 +271,20 @@ def _run_input(run_id: str) -> RunInput:
     return RunInput(run_id=run_id, flow_id="flow-1", flow_version=1, workspace_id=WS)
 
 
-@pytest.fixture(scope="module")
-async def env() -> AsyncIterator[WorkflowEnvironment]:
+@pytest.fixture
+async def client() -> AsyncIterator[Client]:
+    """A fresh time-skipping environment per test. These tests deliver
+    callbacks while a step waits, which only works while time stands still;
+    in a shared environment a wait skipped by an earlier test (a timeout, a
+    poll schedule) left time unlocked for the ones after it — reproducibly in
+    the full suite — and they raced a skipped hour instead."""
     environment = await WorkflowEnvironment.start_time_skipping(
         data_converter=pydantic_data_converter
     )
     try:
-        yield environment
+        yield environment.client
     finally:
         await environment.shutdown()
-
-
-@pytest.fixture
-def client(env: WorkflowEnvironment) -> Client:
-    return env.client
 
 
 @pytest.fixture(autouse=True)
@@ -354,8 +354,8 @@ async def test_a_callback_that_never_comes_times_the_step_out(client: Client) ->
     doubles = _Run(_flow("test.callback", params={"max_wait_s": 3600}))
     async with create_worker(client, doubles.ctx, TQ_DEFAULT):
         handle = await _start(client, "s-timeout")
-        with pytest.raises(WorkflowFailureError):
-            await handle.result()
+        # A failed run finalizes and returns `failed`; it does not raise.
+        assert (await handle.result()).status == "failed"
 
     [token_id] = doubles.token_ids()
     assert doubles.tokens.records[token_id].status == "revoked"
@@ -409,8 +409,7 @@ async def test_a_failed_resume_with_no_retries_left_fails_the_step(client: Clien
             "the step suspended",
         )
         await doubles.deliver(handle, "s-noretry", doubles.token_ids()[0], b"x")
-        with pytest.raises(WorkflowFailureError):
-            await handle.result()
+        assert (await handle.result()).status == "failed"
     assert len(CallbackNode.resumes) == 1
     assert len(doubles.token_ids()) == 1
 
@@ -449,10 +448,10 @@ async def test_a_suspend_without_resume_fails_the_step_as_the_plugins_fault(
 ) -> None:
     doubles = _Run(_flow("test.no_resume"))
     async with create_worker(client, doubles.ctx, TQ_DEFAULT):
-        with pytest.raises(WorkflowFailureError):
-            await client.execute_workflow(
-                PipelineWorkflow.run, _run_input("s-nores"), id="run-s-nores", task_queue=TQ_DEFAULT
-            )
+        output = await client.execute_workflow(
+            PipelineWorkflow.run, _run_input("s-nores"), id="run-s-nores", task_queue=TQ_DEFAULT
+        )
+        assert output.status == "failed"
     [token_id] = doubles.token_ids()
     assert doubles.tokens.records[token_id].status == "revoked"
     failed = [s for s in doubles.runs.steps if s.node_id == "fn" and s.status == "failed"]
@@ -462,13 +461,13 @@ async def test_a_suspend_without_resume_fails_the_step_as_the_plugins_fault(
 async def test_a_suspend_inside_a_task_group_fails_rather_than_hangs(client: Client) -> None:
     doubles = _Run(_flow("test.task_group"))
     async with create_worker(client, doubles.ctx, TQ_DEFAULT):
-        with pytest.raises(WorkflowFailureError):
-            await asyncio.wait_for(
-                client.execute_workflow(
-                    PipelineWorkflow.run, _run_input("s-tg"), id="run-s-tg", task_queue=TQ_DEFAULT
-                ),
-                timeout=30,
-            )
+        output = await asyncio.wait_for(
+            client.execute_workflow(
+                PipelineWorkflow.run, _run_input("s-tg"), id="run-s-tg", task_queue=TQ_DEFAULT
+            ),
+            timeout=30,
+        )
+        assert output.status == "failed"
     failed = [s for s in doubles.runs.steps if s.node_id == "fn" and s.status == "failed"]
     assert failed and "concurrent tasks" in (failed[-1].error or {}).get("message", "")
     [token_id] = doubles.token_ids()

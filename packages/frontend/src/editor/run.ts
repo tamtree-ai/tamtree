@@ -26,6 +26,31 @@ export interface NodeRunState {
    *  be shown, but clearing it is the honest answer to "when did the step
    *  that already finished start ticking" — nobody's asking anymore. */
   startedAt: number | null;
+  /** §17.13: the step handed its work off and is waiting — for a callback to
+   *  its resume URL, or on a poll schedule — until `deadline` (ISO). Set by
+   *  `step_waiting`, cleared by the step's next `step_start`/`step_complete`.
+   *  The run stays `running`; this is what turns a spinner into "Waiting for
+   *  callback · 58 min left". */
+  waiting?: RunWaiting | null;
+}
+
+export interface RunWaiting {
+  kind: 'callback' | 'poll';
+  deadline: string;
+}
+
+/** The tile's words for a waiting step, at `now` (ms). Minutes while under
+ *  two hours, then hours, then days — the precision a person waiting wants. */
+export function waitingLabel(waiting: RunWaiting, now: number): string {
+  const what = waiting.kind === 'poll' ? 'Checking on the job' : 'Waiting for callback';
+  const left = Date.parse(waiting.deadline) - now;
+  if (!Number.isFinite(left)) return what;
+  if (left <= 0) return `${what} · time is up`;
+  const minutes = Math.ceil(left / 60_000);
+  if (minutes < 120) return `${what} · ${minutes} min left`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${what} · ${hours} h left`;
+  return `${what} · ${Math.round(hours / 24)} d left`;
 }
 
 export type ChatRunStatus =
@@ -202,6 +227,12 @@ interface StepStartPayload extends WirePayloadBase, StepPathFields {
   event: 'step_start';
   step_id: string;
 }
+interface StepWaitingPayload extends WirePayloadBase, StepPathFields {
+  event: 'step_waiting';
+  step_id: string;
+  kind: 'callback' | 'poll';
+  deadline: string;
+}
 interface StepCompletePayload extends WirePayloadBase, StepPathFields {
   event: 'step_complete';
   step_id: string;
@@ -309,6 +340,7 @@ interface ComposerDonePayload extends WirePayloadBase {
 
 type KnownEvent =
   | StepStartPayload
+  | StepWaitingPayload
   | StepCompletePayload
   | RunCompletePayload
   | RunFailedPayload
@@ -390,6 +422,7 @@ export function idleChatProgress(startedAt: number = Date.now()): RunProgress {
 
 const KNOWN_EVENTS = new Set([
   'step_start',
+  'step_waiting',
   'step_complete',
   'run_complete',
   'run_failed',
@@ -544,9 +577,28 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             stepStatus: null,
             error: null,
             startedAt: now(),
+            waiting: null,
           },
         },
       };
+    case 'step_waiting': {
+      const current = progress.nodes[data.step_id];
+      return {
+        ...progress,
+        nodes: {
+          ...progress.nodes,
+          [data.step_id]: {
+            status: 'running',
+            outputRef: null,
+            durationMs: null,
+            stepStatus: null,
+            error: null,
+            startedAt: current?.startedAt ?? now(),
+            waiting: { kind: data.kind, deadline: data.deadline },
+          },
+        },
+      };
+    }
     case 'step_complete':
       return {
         ...progress,
@@ -560,6 +612,7 @@ function applyRunEventUnsorted(progress: RunProgress, data: unknown): RunProgres
             stepStatus: data.status,
             error: null,
             startedAt: null,
+            waiting: null,
           },
         },
       };

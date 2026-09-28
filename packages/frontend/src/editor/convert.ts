@@ -30,6 +30,7 @@ import type {
 import { TILE_SIZE } from './tiles';
 import { DEFAULT_NODE_SETTINGS } from './types';
 import type { TileRunState } from './run-graph';
+import type { RunWaiting } from './run';
 
 export interface TamtreeNodeData {
   instance: NodeInstance;
@@ -68,6 +69,9 @@ export interface TamtreeNodeData {
    *  Undefined outside a run; null once the step is no longer running — see
    *  `NodeRunState.startedAt`. */
   startedAt?: number | null;
+  /** §17.13: the step is suspended, waiting for a callback or a poll, until a
+   *  deadline (`NodeRunState.waiting`). Undefined outside a run. */
+  runWaiting?: RunWaiting | null;
   /** A7: the SSE stream carrying this run has been down long enough to say so
    *  (`RunProgress.connection`). The tile keeps its last known state — that is
    *  the honest thing to do with no news — but stops *animating* it: a pulsing

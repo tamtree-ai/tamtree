@@ -314,6 +314,16 @@ _CONNECTOR_TYPES: dict[str, CredentialTypeSpec] = {
                 secret=True,
                 required=False,
             ),
+            # §17.13: whether a callback to a waiting step must carry a valid
+            # Standard Webhooks signature made with the signing secret. On
+            # whenever a secret is set, unless this says "no".
+            CredentialFieldSpec(
+                name="require_signed_callbacks",
+                label="Require signed callbacks (yes/no)",
+                secret=False,
+                required=False,
+                placeholder="yes",
+            ),
         ],
     ),
     # §17.13: a role in the customer's AWS account that Tamtree assumes — no

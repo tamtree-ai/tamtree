@@ -204,6 +204,7 @@ def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIs
         issue = _over_max_value(node, param)
         if issue is not None:
             issues.append(issue)
+    issues.extend(_violated_constraints(node, manifest))
     declared_credentials = {req.type for req in manifest.credentials}
     for credential_type in node.credentials:
         if credential_type not in declared_credentials:
@@ -221,6 +222,28 @@ def _check_node(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIs
                     f"required credential slot {requirement.type!r} is unresolved",
                     node_id=node.id,
                     field=requirement.type,
+                )
+            )
+    return issues
+
+
+def _violated_constraints(node: NodeInstance, manifest: NodeManifest) -> list[ValidationIssue]:
+    """§17.2 `ParamConstraint`: stored combinations the node refuses. A param
+    left unset counts as its default; an `{{ }}` expression is unknown until
+    the run, so it never matches (the node re-checks when it runs)."""
+    defaults = {param.name: param.default for param in manifest.params}
+    issues: list[ValidationIssue] = []
+    for constraint in manifest.constraints:
+        matched = True
+        for name, values in constraint.when.items():
+            value = node.params.get(name, defaults.get(name))
+            if (isinstance(value, str) and "{{" in value) or value not in values:
+                matched = False
+                break
+        if matched:
+            issues.append(
+                ValidationIssue(
+                    constraint.message, node_id=node.id, field=next(iter(constraint.when))
                 )
             )
     return issues

@@ -396,7 +396,8 @@ Every node type registered in a stock instance, straight from its `NodeManifest`
 | `input_data` | `collection` | no | `[]` | Tamtree works these out before the call, then sends them. The function just reads the value. |
 | `body` | `json` | no | `{}` |  |
 | `wait_for` | `options` | no | `result` |  |
-| `timeout_s` | `number` | no | `60` | Up to 300 seconds (5 minutes). Longer jobs will be able to call back when they finish. |
+| `timeout_s` | `number` | no | `60` | Up to 300 seconds (5 minutes). For a longer job, wait for a callback or poll instead. |
+| `max_wait_s` | `number` | no | `3600.0` | How long the step waits for the job to finish. Nothing runs on Tamtree while it waits. |
 | `batch` | `options` | no | `per_run` |  |
 | `max_concurrency` | `number` | no | `4` |  |
 | `max_invocations` | `number` | no | `100` | A guard for your bill: the step refuses to start more calls than this in one run. |

@@ -238,14 +238,19 @@ class ExecutionContext(Protocol):
     # `run.mode` — so the far side can skip what a trial should not do (send the
     # email, charge the card). A method, not an attribute, like `variables()`.
 
-    async def prepare_resume(self, *, max_wait_s: float) -> ResumeHandle: ...
+    async def prepare_resume(
+        self, *, max_wait_s: float, signing_connection: str | None = None
+    ) -> ResumeHandle: ...
 
     # §17.13 step suspension (`suspension.py`): a single-use resume URL for this
     # step, valid for `max_wait_s` (capped by the deployment's
     # `TAMTREE_MAX_SUSPEND_S`). Call it *before* handing work to something that
     # will call back, because the callback may arrive before the step has
     # suspended — the platform keeps it. A step that fails after preparing has
-    # its token revoked on the way out.
+    # its token revoked on the way out. `signing_connection` names the
+    # credential *type* this step is bound to whose `signing_secret` the
+    # callback is verified against (Standard Webhooks); the platform resolves
+    # the binding, so the node never handles a credential id.
 
     def suspend(self, how: CallbackWait | PollWait, *, state: dict[str, Any]) -> NoReturn: ...
 

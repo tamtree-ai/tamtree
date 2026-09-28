@@ -454,6 +454,7 @@ class FakeExecutionContext:
         # side without a real token table.
         self._state = dict(state or {})
         self.resume_handles: list[ResumeHandle] = []
+        self.signing_connections: list[str | None] = []
         self.searches: list[dict[str, Any]] = []  # what `knowledge_search` was asked for
         self.checks: list[dict[str, Any]] = []  # what `check` was asked for
         self._binaries: dict[str, bytes] = {}
@@ -539,7 +540,9 @@ class FakeExecutionContext:
     def run_mode(self) -> Literal["live", "test"]:
         return self._run_mode
 
-    async def prepare_resume(self, *, max_wait_s: float) -> ResumeHandle:
+    async def prepare_resume(
+        self, *, max_wait_s: float, signing_connection: str | None = None
+    ) -> ResumeHandle:
         """§17.13: a handle with a recognisable fake URL. No ceiling applies
         here — `TAMTREE_MAX_SUSPEND_S` is the deployment's, not the node's."""
         number = len(self.resume_handles) + 1
@@ -549,6 +552,7 @@ class FakeExecutionContext:
             expires_at=datetime.now(UTC) + timedelta(seconds=max_wait_s),
         )
         self.resume_handles.append(handle)
+        self.signing_connections.append(signing_connection)
         return handle
 
     def suspend(self, how: CallbackWait | PollWait, *, state: dict[str, Any]) -> NoReturn:

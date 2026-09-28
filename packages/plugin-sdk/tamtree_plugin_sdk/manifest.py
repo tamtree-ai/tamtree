@@ -366,6 +366,22 @@ class CredentialRequirement(BaseModel):
     required: bool = True
 
 
+class ParamConstraint(BaseModel):
+    """A combination of stored param values a node refuses at save (§17.2,
+    added for the Cloud Function node, `CONTRACTS_VERSION` 2.1.0).
+
+    `when` maps param names to the values that trigger the refusal; the
+    constraint applies when **every** listed param holds one of its values —
+    the stored literal, or the param's default when unset. A value that is an
+    `{{ }}` expression is not known until run time, so it never matches here;
+    the node checks again when it runs. `message` is the author's sentence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    when: dict[str, list[Any]]
+    message: str
+
+
 class NodeManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -388,6 +404,9 @@ class NodeManifest(BaseModel):
     params: list[ParamField]
     credentials: list[CredentialRequirement] = []
     http: HttpOperationSpec | None = None  # declarative connectors (WS2)
+    # Cross-field refusals checked at save (`ParamConstraint`). Defaulted, so
+    # every manifest ever written is unchanged.
+    constraints: list[ParamConstraint] = []
 
     @model_validator(mode="after")
     def _names_unique(self) -> "NodeManifest":
@@ -398,4 +417,12 @@ class NodeManifest(BaseModel):
         param_names = [p.name for p in self.params]
         if len(param_names) != len(set(param_names)):
             raise ValueError(f"manifest {self.name!r}: duplicate param names in {param_names}")
+        for constraint in self.constraints:
+            unknown = sorted(set(constraint.when) - set(param_names))
+            if unknown or not constraint.when:
+                raise ValueError(
+                    f"manifest {self.name!r}: a constraint names unknown params {unknown}"
+                    if unknown
+                    else f"manifest {self.name!r}: a constraint must name at least one param"
+                )
         return self

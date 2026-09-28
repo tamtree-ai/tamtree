@@ -301,3 +301,104 @@ async def test_a_missing_region_is_a_configuration_error() -> None:
     kit = _aws_kit({"aws_sigv4": keys}, _FakeLambda()).params(region="")
     with pytest.raises(NodeConfigurationError, match="region"):
         await kit.run()
+
+
+# -- F2.5: long jobs suspend the step ------------------------------------------------
+
+
+async def test_a_callback_step_sends_its_resume_url_and_suspends() -> None:
+    from datetime import UTC, datetime
+
+    from tamtree_plugin_sdk import CallbackWait, ResumeEvent
+
+    kit = _kit(httpx.Response(202)).params(wait_for="callback", max_wait_s=600)
+    suspended = await kit.run_until_suspended()
+
+    assert isinstance(suspended.how, CallbackWait)
+    [handle] = kit.resume_handles
+    envelope = json.loads(kit.requests[0].content)
+    assert envelope["callback"]["url"] == handle.url
+    assert suspended.state == {
+        "provider": "https",
+        "mode": "envelope",
+        "function": "",
+        "region": None,
+    }
+
+    body = json.dumps({"items": [{"json": {"done": True}}], "logs": ["finished"]}).encode()
+    outputs = await kit.state(suspended.state).resume(
+        ResumeEvent(body=body, content_type="application/json", received_at=datetime.now(UTC))
+    )
+    assert [item.json_ for item in outputs["main"]] == [{"done": True}]
+
+
+async def test_a_callback_step_asks_for_signatures_from_its_signed_connection() -> None:
+    kit = _kit(httpx.Response(202)).params(wait_for="callback")
+    await kit.run_until_suspended()
+    assert kit._last_context is not None
+    assert kit._last_context.signing_connections == ["https_function"]
+
+    unsigned = (
+        _kit(httpx.Response(202))
+        .credentials({"https_function": {"url": "https://fn.example.com/run"}})
+        .params(wait_for="callback")
+    )
+    await unsigned.run_until_suspended()
+    assert unsigned._last_context is not None
+    assert unsigned._last_context.signing_connections == [None]
+
+
+async def test_a_callback_the_function_reports_as_an_error_fails_the_step() -> None:
+    from datetime import UTC, datetime
+
+    from tamtree_plugin_sdk import ResumeEvent
+
+    kit = _kit(httpx.Response(202)).params(wait_for="callback")
+    suspended = await kit.run_until_suspended()
+    body = json.dumps({"items": [], "error": "out of memory"}).encode()
+    with pytest.raises(StepExecutionError, match="out of memory"):
+        await kit.state(suspended.state).resume(
+            ResumeEvent(body=body, content_type="application/json", received_at=datetime.now(UTC))
+        )
+
+
+async def test_a_polling_step_parks_the_status_url_and_polls_it() -> None:
+    from tamtree_plugin_sdk import PollWait
+
+    kit = _kit(httpx.Response(202, headers={"location": "/jobs/7", "retry-after": "12"})).params(
+        wait_for="polling", max_wait_s=900
+    )
+    suspended = await kit.run_until_suspended()
+    assert isinstance(suspended.how, PollWait)
+    assert suspended.how.first_after_s == 12
+    assert suspended.how.max_wait_s == 900
+    assert suspended.state["handle"]["status_url"] == "https://fn.example.com/jobs/7"
+
+    pending = await kit.state(suspended.state).responses([httpx.Response(202)]).poll()
+    assert not pending.done
+
+    done = await kit.responses(
+        [httpx.Response(200, json={"items": [{"json": {"rows": 40}}]})]
+    ).poll()
+    assert done.done and done.output is not None
+    assert [item.json_ for item in done.output["main"]] == [{"rows": 40}]
+    assert str(kit.requests[-1].url) == "https://fn.example.com/jobs/7"
+
+
+async def test_a_long_job_is_one_call_with_all_items() -> None:
+    kit = _kit(httpx.Response(202), items=2).params(wait_for="callback", batch="per_item")
+    with pytest.raises(NodeConfigurationError, match="one call with all its items"):
+        await kit.run()
+    assert kit.requests == []
+
+
+async def test_a_raw_body_cannot_carry_a_callback_url() -> None:
+    kit = _kit(httpx.Response(202)).params(wait_for="callback", mode="raw", body={})
+    with pytest.raises(NodeConfigurationError, match="Until a webhook is called"):
+        await kit.run()
+
+
+def test_the_manifest_refuses_both_combinations_at_save() -> None:
+    whens = [constraint.when for constraint in CloudFunctionNode.manifest.constraints]
+    assert {"batch": ["per_item"], "wait_for": ["callback", "polling"]} in whens
+    assert {"mode": ["raw"], "wait_for": ["callback"]} in whens

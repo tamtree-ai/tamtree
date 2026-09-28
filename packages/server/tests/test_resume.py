@@ -333,7 +333,10 @@ async def test_a_wrong_signature_is_refused_even_when_not_required(
 ) -> None:
     ws_id, run_id = await _seed_run(admin_engine)
     cred = await _seed_connection(
-        app_engine, stack.crypto, ws_id, {"url": "https://fn.example", "signing_secret": SECRET}
+        app_engine,
+        stack.crypto,
+        ws_id,
+        {"url": "https://fn.example", "signing_secret": SECRET, "require_signed_callbacks": "no"},
     )
     path, _, _, _ = await _token(stack, admin_engine, connection_id=cred, ws_run=(ws_id, run_id))
     body = b"{}"
@@ -479,3 +482,20 @@ async def test_the_route_resumes_a_real_waiting_workflow(
     doc = await store.get_json(step_output_key(ws_id, run_id, "fn"))
     assert isinstance(doc, dict)
     assert doc["main"][0]["json"] == {"result": "ok", "job": "j-e2e"}
+
+
+async def test_a_signing_secret_requires_signed_callbacks_by_default(
+    stack: _Stack,
+    ingress: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    app_engine: AsyncEngine,
+) -> None:
+    ws_id, run_id = await _seed_run(admin_engine)
+    cred = await _seed_connection(
+        app_engine, stack.crypto, ws_id, {"url": "https://fn.example", "signing_secret": SECRET}
+    )
+    path, token_id, _, _ = await _token(
+        stack, admin_engine, connection_id=cred, ws_run=(ws_id, run_id)
+    )
+    assert (await ingress.post(path, content=b"{}")).status_code == 401
+    assert await _status(admin_engine, token_id) == "prepared"

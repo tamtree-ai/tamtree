@@ -2521,6 +2521,8 @@ function FlowCanvasInner({
         // rather than in its own effect because it always changes in lockstep
         // with `status` (both come off the same `state`).
         const startedAt = state?.startedAt;
+        // §17.13: a suspended step's wait, for the tile's countdown.
+        const runWaiting = state?.waiting ?? null;
         // A7: the stream carrying this run has stopped delivering. The tile
         // keeps what it knows and stops animating it — see `TamtreeNodeData`.
         const runStale = live?.connection === 'lost' || undefined;
@@ -2529,13 +2531,22 @@ function FlowCanvasInner({
           node.data.runError === runError &&
           node.data.runId === runId &&
           node.data.startedAt === startedAt &&
+          node.data.runWaiting === runWaiting &&
           node.data.runStale === runStale
         ) {
           return node;
         }
         return {
           ...node,
-          data: { ...node.data, runStatus: status, runError, runId, startedAt, runStale },
+          data: {
+            ...node.data,
+            runStatus: status,
+            runError,
+            runId,
+            startedAt,
+            runWaiting,
+            runStale,
+          },
         };
       }),
     );

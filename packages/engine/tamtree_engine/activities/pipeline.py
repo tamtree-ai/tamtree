@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import time
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -3748,7 +3749,9 @@ class _NodeExecutionContext:
         version running, and the flag follows the definition, not the trigger."""
         return "test" if self._run.flow_version == 0 or self._run.simulate else "live"
 
-    async def prepare_resume(self, *, max_wait_s: float) -> ResumeHandle:
+    async def prepare_resume(
+        self, *, max_wait_s: float, signing_connection: str | None = None
+    ) -> ResumeHandle:
         """§17.13: mint this step's resume token. The signal target is fixed
         now, from `activity.info()`, because the callback can arrive before the
         activity returns — and a step in a loop or sub-flow runs in a child
@@ -3773,10 +3776,23 @@ class _NodeExecutionContext:
                 attempt=_attempt(),
                 purpose="node_callback",
                 expires_at=datetime.now(UTC) + timedelta(seconds=wait_s),
+                connection_id=self._bound_credential_id(signing_connection),
             )
         )
         self.prepared_tokens.append(handle.token_id)
         return handle
+
+    def _bound_credential_id(self, credential_type: str | None) -> str | None:
+        """The credential this step binds for `credential_type`, when it is a
+        stored one (a uuid). A secret reference resolves elsewhere and cannot
+        vouch for a callback, so it is not recorded."""
+        if credential_type is None:
+            return None
+        bound = self._node.credentials.get(credential_type)
+        try:
+            return str(uuid.UUID(bound)) if bound else None
+        except ValueError:
+            return None
 
     def suspend(self, how: CallbackWait | PollWait, *, state: dict[str, Any]) -> NoReturn:
         """§17.13: raise `StepSuspended`. The node-step activity turns it into

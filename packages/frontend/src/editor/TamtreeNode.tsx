@@ -84,6 +84,8 @@ import { canvasTapProps, counterScaleStyle, useCanvasCounterScale } from './canv
 import type { CanvasNode, TamtreeNodeData } from './convert';
 import { isKnowledgeBound, knowledgeSubtitle } from './knowledge-nodes';
 import { formatStepDuration } from './last-run';
+import { waitingLabel } from './run';
+import { useNow } from '../hooks/useNow';
 import { isChildFlowStep, subflowSubtitle, type SubflowSummary } from './subflow-nodes';
 import { DATA_PORT_TYPES } from './ports';
 import { tileFromStatus, type TileRunState } from './run-graph';
@@ -300,8 +302,14 @@ export const TamtreeNode = memo(function TamtreeNode({
      up off a connection that stopped delivering is the most literal form of
      stale state shown as current — it is *generating* new numbers from old
      news. It freezes; the run chip says why. */
+  /* §17.13: a suspended step is not "running for 14 min" — nothing runs while
+     it waits. It says what it is waiting for and how long it has left, on a
+     half-minute tick; a stale stream freezes it like the elapsed. */
+  const waiting = runStatus === 'running' && !data.runStale ? (data.runWaiting ?? null) : null;
+  const now = useNow(30_000);
+  const waitingText = waiting ? waitingLabel(waiting, now) : null;
   const elapsed = useTickingElapsed(
-    runStatus === 'running' && !data.runStale ? startedAt : null,
+    runStatus === 'running' && !data.runStale && !waiting ? startedAt : null,
   );
 
   // Below `LABEL_COLLAPSE_ZOOM` the pill's text is unreadable anyway, so it
@@ -762,6 +770,17 @@ export const TamtreeNode = memo(function TamtreeNode({
             the subtitle and tags, joined ' · '. A convergence, not a
             conflict: this is exactly the line the mock already draws under
             every node's name. */}
+        {waitingText && !collapsed && (
+          <span
+            role="status"
+            title={waitingText}
+            className="max-w-[150px] truncate text-xs font-semibold tabular-nums"
+            style={{ color: 'var(--brand-ink)' }}
+          >
+            {waitingText}
+          </span>
+        )}
+
         {elapsed && !collapsed && (
           <span
             role="status"
@@ -779,7 +798,7 @@ export const TamtreeNode = memo(function TamtreeNode({
             slot then), and returns the moment it stops. Selection-driven
             first, same `opacity-100`/`group-hover` split as the trailing `+`
             — a tablet's tap selects; a mouse can also just hover. */}
-        {!elapsed && data.lastRun && !collapsed && runStatus !== 'running' && (
+        {!elapsed && !waitingText && data.lastRun && !collapsed && runStatus !== 'running' && (
           <span
             role="status"
             title={data.lastRun.label}

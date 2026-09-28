@@ -291,7 +291,8 @@ async def _check_signature(deps: V1Deps, found: _Token, request: Request, body: 
 
 async def _signing_policy(deps: V1Deps, found: _Token) -> tuple[str | None, bool]:
     """The token's connection's `signing_secret`, and whether it requires
-    signed callbacks (`require_signed_callbacks`). No connection, no policy."""
+    signed callbacks: yes whenever a secret is set, unless
+    `require_signed_callbacks` says no. No connection, no policy."""
     if found.connection_id is None or deps.crypto is None:
         return None, False
     from tamtree_server.credentials import EnvelopeEncryptionProvider
@@ -307,8 +308,15 @@ async def _signing_policy(deps: V1Deps, found: _Token) -> tuple[str | None, bool
         await _audit(deps, found, "rejected", reason="connection_gone")
         raise ApiError(410, "gone", _GONE) from None
     secret = (fields.get("signing_secret") or "").strip() or None
-    required = str(fields.get("require_signed_callbacks") or "").lower() in ("true", "1", "yes")
-    return secret, required and secret is not None
+    # On by default whenever there is a secret to sign with (§3.4); only an
+    # explicit no turns it off.
+    opted_out = str(fields.get("require_signed_callbacks") or "").strip().lower() in (
+        "no",
+        "false",
+        "0",
+        "off",
+    )
+    return secret, secret is not None and not opted_out
 
 
 async def _audit(deps: V1Deps, found: _Token, result: str, **extra: Any) -> None:

@@ -2133,6 +2133,19 @@ What this section will specify, in brief:
     names one.
   - The worker may create a workspace's first DEK to seal the token (`tamtree_engine` INSERT on
     `workspace_keys`).
+- **The Cloud Function node's long jobs (F2.5).** *Wait for* gains "A callback when it finishes"
+  and "Polling until it finishes", with `max_wait_s` (default 1 h).
+  - Callback mode puts `ctx.prepare_resume(...)`'s URL in the envelope's `callback`. When the
+    connection has a signing secret, the token records that credential
+    (`prepare_resume(signing_connection=<type>)`), so the resume route verifies the callback. That
+    check is on by default and turns off only with `require_signed_callbacks: no`.
+  - Polling parks the provider's 202 + status URL in the step's state.
+  - `resume` reads the callback exactly like a sync reply, and `poll` asks the provider.
+  - A long job is always one call. `per_item` with callback/polling, and a raw body with callback,
+    are refused at save through the new manifest-level **`ParamConstraint`** (§17.2: `when` param
+    values → a message; a param left unset counts as its default, and an expression never matches).
+    The node checks both again when it runs.
+  - The canvas shows a waiting step as "Waiting for callback · N min left".
 
 ---
 

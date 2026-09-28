@@ -20,8 +20,13 @@ is a `NodeConfigurationError` and is never retried. A call that ran into
 trouble — the function failed, the platform throttled, the network dropped —
 is a `StepExecutionError`, and the step's own retry setting decides.
 
-Waiting for a callback or polling a long job arrive with step suspension
-(§17.13, F2); until then a step waits for the result, or for nothing.
+**Long jobs suspend the step** (§17.13 step suspension). With *Wait for: A
+callback*, the envelope carries a single-use `callback.url`; the function (or
+whatever it hands the job to) POSTs its result there, and the step finishes in
+`resume`. With *Wait for: Polling*, the provider's 202 + status URL is parked,
+and `poll` checks it on a growing schedule. Either way the step holds no worker
+while it waits, up to *Give up after*. One suspension belongs to one step, so a
+long job is always one call with all the items.
 """
 
 import asyncio
@@ -36,6 +41,8 @@ from tamtree_plugin_sdk import (
     SYNC_CEILING_S,
     Accepted,
     AwsCredentials,
+    CallbackWait,
+    EnvelopeCallback,
     EnvelopeItem,
     EnvelopeRequest,
     EnvelopeResponse,
@@ -54,6 +61,9 @@ from tamtree_plugin_sdk import (
     NodeConfigurationError,
     NodeManifest,
     PollHandle,
+    PollOutcome,
+    PollWait,
+    ResumeEvent,
     StepExecutionError,
 )
 from tamtree_plugin_sdk.functions import FunctionError, FunctionMisconfigured
@@ -64,8 +74,11 @@ from tamtree_nodes.utility import _manifest
 
 __all__ = ["CloudFunctionNode", "parse_reply"]
 
-#: What a step may wait for today. Callback and polling join with F2.
-_WAIT_MODES = ("result", "nothing")
+#: What a step may wait for (§1.1). A provider may offer fewer (`limits()`).
+_WAIT_MODES = ("result", "callback", "polling", "nothing")
+_LONG_JOB = ("callback", "polling")
+_MAX_WAIT_DEFAULT_S = 3600.0
+_MAX_WAIT_CAP_S = 7 * 24 * 3600
 _MAX_CONCURRENCY = 32
 _EXCERPT = 300
 
@@ -161,6 +174,8 @@ class CloudFunctionNode:
                 "default": "result",
                 "options": [
                     {"value": "result", "label": "The result"},
+                    {"value": "callback", "label": "A callback when it finishes"},
+                    {"value": "polling", "label": "Polling until it finishes"},
                     {"value": "nothing", "label": "Nothing (start it and move on)"},
                 ],
             },
@@ -175,8 +190,20 @@ class CloudFunctionNode:
                 "max_value": SYNC_CEILING_S,
                 "display_options": {"show": {"wait_for": ["result"]}},
                 "description": (
-                    "Up to 300 seconds (5 minutes). Longer jobs will be able to call "
-                    "back when they finish."
+                    "Up to 300 seconds (5 minutes). For a longer job, wait for a callback "
+                    "or poll instead."
+                ),
+            },
+            {
+                "name": "max_wait_s",
+                "label": "Give up after (seconds)",
+                "type": "number",
+                "default": _MAX_WAIT_DEFAULT_S,
+                "max_value": _MAX_WAIT_CAP_S,
+                "display_options": {"show": {"wait_for": list(_LONG_JOB)}},
+                "description": (
+                    "How long the step waits for the job to finish. Nothing runs on "
+                    "Tamtree while it waits."
                 ),
             },
             {
@@ -208,6 +235,24 @@ class CloudFunctionNode:
                 ),
             },
         ],
+        # §1.2 (review R7): refused at save, and again when the step runs.
+        constraints=[
+            {
+                "when": {"batch": ["per_item"], "wait_for": list(_LONG_JOB)},
+                "message": (
+                    "A step that waits for a callback or polls makes one call with all "
+                    "its items. Set Calls to 'One call with all items'."
+                ),
+            },
+            {
+                "when": {"mode": ["raw"], "wait_for": ["callback"]},
+                "message": (
+                    "A body you build has no envelope to carry the callback URL. Wait for "
+                    "nothing here, and add a Wait step set to 'Until a webhook is called' "
+                    "with {{ $execution.resume_url }} in this body."
+                ),
+            },
+        ],
     )
 
     async def execute(self, ctx: ExecutionContext) -> dict[str, list[Item]]:
@@ -235,6 +280,19 @@ class CloudFunctionNode:
 
         items = ctx.input_items() or [Item()]
         per_item = str(ctx.param("batch") or "per_run") == "per_item"
+        mode = str(ctx.param("mode") or "envelope")
+        if wait in _LONG_JOB:
+            if per_item:
+                raise NodeConfigurationError(
+                    "Cloud Function: a step that waits for a callback or polls makes one "
+                    "call with all its items. Set Calls to 'One call with all items'."
+                )
+            if mode == "raw" and wait == "callback":
+                raise NodeConfigurationError(
+                    "Cloud Function: a body you build has no envelope to carry the callback "
+                    "URL. Wait for nothing, and add a Wait step set to 'Until a webhook is "
+                    "called'."
+                )
         batches = [[item] for item in items] if per_item else [items]
         cap = int(_number(ctx, "max_invocations", default=100))
         if len(batches) > cap:
@@ -244,11 +302,14 @@ class CloudFunctionNode:
                 "all items."
             )
 
-        mode = str(ctx.param("mode") or "envelope")
         ref = FunctionRef(
             name=str(ctx.param("function") or "").strip(),
             region=str(ctx.param("region") or "").strip() or None,
         )
+        if wait in _LONG_JOB:
+            return await _start_long_job(
+                ctx, provider_name, provider, conn, ref, items, mode, wait, timeout_s
+            )
         concurrency = max(1, min(int(_number(ctx, "max_concurrency", default=4)), _MAX_CONCURRENCY))
         gate = asyncio.Semaphore(concurrency if per_item else 1)
 
@@ -276,6 +337,111 @@ class CloudFunctionNode:
 
         results = await asyncio.gather(*(one(i, batch) for i, batch in enumerate(batches)))
         return {"main": [item for chunk in results for item in chunk]}
+
+    async def resume(self, ctx: ExecutionContext, event: ResumeEvent) -> dict[str, list[Item]]:
+        """§17.13: the function called back. Its body is read exactly as a
+        sync reply is — an `EnvelopeResponse`, leniently — so a function can
+        answer the same way whichever mode it was called in."""
+        state = ctx.state()
+        items, logs, error = parse_reply(
+            event.body, event.content_type, mode=str(state.get("mode") or "envelope")
+        )
+        if logs:
+            ctx.report_logs(logs)
+        if error is not None:
+            raise StepExecutionError(f"Cloud Function: the function reported an error: {error}")
+        return {"main": items}
+
+    async def poll(self, ctx: ExecutionContext) -> PollOutcome:
+        """§17.13: one look at the job's status URL."""
+        state = ctx.state()
+        provider_name = str(state.get("provider") or "")
+        provider = ctx.function_provider(provider_name)
+        if provider is None:
+            raise NodeConfigurationError(
+                f"Cloud Function: the {provider_name!r} provider is no longer installed."
+            )
+        conn = await _StepConnection.bind(ctx, provider)
+        handle = PollHandle.model_validate(state.get("handle") or {})
+        try:
+            status = await provider.poll(conn, handle)
+        except FunctionError as error:
+            raise StepExecutionError(
+                f"Cloud Function: checking on the job failed: {error}"
+            ) from error
+        if not status.done:
+            return PollOutcome(done=False, retry_after_s=status.retry_after_s)
+        if status.reply is None:
+            raise StepExecutionError("Cloud Function: the job finished without a result.")
+        ref = FunctionRef(name=str(state.get("function") or ""), region=state.get("region"))
+        items = _items_from(ctx, status.reply, str(state.get("mode") or "envelope"), ref)
+        return PollOutcome(done=True, output={"main": items})
+
+
+async def _start_long_job(
+    ctx: ExecutionContext,
+    provider_name: str,
+    provider: FunctionProvider,
+    conn: "_StepConnection",
+    ref: FunctionRef,
+    items: list[Item],
+    mode: str,
+    wait: str,
+    timeout_s: float,
+) -> dict[str, list[Item]]:
+    """§17.13: start a long job with one call, then suspend the step. A
+    function that answers at once anyway (a 200 with a body) simply finishes
+    the step; the platform revokes the resume URL nobody will use."""
+    max_wait_s = _number(ctx, "max_wait_s", default=_MAX_WAIT_DEFAULT_S)
+    if not 0 < max_wait_s <= _MAX_WAIT_CAP_S:
+        raise NodeConfigurationError(
+            f"Cloud Function: 'Give up after' is {max_wait_s:g} s; it must be between 1 s "
+            f"and {_MAX_WAIT_CAP_S} s (7 days)."
+        )
+    handle = None
+    if wait == "callback":
+        # Only a connection with a signing secret can vouch for a callback;
+        # naming another would make the resume route decrypt it for nothing.
+        signing = conn.credential_type if conn.fields.get("signing_secret") else None
+        handle = await ctx.prepare_resume(max_wait_s=max_wait_s, signing_connection=signing)
+    if mode == "raw":
+        body = _raw_body(ctx, items)
+        key = _idempotency_key(ctx, 0, body)
+    else:
+        key = _idempotency_key(ctx, 0, _items_content(items))
+        callback = (
+            None
+            if handle is None
+            else EnvelopeCallback(url=handle.url, expires_at=handle.expires_at)
+        )
+        body = _envelope_body(ctx, items, key, callback=callback)
+    call = Invocation(
+        body=body,
+        idempotency_key=key,
+        wait="callback" if wait == "callback" else "polling",
+        timeout_s=timeout_s,
+        test=ctx.run_mode() == "test",
+    )
+    result = await _invoke(provider, conn, ref, call)
+    if isinstance(result, FunctionReply):
+        return {"main": _items_from(ctx, result, mode, ref)}
+    state: dict[str, Any] = {
+        "provider": provider_name,
+        "mode": mode,
+        "function": ref.name,
+        "region": ref.region,
+    }
+    if wait == "callback" and isinstance(result, Accepted) and handle is not None:
+        ctx.suspend(CallbackWait(handle=handle), state=state)
+    if wait == "polling" and isinstance(result, PollHandle):
+        ctx.suspend(
+            PollWait(first_after_s=max(1.0, result.retry_after_s or 5.0), max_wait_s=max_wait_s),
+            state={**state, "handle": result.model_dump(mode="json")},
+        )
+    raise StepExecutionError(
+        f"Cloud Function: {ref.name} did not start a job the step can wait on "
+        f"({type(result).__name__}); check Wait for."
+    )
 
 
 # -- the connection a provider is handed ---------------------------------------
@@ -369,7 +535,13 @@ def _items_content(batch: list[Item]) -> bytes:
     return json.dumps([item.json_ for item in batch], sort_keys=True, default=str).encode()
 
 
-def _envelope_body(ctx: ExecutionContext, batch: list[Item], key: str) -> bytes:
+def _envelope_body(
+    ctx: ExecutionContext,
+    batch: list[Item],
+    key: str,
+    *,
+    callback: EnvelopeCallback | None = None,
+) -> bytes:
     if any(item.binary for item in batch):
         raise NodeConfigurationError(
             "Cloud Function: these items carry file attachments, which Cloud Function "
@@ -391,6 +563,7 @@ def _envelope_body(ctx: ExecutionContext, batch: list[Item], key: str) -> bytes:
             workspace_id=ctx.workspace_id,
         ),
         idempotency_key=key,
+        callback=callback,
     )
     return request.model_dump_json(by_alias=True, exclude_none=True).encode()
 

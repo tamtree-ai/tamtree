@@ -610,4 +610,8 @@ from typing import Final
 # and three more `ExecutionContext` members, `prepare_resume`, `suspend` and
 # `state`. `NodeTestKit` gains `run_until_suspended`/`resume`/`poll`. Additive in
 # the same way: a node that never suspends never touches any of it.
+# Also F2.5: `prepare_resume` takes an optional `signing_connection` (the bound
+# credential type whose signing secret verifies the callback), and
+# `NodeManifest.constraints` (`ParamConstraint`) — stored param combinations a
+# node refuses at save. Both default to nothing, so every plugin loads as is.
 CONTRACTS_VERSION: Final = "2.1.0"

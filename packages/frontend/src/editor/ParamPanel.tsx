@@ -18,6 +18,7 @@ import { Link } from 'react-router';
 
 import { CountChip, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Slider, Switch } from '../components/ui';
 import { FilterBuilder, type FilterMap } from '../components/knowledge/FilterBuilder';
+import { CLOUD_FUNCTION_CONNECTIONS } from '../lib/cloud-functions';
 import { listKnowledgeBases } from '../lib/knowledge';
 import { cn } from '../lib/utils';
 import { type CodeLanguage } from './CodeEditor';
@@ -63,6 +64,7 @@ import { planCards, summarizeCard } from './steppanel/card-inventory';
 import { CodePane, CodeRunButton } from './steppanel/CodePane';
 import { accessorAffix, inputAccessor } from './steppanel/code-accessors';
 import { directReadHint } from './steppanel/direct-read';
+import { CloudFunctionPickerCard } from './steppanel/CloudFunctionPickerCard';
 import { MergeInputsCard, type InboundSource } from './steppanel/MergeInputsCard';
 import { CodeWorkspace } from './steppanel/CodeWorkspace';
 import { DataStrip } from './steppanel/DataStrip';
@@ -1954,7 +1956,15 @@ export function ParamPanel({
   );
   const setupRows = orderSetup(setupPrimary);
   const advancedRows = orderSetup(advancedPrimary);
-  const slots = manifest.credentials ?? [];
+  // §17.13: a Cloud Function step declares a slot for every connection type
+  // any provider accepts, but only the chosen provider's apply — three slots
+  // where one is usable reads as three things to fill in.
+  const isCloudFunction = manifest.name === 'tamtree.cloud_function';
+  const cloudProvider = typeof values.provider === 'string' ? values.provider : 'https';
+  const cloudSlotTypes = CLOUD_FUNCTION_CONNECTIONS[cloudProvider] ?? [];
+  const slots = (manifest.credentials ?? []).filter(
+    (requirement) => !isCloudFunction || cloudSlotTypes.includes(requirement.type),
+  );
   // Node-level settings and the note field both render inside Advanced, so
   // Advanced exists whenever either can be edited even if every param
   // happened to bucket into Setup.
@@ -2338,6 +2348,23 @@ export function ParamPanel({
                   nodeId={instance.id}
                   outputs={manifest.outputs ?? []}
                   runId={runId}
+                />
+              );
+            }
+            if (spec.extra === 'cloud-functions') {
+              const bound =
+                cloudSlotTypes
+                  .map((type) => instance.credentials[type])
+                  .find((id): id is string => Boolean(id)) ?? null;
+              return (
+                <CloudFunctionPickerCard
+                  key={`${instance.id}:cloud-functions`}
+                  title={spec.title}
+                  provider={cloudProvider}
+                  region={typeof values.region === 'string' && values.region ? values.region : null}
+                  credentialId={bound}
+                  selected={typeof values.function === 'string' ? values.function : ''}
+                  onPick={(name) => onChange('function', name)}
                 />
               );
             }

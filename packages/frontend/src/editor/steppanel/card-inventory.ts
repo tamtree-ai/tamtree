@@ -28,6 +28,7 @@
 
 import {
   Braces,
+  Cloud,
   Code2,
   FileText,
   GitBranch,
@@ -38,6 +39,7 @@ import {
   ShieldCheck,
   Shuffle,
   SlidersHorizontal,
+  Timer,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -48,7 +50,7 @@ import type { ParamField } from '../types';
  *  here so the inventory decides the *order* of everything on screen — a card
  *  the panel drops in afterwards would always be last, whether or not that is
  *  where it belongs. */
-export type CardExtra = 'branches' | 'merge-inputs';
+export type CardExtra = 'branches' | 'merge-inputs' | 'cloud-functions';
 
 export interface CardSpec {
   title: string;
@@ -135,6 +137,44 @@ export const CARD_INVENTORY: Record<string, CardSpec[]> = {
         const networkPart =
           network === 'off' ? 'no network' : network === 'full' ? 'full network' : 'allowlist';
         return `${timeoutPart} · ${networkPart}`;
+      },
+    },
+  ],
+  // §17.13: where the function runs, a picker over what the connection can
+  // see, what is sent, and the waits and limits that land on the user's bill.
+  'tamtree.cloud_function': [
+    {
+      title: 'Function',
+      icon: Cloud,
+      fields: ['provider', 'region', 'function'],
+      summary: (values) => {
+        const where = values.provider === 'aws_lambda' ? 'AWS Lambda' : 'HTTPS endpoint';
+        const name = typeof values.function === 'string' ? values.function.trim() : '';
+        if (values.provider === 'aws_lambda' && !name) return `${where} · no function chosen`;
+        return name ? `${where} · ${name}` : where;
+      },
+    },
+    { title: 'Your functions', icon: Cloud, extra: 'cloud-functions' },
+    {
+      title: 'What it sends',
+      icon: Braces,
+      fields: ['mode', 'input_data', 'body'],
+      summary: (values) =>
+        values.mode === 'raw' ? 'A body you build' : 'Items, inputs and variables',
+    },
+    {
+      title: 'Waiting & limits',
+      icon: Timer,
+      description: 'Retries and fan-out land on your cloud bill.',
+      fields: ['wait_for', 'timeout_s', 'batch', 'max_concurrency', 'max_invocations'],
+      collapsible: true,
+      summary: (values) => {
+        const waits =
+          values.wait_for === 'nothing'
+            ? 'start and move on'
+            : `waits ${values.timeout_s == null || values.timeout_s === '' ? 60 : values.timeout_s}s`;
+        const calls = values.batch === 'per_item' ? 'one call per item' : 'one call';
+        return `${waits} · ${calls}`;
       },
     },
   ],

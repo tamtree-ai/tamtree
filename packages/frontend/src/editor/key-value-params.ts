@@ -121,6 +121,13 @@ const PARAMS: Record<string, KeyValueParamSpec> = {
     noun: 'input',
     emptyHint: 'No inputs yet — add one to pass a named value into the App as `inputs`.',
   },
+  // §17.13: a Cloud Function receives the same `inputs` a Code step and an App
+  // do, in the envelope, so it gets the same rows.
+  'tamtree.cloud_function:input_data': {
+    shape: 'rows',
+    noun: 'input',
+    emptyHint: 'No inputs yet — add one to send a named value to the function as `inputs`.',
+  },
 };
 
 export function keyValueParam(nodeType: string, paramName: string): KeyValueParamSpec | null {

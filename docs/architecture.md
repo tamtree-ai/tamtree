@@ -2083,6 +2083,22 @@ What this section will specify, in brief:
 - **A per-workspace OIDC issuer** gives keyless access to AWS, GCP and Azure. Until it ships, AWS
   uses AssumeRole with a per-connection ExternalId.
 
+**Built so far for step suspension (F2.1), normative:**
+
+- **SDK** (`tamtree_plugin_sdk.suspension`, `CONTRACTS_VERSION` 2.1.0): `ExecutionContext` gains
+  `prepare_resume(*, max_wait_s) -> ResumeHandle`, `suspend(CallbackWait | PollWait, *, state)`
+  and `state()`. `suspend` raises `StepSuspended`, a `BaseException`, so a node's own
+  `except Exception` cannot swallow it. `state` is at most 64 KiB of JSON (a handle, not a
+  payload). The optional node methods are `resume(ctx, event: ResumeEvent)` and
+  `poll(ctx) -> PollOutcome`. A node suspends outside any `asyncio.TaskGroup`.
+- **`resume_tokens`** (migration `1790560000`): one row per wait. The token is `rt_` + 32 random
+  bytes; only `sha256(token)` finds a row, and the token itself is kept only sealed under the
+  workspace DEK. `workflow_id` (the signal target) is recorded at `prepared`. RLS is the tenant
+  template plus a hash escape hatch (`app.resume_token_hash`, hex) for the public route.
+  `tamtree_engine` inserts and may update `status`/`state`/`workflow_id`; `tamtree_app` reads and
+  may update only `status`/`spent_at`/`spent_webhook_id`/`event_ref`.
+- **The ceiling** is `TAMTREE_MAX_SUSPEND_S` (default 7 days). `prepare_resume` caps a longer ask.
+
 ---
 
 ## 18. Configuration Reference
@@ -2108,6 +2124,7 @@ console script, not by `Settings`, so it never reaches the test suite.
 | `TAMTREE_ROOT_KEY_PREVIOUS` | unset | Old root key during `tamtree keys rotate-root` (SEC-B2); removed after re-wrap |
 | `TAMTREE_JWT_SECRET` | auto-generated in dev | Session + visitor-token signing; ≥ 32 bytes; prod boot-refusal per SEC-A3 |
 | `TAMTREE_PUBLIC_URL` | `http://localhost:3000` | Absolute URLs (OAuth callbacks, widget embeds, webhooks); the sole allowed CORS origin for `/api` (SEC-A4) |
+| `TAMTREE_MAX_SUSPEND_S` | `604800` (7 days) | The longest a suspended step may wait for a callback or a poll (§17.13). Refused at save above it; `prepare_resume` caps a longer ask |
 | `TAMTREE_SYNC_TIMEOUT_MS` | `60000` | Sync-run bound |
 | `TAMTREE_EVENT_STREAM_MAXLEN` | `4096` | Lifecycle-stream cap per run (`XADD MAXLEN ~`, §6.10) |
 | `TAMTREE_EGRESS_BLOCK_PRIVATE` | `true` in prod, `false` in dev/Compose | SSRF private-range blocking in `SafeHttpClient` (SEC-C1) |

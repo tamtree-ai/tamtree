@@ -347,6 +347,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         ledger=_ledger_composer,
     )
     from tamtree_server.callbacks import HttpOutputDeliverer
+    from tamtree_server.resume_tokens import DbResumeTokenStore
 
     callbacks = HttpOutputDeliverer(
         db_engine, crypto, block_private=settings.egress_block_private_effective()
@@ -363,6 +364,7 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
             dev_mode=settings.env == "dev",  # DP-C/C7: debugger-friendly node timeouts
             # D-E7: the window `purge_expired_traces` expires `error_reports` on.
             error_report_retention_days=settings.error_report_retention_days,
+            max_suspend_s=settings.max_suspend_s,
         ),
         object_store=object_store,
         flows=flows,
@@ -437,6 +439,10 @@ def build_runtime_context(queues: list[str], namespace: str | None) -> "RuntimeC
         # (asked at plan load) and the signed POST itself.
         deliverer=callbacks,
         callbacks=callbacks,
+        # §17.13 step suspension (cloud-functions F2): where `ctx.prepare_resume`
+        # mints a token, on the engine role. The URL it hands out is the public
+        # one, because the caller is outside this deployment.
+        resume_tokens=DbResumeTokenStore(db_engine, crypto, public_url=settings.public_url),
         # P2.1 (D-K10): the retrieval seam behind both knowledge nodes — the
         # `knowledge_search` node through `ctx.knowledge()`, and P6.2's
         # `tamtree.retrieve` through `ctx.knowledge_search()`. The same service

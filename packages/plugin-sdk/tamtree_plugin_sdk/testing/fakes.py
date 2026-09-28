@@ -5,9 +5,9 @@ import hashlib
 import json
 import logging
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NoReturn
 
 import httpx
 
@@ -18,6 +18,7 @@ from tamtree_plugin_sdk.http_client import SafeHttpClient
 from tamtree_plugin_sdk.indexing import IndexedItem, IndexItem, IndexResult
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk
+from tamtree_plugin_sdk.suspension import CallbackWait, PollWait, ResumeHandle, raise_suspended
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 
 if TYPE_CHECKING:
@@ -413,6 +414,7 @@ class FakeExecutionContext:
         detectors: dict[str, dict[str, Any]] | None = None,
         function_providers: dict[str, FunctionProvider] | None = None,
         run_mode: Literal["live", "test"] = "live",
+        state: dict[str, Any] | None = None,
     ) -> None:
         self.run_id = run_id
         self.node_id = node_id
@@ -446,6 +448,12 @@ class FakeExecutionContext:
         self._detectors = detectors or {}
         self._function_providers = function_providers or {}
         self._run_mode: Literal["live", "test"] = run_mode
+        # §17.13: what `state()` answers — the dict a node suspended with, set
+        # by a test that drives `resume`/`poll` directly — and every handle
+        # `prepare_resume` gave out, so a test can assert what reached the far
+        # side without a real token table.
+        self._state = dict(state or {})
+        self.resume_handles: list[ResumeHandle] = []
         self.searches: list[dict[str, Any]] = []  # what `knowledge_search` was asked for
         self.checks: list[dict[str, Any]] = []  # what `check` was asked for
         self._binaries: dict[str, bytes] = {}
@@ -530,6 +538,24 @@ class FakeExecutionContext:
 
     def run_mode(self) -> Literal["live", "test"]:
         return self._run_mode
+
+    async def prepare_resume(self, *, max_wait_s: float) -> ResumeHandle:
+        """§17.13: a handle with a recognisable fake URL. No ceiling applies
+        here — `TAMTREE_MAX_SUSPEND_S` is the deployment's, not the node's."""
+        number = len(self.resume_handles) + 1
+        handle = ResumeHandle(
+            token_id=f"rt_id_{number}",
+            url=f"https://tamtree.test/webhook/resume/rt_fake_{number}",
+            expires_at=datetime.now(UTC) + timedelta(seconds=max_wait_s),
+        )
+        self.resume_handles.append(handle)
+        return handle
+
+    def suspend(self, how: CallbackWait | PollWait, *, state: dict[str, Any]) -> NoReturn:
+        raise_suspended(how, state)
+
+    def state(self) -> dict[str, Any]:
+        return dict(self._state)
 
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what the step printed. Uncapped here — the

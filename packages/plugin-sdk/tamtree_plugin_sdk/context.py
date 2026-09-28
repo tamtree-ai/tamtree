@@ -6,7 +6,7 @@ for user-supplied URLs is prohibited anywhere in the tree (§19.4).
 """
 
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, Protocol, runtime_checkable
 
 import httpx
 
@@ -16,6 +16,7 @@ from tamtree_plugin_sdk.indexing import Indexer
 from tamtree_plugin_sdk.items import BinaryRef, Item
 from tamtree_plugin_sdk.manifest import NodeManifest
 from tamtree_plugin_sdk.retrieval import Retriever
+from tamtree_plugin_sdk.suspension import CallbackWait, PollWait, ResumeHandle
 from tamtree_plugin_sdk.tools import ToolResult, ToolSpec
 
 if TYPE_CHECKING:
@@ -236,6 +237,28 @@ class ExecutionContext(Protocol):
     # something outside Tamtree passes it on — the Cloud Function envelope's
     # `run.mode` — so the far side can skip what a trial should not do (send the
     # email, charge the card). A method, not an attribute, like `variables()`.
+
+    async def prepare_resume(self, *, max_wait_s: float) -> ResumeHandle: ...
+
+    # §17.13 step suspension (`suspension.py`): a single-use resume URL for this
+    # step, valid for `max_wait_s` (capped by the deployment's
+    # `TAMTREE_MAX_SUSPEND_S`). Call it *before* handing work to something that
+    # will call back, because the callback may arrive before the step has
+    # suspended — the platform keeps it. A step that fails after preparing has
+    # its token revoked on the way out.
+
+    def suspend(self, how: CallbackWait | PollWait, *, state: dict[str, Any]) -> NoReturn: ...
+
+    # §17.13: end this activity and let the workflow wait — for a POST to the
+    # prepared URL (`CallbackWait`) or on a poll schedule (`PollWait`). Raises
+    # `StepSuspended`, a `BaseException`; `state` (≤ 64 KiB of JSON) comes back
+    # through `state()` in the node's `resume`/`poll`. A node that suspends
+    # without the matching method fails the step as misconfigured.
+
+    def state(self) -> dict[str, Any]: ...
+
+    # §17.13: the `state` this step suspended with, inside `resume`/`poll`;
+    # `{}` in an ordinary `execute`.
 
 
 class NodeConfigurationError(ValueError):

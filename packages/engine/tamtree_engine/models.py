@@ -6,6 +6,7 @@ fields.
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -82,6 +83,10 @@ __all__ = [
     "PublishedFlow",
     "RecordPollErrorInput",
     "ResumeFromApprovalInput",
+    "ResumePurpose",
+    "ResumeTokenRecord",
+    "ResumeTokenRequest",
+    "ResumeTokenStatus",
     "ResumeValue",
     "RunInput",
     "RunOutput",
@@ -956,6 +961,50 @@ class StepRecord(BaseModel):
     # cost is "not re-run", not "free". Written on insert only — a step's origin
     # is fixed by the write that creates its row.
     origin: Literal["executed", "pinned"] = "executed"
+
+
+ResumePurpose = Literal["node_callback", "wait_webhook", "test_capture"]
+ResumeTokenStatus = Literal["prepared", "suspended", "spent", "revoked", "expired"]
+
+
+class ResumeTokenRequest(BaseModel):
+    """§17.13 step suspension: one `resume_tokens` row to mint (cloud-functions
+    F2). `workflow_id` is the signal target and is fixed *here*, at prepare: a
+    step inside a loop or sub-flow runs in a child workflow
+    (`run-{run_id}-{prefix}`), and a callback that beats the activity's return
+    must still reach the workflow that will wait for it (review R5)."""
+
+    workspace_id: str
+    run_id: str
+    workflow_id: str
+    node_id: str
+    step_prefix: str = ""
+    attempt: int = 1
+    purpose: ResumePurpose
+    expires_at: datetime
+    # The connection whose signing secret a callback is verified against
+    # (§5.6 step 4). None ⇒ signatures are checked only when present.
+    connection_id: str | None = None
+
+
+class ResumeTokenRecord(BaseModel):
+    """A `resume_tokens` row as the engine reads it back — never the token
+    itself, which only its hash can find."""
+
+    token_id: str
+    workspace_id: str
+    run_id: str
+    workflow_id: str
+    node_id: str
+    step_prefix: str = ""
+    attempt: int = 1
+    purpose: ResumePurpose
+    status: ResumeTokenStatus
+    state: dict[str, Any] | None = None
+    expires_at: datetime
+    connection_id: str | None = None
+    # Object-store key of the callback body, set when the route spends it.
+    event_ref: str | None = None
 
 
 class UsageTotals(BaseModel):

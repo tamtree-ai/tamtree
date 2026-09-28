@@ -14,7 +14,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NoReturn, cast
 
 import httpx
 import jsonschema
@@ -48,6 +48,7 @@ from tamtree_plugin_sdk.http_client import (
     check_egress_host,
     credential_auth_headers,
 )
+from tamtree_plugin_sdk.suspension import CallbackWait, PollWait, ResumeHandle, raise_suspended
 from tamtree_plugin_sdk.tools import ToolLimits, ToolResult, ToolRuntime, ToolSpec
 from temporalio import activity
 from temporalio.exceptions import ApplicationError, ApplicationErrorCategory
@@ -95,6 +96,7 @@ from tamtree_engine.models import (
     PublishedFlow,
     RecordPollErrorInput,
     ResumeFromApprovalInput,
+    ResumeTokenRequest,
     RunInput,
     RunOutput,
     ScheduleFireInput,
@@ -134,6 +136,8 @@ from tamtree_engine.stores import (
 
 if TYPE_CHECKING:
     from tamtree_kernel.events import RunEvent
+
+    from tamtree_engine.stores import ResumeTokenStore
 
 __all__ = [
     "APPROVAL_NODE_TYPES",
@@ -1397,6 +1401,10 @@ class PipelineActivities:
             # §17.13: the clouds the Cloud Function node can call. Handed over
             # the way detectors are, so the node never touches the registry.
             function_providers=self._ctx.registry.function_providers(),
+            # §17.13: where `ctx.prepare_resume` mints a token, and the ceiling
+            # it caps a wait at.
+            resume_tokens=self._ctx.resume_tokens,
+            max_suspend_s=self._ctx.settings.max_suspend_s,
         )
         step_index = definition.nodes_in_order.index(inp.node_id)
         started = time.monotonic()
@@ -2925,6 +2933,9 @@ class _NodeExecutionContext:
         detectors: "Mapping[str, GuardrailDetector] | None" = None,
         guardrails: "GuardrailGateway | None" = None,
         function_providers: "Mapping[str, FunctionProvider] | None" = None,
+        resume_tokens: "ResumeTokenStore | None" = None,
+        max_suspend_s: float = 7 * 24 * 3600,
+        state: dict[str, Any] | None = None,
     ) -> None:
         self.run_id = run.run_id
         self.node_id = node.id
@@ -2960,6 +2971,14 @@ class _NodeExecutionContext:
         self._egress_block_private = egress_block_private
         self._egress_allowlist = list(egress_allowlist or [])
         self._function_providers = dict(function_providers or {})
+        # §17.13 step suspension. `prepared_tokens` is every token this step
+        # minted, so the activity can revoke them if the step fails after
+        # preparing (§5.2 step 4); `_state` is what `state()` answers inside a
+        # node's `resume`/`poll`.
+        self._resume_tokens = resume_tokens
+        self._max_suspend_s = max_suspend_s
+        self._state = dict(state or {})
+        self.prepared_tokens: list[str] = []
         self._http: SafeHttpClient | None = None
         # Monotonic across this node's whole batch, so two identical
         # side-effecting calls the agent genuinely meant to make both run
@@ -3140,6 +3159,46 @@ class _NodeExecutionContext:
         child flow nested in a draft run answers `"live"`: it is the published
         version running, and the flag follows the definition, not the trigger."""
         return "test" if self._run.flow_version == 0 or self._run.simulate else "live"
+
+    async def prepare_resume(self, *, max_wait_s: float) -> ResumeHandle:
+        """§17.13: mint this step's resume token. The signal target is fixed
+        now, from `activity.info()`, because the callback can arrive before the
+        activity returns — and a step in a loop or sub-flow runs in a child
+        workflow, not `run-{run_id}` (review R5). A longer ask than the
+        deployment allows is capped, not refused: save already refused it, so
+        reaching here means the ceiling moved under a published flow."""
+        if self._resume_tokens is None:
+            raise worker_misconfigured("a resume-token store")
+        if max_wait_s <= 0:
+            raise NodeConfigurationError("max_wait_s must be greater than zero")
+        wait_s = min(max_wait_s, self._max_suspend_s)
+        # Outside an activity (a direct call in a test) there is no workflow to
+        # signal, and an empty target makes a stray callback fail loudly.
+        info = activity.info() if activity.in_activity() else None
+        handle = await self._resume_tokens.prepare(
+            ResumeTokenRequest(
+                workspace_id=self.workspace_id,
+                run_id=self.run_id,
+                workflow_id=(info.workflow_id or "") if info is not None else "",
+                node_id=self.node_id,
+                step_prefix=self._run.step_prefix,
+                attempt=info.attempt if info is not None else 1,
+                purpose="node_callback",
+                expires_at=datetime.now(UTC) + timedelta(seconds=wait_s),
+            )
+        )
+        self.prepared_tokens.append(handle.token_id)
+        return handle
+
+    def suspend(self, how: CallbackWait | PollWait, *, state: dict[str, Any]) -> NoReturn:
+        """§17.13: raise `StepSuspended`. The node-step activity turns it into
+        a suspended `StepResult` (F2.2); until then it is a `BaseException` the
+        boundary does not catch, which is what keeps a node's own
+        `except Exception` from swallowing it."""
+        raise_suspended(how, state)
+
+    def state(self) -> dict[str, Any]:
+        return dict(self._state)
 
     def report_logs(self, lines: list[str]) -> None:
         """§17.3 (D16 F): buffer what this step's code printed. `_execute_step`

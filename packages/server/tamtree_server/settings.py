@@ -239,6 +239,12 @@ class Settings(BaseSettings):
     error_report_retention_days: int = Field(
         default=90, validation_alias="TAMTREE_ERROR_REPORT_RETENTION_DAYS"
     )
+    # §17.13 step suspension: the longest a step may wait for a callback or a
+    # poll (seconds). Refused at save above this, and capped again when a
+    # worker mints the resume token. Handed to `EngineSettings.max_suspend_s`.
+    max_suspend_s: float = Field(
+        default=7 * 24 * 3600, gt=0, validation_alias="TAMTREE_MAX_SUSPEND_S"
+    )
     # P9.8 plugin author kit (WS8). Directory of plugin checkouts editable-
     # installed at boot — dev-only; a prod boot with this set refuses to start
     # (SEC-A3/SEC-G1: the allowlist must not be bypassable).

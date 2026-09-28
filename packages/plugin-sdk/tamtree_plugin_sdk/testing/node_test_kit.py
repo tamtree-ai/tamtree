@@ -17,6 +17,14 @@ import httpx
 from tamtree_plugin_sdk import Item
 from tamtree_plugin_sdk.context import Node
 from tamtree_plugin_sdk.functions import FunctionProvider
+from tamtree_plugin_sdk.suspension import (
+    PollOutcome,
+    ResumeEvent,
+    ResumeHandle,
+    StepSuspended,
+    can_poll,
+    can_resume,
+)
 from tamtree_plugin_sdk.testing.fakes import FakeExecutionContext
 
 __all__ = ["Cassette", "FakeContext", "NodeTestKit", "RecordingTransport"]
@@ -180,6 +188,8 @@ class NodeTestKit:
         self._egress_allowlist: list[str] = []
         self._function_providers: dict[str, FunctionProvider] = {}
         self._run_mode: Literal["live", "test"] = "live"
+        self._state: dict[str, Any] = {}
+        self._last_context: FakeContext | None = None
         self._responses: list[httpx.Response] = []
         self._cassette_path: Path | None = None
         self._expected_cassette: Cassette | None = None
@@ -227,6 +237,12 @@ class NodeTestKit:
         self._run_mode = mode
         return self
 
+    def state(self, state: dict[str, Any]) -> Self:
+        """What `ctx.state()` answers in `resume`/`poll` (§17.13) — normally
+        the `state` of the `StepSuspended` that `run_until_suspended` returned."""
+        self._state = dict(state)
+        return self
+
     def responses(self, responses: list[httpx.Response]) -> Self:
         self._responses = list(responses)
         self._recording = RecordingTransport(self._responses)
@@ -242,13 +258,55 @@ class NodeTestKit:
             egress_allowlist=self._egress_allowlist,
             function_providers=self._function_providers,
             run_mode=self._run_mode,
+            state=self._state,
         )
 
+    @property
+    def resume_handles(self) -> list[ResumeHandle]:
+        """Every handle the last run's `ctx.prepare_resume` gave out."""
+        return [] if self._last_context is None else list(self._last_context.resume_handles)
+
     async def run(self) -> dict[str, list[Item]]:
-        outputs = await self._node.execute(self.context())
+        self._last_context = self.context()
+        outputs = await self._node.execute(self._last_context)
         if os.environ.get("UPDATE_CASSETTES") == "1" and self._cassette_path is not None:
             self._write_cassette_from_recording()
         return outputs
+
+    async def run_until_suspended(self) -> StepSuspended:
+        """Run `execute` and return the `StepSuspended` it raised (§17.13).
+        A node that finishes instead fails the test, and so does one that
+        suspends for a wait it has no method to finish — the engine refuses
+        that at run time as `platform.worker_misconfigured`."""
+        try:
+            outputs = await self.run()
+        except StepSuspended as suspended:
+            if suspended.how.kind == "callback" and not can_resume(self._node):
+                raise AssertionError(
+                    "node suspended for a callback but implements no resume()"
+                ) from None
+            if suspended.how.kind == "poll" and not can_poll(self._node):
+                raise AssertionError("node suspended to poll but implements no poll()") from None
+            return suspended
+        raise AssertionError(f"expected the node to suspend; it finished with {outputs!r}")
+
+    async def resume(self, event: ResumeEvent) -> dict[str, list[Item]]:
+        """Call the node's `resume(ctx, event)` with `state()` as set."""
+        if not can_resume(self._node):
+            raise AssertionError("node implements no resume()")
+        self._last_context = self.context()
+        result: dict[str, list[Item]] = await self._node.resume(  # type: ignore[attr-defined]
+            self._last_context, event
+        )
+        return result
+
+    async def poll(self) -> PollOutcome:
+        """Call the node's `poll(ctx)` once with `state()` as set."""
+        if not can_poll(self._node):
+            raise AssertionError("node implements no poll()")
+        self._last_context = self.context()
+        outcome: PollOutcome = await self._node.poll(self._last_context)  # type: ignore[attr-defined]
+        return outcome
 
     def assert_request(
         self,

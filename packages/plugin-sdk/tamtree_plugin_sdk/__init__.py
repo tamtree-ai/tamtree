@@ -134,6 +134,20 @@ from tamtree_plugin_sdk.plugin_manifest import (
 from tamtree_plugin_sdk.registrar import PluginRegistrar
 from tamtree_plugin_sdk.reranker import Reranker
 from tamtree_plugin_sdk.retrieval import RetrievalPayload, RetrievalUsed, RetrievedChunk, Retriever
+from tamtree_plugin_sdk.suspension import (
+    STATE_MAX_BYTES,
+    CallbackWait,
+    PollingNode,
+    PollOutcome,
+    PollWait,
+    ResumableNode,
+    ResumeEvent,
+    ResumeHandle,
+    StepSuspended,
+    SuspensionStateTooLarge,
+    can_poll,
+    can_resume,
+)
 from tamtree_plugin_sdk.templating import TemplateError, render_template, validate_template
 from tamtree_plugin_sdk.tiers import SUPPORTED_TIERS, ExtensionTier
 from tamtree_plugin_sdk.tools import (
@@ -185,6 +199,7 @@ __all__ = [
     "RESERVED_ENTRY_POINT_GROUPS",
     "RRF_K",
     "SCHEMA_TYPES",
+    "STATE_MAX_BYTES",
     "SUPPORTED_TIERS",
     "SYNC_CEILING_S",
     "Accepted",
@@ -196,6 +211,7 @@ __all__ = [
     "BinaryPutter",
     "BinaryRef",
     "BinaryStore",
+    "CallbackWait",
     "Chunk",
     "CompiledCommand",
     "CredentialFieldSpec",
@@ -266,7 +282,10 @@ __all__ = [
     "PluginManifestError",
     "PluginRegistrar",
     "PollHandle",
+    "PollOutcome",
     "PollStatus",
+    "PollWait",
+    "PollingNode",
     "PortSpec",
     "Preset",
     "PresetOutput",
@@ -274,6 +293,9 @@ __all__ = [
     "ProviderLimits",
     "Reranker",
     "ResponseTooLargeError",
+    "ResumableNode",
+    "ResumeEvent",
+    "ResumeHandle",
     "RetrievalPayload",
     "RetrievalUsed",
     "RetrievedChunk",
@@ -284,6 +306,8 @@ __all__ = [
     "SkillSource",
     "SourceDocument",
     "StepExecutionError",
+    "StepSuspended",
+    "SuspensionStateTooLarge",
     "TelemetryExporter",
     "TemplateError",
     "ToolLimits",
@@ -294,6 +318,8 @@ __all__ = [
     "VectorStoreAdapter",
     "VectorStoreAdapterBase",
     "WaitMode",
+    "can_poll",
+    "can_resume",
     "extension_manifest_of",
     "get_bounded",
     "looks_like_spdx",

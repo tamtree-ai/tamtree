@@ -602,7 +602,12 @@ from typing import Final
 # gains two members, `function_provider(name)` and `run_mode()` (`"test"` for
 # an editor or simulated run) — the 1.15.0 precedent: a plugin's own context
 # double adds them to stay `isinstance`-true; the in-tree fakes already have.
-# No signature changed, so `^2.0` pins load unchanged. The step-suspension
-# surface (§17.13) joins this same minor before the branch merges; it is
-# additive in the same way.
+# No signature changed, so `^2.0` pins load unchanged.
+# Same minor, cloud-functions F2: the step-suspension surface (§17.13,
+# `suspension.py`) — `ResumeHandle`, `CallbackWait`/`PollWait`,
+# `StepSuspended`, `ResumeEvent`, `PollOutcome`, the optional node methods
+# `resume`/`poll` (`ResumableNode`/`PollingNode`, `can_resume`/`can_poll`) —
+# and three more `ExecutionContext` members, `prepare_resume`, `suspend` and
+# `state`. `NodeTestKit` gains `run_until_suspended`/`resume`/`poll`. Additive in
+# the same way: a node that never suspends never touches any of it.
 CONTRACTS_VERSION: Final = "2.1.0"

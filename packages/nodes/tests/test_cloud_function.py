@@ -60,6 +60,20 @@ async def test_the_envelope_says_whether_the_run_is_a_test() -> None:
     assert json.loads(trial.requests[0].content)["run"]["mode"] == "test"
 
 
+async def test_the_provider_is_told_a_test_call_is_one() -> None:
+    seen: list[bool] = []
+
+    class Recording(HttpsFunctionProvider):
+        async def invoke(self, conn, ref, call):  # type: ignore[no-untyped-def]
+            seen.append(call.test)
+            return await super().invoke(conn, ref, call)
+
+    for mode in ("live", "test"):
+        kit = _kit(httpx.Response(200, json=[])).function_providers(Recording()).run_mode(mode)
+        await kit.params(mode="raw", body={}).run()
+    assert seen == [False, True]
+
+
 async def test_a_blank_function_calls_the_connection_url_itself() -> None:
     kit = _kit(httpx.Response(200, json=[]))
     await kit.run()

@@ -264,6 +264,9 @@ class CloudFunctionNode:
                 idempotency_key=key,
                 wait="nothing" if wait == "nothing" else "result",
                 timeout_s=timeout_s,
+                # Raw mode has no envelope to carry `run.mode`; this is the
+                # provider's copy of the same fact.
+                test=ctx.run_mode() == "test",
             )
             async with gate:
                 result = await _invoke(provider, conn, ref, call)
